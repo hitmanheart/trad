@@ -211,10 +211,8 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         else {}
     )
     return {
-        "long_horizon_window_days": 730,
         "profitability_mean": evalm.get("profitability_mean"),
         "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
-        "recent_horizon_window_days": None,
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
     }
@@ -266,15 +264,7 @@ def _build_training_window_rows(
                 "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
-                "730天收益": _format_pct(compare_summary.get("profitability_after_fee")),
-                "730天原始收益": _format_pct(compare_summary.get("profitability_mean")),
-                "120天收益": _format_pct(compare_summary.get("recent_profitability_after_fee")),
-                "120天原始收益": _format_pct(compare_summary.get("recent_profitability_mean")),
                 "20交易日收益": _format_pct(short_return),
-                "长期窗口": int(compare_summary.get("long_horizon_window_days") or 730),
-                "近期窗口": int(compare_summary.get("recent_horizon_window_days") or 120)
-                if compare_summary.get("recent_horizon_window_days") is not None
-                else "-",
                 "近月窗口": int(short_window_days) if short_window_days is not None else "-",
             }
         )

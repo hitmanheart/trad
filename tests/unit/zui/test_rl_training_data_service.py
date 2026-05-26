@@ -139,7 +139,6 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                     "metrics": {
                         "compare": {
                             "challenger_summary": {
-                                "long_horizon_window_days": 730,
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
                                 "recent_horizon_window_days": 120,
@@ -178,9 +177,9 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
     row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
-    assert row["730天收益"] == "24.00%"
-    assert row["120天收益"] == "6.00%"
     assert row["20交易日收益"] == "3.00%"
-    assert row["长期窗口"] == 730
-    assert row["近期窗口"] == 120
     assert row["近月窗口"] == 20
+    assert "730天收益" not in row
+    assert "120天收益" not in row
+    assert "长期窗口" not in row
+    assert "近期窗口" not in row

@@ -22,6 +22,8 @@ class TrendTrader(TraderRuntimeBase):
     - 本类不承担正式 scheduler / CLI 训练入口职责；
     - `TraderTrend` 仅保留为历史兼容别名，不代表第二套正式 runtime；
     - `training_entry_boundary / formal_training_entrypoint` 仅为状态留痕字段，不代表这里仍承担正式训练主链。
+    - 正式跨年目标持有窗口（供风格理解，不是固定持有规则）：
+      `20d ~= 10d > 5d`，`60d` 做趋势续航参考。
     """
 
     TRADER_TYPE = "trend"

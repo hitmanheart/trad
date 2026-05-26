@@ -29,6 +29,8 @@ class OpportunisticTrader(TraderRuntimeBase):
       避免被误读成正式 scheduler / CLI 训练入口；
     - `training_entry_boundary / formal_training_entrypoint` 字段名保留旧命名，
       只为兼容既有状态摘要与测试留痕。
+    - 正式跨年目标持有窗口（供风格理解，不是固定持有规则）：
+      `10d > 5d > 20d`。
     """
 
     TRADER_TYPE = "opportunistic"

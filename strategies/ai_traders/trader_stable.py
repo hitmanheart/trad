@@ -32,6 +32,8 @@ class StableTrader(TraderRuntimeBase):
       不进入 stable 今日正式生产决策路径。
     - 当前兼容职责：不再保留额外历史推理入口，只保留本地确定性信号壳与 observation helper 门面。
     - 运行风格：保持偏保守的风险控制语义，避免把历史兼容基类误读成正式训练入口。
+    - 正式跨年目标持有窗口（供风格理解，不是固定持有规则）：
+      `20d > 10d > 5d`，`60d` 只做利润保留参考。
 
     边界说明：
     - 当前正式训练入口固定为 `zservices/training/rl_training_runtime.py`；

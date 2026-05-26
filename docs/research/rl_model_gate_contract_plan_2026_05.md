@@ -20,6 +20,8 @@
    - trader-aware `window_score_ranges`
    - `soft_tol + hard_cap + compensation`
    - `120d recent market window` 已退回 `business_advisory`，不再作为正式硬门
+   - `max_drawdown / win_rate / RAR / turnover_cost` 已改按 trader `primary window` 读取，不再回退成根节点总窗口硬门
+   - `730d long horizon` 已退出训练页主表，`long_horizon_window_days` 不再作为正式 compare 主字段
    - `tools/replay_model_gate_v3.py` 只读重判工具
 5. 当前推荐方向已经固定：
    - 正式 `current` 替换只由**纯 `RL` 模型门**决定；
@@ -499,6 +501,8 @@
 - `runtime_data/tmp/stable_reward_regression_v2_draft_20260525.md`
 - `runtime_data/tmp/trend_reward_regression_v1_draft_20260525.md`
 - `runtime_data/tmp/explorer_reward_regression_v1_1_draft_20260525.md`
+- `runtime_data/tmp/pre_rl_trader_cross_year_compare_18w_v3_20260524.json`
+- `runtime_data/tmp/opportunistic_frontrow_holding_profile_20260518.json`
 
 当前统一读法：
 
@@ -519,6 +523,78 @@
    - 已有本地数据支持：
      - `20d > 10d > 5d`
      - `60d` 保留为修复续航参考
+
+### A1. 跨年持有目标与当前 RL 本体行为的差距（2026-05-26 收口）
+
+这一节固定当前最重要的一条统一口径：
+
+- 上面的 `5d / 10d / 20d / 60d` 读法，不是“固定持有 N 天规则”；
+- 它是后续 `reward / 训练参数 / model gate / business advisory` 必须共用的风格目标；
+- 以后再谈 RL 参数或奖励修订，默认先回答：
+  - 当前 trader 想主要赚哪一段的钱；
+  - 当前 RL 本体行为离这段钱有多远；
+  - 这次修订是让行为更接近目标，还是更偏离目标。
+
+当前已由本地三年只读数据与 RL-only run 共同支持的第一版结论：
+
+1. `stable`
+   - 跨年目标持有表达：
+     - `20d > 10d > 5d`
+     - `60d` 只保留为利润保留参考，不升格为主目标
+   - 当前 RL-only 连续持有 run（近端正式主读口）：
+     - 平均约 `1.364d`
+     - 最长 `4d`
+     - `run<=2d` 占比约 `87.9%`
+   - 结论：
+     - 当前 RL 本体显著短于目标风格；
+     - 后续 reward / 参数修订应优先服务“少卖早、把中期利润更多留住”。
+
+2. `trend`
+   - 跨年目标持有表达：
+     - `20d ~= 10d > 5d`
+     - `60d` 保留为趋势续航参考，但不压成唯一目标
+   - 当前 RL-only 连续持有 run（近端正式主读口）：
+     - 平均约 `1.070d`
+     - 最长 `3d`
+     - `run<=2d` 占比约 `97.7%`
+   - 结论：
+     - 当前 RL 本体同样显著短于目标风格；
+     - 后续修订重点不是一味拉长，而是让它更会拿 `10d / 20d` 的真趋势，少吃假突破回吐。
+
+3. `opportunistic`
+   - 跨年目标持有表达：
+     - `10d > 5d > 20d`
+     - 允许少量 `20d` 参考，用来防止把真龙头统一卖太早
+   - 当前 RL-only 连续持有 run（近端正式主读口）：
+     - 平均约 `1.061d`
+     - 最长 `2d`
+     - `run<=2d` 占比 `100%`
+   - 结论：
+     - 它是当前 4 个 trader 里唯一“明显偏短”仍与风格方向不冲突的角色；
+     - 但当前 RL 本体仍比 `10d` 主机会窗更短，后续修订应回答“如何在不乱动的前提下，更接近高赔率机会窗”，而不是简单把它做成统一快进快出。
+
+4. `explorer`
+   - 跨年目标持有表达：
+     - `20d > 10d > 5d`
+     - `60d` 保留为修复续航参考
+   - 当前 RL-only 连续持有 run（近端正式主读口）：
+     - 平均约 `1.654d`
+     - 最长 `4d`
+     - `run<=2d` 占比约 `84.6%`
+   - 结论：
+     - 当前 RL 本体明显短于“修复确认后给时间”的目标；
+     - 后续 reward / 参数修订应优先服务“试对后别太快切走”，而不是把它继续压成短打。
+
+### A2. 从现在开始固定的统一纪律
+
+1. 跨年持有目标，是正式设计目标，不是一次性研究备注。
+2. `reward / 训练参数 / model gate / business advisory` 必须共用这一组目标窗口。
+3. 后续若 RL-only 连续持有 run 与目标窗口长期明显背离，优先解释为：
+   - reward 主目标不够强；
+   - 或训练参数把风格冲淡；
+   - 不能直接把门禁改回统一长窗或统一短窗。
+4. 不把这组窗口目标写成“硬性持有满 N 天才允许卖”。
+5. 不允许 downstream 业务噪音反过来重定义 trader 风格本体。
 
 ### B. 第一版窗口策略建议
 
@@ -581,7 +657,8 @@
 
 3. 真实持有证据目前最硬的是 `opportunistic`
    - 已有只读证据支持：
-     - 连续持有 run 最长只有 `3d`
+     - 近端正式主读口下，连续持有 run 最长只有 `2d`
+     - 更早期 reset/archive 读法里曾见到 `3d` 上限，但结论一致：真实 run 仍极短
      - `>=5d` 命中为 `0`
    - 因此：
      - `opportunistic` 若继续由 `120d/730d` 主导晋级，和真实业务语义明显脱节。
@@ -1191,7 +1268,6 @@
 2. `challenger_summary` 层
    - **已由代码支持的结论**
      - 当前 `challenger_compare_summary` 只稳定产出：
-       - `long_horizon_window_days = 730`
        - `recent_horizon_window_days = 120`
        - `recent_profitability_*`
        - `recent_compare_status`
@@ -1698,17 +1774,36 @@
 
 #### 8.4C 补偿条件
 
-进入 `compensation_band` 后，不使用单一比值，而是要求同时满足：
+进入 `compensation_band` 后，正式口径改成“收益优先，但必须证明这段新增回撤买得值”，而不是继续把 `RAR delta >= 0` 当单独硬门。
+
+后续同一批 compare 产物里，必须使用同一窗口、同一 fee 后收益口径、同一回撤统计口径，统一读取下面 4 组值：
+
+1. `profitability_after_fee_delta`
+2. `primary_window_profitability_after_fee_delta`
+3. `max_drawdown_degradation`
+4. `risk_adjusted_return_delta`
+
+其中第 `4` 项保留，但默认降级为辅助参考，不再单独一票否决。
+
+正式通过条件改成同时满足：
 
 1. `profitability_after_fee_delta >= required_profit_delta`
 2. `primary_window_profitability_after_fee_delta >= required_primary_delta`
-3. `risk_adjusted_return_delta >= required_rar_delta`
+3. `profit_per_drawdown = profitability_after_fee_delta / max_drawdown_degradation >= required_profit_per_drawdown`
+4. `risk_adjusted_return_delta >= required_rar_floor`
+
+其中：
+
+- `required_rar_floor` 默认只做“不能明显塌方”的地板；
+- 不再要求所有 trader 都必须 `RAR delta >= 0`
+- 当收益明显更高、主窗口也更强、且回撤恶化仍在补偿带内时，允许 `RAR` 小幅负值，但不允许出现材料性塌陷。
 
 人话：
 
 - 不只看“总收益是不是更高”；
 - 还要看“是不是更会赚该 trader 本来该赚的钱”；
-- 同时避免用更深回撤换一点虚胖收益。
+- 还要看“每多承受 1 单位回撤，换回来的收益到底值不值”；
+- `RAR` 继续保留，但只负责防明显失真，不再压掉“整体更赚钱、代价也合理”的 challenger。
 
 #### 8.4D `recent_cliff_floor` 重新落地原则
 
@@ -1745,7 +1840,8 @@
 - 当 `0.03 < 回撤恶化 <= 0.06` 时，要求：
   - `fee 后总收益增量 >= +0.12`
   - `20d 主窗口增量 >= +0.03`
-  - `RAR delta >= 0.0`
+  - `profit_per_drawdown >= 2.0`
+  - `RAR delta >= -0.02`
 
 当前样本判断：
 
@@ -1759,12 +1855,13 @@
 - 当 `0.03 < 回撤恶化 <= 0.07` 时，要求：
   - `fee 后总收益增量 >= +0.18`
   - `20d 主窗口增量 >= +0.06`
-  - `RAR delta >= 0.0`
+  - `profit_per_drawdown >= 2.2`
+  - `RAR delta >= -0.015`
 
 当前样本判断：
 
-- 本轮 `trend` 的 `RAR delta` 仍为负；
-- 因此即使进入补偿带，也不应自动放行。
+- `trend` 仍不适合因为长窗更高就自动放行；
+- 关键不是把 `RAR` 单项卡死，而是要求它在 `10d / 20d` 主风格窗口里也更强，且收益/回撤交换比达标。
 
 #### 8.5C `explorer`
 
@@ -1773,7 +1870,8 @@
 - 当 `0.04 < 回撤恶化 <= 0.08` 时，要求：
   - `fee 后总收益增量 >= +0.18`
   - `20d 主窗口增量 >= +0.08`
-  - `RAR delta >= 0.0`
+  - `profit_per_drawdown >= 2.0`
+  - `RAR delta >= -0.03`
 
 当前样本判断：
 
@@ -1791,6 +1889,11 @@
 
 - 本轮它的核心主窗口先退化；
 - 不应靠长一点窗口更赚钱来覆盖其风格主门失败。
+
+补充固定纪律：
+
+- `opportunistic` 的回撤判断继续服务于“别突然大亏”，不是服务于“只要长窗更高就能翻案”；
+- 只有当 `10d` 主窗口先转正后，才允许再讨论回撤补偿带是否需要放入第二层比较。
 
 #### 8.5E `score_delta_min` 重标定要求
 
@@ -2075,7 +2178,7 @@
 当前下一步重点看 5 个问题：
 
 1. `stable` 是否应被视为“合理收益放大 + 可接受回撤增量”
-2. `trend` 是否应继续要求 `RAR delta >= 0`
+2. `trend` 的 `required_rar_floor` 是否仍偏紧，还是应继续保持“只防塌、不单独卡死”
 3. `explorer` 的 `soft_tol / hard_cap` 是否过宽
 4. 当前固定窗口区间是否足够简单、稳定、可维护
 5. 是否接受本卡“不重训、先重判”的落地顺序

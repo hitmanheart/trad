@@ -16,8 +16,10 @@
 - 当前正式赚钱验收链：`formal training -> plan export -> offline_eval -> promotion_evidence / phase25`。
 - 当前正式 `model_gate` 入口仍在 `zservices/training/rl_training_runtime_promotion.py`，默认 `model_gate_version=rl_model_gate_v2`；自 `2026-05-26` 起，该实现已吸收 `V3-card-1`：
   - trader-aware `window_score_ranges`
+  - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取
   - `soft_tol + hard_cap + compensation` 回撤联动门
   - `120d recent market window` 降级为 `business_advisory` 只读提示，不再作为正式硬门
+  - `730d long horizon` 退出训练页主表，只保留为训练窗口 / manifest metadata reference
   - 对历史 run 的只读重判统一走 `tools/replay_model_gate_v3.py`
 
 ## 3）当前结构与边界

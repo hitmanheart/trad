@@ -2453,7 +2453,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `V2` 当前正式口径：
             - `model_gate` 主门只消费按 trader 风格映射后的 `5d / 10d / 20d / 60d` 窗口收益、回撤、胜率、RAR、成本
             - `120d recent market window` 只保留在 `business_advisory`，不再硬阻断 `current` 替换
-            - `730d long horizon` 继续保留为训练窗口 / manifest / UI reference，不再进入正式 `model_gate`
+            - `730d long horizon` 继续保留为训练窗口 / manifest metadata reference，不再进入正式 `model_gate`，也不再作为训练页主表字段
             - 但仍只允许使用现有稳定管线字段：
               - 长周期 fee 后收益
               - `current_market_window_days=120` 的 recent fee 后收益
@@ -2463,6 +2463,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
               - 交易成本 / 换手
             - 自 `2026-05-26` 起，`V3-card-1` 已并入该默认实现：
               - `primary / secondary / tertiary` 窗口收益改读 trader-aware `window_score_ranges`
+              - `max_drawdown / win_rate / RAR / turnover_cost` 也按 trader `primary window` 读取，不再回退成根节点总窗口硬门
               - 回撤主门改为 `soft_tol + hard_cap + compensation`
               - `120d recent market window` 继续只保留在 `business_advisory`，不再以统一负向 floor 硬阻断 `model_gate`
               - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
@@ -2473,6 +2474,12 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
               - `trend`：`10d / 20d`
               - `opportunistic`：`10d`
               - `explorer`：`20d`
+            - 自 `2026-05-26` 起，仓库统一补充一条更明确的跨年目标持有窗口读法，供 reward / 训练参数 / gate / advisory 共用：
+              - `stable`：`20d > 10d > 5d`，`60d` 只做利润保留参考
+              - `trend`：`20d ~= 10d > 5d`，`60d` 做趋势续航参考
+              - `opportunistic`：`10d > 5d > 20d`
+              - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
+            - 上面这组窗口是正式设计目标，不是“固定持有 N 天规则”；后续若训练行为与其长期背离，优先解释为 reward / 参数表达仍未对齐，不允许反过来用统一长窗或统一短窗重写 trader 风格。
             - 在 `V2` 未正式开工前，任何 `10d / 20d / 60d` 门禁窗口都只能读作契约目标，不得冒充当前代码事实。
         - `stable/explorer` 的 D2 tuning 入口只允许作为人工研究入口，不自动触发、不属于正式 scheduler 默认任务；历史 probe / 一次性夜跑脚本不得恢复为允许入口。
         - `D2-action` 开工后，`metrics.eval.action_diagnostics` 还必须允许只读补 `action_space_summary`：建议至少回答“动作输出主要落在哪些目标仓位区间、是否频繁贴边、平均调整幅度大概多少”。其中：

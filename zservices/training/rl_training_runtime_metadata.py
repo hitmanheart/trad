@@ -5,6 +5,15 @@
 - 承载 `rl_training_runtime.py` 中 optimization context、manifest/result payload 相关纯 helper；
 - 保持 `zservices/training/rl_training_runtime.py` 作为 Trader RL 正式训练入口；
 - 不改变模型训练、晋级门禁、manifest 字段、latest/history 路径或 registry 落盘语义。
+
+补充统一口径（2026-05-26）：
+- 本文件里各 trader 的 reward candidate pack，只能服务于仓库统一认可的跨年目标持有窗口；
+- 当前固定目标：
+  - `stable`：`20d > 10d > 5d`，`60d` 只做利润保留参考
+  - `trend`：`20d ~= 10d > 5d`，`60d` 做趋势续航参考
+  - `opportunistic`：`10d > 5d > 20d`
+  - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
+- 这些窗口是 reward / 训练参数 / model gate 的共同设计目标，不是固定持有天数规则。
 """
 
 from __future__ import annotations
@@ -51,6 +60,8 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
 READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
+# 设计提醒：下面各 pack 的多周期权重，只允许朝统一跨年目标窗口靠拢，
+# 不允许因为当前 RL 本体 run 偏短，就反过来把 trader 风格写窄。
 _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
     "opportunistic_reward_regression_v1": {
         "target_trader": "opportunistic",

@@ -79,6 +79,8 @@ class ExplorerTrader(TraderRuntimeBase):
       `prepare_data / create_environment / train_model` 占位壳；
     - 其中 `generate_signals(...)` 当前只用于历史兼容 / 局部诊断 / 测试闭环，
       不是正式 team plan 主链里的默认主脑。
+    - 正式跨年目标持有窗口（供风格理解，不是固定持有规则）：
+      `20d > 10d > 5d`，`60d` 做修复续航参考。
     """
 
     TRADER_TYPE = "explorer"

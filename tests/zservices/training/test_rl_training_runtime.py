@@ -1056,13 +1056,19 @@ def test_apply_training_release_gate_uses_stable_primary_window_from_trader_wind
             "evidence_gate_passed": True,
             "profitability_after_fee": 0.20,
             "recent_profitability_after_fee": 0.01,
-            "max_drawdown_mean": -0.09,
-            "risk_adjusted_return_mean": 1.20,
-            "win_rate_mean": 0.58,
-            "turnover_cost_ratio": 0.0010,
+            "max_drawdown_mean": -0.22,
+            "risk_adjusted_return_mean": 0.40,
+            "win_rate_mean": 0.45,
+            "turnover_cost_ratio": 0.0040,
             "trader_window_eval_summaries": {
                 "window_10d": {"profitability_after_fee": 0.11},
-                "window_20d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.18,
+                    "max_drawdown_mean": -0.09,
+                    "risk_adjusted_return_mean": 1.20,
+                    "win_rate_mean": 0.58,
+                    "turnover_cost_ratio": 0.0010,
+                },
                 "window_60d": {"profitability_after_fee": 0.14},
             },
         },
@@ -1081,7 +1087,13 @@ def test_apply_training_release_gate_uses_stable_primary_window_from_trader_wind
                 "turnover_cost_ratio": 0.0010,
                 "trader_window_eval_summaries": {
                     "window_10d": {"profitability_after_fee": 0.09},
-                    "window_20d": {"profitability_after_fee": 0.10},
+                    "window_20d": {
+                        "profitability_after_fee": 0.10,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 1.10,
+                        "win_rate_mean": 0.56,
+                        "turnover_cost_ratio": 0.0010,
+                    },
                     "window_60d": {"profitability_after_fee": 0.08},
                 },
             },
@@ -1098,12 +1110,20 @@ def test_apply_training_release_gate_uses_stable_primary_window_from_trader_wind
     model_breakdown = decision.get("model_gate_metric_breakdown") or {}
     primary_score = model_breakdown.get("primary_window_profitability_after_fee_score") or {}
     secondary_score = model_breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    max_drawdown_score = model_breakdown.get("max_drawdown_score") or {}
+    rar_score = model_breakdown.get("sharpe_or_risk_adjusted_return_score") or {}
+    win_rate_score = model_breakdown.get("win_rate_score") or {}
     gate_profile = model_breakdown.get("gate_profile") or {}
     deltas = model_breakdown.get("deltas") or {}
     assert primary_score.get("window_key") == "window_20d"
     assert secondary_score.get("window_key") == "window_10d"
+    assert max_drawdown_score.get("challenger_source") == "window_20d.max_drawdown_mean"
+    assert float(max_drawdown_score.get("challenger_value") or 0.0) == pytest.approx(-0.09)
+    assert rar_score.get("challenger_source") == "window_20d.risk_adjusted_return_mean"
+    assert win_rate_score.get("challenger_source") == "window_20d.win_rate_mean"
     assert gate_profile.get("window_metric_keys", {}).get("primary") == "window_20d"
     assert float(deltas.get("primary_window_profitability_after_fee") or 0.0) == pytest.approx(0.08)
+    assert float(deltas.get("max_drawdown_mean") or 0.0) == pytest.approx(0.01)
 
 
 def test_apply_training_release_gate_blocks_when_opportunistic_primary_window_lags() -> None:
@@ -1288,7 +1308,7 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_field
     assert challenger_compare_summary["trader_type"] == ""
     assert challenger_compare_summary["recent_profitability_after_fee"] == pytest.approx(0.03)
     assert challenger_compare_summary["recent_profitability_after_fee_source"] == "eval_metrics.profitability_after_fee"
-    assert challenger_compare_summary["long_horizon_window_days"] == 730
+    assert "long_horizon_window_days" not in challenger_compare_summary
     assert challenger_compare_summary["recent_horizon_window_days"] == 120
     assert challenger_compare_summary["recent_compare_status"] == "ready"
     trader_window_summaries = challenger_compare_summary["trader_window_eval_summaries"]

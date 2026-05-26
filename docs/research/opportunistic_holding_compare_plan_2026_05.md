@@ -611,6 +611,10 @@ candidate 只做一条候选：
      - `2025-03-11 -> 2026-04-17` 共 `186` 个交易日
      - opportunistic 连续持有 run 最长只有 `3` 天
      - `>=5` 天 run 数仍是 `0`
+     - 补充统一口径：
+       - 若按当前正式主读口 `local_intended_target_position_before_position_sizing` 看近端 RL-only run，
+         上限已进一步收紧到 `2d`；
+       - 因而本文件与后续统一契约并不冲突，二者共同结论仍是“真实 run 极短，不支持把它读成统一长持风格”。
    - 再补“真实买后若机械多拿”的只读对照后，也要同步收紧结论：
      - 用 `reset_archive` 的 opportunistic 真实持仓 run，结合本地 `stock_daily` 日线，对每次真实买入做“实际退出 vs 多持到 `5/10/15` 个交易日开盘”的对照
      - 在当前已买到的样本里：

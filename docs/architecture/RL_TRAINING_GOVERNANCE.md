@@ -217,15 +217,35 @@
 | `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | `V1` 先按 trader 独立 profile；`V2` 再落 `10d` 主窗口与低权重 `5d / 20d` | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
 | `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | `V1` 先按 trader 独立 profile；`V2` 再落 `20d` 主窗口与 `10d / 60d` 修复参考 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
 
+补充一条自 `2026-05-26` 起固定的统一设计口径：
+
+- 上表里的 `5d / 10d / 20d / 60d`，不是“固定持有 N 天规则”；
+- 它们是后续 `reward / 训练参数 / model_gate / business_advisory` 必须共用的目标持有表达；
+- 当前正式建议固定为：
+  - `stable`：`20d > 10d > 5d`，`60d` 只做利润保留参考
+  - `trend`：`20d ~= 10d > 5d`，`60d` 做趋势续航参考
+  - `opportunistic`：`10d > 5d > 20d`
+  - `explorer`：`20d > 10d > 5d`，`60d` 做修复续航参考
+- 后续若调 reward 或训练参数，默认目标是让 RL 本体行为更接近这组窗口，而不是让 gate 反过来迁就当前短跑行为。
+
+当前已知的 RL-only 行为偏差也一并固定下来，作为后续参数修订的起点：
+
+- `stable`：平均连续持有约 `1.364d`，明显短于目标
+- `trend`：平均连续持有约 `1.070d`，明显短于目标
+- `opportunistic`：平均连续持有约 `1.061d`，方向最接近“偏短”，但仍短于 `10d` 主机会窗
+- `explorer`：平均连续持有约 `1.654d`，明显短于“修复确认后给时间”的目标
+
 当前统一纪律：
 
 - 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
   - 主门只消费按 trader 风格映射后的 `5d / 10d / 20d / 60d` 窗口收益、回撤、胜率、RAR、成本
   - `120d recent market window` 只保留在 `business_advisory`
-  - `730d long horizon` 只保留为训练窗口 / manifest / UI reference，不再参与正式 `model_gate` 计分或硬阻断
+  - `730d long horizon` 只保留为训练窗口 / manifest metadata reference，不再参与正式 `model_gate` 计分或硬阻断，也不再作为训练页主表字段
   - 自 `2026-05-26` 起，`V3-card-1` 已进入该默认主门实现：
     - `primary / secondary / tertiary` 窗口收益改读独立 `window_score_ranges`
+    - `max_drawdown / win_rate / RAR / turnover_cost` 也改按 trader `primary window` 读取，不再回退成根节点总窗口硬门
     - 回撤主门从单一 `max_drawdown_degrade_tolerance` 升级为 `soft_tol + hard_cap + compensation`
+    - `compensation` 的默认读法改为：主窗口先更强、总收益明显更高、收益/回撤交换比达标、`RAR` 只做防塌地板
     - `120d recent market window` 继续只留在 `business_advisory`，不再作为 `model_gate` 硬失败
     - 只读重判入口固定为 `tools/replay_model_gate_v3.py`
 

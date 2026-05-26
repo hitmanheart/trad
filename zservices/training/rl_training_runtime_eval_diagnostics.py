@@ -102,9 +102,6 @@ def _build_post_eval_gate_and_compare_payloads(
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
-    challenger_compare_summary["long_horizon_window_days"] = int(
-        (curriculum_plan or {}).get("long_cycle_window_days") or 0
-    )
     challenger_compare_summary["recent_horizon_window_days"] = int(
         (curriculum_plan or {}).get("current_market_window_days") or 0
     )
