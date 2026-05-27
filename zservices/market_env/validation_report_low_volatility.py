@@ -870,13 +870,13 @@ def _build_low_volatility_trend_label_boundary_repair_plan_review(
             "candidate_rows_only_use_same_day_or_past_features_for_classification_design",
             "future_return_and_drawdown_only_for_history_validation",
             "formal_promotion_requires_new_label_contract_version_manifest_and_consumer_review",
-            "fallback_must_be_model_unavailable_or_low_reliability_not_normal_prediction",
+            "degraded_read_must_be_model_unavailable_or_low_reliability_not_normal_prediction",
         ],
-        "fallback_policy": {
+        "degraded_read_policy": {
             "can_remove_as_normal_judgment": True,
             "runtime_change_in_this_review": False,
             "recommended_future_state": "model_unavailable_or_low_reliability",
-            "business_read": "fallback 只能表示模型能力不可用或低可靠，不能表示可交易环境。",
+            "business_read": "degraded read 只能表示模型能力不可用或低可靠，不能表示可交易环境。",
         },
         "recommended_next_step": (
             "先做只读标签边界候选回放，验证 downtrend_low_volatility_boundary 与 "
@@ -1163,7 +1163,7 @@ def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
                 "downtrend_low_volatility_boundary_readonly 只能保留为只读风险提示。"
             ),
             "fallback_read": (
-                "fallback 仍应读作模型不可用或低可靠，不应参与解释年度反转。"
+                "degraded read 仍应读作模型不可用或低可靠的降级读取，不应参与解释年度反转。"
             ),
         },
         "recommended_next_step": (
@@ -1803,9 +1803,9 @@ def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dic
             "manifest_with_latest_history_and_source_evidence",
             "consumer_contract_migration_plan",
             "shadow_backtest_and_no_write_validation_report",
-            "fallback_to_current_formal_market_environment",
+            "degraded_read_to_current_formal_market_environment",
         ],
-        "fallback_before_promotion": (
+        "degraded_read_before_promotion": (
             "正式 market_environment、训练 target、RL observation/reward/action/label、订单、仓位、"
             "Team Gate 均保持旧口径；P10 只输出治理建议。"
         ),

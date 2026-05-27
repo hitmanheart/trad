@@ -801,7 +801,7 @@ def _build_trader_report(
                     "insufficient_samples"
                     if trader_model_readiness == HELD_ACTION_MODEL_READINESS_INSUFFICIENT
                     else (
-                        "missing_supervised_shadow_model"
+                        "missing_supervised_shadow_model_degraded_read"
                         if supervised_mode_active
                         else ""
                     )

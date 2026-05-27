@@ -259,7 +259,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert "trader_intended_target_position" not in payload["results"]["buy_path_dilution"]["rows"][0]
     assert "trader_intended_target_position_source" not in payload["results"]["buy_path_dilution"]["rows"][0]
     assert payload["results"]["buy_path_dilution"]["rows"][0]["legacy_learning_intent_fallback_policy"] == (
-        "local_fields_required_legacy_fields_unsupported"
+        "local_fields_required_legacy_fields_readonly_compat_only"
     )
     assert payload["results"]["buy_path_dilution"]["rows"][0]["learning_intent_behavior_source"] == (
         "learning_intent_successor_v1"

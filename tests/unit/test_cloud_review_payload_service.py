@@ -1014,7 +1014,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert overview["step_c_field_matrix"]["by_field"]["effective_scores"]["field_status"] == (
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
-    assert "fallback_to_original_effective_scores" in overview["step_c_field_matrix"]["by_field"][
+    assert "degraded_trace_to_original_effective_scores" in overview["step_c_field_matrix"]["by_field"][
         "effective_scores"
     ]["served_capabilities"]
     assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == (

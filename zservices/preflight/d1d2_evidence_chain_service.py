@@ -94,7 +94,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
     try:
         cal = get_calendar_service()
     except (ImportError, AttributeError, RuntimeError) as exc:
-        diag["status"] = "fallback"
+        diag["status"] = "degraded_read"
         diag["reason"] = f"calendar_unavailable:{exc}"
         return requested, diag
 
@@ -108,7 +108,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
         except (AttributeError, TypeError, ValueError):
             continue
 
-    diag["status"] = "fallback"
+    diag["status"] = "degraded_read"
     diag["reason"] = "no_trading_day_confirmed_in_dirs"
     diag["resolved_window_end_day"] = requested
     return requested, diag
@@ -134,7 +134,7 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
             diag2 = {
                 "facts_only": True,
                 "plan_root": str(plan_root.as_posix()),
-                "status": "fallback_from_explicit_non_trading_day",
+                "status": "degraded_read_from_explicit_non_trading_day",
                 "reason": "explicit_as_of_is_non_trading_day",
                 "requested_as_of_date": as_of_arg,
                 "resolved_window_end_day": resolved,

@@ -1043,8 +1043,9 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
 - ruff
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
-- mypy
+- mypy（迁移期弱门禁）
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
+  - 当前根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此该命令不能视为全仓 strict 类型质量证明；治理计划见 `fix-mypy-1.md`。
 - pytest（全量）
   - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
   - 人话：这是唯一正式默认验收口径，保留 `pytest.ini` 里的 timeout / coverage / branch 统计。

@@ -415,7 +415,7 @@ def test_generate_held_action_score_report_keeps_four_traders_under_one_supervis
     assert stable_payload["model_readiness"] == "insufficient_samples"
     assert stable_payload["fallback_reason"] == "insufficient_samples"
     stable_action = stable_payload["actions"][0]
-    assert stable_action["score_source"] == "supervised_pending_rule_fallback"
+    assert stable_action["score_source"] == "supervised_pending_rule_degraded_read"
     assert stable_action["formal_candidate_allowed"] is False
     assert stable_action["formal_candidate_mode"] == "same_direction_only"
 

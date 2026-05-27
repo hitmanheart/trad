@@ -117,7 +117,7 @@ def _resolve_intended_target_for_diagnostics(signal: dict[str, Any]) -> tuple[fl
         return candidate, source
     target = _f(signal.get("target_position"))
     if target is not None:
-        return target, "target_position_fallback"
+        return target, "target_position_degraded_read"
     return None, "missing"
 
 
@@ -780,7 +780,7 @@ def _build_buy_path_dilution(
                 "current_position": current_position,
                 "local_intended_target_position_before_position_sizing": intended,
                 "local_intended_target_position_source": str(intended_source),
-                "legacy_learning_intent_fallback_policy": "local_fields_required_legacy_fields_unsupported",
+                "legacy_learning_intent_fallback_policy": "local_fields_required_legacy_fields_readonly_compat_only",
                 "learning_intent_behavior_source": str(item.get("learning_intent_behavior_source") or ""),
                 "final_target_position": final_target,
                 "desired_delta_position": desired_delta,

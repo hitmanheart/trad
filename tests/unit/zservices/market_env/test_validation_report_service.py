@@ -1303,7 +1303,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     model_policy = confidence_repair.get("model_change_policy") or {}
     assert model_policy.get("current_model_change_allowed") is False
     assert model_policy.get("current_parameter_tuning_allowed") is False
-    assert "fallback" in str(model_policy.get("fallback_read") or "")
+    assert "degraded read" in str(model_policy.get("fallback_read") or "")
     assert "rl_observation_space_change" in (
         confidence_repair.get("must_not_read_as") or []
     )
@@ -3729,9 +3729,10 @@ def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_
     candidate_ids = {str(row.get("candidate_id") or "") for row in rows}
     assert "downtrend_low_volatility_boundary_readonly" in candidate_ids
     assert "rebound_or_calm_neutral_low_volatility_boundary_readonly" in candidate_ids
-    fallback = review.get("fallback_policy") or {}
-    assert fallback.get("can_remove_as_normal_judgment") is True
-    assert fallback.get("runtime_change_in_this_review") is False
+    degraded_read = review.get("degraded_read_policy") or {}
+    assert degraded_read.get("can_remove_as_normal_judgment") is True
+    assert degraded_read.get("runtime_change_in_this_review") is False
+    assert "degraded read" in str(degraded_read.get("business_read") or "")
     assert "new_training_label_contract" in (review.get("must_not_read_as") or [])
 
 

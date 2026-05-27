@@ -763,4 +763,4 @@ def test_lgbm_ranker_retains_ranker_result_with_degraded_style_fit_when_supervis
     by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
     assert by_symbol["AAA"]["score_final"] == 1.0
     assert by_symbol["CCC"]["score_final"] == 0.0
-    assert by_symbol["CCC"]["score_style_fit_source"] == "missing_supervised_shadow_model"
+    assert by_symbol["CCC"]["score_style_fit_source"] == "missing_supervised_shadow_model_degraded_read"

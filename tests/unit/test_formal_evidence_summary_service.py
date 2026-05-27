@@ -3749,7 +3749,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert step_c_matrix["by_field"]["effective_scores"]["deletion_policy"] == (
         "not_deletable_after_strength_wiring_ready_for_bounded_transfer_review_only"
     )
-    assert "fallback_to_original_effective_scores" in step_c_matrix["by_field"]["effective_scores"][
+    assert "degraded_trace_to_original_effective_scores" in step_c_matrix["by_field"]["effective_scores"][
         "served_capabilities"
     ]
     assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == (

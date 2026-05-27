@@ -982,7 +982,7 @@ def _build_probability_distribution_shape_review(
         if model_rate >= 0.80 and (flat_rate >= 0.50 or entropy_mean >= 0.90):
             compression_driver = "model_probability_flat_or_ambiguous"
         elif fallback_rate >= 0.30:
-            compression_driver = "fallback_or_missing_probability_dominates"
+            compression_driver = "degraded_or_missing_probability_dominates"
         elif model_rate >= 0.80:
             compression_driver = "model_predict_proba_dominates_low_confidence"
         else:
@@ -3788,7 +3788,7 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
             "promotion_condition": (
                 "只有修复维度被历史窗口、跨指数和旁证稳定支持后，才另起 feature/label/model 契约。"
             ),
-            "fallback_read": "fallback 若出现只能视为业务能力不可靠证据，不得用来包装成可交易能力。",
+            "fallback_read": "degraded read 若出现只能视为业务能力不可靠证据，不得用来包装成可交易能力。",
         },
         "formal_consumers": [],
         "shadow_or_research_consumers": [

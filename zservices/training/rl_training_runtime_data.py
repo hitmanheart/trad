@@ -825,7 +825,7 @@ def _resolve_training_selection_pools(
     if not universe_symbols:
         universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
         if universe_symbols:
-            universe_source = "local_daily_dir_fallback"
+            universe_source = "local_daily_dir_degraded_read"
 
     candidate_path = meta.get("candidate_snapshot_path")
     candidate_snapshot_facts = _load_candidate_snapshot_facts(

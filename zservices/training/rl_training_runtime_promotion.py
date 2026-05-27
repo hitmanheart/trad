@@ -195,8 +195,8 @@ def _resolve_recent_profitability_metric(summary: dict[str, Any]) -> tuple[float
         return float(recent_profitability_after_fee), "recent_profitability_after_fee"
     profitability_after_fee = summary.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
-        return float(profitability_after_fee), "profitability_after_fee_fallback"
-    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean_fallback"
+        return float(profitability_after_fee), "profitability_after_fee_degraded_read"
+    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean_degraded_read"
 
 
 def _compute_compare_score_with_details(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> tuple[float, str]:

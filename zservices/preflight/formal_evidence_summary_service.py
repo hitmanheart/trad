@@ -64,12 +64,12 @@ _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
         "served_capabilities": [
             "confidence_raw_strength_effective_selection_score_supply",
             "plan_signal_explanation",
-            "fallback_to_original_effective_scores",
+            "degraded_trace_to_original_effective_scores",
         ],
         "retention_reasons": [
             "effective_scores_rank_based_only_replaces_narrow_strength_explanation",
             "orders_positions_reward_observation_action_space_training_label_must_stay_unchanged",
-            "original_effective_scores_remains_fallback_and_audit_source",
+            "original_effective_scores_remains_degraded_trace_and_audit_source",
         ],
         "deletion_policy": "not_deletable_after_strength_wiring_ready_for_bounded_transfer_review_only",
         "human_read": "effective_scores 可让 rank-based 强弱解释接班一小段，但原字段仍是正式输入、回退和审计来源。",
@@ -86,11 +86,11 @@ _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
         ],
         "retention_reasons": [
             "candidate_order_owner_handoff_applied_but_field_trace_still_required",
-            "remaining_step_c_brief_and_fallback_consumers_still_need_original_context",
+            "remaining_step_c_brief_and_compat_consumers_still_need_original_context",
             "field_deletion_not_released_until_remaining_consumers_are_cleaned",
         ],
         "deletion_policy": "formal_owner_handoff_applied_but_field_not_deletable_until_remaining_consumers_cleanup",
-        "human_read": "ranked_symbols 候选顺序 owner 已可由 successor 接手；字段仍服务留痕、Step C/brief/fallback，当前不能删。",
+        "human_read": "ranked_symbols 候选顺序 owner 已可由 successor 接手；字段仍服务留痕、Step C/brief/兼容读取，当前不能删。",
     },
 }
 _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD: dict[str, str] = {

@@ -34,7 +34,7 @@ HELD_ACTION_MODEL_READINESS_PENDING = "pending_training"
 HELD_ACTION_MODEL_READINESS_STALE = "stale_previous_version_kept"
 HELD_ACTION_SCORE_SOURCE_RULE = "rule_shadow_baseline"
 HELD_ACTION_SCORE_SOURCE_SUPERVISED = "supervised_shadow_model"
-HELD_ACTION_SCORE_SOURCE_SUPERVISED_PENDING = "supervised_pending_rule_fallback"
+HELD_ACTION_SCORE_SOURCE_SUPERVISED_PENDING = "supervised_pending_rule_degraded_read"
 _COMMON_FEATURE_COLS = [
     "confidence_0_1",
     "urgency_0_1",

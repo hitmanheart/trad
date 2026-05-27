@@ -715,6 +715,11 @@ def test_apply_training_release_gate_promoted_uses_model_gate_not_legacy_release
             "risk_adjusted_return_mean": 0.72,
             "win_rate_mean": 0.58,
             "turnover_cost_ratio": 0.0015,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.14},
+                "window_10d": {"profitability_after_fee": 0.15},
+                "window_20d": {"profitability_after_fee": 0.13},
+            },
         },
         incumbent_candidate={
             "artifact_id": "artifact_old",
@@ -729,6 +734,11 @@ def test_apply_training_release_gate_promoted_uses_model_gate_not_legacy_release
                 "risk_adjusted_return_mean": 0.68,
                 "win_rate_mean": 0.58,
                 "turnover_cost_ratio": 0.0015,
+                "trader_window_eval_summaries": {
+                    "window_5d": {"profitability_after_fee": 0.10},
+                    "window_10d": {"profitability_after_fee": 0.10},
+                    "window_20d": {"profitability_after_fee": 0.10},
+                },
             },
         },
         compare_cfg={
@@ -1046,7 +1056,7 @@ def test_evaluate_promotion_decision_uses_same_drawdown_compensation_rule_as_mod
     max_drawdown_gate = model_breakdown.get("max_drawdown_gate") or {}
     assert bool(max_drawdown_gate.get("passed")) is True
     assert bool(max_drawdown_gate.get("in_compensation_band")) is True
-    assert float(((max_drawdown_gate.get("observed") or {}).get("profit_per_drawdown") or 0.0)) == pytest.approx(3.2)
+    assert float((max_drawdown_gate.get("observed") or {}).get("profit_per_drawdown") or 0.0) == pytest.approx(3.2)
 
 
 def test_apply_training_release_gate_v2_blocks_when_profit_per_drawdown_not_worth_it_for_explorer() -> None:

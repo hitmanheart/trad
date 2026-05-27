@@ -496,7 +496,7 @@ def _extract_trader_row(
             symbol=symbol,
             as_of_date=as_of_date,
         )
-        score_source = "missing_supervised_shadow_model"
+        score_source = "missing_supervised_shadow_model_degraded_read"
         raw_model_score = None
         raw_percentile = None
         model_path = ""

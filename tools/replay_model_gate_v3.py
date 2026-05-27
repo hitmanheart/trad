@@ -24,6 +24,14 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _optional_float(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) else None
+
+
 def _host_path_from_container_path(raw: str) -> Path:
     path_s = str(raw or "").strip()
     if path_s.startswith("/app/"):
@@ -72,10 +80,8 @@ def _resolve_manifest_paths(*, manifest_paths: list[str], cycle_id: str, trainin
                 obj = _read_json(manifest_path)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
                 continue
-            metadata = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
-            optimization_context = (
-                metadata.get("optimization_context") if isinstance(metadata.get("optimization_context"), dict) else {}
-            )
+            metadata = _as_dict(obj.get("metadata"))
+            optimization_context = _as_dict(metadata.get("optimization_context"))
             candidate_cycle_id = str(
                 optimization_context.get("scratch_challenger_cycle_id")
                 or metadata.get("scratch_challenger_cycle_id")
@@ -92,23 +98,22 @@ def _resolve_manifest_paths(*, manifest_paths: list[str], cycle_id: str, trainin
 
 
 def _extract_compare_cfg(metadata: dict[str, Any], promotion_decision: dict[str, Any]) -> dict[str, Any]:
-    metadata_cfg = metadata.get("compare_config_effective") if isinstance(metadata.get("compare_config_effective"), dict) else {}
+    metadata_cfg = _as_dict(metadata.get("compare_config_effective"))
     if metadata_cfg:
-        return dict(metadata_cfg)
-    formula = promotion_decision.get("compare_score_formula") if isinstance(promotion_decision.get("compare_score_formula"), dict) else {}
-    return dict(formula)
+        return metadata_cfg
+    return _as_dict(promotion_decision.get("compare_score_formula"))
 
 
 def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict[str, Any]:
-    legacy = promotion_decision.get("legacy_compare_decision") if isinstance(promotion_decision.get("legacy_compare_decision"), dict) else {}
+    legacy = _as_dict(promotion_decision.get("legacy_compare_decision"))
     if legacy:
         return {
-            **dict(legacy),
+            **legacy,
             "challenger_artifact_id": str(promotion_decision.get("challenger_artifact_id") or ""),
             "incumbent_artifact_id": str(promotion_decision.get("incumbent_artifact_id") or ""),
             "challenger_compare_score": promotion_decision.get("challenger_compare_score"),
             "incumbent_compare_score": promotion_decision.get("incumbent_compare_score"),
-            "compare_score_formula": dict(promotion_decision.get("compare_score_formula") or {}),
+            "compare_score_formula": _as_dict(promotion_decision.get("compare_score_formula")),
             "rollback_ready": bool(promotion_decision.get("rollback_ready", True)),
         }
     keep_keys = {
@@ -127,14 +132,10 @@ def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict
 
 
 def _build_incumbent_candidate(compare: dict[str, Any], promotion_decision: dict[str, Any]) -> dict[str, Any] | None:
-    incumbent_candidate = compare.get("incumbent_candidate") if isinstance(compare.get("incumbent_candidate"), dict) else {}
+    incumbent_candidate = _as_dict(compare.get("incumbent_candidate"))
     if incumbent_candidate:
-        return dict(incumbent_candidate)
-    incumbent_summary = (
-        promotion_decision.get("incumbent_compare_summary")
-        if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
-        else {}
-    )
+        return incumbent_candidate
+    incumbent_summary = _as_dict(promotion_decision.get("incumbent_compare_summary"))
     if not incumbent_summary:
         return None
     return {
@@ -146,25 +147,19 @@ def _build_incumbent_candidate(compare: dict[str, Any], promotion_decision: dict
 
 def replay_manifest(manifest_path: Path) -> dict[str, Any]:
     manifest = _read_json(manifest_path)
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    compare = ((manifest.get("metrics") or {}).get("compare") or {}) if isinstance(manifest.get("metrics"), dict) else {}
-    promotion_decision = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    challenger_summary = (
-        promotion_decision.get("challenger_compare_summary")
-        if isinstance(promotion_decision.get("challenger_compare_summary"), dict)
-        else (
-            compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
-        )
-    )
-    challenger_summary = dict(challenger_summary or {})
+    metadata = _as_dict(manifest.get("metadata"))
+    metrics = _as_dict(manifest.get("metrics"))
+    compare = _as_dict(metrics.get("compare"))
+    promotion_decision = _as_dict(compare.get("promotion_decision"))
+    challenger_summary = _as_dict(promotion_decision.get("challenger_compare_summary"))
+    if not challenger_summary:
+        challenger_summary = _as_dict(compare.get("challenger_summary"))
     manifest_trader_type = str(manifest.get("trader_type") or "").strip()
     if manifest_trader_type and not str(challenger_summary.get("trader_type") or "").strip():
         challenger_summary["trader_type"] = manifest_trader_type
     incumbent_candidate = _build_incumbent_candidate(compare, promotion_decision)
     compare_cfg = _extract_compare_cfg(metadata, promotion_decision)
-    optimization_context = (
-        compare.get("optimization_context") if isinstance(compare.get("optimization_context"), dict) else {}
-    )
+    optimization_context = _as_dict(compare.get("optimization_context"))
     training_release_lane = str(
         optimization_context.get("training_release_lane")
         or promotion_decision.get("training_release_lane")
@@ -187,15 +182,15 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
     )
     old_gate_score = promotion_decision.get("model_gate_score")
     old_gate_score_delta = promotion_decision.get("model_gate_score_delta")
-    new_gate_score = replayed.get("model_gate_score")
-    new_gate_score_delta = replayed.get("model_gate_score_delta")
+    old_gate_score_delta_float = _optional_float(old_gate_score_delta)
+    new_gate_score_delta_float = _optional_float(replayed.get("model_gate_score_delta"))
     old_passed = bool(promotion_decision.get("model_gate_passed"))
     new_passed = bool(replayed.get("model_gate_passed"))
     old_reason = str(promotion_decision.get("reason") or "")
     new_reason = str(replayed.get("reason") or "")
     cycle_id = str(
         optimization_context.get("scratch_challenger_cycle_id")
-        or (metadata.get("optimization_context") or {}).get("scratch_challenger_cycle_id")
+        or _as_dict(metadata.get("optimization_context")).get("scratch_challenger_cycle_id")
         or ""
     ).strip()
     trader_type = str(
@@ -217,10 +212,8 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
             "model_gate_version": str(promotion_decision.get("model_gate_version") or ""),
             "model_gate_profile_id": str(promotion_decision.get("model_gate_profile_id") or ""),
             "model_gate_passed": old_passed,
-            "model_gate_score": (float(old_gate_score) if isinstance(old_gate_score, (int, float)) else None),
-            "model_gate_score_delta": (
-                float(old_gate_score_delta) if isinstance(old_gate_score_delta, (int, float)) else None
-            ),
+            "model_gate_score": _optional_float(old_gate_score),
+            "model_gate_score_delta": old_gate_score_delta_float,
         },
         "new": {
             "decision": str(replayed.get("decision") or ""),
@@ -230,25 +223,23 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
             "model_gate_profile_id": str(replayed.get("model_gate_profile_id") or ""),
             "model_gate_passed": new_passed,
             "model_gate_score": float(replayed.get("model_gate_score") or 0.0),
-            "model_gate_score_delta": (
-                float(replayed.get("model_gate_score_delta")) if replayed.get("model_gate_score_delta") is not None else None
-            ),
+            "model_gate_score_delta": new_gate_score_delta_float,
         },
         "flip_summary": {
             "model_gate_passed_flipped": bool(old_passed != new_passed),
             "promoted_flipped": bool(bool(promotion_decision.get("promoted")) != bool(replayed.get("promoted"))),
             "reason_changed": bool(old_reason != new_reason),
             "model_gate_score_delta_diff": (
-                None
-                if not isinstance(old_gate_score_delta, (int, float)) or replayed.get("model_gate_score_delta") is None
-                else float(replayed.get("model_gate_score_delta")) - float(old_gate_score_delta)
+                None if old_gate_score_delta_float is None or new_gate_score_delta_float is None else new_gate_score_delta_float - old_gate_score_delta_float
             ),
         },
         "new_model_gate_reason": str(replayed.get("model_gate_reason") or ""),
         "new_model_gate_breakdown": {
-            "hard_failures": list((((replayed.get("model_gate_metric_breakdown") or {}).get("hard_failures")) or [])),
-            "thresholds": dict((((replayed.get("model_gate_metric_breakdown") or {}).get("thresholds")) or {})),
-            "max_drawdown_gate": dict((((replayed.get("model_gate_metric_breakdown") or {}).get("max_drawdown_gate")) or {})),
+            "hard_failures": list(_as_dict(replayed.get("model_gate_metric_breakdown")).get("hard_failures") or []),
+            "thresholds": _as_dict(_as_dict(replayed.get("model_gate_metric_breakdown")).get("thresholds")),
+            "max_drawdown_gate": _as_dict(
+                _as_dict(replayed.get("model_gate_metric_breakdown")).get("max_drawdown_gate")
+            ),
         },
     }
 
@@ -256,7 +247,7 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
 def replay_manifests(manifest_paths: list[Path]) -> dict[str, Any]:
     rows = [replay_manifest(path) for path in manifest_paths]
     flip_rows = [row for row in rows if bool((row.get("flip_summary") or {}).get("model_gate_passed_flipped"))]
-    summary = {
+    summary: dict[str, Any] = {
         "manifest_count": len(rows),
         "flip_count": len(flip_rows),
         "promote_flip_count": sum(1 for row in rows if bool((row.get("flip_summary") or {}).get("promoted_flipped"))),
@@ -269,9 +260,11 @@ def replay_manifests(manifest_paths: list[Path]) -> dict[str, Any]:
     for trader, trader_rows in by_trader.items():
         summary["by_trader"][trader] = {
             "count": len(trader_rows),
-            "old_passed": sum(1 for row in trader_rows if bool(((row.get("old") or {}).get("model_gate_passed")))),
-            "new_passed": sum(1 for row in trader_rows if bool(((row.get("new") or {}).get("model_gate_passed")))),
-            "flip_count": sum(1 for row in trader_rows if bool(((row.get("flip_summary") or {}).get("model_gate_passed_flipped")))),
+            "old_passed": sum(1 for row in trader_rows if bool((row.get("old") or {}).get("model_gate_passed"))),
+            "new_passed": sum(1 for row in trader_rows if bool((row.get("new") or {}).get("model_gate_passed"))),
+            "flip_count": sum(
+                1 for row in trader_rows if bool((row.get("flip_summary") or {}).get("model_gate_passed_flipped"))
+            ),
         }
     return {
         "facts_only": True,
