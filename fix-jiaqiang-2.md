@@ -1399,6 +1399,49 @@
 
 #### 4.3.8 `RL` 模型门 / business advisory 统一治理（当前临时插入项）
 
+#### 4.3.9 `RL formal training` early-stop 安全退役（2026-05-27 新增）
+
+- 当前问题：
+  - `2026-05-26` 的 `1000K+250K` 统一正式重训已证明，当前 `RL formal training` 的 early-stop 不再只是“节省算力的保守保险丝”，而会系统性污染训练证据：
+    - `stable / opportunistic / explorer` 停在 `800007`
+    - `trend` 停在 `800023`
+    - `stage2_actual=0`
+  - 其实际表现更像“80% 后连续补检查”，而不是“后半程稀疏抽查”。
+- 当前推荐方向：
+  - 不先修参数；
+  - 直接退役 `RL formal training` 这条 early-stop；
+  - 不外溢到 `market_env` 或其他训练系统。
+- 唯一实施入口：
+  - `runtime_data/tmp/rl_formal_training_early_stop_retire_card_20260527.md`
+- 当前纪律：
+  1. 这张卡只覆盖：
+     - `zservices/training/rl_training_runtime.py`
+     - `zservices/training/rl_training_runtime_progress.py`
+     - `config/training_schedule.json`
+     - `tools/run_rl_periodic_scratch_challenger.py`
+     - 相关 RL training tests / docs / manifest 兼容壳
+  2. 明确不动：
+     - `market_env` 训练里的 `early_stopping_patience`
+     - reward / model gate / selector / downstream / 资金逻辑
+  3. 当前下一步不是直接重训，而是先实施这张退役卡，再回到统一重训判断。
+
+- 实施收口（2026-05-27）：
+  1. 已完成 `RL formal training` 主链 early-stop 退役：
+     - runtime 不再读取 / 传递 early-stop 参数；
+     - progress callback 不再执行 early-stop 检查；
+     - 正式训练不再因 early-stop 提前截断预算。
+  2. 已完成入口清理：
+     - `config/training_schedule.json` 已删除 4 trader formal training 的 early-stop knobs；
+     - `tools/run_rl_periodic_scratch_challenger.py` 已删除 `--disable-early-stop` 与对应 schedule 注入。
+  3. 已保留 manifest 兼容壳：
+     - `metadata.training_early_stop.enabled=false`
+     - `metadata.training_early_stop.status=retired`
+     - `metadata.training_early_stop.reason=retired_from_rl_formal_training`
+  4. Docker/app 最小验证已通过：
+     - `test_rl_training_runtime_writes_manifest_and_history`
+     - `test_rl_training_runtime_records_retired_early_stop_metadata`
+  5. 当前下一步回到统一正式重训后的只读根因拆分，不立即再开新训练。
+
 - 当前定位：
   - 这是沿 `fix-celue-1` 主线临时插入的必要治理卡；
   - 不改 `fix-celue-1` 的总入口地位；

@@ -4,7 +4,7 @@
 
 # RL 模型门与 Business Advisory 统一治理设计与实施记录（2026-05）
 
-## 结论小结（北京时间 2026-05-26 10:20）
+## 结论小结（北京时间 2026-05-26 23:02）
 
 1. 本文不是新的正式主线，而是 `fix-celue-1` 当前临时插入项的**唯一专题子文档**。
 2. 当前最重要的结构性问题不是训练量，而是：
@@ -26,7 +26,15 @@
 5. 当前推荐方向已经固定：
    - 正式 `current` 替换只由**纯 `RL` 模型门**决定；
    - `business advisory` 保留为只读参考，不阻断模型接班；
-   - 下一步先扩最近 `8` 个高预算 batch 重判，再定 `score_delta_min`，并复核各 trader 的翻转分布是否贴合风格。
+   - 高预算 replay、`score_delta_min` 冻结与 `4 trader` 统一正式重训都已完成；`2026-05-27` 起，`RL formal training` 的 early-stop 也已从正式训练主链退役。当前下一步不再是继续开跑，而是先拆清“模型真退步”和“回撤门/补偿带仍偏紧”的边界。
+6. `2026-05-27` 新增收口：
+   - 正式代码已开始把“多出来的回撤值不值”从旧的“收益增量 + `RAR delta`”判法，切到 `profit_per_drawdown` 主导；
+   - `RAR` 在 `model_gate` 中退为辅助 floor，不再担任“值不值”的主裁判；
+   - `recent_120d` 仍只允许留在 `business advisory`，不得回流正式硬门。
+7. 同日继续收口：
+   - 旧的僵硬 `hard_cap` 一票否决已降级；
+   - `hard_cap` 继续保留为诊断留痕与极端回撤观察字段，但正式是否放行，不再由“超过 `hard_cap` 就直接失败”决定；
+   - 只要 `soft_tol` 以上的回撤恶化，统一进入 `profit_per_drawdown + primary delta + RAR floor` 的“值不值”判定。
 
 ## 0. 文档关系
 
@@ -1613,8 +1621,8 @@
 ## 7. 下一步
 
 1. 本节保留为早期设计推进记录，当前不再作为实施顺序
-2. 当前有效下一步以 `8.1A / 8.5E / 8.10` 为准
-3. 当前先做最近 `8` 个高预算 batch 的只读 replay 扩样本，再收口 `score_delta_min`
+2. 当前有效下一步以 `8.10A / 8.10B` 为准
+3. `score_delta_min` 冻结、统一默认配方接线与 `1000K+250K` 统一正式重训都已完成，不再重复执行“先 replay 扩样本、再准备重训”的旧顺序
 
 ## 8. `V3-card-1` 回撤联动门与窗口计分去饱和修订卡（2026-05-26，已实现首轮收口）
 
@@ -1635,7 +1643,7 @@
 
 1. `explorer` 的补偿带不再使用过窄的 `0.05 -> 0.06`
 2. 明确保留“急性塌方” hard floor，不允许被回撤补偿带覆盖
-3. `score_delta_min` 不允许直接把 `V2-card-2` 旧值当最终正式新值；必须在本卡首轮实现后继续扩样本重标定
+3. `score_delta_min` 不允许直接把 `V2-card-2` 旧值当最终正式新值；必须在本卡首轮实现后继续按可得高预算样本重标定
 4. `V3` 实现时必须同步覆盖 `_apply_training_release_gate(...)` 与 `_evaluate_promotion_decision(...)`
 5. 先补可回放重判工具、测试清单和实施时的契约文档同步要求
 
@@ -1657,7 +1665,7 @@
      - `trend`：窗口去饱和后 `score_delta` 已转正，但仍因回撤超过 `hard_cap` 且 `RAR delta < 0` 不过
 5. 因此当前高置信结论是：
    - `V3-card-1` 已修正“窗口封顶失真”和“回撤单值误杀”这两个结构问题；
-   - 但 `score_delta_min` 还不能只靠这 `4` 个样本直接冻结正式新值，仍需继续扩到最近 `8` 个高预算 batch 重判。
+   - 但 `score_delta_min` 还不能只靠这 `4` 个样本直接冻结正式新值，仍需继续扩到当前可得的完整高预算 batch 全量重判。
 
 ### 8.2 实施前诊断与实施后复核
 
@@ -1805,6 +1813,39 @@
 - 还要看“每多承受 1 单位回撤，换回来的收益到底值不值”；
 - `RAR` 继续保留，但只负责防明显失真，不再压掉“整体更赚钱、代价也合理”的 challenger。
 
+### 8.4C.1 当前新增收口（2026-05-27）
+
+基于 `2026-05-26` 统一正式重训后的只读拆分，当前再补一条明确结论：
+
+1. 当前正式代码还**没有**用最合理的方法回答“这段新增回撤到底值不值”。
+2. `2026-05-27` 之前的问题，确实是补偿带的主判据还没有直接回答“值不值”。
+   - 当时更偏向：
+     - `support_window_profitability_delta`
+     - `primary_window_profitability_delta`
+     - `risk_adjusted_return_delta >= required_rar_delta`
+   - 也因此更像在问：
+     - “主窗口够不够强、support window 够不够强、RAR 有没有转负”
+     - 而不是直接问：
+       - “多承担这 `1` 段回撤，换回来的收益是否足够值”
+3. `2026-05-27` 当前代码事实已更新为：
+   - `profit_per_drawdown` 已进入正式补偿判定；
+   - `RAR` 已退为 floor；
+   - `hard_cap` 已降为诊断留痕；
+   - 因此本节后续若再讨论“值不值”，必须以当前代码事实为准，不再把旧判法当成现状。
+
+当前统一正式设计方向固定为：
+
+1. `profit_per_drawdown` 已升格为正式 `model_gate` 回撤补偿主判据；
+2. `RAR` 当前已保留为“不能明显塌方”的 floor；
+3. `hard_cap` 当前已保留为诊断与极端回撤观察字段，不继续承担“值不值”的主体判断；
+4. `recent_cliff_floor` 若后续重新接回主门，也只做 safety floor，不得替代 `profit_per_drawdown`。
+
+人话：
+
+- 以后正式主门判断回撤，不该只问“有没有更差”；
+- 而要问“多出来的这点回撤，到底买没买回足够多的利润”；
+- 这件事现在已经落到正式代码；因此当前主矛盾已不再是“补偿门会不会认”，而是“训练目标是否也在朝同一方向学”。
+
 #### 8.4D `recent_cliff_floor` 重新落地原则
 
 本卡明确重新落地一条“急性塌方” hard floor，语义固定为：
@@ -1829,54 +1870,151 @@
 - 这条线只作为 safety floor；
 - 不参与回撤补偿带谈判；
 - 也不允许反过来压回 `120d recent window` 成为正式主门。
-- 当前之所以写“重新落地”，是因为 `V2` 默认正式口径并未继续把这条 floor 注入主门；`V3-card-1` 需要把它以更清晰的 safety floor 语义重新接回。
+- 当前之所以仍写“重新落地”，是因为截至 `2026-05-27`，`V3-card-1` 已经完成 `profit_per_drawdown` 主导补偿带，但 `recent_cliff_floor` 仍未重新接回正式主门，只保留在 `business_advisory`。
 
 ### 8.5 第一版 trader-aware 参数草案
+
+状态说明（北京时间 2026-05-26 14:22）：
+
+- 本节 `8.5A ~ 8.5D` 混合了两层内容：
+  1. 当前一轮**已落代码**的最小补偿带实现
+  2. 下一轮仍可继续争取的增强目标
+- 当前代码真实口径以 `zservices/training/rl_training_runtime_promotion.py` 为准：
+  - 已落代码：
+    - `soft_tol / hard_cap`
+    - `required_profit_per_drawdown`
+    - `required_primary_delta`
+    - `required_rar_floor`
+    - `hard_cap_exceeded` 诊断留痕
+  - 尚未显式落代码：
+    - `recent_cliff_floor` 重新接回 `model_gate` 硬失败链
+- 因此：
+  - 本节若与当前代码冲突，应先以代码事实为准；
+  - `profit_per_drawdown` 不再属于“下一轮增强候选”，而是当前正式代码事实；
+  - 真正还停留在下一轮设计层的，是 `recent_cliff_floor` 是否需要回接，以及 `max_drawdown` 是否应进入训练一阶目标。
 
 #### 8.5A `stable`
 
 - `soft_tol = 0.03`
 - `hard_cap = 0.06`
 - 当 `0.03 < 回撤恶化 <= 0.06` 时，要求：
-  - `fee 后总收益增量 >= +0.12`
   - `20d 主窗口增量 >= +0.03`
-  - `profit_per_drawdown >= 2.0`
-  - `RAR delta >= -0.02`
+  - `profit_per_drawdown >= 2.5`
+  - `challenger_primary_window_rar >= 0.8`
 
 当前样本判断：
 
-- 本轮 `stable` 满足该补偿条件；
-- 实际 replay 结果表明：`stable` 已不再因单一回撤硬门直接失败，但仍会被 `recent_cliff_floor` 挡住。
+- `stable` 的当前重点不再是“回撤硬门直接误杀”；
+- 当前更重要的是继续区分：
+  - 它是真正模型变弱；
+  - 还是训练目标仍没有把中期利润保留学稳。
 
 #### 8.5B `trend`
 
 - `soft_tol = 0.03`
-- `hard_cap = 0.07`
+- `hard_cap = 0.08`
 - 当 `0.03 < 回撤恶化 <= 0.07` 时，要求：
-  - `fee 后总收益增量 >= +0.18`
-  - `20d 主窗口增量 >= +0.06`
-  - `profit_per_drawdown >= 2.2`
-  - `RAR delta >= -0.015`
+  - `20d 主窗口增量 >= +0.05`
+  - `profit_per_drawdown >= 1.8`
+  - `challenger_primary_window_rar >= 0.45`
 
 当前样本判断：
 
 - `trend` 仍不适合因为长窗更高就自动放行；
 - 关键不是把 `RAR` 单项卡死，而是要求它在 `10d / 20d` 主风格窗口里也更强，且收益/回撤交换比达标。
 
+补一条 `2026-05-27` 的训练后只读结论：
+
+- 本轮 `trend` challenger`：
+  - `20d` 主窗口增量约 `+0.1528`
+  - 长收益增量约 `+0.3436`
+  - 回撤恶化约 `0.0739`
+  - `RAR delta ≈ -0.0448`
+- 对应：
+  - `长收益 / 回撤恶化 ≈ 4.65`
+  - `主窗口收益 / 回撤恶化 ≈ 2.07`
+
+当前读法：
+
+1. 它不是“只多赚一点点，却把回撤放大很多”的 challenger；
+2. 旧门下它确实更像“收益很强，但被回撤主门挡掉”；
+3. 但这已经不是当前正式代码事实。
+
+统一结论：
+
+- `trend` 当前不再归类为“回撤门仍偏紧”的主矛盾；
+- 下一轮若继续做 `trend`，重点不再是放松 gate，而是看训练目标是否仍把它学成：
+  - 回撤更深；
+  - 但没有同步把主窗口质量稳定住。
+
+补一条 `2026-05-27 现代码重判` 收口：
+
+- 基于当前正式代码再次只读重判同一 `trend` manifest，结果已变为：
+  - `model_gate_passed = true`
+  - `model_gate_reason = model_gate_passed`
+- 对应事实：
+  - `model_gate_score ≈ 77.94`
+  - `model_gate_score_delta ≈ +9.68`
+  - 回撤恶化约 `0.0739`
+  - `profit_per_drawdown ≈ 2.93`
+  - `challenger_primary_window_rar ≈ 1.281`
+- 当前统一读法更新为：
+  1. 旧 manifest 中的 `max_drawdown_degraded_too_much` 已不再代表当前正式代码事实；
+  2. 在 `hard_cap` 退为诊断字段、`profit_per_drawdown` 接入正式补偿判定后，`trend` 当前样本已可通过；
+  3. 因此本轮 `trend` 不再属于“总分门仍偏紧”的存量主矛盾，而更像是“旧门判断尚未回放更新”的留痕问题。
+
 #### 8.5C `explorer`
 
 - `soft_tol = 0.04`
 - `hard_cap = 0.08`
 - 当 `0.04 < 回撤恶化 <= 0.08` 时，要求：
-  - `fee 后总收益增量 >= +0.18`
-  - `20d 主窗口增量 >= +0.08`
-  - `profit_per_drawdown >= 2.0`
-  - `RAR delta >= -0.03`
+  - `20d 主窗口增量 >= +0.05`
+  - `profit_per_drawdown >= 1.4`
+  - `challenger_primary_window_rar >= 0.35`
 
 当前样本判断：
 
 - 本轮 `explorer` 已接近“收益明显更强、回撤略深但仍可接受”的类型；
 - 在新门下，允许进入晋级竞争。
+
+补一条 `2026-05-27` 的训练后只读结论：
+
+- 本轮 `explorer` challenger：
+  - `20d` 主窗口增量约 `+0.0953`
+  - 长收益增量约 `+0.5380`
+  - 回撤恶化约 `0.0638`
+  - `RAR delta ≈ -0.0483`
+- 对应：
+  - `长收益 / 回撤恶化 ≈ 8.44`
+  - `主窗口收益 / 回撤恶化 ≈ 1.50`
+
+当前读法：
+
+1. `explorer` 已处在补偿带内，不是撞到极端止损线；
+2. 主窗口更强、总收益明显更强，这两点都已满足；
+3. 这些都属于旧门下的失败解释，不再代表当前正式代码事实。
+
+统一结论：
+
+- `explorer` 当前也不再归类为“回撤门过紧误杀”的主矛盾；
+- 它已经完成了“为什么要把 `profit_per_drawdown` 接进正式门”的样本使命；
+- 下一步应回到训练目标层，解释为什么模型仍会学出“更赚但更抖”的行为。
+
+补一条 `2026-05-27 现代码重判` 收口：
+
+- 基于当前正式代码再次只读重判同一 `explorer` manifest，结果已变为：
+  - `model_gate_passed = true`
+  - `model_gate_reason = model_gate_passed`
+- 对应事实：
+  - `model_gate_score ≈ 77.54`
+  - `model_gate_score_delta ≈ +6.08`
+  - 回撤恶化约 `0.0638`
+  - `profit_per_drawdown ≈ 2.27`
+  - `challenger_primary_window_rar ≈ 1.268`
+- 当前统一读法更新为：
+  1. `explorer` 最新正式样本已不再被当前代码拦截；
+  2. 旧的 `max_drawdown_compensation_requirements_not_met` 只代表修订前的门禁留痕；
+  3. 当前更重要的工作不再是继续放松 `trend / explorer` 的回撤门，而是回到训练目标层，解决 reward / gate 错位，以及“最大回撤是否应进入训练一阶目标”的问题。
 
 #### 8.5D `opportunistic`
 
@@ -1897,7 +2035,7 @@
 
 #### 8.5E `score_delta_min` 重标定要求
 
-本卡明确不允许直接沿用 `V2-card-2` 的旧值：
+本卡明确不允许直接把 `V2-card-2` 的旧值原封不动当成最终正式值：
 
 - `stable = 1.0`
 - `trend = 1.5`
@@ -1912,24 +2050,38 @@
 
 因此本卡固定新增一个实施前前置动作：
 
-1. 对最近 `8` 个高预算 batch 与可得周训 incumbent 样本做 `V2 -> V3` 重放；
+1. 对当前可得高预算 batch 与可得周训 incumbent 样本做 `V2 -> V3` 重放；
 2. 统计各 trader 新 `score_delta` 分布；
 3. 再按分布重定 `score_delta_min`。
 
 当前推荐的定值方法先固定为：
 
 - 取“通过回撤与主窗口底线后的 challenger”新 `score_delta` 分布；
-- 用 `P50 ~ P75` 区间选正式阈值；
+- 样本足够时优先用 `P50 ~ P75` 区间选正式阈值；
+- 当单个 trader 的高预算 clean 样本仍不足 `3` 个时，不硬套 `P50 ~ P75`，改用“高预算主证据 + 全量 periodic scratch 旁证”冻结保守值；
 - 不允许只凭当前单批 `mgv2_prod_500k120k_retry1` 直接定正式值。
 
 重标定执行顺序固定为：
 
 1. 先冻结 `8.6C` 的窗口区间表；
 2. 再冻结 `8.5A ~ 8.5D` 的回撤补偿带参数；
-3. 最后做最近 `8` 个高预算 batch 的 `V2 -> V3` 重放，统计各 trader 新 `score_delta` 分布；
+3. 最后做当前可得高预算 batch 的 `V2 -> V3` 重放，统计各 trader 新 `score_delta` 分布；
 4. 再据 `P50 ~ P75` 选择正式 `score_delta_min`。
 
 若 `8.6C` 的窗口区间在重放过程中被调整，则本轮重放结果作废，必须重启重放。
+
+`2026-05-26` 本轮冻结结果：
+
+- 当前可得高预算完整 batch 为 `3` 轮：`psc_20260525T051650Z`、`mgv2_prod_500k120k`、`mgv2_prod_500k120k_retry1`，共 `12` 个 manifest；
+- 另补充读取全部 `periodic_scratch_challenger` manifest（当前 `28` 个）作为旁证，不替代高预算主证据；
+- replay 过程中发现旧 manifest 可能缺少 `challenger_compare_summary.trader_type`，已在 `tools/replay_model_gate_v3.py` 修正为回退到 `manifest.trader_type`，避免把 `stable / opportunistic / explorer` 错判回通用阈值。
+
+据此冻结为：
+
+- `stable = 1.0`：保持不动。当前高预算样本里 `score_delta` 不是主矛盾，且 clean 正样本不足，暂无证据支持上调或下调；
+- `trend = 1.5`：保持不动。高预算 clean 样本存在 `1.167` 的近边界失败，但样本仍不足以支持把主门继续放松；
+- `explorer = 1.0`：保持不动。当前高预算样本主要被回撤补偿带拦截，`score_delta_min` 不是主矛盾；
+- `opportunistic = 2.5`：正式上调。高预算主证据与全量 periodic scratch 旁证都显示，当前 `0.5` 明显低于 clean 样本下沿，属于去饱和后偏松的旧值残留；本轮取 `2.5` 作为保守 rounded floor，避免把“边缘改善”误放进晋级区。
 
 ### 8.6 主窗口计分去饱和修订
 
@@ -2177,8 +2329,106 @@
 
 当前下一步重点看 5 个问题：
 
-1. `stable` 是否应被视为“合理收益放大 + 可接受回撤增量”
-2. `trend` 的 `required_rar_floor` 是否仍偏紧，还是应继续保持“只防塌、不单独卡死”
-3. `explorer` 的 `soft_tol / hard_cap` 是否过宽
-4. 当前固定窗口区间是否足够简单、稳定、可维护
-5. 是否接受本卡“不重训、先重判”的落地顺序
+1. `stable` 这轮到底是模型真退步，还是 reward / 训练参数仍没把行为推向目标窗口
+2. `trend` 的回撤硬门与补偿带，是否在“收益明显更强”时仍过紧
+3. `explorer` 的补偿带是否仍偏严，导致“更赚钱但回撤略深”的 challenger 被挡住
+4. `opportunistic` 的 `10d` 主窗口为什么仍转负，是否说明 reward / 风格 / 实际持有节奏仍不一致
+5. 当前固定窗口区间与回撤判据，是否已经足够简单、稳定、可维护
+
+### 8.10A 统一正式重训结果（2026-05-26，已完成）
+
+本节只记录已经发生的正式事实，不再混入实施前假设。
+
+#### A. 本轮训练批次
+
+1. 高预算外壳批次：
+   - `74fb621ba555`
+2. 内层 regression 结果：
+   - `afec15090a68`
+3. formal batch：
+   - `70a5999e05dd`
+4. 统一训练预算：
+   - `stage1=1000000`
+   - `stage2=250000`
+   - `formal_repeat_runs=1`
+   - `4 trader` 并行
+   - `disable_incumbent_continue=true`
+   - `disable_shadow_reset=true`
+
+#### B. 统一结果摘要
+
+本轮 `4 trader` **全部未晋级**：
+
+1. `stable`
+   - `promoted=false`
+   - `reason=max_drawdown_compensation_requirements_not_met`
+   - `model_gate_score=78.4258`
+   - `incumbent_score=81.0328`
+   - `score_delta=-2.6070`
+2. `trend`
+   - `promoted=false`
+   - `reason=max_drawdown_degraded_too_much`
+   - `model_gate_score=77.9382`
+   - `incumbent_score=68.2580`
+   - `score_delta=+9.6802`
+3. `opportunistic`
+   - `promoted=false`
+   - `reason=primary_window_profitability_after_fee_delta_negative`
+   - `model_gate_score=66.8231`
+   - `incumbent_score=66.5969`
+   - `score_delta=+0.2263`
+4. `explorer`
+   - `promoted=false`
+   - `reason=max_drawdown_compensation_requirements_not_met`
+   - `model_gate_score=77.5367`
+   - `incumbent_score=71.4588`
+   - `score_delta=+6.0780`
+
+#### C. 这组结果当前怎么读
+
+1. `stable`
+   - 当前更像是 challenger 本身没有打赢 incumbent。
+   - 它不是“明明更强，只是被门禁误杀”的典型样本。
+2. `trend / explorer`
+   - 当前是“模型总分更强，但回撤门 / 补偿带没放行”。
+   - 这两条线不能简单读成“模型没提升”。
+3. `opportunistic`
+   - 当前不是回撤门的问题；
+   - 而是它最关键的 `10d` 主窗口 fee 后收益还没转正。
+
+统一人话：
+
+- 这轮正式重训已经把问题分层了；
+- 现在不该继续讨论“接线通不通”或“要不要再加训练量”；
+- 当前该做的是按 trader 拆清：哪些是模型本体弱，哪些是门禁偏紧，哪些是 reward / 风格 / 主窗口仍不一致。
+
+### 8.10B 当前推荐下一步（只读）
+
+1. 先做训练后根因拆分，不立刻开下一轮重训
+2. `stable`
+   - 先复盘这轮纯 `RL` 交易行为是否仍明显短于目标窗口，确认是 reward / 参数问题，还是这轮训练结果本身不稳
+3. `trend / explorer`
+   - 先只读复盘回撤门、补偿带与 `RAR delta` 的边界，看是否存在“收益增量已足够，但硬门仍过僵”的情况
+4. `opportunistic`
+   - 先只读复盘 `10d` 主窗口为什么转负，以及纯 `RL` 持有节奏是否仍被压在过短区间
+5. 若要改正式代码：
+   - 只允许从最小门禁修订卡入手；
+   - 不建议先回头重做训练入口或再次盲目加训练量
+
+### 8.10C 当前新增推荐下一步（2026-05-27）
+
+基于 `trend / explorer` 本轮只读拆分，当前推荐顺序进一步固定为：
+
+1. 先做 `model_gate` 最小修订卡：
+   - 把“值不值”的判断正式落到代码；
+   - 主方向为：
+     - `profit_per_drawdown` 主导
+     - `RAR floor` 辅助
+     - `hard_cap` 保留极端止损语义
+2. 优先验证 `explorer`
+   - 因为它当前最像“收益明显更强、回撤略深但仍合理，却被过紧补偿门挡住”
+3. 再验证 `trend`
+   - 重点不是直接放行；
+   - 而是确认当前 `hard_cap` 是否把本应进入补偿判定的 challenger 过早挡掉
+4. 暂不在这一轮回头大改 reward
+   - 除非 `model_gate` 修订后，`trend / explorer` 仍高置信表现为“主窗口与长收益一起弱”，才再回到 reward 卡

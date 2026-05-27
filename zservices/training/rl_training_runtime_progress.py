@@ -201,18 +201,7 @@ def _run_training_stage_with_progress(
 def _build_progress_callback_factory(
     *,
     base_callback_cls: Any,
-    early_stop_enabled: bool,
-    early_stop_state: dict[str, Any],
-    early_stop_metric: str,
-    early_stop_eval_every_timesteps: int,
-    early_stop_patience_evals: int,
-    early_stop_min_improvement: float,
-    early_stop_start_after_ratio: float,
-    early_stop_min_stage_steps: int,
-    eval_once_fn: Any,
-    seed: int,
     write_progress: Any,
-    persist_early_stop_state: Any,
     utc_now_iso_fn: Any,
     diagnostic_exceptions: tuple[type[BaseException], ...],
     write_every_steps: int = 256,
@@ -231,8 +220,6 @@ def _build_progress_callback_factory(
             self._rollout_count = 0
             self._rollout_wall_time_sec = 0.0
             self._rollout_started_perf: float | None = None
-            self._early_stop_eval_count = 0
-            self._next_eval_stage_timestep = int(early_stop_eval_every_timesteps)
             self._write_every_steps = int(write_every_steps)
 
         def _done_overall(self) -> int:
@@ -285,76 +272,6 @@ def _build_progress_callback_factory(
                 self._write_count += 1
                 self._write_wall_time_sec += float(max(0.0, time.perf_counter() - write_started))
 
-        def _maybe_early_stop(self) -> bool:
-            if not bool(early_stop_enabled):
-                return True
-            if bool(early_stop_state.get("triggered")):
-                return False
-            done_stage = self._done_stage()
-            if done_stage < int(early_stop_min_stage_steps):
-                return True
-            if self._stage_total <= 0:
-                return True
-            progress_ratio = float(done_stage) / float(self._stage_total)
-            if progress_ratio < float(early_stop_start_after_ratio):
-                return True
-            if done_stage < int(self._next_eval_stage_timestep):
-                return True
-            self._next_eval_stage_timestep += int(early_stop_eval_every_timesteps)
-            eval_metrics_check = eval_once_fn(seed + 1000 + self._base_offset + done_stage + self._early_stop_eval_count)
-            metric_value = eval_metrics_check.get(early_stop_metric)
-            try:
-                metric_value_f = float(metric_value) if metric_value is not None else None
-            except (TypeError, ValueError, OverflowError):
-                metric_value_f = None
-            best_value_raw = early_stop_state.get("best_metric_value")
-            best_value = float(best_value_raw) if isinstance(best_value_raw, (int, float)) else None
-            improved = bool(
-                metric_value_f is not None
-                and (best_value is None or float(metric_value_f) >= float(best_value) + float(early_stop_min_improvement))
-            )
-            if improved:
-                early_stop_state["best_metric_value"] = float(metric_value_f)
-                early_stop_state["best_metric_timestep"] = int(done_stage)
-                early_stop_state["no_improve_streak"] = 0
-                early_stop_state["status"] = "improving"
-            else:
-                early_stop_state["no_improve_streak"] = int(early_stop_state.get("no_improve_streak") or 0) + 1
-                early_stop_state["status"] = "monitoring"
-            early_stop_state["last_metric_value"] = metric_value_f
-            early_stop_state["last_metric_timestep"] = int(done_stage)
-            checks = list(early_stop_state.get("checks") or [])
-            checks.append(
-                {
-                    "stage": str(self._stage),
-                    "stage_timestep": int(done_stage),
-                    "overall_timestep": int(self._done_overall()),
-                    "progress_ratio": float(progress_ratio),
-                    "metric": str(early_stop_metric),
-                    "metric_value": metric_value_f,
-                    "best_metric_value_before_check": best_value,
-                    "min_improvement": float(early_stop_min_improvement),
-                    "improved": bool(improved),
-                    "no_improve_streak": int(early_stop_state.get("no_improve_streak") or 0),
-                }
-            )
-            early_stop_state["checks"] = list(checks)
-            self._early_stop_eval_count += 1
-            if int(early_stop_state.get("no_improve_streak") or 0) >= int(early_stop_patience_evals):
-                early_stop_state["triggered"] = True
-                early_stop_state["status"] = "triggered"
-                early_stop_state["triggered_stage"] = str(self._stage)
-                early_stop_state["triggered_reason"] = (
-                    f"no_improve_for_{int(early_stop_patience_evals)}_evals_on_{str(early_stop_metric)}"
-                )
-                early_stop_state["stopped_at_timestep"] = int(self._done_overall())
-                early_stop_state["stopped_stage_timestep"] = int(done_stage)
-                early_stop_state["triggered_progress_ratio"] = float(progress_ratio)
-                persist_early_stop_state()
-                return False
-            persist_early_stop_state()
-            return True
-
         def timing_summary(self) -> dict[str, Any]:
             return {
                 "write_count": int(self._write_count),
@@ -362,7 +279,6 @@ def _build_progress_callback_factory(
                 "write_every_steps": int(self._write_every_steps),
                 "rollout_count": int(self._rollout_count),
                 "rollout_wall_time_sec": float(max(0.0, self._rollout_wall_time_sec)),
-                "early_stop_eval_count": int(self._early_stop_eval_count),
             }
 
         def _on_training_start(self) -> None:
@@ -383,7 +299,7 @@ def _build_progress_callback_factory(
             if self._step_counter >= int(self._write_every_steps):
                 self._step_counter = 0
                 self._write()
-            return self._maybe_early_stop()
+            return True
 
         def _on_training_end(self) -> None:
             self._write()

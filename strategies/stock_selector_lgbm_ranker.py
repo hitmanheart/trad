@@ -1334,7 +1334,7 @@ def score_candidates_with_lgbm_ranker(
     diag["style_fit_formal_blend_enabled"] = bool(style_fit_blend_enabled)
     diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
     diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
-    diag["style_fit_missing_policy"] = "fallback_to_lgbm_percentile_without_heuristic"
+    diag["style_fit_missing_policy"] = "style_fit_missing_degraded_ranker_result_retained"
     diag["style_fit_formal_blend_applied_count"] = int(style_fit_blend_applied_count)
     diag["style_fit_formal_blend_missing_count"] = int(style_fit_blend_missing_count)
     diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")

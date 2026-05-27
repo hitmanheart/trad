@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import signal
 import subprocess
 import time
 import uuid
@@ -31,6 +32,7 @@ from tools.run_rl_training_from_schedule import (
     _build_stock_selection_quality_quickcheck,
     _build_training_schedule_profile_audit,
     _ensure_latest_trading_plan_input_consistency,
+    _selected_reward_candidate_traders_requiring_regression,
 )
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
@@ -401,6 +403,50 @@ def _publish_high_budget_progress_update(
     )
     if str(status).strip().lower() != "running":
         remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
+    return payload
+
+
+def _finalize_stale_high_budget_progress(
+    *,
+    bid: str,
+    traders: list[str],
+    args: argparse.Namespace,
+    progress_state: dict[str, Any] | None,
+    run_started_at: datetime,
+    run_started_at_utc: str,
+    total_units: int,
+    status: str,
+    last_event: str,
+    reason: str,
+    last_event_detail: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    state = dict(progress_state or {})
+    payload = _publish_high_budget_progress_update(
+        bid=bid,
+        status=status,
+        traders=traders,
+        args=args,
+        progress_state={
+            "completed_units": int(state.get("completed_units") or 0),
+            "completed_traders": list(state.get("completed_traders") or []),
+            "active_traders": [],
+            "current_pass_index": state.get("current_pass_index"),
+            "last_completed_trader": str(state.get("last_completed_trader") or ""),
+            "last_event": str(last_event or state.get("last_event") or ""),
+            "last_event_detail": dict(last_event_detail or state.get("last_event_detail") or {}),
+        },
+        run_started_at=run_started_at,
+        run_started_at_utc=run_started_at_utc,
+        total_units=max(int(total_units), 1),
+        current_pass_index=int(state["current_pass_index"]) if state.get("current_pass_index") else None,
+        active_traders=[],
+        last_completed_trader=str(state.get("last_completed_trader") or ""),
+        last_event=str(last_event or state.get("last_event") or ""),
+        last_event_detail=dict(last_event_detail or state.get("last_event_detail") or {}),
+        report_path="",
+        reason=str(reason or ""),
+        finished_at_utc=_utc_now_iso(),
+    )
     return payload
 
 
@@ -1901,15 +1947,22 @@ def _build_initial_paired_same_pool_diagnostic_summary(*, requested: bool, dry_r
 def _build_high_budget_inner_training_command(
     *,
     args: argparse.Namespace,
+    derived_schedule: dict[str, Any],
     generated_schedule_path: Path,
     traders: list[str],
     seed: int,
 ) -> list[str]:
+    mode = "formal"
+    if _selected_reward_candidate_traders_requiring_regression(
+        sched=derived_schedule if isinstance(derived_schedule, dict) else {},
+        traders=traders,
+    ):
+        mode = "regression"
     command = [
         "python",
         "tools/run_rl_training_from_schedule.py",
         "--mode",
-        "formal",
+        mode,
         "--device",
         str(args.device),
         "--schedule-path",
@@ -2430,6 +2483,7 @@ def main() -> int:
 
     command = _build_high_budget_inner_training_command(
         args=args,
+        derived_schedule=derived_schedule,
         generated_schedule_path=generated_schedule_path,
         traders=traders,
         seed=int(args.base_seed),
@@ -2447,6 +2501,42 @@ def main() -> int:
         "last_event": "initialized",
         "last_event_detail": {},
     }
+    active_proc: subprocess.Popen[str] | None = None
+    previous_signal_handlers: list[tuple[signal.Signals, Any]] = []
+
+    def _terminate_active_proc() -> None:
+        nonlocal active_proc
+        proc = active_proc
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+        except Exception:
+            pass
+        finally:
+            active_proc = None
+
+    def _raise_interrupt_from_signal(signum: int, _frame: Any) -> None:
+        try:
+            signal_name = signal.Signals(signum).name
+        except Exception:
+            signal_name = f"signal_{signum}"
+        raise KeyboardInterrupt(f"received_{signal_name}")
+
+    for signum in (getattr(signal, "SIGINT", None), getattr(signal, "SIGTERM", None)):
+        if signum is None:
+            continue
+        try:
+            previous_signal_handlers.append((signum, signal.getsignal(signum)))
+            signal.signal(signum, _raise_interrupt_from_signal)
+        except (OSError, RuntimeError, ValueError):
+            continue
 
     def _update_progress(
         *,
@@ -2549,6 +2639,7 @@ def main() -> int:
                 pass_schedule_paths.append(str(generated_schedule_path.as_posix()))
                 command = _build_high_budget_inner_training_command(
                     args=args,
+                    derived_schedule=derived_schedule,
                     generated_schedule_path=generated_schedule_path,
                     traders=traders,
                     seed=int(pass_seed),
@@ -2572,10 +2663,10 @@ def main() -> int:
             )
 
             completed_before_pass = int(progress_state["completed_units"] or 0)
-            proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            active_proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             last_child_sync_monotonic = 0.0
             while True:
-                returncode = proc.poll()
+                returncode = active_proc.poll()
                 now_monotonic = time.monotonic()
                 if now_monotonic - last_child_sync_monotonic >= 10.0:
                     child_task = _find_matching_active_formal_batch_task(
@@ -2607,7 +2698,9 @@ def main() -> int:
                 if returncode is not None:
                     break
                 time.sleep(1.0)
+            proc = active_proc
             stdout, stderr = proc.communicate()
+            active_proc = None
             if int(proc.returncode) != 0:
                 report = _build_high_budget_pass_failure_report(
                     status="failed",
@@ -2906,7 +2999,81 @@ def main() -> int:
         )
         print(json.dumps({"status": "success", "batch_id": bid, "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 0
+    except KeyboardInterrupt as exc:
+        _terminate_active_proc()
+        _finalize_stale_high_budget_progress(
+            bid=bid,
+            traders=traders,
+            args=args,
+            progress_state=progress_state,
+            run_started_at=run_started_at,
+            run_started_at_utc=run_started_at_utc,
+            total_units=total_units,
+            status="terminated",
+            last_event="termination_requested",
+            reason="terminated_by_signal_or_keyboard_interrupt",
+            last_event_detail={"message": str(exc or "terminated")},
+        )
+        best_effort_write_run_receipt(
+            tool="run_rl_high_budget_training",
+            kind="rl_high_budget_training",
+            stage="exception",
+            receipt_id=receipt_id,
+            payload={
+                "batch_id": bid,
+                "reason": "terminated_by_signal_or_keyboard_interrupt",
+                "message": str(exc or "terminated"),
+            },
+        )
+        print(
+            json.dumps(
+                {
+                    "status": "terminated",
+                    "batch_id": bid,
+                    "reason": "terminated_by_signal_or_keyboard_interrupt",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 130
+    except Exception as exc:
+        _terminate_active_proc()
+        _finalize_stale_high_budget_progress(
+            bid=bid,
+            traders=traders,
+            args=args,
+            progress_state=progress_state,
+            run_started_at=run_started_at,
+            run_started_at_utc=run_started_at_utc,
+            total_units=total_units,
+            status="failed",
+            last_event="runtime_exception",
+            reason="runtime_exception",
+            last_event_detail={
+                "error_type": type(exc).__name__,
+                "error_message": str(exc or ""),
+            },
+        )
+        best_effort_write_run_receipt(
+            tool="run_rl_high_budget_training",
+            kind="rl_high_budget_training",
+            stage="exception",
+            receipt_id=receipt_id,
+            payload={
+                "batch_id": bid,
+                "reason": "runtime_exception",
+                "error_type": type(exc).__name__,
+                "error_message": str(exc or ""),
+            },
+        )
+        raise
     finally:
+        for signum, handler in reversed(previous_signal_handlers):
+            try:
+                signal.signal(signum, handler)
+            except (OSError, RuntimeError, ValueError):
+                continue
         try:
             remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
         except RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS:

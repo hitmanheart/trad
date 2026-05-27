@@ -107,6 +107,101 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
         self.logger.info(f"DataOperationService适配器初始化完成: {service_name}")
 
+    @staticmethod
+    def _start_governed_operation(trace_id: str | None = None) -> tuple[str, datetime]:
+        actual_trace_id = trace_id or generate_trace_id()
+        return actual_trace_id, datetime.now()
+
+    def _handle_governed_operation_exception(
+        self,
+        *,
+        operation_type: str,
+        operation: str,
+        start_time: datetime,
+        exception: Exception,
+        trace_id: str | None = None,
+        additional_data: dict[str, Any] | None = None,
+    ) -> None:
+        operation_time = (datetime.now() - start_time).total_seconds()
+        self._update_metrics(operation_type, success=False, operation_time=operation_time)
+        payload = {"operation_time_seconds": operation_time}
+        if additional_data:
+            payload.update(additional_data)
+        self.audit_exception(
+            exception=exception,
+            operation=operation,
+            trace_id=trace_id,
+            additional_data=payload,
+        )
+
+    def _execute_lightweight_service_call(self, operation_name: str, action):
+        service = self._get_service()
+        try:
+            return action(service)
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
+            self.audit_exception(exception=e, operation=operation_name)
+            raise
+
+    def _execute_monitored_service_call(
+        self,
+        *,
+        operation_name: str,
+        operation_type: str,
+        action,
+        audit_success=None,
+    ):
+        start_time = datetime.now()
+
+        try:
+            service = self._get_service()
+            result = action(service)
+
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics(operation_type, success=True, operation_time=operation_time)
+
+            if audit_success is not None:
+                audit_success(result, operation_time)
+
+            return result
+
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
+            operation_time = (datetime.now() - start_time).total_seconds()
+            self._update_metrics(operation_type, success=False, operation_time=operation_time)
+            self.audit_exception(
+                exception=e,
+                operation=operation_name,
+                additional_data={"operation_time_seconds": operation_time},
+            )
+            raise
+
+    @staticmethod
+    def _build_health_check_status_details(
+        data_status: dict[str, Any],
+        task_status: dict[str, Any],
+    ) -> tuple[ServiceHealthStatus, dict[str, Any]]:
+        if "error" in data_status or task_status.get("status") == "error":
+            return (
+                ServiceHealthStatus.DEGRADED,
+                {
+                    "data_status_error": data_status.get("error"),
+                    "task_status": task_status.get("status", "unknown"),
+                    "task_error": task_status.get("error"),
+                },
+            )
+
+        return (
+            ServiceHealthStatus.HEALTHY,
+            {
+                "data_status": "正常",
+                "task_status": task_status.get("status", "idle"),
+                "data_summary": {
+                    "total_files": data_status.get("total_files", 0),
+                    "latest_date": data_status.get("latest_date", "unknown"),
+                    "coverage_days": data_status.get("coverage_days", 0),
+                },
+            },
+        )
+
     def _initialize_service(self) -> bool:
         """初始化DataOperationService实例
 
@@ -220,24 +315,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             task_status = service.check_task_status()
 
             # 评估健康状态
-            if "error" in data_status or task_status.get("status") == "error":
-                status = ServiceHealthStatus.DEGRADED
-                details = {
-                    "data_status_error": data_status.get("error"),
-                    "task_status": task_status.get("status", "unknown"),
-                    "task_error": task_status.get("error"),
-                }
-            else:
-                status = ServiceHealthStatus.HEALTHY
-                details = {
-                    "data_status": "正常",
-                    "task_status": task_status.get("status", "idle"),
-                    "data_summary": {
-                        "total_files": data_status.get("total_files", 0),
-                        "latest_date": data_status.get("latest_date", "unknown"),
-                        "coverage_days": data_status.get("coverage_days", 0),
-                    },
-                }
+            status, details = self._build_health_check_status_details(data_status, task_status)
 
             health_info.update({"status": status, "details": details})
 
@@ -262,8 +340,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             是否成功启动
 
         """
-        trace_id = generate_trace_id()
-        start_time = datetime.now()
+        trace_id, start_time = self._start_governed_operation()
 
         try:
             # 审计操作开始
@@ -291,18 +368,14 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             return result
 
         except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            # 更新失败指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("full_load", success=False, operation_time=operation_time)
-
-            # 审计异常
-            self.audit_exception(
-                exception=e,
+            self._handle_governed_operation_exception(
+                operation_type="full_load",
                 operation="trigger_full_load",
+                start_time=start_time,
+                exception=e,
                 trace_id=trace_id,
-                additional_data={"years": years, "operation_time_seconds": operation_time},
+                additional_data={"years": years},
             )
-
             raise
 
     def trigger_incremental_update_async(self, data_status: dict[str, Any] | None = None) -> bool:
@@ -312,8 +385,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         Returns:
             是否成功启动
         """
-        trace_id = generate_trace_id()
-        start_time = datetime.now()
+        trace_id, start_time = self._start_governed_operation()
 
         try:
             # 审计操作开始
@@ -348,18 +420,13 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             return result
 
         except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            # 更新失败指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("incremental_update", success=False, operation_time=operation_time)
-
-            # 审计异常
-            self.audit_exception(
-                exception=e,
+            self._handle_governed_operation_exception(
+                operation_type="incremental_update",
                 operation="trigger_incremental_update",
+                start_time=start_time,
+                exception=e,
                 trace_id=trace_id,
-                additional_data={"operation_time_seconds": operation_time},
             )
-
             raise
 
     def trigger_unified_download(
@@ -376,10 +443,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             下载结果
 
         """
-        if trace_id is None:
-            trace_id = generate_trace_id()
-
-        start_time = datetime.now()
+        trace_id, start_time = self._start_governed_operation(trace_id)
 
         try:
             # 审计操作开始
@@ -414,18 +478,14 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             return result
 
         except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            # 更新失败指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("unified_download", success=False, operation_time=operation_time)
-
-            # 审计异常
-            self.audit_exception(
-                exception=e,
+            self._handle_governed_operation_exception(
+                operation_type="unified_download",
                 operation="trigger_unified_download",
+                start_time=start_time,
+                exception=e,
                 trace_id=trace_id,
-                additional_data={"dry_run": dry_run, "operation_time_seconds": operation_time},
+                additional_data={"dry_run": dry_run},
             )
-
             raise
 
     def check_data_status(self) -> dict[str, Any]:
@@ -435,18 +495,10 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             数据状态信息
 
         """
-        start_time = datetime.now()
+        def _action(service):
+            return service.check_data_status()
 
-        try:
-            # 执行状态检查
-            service = self._get_service()
-            status = service.check_data_status()
-
-            # 更新性能指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("status_check", success=True, operation_time=operation_time)
-
-            # 审计状态检查
+        def _audit_success(status: dict[str, Any], operation_time: float) -> None:
             self.audit_operation(
                 operation="check_data_status",
                 data={
@@ -457,19 +509,12 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 },
             )
 
-            return status
-
-        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            # 更新失败指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("status_check", success=False, operation_time=operation_time)
-
-            self.audit_exception(
-                exception=e,
-                operation="check_data_status",
-                additional_data={"operation_time_seconds": operation_time},
-            )
-            raise
+        return self._execute_monitored_service_call(
+            operation_name="check_data_status",
+            operation_type="status_check",
+            action=_action,
+            audit_success=_audit_success,
+        )
 
     def check_task_status(self) -> dict[str, Any]:
         """检查任务状态（带治理增强）
@@ -478,8 +523,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             任务状态信息
 
         """
-        try:
-            service = self._get_service()
+        def _action(service):
             status = service.check_task_status()
 
             # 审计任务状态检查
@@ -493,14 +537,11 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             return status
 
-        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.audit_exception(exception=e, operation="check_task_status")
-            raise
+        return self._execute_lightweight_service_call("check_task_status", _action)
 
     def stop_task_manager(self):
         """停止任务管理器（带治理增强）"""
-        try:
-            service = self._get_service()
+        def _action(service):
             service.stop_task_manager()
 
             # 审计任务停止
@@ -509,9 +550,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 data={"stop_time": datetime.now().isoformat()},
             )
 
-        except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.audit_exception(exception=e, operation="stop_task_manager")
-            raise
+        return self._execute_lightweight_service_call("stop_task_manager", _action)
 
     def _update_metrics(self, operation_type: str, success: bool, operation_time: float) -> None:
         """更新性能指标

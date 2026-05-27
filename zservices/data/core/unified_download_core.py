@@ -1094,6 +1094,19 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return f"stock/fina_indicator/quarterly/{period}_fina_indicator.csv"
         raise ValueError(f"unsupported period snapshot data_type: {data_type}")
 
+    def _get_default_global_versioned_rel_path(
+        self, *, data_type: DataType, version: str
+    ) -> str:
+        subdir = self._get_subdir(data_type)
+        return f"{subdir}/{data_type.value}_{version}.csv"
+
+    @staticmethod
+    def _get_special_date_based_file_name(data_type: DataType, trade_date: str) -> str | None:
+        if data_type == DataType.FUND_DATA:
+            # 既有事实：fund/flow/fund_flow_{YYYYMMDD}.csv
+            return f"fund_flow_{trade_date}.csv"
+        return None
+
     def _get_global_versioned_rel_path(self, *, data_type: DataType) -> str:
         version = datetime.now().strftime("%Y%m%d")
         if data_type == DataType.MACRO:
@@ -1102,8 +1115,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return f"macro/{version}_macro.csv"
 
         # SSOT: for all other global_versioned types, use unified_storage_layout subdir.
-        subdir = self._get_subdir(data_type)
-        return f"{subdir}/{data_type.value}_{version}.csv"
+        return self._get_default_global_versioned_rel_path(data_type=data_type, version=version)
 
     @staticmethod
     def _normalize_snapshot_df(*, data_type: DataType, df, trade_date_yyyymmdd: str):
@@ -1643,53 +1655,21 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if data_type == DataType.INDEX_MINUTE_30M:
             df = self._normalize_index_minute_30m_df(df)
 
-        if storage_mode == "symbol_based":
-            # Symbol-based: {subdir}/{symbol}_{suffix}.csv
-            # SSOT note: stock 日线已收敛到 stock/stock_daily/symbol/{SYMBOL}_stock_daily.csv
-            subdir = self._get_subdir(data_type)
-            file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
-            rel_path = f"{subdir}/{file_name}"
-
-        elif storage_mode == "date_based":
-            # Date-based: fund/flow/{trade_date}_flow.csv
-            subdir = self._get_subdir(data_type)
-            if trade_date is None:
-                raise ValueError("trade_date is required for date_based storage")
-            file_name = self._get_date_based_file_name(data_type, trade_date)
-            rel_path = f"{subdir}/{file_name}"
-
-        elif storage_mode == "global_versioned":
-            # Global Versioned: stock/basic/stock_basic_{version}.csv
-            subdir = self._get_subdir(data_type)
-            version = datetime.now().strftime("%Y%m%d")
-            file_name = f"stock_basic_{version}.csv"
-            rel_path = f"{subdir}/{file_name}"
-
-        else:  # event_based
-            # Event-based: fund/institutional/{symbol}_holdertrade.csv
-            subdir = self._get_subdir(data_type)
-            file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
-            rel_path = f"{subdir}/{file_name}"
+        rel_path = self._resolve_storage_rel_path(
+            data_type=data_type,
+            storage_mode=storage_mode,
+            symbol=symbol,
+            trade_date=trade_date,
+        )
 
         # 保存文件
         full_path = self.data_root / rel_path
         full_path.parent.mkdir(parents=True, exist_ok=True)
 
         if storage_mode == "symbol_based" and full_path.exists():
-            # 止血修复：symbol 文件写入必须增量合并，禁止覆盖导致历史裁剪
-            try:
-                import pandas as pd
-
-                existing = pd.read_csv(full_path)
-                merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
-                merged.to_csv(full_path, index=False, encoding="utf-8")
-            except SYMBOL_BASED_FILE_MERGE_EXCEPTIONS as e:
-                self.logger.warning(
-                    f"symbol 文件合并失败，回退为覆盖写入: {rel_path}, error={e}"
-                )
-                df.to_csv(full_path, index=False, encoding="utf-8")
+            self._write_symbol_based_file(full_path=full_path, rel_path=rel_path, df=df)
         else:
-            df.to_csv(full_path, index=False, encoding="utf-8")
+            self._write_dataframe_csv(df=df, full_path=full_path)
 
         # ===== 临时调试日志 START =====
         file_size_kb = full_path.stat().st_size / 1024
@@ -1700,6 +1680,54 @@ class UnifiedDataDownloadCore(UnifiedManager):
         # ===== 临时调试日志 END =====
 
         return rel_path
+
+    def _resolve_storage_rel_path(
+        self,
+        *,
+        data_type: DataType,
+        storage_mode: str,
+        symbol: str,
+        trade_date: str | None,
+    ) -> str:
+        if storage_mode == "symbol_based":
+            subdir = self._get_subdir(data_type)
+            file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
+            return f"{subdir}/{file_name}"
+
+        if storage_mode == "date_based":
+            subdir = self._get_subdir(data_type)
+            if trade_date is None:
+                raise ValueError("trade_date is required for date_based storage")
+            file_name = self._get_date_based_file_name(data_type, trade_date)
+            return f"{subdir}/{file_name}"
+
+        if storage_mode == "global_versioned":
+            subdir = self._get_subdir(data_type)
+            version = datetime.now().strftime("%Y%m%d")
+            file_name = f"stock_basic_{version}.csv"
+            return f"{subdir}/{file_name}"
+
+        subdir = self._get_subdir(data_type)
+        file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"
+        return f"{subdir}/{file_name}"
+
+    @staticmethod
+    def _write_dataframe_csv(*, df, full_path) -> None:
+        df.to_csv(full_path, index=False, encoding="utf-8")
+
+    def _write_symbol_based_file(self, *, full_path, rel_path: str, df) -> None:
+        # 止血修复：symbol 文件写入必须增量合并，禁止覆盖导致历史裁剪
+        try:
+            import pandas as pd
+
+            existing = pd.read_csv(full_path)
+            merged = self._merge_symbol_based_data(existing_df=existing, new_df=df)
+            self._write_dataframe_csv(df=merged, full_path=full_path)
+        except SYMBOL_BASED_FILE_MERGE_EXCEPTIONS as e:
+            self.logger.warning(
+                f"symbol 文件合并失败，回退为覆盖写入: {rel_path}, error={e}"
+            )
+            self._write_dataframe_csv(df=df, full_path=full_path)
 
     @staticmethod
     def _merge_symbol_based_data(*, existing_df, new_df):
@@ -1793,9 +1821,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
     @staticmethod
     def _get_date_based_file_name(data_type: DataType, trade_date: str) -> str:
         """date_based 文件命名：必须与既有落盘事实一致，禁止引入新命名口径。"""
-        if data_type == DataType.FUND_DATA:
-            # 既有事实：fund/flow/fund_flow_{YYYYMMDD}.csv
-            return f"fund_flow_{trade_date}.csv"
+        special_name = UnifiedDataDownloadCore._get_special_date_based_file_name(
+            data_type, trade_date
+        )
+        if special_name is not None:
+            return special_name
         return f"{trade_date}_{UnifiedDataDownloadCore._get_file_suffix(data_type)}.csv"
 
     @staticmethod
@@ -1807,6 +1837,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
         if len(v) >= 8 and v[:8].isdigit():
             return v[:8]
         return None
+
+    @staticmethod
+    def _is_date_key_storage_mode(storage_mode: str) -> bool:
+        return storage_mode in {"date_based", "period_based", "global_versioned"}
+
+    @staticmethod
+    def _extract_global_versioned_key(file_path: str | None) -> str | None:
+        fp = str(file_path or "")
+        m = re.search(r"(\d{8})", fp)
+        return m.group(1) if m else None
 
     @classmethod
     def _coerce_metadata_key(
@@ -1828,10 +1868,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 return td
 
         if storage_mode == "global_versioned":
-            fp = str(file_path or "")
-            m = re.search(r"(\d{8})", fp)
-            if m:
-                return m.group(1)
+            version_key = cls._extract_global_versioned_key(file_path)
+            if version_key:
+                return version_key
 
         return str(symbol)
 
@@ -1845,7 +1884,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         storage_mode: str,
     ) -> tuple[str | None, str | None]:
         """为不同 storage_mode 统一元数据的 start/end 口径。"""
-        if storage_mode in {"date_based", "period_based", "global_versioned"}:
+        if cls._is_date_key_storage_mode(storage_mode):
             k = cls._normalize_yyyymmdd(key)
             if k:
                 return k, k
@@ -1873,6 +1912,71 @@ class UnifiedDataDownloadCore(UnifiedManager):
         )
         self.metadata_manager.save(data_type)
 
+    @staticmethod
+    def _build_metadata_range_and_extras(
+        data_type: DataType,
+        df,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> tuple[str | None, str | None, dict[str, object]]:
+        import pandas as pd
+
+        extra_metadata: dict[str, object] = {}
+
+        if data_type == DataType.INDEX_MINUTE_30M and "trade_time" in df.columns:
+            ts = pd.to_datetime(df["trade_time"], errors="coerce").dropna()
+            if ts.empty:
+                return start_date, end_date, extra_metadata
+
+            bars_per_day = ts.dt.strftime("%Y%m%d").value_counts()
+            return (
+                ts.min().strftime("%Y%m%d"),
+                ts.max().strftime("%Y%m%d"),
+                {
+                    "latest_trade_time": ts.max().strftime("%Y-%m-%d %H:%M:%S"),
+                    "bars_per_day_min": int(bars_per_day.min()),
+                    "bars_per_day_median": float(bars_per_day.median()),
+                    "time_grid_version": INDEX_MINUTE_30M_TIME_GRID_VERSION,
+                },
+            )
+
+        if "trade_date" in df.columns:
+            min_date = pd.to_datetime(df["trade_date"].min())
+            max_date = pd.to_datetime(df["trade_date"].max())
+            return min_date.strftime("%Y%m%d"), max_date.strftime("%Y%m%d"), extra_metadata
+
+        if "date" in df.columns:
+            min_date = pd.to_datetime(df["date"].min())
+            max_date = pd.to_datetime(df["date"].max())
+            return min_date.strftime("%Y%m%d"), max_date.strftime("%Y%m%d"), extra_metadata
+
+        return start_date, end_date, extra_metadata
+
+    def _save_metadata_update(
+        self,
+        *,
+        data_type: DataType,
+        key: str,
+        file_path: str,
+        start_date: str | None,
+        end_date: str | None,
+        record_count: int,
+        file_size_kb: float,
+        extra_metadata: dict[str, object],
+    ) -> None:
+        self.metadata_manager.update_metadata(
+            data_type=data_type,
+            key=key,
+            file_path=file_path,
+            start_date=start_date,
+            end_date=end_date,
+            record_count=record_count,
+            file_size_kb=round(file_size_kb, 2),
+            downloaded=True,
+            **extra_metadata,
+        )
+        self.metadata_manager.save(data_type)
+
     def _update_metadata_with_data(
         self,
         data_type: DataType,
@@ -1883,56 +1987,27 @@ class UnifiedDataDownloadCore(UnifiedManager):
         end_date: str | None
     ):
         """更新元数据（有数据场景）"""
-        import pandas as pd
-
         # 计算文件大小
         full_path = self.data_root / file_path
         file_size_kb = full_path.stat().st_size / 1024 if full_path.exists() else 0
 
-        extra_metadata: dict[str, object] = {}
+        actual_start, actual_end, extra_metadata = self._build_metadata_range_and_extras(
+            data_type=data_type,
+            start_date=start_date,
+            end_date=end_date,
+            df=df,
+        )
 
-        # 从 DataFrame 获取实际日期范围（转换为 YYYYMMDD 格式字符串）
-        if data_type == DataType.INDEX_MINUTE_30M and "trade_time" in df.columns:
-            ts = pd.to_datetime(df["trade_time"], errors="coerce").dropna()
-            if ts.empty:
-                actual_start = start_date
-                actual_end = end_date
-            else:
-                actual_start = ts.min().strftime("%Y%m%d")
-                actual_end = ts.max().strftime("%Y%m%d")
-                bars_per_day = ts.dt.strftime("%Y%m%d").value_counts()
-                extra_metadata = {
-                    "latest_trade_time": ts.max().strftime("%Y-%m-%d %H:%M:%S"),
-                    "bars_per_day_min": int(bars_per_day.min()),
-                    "bars_per_day_median": float(bars_per_day.median()),
-                    "time_grid_version": INDEX_MINUTE_30M_TIME_GRID_VERSION,
-                }
-        elif "trade_date" in df.columns:
-            min_date = pd.to_datetime(df["trade_date"].min())
-            max_date = pd.to_datetime(df["trade_date"].max())
-            actual_start = min_date.strftime("%Y%m%d")
-            actual_end = max_date.strftime("%Y%m%d")
-        elif "date" in df.columns:
-            min_date = pd.to_datetime(df["date"].min())
-            max_date = pd.to_datetime(df["date"].max())
-            actual_start = min_date.strftime("%Y%m%d")
-            actual_end = max_date.strftime("%Y%m%d")
-        else:
-            actual_start = start_date
-            actual_end = end_date
-
-        self.metadata_manager.update_metadata(
+        self._save_metadata_update(
             data_type=data_type,
             key=key,
             file_path=file_path,
             start_date=actual_start,
             end_date=actual_end,
             record_count=len(df),
-            file_size_kb=round(file_size_kb, 2),
-            downloaded=True,
-            **extra_metadata,
+            file_size_kb=file_size_kb,
+            extra_metadata=extra_metadata,
         )
-        self.metadata_manager.save(data_type)
 
     def _get_subdir(self, data_type: DataType) -> str:
         """获取子目录名称"""

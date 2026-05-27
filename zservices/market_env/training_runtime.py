@@ -232,7 +232,7 @@ def _sanitize_feature_matrix(X: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]
         raise ValueError(f"feature matrix must be 2d, got ndim={arr.ndim}")
     finite_mask = np.isfinite(arr)
     diag = {
-        "strategy": "column_median_then_zero_fallback",
+        "strategy": "column_median_then_zero_degraded_fill",
         "rows": int(arr.shape[0]),
         "cols": int(arr.shape[1]),
         "nonfinite_total_before": int(arr.size - int(finite_mask.sum())),

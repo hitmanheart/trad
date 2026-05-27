@@ -491,7 +491,7 @@ class BaseEnvTrader(IExpertModel):
                     model_evaluations,
                     key=lambda x: x["composite_score"],
                 )
-                selection_method = "composite_score_fallback"
+                selection_method = "degraded_composite_score_when_fitness_evidence_missing"
                 best_score = float(best_evaluation.get("composite_score", 0.0) or 0.0)
             best_model = best_evaluation["model"]
 
@@ -528,7 +528,7 @@ class BaseEnvTrader(IExpertModel):
             # 异常情况下选择第一个模型
             return models[0], {
                 "selected_index": 0,
-                "selection_method": "fallback_first",
+                "selection_method": "degraded_first_candidate_when_selection_error",
                 "error": str(e),
                 "total_candidates": len(models),
             }

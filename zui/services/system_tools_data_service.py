@@ -640,39 +640,36 @@ def get_tools_readme_snapshot() -> dict[str, Any]:
 
 def _extract_snapshot_history_bounds(root: Path) -> dict[str, Any]:
     if not root.exists() or not root.is_dir():
-        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
-    dates: list[str] = []
-    for path in sorted(root.glob("*_stock_selection_by_trader.json")):
-        stem = str(path.name).split("_stock_selection_by_trader.json", 1)[0].strip()
-        try:
-            date.fromisoformat(stem)
-        except (TypeError, ValueError):
-            continue
-        dates.append(stem)
-    if not dates:
-        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
-    return {
-        "status": "ready",
-        "first_date": dates[0],
-        "last_date": dates[-1],
-        "count": int(len(dates)),
-    }
+        return _build_missing_date_bounds()
+    return _build_date_bounds(
+        str(path.name).split("_stock_selection_by_trader.json", 1)[0].strip()
+        for path in sorted(root.glob("*_stock_selection_by_trader.json"))
+    )
 
 
 def _extract_plan_root_bounds(root: Path) -> dict[str, Any]:
     if not root.exists() or not root.is_dir():
-        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+        return _build_missing_date_bounds()
+    return _build_date_bounds(str(path.name).strip() for path in sorted(root.iterdir()) if path.is_dir())
+
+
+def _build_missing_date_bounds() -> dict[str, Any]:
+    return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+
+
+def _build_date_bounds(raw_dates: Any) -> dict[str, Any]:
     dates: list[str] = []
-    for path in sorted(root.iterdir()):
-        if not path.is_dir():
+    for raw in raw_dates:
+        text = str(raw or "").strip()
+        if not text:
             continue
         try:
-            date.fromisoformat(str(path.name))
+            date.fromisoformat(text)
         except (TypeError, ValueError):
             continue
-        dates.append(str(path.name))
+        dates.append(text)
     if not dates:
-        return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
+        return _build_missing_date_bounds()
     return {
         "status": "ready",
         "first_date": dates[0],

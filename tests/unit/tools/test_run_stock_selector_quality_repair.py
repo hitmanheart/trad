@@ -843,6 +843,21 @@ def test_shared_dataset_cache_root_prefers_env_override(tmp_path: Path, monkeypa
     assert out == override_root
 
 
+def test_build_shared_dataset_cache_dir_candidates_skips_kept_run_ids(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+
+    cache_root = tmp_path / "shared_dataset_build_cache"
+    out = repair_tool._build_shared_dataset_cache_dir_candidates(
+        shared_dataset_cache_root=cache_root,
+        pruned_run_ids=["pair_demo_00", "pair_demo_01", "pair_demo_00", ""],
+        kept_run_id_set={"pair_demo_01"},
+    )
+
+    assert [item.as_posix() for item in out] == [
+        (cache_root / repair_tool._safe_path_segment("pair_demo_00")).as_posix()
+    ]
+
+
 def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_path: Path) -> None:
     import tools.run_stock_selector_quality_repair as repair_tool
 

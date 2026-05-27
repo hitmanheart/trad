@@ -113,7 +113,7 @@ def test_explorer_returns_non_empty_and_diagnostics(monkeypatch) -> None:
     assert len(res.scores) == len(res.selected_symbols)
 
 
-def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
+def test_explorer_returns_empty_when_fundamental_missing_and_no_repair_signal(monkeypatch) -> None:
     as_of_date = "2025-01-10"
 
     start = date(2024, 10, 1)
@@ -146,6 +146,72 @@ def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
         return None
 
     monkeypatch.setattr(StockSelector, "_fundamental_filter", _always_none)
+    monkeypatch.setattr(
+        StockSelector,
+        "_get_basic_technical_indicators",
+        lambda self, symbol: {"rsi": 20.0, "macd_signal": -1.0, "ma_trend": "down"},
+    )
+
+    req = build_stock_selection_request(
+        trader_type="explorer",
+        as_of_date=as_of_date,
+        universe=["000001.SZ", "000002.SZ"],
+        trace_id="t",
+    )
+
+    md = {
+        "000001.SZ": df_a[df_a["date"] == as_of_date].copy(),
+        "000002.SZ": df_b[df_b["date"] == as_of_date].copy(),
+    }
+    res = run_stock_selection(selector, req, md)
+
+    assert res.selected_symbols == []
+    assert (res.diagnostics or {}).get("mode") == "explorer"
+    assert (res.diagnostics or {}).get("selection_kind") == "no_structural_repair_candidate"
+    assert (res.diagnostics or {}).get("selected_count") == 0
+    assert res.scores == []
+
+
+def test_explorer_soft_fundamental_entry_prefers_repair_like_symbols_before_fallback(monkeypatch) -> None:
+    as_of_date = "2025-01-10"
+
+    start = date(2024, 10, 1)
+    df_a = _make_ohlcv("000001.SZ", start=start, days=120, volume=100.0)
+    df_b = _make_ohlcv("000002.SZ", start=start, days=120, volume=900.0)
+    mgr = _DummyDataManager({"000001.SZ": df_a, "000002.SZ": df_b})
+
+    selector = StockSelector(
+        {
+            "supervised_enabled": False,
+            "explorer_min_score": 80.0,
+            "explorer_top_n": 50,
+        },
+        data_manager=mgr,
+    )
+
+    def _always_none(  # noqa: D401
+        self: StockSelector,
+        symbol: str,
+        *,
+        min_score: float,
+        min_rating: str,
+        trace_id: str,
+    ) -> dict[str, Any] | None:
+        _ = self
+        _ = symbol
+        _ = min_score
+        _ = min_rating
+        _ = trace_id
+        return None
+
+    def _repair_like_ti(self: StockSelector, symbol: str) -> dict[str, Any]:
+        _ = self
+        if str(symbol) == "000001.SZ":
+            return {"rsi": 55.0, "macd_signal": 1.0, "ma_trend": "up"}
+        return {"rsi": 20.0, "macd_signal": -1.0, "ma_trend": "down"}
+
+    monkeypatch.setattr(StockSelector, "_fundamental_filter", _always_none)
+    monkeypatch.setattr(StockSelector, "_get_basic_technical_indicators", _repair_like_ti)
 
     req = build_stock_selection_request(
         trader_type="explorer",
@@ -161,10 +227,8 @@ def test_explorer_falls_back_when_fundamental_missing(monkeypatch) -> None:
     res = run_stock_selection(selector, req, md)
 
     assert res.selected_symbols
-    assert (res.diagnostics or {}).get("mode") == "explorer"
-    assert (res.diagnostics or {}).get("selection_kind") == "fallback_volume_rank"
-    assert len(res.scores) == len(res.selected_symbols)
-    assert res.selected_symbols[0] == "000002.SZ"
+    assert (res.diagnostics or {}).get("selection_kind") == "structural_repair_fundamental_then_light_technical"
+    assert res.selected_symbols[0] == "000001.SZ"
 
 
 def test_explorer_default_top_n_aligns_with_formal_200_20_contract(monkeypatch) -> None:

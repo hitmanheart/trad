@@ -12,7 +12,13 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from zservices.jobs.data_update_scheduler.scheduler_stock_selection import _persist_stock_selection_snapshots
+from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
+    SCORE_RETURN_BLEND_FAIL_FAST_PREFIX,
+    SCORE_RETURN_BLEND_VERSION,
+    _apply_score_return_blend_to_by_trader,
+    _handle_stock_selection_snapshot_persist_error,
+    _persist_stock_selection_snapshots,
+)
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
@@ -55,7 +61,29 @@ class _DummyScheduler:
 
 class _DummySelector:
     def get_performance_report(self) -> dict:
-        return {"performance_stats": {"win_rate": 0.6}}
+        return {
+            "performance_stats": {"win_rate": 0.6},
+            "selector_runtime_path_summary": {
+                "last_runtime_path": "formal_lgbm_ranker_primary",
+                "formal_lgbm_primary_count": 7,
+                "legacy_fallback_count": 1,
+                "legacy_fallback_reason_counts": {
+                    "lgbm_ranker_unavailable_or_failed": 1
+                },
+            },
+        }
+
+
+class _DummyLogger:
+    def __init__(self) -> None:
+        self.errors: list[tuple] = []
+        self.warnings: list[tuple] = []
+
+    def error(self, *args, **kwargs) -> None:
+        self.errors.append((args, kwargs))
+
+    def warning(self, *args, **kwargs) -> None:
+        self.warnings.append((args, kwargs))
 
 
 def _build_full_by_trader() -> dict[str, dict]:
@@ -83,8 +111,178 @@ def _build_full_by_trader() -> dict[str, dict]:
     }
 
 
+def _write_stock_daily_symbol(root: Path, symbol: str, closes: list[float]) -> None:
+    path = root / f"{symbol}_stock_daily.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = ["trade_date,close"]
+    for idx, close in enumerate(closes, start=1):
+        rows.append(f"2026010{idx},{float(close)}")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def _stub_score_return_blend_applied(monkeypatch) -> None:
+    def _apply_stub(by_trader: dict, *args, **kwargs) -> dict:
+        for payload in by_trader.values():
+            if not isinstance(payload, dict):
+                continue
+            payload["score_schema_version"] = SCORE_RETURN_BLEND_VERSION
+            diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+            diagnostics = dict(diagnostics)
+            diagnostics["score_return_blend"] = {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
+            payload["diagnostics"] = diagnostics
+        return {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_stock_selection._apply_score_return_blend_to_by_trader",
+        _apply_stub,
+    )
+
+
+def test_score_return_blend_applies_to_complete_snapshot_with_history(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    stock_root = tmp_path / "stock_daily_symbol"
+    by_trader = {
+        trader: {
+            "selected_symbols": ["AAA.SZ", "BBB.SZ"],
+            "scores": [0.9, 0.1],
+            "diagnostics": {"mode": "lgbm_ranker"},
+        }
+        for trader in ["stable", "trend", "opportunistic", "explorer"]
+    }
+    history_payload = {
+        "stock_selection_by_trader": {
+            trader: {"selected_symbols": ["AAA.SZ", "BBB.SZ"], "scores": [0.9, 0.1]}
+            for trader in ["stable", "trend", "opportunistic", "explorer"]
+        }
+    }
+    _write_json(
+        runtime_dir / "stock_selection_history" / "2026-01-01_stock_selection_by_trader.json",
+        history_payload,
+    )
+    _write_stock_daily_symbol(stock_root, "AAA.SZ", [10, 11, 12, 13, 14, 15, 16, 17])
+    _write_stock_daily_symbol(stock_root, "BBB.SZ", [10, 9, 8, 7, 6, 5, 4, 3])
+
+    summary = _apply_score_return_blend_to_by_trader(
+        by_trader,
+        runtime_dir=runtime_dir,
+        as_of_date="2026-01-03",
+        requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
+        stock_daily_symbol_root=stock_root,
+        min_samples=1,
+    )
+
+    assert summary["status"] == "applied"
+    stable_payload = by_trader["stable"]
+    assert stable_payload["score_schema_version"] == SCORE_RETURN_BLEND_VERSION
+    assert stable_payload["scores"] != [0.9, 0.1]
+    blend = stable_payload["diagnostics"]["score_return_blend"]
+    assert blend["status"] == "applied"
+    assert blend["version"] == SCORE_RETURN_BLEND_VERSION
+    assert blend["formal_scores_replaced"] is True
+
+
+def test_score_return_blend_skips_partial_snapshot_without_mutating_scores(tmp_path: Path) -> None:
+    by_trader = {
+        "stable": {
+            "selected_symbols": ["AAA.SZ", "BBB.SZ"],
+            "scores": [0.9, 0.1],
+            "diagnostics": {"mode": "lgbm_ranker"},
+        }
+    }
+
+    summary = _apply_score_return_blend_to_by_trader(
+        by_trader,
+        runtime_dir=tmp_path / "runtime_data",
+        as_of_date="2026-01-03",
+        requested_trader_types=["stable"],
+        min_samples=1,
+    )
+
+    assert summary["status"] == "skipped_partial_snapshot"
+    assert by_trader["stable"]["scores"] == [0.9, 0.1]
+    assert by_trader["stable"].get("score_schema_version") is None
+    assert "score_return_blend" not in by_trader["stable"]["diagnostics"]
+
+
+def test_score_return_blend_fails_complete_snapshot_when_calibration_is_insufficient(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    stock_root = tmp_path / "stock_daily_symbol"
+    by_trader = {
+        trader: {
+            "selected_symbols": ["AAA.SZ", "BBB.SZ"],
+            "scores": [0.9, 0.1],
+            "diagnostics": {"mode": "lgbm_ranker"},
+        }
+        for trader in ["stable", "trend", "opportunistic", "explorer"]
+    }
+    history_payload = {
+        "stock_selection_by_trader": {
+            trader: {"selected_symbols": ["AAA.SZ", "BBB.SZ"], "scores": [0.9, 0.1]}
+            for trader in ["stable", "trend", "opportunistic", "explorer"]
+        }
+    }
+    _write_json(
+        runtime_dir / "stock_selection_history" / "2026-01-01_stock_selection_by_trader.json",
+        history_payload,
+    )
+    _write_stock_daily_symbol(stock_root, "AAA.SZ", [10, 11, 12, 13, 14, 15, 16, 17])
+    _write_stock_daily_symbol(stock_root, "BBB.SZ", [10, 9, 8, 7, 6, 5, 4, 3])
+
+    try:
+        _apply_score_return_blend_to_by_trader(
+            by_trader,
+            runtime_dir=runtime_dir,
+            as_of_date="2026-01-03",
+            requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
+            stock_daily_symbol_root=stock_root,
+            min_samples=3,
+        )
+    except RuntimeError as exc:
+        assert "score_return_blend_unavailable_for_complete_snapshot" in str(exc)
+        assert "skipped_insufficient_calibration_samples" in str(exc)
+    else:
+        raise AssertionError("complete formal snapshots must fail when score-return blend is unavailable")
+
+    for payload in by_trader.values():
+        assert payload["scores"] == [0.9, 0.1]
+        assert payload.get("score_schema_version") is None
+        assert "score_return_blend" not in payload["diagnostics"]
+
+
+def test_score_return_blend_fail_fast_persist_error_is_not_swallowed() -> None:
+    task = DataUpdateTask(
+        task_id="task-stock-selection-fail-fast",
+        task_type=DataUpdateTaskType.STOCK_SELECTION,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+    logger = _DummyLogger()
+    exc = RuntimeError(f"{SCORE_RETURN_BLEND_FAIL_FAST_PREFIX}: applied=3/4")
+
+    try:
+        _handle_stock_selection_snapshot_persist_error(
+            task=task,
+            trace_id="trace-fail-fast",
+            logger=logger,
+            exc=exc,
+        )
+    except RuntimeError as raised:
+        assert raised is exc
+    else:
+        raise AssertionError("score-return blend fail-fast errors must not be swallowed")
+
+    blend = task.metadata["stock_selection_score_return_blend"]
+    assert blend["status"] == "failed"
+    assert blend["fail_fast"] is True
+    assert blend["formal_snapshot_write_blocked"] is True
+    assert task.error_message and SCORE_RETURN_BLEND_FAIL_FAST_PREFIX in task.error_message
+    assert logger.errors
+    assert not logger.warnings
+
+
 def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canonical_snapshot(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
+    _stub_score_return_blend_applied(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     score_by_symbol = {
         "600001.SH": 0.81,
@@ -213,9 +411,21 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
         )
     )
     assert snapshot.get("snapshot_schema_version") == "v2"
+    assert snapshot.get("score_policy_version") == SCORE_RETURN_BLEND_VERSION
     stable_payload = (snapshot.get("stock_selection_by_trader") or {}).get("stable") or {}
     assert stable_payload.get("scores") == [0.81]
-    assert stable_payload.get("score_schema_version") == "v2_float_aligned"
+    assert stable_payload.get("score_schema_version") == SCORE_RETURN_BLEND_VERSION
+    assert (stable_payload.get("diagnostics") or {}).get("score_return_blend", {}).get("status") == "applied"
+    status_snapshot = json.loads(
+        (runtime_dir / "stock_selector_status.json").read_text(encoding="utf-8")
+    )
+    runtime_summary = status_snapshot.get("selector_runtime_path_summary") or {}
+    assert runtime_summary.get("last_runtime_path") == "formal_lgbm_ranker_primary"
+    assert runtime_summary.get("formal_lgbm_primary_count") == 7
+    assert runtime_summary.get("legacy_fallback_count") == 1
+    assert runtime_summary.get("legacy_fallback_reason_counts") == {
+        "lgbm_ranker_unavailable_or_failed": 1
+    }
 
 
 def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_partial_snapshot(tmp_path: Path, monkeypatch) -> None:
@@ -254,6 +464,7 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
 
 def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow_metadata(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
+    _stub_score_return_blend_applied(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
     monkeypatch.setattr(
         "zservices.preflight.style_fit_shadow_report_service._load_supervised_shadow_models",
@@ -336,3 +547,105 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
     assert refresh.get("producer_task_type") == "stock_selection"
     assert refresh.get("producer_trace_id") == "trace-stock-selection-supervised-1"
     assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
+
+
+def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_explorer(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    _stub_score_return_blend_applied(monkeypatch)
+
+    task = DataUpdateTask(
+        task_id="task-stock-selection-explorer-diag",
+        task_type=DataUpdateTaskType.STOCK_SELECTION,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    _persist_stock_selection_snapshots(
+        _DummyScheduler(),
+        task=task,
+        trace_id="trace-stock-selection-explorer-diag",
+        as_of_date="2026-04-18",
+        universe_source="stock_pool",
+        candidate_generation_version_id="cg_v1",
+        selector_version_id="selector_v20260418",
+        selector=_DummySelector(),
+        by_trader={
+            "stable": _build_full_by_trader()["stable"],
+            "trend": _build_full_by_trader()["trend"],
+            "opportunistic": _build_full_by_trader()["opportunistic"],
+            "explorer": {
+                "selected_symbols": ["300003.SZ"],
+                "scores": [0.44],
+                "selection_mode": "unknown",
+                "diagnostics": {},
+            },
+        },
+        shadow_by_trader={},
+        challenger_candidate_generation_version_id=None,
+        requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    snapshot = json.loads(
+        (
+            tmp_path
+            / "runtime_data"
+            / "stock_selection_history"
+            / "2026-04-18_stock_selection_by_trader.json"
+        ).read_text(encoding="utf-8")
+    )
+    explorer_payload = (snapshot.get("stock_selection_by_trader") or {}).get("explorer") or {}
+    explorer_diag = explorer_payload.get("diagnostics") or {}
+    assert explorer_diag.get("mode") == "explorer"
+    assert explorer_diag.get("selection_kind") == "unknown"
+
+
+def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_traditional_trader(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _stub_score_return_blend_applied(monkeypatch)
+
+    task = DataUpdateTask(
+        task_id="task-stock-selection-stable-diag",
+        task_type=DataUpdateTaskType.STOCK_SELECTION,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    _persist_stock_selection_snapshots(
+        _DummyScheduler(),
+        task=task,
+        trace_id="trace-stock-selection-stable-diag",
+        as_of_date="2026-04-19",
+        universe_source="stock_pool",
+        candidate_generation_version_id="cg_v1",
+        selector_version_id="selector_v20260419",
+        selector=_DummySelector(),
+        by_trader={
+            "stable": {
+                "selected_symbols": ["600001.SH"],
+                "scores": [0.81],
+                "selection_mode": "stable",
+            },
+            "trend": _build_full_by_trader()["trend"],
+            "opportunistic": _build_full_by_trader()["opportunistic"],
+            "explorer": _build_full_by_trader()["explorer"],
+        },
+        shadow_by_trader={},
+        challenger_candidate_generation_version_id=None,
+        requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    snapshot = json.loads(
+        (
+            tmp_path
+            / "runtime_data"
+            / "stock_selection_history"
+            / "2026-04-19_stock_selection_by_trader.json"
+        ).read_text(encoding="utf-8")
+    )
+    stable_payload = (snapshot.get("stock_selection_by_trader") or {}).get("stable") or {}
+    stable_diag = stable_payload.get("diagnostics") or {}
+    assert stable_diag.get("mode") == "traditional"
+    assert stable_diag.get("selection_kind") == "stable"

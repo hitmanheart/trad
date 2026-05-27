@@ -107,6 +107,7 @@ class TestRLEnhancedEvaluator:
         assert isinstance(result, EvaluationResult)
         assert result.success is False
         assert result.error_message is not None
+        assert (result.metadata or {}).get("evaluation_type") == "rl_enhanced_degraded_failure_result"
 
     def test_evaluate_rl_enhanced_supports_metric_overrides(self, mock_rl_model, mock_env):
         """Test RL enhanced evaluation can carry facts-only metric overrides"""
@@ -208,6 +209,7 @@ class TestSupervisedEnhancedEvaluator:
         assert isinstance(result, EvaluationResult)
         assert result.success is False
         assert result.error_message is not None
+        assert (result.metadata or {}).get("evaluation_type") == "supervised_enhanced_degraded_failure_result"
 
 
 class TestUnifiedTrainingEvaluatorIntegration:

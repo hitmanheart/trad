@@ -80,11 +80,12 @@
     - 当前正式 RL 主脑默认来源；
     - 负责持续刷新 incumbent（当前正式冠军）链。
   - 当前默认优化口径：
-    - `trend / explorer`：`optimization_lane=baseline`
     - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_reward_regression_v2`
+    - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_reward_regression_v1`
     - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
+    - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_1`
   - 人话：
-    - 正式周训仍只有一条主线，但 `stable / opportunistic` 的新 reward 已经并入这条主线，不再算独立研究口径。
+    - 正式周训仍只有一条主线，但 4 个 trader 当前都已经读取批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
   - 当前窗口口径：
     - `window_days=730`
     - `recent_adaptation_window_days=300`
@@ -193,10 +194,15 @@
     - `explorer`
       - trader 独立 profile，不再与其它 trader 共用默认门
   - 当前说明：
-    - `V1` 已经实现 trader 分层
-    - 但还没有在代码里正式落 `10d / 20d / 60d` 主窗口门
-  - `V2` 目标：
-    - 等指标管线补齐后，再把 trader 主窗口正式落地
+    - 这段文字只对应 `V1` 历史阶段
+    - 截至 `2026-05-26`，正式代码已进入 `V3-card-1` 后状态：
+      - `10d / 20d / 60d` trader 主窗口已正式落代码
+      - `window_score_ranges` 已 trader-aware
+      - 回撤门已升级为 `soft_tol + hard_cap + compensation`
+      - `120d recent market window` 已退回 `business_advisory`
+  - 当前剩余工作：
+    - 不是“主窗口还没落代码”
+    - 而是继续做 `score_delta_min` 重标定、`recent_cliff_floor` 是否重接主门、以及补偿带第二轮增强
 
 - 推荐发布线：
   - `candidate_total_score >= 60`
@@ -212,10 +218,10 @@
 
 | trader | 风格定义 | reward / 训练主目标 | `model_gate` 当前主口径 | `business_advisory` 重点 |
 |---|---|---|---|---|
-| `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | `V1` 先按 trader 独立 profile 考长周期收益、recent、回撤、胜率、RAR、成本；`V2` 再落 `20d` 主窗口 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
-| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | `V1` 先按 trader 独立 profile；`V2` 再落 `10d / 20d` 双核心窗口 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
-| `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | `V1` 先按 trader 独立 profile；`V2` 再落 `10d` 主窗口与低权重 `5d / 20d` | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
-| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | `V1` 先按 trader 独立 profile；`V2` 再落 `20d` 主窗口与 `10d / 60d` 修复参考 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
+| `stable` | 稳健质量持有腿 | 利润保留、少乱动、票质变坏时更及时去风险 | 当前正式代码已按 trader 主窗口读取 `20d / 10d / 60d`，并进入 `V3-card-1` 回撤补偿门 | 当前市场阶段是否对稳健腿逆风、执行摩擦是否放大 |
+| `trend` | 趋势延续腿 | 真趋势拿住、假突破少追、趋势失效时更快去风险 | 当前正式代码已按 trader 主窗口读取 `20d / 10d / 60d`，并进入 `V3-card-1` 回撤补偿门 | 当前市场是否弱趋势/高反转噪音、模型是否易被近期阶段误伤 |
+| `opportunistic` | 受控进攻型机会腿 | 少而精、真续航才放行、冲高回吐别硬扛 | 当前正式代码已按 trader 主窗口读取 `10d / 5d / 20d`；当前仍不走回撤补偿放权 | 当前是否缺少高赔率机会、执行摩擦是否显著打折前排机会 |
+| `explorer` | 结构修复确认腿 | 等修复确认、修复成立后给时间、修复失败尽快放弃 | 当前正式代码已按 trader 主窗口读取 `20d / 10d / 60d`，并进入 `V3-card-1` 回撤补偿门 | 当前市场是否普遍不给修复腿时间、执行摩擦是否打折修复后节奏 |
 
 补充一条自 `2026-05-26` 起固定的统一设计口径：
 
@@ -316,7 +322,7 @@
 
 - 不新增第四条正式 RL 训练主链。
 - 不把 `shadow_reset_candidate` 恢复成默认周训分支。
-- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅 `stable_reward_regression_v2` 与 `opportunistic_reward_regression_v2a1` 作为已吸收进正式 baseline 的例外保留。
+- 不把未晋升的 `reward_candidate` 当成默认正式训练模式；当前仅允许读取已批准并已接入正式默认入口的 4 个 pack：`stable_reward_regression_v2 / trend_reward_regression_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_1`。
 - 不把 `smoke` 当成正式业务训练。
 
 ## 7）时间排班与资源冲突（当前正式口径）

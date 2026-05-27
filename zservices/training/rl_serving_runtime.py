@@ -591,10 +591,10 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         seat_symbol_count_source = "incumbent_signature"
     elif meta.get("seat_symbol_count") is not None:
         seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
-        seat_symbol_count_source = "manifest_metadata_fallback"
+        seat_symbol_count_source = "manifest_metadata_degraded_read"
     else:
         seat_symbol_count = int(_DEFAULT_SEAT_SYMBOL_COUNT)
-        seat_symbol_count_source = "runtime_default_fallback"
+        seat_symbol_count_source = "runtime_default_degraded_read"
     target_buckets = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
     bundle = {
         "entry": dict(entry),

@@ -63,3 +63,32 @@ def test_regular_trader_turnover_penalty_defaults_keep_fee_governance_ladder() -
         if last_coef is not None:
             assert actual < last_coef, f"fee governance ladder should stay descending by style risk: {trader}"
         last_coef = actual
+
+
+def test_regular_schedule_uses_approved_reward_candidate_packs_for_all_four_traders() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    expected = {
+        "stable": "stable_reward_regression_v2",
+        "trend": "trend_reward_regression_v1",
+        "opportunistic": "opportunistic_reward_regression_v2a1",
+        "explorer": "explorer_reward_regression_v1_1",
+    }
+    for trader, pack_id in expected.items():
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        assert str(node.get("optimization_lane") or "") == "reward_candidate"
+        assert str(node.get("optimization_pack_id") or "") == pack_id
+
+
+def test_regular_schedule_lets_trend_and_explorer_ent_coef_come_from_pack_only() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("trend", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        algo_overrides = node.get("algo_overrides")
+        if algo_overrides is None:
+            continue
+        assert isinstance(algo_overrides, dict)
+        assert "ent_coef" not in algo_overrides, f"{trader} ent_coef should come from reward pack, not schedule override"

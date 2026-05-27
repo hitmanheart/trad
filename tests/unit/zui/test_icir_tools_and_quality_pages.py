@@ -539,6 +539,40 @@ def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tm
     assert out["last"]["duration_seconds"] == 12.3
 
 
+def test_extract_snapshot_history_bounds_skips_invalid_snapshot_dates(tmp_path) -> None:
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    (snapshot_root / "bad_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    (snapshot_root / "2026-04-03_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    (snapshot_root / "2026-04-01_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    out = data_service._extract_snapshot_history_bounds(snapshot_root)
+
+    assert out == {
+        "status": "ready",
+        "first_date": "2026-04-01",
+        "last_date": "2026-04-03",
+        "count": 2,
+    }
+
+
+def test_extract_plan_root_bounds_skips_invalid_plan_dirs(tmp_path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    (plan_root / "notes").mkdir(parents=True, exist_ok=True)
+    (plan_root / "2026-04-03").mkdir(parents=True, exist_ok=True)
+    (plan_root / "2026-04-02").mkdir(parents=True, exist_ok=True)
+    (plan_root / "demo.txt").write_text("ignored", encoding="utf-8")
+
+    out = data_service._extract_plan_root_bounds(plan_root)
+
+    assert out == {
+        "status": "ready",
+        "first_date": "2026-04-02",
+        "last_date": "2026-04-03",
+        "count": 2,
+    }
+
+
 def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sample_plan(tmp_path) -> None:
     history_path = tmp_path / "runtime_data" / "production_aligned_replay_history" / "demo.json"
     plan_path = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp" / "2026-04-03" / "trading_plan_default.json"

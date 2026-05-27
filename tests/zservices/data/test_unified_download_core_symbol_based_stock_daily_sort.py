@@ -62,3 +62,34 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
     # Dedupe: keep last for the same trade_date.
     # (We do not assert the full row content here; only that 2026-02-03 appears once.)
     assert dates.count("2026-02-03") == 1
+
+
+@pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
+def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(tmp_path: Path, monkeypatch) -> None:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path
+    core.metadata_manager = _DummyMetadataManager()
+    core.logger = logging.getLogger("test_unified_download_core_symbol_based_fallback")
+
+    out_path = tmp_path / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"trade_date": "2026-02-03", "close": 3}]).to_csv(
+        out_path, index=False, encoding="utf-8"
+    )
+
+    def _boom(*, existing_df, new_df):  # noqa: ARG001
+        raise ValueError("merge boom")
+
+    monkeypatch.setattr(core, "_merge_symbol_based_data", _boom)
+
+    new_df = pd.DataFrame([{"trade_date": "2026-02-04", "close": 4}])
+    core._write_symbol_based_file(
+        full_path=out_path,
+        rel_path="stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        df=new_df,
+    )
+
+    out = pd.read_csv(out_path)
+    assert out["trade_date"].astype(str).tolist() == ["2026-02-04"]

@@ -3506,6 +3506,61 @@ def _build_training_preflight_or_blocked(
     compare_baseline_map: dict[str, str],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     try:
+        if bool(args.inner_child_run):
+            index_daily_coverage = _collect_local_index_daily_coverage(dataset_dir=Path("trad_data/unified/raw/index/daily"))
+            index_daily_preflight = _build_index_daily_preflight(
+                coverage=index_daily_coverage,
+                as_of_date=str(as_of_date),
+            )
+            market_env_cache_targets = _collect_market_env_cache_targets(schedule=sched, traders=traders)
+            training_preflight = {
+                "facts_only": True,
+                "index_daily": dict(index_daily_preflight),
+                "market_env_cache_targets": dict(market_env_cache_targets),
+                "market_env_daily_facts": {
+                    "status": "skipped",
+                    "success": False,
+                    "source": "inner_child_run",
+                    "summary_line": "inner-child smoke 跳过 market_env 日级事实前检，避免并行重复预热拖慢小烟雾预检。",
+                },
+                "plan_input_consistency": {
+                    "facts_only": True,
+                    "status": "skipped",
+                    "latest_plan_window_end": "",
+                    "stale_plan_inputs": False,
+                    "stale_traders": [],
+                    "refresh_attempted": False,
+                    "refresh_status": "skipped_inner_child_run",
+                    "blocked": False,
+                    "summary_line": "inner-child smoke 跳过 plan_input_consistency 前检，避免重复检查主链计划输入。",
+                },
+                "stock_selection_quality_quickcheck": {
+                    "status": "skipped",
+                    "source_path": str(_STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH.as_posix()),
+                    "summary_line": "inner-child smoke 跳过 selector quickcheck，避免并行小烟雾重复读取周度质量总表。",
+                    "stop_training_recommended": False,
+                    "recommended_action": "continue_inner_child_smoke",
+                    "by_trader": {},
+                    "severe_traders": [],
+                    "warning_traders": [],
+                },
+                "ohlcv_prewarm": {
+                    "status": "skipped",
+                    "reason": "inner_child_run",
+                    "requested_symbols": 0,
+                    "loaded_symbols": 0,
+                    "missing_symbols": 0,
+                    "wall_seconds": 0.0,
+                    "per_trader": {},
+                },
+            }
+            training_preflight["summary"] = _build_training_preflight_summary(training_preflight)
+            training_preflight["note"] = (
+                "inner-child smoke 只保留最轻量前检；外层 regression/formal 已负责完整前检，"
+                "这里避免并行子进程重复做重准备。"
+            )
+            return training_preflight, None
+
         index_daily_coverage = _collect_local_index_daily_coverage(dataset_dir=Path("trad_data/unified/raw/index/daily"))
         index_daily_preflight = _build_index_daily_preflight(
             coverage=index_daily_coverage,

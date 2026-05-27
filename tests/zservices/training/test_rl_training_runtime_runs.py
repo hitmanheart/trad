@@ -361,8 +361,9 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     _assert_manifest_history_contract(history_path=history_path, manifest_path=manifest_path)
     early_stop = (meta or {}).get("training_early_stop") if isinstance(meta, dict) else {}
     assert isinstance(early_stop, dict)
-    assert early_stop.get("enabled") is True
-    assert early_stop.get("status") in {"armed", "monitoring", "improving", "completed", "triggered"}
+    assert early_stop.get("enabled") is False
+    assert early_stop.get("status") == "retired"
+    assert early_stop.get("reason") == "retired_from_rl_formal_training"
     stages = manifest.get("stages") if isinstance(manifest, dict) else {}
     assert isinstance(stages, dict)
     assert int(((stages.get("stage1") or {}).get("timesteps")) or 0) == 64
@@ -386,7 +387,7 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
     _assert_learning_fields_shadow_contract(shadow_path=shadow_path, manifest=manifest)
 
 
-def test_rl_training_runtime_records_conservative_early_stop_metadata(tmp_path: Path, monkeypatch) -> None:
+def test_rl_training_runtime_records_retired_early_stop_metadata(tmp_path: Path, monkeypatch) -> None:
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(tmp_path)
 
     class _StepwiseEarlyStopAlgo(_FastFakeAlgo):
@@ -440,12 +441,6 @@ def test_rl_training_runtime_records_conservative_early_stop_metadata(tmp_path: 
             "window_size": 20,
             "initial_balance": 10_000.0,
             "seed": 456,
-            "early_stop_enabled": True,
-            "early_stop_eval_every_timesteps": 256,
-            "early_stop_patience_evals": 2,
-            "early_stop_min_improvement": 0.5,
-            "early_stop_min_stage_timesteps": 256,
-            "early_stop_start_after_stage_progress_ratio": 0.5,
             "disable_incumbent_continue": True,
             "registry_write_enabled": False,
         },
@@ -457,26 +452,17 @@ def test_rl_training_runtime_records_conservative_early_stop_metadata(tmp_path: 
     meta = _manifest_metadata(manifest)
     early_stop = (meta or {}).get("training_early_stop") if isinstance(meta, dict) else {}
     assert isinstance(early_stop, dict)
-    assert early_stop.get("enabled") is True
-    assert early_stop.get("triggered") is True
-    assert early_stop.get("triggered_stage") == "stage1"
-    assert str(early_stop.get("triggered_reason") or "").startswith(
-        "no_improve_for_2_evals_on_risk_adjusted_return_mean"
-    )
-    assert int(early_stop.get("no_improve_streak") or 0) >= 2
-    checks = early_stop.get("checks")
-    assert isinstance(checks, list)
-    assert len(checks) >= 2
+    assert early_stop.get("enabled") is False
+    assert early_stop.get("status") == "retired"
+    assert early_stop.get("reason") == "retired_from_rl_formal_training"
+    assert early_stop.get("triggered") is False
     stages = manifest.get("stages") if isinstance(manifest, dict) else {}
     stage1 = (stages or {}).get("stage1") if isinstance(stages, dict) else {}
     stage2 = (stages or {}).get("stage2") if isinstance(stages, dict) else {}
-    assert int((stage1 or {}).get("timesteps") or 0) < 4096
+    assert int((stage1 or {}).get("timesteps") or 0) == 4096
     assert int((stage1 or {}).get("timesteps_budget") or 0) == 4096
-    assert int((stage2 or {}).get("timesteps") or 0) < 2048
+    assert int((stage2 or {}).get("timesteps") or 0) == 2048
     assert int((stage2 or {}).get("timesteps_budget") or 0) == 2048
-    runtime_timing = (meta or {}).get("runtime_timing") if isinstance(meta, dict) else {}
-    segments = (runtime_timing or {}).get("segments") if isinstance(runtime_timing, dict) else {}
-    assert int(((segments.get("stage1_progress_write") or {}).get("early_stop_eval_count")) or 0) >= 2
 
 
 def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:
@@ -2352,6 +2338,82 @@ def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent
         encoding="utf-8",
     )
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+
+def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continue_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 11,
+        },
+    )
+    assert first.get("success") is True
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
+            "cold_start_stage1_timesteps": 1000,
+            "cold_start_stage2_timesteps": 500,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 12,
+            "disable_incumbent_continue": True,
+            "registry_write_enabled": False,
+            "schedule_mode": "smoke",
+        },
+    )
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert str((second_meta or {}).get("training_mode") or "") == "smoke_precheck"
+    assert int((second_meta or {}).get("stage1_timesteps_requested") or 0) == 16
+    assert int((second_meta or {}).get("stage2_timesteps_requested") or 0) == 8
+    assert int((second_meta or {}).get("stage1_timesteps_effective") or 0) == 16
+    assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 8
 
     first = run_scheduled_trader_rl_training_job(
         trader_type="stable",

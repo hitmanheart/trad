@@ -369,7 +369,7 @@ def _sanitize_feature_frame_like_training(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     if frame.empty or not feature_names:
         return frame.copy(), {
-            "strategy": "column_median_then_zero_fallback",
+            "strategy": "column_median_then_zero_degraded_fill",
             "rows": int(len(frame)),
             "cols": int(len(feature_names)),
             "nonfinite_total_before": 0,
@@ -382,7 +382,7 @@ def _sanitize_feature_frame_like_training(
     arr = numeric.to_numpy(dtype=float, copy=True)
     finite_mask = np.isfinite(arr)
     diag = {
-        "strategy": "column_median_then_zero_fallback",
+        "strategy": "column_median_then_zero_degraded_fill",
         "rows": int(arr.shape[0]),
         "cols": int(arr.shape[1]),
         "nonfinite_total_before": int(arr.size - int(finite_mask.sum())),

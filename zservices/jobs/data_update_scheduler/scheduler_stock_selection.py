@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,6 +16,15 @@ if TYPE_CHECKING:
     pass
 
 
+SCORE_RETURN_BLEND_VERSION = "selector_score_return_blend_v1"
+SCORE_RETURN_BLEND_SOURCE_SCORE = "rolling_score_return_expected_score"
+SCORE_RETURN_BLEND_WEIGHT = 0.05
+SCORE_RETURN_BLEND_HORIZON_DAYS = 5
+SCORE_RETURN_BLEND_MIN_SAMPLES = 2000
+SCORE_RETURN_BLEND_BUCKET_COUNT = 10
+SCORE_RETURN_BLEND_FAIL_FAST_PREFIX = "score_return_blend_unavailable_for_complete_snapshot"
+
+
 def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
     trader_types: list[str] | None = metadata.get("trader_types")
     if trader_types:
@@ -22,6 +33,348 @@ def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
         normalized = [str(metadata.get("trader_type", "stable")).lower()]
     primary = "stable" if "stable" in normalized else normalized[0]
     return normalized, primary
+
+
+def _score_return_blend_safe_float(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _score_return_blend_normalize_yyyymmdd(value: Any) -> str:
+    return str(value or "").strip().replace("-", "")[:8]
+
+
+def _score_return_blend_stock_daily_symbol_root() -> Path:
+    return Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+
+
+def _score_return_blend_load_close_series(symbol: str, stock_daily_symbol_root: Path) -> list[tuple[str, float]]:
+    path = stock_daily_symbol_root / f"{str(symbol)}_stock_daily.csv"
+    if not path.exists():
+        return []
+    rows: list[tuple[str, float]] = []
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh)
+            for row in reader:
+                day = str(row.get("trade_date") or row.get("date") or "").strip().replace("-", "")
+                close = _score_return_blend_safe_float(row.get("close"))
+                if len(day) == 8 and close is not None and close > 0.0:
+                    rows.append((day, float(close)))
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return []
+    return sorted(dict(rows).items())
+
+
+def _score_return_blend_forward_return(
+    series: list[tuple[str, float]],
+    *,
+    as_of_yyyymmdd: str,
+    horizon_days: int,
+) -> float | None:
+    if not series:
+        return None
+    start_idx: int | None = None
+    as_of = _score_return_blend_normalize_yyyymmdd(as_of_yyyymmdd)
+    for idx, (day, _close) in enumerate(series):
+        if str(day) > as_of:
+            start_idx = idx
+            break
+    if start_idx is None:
+        return None
+    end_idx = start_idx + int(max(1, horizon_days))
+    if end_idx >= len(series):
+        return None
+    start_close = float(series[start_idx][1])
+    end_close = float(series[end_idx][1])
+    if start_close <= 0.0:
+        return None
+    return float(end_close / start_close - 1.0)
+
+
+def _score_return_blend_expected_bucket_map(
+    rows: list[dict[str, float]],
+    *,
+    bucket_count: int = SCORE_RETURN_BLEND_BUCKET_COUNT,
+) -> list[dict[str, float]]:
+    valid = [
+        row
+        for row in rows
+        if math.isfinite(float(row["raw_score"])) and math.isfinite(float(row["return"]))
+    ]
+    if not valid:
+        return []
+    ordered = sorted(valid, key=lambda row: float(row["raw_score"]), reverse=True)
+    total = len(ordered)
+    out: list[dict[str, float]] = []
+    for bucket_idx in range(bucket_count):
+        start = int(bucket_idx * total / bucket_count)
+        end = int((bucket_idx + 1) * total / bucket_count)
+        bucket = ordered[start:end]
+        if not bucket:
+            continue
+        scores = [float(row["raw_score"]) for row in bucket]
+        returns = [float(row["return"]) for row in bucket]
+        out.append(
+            {
+                "score_min": float(min(scores)),
+                "score_max": float(max(scores)),
+                "expected_return": float(sum(returns) / len(returns)),
+            }
+        )
+    return out
+
+
+def _score_return_blend_expected_score(raw_score: float, bucket_map: list[dict[str, float]]) -> float | None:
+    if not bucket_map:
+        return None
+    for bucket in bucket_map:
+        if float(bucket["score_min"]) <= float(raw_score) <= float(bucket["score_max"]):
+            return float(bucket["expected_return"])
+    if raw_score > max(float(bucket["score_max"]) for bucket in bucket_map):
+        return float(bucket_map[0]["expected_return"])
+    return float(bucket_map[-1]["expected_return"])
+
+
+def _build_score_return_blend_calibration_rows(
+    *,
+    snapshot_root: Path,
+    stock_daily_symbol_root: Path,
+    as_of_date: str,
+    horizon_days: int = SCORE_RETURN_BLEND_HORIZON_DAYS,
+) -> dict[str, list[dict[str, float]]]:
+    as_of_yyyymmdd = _score_return_blend_normalize_yyyymmdd(as_of_date)
+    out: dict[str, list[dict[str, float]]] = {trader: [] for trader in _TRADER_CANONICAL}
+    close_cache: dict[str, list[tuple[str, float]]] = {}
+    for path in sorted(snapshot_root.glob("*_stock_selection_by_trader.json")):
+        snapshot_day = _score_return_blend_normalize_yyyymmdd(path.name.split("_stock_selection_by_trader.json")[0])
+        if len(snapshot_day) != 8 or snapshot_day >= as_of_yyyymmdd:
+            continue
+        try:
+            import json
+
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        by_trader = payload.get("stock_selection_by_trader") if isinstance(payload, dict) else {}
+        if not isinstance(by_trader, dict):
+            continue
+        for trader in _TRADER_CANONICAL:
+            trader_payload = by_trader.get(trader)
+            if not isinstance(trader_payload, dict):
+                continue
+            symbols = trader_payload.get("selected_symbols")
+            scores = trader_payload.get("scores")
+            if not isinstance(symbols, list) or not isinstance(scores, list):
+                continue
+            for symbol_obj, score_obj in zip(symbols, scores, strict=False):
+                symbol = str(symbol_obj or "").strip()
+                raw_score = _score_return_blend_safe_float(score_obj)
+                if not symbol or raw_score is None:
+                    continue
+                if symbol not in close_cache:
+                    close_cache[symbol] = _score_return_blend_load_close_series(symbol, stock_daily_symbol_root)
+                forward_return = _score_return_blend_forward_return(
+                    close_cache.get(symbol, []),
+                    as_of_yyyymmdd=snapshot_day,
+                    horizon_days=int(horizon_days),
+                )
+                if forward_return is None:
+                    continue
+                out[str(trader)].append({"raw_score": float(raw_score), "return": float(forward_return)})
+    return out
+
+
+def _apply_score_return_blend_to_by_trader(
+    by_trader: dict[str, Any],
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    requested_trader_types: list[str],
+    stock_daily_symbol_root: Path | None = None,
+    weight: float = SCORE_RETURN_BLEND_WEIGHT,
+    min_samples: int = SCORE_RETURN_BLEND_MIN_SAMPLES,
+    horizon_days: int = SCORE_RETURN_BLEND_HORIZON_DAYS,
+) -> dict[str, Any]:
+    update_latest, latest_policy = _should_refresh_canonical_latest(
+        requested_trader_types=requested_trader_types,
+        produced_by_trader=by_trader,
+    )
+    summary: dict[str, Any] = {
+        "version": SCORE_RETURN_BLEND_VERSION,
+        "source_score": SCORE_RETURN_BLEND_SOURCE_SCORE,
+        "weight": float(weight),
+        "horizon_days": int(horizon_days),
+        "min_samples": int(min_samples),
+        "status": "skipped_partial_snapshot" if not update_latest else "skipped",
+        "latest_policy": latest_policy,
+        "by_trader": {},
+    }
+    if not update_latest:
+        return summary
+
+    snapshot_root = runtime_dir / "stock_selection_history"
+    stock_root = stock_daily_symbol_root or _score_return_blend_stock_daily_symbol_root()
+    calibration_rows = _build_score_return_blend_calibration_rows(
+        snapshot_root=snapshot_root,
+        stock_daily_symbol_root=stock_root,
+        as_of_date=str(as_of_date),
+        horizon_days=int(horizon_days),
+    )
+    payload_by_trader = {
+        str(trader).lower().strip(): (trader, payload)
+        for trader, payload in list(by_trader.items())
+        if str(trader).strip()
+    }
+    candidate_updates: dict[str, dict[str, Any]] = {}
+    for trader in _TRADER_CANONICAL:
+        trader_key = str(trader).lower().strip()
+        trader_item = payload_by_trader.get(trader_key)
+        if trader_item is None:
+            summary["by_trader"][trader_key] = {"status": "skipped_missing_trader_payload"}
+            continue
+        original_key, payload = trader_item
+        if not isinstance(payload, dict):
+            summary["by_trader"][trader_key] = {"status": "skipped_invalid_payload"}
+            continue
+        symbols = [str(x) for x in (payload.get("selected_symbols") or []) if str(x)]
+        scores_obj = payload.get("scores")
+        if not symbols or not isinstance(scores_obj, list):
+            summary["by_trader"][trader_key] = {"status": "skipped_invalid_payload"}
+            continue
+        raw_scores: list[float] = []
+        valid = True
+        for score_obj in scores_obj[: len(symbols)]:
+            score = _score_return_blend_safe_float(score_obj)
+            if score is None:
+                valid = False
+                break
+            raw_scores.append(float(score))
+        if not valid or len(raw_scores) != len(symbols):
+            summary["by_trader"][trader_key] = {"status": "skipped_invalid_scores"}
+            continue
+
+        rows = calibration_rows.get(trader_key) or []
+        if len(rows) < int(min_samples):
+            summary["by_trader"][trader_key] = {
+                "status": "skipped_insufficient_calibration_samples",
+                "sample_count": int(len(rows)),
+            }
+            continue
+        bucket_map = _score_return_blend_expected_bucket_map(rows)
+        expected_by_symbol: dict[str, float] = {}
+        for symbol, raw_score in zip(symbols, raw_scores, strict=True):
+            expected = _score_return_blend_expected_score(float(raw_score), bucket_map)
+            if expected is not None:
+                expected_by_symbol[str(symbol)] = float(expected)
+        if not expected_by_symbol:
+            summary["by_trader"][trader_key] = {
+                "status": "skipped_no_expected_scores",
+                "sample_count": int(len(rows)),
+            }
+            continue
+        expected_values = list(expected_by_symbol.values())
+        exp_min = min(expected_values)
+        exp_max = max(expected_values)
+        blended_rows: list[tuple[str, float, float, float | None]] = []
+        for symbol, raw_score in zip(symbols, raw_scores, strict=True):
+            expected = expected_by_symbol.get(str(symbol))
+            if expected is None or abs(float(exp_max) - float(exp_min)) <= 1e-12:
+                normalized_expected = 0.5
+            else:
+                normalized_expected = (float(expected) - float(exp_min)) / (float(exp_max) - float(exp_min))
+            blended = ((1.0 - float(weight)) * float(raw_score)) + (float(weight) * float(normalized_expected))
+            blended_rows.append((str(symbol), float(blended), float(raw_score), expected))
+        blended_rows.sort(key=lambda item: (item[1], item[0]), reverse=True)
+        new_symbols = [symbol for symbol, _blended, _raw, _expected in blended_rows]
+        new_scores = [float(blended) for _symbol, blended, _raw, _expected in blended_rows]
+        order_mismatch_count = sum(
+            1
+            for idx, symbol in enumerate(symbols)
+            if idx >= len(new_symbols) or str(new_symbols[idx]) != str(symbol)
+        )
+        diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        diagnostics = dict(diagnostics)
+        diagnostics["score_return_blend"] = {
+            "status": "applied",
+            "version": SCORE_RETURN_BLEND_VERSION,
+            "source_score": SCORE_RETURN_BLEND_SOURCE_SCORE,
+            "weight": float(weight),
+            "horizon_days": int(horizon_days),
+            "sample_count": int(len(rows)),
+            "bucket_count": int(len(bucket_map)),
+            "order_mismatch_count": int(order_mismatch_count),
+            "calibrated_symbol_count": int(len(expected_by_symbol)),
+            "formal_scores_replaced": True,
+        }
+        summary["by_trader"][trader_key] = dict(diagnostics["score_return_blend"])
+        candidate_updates[str(original_key)] = {
+            "selected_symbols": new_symbols,
+            "scores": new_scores,
+            "diagnostics": diagnostics,
+        }
+
+    expected_traders = {str(trader).lower().strip() for trader in _TRADER_CANONICAL}
+    applied_traders = {
+        trader
+        for trader, trader_summary in summary["by_trader"].items()
+        if isinstance(trader_summary, dict) and trader_summary.get("status") == "applied"
+    }
+    if applied_traders != expected_traders:
+        summary["status"] = "skipped_not_all_traders_applied"
+        summary["applied_trader_count"] = int(len(applied_traders))
+        summary["required_trader_count"] = int(len(expected_traders))
+        trader_statuses = ",".join(
+            f"{trader}:{(summary['by_trader'].get(trader) or {}).get('status', 'missing')}"
+            for trader in sorted(expected_traders)
+        )
+        raise RuntimeError(
+            f"{SCORE_RETURN_BLEND_FAIL_FAST_PREFIX}:"
+            f" applied={len(applied_traders)}/{len(expected_traders)}"
+            f" trader_statuses={trader_statuses}"
+        )
+
+    for original_key, update in candidate_updates.items():
+        payload = by_trader.get(original_key)
+        if not isinstance(payload, dict):
+            continue
+        payload["selected_symbols"] = update["selected_symbols"]
+        payload["scores"] = update["scores"]
+        payload["score_schema_version"] = SCORE_RETURN_BLEND_VERSION
+        payload["diagnostics"] = update["diagnostics"]
+
+    summary["status"] = "applied"
+    summary["applied_trader_count"] = int(len(applied_traders))
+    summary["required_trader_count"] = int(len(expected_traders))
+    return summary
+
+
+def _is_score_return_blend_fail_fast_error(exc: BaseException) -> bool:
+    return SCORE_RETURN_BLEND_FAIL_FAST_PREFIX in str(exc)
+
+
+def _handle_stock_selection_snapshot_persist_error(
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    logger: Any,
+    exc: BaseException,
+) -> None:
+    if _is_score_return_blend_fail_fast_error(exc):
+        msg = f"正式选股快照 score-return blend 不可用，已按 fail-fast 阻断写盘: {exc}"
+        task.metadata["stock_selection_score_return_blend"] = {
+            "status": "failed",
+            "reason": str(exc),
+            "fail_fast": True,
+            "formal_snapshot_write_blocked": True,
+        }
+        task.error_message = msg
+        logger.error("[%s] %s", trace_id, msg, exc_info=True)
+        raise exc
+    logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
 
 
 def _should_refresh_canonical_latest(
@@ -984,6 +1337,17 @@ def _persist_stock_selection_snapshots(
     challenger_candidate_generation_version_id: str | None,
     requested_trader_types: list[str],
 ) -> None:
+    def _default_selection_kind_for_trader(trader_type: str, selection_mode: str) -> str:
+        trader = str(trader_type).lower().strip()
+        mode = str(selection_mode).strip()
+        if mode:
+            return mode
+        if trader in {"stable", "trend", "opportunistic"}:
+            return trader
+        if trader == "explorer":
+            return "unknown_explorer"
+        return "unknown"
+
     def _normalize_by_trader_v2(source: dict[str, Any]) -> dict[str, Any]:
         normalized: dict[str, Any] = {}
         for trader_type, raw_payload in dict(source or {}).items():
@@ -991,6 +1355,7 @@ def _persist_stock_selection_snapshots(
                 normalized[str(trader_type)] = raw_payload
                 continue
             payload = dict(raw_payload)
+            selection_mode = str(payload.get("selection_mode") or "").strip()
             selected_symbols = [str(x) for x in (payload.get("selected_symbols") or []) if str(x)]
             scores_obj = payload.get("scores")
             if isinstance(scores_obj, list):
@@ -1013,11 +1378,30 @@ def _persist_stock_selection_snapshots(
                         aligned_scores.extend([0.0] * (len(selected_symbols) - len(aligned_scores)))
                     payload["scores"] = aligned_scores
                 payload["score_schema_version"] = "v2_float_aligned"
+            diagnostics = payload.get("diagnostics")
+            if isinstance(diagnostics, dict):
+                diagnostics = dict(diagnostics)
+            else:
+                diagnostics = {}
+            if not str(diagnostics.get("mode") or "").strip():
+                diagnostics["mode"] = "explorer" if str(trader_type).lower().strip() == "explorer" else "traditional"
+            if not str(diagnostics.get("selection_kind") or "").strip():
+                diagnostics["selection_kind"] = _default_selection_kind_for_trader(
+                    str(trader_type),
+                    selection_mode,
+                )
+            payload["diagnostics"] = diagnostics
             normalized[str(trader_type)] = payload
         return normalized
 
     by_trader_v2 = _normalize_by_trader_v2(by_trader)
     shadow_by_trader_v2 = _normalize_by_trader_v2(shadow_by_trader)
+    score_return_blend_summary = _apply_score_return_blend_to_by_trader(
+        by_trader_v2,
+        runtime_dir=get_runtime_dir(scheduler.config.history_dir),
+        as_of_date=str(as_of_date),
+        requested_trader_types=list(requested_trader_types or []),
+    )
     report = selector.get_performance_report()
     selector_config_meta = (
         task.metadata.get("stock_selector_config")
@@ -1047,7 +1431,11 @@ def _persist_stock_selection_snapshots(
         "selector_version_id": selector_version_id,
         "feature_set_version": feature_set_version,
         "feature_scope_by_trader": dict(feature_scope_by_trader),
+        "score_return_blend": score_return_blend_summary,
         "performance_stats": report.get("performance_stats", {}),
+        "selector_runtime_path_summary": report.get(
+            "selector_runtime_path_summary", {}
+        ),
     }
 
     runtime_dir = get_runtime_dir(scheduler.config.history_dir)
@@ -1063,6 +1451,10 @@ def _persist_stock_selection_snapshots(
         "feature_scope_by_trader": dict(feature_scope_by_trader),
         "stock_selector_manifest_path": str(selector_config_meta.get("manifest_path") or ""),
         "stock_selector_registry_env_tag": str(task.metadata.get("stock_selector_env_tag") or "global"),
+        "score_policy_version": SCORE_RETURN_BLEND_VERSION
+        if str(score_return_blend_summary.get("status") or "") == "applied"
+        else "v2_float_aligned",
+        "score_return_blend": score_return_blend_summary,
         # Facts-only: candidate universe used to load market snapshot (for ranker training / replay).
         "candidate_universe": task.metadata.get("stock_selection_candidate_universe"),
         "candidate_universe_tradable": task.metadata.get("stock_selection_candidate_universe_tradable"),
@@ -1096,6 +1488,7 @@ def _persist_stock_selection_snapshots(
     )
     task.metadata["stock_selection_snapshot_paths"] = snapshot_paths
     task.metadata["stock_selection_latest_policy"] = latest_policy
+    task.metadata["stock_selection_score_return_blend"] = score_return_blend_summary
 
     if shadow_by_trader_v2:
         shadow_payload = {
@@ -1564,8 +1957,20 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 challenger_candidate_generation_version_id=challenger_candidate_generation_version_id,
                 requested_trader_types=normalized_trader_types,
             )
+        except RuntimeError as exc:
+            _handle_stock_selection_snapshot_persist_error(
+                task=task,
+                trace_id=trace_id,
+                logger=logger,
+                exc=exc,
+            )
         except Exception as exc:  # pragma: no cover - 观测增强兜底
-            logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
+            _handle_stock_selection_snapshot_persist_error(
+                task=task,
+                trace_id=trace_id,
+                logger=logger,
+                exc=exc,
+            )
 
         return True
 

@@ -61,6 +61,93 @@ from zinfra.config.mongo_settings import (
 logger = logging.getLogger(__name__)
 
 
+def _append_metadata_unavailable_recommendation(
+    recommendations: list[str],
+    *,
+    unknown_count: int,
+    metadata_unavailable_types: list[str],
+) -> None:
+    if unknown_count <= 0:
+        return
+    recommendations.append(
+        f"⚠️ 检测到 {unknown_count} 种数据类型的元数据未就绪（{', '.join(metadata_unavailable_types[:3])}等），"
+        "建议先运行元数据扫描或等待元数据预热完成"
+    )
+
+
+def _append_volume_recommendation(recommendations: list[str], *, total_estimated_volume: int) -> None:
+    if total_estimated_volume > 100 * 1024:
+        recommendations.append(
+            f"💾 预估数据量较大（{total_estimated_volume / 1024:.1f} GB），"
+            "建议分批下载或缩小时间窗口"
+        )
+    elif total_estimated_volume > 10 * 1024:
+        recommendations.append(
+            f"💡 预估数据量约 {total_estimated_volume / 1024:.1f} GB，建议确保磁盘空间充足"
+        )
+
+
+def _append_time_recommendation(recommendations: list[str], *, total_estimated_time: float) -> None:
+    if total_estimated_time > 24 * 60:
+        recommendations.append(
+            f"⏰ 预估时间较长（{total_estimated_time / 60:.1f} 小时），"
+            "建议缩小数据类型范围或使用增量更新"
+        )
+    elif total_estimated_time > 2 * 60:
+        recommendations.append(
+            f"⏱️ 预估时间约 {total_estimated_time / 60:.1f} 小时，建议在非高峰时段执行"
+        )
+
+
+def _append_gate_recommendations(recommendations: list[str], *, gate_counts: dict[str, int]) -> None:
+    if gate_counts["block"] > 0:
+        recommendations.append(
+            f"🚫 有 {gate_counts['block']} 种数据类型被Gate阻塞，"
+            "强烈建议先检查元数据状态或缩小范围再下载"
+        )
+    if gate_counts["warn"] > 0:
+        recommendations.append(
+            f"⚠️ 有 {gate_counts['warn']} 种数据类型触发Gate警告，建议分批下载以降低风险"
+        )
+
+
+def _append_high_gap_recommendation(
+    recommendations: list[str], *, high_gap_types: list[tuple[str, int]]
+) -> None:
+    if not high_gap_types:
+        return
+    top_3 = sorted(high_gap_types, key=lambda x: x[1], reverse=True)[:3]
+    recommendations.append(
+        f"📊 以下数据类型缺口较多："
+        + ", ".join(f"{dt}({count}个)" for dt, count in top_3)
+        + "，建议优先下载或使用抽样分析"
+    )
+
+
+def _append_total_gap_recommendations(recommendations: list[str], *, total_gaps: int) -> None:
+    if total_gaps > 2000:
+        recommendations.append("💡 缺口数量较多，建议使用抽样分析功能以获得更准确的预估")
+
+
+def _append_empty_gap_recommendation(
+    recommendations: list[str], *, total_gaps: int, unknown_count: int
+) -> None:
+    if total_gaps != 0:
+        return
+    if unknown_count > 0:
+        recommendations.append(
+            "✅ 已有数据的部分完整，但部分数据类型元数据未知，"
+            "建议先运行元数据扫描以确认真实状态"
+        )
+    else:
+        recommendations.append("🎉 所有数据都已完整，无需下载！")
+
+
+def _append_default_gap_recommendation(recommendations: list[str], *, total_gaps: int) -> None:
+    if not recommendations and total_gaps > 0:
+        recommendations.append(f"✅ 缺口分析完成，共发现 {total_gaps} 个缺口，可以开始下载")
+
+
 class DataOperationServiceOrchestrationMixin:
     logger: logging.Logger = logger
 
@@ -464,11 +551,12 @@ class DataOperationServiceOrchestrationMixin:
         """
         from zservices.data.gap_analysis_service import GapAnalysisResult
 
-        recommendations = []
+        recommendations: list[str] = []
 
         # 1. 检查元数据未知状态
         unknown_count = 0
-        metadata_unavailable_types = []
+        metadata_unavailable_types: list[str] = []
+        high_gap_types: list[tuple[str, int]] = []
 
         for data_type, result in analysis_results.items():
             if isinstance(result, GapAnalysisResult):
@@ -479,81 +567,31 @@ class DataOperationServiceOrchestrationMixin:
                 if unknown_gaps > 0:
                     unknown_count += 1
                     metadata_unavailable_types.append(data_type)
-
-        if unknown_count > 0:
-            recommendations.append(
-                f"⚠️ 检测到 {unknown_count} 种数据类型的元数据未就绪（{', '.join(metadata_unavailable_types[:3])}等），"
-                "建议先运行元数据扫描或等待元数据预热完成"
-            )
-
-        # 2. 检查数据量
-        if total_estimated_volume > 100 * 1024:  # 超过100GB
-            recommendations.append(
-                f"💾 预估数据量较大（{total_estimated_volume / 1024:.1f} GB），"
-                "建议分批下载或缩小时间窗口"
-            )
-        elif total_estimated_volume > 10 * 1024:  # 超过10GB
-            recommendations.append(
-                f"💡 预估数据量约 {total_estimated_volume / 1024:.1f} GB，建议确保磁盘空间充足"
-            )
-
-        # 3. 检查时间
-        if total_estimated_time > 24 * 60:  # 超过24小时
-            recommendations.append(
-                f"⏰ 预估时间较长（{total_estimated_time / 60:.1f} 小时），"
-                "建议缩小数据类型范围或使用增量更新"
-            )
-        elif total_estimated_time > 2 * 60:  # 超过2小时
-            recommendations.append(
-                f"⏱️ 预估时间约 {total_estimated_time / 60:.1f} 小时，建议在非高峰时段执行"
-            )
-
-        # 4. 检查Gate阻塞
-        if gate_counts["block"] > 0:
-            recommendations.append(
-                f"🚫 有 {gate_counts['block']} 种数据类型被Gate阻塞，"
-                "强烈建议先检查元数据状态或缩小范围再下载"
-            )
-
-        # 5. 检查Gate警告
-        if gate_counts["warn"] > 0:
-            recommendations.append(
-                f"⚠️ 有 {gate_counts['warn']} 种数据类型触发Gate警告，建议分批下载以降低风险"
-            )
-
-        # 6. 检查缺口分布
-        high_gap_types = []
-        for data_type, result in analysis_results.items():
-            if isinstance(result, GapAnalysisResult):
                 if result.total_gaps > 1000:
                     high_gap_types.append((data_type, result.total_gaps))
 
-        if high_gap_types:
-            high_gap_types.sort(key=lambda x: x[1], reverse=True)
-            top_3 = high_gap_types[:3]
-            recommendations.append(
-                f"📊 以下数据类型缺口较多："
-                + ", ".join(f"{dt}({count}个)" for dt, count in top_3)
-                + "，建议优先下载或使用抽样分析"
-            )
-
-        # 7. 提供抽样建议
-        if total_gaps > 2000:
-            recommendations.append("💡 缺口数量较多，建议使用抽样分析功能以获得更准确的预估")
-
-        # 8. 无缺口时的建议
-        if total_gaps == 0:
-            if unknown_count > 0:
-                recommendations.append(
-                    "✅ 已有数据的部分完整，但部分数据类型元数据未知，"
-                    "建议先运行元数据扫描以确认真实状态"
-                )
-            else:
-                recommendations.append("🎉 所有数据都已完整，无需下载！")
-
-        # 9. 默认建议（没有其他建议时）
-        if not recommendations and total_gaps > 0:
-            recommendations.append(f"✅ 缺口分析完成，共发现 {total_gaps} 个缺口，可以开始下载")
+        _append_metadata_unavailable_recommendation(
+            recommendations,
+            unknown_count=unknown_count,
+            metadata_unavailable_types=metadata_unavailable_types,
+        )
+        _append_volume_recommendation(
+            recommendations,
+            total_estimated_volume=total_estimated_volume,
+        )
+        _append_time_recommendation(
+            recommendations,
+            total_estimated_time=total_estimated_time,
+        )
+        _append_gate_recommendations(recommendations, gate_counts=gate_counts)
+        _append_high_gap_recommendation(recommendations, high_gap_types=high_gap_types)
+        _append_total_gap_recommendations(recommendations, total_gaps=total_gaps)
+        _append_empty_gap_recommendation(
+            recommendations,
+            total_gaps=total_gaps,
+            unknown_count=unknown_count,
+        )
+        _append_default_gap_recommendation(recommendations, total_gaps=total_gaps)
 
         return recommendations
 

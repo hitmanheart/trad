@@ -714,7 +714,7 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
     assert by_symbol["CCC"]["score_final"] > by_symbol["BBB"]["score_final"]
 
 
-def test_lgbm_ranker_falls_back_to_lgbm_percentile_without_supervised_style_fit(tmp_path, monkeypatch) -> None:
+def test_lgbm_ranker_retains_ranker_result_with_degraded_style_fit_when_supervised_model_missing(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     as_of = "2026-01-26"
@@ -759,6 +759,7 @@ def test_lgbm_ranker_falls_back_to_lgbm_percentile_without_supervised_style_fit(
     assert diag.get("style_fit_formal_blend_enabled") is False
     assert diag.get("style_fit_formal_blend_applied_count") == 0
     assert diag.get("style_fit_shadow_model_load_status") == "not_supervised_source"
+    assert diag.get("style_fit_missing_policy") == "style_fit_missing_degraded_ranker_result_retained"
     by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
     assert by_symbol["AAA"]["score_final"] == 1.0
     assert by_symbol["CCC"]["score_final"] == 0.0

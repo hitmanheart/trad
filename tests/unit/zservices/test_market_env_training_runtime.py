@@ -1337,4 +1337,4 @@ def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_w
     ctx = resolve_active_market_env_model_context()
 
     assert str(ctx.get("model_version_id") or "") == "market_env_latest"
-    assert str(ctx.get("source") or "") == "registry_latest_fallback"
+    assert str(ctx.get("source") or "") == "registry_latest_degraded_read"

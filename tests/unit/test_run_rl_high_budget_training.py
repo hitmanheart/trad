@@ -9,6 +9,7 @@ from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
 from tools.run_rl_high_budget_training import (
     _build_continue_overrides_from_trader_reports,
     _build_continue_source_snapshot,
+    _build_high_budget_inner_training_command,
     _build_high_budget_schedule,
     _build_index_daily_preflight,
     _build_per_trader_min_profile_summary,
@@ -98,6 +99,68 @@ def test_build_high_budget_schedule_applies_budget_overrides() -> None:
     assert out["__high_budget_training__"]["selected_traders"] == ["stable"]
     assert out["__high_budget_training__"]["pass_index"] == 2
     assert out["__high_budget_training__"]["pass_seed"] == 1042
+
+
+def test_build_high_budget_inner_training_command_uses_regression_for_non_formalized_reward_candidate() -> None:
+    args = type(
+        "Args",
+        (),
+        {
+            "device": "cpu",
+            "as_of_date": "",
+            "observation_schema_version": "",
+            "max_parallel_traders": 4,
+            "dry_run": False,
+        },
+    )()
+    command = _build_high_budget_inner_training_command(
+        args=args,
+        derived_schedule={
+            "trend": {
+                "optimization_lane": "reward_candidate",
+                "optimization_pack_id": "trend_reward_regression_v1",
+            },
+            "explorer": {
+                "optimization_lane": "reward_candidate",
+                "optimization_pack_id": "explorer_reward_regression_v1_1",
+            },
+        },
+        generated_schedule_path=Path("runtime_data/tmp/demo.json"),
+        traders=["trend", "explorer"],
+        seed=42,
+    )
+    assert command[3] == "regression"
+
+
+def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_reward_candidate() -> None:
+    args = type(
+        "Args",
+        (),
+        {
+            "device": "cpu",
+            "as_of_date": "",
+            "observation_schema_version": "",
+            "max_parallel_traders": 4,
+            "dry_run": False,
+        },
+    )()
+    command = _build_high_budget_inner_training_command(
+        args=args,
+        derived_schedule={
+            "stable": {
+                "optimization_lane": "reward_candidate",
+                "optimization_pack_id": "stable_reward_regression_v2",
+            },
+            "opportunistic": {
+                "optimization_lane": "reward_candidate",
+                "optimization_pack_id": "opportunistic_reward_regression_v2a1",
+            },
+        },
+        generated_schedule_path=Path("runtime_data/tmp/demo.json"),
+        traders=["stable", "opportunistic"],
+        seed=42,
+    )
+    assert command[3] == "formal"
 
 
 def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() -> None:
@@ -1136,6 +1199,61 @@ def test_build_progress_payload_reports_pct_and_eta() -> None:
     assert out["eta_seconds"] == 60.0
     assert out["current_pass_index"] == 2
     assert out["active_traders"] == ["stable"]
+
+
+def test_finalize_stale_high_budget_progress_writes_terminal_status(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    monkeypatch.chdir(tmp_path)
+    args = type(
+        "Args",
+        (),
+        {
+            "sequential_passes": 1,
+            "max_parallel_traders": 4,
+            "disable_shadow_reset": True,
+            "require_continue_source": False,
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        },
+    )()
+    removed: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        mod,
+        "remove_active_training_task",
+        lambda **kwargs: removed.append((str(kwargs.get("job_key") or ""), str(kwargs.get("task_id") or ""))),
+    )
+    run_started_at = mod._utc_now()
+
+    out = mod._finalize_stale_high_budget_progress(
+        bid="bid123",
+        traders=["stable", "trend"],
+        args=args,
+        progress_state={
+            "completed_units": 1,
+            "completed_traders": ["stable"],
+            "active_traders": ["trend"],
+            "current_pass_index": 1,
+            "last_completed_trader": "stable",
+            "last_event": "pass_started",
+            "last_event_detail": {"pass_index": 1},
+        },
+        run_started_at=run_started_at,
+        run_started_at_utc="2026-05-27T00:00:00Z",
+        total_units=2,
+        status="terminated",
+        last_event="termination_requested",
+        reason="terminated_by_signal_or_keyboard_interrupt",
+        last_event_detail={"message": "received_SIGTERM"},
+    )
+
+    progress_obj = json.loads((tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_progress_last.json").read_text(encoding="utf-8"))
+    assert out["status"] == "terminated"
+    assert progress_obj["status"] == "terminated"
+    assert progress_obj["reason"] == "terminated_by_signal_or_keyboard_interrupt"
+    assert progress_obj["finished_at_utc"]
+    assert progress_obj["active_traders"] == []
+    assert progress_obj["last_event"] == "termination_requested"
+    assert removed == [("rl_high_budget_training", "bid123")]
 
 
 def test_estimate_high_budget_eta_from_child_task_adds_future_pass_units() -> None:

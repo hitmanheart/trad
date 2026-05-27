@@ -92,6 +92,34 @@ def test_build_parallel_child_command_propagates_new_standard_precheck() -> None
     assert "--new-standard-precheck" in out
 
 
+def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
+    args = _build_args()
+    cfg = {
+        "window_days": 730,
+        "stage1_timesteps": 1_000_000,
+        "stage2_timesteps": 400_000,
+        "cold_start_stage1_timesteps": 1_000_000,
+        "cold_start_stage2_timesteps": 400_000,
+        "disable_incumbent_continue": True,
+    }
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch123",
+        as_of_date="2026-05-27",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["stage1_timesteps"] == 512
+    assert meta["stage2_timesteps"] == 256
+    assert planned["meta"]["stage1_timesteps"] == 512
+    assert planned["meta"]["stage2_timesteps"] == 256
+
+
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:
     out = _build_active_task_payload_from_parallel_event(
         event={
@@ -1155,40 +1183,6 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     )
     monkeypatch.setattr(
         mod,
-        "ensure_active_market_env_daily_facts_ready",
-        lambda **kwargs: {
-            "ready": True,
-            "status": "ready",
-            "effective_source": "reused_cache",
-        },
-    )
-    monkeypatch.setattr(
-        mod,
-        "_ensure_latest_trading_plan_input_consistency",
-        lambda **kwargs: {
-            "facts_only": True,
-            "status": "ready",
-            "latest_plan_window_end": "2026-03-22",
-            "stale_plan_inputs": False,
-            "refresh_attempted": True,
-            "refresh_status": "refreshed_ok",
-            "blocked": False,
-        },
-    )
-    monkeypatch.setattr(
-        mod,
-        "_build_stock_selection_quality_quickcheck",
-        lambda **kwargs: {
-            "status": "warning",
-            "recommended_action": "manual_review_before_extra_budget",
-            "stop_training_recommended": False,
-            "severe_traders": ["stable"],
-            "warning_traders": [],
-            "summary_line": "selector 快检提示 stable 最近 4/12 周持续偏弱",
-        },
-    )
-    monkeypatch.setattr(
-        mod,
         "_prewarm_ohlcv_cache_for_batch",
         lambda **kwargs: {
             "status": "skipped",
@@ -1238,20 +1232,20 @@ def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, 
     training_preflight = dict(payload.get("training_preflight") or {})
     assert training_preflight["facts_only"] is True
     assert training_preflight["index_daily"]["status"] == "ready"
-    assert training_preflight["market_env_daily_facts"]["ready"] is True
+    assert training_preflight["market_env_daily_facts"]["status"] == "skipped"
     assert training_preflight["market_env_cache_targets"]["index_symbols"] == ["399006.SZ"]
     assert training_preflight["market_env_cache_targets"]["lookback_days"] == 160
-    assert training_preflight["plan_input_consistency"]["status"] == "ready"
-    assert training_preflight["plan_input_consistency"]["refresh_status"] == "refreshed_ok"
-    assert training_preflight["stock_selection_quality_quickcheck"]["status"] == "warning"
+    assert training_preflight["plan_input_consistency"]["status"] == "skipped"
+    assert training_preflight["plan_input_consistency"]["refresh_status"] == "skipped_inner_child_run"
+    assert training_preflight["stock_selection_quality_quickcheck"]["status"] == "skipped"
     assert training_preflight["ohlcv_prewarm"]["status"] == "skipped"
     summary = dict(training_preflight.get("summary") or {})
-    assert summary["market_env_ready"] is True
-    assert summary["market_env_effective_source"] == "reused_cache"
-    assert summary["plan_input_consistency_status"] == "ready"
-    assert summary["plan_input_consistency_refresh_status"] == "refreshed_ok"
-    assert summary["selector_quality_quickcheck_status"] == "warning"
-    assert summary["selector_quality_quickcheck_severe_trader_count"] == 1
+    assert summary["market_env_ready"] is False
+    assert summary["market_env_effective_source"] == "inner_child_run"
+    assert summary["plan_input_consistency_status"] == "skipped"
+    assert summary["plan_input_consistency_refresh_status"] == "skipped_inner_child_run"
+    assert summary["selector_quality_quickcheck_status"] == "skipped"
+    assert summary["selector_quality_quickcheck_severe_trader_count"] == 0
     assert summary["ohlcv_prewarm_status"] == "skipped"
 
 

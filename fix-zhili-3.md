@@ -804,6 +804,457 @@
   - 先做语义切片，不默认抽 helper；
   - 先确认 formal current、fallback 依赖和 diagnostics 消费者，再决定能不能改。
 
+### 5.6.1 P3 实施前置卡：零行为证明卡
+
+- 当前结论：
+  - `P3` 只有在“结构整理能被证明为零行为”时，才允许进入实施；
+  - 在此之前，`P3` 只允许做只读调研、语义切片、fixture 设计、消费者盘点，不允许直接做 helper 抽取或函数重排。
+- 当前已确认的代码事实：
+  - 正式入口仍是 `strategies/stock_selector.py::select_stocks(...)`；
+  - `stable / trend / opportunistic / explorer` 4 个 lane 已经下沉到 `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py`；
+  - 当前测试对 lane 主行为的直接保护仍偏薄，已看到的命中主要是：
+    - `tests/strategies/test_stock_selector_lgbm_ranker.py`
+    - `tests/unit/strategies/test_stock_selector_selection_scoring.py`
+  - 现阶段还不能仅凭“代码更整洁”推定行为不变。
+- 固定放行条件：
+  - 一次只允许处理 `1` 个 lane；
+  - 必须先有固定输入 fixture：
+    - 固定候选池；
+    - 固定 `market_env`；
+    - 固定 snapshot / 本地特征 / 基本面返回；
+    - 固定 fallback 触发条件；
+  - 必须先有零行为断言，至少覆盖：
+    - `selected_symbols` 不变；
+    - `score_list` 或等价排序结果不变；
+    - `_pending_diagnostics` 关键字段不变；
+    - `_pending_used_supervised` 不变；
+    - fallback 触发与 drop reason 统计不变。
+- 未满足前禁止事项：
+  - 禁止一次改多个 lane；
+  - 禁止先抽 helper 再补测试；
+  - 禁止把 diagnostics 字段改名或改层级；
+  - 禁止顺手收窄正式评分/筛选语义；
+  - 禁止把 fallback defensive 重排和 `fix-celue-1` 正式修题混成同一轮。
+- 推荐的首张实施前置卡：
+  - `P3-G0 stable lane 零行为证明卡`
+  - 只做：
+    - `stable` lane 语义切片；
+    - formal current / fallback / diagnostics 消费者盘点；
+    - 固定 fixture 与零行为断言测试设计；
+  - 不做：
+    - lane 主体重排；
+    - helper 抽取；
+    - 阈值或评分规则调整。
+- `P3-G0 stable lane` 当前只读结论：
+  - 入口链路：
+    - `strategies/stock_selector.py::select_stocks(...)`
+    - `strategies/stock_selector.py::_select_stable_stocks(...)`
+    - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py::_select_stable_stocks(...)`
+  - 当前稳定输出面：
+    - 返回 `selected_stocks`
+    - `_pending_scores`
+    - `_pending_diagnostics`
+    - `_pending_used_supervised=False`
+  - 当前 `stable` lane 内至少混有：
+    - offline/comprehensive 模式分流；
+    - 基本面过滤；
+    - local snapshot feature 读取；
+    - 稳健评分补分；
+    - diagnostics 组装；
+    - best-effort 异常兜底。
+  - 当前主行为测试保护偏薄：
+    - 已看到 `select_stocks(..., trader_type=\"stable\")` 的命中；
+    - 现已补上 `stable lane` 首批固定 fixture 零行为锁定：
+      - comprehensive 模式；
+      - daily_basic/offline 模式；
+      - best-effort 异常坏样本跳过。
+  - 推荐先补的零行为断言：
+    - comprehensive 模式下：选股清单、TopN 顺序、`selection_kind=stable`、`fundamental_data_mode=comprehensive` 不变；
+    - daily_basic/offline 模式下：选股清单、TopN 顺序、`fundamental_data_mode=daily_basic` 不变；
+    - best-effort 异常样本下：坏样本被跳过、其余候选顺序不变；
+    - 空股票池下：返回空列表语义不变。
+  - 当前已确认的 diagnostics 消费面：
+    - `select_stocks(...)` 会把 `_pending_diagnostics` 写入：
+      - `selection_history`
+      - `get_last_selection_payload()`
+    - 因此 `stable lane` diagnostics 不是纯内部细节，不能在结构整理时顺手改名、改层级或改关键字段语义。
+- `P3-G0 stable lane` 完成前，不得宣称：
+  - `P3` 已具备实施条件；
+  - `stable lane` 可以安全重排；
+  - 现有测试已经足以覆盖结构整理零行为。
+- `P3-G0 stable lane` 完成判定：
+  - 已完成只读语义切片；
+  - 已完成首批固定 fixture 零行为测试；
+  - 已确认 diagnostics 至少会进入 `selection_history / get_last_selection_payload()`；
+  - 但这仍不等于 `P3` 已可实施，只代表：
+    - `stable lane` 已具备进入“是否允许首张真正实施卡”的评估前提。
+- 只有在以下条件同时满足后，才允许进入 `P3` 真正实施卡：
+  - `P3-G0` 已完成；
+  - 固定 fixture 下可证明零行为；
+  - 用户明确放行；
+  - 与当期 `fix-celue-1` 主线无冲突。
+
+### 5.6.2 P3-G0 trend lane 零行为证明卡
+
+- 当前结论：
+  - `trend lane` 存在与 `stable lane` 类似的可控切口；
+  - 但在进入第一张真实实施卡前，仍需先补 `G0`，避免直接碰技术确认语义。
+- 当前已确认的代码事实：
+  - 入口链路：
+    - `strategies/stock_selector.py::select_stocks(...)`
+    - `strategies/stock_selector.py::_select_trend_stocks(...)`
+    - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py::_select_trend_stocks(...)`
+  - 当前稳定输出面：
+    - 返回 `selected_stocks`
+    - `_pending_scores`
+    - `_pending_diagnostics`
+    - `_pending_used_supervised=False`
+  - 当前 `trend lane` 内至少混有：
+    - offline/comprehensive 模式分流；
+    - 基本面过滤；
+    - growth_score 门槛；
+    - 技术确认（`rsi / macd_signal / ma_trend`）；
+    - `peg / peg_rating` 与 `return_20d` 加成；
+    - row 组装；
+    - best-effort 异常兜底。
+- 固定放行条件：
+  - 一次只允许处理 `trend` 这一个 lane；
+  - 必须先有固定输入 fixture：
+    - 固定候选池；
+    - 固定 `market_env`；
+    - 固定基本面返回；
+    - 固定技术指标返回；
+    - 固定本地 `return_20d` 读取结果；
+  - 必须先有零行为断言，至少覆盖：
+    - comprehensive 模式下的选股清单、TopN 顺序、`selection_kind=trend`、`fundamental_data_mode=comprehensive`；
+    - daily_basic/offline 模式下的选股清单、TopN 顺序、`fundamental_data_mode=daily_basic`；
+    - 技术确认不通过时的过滤语义；
+    - 技术指标异常时的跳过语义。
+- 当前已确认的 diagnostics 消费面：
+  - 与 `stable lane` 相同，`select_stocks(...)` 会把 `_pending_diagnostics` 写入：
+    - `selection_history`
+    - `get_last_selection_payload()`
+  - 因此 `trend lane` diagnostics 同样不能顺手改名、改层级或改关键字段语义。
+- 完成前禁止事项：
+  - 禁止直接重排技术确认逻辑；
+  - 禁止先抽 helper 再补测试；
+  - 禁止顺手改 growth / RSI / MACD / MA 趋势门槛；
+  - 禁止把 `return_20d` 读取与正式筛选语义一起改。
+- 推荐的首张真实实施卡候选：
+  - `trend` bonus + row 组装局部收口卡；
+  - 或更小一档的 `return_20d` 本地加成读取局部收口卡。
+
+### 5.6.3 P3-G0 opportunistic / explorer lane 模板化零行为证明卡
+
+- 通用结论：
+  - `opportunistic / explorer` 仍需保留各自 `G0`；
+  - 但可复用 `stable / trend` 已形成的 G0 骨架，不再重复写大段通用内容；
+  - 各自只补差异风险、fixture 覆盖和禁止事项。
+- 共同固定项：
+  - 入口链路仍是：
+    - `strategies/stock_selector.py::select_stocks(...)`
+    - `strategies/stock_selector.py::_select_<lane>_stocks(...)`
+    - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py::_select_<lane>_stocks(...)`
+  - 稳定输出面仍是：
+    - 返回 `selected_stocks`
+    - `_pending_scores`
+    - `_pending_diagnostics`
+    - `_pending_used_supervised=False`
+  - diagnostics 消费面仍是：
+    - `selection_history`
+    - `get_last_selection_payload()`
+- `opportunistic` 差异风险：
+  - 当前主要混有：
+    - offline/comprehensive 模式分流；
+    - 基本面过滤；
+    - `peg / peg_rating / ev_ebitda_rating` 低估奖励；
+    - row 组装；
+    - best-effort 异常兜底。
+  - 固定 fixture 至少应覆盖：
+    - 低估奖励排序；
+    - daily_basic/offline 模式 diagnostics；
+    - 单个坏样本跳过。
+  - 禁止事项：
+    - 禁止顺手改 `peg_rating == undervalued` 语义；
+    - 禁止顺手改 `ev_ebitda_rating == undervalued` 语义；
+    - 禁止把低估奖励改成爆发/右侧确认规则；
+    - 禁止改 `_pending_diagnostics` 结构。
+- `explorer` 差异风险：
+  - 当前主要混有：
+    - 候选池获取；
+    - 基本面预筛；
+    - 基本面全缺时 fallback volume rank；
+    - 结构修复轻量技术加减分；
+    - drop_reasons 诊断；
+    - best-effort defensive。
+  - 当前已有较厚测试覆盖：
+    - `tests/unit/strategies/test_stock_selector_explorer.py`
+    - 覆盖非空产出、fallback volume rank、默认 TopN、过热追涨惩罚。
+  - 后续若进入真实实施卡，必须先判断是否需要补更直接的 `select_stocks(..., trader_type="explorer")` 固定 fixture；
+  - 禁止事项：
+    - 禁止先动 fallback 触发语义；
+    - 禁止改 `drop_reasons` 关键字段；
+    - 禁止把结构修复读法改成追涨规则；
+    - 禁止跨 lane 抽通用技术评分 helper。
+
+### 5.6.4 P3-explorer 去 fallback 化设计与实施记录
+
+- 当前结论：
+  - `fallback_volume_rank` 已退役；
+  - 当前不再用成交量硬凑 `explorer` 候选；
+  - 无基本面通过、且无轻技术修复态候选时，`explorer` 返回显式空结果。
+- 当前已确认的代码事实：
+  - 原 `fallback_volume_rank` 只在以下条件触发：
+    - `candidate_stocks` 不为空；
+    - 但 `_fundamental_filter(...)` 之后 `pre_candidates` 为空。
+  - A1 修复后，`analysis is None` 的候选会先尝试轻技术修复态软入围。
+  - 若软入围仍失败，当前行为为：
+    - `selected_symbols=[]`
+    - `scores=[]`
+    - `diagnostics.selection_kind=no_structural_repair_candidate`
+  - 当前实现位置：
+    - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py::_select_explorer_stocks(...)`
+  - 当前测试已锁定无修复态时返回空：
+    - `tests/unit/strategies/test_stock_selector_explorer.py::test_explorer_returns_empty_when_fundamental_missing_and_no_repair_signal`
+  - 当前项目对 `empty_candidate_pool` 有显式防御读法：
+    - `zservices/preflight/rl_step_c_system_review_service.py`
+    - `tests/unit/test_cloud_review_payload_service.py`
+  - 人话：
+    - `explorer` 没有修复证据时宁可空席位，不再用成交量把候选硬凑出来。
+
+#### 5.6.4.1 为什么最终允许退役
+
+- 退役前已完成代码层分析：
+  - `fallback_volume_rank` 的剩余触发条件只剩“候选存在，但没有基本面通过，也没有任何轻技术修复态候选”；
+  - 该场景继续按成交量选股，会把 `explorer` 从“结构修复”退化成“流动性排序”；
+  - 空 `selected_symbols` 在下游 UI / 报告 / 计划生成测试中已有合法读法，不是硬崩契约。
+- 因此最终选择：
+  - 不再保留成交量兜底；
+  - 用 `no_structural_repair_candidate` 显式表达“当天没有 explorer 修复候选”；
+  - 保留 `empty_candidate_pool` 继续表达“候选池自身为空”。
+
+#### 5.6.4.2 推荐目标
+
+- 目标不是“保住 fallback”；
+- 目标是：
+  - 让 `explorer` 正常主路径更少出现 `pre_candidates == []`；
+  - 无修复态时显式返回空；
+  - 避免成交量排序冒充 explorer 能力。
+
+#### 5.6.4.3 推荐方案 A（首选）
+
+- 名称：
+  - `explorer` 前置硬过滤软化卡
+- 设计思路：
+  - 不先删 `fallback_volume_rank`；
+  - 先把 `_fundamental_filter(...)` 在 `explorer` 上的“全有或全无”硬筛，改成更保守的弱过滤 / 降权进入；
+  - 让更多“修复中但基本面不够漂亮”的票先进入 `pre_candidates`，再交给后面的轻技术修正。
+- 允许的最小变化方向：
+  - 将部分 `analysis is None` 的分支，改为“带惩罚分的低优先级入围”而不是直接丢弃；
+  - 或在 `explorer` lane 内新增只读局部评分构造，把“基本面不足”表达为扣分，而不是表达为硬剔除。
+- 预期收益：
+  - 主路径仍保持“结构修复 + 轻技术确认”语义；
+  - fallback 触发率自然下降；
+  - 退役 fallback 时更可控。
+- 当前风险：
+  - 这已经是正式选股语义变化；
+  - 必须单独开中风险卡；
+  - 必须补更直接的固定 fixture 和至少一轮 Docker/app 相关 pytest。
+
+#### 5.6.4.4 备选方案 B（次选）
+
+- 名称：
+  - `fallback_volume_rank` 触发条件收窄卡
+- 设计思路：
+  - 保留 fallback 机制；
+  - 但只允许在“数据缺失 / 读取异常 / 非数值污染”时触发；
+  - 对“纯 fundamental_filtered 全空”不再 fallback。
+- 优点：
+  - 直接约束“因为筛太严而退化成 volume 排序”的场景。
+- 缺点：
+  - 一样会制造 `explorer` 空席位；
+  - 行为变化更硬；
+  - 很可能需要同步修改 UI/评审读法与相关测试。
+- 当前判断：
+  - 比直接删除稍稳；
+  - 但仍不属于当前低风险治理范围。
+
+#### 5.6.4.5 当前不推荐方案
+
+- 不推荐：
+  - 直接删除 `fallback_volume_rank` 分支；
+  - 不加替代路径就让 `pre_candidates == []` 直接空返回；
+  - 用“空结果更真实”作为唯一理由推进。
+- 原因：
+  - 这会把“能力语义问题”硬改成“非空契约断流问题”；
+  - 不能证明整体风险更低。
+
+#### 5.6.4.6 允许重启实施的条件
+
+- 只有同时满足以下条件，才允许重启 `explorer` 去 fallback 化实施卡：
+  - 已明确采用方案 A 或方案 B，而不是“先删再看”；
+  - 已补 explorer 固定 fixture，覆盖：
+    - 基本面全空；
+    - 基本面部分可用；
+    - 技术加减分影响排序；
+    - 非空契约是否改变；
+  - 已明确谁生产、谁消费 `explorer` 空结果或非空结果；
+  - 已明确这次改动属于正式选股语义变更，不再包装成零行为整理；
+  - 用户再次明确放行。
+
+#### 5.6.4.7 当前推荐读法
+
+- 当前 `fallback_volume_rank` 的正确读法不是：
+  - “这就是 explorer 的正式能力”；
+- 当前正确读法应是：
+  - “这是 explorer 主路径落空后的保底工程兜底，短期保留，长期争取退出”。
+
+#### 5.6.4.8 方案 A 实施前置卡（已完成）
+
+- 当前状态：
+  - 用户已选定方案 A；
+  - 方案 A 已收窄成 `P3-explorer-A1 基本面硬过滤软化最小卡`；
+  - A1 已完成最小实现和固定 fixture 验证；
+  - 后续经代码层分析确认剩余 fallback 与 explorer 语义冲突，已完成退役。
+- 本卡目标：
+  - 把 `explorer` 的“前置硬过滤软化”收敛成最小改点；
+  - 明确 fixture、消费者、停止条件；
+  - 只有这些前置项都清楚后，才允许进入第一张实现卡。
+
+##### 5.6.4.8.1 最小改点候选
+
+- 推荐唯一首改点：
+  - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py::_select_explorer_stocks(...)`
+- 只允许改这一段中的 `base_scored / pre_candidates` 形成逻辑：
+  - `analysis is None` 当前直接计入 `fundamental_filtered` 并 `continue`
+  - 方案 A 候选方向：
+    - 将其中一部分改为“保底低分入围”
+    - 或“带惩罚分入围”
+- 当前不允许改的段：
+  - `candidate_stocks = self._get_candidate_stocks(...)`
+  - `fallback_volume_rank` 分支本身
+  - 轻技术加减分规则
+  - `drop_reasons` 字段名
+  - `top_n / candidate_limit` 配置语义
+
+##### 5.6.4.8.2 推荐第一张实现卡的边界
+
+- 名称建议：
+  - `P3-explorer-A1 基本面硬过滤软化最小卡`
+- 只允许做：
+  - 新增一个 explorer 局部 helper，专门决定：
+    - `analysis is None` 时是否允许低分入围；
+    - 若允许，保底分数如何表达。
+  - 在固定 fixture 下证明：
+    - 原本走 fallback 的样本，能改走主路径；
+    - 非 fallback 样本排序不被意外打穿。
+- 不允许做：
+  - 删除 fallback 分支；
+  - 修改技术惩罚阈值；
+  - 改 UI 读法；
+  - 改跨 lane 共用 helper；
+  - 把 `explorer` 改成与 `stable / trend / opportunistic` 同构。
+
+##### 5.6.4.8.3 固定 fixture 最少覆盖
+
+- `F1 基本面全空样本`
+  - 当前会走 `fallback_volume_rank`
+  - 方案 A 后应验证：
+    - 是否能由主路径低分入围接住；
+    - 若不能接住，也必须保留 fallback 语义不变。
+- `F2 基本面部分可用样本`
+  - 既有正常候选 + 若干 `analysis is None`
+  - 验证低分入围是否只影响尾部，不打穿头部正常排序。
+- `F3 技术惩罚样本`
+  - 同分或近分条件下，过热追涨票仍应被压后；
+  - 防止方案 A 把“弱基本面补入围”误改成“右侧追高优先”。
+- `F4 非空契约样本`
+  - 验证 `selected_symbols / scores / diagnostics.selection_kind` 的读法是否仍稳定。
+
+##### 5.6.4.8.4 消费者确认最小清单
+
+- 实施前至少确认以下消费者只依赖：
+  - `selected_symbols`
+  - `scores`
+  - `diagnostics.selection_kind`
+  - `selection_count`
+- 当前最小必看入口：
+  - `zservices/jobs/data_update_scheduler/scheduler_stock_selection.py`
+  - `zui/pages/trading_plan_page.py`
+  - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py`
+- 若发现有消费者假设：
+  - `explorer` 永远非空；
+  - 或假设 fallback / 主路径字段名固定；
+  - 必须先记录，再决定是否允许实施。
+
+##### 5.6.4.8.5 停止条件
+
+- 出现以下任一情况，方案 A 当前轮停止，不进入实现：
+  - 说不清“低分入围”的最低语义边界；
+  - 说不清 fixture 下什么算可接受行为变化；
+  - 发现会波及正式交易计划生成的关键排序消费者；
+  - 需要同时改技术惩罚阈值才能让方案 A 成立；
+  - 需要同步改多个 lane 才能自洽。
+
+##### 5.6.4.8.6 本卡完成判定
+
+- 只有同时满足以下条件，才算方案 A 前置卡完成：
+  - 已明确唯一首改点；
+  - 已明确首张实现卡边界；
+  - 已列出固定 fixture；
+  - 已列出最小消费者确认清单；
+  - 已列出停止条件。
+- 完成后状态：
+  - 方案 A 已从“方向”收敛到“可审核的小实现卡”；
+  - A1 已按本卡边界落地；
+  - `fallback_volume_rank` 已退役为 `no_structural_repair_candidate` 显式空结果。
+
+#### 5.6.4.9 P3-explorer-A1 基本面硬过滤软化最小卡实施记录
+
+- 当前状态：
+  - 已实施；
+  - 已验证；
+  - 已退役 `fallback_volume_rank`。
+- 修改文件：
+  - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py`
+  - `tests/unit/strategies/test_stock_selector_explorer.py`
+- 实施内容：
+  - 新增 explorer 局部 helper：
+    - `_build_explorer_soft_fundamental_entry(...)`
+  - 当 `_fundamental_filter(...)` 对全部候选返回 `None`，且 `base_scored` 为空时：
+    - 不直接进入 `fallback_volume_rank`；
+    - 先尝试把满足轻技术修复态的候选低分纳入主路径；
+    - 若软入围失败，返回显式空结果 `no_structural_repair_candidate`。
+- 软入围条件：
+  - `ma_trend == "up"`
+  - `macd_signal > 0`
+  - `35 <= rsi < 78`
+  - 本地行情 `volume > 0`
+- 明确不做：
+  - 不修改轻技术惩罚阈值；
+  - 不修改 `drop_reasons` 字段名；
+  - 不修改 `top_n / candidate_limit` 配置语义；
+  - 不改 UI 读法；
+  - 不改跨 lane 共用 helper。
+- 行为变化边界：
+  - 这是正式选股语义变化，不是零行为整理；
+  - 只影响 `explorer` 在“基本面全缺 / 全被过滤且存在轻技术修复态候选”时的路径选择；
+  - 原本直接 `fallback_volume_rank` 的部分样本，现在可先走 `structural_repair_fundamental_then_light_technical`；
+  - 如果不存在满足软入围条件的候选，现在返回 `selected_symbols=[]`，并写 `selection_kind=no_structural_repair_candidate`。
+- 固定 fixture 覆盖：
+  - `test_explorer_returns_empty_when_fundamental_missing_and_no_repair_signal`
+    - 锁定弱技术形态不再走成交量兜底，而是显式空结果。
+  - `test_explorer_soft_fundamental_entry_prefers_repair_like_symbols_before_fallback`
+    - 锁定基本面全空但存在技术修复态时，先走主路径而不是成交量 fallback。
+- 当前收益：
+  - 降低 `explorer` 在基本面缺失场景下退化成纯成交量排序的概率；
+  - 完全移除成交量兜底，避免能力倒退；
+  - 用显式空结果暴露“当天没有修复候选”，便于 UI / review / replay 正确诊断。
+- 风险残留：
+  - A1 会改变特定样本的 `explorer` 选股结果；
+  - 当前只用固定 fixture 验证局部语义，尚未做历史窗口 replay；
+  - 空席位会减少特定场景下 explorer 候选覆盖率，但比成交量硬凑更符合 explorer 职责。
+
 ### 5.7 审核时必须先问的问题
 
 - 哪些 lane 当前已经是 formal current？
@@ -846,3 +1297,80 @@
   - 把一个专题收窄成可执行的最小治理任务卡。
 - 不建议把本文档继续扩成“大而全历史问题大全”。
 - 默认目标不是“记录所有问题”，而是筛出少数真正值得动手的点。
+
+## 9. 旧 daily_basic fallback 分阶段退役结论（2026-05-27，北京时间）
+
+- 当前结论：
+  - `StockSelector` 的旧 `daily_basic` 基本面筛选与传统 lane，当前不再是正式优先主链。
+  - 正式 selector 优先路径已经切到：
+    - `lgbm_ranker_enabled=true`
+    - `selector_score_return_blend_v1`
+  - 因此，旧 `daily_basic` 基本面硬门槛应按 `legacy/fallback-only` 理解，不应继续被解释为正式 selector admission gate。
+  - 但当前仍不能直接物理删除：
+    - `StockSelector` 在 LGBM 不可用时仍会回退到传统 lane；
+    - `team_gate_long_window_compare_service`、若干 tools、单测仍复用这条 fallback；
+    - `tests/unit/strategies/test_stock_selector_fundamental_filter_contract.py` 仍显式保护本地 daily_basic 契约。
+
+### 9.1 第 1 步：确认 formal current / fallback / diagnostics 边界
+
+- 已完成。
+- 当前正式读法：
+  - scheduler 通过 selector registry 加载当前正式配置；
+  - 当前正式配置默认 `lgbm_ranker_enabled=true`；
+  - 正式 selector 分数口径已接到 `selector_score_return_blend_v1`。
+- 当前 fallback 读法：
+  - `StockSelector._select_stocks_traditional()` 仍保留：
+    - LGBM 不可用；
+    - 模型缺失；
+    - 评分失败；
+    - 配置关闭；
+    时回退到传统 lane。
+- 当前结论：
+  - 旧 daily_basic 筛选只应再承担 fallback 角色，不应继续承担正式 admission gate 角色。
+
+### 9.2 第 2 步：文档与治理口径降级
+
+- 已完成本轮文档收口。
+- 新固定口径：
+  - `daily_basic` 旧基本面硬门槛 = `legacy/fallback-only`
+  - 不再把它描述成正式 selector 主链同级能力
+  - 后续若继续治理，优先做调用面收缩，不优先调阈值、调公式
+
+### 9.3 第 3 步：代码中显式降级为 legacy/fallback-only
+
+- 本轮目标：
+  - 不改正式选股结果；
+  - 只补显式 diagnostics / 契约边界。
+- 最小实现口径：
+  - 传统 lane 被触发时，必须留痕：
+    - 当前运行路径是 `legacy_traditional_fallback_lane`
+    - `legacy_fallback_active=true`
+    - 给出 fallback 原因
+  - LGBM 正式主路径被触发时，必须留痕：
+    - 当前运行路径是 `formal_lgbm_ranker_primary`
+    - `legacy_fallback_active=false`
+- 当前价值：
+  - 后续可以直接统计正式运行是否仍在掉回 fallback；
+  - 为第 4 步物理删除提供真实证据，而不是凭直觉删。
+
+### 9.4 第 4 步：物理删除
+
+- 当前状态：
+  - 未满足删除条件，不得伪装为已完成。
+- 当前阻断条件：
+  - `StockSelector` 仍定义了合法 fallback 语义；
+  - `team_gate_long_window_compare_service` 等研究、回放路径仍复用 selector；
+  - 单测仍显式依赖：
+    - `test_stock_selector_fundamental_filter_contract.py`
+    - `test_stock_selector_explorer.py`
+    - 多个 stable / trend / opportunistic zero-behavior fixture
+- 只有同时满足以下条件，才允许进入物理删除：
+  - 正式 scheduler 已证明不会再合法落回传统 lane；
+  - Team Gate、tools、replay 场景已改成 fail-fast 或显式新入口；
+  - fallback 相关测试已迁移为：
+    - fail-fast 契约
+    - 或单独 legacy 兼容测试
+  - 删除后不会把 “LGBM 不可用” 从可诊断降级成静默坏结果。
+- 当前结论：
+  - 本轮真实可完成的是第 1-3 步；
+  - 第 4 步保留为后续实施门槛，不得为了“看起来收干净”提前硬删。

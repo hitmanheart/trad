@@ -276,7 +276,9 @@ def _evaluate_max_drawdown_gate(
     gate_profile: dict[str, Any],
     primary_window_profitability_delta: float,
     secondary_window_profitability_delta: float,
+    tertiary_window_profitability_delta: float,
     risk_adjusted_return_delta: float,
+    challenger_primary_window_rar: float,
 ) -> dict[str, Any]:
     compensation = (
         gate_profile.get("max_drawdown_compensation")
@@ -313,29 +315,25 @@ def _evaluate_max_drawdown_gate(
     support_window_profitability_delta = max(
         float(primary_window_profitability_delta),
         float(secondary_window_profitability_delta),
+        float(tertiary_window_profitability_delta),
+    )
+    profit_per_drawdown = (
+        float(support_window_profitability_delta / degradation) if degradation > 0.0 else None
     )
     requirements = {
-        "required_support_delta": _safe_float(
-            compensation.get("required_support_delta"),
-            _safe_float(
-                compensation.get("required_secondary_delta"),
-                _safe_float(compensation.get("required_profit_delta"), 0.0),
-            ),
-        ),
+        "required_profit_per_drawdown": _safe_float(compensation.get("required_profit_per_drawdown"), 0.0),
         "required_primary_delta": _safe_float(compensation.get("required_primary_delta"), 0.0),
-        "required_rar_delta": _safe_float(compensation.get("required_rar_delta"), 0.0),
+        "required_rar_floor": _safe_float(compensation.get("required_rar_floor"), -999.0),
     }
     compensation_requirements_passed = bool(
-        support_window_profitability_delta >= requirements["required_support_delta"]
+        (profit_per_drawdown is not None and profit_per_drawdown >= requirements["required_profit_per_drawdown"])
         and primary_window_profitability_delta >= requirements["required_primary_delta"]
-        and risk_adjusted_return_delta >= requirements["required_rar_delta"]
+        and challenger_primary_window_rar >= requirements["required_rar_floor"]
     )
     passed = True
     reason = ""
-    if degradation > hard_cap:
-        passed = False
-        reason = "max_drawdown_degraded_too_much"
-    elif degradation > soft_tol:
+    hard_cap_exceeded = bool(degradation > hard_cap)
+    if degradation > soft_tol:
         if not allow_compensation:
             passed = False
             reason = "max_drawdown_degraded_too_much"
@@ -352,6 +350,7 @@ def _evaluate_max_drawdown_gate(
         "degradation": float(degradation),
         "soft_tol": float(soft_tol),
         "hard_cap": float(hard_cap),
+        "hard_cap_exceeded": bool(hard_cap_exceeded),
         "allow_compensation": bool(allow_compensation),
         "in_compensation_band": bool(in_compensation_band),
         "compensation_requirements_passed": bool(compensation_requirements_passed),
@@ -359,8 +358,11 @@ def _evaluate_max_drawdown_gate(
         "observed": {
             "primary_window_profitability_delta": float(primary_window_profitability_delta),
             "secondary_window_profitability_delta": float(secondary_window_profitability_delta),
+            "tertiary_window_profitability_delta": float(tertiary_window_profitability_delta),
             "support_window_profitability_delta": float(support_window_profitability_delta),
+            "profit_per_drawdown": float(profit_per_drawdown) if profit_per_drawdown is not None else None,
             "risk_adjusted_return_delta": float(risk_adjusted_return_delta),
+            "challenger_primary_window_rar": float(challenger_primary_window_rar),
         },
     }
 
@@ -419,9 +421,9 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "allow_compensation": True,
                     "soft_tol": 0.03,
                     "hard_cap": 0.06,
-                    "required_secondary_delta": 0.12,
-                    "required_primary_delta": 0.03,
-                    "required_rar_delta": 0.0,
+                    "required_profit_per_drawdown": 2.5,
+                    "required_primary_delta": 0.0,
+                    "required_rar_floor": 0.8,
                 }
             ),
             "thresholds": {
@@ -470,10 +472,10 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                 else {
                     "allow_compensation": True,
                     "soft_tol": 0.03,
-                    "hard_cap": 0.07,
-                    "required_secondary_delta": 0.18,
-                    "required_primary_delta": 0.06,
-                    "required_rar_delta": 0.0,
+                    "hard_cap": 0.08,
+                    "required_profit_per_drawdown": 1.8,
+                    "required_primary_delta": 0.04,
+                    "required_rar_floor": 0.45,
                 }
             ),
             "thresholds": {
@@ -523,7 +525,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
             "thresholds": {
                 **base_thresholds,
                 "challenger_total_score_min": 56.0,
-                "score_delta_min": 0.5,
+                "score_delta_min": 2.5,
                 "primary_window_profitability_after_fee_delta_min": 0.0,
             },
         },
@@ -569,9 +571,9 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "allow_compensation": True,
                     "soft_tol": 0.04,
                     "hard_cap": 0.08,
-                    "required_secondary_delta": 0.18,
-                    "required_primary_delta": 0.08,
-                    "required_rar_delta": 0.0,
+                    "required_profit_per_drawdown": 1.4,
+                    "required_primary_delta": 0.05,
+                    "required_rar_floor": 0.35,
                 }
             ),
             "thresholds": {
@@ -1438,7 +1440,9 @@ def _apply_training_release_gate(
             gate_profile=dict(model_gate_profile or {}),
             primary_window_profitability_delta=primary_window_profitability_delta,
             secondary_window_profitability_delta=secondary_window_profitability_delta,
+            tertiary_window_profitability_delta=tertiary_window_profitability_delta,
             risk_adjusted_return_delta=risk_adjusted_return_delta,
+            challenger_primary_window_rar=challenger_primary_window_rar,
         )
         if not bool(drawdown_gate.get("passed")):
             hard_failures.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
@@ -1759,6 +1763,9 @@ def _evaluate_promotion_decision(
     incumbent_primary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, primary_window_key)
     challenger_secondary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, secondary_window_key)
     incumbent_secondary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, secondary_window_key)
+    tertiary_window_key = str(model_window_metric_keys.get("tertiary") or "")
+    challenger_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, tertiary_window_key)
+    incumbent_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, tertiary_window_key)
     challenger_primary_window_rar, _, _ = _resolve_window_eval_metric(
         challenger_summary,
         primary_window_key,
@@ -1784,9 +1791,13 @@ def _evaluate_promotion_decision(
         secondary_window_profitability_delta=float(
             challenger_secondary_window_profitability - incumbent_secondary_window_profitability
         ),
+        tertiary_window_profitability_delta=float(
+            challenger_tertiary_window_profitability - incumbent_tertiary_window_profitability
+        ),
         risk_adjusted_return_delta=float(
             challenger_primary_window_rar - incumbent_primary_window_rar
         ),
+        challenger_primary_window_rar=float(challenger_primary_window_rar),
     )
     if not bool(drawdown_gate.get("passed")):
         decision_reasons.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))

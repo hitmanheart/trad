@@ -352,7 +352,7 @@ def resolve_active_market_env_model_context() -> dict[str, Any]:
         "model_feature_profile": str(feature_profile),
         "model_feature_count": int(len(feature_names)),
         "tags": list(tags),
-        "source": "registry_latest_fallback",
+        "source": "registry_latest_degraded_read",
     }
 
 

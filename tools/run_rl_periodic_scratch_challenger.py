@@ -66,7 +66,6 @@ def _build_periodic_scratch_challenger_schedule(
     stage1_timesteps: int | None,
     stage2_timesteps: int | None,
     eval_episodes: int | None,
-    disable_early_stop: bool,
     requested_max_parallel_traders: int,
     expected_container: str,
 ) -> dict[str, Any]:
@@ -96,8 +95,6 @@ def _build_periodic_scratch_challenger_schedule(
             node["shadow_reset_stage2_timesteps"] = int(stage2_timesteps)
         if eval_episodes is not None:
             node["eval_episodes"] = int(eval_episodes)
-        if bool(disable_early_stop):
-            node["early_stop_enabled"] = False
         if str(observation_schema_version or "").strip():
             node["observation_schema_version"] = str(observation_schema_version).strip()
     out["__schedule_meta__"] = {
@@ -132,7 +129,6 @@ def main() -> int:
     parser.add_argument("--max-parallel-traders", type=int, default=4)
     parser.add_argument("--expected-container", default="scheduler_iofast")
     parser.add_argument("--cycle-id", default="")
-    parser.add_argument("--disable-early-stop", action="store_true", help="为本次 scratch challenger 关闭训练早停，确保按预算跑满")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -150,7 +146,6 @@ def main() -> int:
         stage1_timesteps=(int(args.stage1_timesteps) if int(args.stage1_timesteps or 0) > 0 else None),
         stage2_timesteps=(int(args.stage2_timesteps) if int(args.stage2_timesteps or 0) > 0 else None),
         eval_episodes=(int(args.eval_episodes) if int(args.eval_episodes or 0) > 0 else None),
-        disable_early_stop=bool(args.disable_early_stop),
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
     )
@@ -196,7 +191,6 @@ def main() -> int:
             "observation_schema_version": str(args.observation_schema_version or ""),
             "max_parallel_traders": int(args.max_parallel_traders),
             "expected_container": str(args.expected_container),
-            "disable_early_stop": bool(args.disable_early_stop),
         },
     }
     _write_json(report_path, report)

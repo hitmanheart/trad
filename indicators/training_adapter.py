@@ -122,7 +122,7 @@ class TechnicalIndicators:
         try:
             series = TechnicalIndicators._to_series(prices)
             clean = pd.to_numeric(series, errors="coerce")
-            data = pd.DataFrame({"close": clean.fillna(method="ffill").fillna(0.0)})
+            data = pd.DataFrame({"close": clean.ffill().fillna(0.0)})
             rsi_indicator = RSI(period=period)
             result = rsi_indicator.calculate(data)
             key = f"rsi_{period}"
@@ -145,7 +145,7 @@ class TechnicalIndicators:
         """计算MACD指标"""
         try:
             series = TechnicalIndicators._to_series(prices)
-            clean = pd.to_numeric(series, errors="coerce").fillna(method="ffill").fillna(0.0)
+            clean = pd.to_numeric(series, errors="coerce").ffill().fillna(0.0)
             # 计算快速和慢速EMA
             ema_fast = clean.ewm(span=fast).mean()
             ema_slow = clean.ewm(span=slow).mean()
@@ -186,7 +186,7 @@ class TechnicalIndicators:
 
             series = TechnicalIndicators._to_series(prices)
             clean = pd.to_numeric(series, errors="coerce")
-            data = pd.DataFrame({"close": clean.fillna(method="ffill").fillna(0.0)})
+            data = pd.DataFrame({"close": clean.ffill().fillna(0.0)})
             num_std_value = float(std_dev)
             num_std_label = f"{num_std_value:.1f}"
             bb_indicator = BB(window=period, num_std=num_std_value)

@@ -100,3 +100,13 @@ def test_index_minute_30m_joins_daily_update_but_stays_out_of_initial_download_s
     assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES
+
+
+def test_build_unknown_data_type_status_row() -> None:
+    row = UnifiedDataStatusService._build_unknown_data_type_status_row("mystery_type")
+
+    assert row == {
+        "data_type": "mystery_type",
+        "available": False,
+        "missing_reason": "unknown_data_type",
+    }

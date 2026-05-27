@@ -35,6 +35,244 @@ LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS = (
     OverflowError,
 )
 
+
+def _safe_get_daily_basic_local_feature(row: Any, name: str) -> float | None:
+    if row is None or not hasattr(row, "get"):
+        return None
+    try:
+        value = pd.to_numeric(row.get(name), errors="coerce")
+        if pd.isna(value):
+            return None
+        return float(value)
+    except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
+        return None
+
+
+def _build_stable_daily_basic_score_row(
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+    feat_row: Any,
+) -> dict[str, Any] | None:
+    avg_amount_60d = _safe_get_daily_basic_local_feature(feat_row, "avg_amount_60d")
+    close_latest = _safe_get_daily_basic_local_feature(feat_row, "close_latest")
+    vol_20d = _safe_get_daily_basic_local_feature(feat_row, "volatility_20d")
+    float_mv_billion = _safe_get_daily_basic_local_feature(feat_row, "float_mv_billion")
+
+    if avg_amount_60d is not None and avg_amount_60d < 5000.0:
+        return None
+    if close_latest is not None and close_latest < 1.0:
+        return None
+
+    bonus_score = 0.0
+    advanced_val = analysis.get("advanced_valuation", {}) or {}
+    dividend_rating = advanced_val.get("dividend_rating", "unknown")
+    if dividend_rating == "high":
+        bonus_score += 5.0
+    elif dividend_rating == "medium":
+        bonus_score += 2.0
+
+    if vol_20d is not None and vol_20d >= 0:
+        bonus_score += max(0.0, (0.06 - vol_20d) / 0.06) * 5.0
+
+    if float_mv_billion is not None and float_mv_billion > 0:
+        bonus_score += min(float_mv_billion / 200.0, 1.0) * 2.0
+
+    comp = float(analysis.get("comprehensive_score", 0.0) or 0.0)
+    final_score = comp + float(bonus_score)
+    return {
+        "symbol": symbol,
+        "score": final_score,
+        "comprehensive_score": comp,
+        "rating": analysis.get("rating", "D"),
+        "health_score": 0.0,
+        "health_rating": "N/A",
+        "profitability_rating": "N/A",
+        "risk_level": "unknown",
+        "dividend_rating": dividend_rating,
+        "data_mode": "daily_basic",
+    }
+
+
+def _build_stable_comprehensive_score_row(
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+) -> dict[str, Any] | None:
+    scores = analysis.get("scores", {})
+    ratings = analysis.get("ratings", {})
+    risk_assessment = analysis.get("risk_assessment", {})
+
+    health_score = scores.get("health", 0)
+    health_rating = ratings.get("health", "D")
+    profitability_rating = ratings.get("profitability", "D")
+    risk_level = risk_assessment.get("risk_level", "high")
+
+    is_stable = (
+        (health_score > 80 or health_rating in ["A+", "A"])
+        and (profitability_rating in ["A+", "A"])
+        and (risk_level == "low")
+    )
+    if not is_stable:
+        return None
+
+    bonus_score = 0
+    if health_rating == "A+":
+        bonus_score += 5
+    if profitability_rating == "A+":
+        bonus_score += 5
+
+    advanced_val = analysis.get("advanced_valuation", {})
+    dividend_rating = advanced_val.get("dividend_rating", "low")
+    if dividend_rating == "high":
+        bonus_score += 5
+    elif dividend_rating == "medium":
+        bonus_score += 2
+
+    final_score = analysis["comprehensive_score"] + bonus_score
+    return {
+        "symbol": symbol,
+        "score": final_score,
+        "comprehensive_score": analysis["comprehensive_score"],
+        "rating": analysis["rating"],
+        "health_score": health_score,
+        "health_rating": health_rating,
+        "profitability_rating": profitability_rating,
+        "risk_level": risk_level,
+        "dividend_rating": dividend_rating,
+        "data_mode": "comprehensive",
+    }
+
+
+def _safe_get_trend_local_return_bonus(local_feats: pd.DataFrame, symbol: str) -> float:
+    try:
+        if (
+            isinstance(local_feats, pd.DataFrame)
+            and (not local_feats.empty)
+            and (symbol in local_feats.index)
+        ):
+            rr = pd.to_numeric(
+                local_feats.loc[symbol].get("return_20d"),
+                errors="coerce",
+            )
+            if pd.notna(rr):
+                return max(0.0, float(rr)) * 50.0
+    except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
+        return 0.0
+    return 0.0
+
+
+def _build_trend_score_row(
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+    growth_score: float,
+    data_mode: str,
+    rsi: float,
+    ma_trend: str,
+    local_feats: pd.DataFrame,
+) -> dict[str, Any]:
+    bonus_score = 0
+    if data_mode != "daily_basic" and growth_score > 80:
+        bonus_score += 5
+
+    advanced_val = analysis.get("advanced_valuation", {})
+    peg = advanced_val.get("peg")
+    peg_rating = advanced_val.get("peg_rating", "N/A")
+    if peg is not None and peg < 2.0:
+        bonus_score += 5
+
+    if rsi > 60:
+        bonus_score += 3
+
+    bonus_score += _safe_get_trend_local_return_bonus(local_feats, symbol)
+    final_score = analysis["comprehensive_score"] + bonus_score
+    return {
+        "symbol": symbol,
+        "score": final_score,
+        "comprehensive_score": analysis["comprehensive_score"],
+        "rating": analysis["rating"],
+        "growth_score": growth_score,
+        "peg": peg,
+        "peg_rating": peg_rating,
+        "rsi": rsi,
+        "ma_trend": ma_trend,
+        "data_mode": data_mode,
+    }
+
+
+def _build_opportunistic_score_row(
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+    data_mode: str,
+) -> dict[str, Any]:
+    advanced_val = analysis.get("advanced_valuation", {})
+    peg = advanced_val.get("peg")
+    peg_rating = advanced_val.get("peg_rating", "N/A")
+    ev_rating = advanced_val.get("ev_ebitda_rating", "N/A")
+
+    bonus_score = 0
+    if peg_rating == "undervalued":
+        bonus_score += 10
+    if ev_rating == "undervalued":
+        bonus_score += 10
+
+    final_score = analysis["comprehensive_score"] + bonus_score
+    return {
+        "symbol": symbol,
+        "score": final_score,
+        "comprehensive_score": analysis["comprehensive_score"],
+        "rating": analysis["rating"],
+        "peg": peg,
+        "peg_rating": peg_rating,
+        "data_mode": data_mode,
+    }
+
+
+def _build_explorer_soft_fundamental_entry(
+    self,
+    *,
+    symbol: str,
+    market_data: pd.DataFrame,
+) -> tuple[str, float] | None:
+    try:
+        ti = self._get_basic_technical_indicators(str(symbol))
+        ma_trend = str(ti.get("ma_trend") or "")
+        rsi = float(ti.get("rsi", 50.0) or 50.0)
+        macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
+    except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
+        return None
+
+    if ma_trend != "up" or macd_sig <= 0.0:
+        return None
+    if not (35.0 <= rsi < 78.0):
+        return None
+
+    try:
+        row = market_data.loc[str(symbol)]
+        volume = (
+            float(row.get("volume", 0.0) or 0.0)
+            if hasattr(row, "get")
+            else 0.0
+        )
+    except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
+        return None
+    if not math.isfinite(volume) or volume <= 0.0:
+        return None
+
+    soft_score = 0.0
+    if ma_trend == "up":
+        soft_score += 2.0
+    if macd_sig > 0.0:
+        soft_score += 1.5
+    if 45.0 <= rsi <= 68.0:
+        soft_score += 2.0
+    else:
+        soft_score += 0.5
+    return str(symbol), float(soft_score)
+
+
 def _select_explorer_stocks(
     self,
     *,
@@ -77,6 +315,7 @@ def _select_explorer_stocks(
 
     base_scored: list[tuple[str, float]] = []
     drop_reasons: dict[str, int] = {}
+    soft_entry_symbols: list[str] = []
     for sym in candidate_stocks:
         try:
             analysis = self._fundamental_filter(
@@ -101,6 +340,7 @@ def _select_explorer_stocks(
             drop_reasons["fundamental_filtered"] = drop_reasons.get(
                 "fundamental_filtered", 0
             ) + 1
+            soft_entry_symbols.append(str(sym))
             continue
 
         try:
@@ -119,41 +359,40 @@ def _select_explorer_stocks(
 
         base_scored.append((str(sym), float(score)))
 
+    if not base_scored and soft_entry_symbols:
+        soft_scored = [
+            candidate
+            for candidate in (
+                _build_explorer_soft_fundamental_entry(
+                    self,
+                    symbol=str(sym),
+                    market_data=market_data,
+                )
+                for sym in soft_entry_symbols
+            )
+            if candidate is not None
+        ]
+        soft_scored.sort(key=lambda x: x[1], reverse=True)
+        if soft_scored:
+            base_scored = list(soft_scored)
+
     base_scored.sort(key=lambda x: x[1], reverse=True)
     pre_candidates = [s for s, _ in base_scored[:candidate_limit]]
     if not pre_candidates:
-        # 降级策略：当基本面数据缺失/全被过滤时，仍然产出可回放的候选。
-        # 选择逻辑：按当日快照成交量排序（不造假、不额外拉取历史），确保“可交易性/流动性”作为下限。
-        ranked: list[tuple[str, float]] = []
-        for sym in candidate_stocks:
-            try:
-                row = market_data.loc[str(sym)]
-                v = float(row.get("volume", 0.0) or 0.0) if hasattr(row, "get") else 0.0
-            except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:  # noqa: BLE001
-                v = 0.0
-            if math.isfinite(v):
-                ranked.append((str(sym), v))
-        ranked.sort(key=lambda x: x[1], reverse=True)
-
-        try:
-            top_n = int(self.config.get("explorer_top_n", 20) or 20)
-        except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
-            top_n = 20
-        top_n = max(20, top_n)
-
-        selected = [s for s, _ in ranked[:top_n]]
-        score_list = [float(sc) for _s, sc in ranked[:top_n]]
-
-        self._pending_scores = score_list
+        self._pending_scores = []
         self._pending_diagnostics = {
             "mode": "explorer",
-            "selection_kind": "fallback_volume_rank",
+            "selection_kind": "no_structural_repair_candidate",
             "candidate_count": int(len(candidate_stocks)),
+            "fundamental_scored_count": int(len(base_scored)),
+            "pre_candidate_limit": int(candidate_limit),
+            "pre_candidates_count": 0,
+            "selected_count": 0,
             "drop_reasons": drop_reasons,
             "market_env": dict(market_env) if isinstance(market_env, dict) else {},
         }
         self._pending_used_supervised = False
-        return selected
+        return []
 
     try:
         top_n = int(self.config.get("explorer_top_n", 20) or 20)
@@ -275,86 +514,25 @@ def _select_stable_stocks(
                         and (sym in local_feats.index)
                     ):
                         feat_row = local_feats.loc[sym]
-
-                    def _get_float(name: str, *, _row=feat_row) -> float | None:
-                        if _row is None or not hasattr(_row, "get"):
-                            return None
-                        try:
-                            v = pd.to_numeric(_row.get(name), errors="coerce")
-                            if pd.isna(v):
-                                return None
-                            return float(v)
-                        except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
-                            return None
-
-                    avg_amount_60d = _get_float("avg_amount_60d")
-                    close_latest = _get_float("close_latest")
-                    vol_20d = _get_float("volatility_20d")
-                    float_mv_billion = _get_float("float_mv_billion")
-
-                    if avg_amount_60d is not None and avg_amount_60d < 5000.0:
-                        continue
-                    if close_latest is not None and close_latest < 1.0:
-                        continue
-
-                    bonus_score = 0.0
-                    advanced_val = analysis.get("advanced_valuation", {}) or {}
-                    dividend_rating = advanced_val.get("dividend_rating", "unknown")
-                    if dividend_rating == "high":
-                        bonus_score += 5.0
-                    elif dividend_rating == "medium":
-                        bonus_score += 2.0
-
-                    if vol_20d is not None and vol_20d >= 0:
-                        bonus_score += max(0.0, (0.06 - vol_20d) / 0.06) * 5.0
-
-                    if float_mv_billion is not None and float_mv_billion > 0:
-                        bonus_score += min(float_mv_billion / 200.0, 1.0) * 2.0
-
-                    comp = float(analysis.get("comprehensive_score", 0.0) or 0.0)
-                    final_score = comp + float(bonus_score)
-                    stock_scores.append(
-                        {
-                            "symbol": sym,
-                            "score": final_score,
-                            "comprehensive_score": comp,
-                            "rating": analysis.get("rating", "D"),
-                            "health_score": 0.0,
-                            "health_rating": "N/A",
-                            "profitability_rating": "N/A",
-                            "risk_level": "unknown",
-                            "dividend_rating": dividend_rating,
-                            "data_mode": data_mode,
-                        }
+                    score_row = _build_stable_daily_basic_score_row(
+                        symbol=sym,
+                        analysis=analysis,
+                        feat_row=feat_row,
                     )
+                    if score_row is None:
+                        continue
+                    stock_scores.append(score_row)
                     continue
 
-                # 稳健型偏好：财务健康、盈利质量、费用控制
-                scores = analysis.get("scores", {})
-                ratings = analysis.get("ratings", {})
-                risk_assessment = analysis.get("risk_assessment", {})
-
-                # 检查财务健康
-                health_score = scores.get("health", 0)
-                health_rating = ratings.get("health", "D")
-
-                # 检查盈利质量
-                profitability_rating = ratings.get("profitability", "D")
-
-                # 检查风险等级
-                risk_level = risk_assessment.get("risk_level", "high")
-
-                # 稳健型严格要求
-                # 1. 财务健康评分>80 或 健康评级≥A
-                # 2. 盈利质量评级≥A
-                # 3. 风险等级=low
-                is_stable = (
-                    (health_score > 80 or health_rating in ["A+", "A"])
-                    and (profitability_rating in ["A+", "A"])
-                    and (risk_level == "low")
+                score_row = _build_stable_comprehensive_score_row(
+                    symbol=sym,
+                    analysis=analysis,
                 )
-
-                if not is_stable:
+                if score_row is None:
+                    health_score = (analysis.get("scores", {}) or {}).get("health", 0)
+                    health_rating = (analysis.get("ratings", {}) or {}).get("health", "D")
+                    profitability_rating = (analysis.get("ratings", {}) or {}).get("profitability", "D")
+                    risk_level = (analysis.get("risk_assessment", {}) or {}).get("risk_level", "high")
                     logger.debug(
                         f"[{symbol}] 不符合稳健型标准 - "
                         f"健康:{health_score:.1f}/{health_rating}, "
@@ -362,42 +540,7 @@ def _select_stable_stocks(
                     )
                     continue
 
-                # 稳健型评分加成
-                bonus_score = 0
-
-                # 财务健康A+奖励
-                if health_rating == "A+":
-                    bonus_score += 5
-
-                # 盈利质量A+奖励
-                if profitability_rating == "A+":
-                    bonus_score += 5
-
-                # 股息率奖励
-                advanced_val = analysis.get("advanced_valuation", {})
-                dividend_rating = advanced_val.get("dividend_rating", "low")
-                if dividend_rating == "high":  # >3%
-                    bonus_score += 5
-                elif dividend_rating == "medium":  # 1-3%
-                    bonus_score += 2
-
-                # 综合评分 + 稳健奖励
-                final_score = analysis["comprehensive_score"] + bonus_score
-
-                stock_scores.append(
-                    {
-                        "symbol": sym,
-                        "score": final_score,
-                        "comprehensive_score": analysis["comprehensive_score"],
-                        "rating": analysis["rating"],
-                        "health_score": health_score,
-                        "health_rating": health_rating,
-                        "profitability_rating": profitability_rating,
-                        "risk_level": risk_level,
-                        "dividend_rating": dividend_rating,
-                        "data_mode": data_mode,
-                    }
-                )
+                stock_scores.append(score_row)
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
                 logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
@@ -521,58 +664,16 @@ def _select_trend_stocks(
                     )
                     continue
 
-                # 趋势型评分加成
-                bonus_score = 0
-
-                # 成长评分>80奖励
-                if data_mode != "daily_basic" and growth_score > 80:
-                    bonus_score += 5
-
-                # 高级估值合理性检查
-                advanced_val = analysis.get("advanced_valuation", {})
-                peg = advanced_val.get("peg")
-                peg_rating = advanced_val.get("peg_rating", "N/A")
-
-                # PEG<2.0奖励（成长股估值合理）
-                if peg is not None and peg < 2.0:
-                    bonus_score += 5
-
-                # 强劲动量奖励
-                if rsi > 60:  # 强势区间
-                    bonus_score += 3
-
-                # 本地派生收益加成（可选：缺失则跳过）
-                try:
-                    if (
-                        isinstance(local_feats, pd.DataFrame)
-                        and (not local_feats.empty)
-                        and (sym in local_feats.index)
-                    ):
-                        rr = pd.to_numeric(
-                            local_feats.loc[sym].get("return_20d"),
-                            errors="coerce",
-                        )
-                        if pd.notna(rr):
-                            bonus_score += max(0.0, float(rr)) * 50.0
-                except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
-                    pass
-
-                # 综合评分 + 趋势奖励
-                final_score = analysis["comprehensive_score"] + bonus_score
-
                 stock_scores.append(
-                    {
-                        "symbol": sym,
-                        "score": final_score,
-                        "comprehensive_score": analysis["comprehensive_score"],
-                        "rating": analysis["rating"],
-                        "growth_score": growth_score,
-                        "peg": peg,
-                        "peg_rating": peg_rating,
-                        "rsi": rsi,
-                        "ma_trend": ma_trend,
-                        "data_mode": data_mode,
-                    }
+                    _build_trend_score_row(
+                        symbol=sym,
+                        analysis=analysis,
+                        growth_score=growth_score,
+                        data_mode=data_mode,
+                        rsi=float(rsi),
+                        ma_trend=str(ma_trend),
+                        local_feats=local_feats,
+                    )
                 )
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
@@ -651,32 +752,12 @@ def _select_opportunistic_stocks(
                     or ("daily_basic" if offline_mode else "comprehensive")
                 )
 
-                # 机会型偏好：低估股票
-                advanced_val = analysis.get("advanced_valuation", {})
-                peg = advanced_val.get("peg")
-                peg_rating = advanced_val.get("peg_rating", "N/A")
-                ev_rating = advanced_val.get("ev_ebitda_rating", "N/A")
-
-                # 优先选择：PEG<1.0（低估）或 EV/EBITDA<8（合理）
-                bonus_score = 0
-                if peg_rating == "undervalued":
-                    bonus_score += 10
-                if ev_rating == "undervalued":
-                    bonus_score += 10
-
-                # 综合评分 + 低估奖励
-                final_score = analysis["comprehensive_score"] + bonus_score
-
                 stock_scores.append(
-                    {
-                        "symbol": sym,
-                        "score": final_score,
-                        "comprehensive_score": analysis["comprehensive_score"],
-                        "rating": analysis["rating"],
-                        "peg": peg,
-                        "peg_rating": peg_rating,
-                        "data_mode": data_mode,
-                    }
+                    _build_opportunistic_score_row(
+                        symbol=sym,
+                        analysis=analysis,
+                        data_mode=data_mode,
+                    )
                 )
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:

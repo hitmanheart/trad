@@ -57,19 +57,14 @@
     "min_improvement_threshold": 0.006,
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
-    "eval_episodes": 15,
-    "early_stop_enabled": true,
-    "early_stop_metric": "risk_adjusted_return_mean",
-    "early_stop_eval_every_timesteps": 8192,
-    "early_stop_patience_evals": 4,
-    "early_stop_min_improvement": 0.001,
-    "early_stop_start_after_stage_progress_ratio": 0.8,
-    "early_stop_min_stage_timesteps": 8192
+    "eval_episodes": 15
   },
   "trend": {
     "enabled": true,
     "frequency": "weekly",
     "day_of_week": "SUN",
+    "optimization_lane": "reward_candidate",
+    "optimization_pack_id": "trend_reward_regression_v1",
     "formal_repeat_runs": 2,
     "formal_repeat_selection_mode": "same_pool",
     "smoke_repeat_runs": 1,
@@ -108,9 +103,6 @@
     "fine_selection_priority_ratio": 0.35,
     "fine_selection_min_ordered_count": 80,
     "fine_selection_backfill_shuffle": true,
-    "algo_overrides": {
-      "ent_coef": 0.012
-    },
     "compare_score_weights": {
       "profitability": 0.45,
       "risk_adjusted_return": 0.25,
@@ -122,14 +114,7 @@
     "min_improvement_threshold": 0.006,
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
-    "eval_episodes": 15,
-    "early_stop_enabled": true,
-    "early_stop_metric": "risk_adjusted_return_mean",
-    "early_stop_eval_every_timesteps": 8192,
-    "early_stop_patience_evals": 4,
-    "early_stop_min_improvement": 0.001,
-    "early_stop_start_after_stage_progress_ratio": 0.8,
-    "early_stop_min_stage_timesteps": 8192
+    "eval_episodes": 15
   },
   "opportunistic": {
     "enabled": true,
@@ -189,19 +174,14 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 15,
-    "early_stop_enabled": true,
-    "early_stop_metric": "risk_adjusted_return_mean",
-    "early_stop_eval_every_timesteps": 8192,
-    "early_stop_patience_evals": 4,
-    "early_stop_min_improvement": 0.001,
-    "early_stop_start_after_stage_progress_ratio": 0.8,
-    "early_stop_min_stage_timesteps": 8192
+    "eval_episodes": 15
   },
   "explorer": {
     "enabled": true,
     "frequency": "weekly",
     "day_of_week": "SUN",
+    "optimization_lane": "reward_candidate",
+    "optimization_pack_id": "explorer_reward_regression_v1_1",
     "formal_repeat_runs": 2,
     "formal_repeat_selection_mode": "same_pool",
     "smoke_repeat_runs": 1,
@@ -240,9 +220,6 @@
     "fine_selection_priority_ratio": 0.2,
     "fine_selection_min_ordered_count": 48,
     "fine_selection_backfill_shuffle": true,
-    "algo_overrides": {
-      "ent_coef": 0.04
-    },
     "compare_score_weights": {
       "profitability": 0.55,
       "risk_adjusted_return": 0.15,
@@ -254,13 +231,6 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 15,
-    "early_stop_enabled": true,
-    "early_stop_metric": "risk_adjusted_return_mean",
-    "early_stop_eval_every_timesteps": 8192,
-    "early_stop_patience_evals": 4,
-    "early_stop_min_improvement": 0.001,
-    "early_stop_start_after_stage_progress_ratio": 0.8,
-    "early_stop_min_stage_timesteps": 8192
+    "eval_episodes": 15
   }
 }

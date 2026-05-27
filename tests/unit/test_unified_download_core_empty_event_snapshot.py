@@ -63,3 +63,13 @@ def test_download_date_snapshot_empty_required_snapshot_is_failed_and_does_not_l
     assert str(getattr(r.status, "value", r.status)) == "failed"
     # Empty required snapshots must not be left behind as 0-byte files.
     assert not full.exists() or full.stat().st_size > 0
+
+
+def test_get_date_based_file_name_keeps_fund_flow_special_case() -> None:
+    from share.types import DataType
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    assert (
+        UnifiedDataDownloadCore._get_date_based_file_name(DataType.FUND_DATA, "20260202")
+        == "fund_flow_20260202.csv"
+    )

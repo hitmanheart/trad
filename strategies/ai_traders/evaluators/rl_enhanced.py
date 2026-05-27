@@ -610,6 +610,6 @@ def _create_fallback_result(
         evaluation_duration_seconds=0.0,
         metadata={
             "model_name": getattr(model_or_engine, "model_name", "unknown"),
-            "evaluation_type": "rl_enhanced_fallback",
+            "evaluation_type": "rl_enhanced_degraded_failure_result",
         },
     )

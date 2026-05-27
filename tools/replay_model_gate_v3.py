@@ -156,6 +156,10 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
             compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
         )
     )
+    challenger_summary = dict(challenger_summary or {})
+    manifest_trader_type = str(manifest.get("trader_type") or "").strip()
+    if manifest_trader_type and not str(challenger_summary.get("trader_type") or "").strip():
+        challenger_summary["trader_type"] = manifest_trader_type
     incumbent_candidate = _build_incumbent_candidate(compare, promotion_decision)
     compare_cfg = _extract_compare_cfg(metadata, promotion_decision)
     optimization_context = (
@@ -196,7 +200,7 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
     ).strip()
     trader_type = str(
         manifest.get("trader_type")
-        or (challenger_summary.get("trader_type") if isinstance(challenger_summary, dict) else "")
+        or challenger_summary.get("trader_type")
         or ""
     ).strip()
     return {

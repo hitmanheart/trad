@@ -246,6 +246,51 @@ class UnifiedDataStatusService:
         text = str(value).strip()
         return text or None
 
+    @staticmethod
+    def _build_unknown_data_type_status_row(raw_data_type: DataType | str) -> dict[str, Any]:
+        return {
+            "data_type": str(raw_data_type),
+            "available": False,
+            "missing_reason": "unknown_data_type",
+        }
+
+    @staticmethod
+    def _build_missing_metadata_status_row(
+        *,
+        data_type: DataType,
+        storage_mode: str,
+    ) -> dict[str, Any]:
+        return {
+            "data_type": data_type.value,
+            "storage_mode": storage_mode,
+            "available": False,
+            "missing_reason": "metadata_missing",
+            "file_count": 0,
+            "latest_date": None,
+        }
+
+    def _build_metadata_status_summary_row(
+        self,
+        *,
+        data_type: DataType,
+        storage_mode: str,
+        file_count: int,
+        latest_date: Any,
+    ) -> dict[str, Any]:
+        summary: dict[str, Any] = {
+            "data_type": data_type.value,
+            "storage_mode": storage_mode,
+            "available": file_count > 0,
+            "missing_reason": None if file_count > 0 else "metadata_empty",
+            "file_count": file_count,
+            "latest_date": self._format_status_datetime(latest_date),
+        }
+
+        if data_type == DataType.INDEX_MINUTE_30M:
+            summary.update(self._summarize_index_minute_30m_metadata(data_type))
+
+        return summary
+
     def get_metadata_status_summary(
         self,
         data_types: list[DataType | str] | None = None,
@@ -263,27 +308,17 @@ class UnifiedDataStatusService:
                     else DataType.from_string(str(raw_data_type))
                 )
             except (TypeError, ValueError):
-                rows.append(
-                    {
-                        "data_type": str(raw_data_type),
-                        "available": False,
-                        "missing_reason": "unknown_data_type",
-                    }
-                )
+                rows.append(self._build_unknown_data_type_status_row(raw_data_type))
                 continue
 
             storage_mode = self.metadata_manager._get_storage_mode(dt)
             meta_path = self.metadata_manager.metadata_root / f"{dt.value.lower()}.meta.json"
             if not meta_path.exists():
                 rows.append(
-                    {
-                        "data_type": dt.value,
-                        "storage_mode": storage_mode,
-                        "available": False,
-                        "missing_reason": "metadata_missing",
-                        "file_count": 0,
-                        "latest_date": None,
-                    }
+                    self._build_missing_metadata_status_row(
+                        data_type=dt,
+                        storage_mode=storage_mode,
+                    )
                 )
                 continue
 
@@ -291,19 +326,14 @@ class UnifiedDataStatusService:
                 data_type_str=dt.value,
                 trace_id=trace_id,
             )
-            summary: dict[str, Any] = {
-                "data_type": dt.value,
-                "storage_mode": storage_mode,
-                "available": file_count > 0,
-                "missing_reason": None if file_count > 0 else "metadata_empty",
-                "file_count": file_count,
-                "latest_date": self._format_status_datetime(latest_date),
-            }
-
-            if dt == DataType.INDEX_MINUTE_30M:
-                summary.update(self._summarize_index_minute_30m_metadata(dt))
-
-            rows.append(summary)
+            rows.append(
+                self._build_metadata_status_summary_row(
+                    data_type=dt,
+                    storage_mode=storage_mode,
+                    file_count=file_count,
+                    latest_date=latest_date,
+                )
+            )
 
         return rows
 

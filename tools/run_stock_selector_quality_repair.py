@@ -592,6 +592,20 @@ def _prune_unreferenced_frozen_snapshots(
     return pruned_snapshot_paths
 
 
+def _build_shared_dataset_cache_dir_candidates(
+    *,
+    shared_dataset_cache_root: Path,
+    pruned_run_ids: list[str],
+    kept_run_id_set: set[str],
+) -> list[Path]:
+    out: list[Path] = []
+    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
+        if run_id in kept_run_id_set:
+            continue
+        out.append(shared_dataset_cache_root / _safe_path_segment(run_id))
+    return out
+
+
 def _prune_shared_dataset_cache_dirs_for_runs(
     *,
     pruned_run_ids: list[str],
@@ -603,10 +617,11 @@ def _prune_shared_dataset_cache_dirs_for_runs(
     except OSError:
         return []
     pruned_shared_dataset_cache_dirs: list[str] = []
-    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
-        if run_id in kept_run_id_set:
-            continue
-        candidate = shared_dataset_cache_root / _safe_path_segment(run_id)
+    for candidate in _build_shared_dataset_cache_dir_candidates(
+        shared_dataset_cache_root=shared_dataset_cache_root,
+        pruned_run_ids=pruned_run_ids,
+        kept_run_id_set=kept_run_id_set,
+    ):
         try:
             resolved = candidate.resolve(strict=False)
         except OSError:

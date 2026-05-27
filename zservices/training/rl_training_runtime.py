@@ -325,13 +325,6 @@ _OPTIMIZATION_LANE_LABELS = {
     "reward_candidate": "奖励候选",
 }
 
-_EARLY_STOP_ALLOWED_METRICS = {
-    "profitability_mean",
-    "positive_day_rate_mean",
-    "risk_adjusted_return_mean",
-}
-
-
 def _normalize_optimization_lane(raw: Any) -> str:
     lane = str(raw or "").strip().lower()
     if lane in _OPTIMIZATION_LANE_LABELS:
@@ -4851,7 +4844,9 @@ def run_scheduled_trader_rl_training_job(
         )
         stage1_steps_requested = int(stage1_steps)
         stage2_steps_requested = int(stage2_steps)
-        training_mode = "scratch"
+        schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
+        smoke_mode = schedule_mode == "smoke"
+        training_mode = "smoke_precheck" if smoke_mode else "scratch"
         parent_artifact_id: str | None = None
         parent_trader_type: str | None = None
         self_bootstrap: dict[str, Any] = {
@@ -4871,7 +4866,11 @@ def run_scheduled_trader_rl_training_job(
             "shadow_reset_reasons": list(shadow_reset_policy.get("reasons") or []),
         }
         algo_cfg_effective = dict(algo_cfg)
-        if bool(shadow_reset_policy.get("triggered")):
+        if bool(smoke_mode):
+            stage1_steps = int(stage1_steps_requested)
+            stage2_steps = int(stage2_steps_requested)
+            self_bootstrap["disabled_reason"] = "smoke_mode_forces_requested_budget"
+        elif bool(shadow_reset_policy.get("triggered")):
             if bool(stable_shadow_reset_guard.get("applicable")) and not bool(
                 stable_shadow_reset_guard.get("explicit_opt_in")
             ):
@@ -4949,63 +4948,15 @@ def run_scheduled_trader_rl_training_job(
             shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
         )
         meta["algo_cfg_effective"] = dict(algo_cfg_effective)
-        early_stop_metric_requested = (
-            str(meta.get("early_stop_metric") or "risk_adjusted_return_mean").strip() or "risk_adjusted_return_mean"
-        )
-        early_stop_metric = (
-            early_stop_metric_requested
-            if early_stop_metric_requested in _EARLY_STOP_ALLOWED_METRICS
-            else "risk_adjusted_return_mean"
-        )
-        early_stop_enabled_raw = meta.get("early_stop_enabled")
-        if early_stop_enabled_raw is None:
-            early_stop_enabled = True
-        elif isinstance(early_stop_enabled_raw, bool):
-            early_stop_enabled = early_stop_enabled_raw
-        else:
-            early_stop_enabled_normalized = str(early_stop_enabled_raw).strip().lower()
-            if early_stop_enabled_normalized in {"1", "true", "yes", "y", "on"}:
-                early_stop_enabled = True
-            elif early_stop_enabled_normalized in {"0", "false", "no", "n", "off"}:
-                early_stop_enabled = False
-            else:
-                early_stop_enabled = True
-        early_stop_eval_every_timesteps = max(256, _safe_int(meta.get("early_stop_eval_every_timesteps"), 8192))
-        early_stop_patience_evals = max(2, _safe_int(meta.get("early_stop_patience_evals"), 4))
-        early_stop_min_improvement = max(0.0, _safe_float(meta.get("early_stop_min_improvement"), 0.001))
-        early_stop_start_after_ratio = min(
-            0.95,
-            max(0.5, _safe_float(meta.get("early_stop_start_after_stage_progress_ratio"), 0.8)),
-        )
-        early_stop_min_stage_steps = max(256, _safe_int(meta.get("early_stop_min_stage_timesteps"), 8192))
         early_stop_config = {
-            "enabled": bool(early_stop_enabled),
-            "metric": str(early_stop_metric),
-            "metric_requested": str(early_stop_metric_requested),
-            "metric_fallback_applied": bool(early_stop_metric_requested != early_stop_metric),
-            "eval_every_timesteps": int(early_stop_eval_every_timesteps),
-            "patience_evals": int(early_stop_patience_evals),
-            "min_improvement": float(early_stop_min_improvement),
-            "start_after_stage_progress_ratio": float(early_stop_start_after_ratio),
-            "min_stage_timesteps": int(early_stop_min_stage_steps),
-            "mode": "conservative_optional",
+            "enabled": False,
+            "mode": "retired_from_rl_formal_training",
         }
         early_stop_state: dict[str, Any] = {
-            "enabled": bool(early_stop_enabled),
-            "status": "disabled" if not early_stop_enabled else "armed",
-            "metric": str(early_stop_metric),
-            "checks": [],
+            "enabled": False,
+            "status": "retired",
+            "reason": "retired_from_rl_formal_training",
             "triggered": False,
-            "triggered_stage": "",
-            "triggered_reason": "",
-            "best_metric_value": None,
-            "last_metric_value": None,
-            "best_metric_timestep": None,
-            "last_metric_timestep": None,
-            "no_improve_streak": 0,
-            "stopped_at_timestep": None,
-            "stopped_stage_timestep": None,
-            "triggered_progress_ratio": None,
             "config": dict(early_stop_config),
         }
         meta["training_early_stop"] = dict(early_stop_state)
@@ -5374,25 +5325,9 @@ def run_scheduled_trader_rl_training_job(
         except Exception:  # pragma: no cover - SB3 already required; keep defensive
             BaseCallback = object  # type: ignore
 
-        def _persist_early_stop_state() -> None:
-            meta["training_early_stop"] = dict(early_stop_state)
-            manifest.metadata = dict(meta)
-            _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
-
         _ProgressCallback = _build_progress_callback_factory(
             base_callback_cls=BaseCallback,
-            early_stop_enabled=bool(early_stop_enabled),
-            early_stop_state=early_stop_state,
-            early_stop_metric=str(early_stop_metric),
-            early_stop_eval_every_timesteps=int(early_stop_eval_every_timesteps),
-            early_stop_patience_evals=int(early_stop_patience_evals),
-            early_stop_min_improvement=float(early_stop_min_improvement),
-            early_stop_start_after_ratio=float(early_stop_start_after_ratio),
-            early_stop_min_stage_steps=int(early_stop_min_stage_steps),
-            eval_once_fn=_eval_once,
-            seed=int(seed),
             write_progress=_best_effort_write_progress,
-            persist_early_stop_state=_persist_early_stop_state,
             utc_now_iso_fn=_utc_now_iso,
             diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
         )
@@ -5440,10 +5375,9 @@ def run_scheduled_trader_rl_training_job(
             progress_callback_factory=_ProgressCallback,
             reset_num_timesteps=False,
         )
-        early_stop_state["status"] = (
-            "triggered" if bool(early_stop_state.get("triggered")) else ("completed" if bool(early_stop_enabled) else "disabled")
-        )
-        _persist_early_stop_state()
+        meta["training_early_stop"] = dict(early_stop_state)
+        manifest.metadata = dict(meta)
+        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
         _best_effort_write_progress({"status": "running", "stage": "eval", "updated_at_utc": _utc_now_iso()})
         long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(

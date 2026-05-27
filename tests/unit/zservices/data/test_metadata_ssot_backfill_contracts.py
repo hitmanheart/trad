@@ -135,3 +135,23 @@ def test_unified_download_core_metadata_key_coercion() -> None:
         storage_mode="global_versioned",
     )
     assert k2 == "20260209"
+
+
+def test_unified_download_core_metadata_key_coercion_falls_back_when_version_missing() -> None:
+    k = UnifiedDataDownloadCore._coerce_metadata_key(
+        data_type=DataType.MACRO,
+        symbol="macro",
+        trade_date=None,
+        file_path="macro/latest_macro.csv",
+        storage_mode="global_versioned",
+    )
+    assert k == "macro"
+
+    start, end = UnifiedDataDownloadCore._coerce_metadata_date_range(
+        key=k,
+        start_date="20260101",
+        end_date="20260131",
+        storage_mode="symbol_based",
+    )
+    assert start == "20260101"
+    assert end == "20260131"

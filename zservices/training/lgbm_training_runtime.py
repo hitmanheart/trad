@@ -2313,7 +2313,7 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
         bt = get_backtest_config()
         return float(bt.commission), float(bt.slippage), "ssot(config.backtest)"
     except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
-        return 0.0, 0.0, "fallback(0)"
+        return 0.0, 0.0, "runtime_zero_default_degraded_read"
 
 
 def _build_lgbm_ranker_formal_context() -> dict[str, Any]:

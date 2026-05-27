@@ -6,6 +6,7 @@ Purpose: Ensure BaseEnvTrader.select_best_model prefers unified fitness_score (B
 
 from __future__ import annotations
 
+import builtins
 from typing import Any
 
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics
@@ -65,6 +66,43 @@ def test_select_best_model_prefers_fitness_score() -> None:
     assert best_model is m2
     assert details["selection_method"] == "fitness_score"
     assert details["selected_index"] == 1
+
+
+def test_select_best_model_marks_degraded_composite_selection_when_fitness_evidence_missing() -> None:
+    m1 = object()
+    m2 = object()
+
+    evaluations = {
+        m1: EvaluationMetrics(metadata={"status": "no_data"}),
+        m2: EvaluationMetrics(metadata={"status": "no_data"}),
+    }
+
+    trader = _DummyTrader(evaluations)
+    best_model, details = trader.select_best_model([m1, m2])
+
+    assert best_model is m1
+    assert details["selection_method"] == "degraded_composite_score_when_fitness_evidence_missing"
+    assert details["selected_index"] == 0
+
+
+def test_select_best_model_marks_degraded_first_candidate_when_selection_errors(
+    monkeypatch,
+) -> None:
+    m1 = object()
+    m2 = object()
+
+    def _boom(*args: Any, **kwargs: Any) -> Any:
+        _ = (args, kwargs)
+        raise RuntimeError("max boom")
+
+    monkeypatch.setattr(builtins, "max", _boom)
+
+    trader = _DummyTrader({})
+    best_model, details = trader.select_best_model([m1, m2])
+
+    assert best_model is m1
+    assert details["selection_method"] == "degraded_first_candidate_when_selection_error"
+    assert details["selected_index"] == 0
 
 
 def test_base_env_trader_predict_prefers_generate_signals_over_legacy_alias() -> None:

@@ -62,25 +62,25 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a1() -> None:
     assert out["pack_id"] == "opportunistic_reward_regression_v2a1"
     algo = meta.get("algo_overrides")
     assert isinstance(algo, dict)
-    assert algo["ent_coef"] == 0.011
+    assert algo["ent_coef"] == 0.012
     reward_cfg = meta.get("reward_shaping_config")
     assert isinstance(reward_cfg, dict)
     assert reward_cfg["pack_id"] == "opportunistic_reward_regression_v2a1"
     assert reward_cfg["lane"] == "reward_candidate"
     assert reward_cfg["target_trader"] == "opportunistic"
     assert reward_cfg["multi_horizon_return_weights"] == {
-        "h5": 0.30,
+        "h5": 0.35,
         "h10": 0.50,
-        "h20": 0.20,
+        "h20": 0.15,
     }
-    assert reward_cfg["retrace_penalty_coef"] == 0.39
+    assert reward_cfg["retrace_penalty_coef"] == 0.41
     assert reward_cfg["extension_gate"] == {
         "min_unrealized_pnl_ratio": 0.07,
-        "min_take_profit_progress_ratio": 0.50,
-        "max_retrace_from_peak_ratio": 0.30,
-        "bonus": 0.010,
+        "min_take_profit_progress_ratio": 0.55,
+        "max_retrace_from_peak_ratio": 0.25,
+        "bonus": 0.008,
     }
-    assert reward_cfg["early_peak_decay_guard"]["penalty"] == 0.024
+    assert reward_cfg["early_peak_decay_guard"]["penalty"] == 0.026
 
 
 def test_apply_reward_candidate_pack_overrides_for_stable_v1() -> None:

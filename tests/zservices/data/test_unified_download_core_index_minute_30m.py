@@ -92,6 +92,30 @@ def test_index_minute_30m_metadata_uses_saved_file_summary(tmp_path: Path) -> No
     assert meta["time_grid_version"] == "cn_a_share_index_30m_v1"
 
 
+def test_build_metadata_range_and_extras_for_index_minute_30m() -> None:
+    df = pd.DataFrame(
+        [
+            {"trade_time": "2026-05-20 10:00:00"},
+            {"trade_time": "2026-05-20 10:30:00"},
+            {"trade_time": "2026-05-21 10:00:00"},
+        ]
+    )
+
+    start, end, extra = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.INDEX_MINUTE_30M,
+        df,
+        "20260501",
+        "20260531",
+    )
+
+    assert start == "20260520"
+    assert end == "20260521"
+    assert extra["latest_trade_time"] == "2026-05-21 10:00:00"
+    assert extra["bars_per_day_min"] == 1
+    assert extra["bars_per_day_median"] == 1.5
+    assert extra["time_grid_version"] == "cn_a_share_index_30m_v1"
+
+
 def test_download_index_minute_30m_uses_intraday_datetime_range(tmp_path: Path) -> None:
     class _DummyHandler:
         def __init__(self) -> None:
