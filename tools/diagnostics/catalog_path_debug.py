@@ -15,7 +15,7 @@ import importlib
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -83,7 +83,7 @@ def build_report(*, data_type: str, scan_catalog: bool) -> dict[str, Any]:
             from zinfra.di.bootstrap import get_initialized_container
             from zinfra.interfaces.data_catalog_service import IDataCatalogService
 
-            container = get_initialized_container()
+            container = cast(Any, get_initialized_container())
             catalog = container.get(IDataCatalogService)
             entries = catalog.scan_data_directory(data_type)
             report["catalog_scan"].update({"ok": True, "count": int(len(entries))})

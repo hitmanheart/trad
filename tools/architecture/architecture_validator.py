@@ -391,7 +391,7 @@ class ArchitectureValidator:
         print(f"📄 Metrics exported to {output_file}")
 
 
-def main():
+def main() -> None:
     """Main entry point"""
     import argparse
 

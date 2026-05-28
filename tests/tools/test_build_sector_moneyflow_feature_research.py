@@ -9,9 +9,15 @@ from __future__ import annotations
 import importlib
 import sys
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def test_build_sector_moneyflow_feature_research_cli_passes_args(monkeypatch, tmp_path: Path) -> None:
+def test_build_sector_moneyflow_feature_research_cli_passes_args(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     module = importlib.import_module("tools.build_sector_moneyflow_feature_research")
 
     captured: dict[str, object] = {}
@@ -20,10 +26,15 @@ def test_build_sector_moneyflow_feature_research_cli_passes_args(monkeypatch, tm
         def get_runtime_dir(self) -> str:
             return str(tmp_path / "runtime_data")
 
-    def _fake_get_path_manager():
+    def _fake_get_path_manager() -> _FakePm:
         return _FakePm()
 
-    def _fake_build(*, as_of_date=None, include_splits=("val", "test"), topk=10):
+    def _fake_build(
+        *,
+        as_of_date: str | None = None,
+        include_splits: tuple[str, ...] = ("val", "test"),
+        topk: int = 10,
+    ) -> dict[str, object]:
         captured["as_of_date"] = as_of_date
         captured["include_splits"] = include_splits
         captured["topk"] = topk
@@ -37,7 +48,12 @@ def test_build_sector_moneyflow_feature_research_cli_passes_args(monkeypatch, tm
             },
         }
 
-    def _fake_persist(*, runtime_dir, snapshot, history_only=False):
+    def _fake_persist(
+        *,
+        runtime_dir: str,
+        snapshot: dict[str, Any],
+        history_only: bool = False,
+    ) -> dict[str, str]:
         captured["runtime_dir"] = runtime_dir
         captured["history_only"] = history_only
         captured["snapshot"] = snapshot

@@ -35,6 +35,10 @@
    - 旧的僵硬 `hard_cap` 一票否决已降级；
    - `hard_cap` 继续保留为诊断留痕与极端回撤观察字段，但正式是否放行，不再由“超过 `hard_cap` 就直接失败”决定；
    - 只要 `soft_tol` 以上的回撤恶化，统一进入 `profit_per_drawdown + primary delta + RAR floor` 的“值不值”判定。
+8. `2026-05-27` 晚间继续收口：
+   - 正式 `promotion_decision.reason` 已切到 `model_gate_passed / model_gate_reason` 口径，不再继续把 `unified_release_gate_passed` 误当成正式主裁决；
+   - `win_rate_delta`、`turnover_cost_delta` 已从 `model_gate` 的硬失败集合退为 `diagnostic_flags`，保留提示，但不再覆盖“收益更强且值不值成立”的正式晋级判断；
+   - `release_gate_passed / release_gate_metric_breakdown` 继续只做历史兼容留痕，不再代表正式 `current` 替换结论。
 
 ## 0. 文档关系
 
@@ -1418,6 +1422,25 @@
      - 现在模型晋级时，已经开始按不同 trader 真正看不同持仓节奏窗口；
      - 但近期急性塌方仍会被挡住；
      - `business_advisory` 仍只负责解释，不再反向决定是否 promote。
+
+6. 2026-05-28 收口补充
+   - incumbent 不再允许从旧 `730d/120d` 根节点摘要回退冒充 `window_20d / window_10d / window_60d`
+   - `profitability_after_fee_delta_negative` 不再作为正式硬门；根节点总收益只保留解释价值
+   - `60d` 继续保留为持续性参考，不再承担硬拦截职责
+   - 正式主收益锚调整为：
+     - `eval_profitability_after_fee_20d_equivalent`
+   - 正式辅助窗口口径调整为“邻域聚合窗口（approx / band windows）”：
+     - `band_5d = 4-6d`
+     - `band_10d = 8-12d`
+     - `band_20d = 18-22d`
+     - `band_60d = 55-65d`
+   - `fixed_window_profitability_after_fee_20d` 下调为 legacy 兼容解释
+   - 人话：
+     - 现在主门先看“完整 eval 窗里这位 trader 最终费后赚了多少钱”，再折算成“20 个交易日等效收益”；
+     - 这样看的是真实交易结果的赚钱能力，不是只盯某个固定持仓窗口；
+     - 近似 `5/10/20/60` 日窗口现在会按邻域聚合窗口来读，不再机械卡单点；
+     - 固定 20 日窗口收益继续保留，但只作为旧字段兼容，不再替代主收益门或现行辅助窗口口径；
+     - `avg_monthly_return_20d` 这个名字已经退役，不再作为现行实现口径。
 
 5. 验证状态
    - Docker / `app`：

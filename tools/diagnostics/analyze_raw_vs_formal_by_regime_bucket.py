@@ -34,11 +34,18 @@ def _to_float(value: Any) -> float | None:
 
 
 def _avg(rows: list[dict[str, Any]], key: str) -> float | None:
-    vals = [_to_float(row.get(key)) for row in rows]
-    vals = [x for x in vals if x is not None]
+    vals: list[float] = []
+    for row in rows:
+        value = _to_float(row.get(key))
+        if value is not None:
+            vals.append(value)
     if not vals:
         return None
     return float(sum(vals) / len(vals))
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -75,9 +82,9 @@ def _formal_bucket_for(plan_root: Path, window_end: str) -> str:
     if not path.exists():
         return "missing_plan"
     obj = _read_json(path)
-    diagnostics = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
-    position_sizing = diagnostics.get("position_sizing") if isinstance(diagnostics.get("position_sizing"), dict) else {}
-    read = position_sizing.get("position_cap_4_state_read") if isinstance(position_sizing.get("position_cap_4_state_read"), dict) else {}
+    diagnostics = _dict_or_empty(obj.get("diagnostics"))
+    position_sizing = _dict_or_empty(diagnostics.get("position_sizing"))
+    read = _dict_or_empty(position_sizing.get("position_cap_4_state_read"))
     bucket = str(read.get("bucket_4_state") or "").strip()
     return bucket or "unknown"
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     DEFAULT_HISTORY_KEEP,
@@ -16,6 +17,10 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
     DEFAULT_OUTPUT_ROOT,
     generate_held_action_h3_independent_override_readiness,
 )
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -34,8 +39,8 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
         history_keep=int(args.history_keep),
     )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    artifacts = _as_dict(payload.get("artifacts"))
     print("build_held_action_h3_independent_override_readiness ok")
     print(f"status {str(payload.get('status') or '')}")
     print(f"global_h3_enable_allowed {bool(payload.get('global_h3_enable_allowed'))}")

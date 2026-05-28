@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+
+import pytest
 
 from tools import replay_weekly_stock_selection_history as m
 
@@ -20,25 +22,26 @@ def test_replay_weekly_stock_selection_history_no_longer_imports_moe_weekly_comp
     assert "stock_selection_moe_weekly_compare_service" not in src
 
 
-def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper(monkeypatch, capsys) -> None:
+def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     import zinfra.utils.offline_mode as offline_mode
     import zservices.preflight.data_readiness_service as readiness_service
     import zservices.trading.team_gate_long_window_compare_service as tg_service
 
     captured: dict[str, object] = {}
 
-    monkeypatch.setattr(
-        offline_mode,
-        "enforce_offline_env",
-        lambda **kwargs: nullcontext(),
-    )
-    monkeypatch.setattr(
-        readiness_service,
-        "ensure_trading_calendar_ready",
-        lambda **kwargs: ["2026-03-03", "2026-03-04", "2026-03-06", "2026-03-10"],
-    )
+    def _fake_enforce_offline_env(**_: object) -> AbstractContextManager[None]:
+        return nullcontext()
 
-    def _fake_replay(**kwargs):
+    def _fake_ensure_trading_calendar_ready(**_: object) -> list[str]:
+        return ["2026-03-03", "2026-03-04", "2026-03-06", "2026-03-10"]
+
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", _fake_enforce_offline_env)
+    monkeypatch.setattr(readiness_service, "ensure_trading_calendar_ready", _fake_ensure_trading_calendar_ready)
+
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
         return {
             "success": True,

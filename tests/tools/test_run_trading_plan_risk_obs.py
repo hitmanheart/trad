@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
 import tools.checks.run_trading_plan_risk_obs as tool
 
 
-def test_rejects_formal_trading_plan_out_root(tmp_path, monkeypatch) -> None:
+def test_rejects_formal_trading_plan_out_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         sys,
@@ -33,7 +34,7 @@ def test_rejects_formal_trading_plan_out_root(tmp_path, monkeypatch) -> None:
     assert not (tmp_path / "reports/trader_plans").exists()
 
 
-def test_rejects_formal_accounting_out_root_child(tmp_path, monkeypatch) -> None:
+def test_rejects_formal_accounting_out_root_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         sys,

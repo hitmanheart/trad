@@ -3,7 +3,7 @@
 文件名：rl_training_data_service.py
 文件职责：
 - 为 `RL训练总览` 页面提供只读事实聚合；
-- 统一读取 incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review；
+- 统一读取 incumbent / training_history / training_batch / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review；
 - 不重算第二套训练或赚钱指标，只做人话整理。
 """
 
@@ -63,6 +63,16 @@ def _format_float(value: Any, digits: int = 4) -> str:
         return "-"
 
 
+def _format_approx_window_label(min_days: Any, max_days: Any) -> str:
+    try:
+        min_v = int(min_days)
+        max_v = int(max_days)
+    except (TypeError, ValueError, OverflowError):
+        return "-"
+    midpoint = int(round((min_v + max_v) / 2.0))
+    return f"{min_v}-{max_v}日邻域平均（近似{midpoint}日）"
+
+
 def _format_eta_compact(seconds: Any) -> str:
     try:
         if seconds is None:
@@ -106,37 +116,14 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dic
     return latest
 
 
-def _load_latest_rl_high_budget_training_report(runtime_root: Path) -> dict[str, Any] | None:
-    latest_path = runtime_root / "tmp" / "rl_high_budget_training_last.json"
-    history_dir = runtime_root / "tmp" / "rl_high_budget_training"
-    candidates: list[tuple[tuple[str, str, str, str], dict[str, Any]]] = []
-
-    def _append(path: Path) -> None:
-        payload = _read_json_dict(path)
-        if not isinstance(payload, dict):
-            return
-        enriched = dict(payload)
-        enriched["_report_path"] = str(path.as_posix())
-        dry_run = bool(enriched.get("dry_run"))
-        status = str(enriched.get("status") or "").strip().lower()
-        finished_at = str(enriched.get("finished_at_utc") or enriched.get("generated_at") or enriched.get("started_at_utc") or "")
-        score = (
-            "1" if not dry_run else "0",
-            "2" if status == "success" else ("1" if status else "0"),
-            finished_at,
-            path.name,
-        )
-        candidates.append((score, enriched))
-
-    if history_dir.exists():
-        for path in sorted(history_dir.glob("*.json")):
-            _append(path)
-    if latest_path.exists():
-        _append(latest_path)
-    if not candidates:
+def _load_latest_rl_training_batch(runtime_root: Path) -> dict[str, Any] | None:
+    path = runtime_root / "tmp" / "rl_training_batch_last.json"
+    payload = _read_json_dict(path)
+    if not isinstance(payload, dict):
         return None
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    return candidates[0][1]
+    payload = dict(payload)
+    payload["_report_path"] = str(path.as_posix())
+    return payload
 
 
 def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -155,6 +142,7 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                     "状态": "缺失",
                     "观察版本": "-",
                     "收益均值": "-",
+                    "20交易日收益": "-",
                     "最大回撤均值": "-",
                     "compare_score": "-",
                     "最近更新": "-",
@@ -169,6 +157,13 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
+                "20交易日等效收益": _format_pct(summary.get("eval_profitability_after_fee_20d_equivalent")),
+                "近似20日窗口收益": _format_pct(
+                    summary.get("approx_window_profitability_after_fee_20d")
+                    if summary.get("approx_window_profitability_after_fee_20d") is not None
+                    else summary.get("fixed_window_profitability_after_fee_20d")
+                ),
+                "近似窗口说明": _format_approx_window_label(18, 22),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
                 "compare_score": _format_float(node.get("compare_score"), digits=4),
                 "最近更新": _normalize_iso_text(node.get("updated_at_utc")),
@@ -184,6 +179,7 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = entries.get(trader_type) if isinstance(entries, dict) else None
         metadata = node.get("metadata") if isinstance(node, dict) and isinstance(node.get("metadata"), dict) else {}
+        compare_summary = _extract_compare_summary_from_training_entry(node)
         rows.append(
             {
                 "交易员": trader_type,
@@ -192,6 +188,16 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
                 "run_id": str((node or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
+                "20交易日等效收益": _format_pct(compare_summary.get("eval_profitability_after_fee_20d_equivalent")),
+                "近似20日窗口收益": _format_pct(
+                    compare_summary.get("approx_window_profitability_after_fee_20d")
+                    if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
+                    else compare_summary.get("fixed_window_profitability_after_fee_20d")
+                ),
+                "近似窗口说明": _format_approx_window_label(
+                    compare_summary.get("approx_window_profitability_after_fee_20d_window_min_days") or 18,
+                    compare_summary.get("approx_window_profitability_after_fee_20d_window_max_days") or 22,
+                ),
             }
         )
     return rows
@@ -215,6 +221,18 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
+        "eval_profitability_after_fee_20d_equivalent": None,
+        "eval_profitability_after_fee_20d_equivalent_source": "",
+        "eval_profitability_after_fee_20d_equivalent_target_trading_days": 20,
+        "eval_profitability_after_fee_20d_equivalent_base_trading_days": None,
+        # 现行读板优先展示近似20日窗口；fixed_window_* 只保留兼容旧compare摘要。
+        "approx_window_profitability_after_fee_20d": None,
+        "approx_window_profitability_after_fee_20d_source": "",
+        "approx_window_profitability_after_fee_20d_window_min_days": 18,
+        "approx_window_profitability_after_fee_20d_window_max_days": 22,
+        "fixed_window_profitability_after_fee_20d": None,
+        "fixed_window_profitability_after_fee_20d_source": "",
+        "fixed_window_profitability_after_fee_20d_window_days": 20,
     }
 
 
@@ -264,8 +282,26 @@ def _build_training_window_rows(
                 "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
-                "20交易日收益": _format_pct(short_return),
-                "近月窗口": int(short_window_days) if short_window_days is not None else "-",
+                "当前模型20交易日等效收益": _format_pct(compare_summary.get("eval_profitability_after_fee_20d_equivalent")),
+                "等效收益基准窗口": int(
+                    compare_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0
+                )
+                or "-",
+                "近似20日窗口收益": _format_pct(
+                    compare_summary.get("approx_window_profitability_after_fee_20d")
+                    if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
+                    else compare_summary.get("fixed_window_profitability_after_fee_20d")
+                ),
+                "近似窗口范围": (
+                    f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
+                    f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_max_days') or 22)}"
+                ),
+                "近似窗口说明": _format_approx_window_label(
+                    compare_summary.get("approx_window_profitability_after_fee_20d_window_min_days") or 18,
+                    compare_summary.get("approx_window_profitability_after_fee_20d_window_max_days") or 22,
+                ),
+                "正式离线评估20交易日收益": _format_pct(short_return),
+                "离线评估窗口": int(short_window_days) if short_window_days is not None else "-",
             }
         )
     return rows
@@ -419,8 +455,7 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     review_root = runtime_root_path / "review"
     incumbent_registry = _read_json_dict(runtime_root_path / "trader_rl_incumbent_registry.json")
     latest_training_entries = _load_latest_trader_rl_training_entries(runtime_root_path)
-    high_budget_report = _load_latest_rl_high_budget_training_report(runtime_root_path) or {}
-    high_budget_progress = _read_json_dict(runtime_root_path / "tmp" / "rl_high_budget_training_progress_last.json") or {}
+    latest_batch = _load_latest_rl_training_batch(runtime_root_path) or {}
     active_training_tasks = list_active_training_tasks()
     offline_eval_payload = _read_json_dict(runtime_root_path / "trading_plan_offline_eval_last.json")
     promotion_payload = _read_json_dict(runtime_root_path / "promotion_evidence_last.json")
@@ -429,18 +464,56 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
     if isinstance(training_post_eval_payload, dict):
         training_post_eval_payload["_snapshot_path"] = str((review_root / "cloud_review_scene_last" / "training_post_eval.json").as_posix())
 
-    high_budget_acceptance = (
-        high_budget_report.get("acceptance_summary")
-        if isinstance(high_budget_report.get("acceptance_summary"), dict)
+    batch_results = (
+        latest_batch.get("results_by_trader_type")
+        if isinstance(latest_batch.get("results_by_trader_type"), dict)
         else {}
+    )
+    completed_traders = sorted(
+        str(trader)
+        for trader, node in batch_results.items()
+        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
+    )
+    quality_gate_passed_traders = sorted(
+        str(trader)
+        for trader, node in batch_results.items()
+        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
+        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
+        if isinstance(node, dict)
+        and isinstance(result, dict)
+        and isinstance(promotion.get("challenger_compare_summary"), dict)
+        and promotion.get("challenger_compare_summary", {}).get("quality_gate_passed") is True
+    )
+    promoted_traders = sorted(
+        str(trader)
+        for trader, node in batch_results.items()
+        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
+        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
+        if isinstance(node, dict) and isinstance(result, dict) and promotion.get("promoted") is True
     )
     promotion_recommendation = (
         promotion_payload.get("recommendation")
         if isinstance(promotion_payload, dict) and isinstance(promotion_payload.get("recommendation"), dict)
         else {}
     )
-    high_budget_report_path = runtime_root_path / "tmp" / "rl_high_budget_training_last.json"
-    high_budget_progress_path = runtime_root_path / "tmp" / "rl_high_budget_training_progress_last.json"
+    batch_report_path = runtime_root_path / "tmp" / "rl_training_batch_last.json"
+
+    manual_training_summary = {
+        "status": str(latest_batch.get("status") or "missing"),
+        "report_path": str(latest_batch.get("_report_path") or "runtime_data/tmp/rl_training_batch_last.json"),
+        "report_exists": bool(
+            _path_exists(Path(str(latest_batch.get("_report_path") or "")))
+            or _path_exists(batch_report_path)
+        ),
+        "started_at": _normalize_iso_text(latest_batch.get("started_at_utc")),
+        "finished_at": _normalize_iso_text(latest_batch.get("finished_at_utc")),
+        "progress_pct": "-",
+        "eta": "-",
+        "completed_traders": completed_traders,
+        "quality_gate_passed_traders": quality_gate_passed_traders,
+        "promoted_traders": promoted_traders,
+        "turnover_cost_ratio_mean": "-",
+    }
 
     return {
         "status": _build_workspace_status(
@@ -456,24 +529,8 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
         "training_window_rows": _build_training_window_rows(latest_training_entries, offline_eval_payload),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
-        "high_budget": {
-            "status": str(high_budget_progress.get("status") or high_budget_report.get("status") or "missing"),
-            "report_path": str(high_budget_progress.get("_progress_path") or high_budget_report.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
-            "report_exists": bool(
-                _path_exists(Path(str(high_budget_progress.get("_progress_path") or "")))
-                or _path_exists(Path(str(high_budget_report.get("_report_path") or "")))
-                or _path_exists(high_budget_progress_path)
-                or _path_exists(high_budget_report_path)
-            ),
-            "started_at": _normalize_iso_text(high_budget_progress.get("started_at_utc") or high_budget_report.get("started_at_utc")),
-            "finished_at": _normalize_iso_text(high_budget_progress.get("finished_at_utc") or high_budget_report.get("finished_at_utc")),
-            "progress_pct": f"{float(high_budget_progress.get('progress_pct')):.1f}%" if high_budget_progress.get("progress_pct") is not None else "-",
-            "eta": _format_eta_compact(high_budget_progress.get("eta_seconds")),
-            "completed_traders": list(high_budget_acceptance.get("completed_traders") or []),
-            "quality_gate_passed_traders": list(high_budget_acceptance.get("quality_gate_passed_traders") or []),
-            "promoted_traders": list(high_budget_acceptance.get("promoted_traders") or []),
-            "turnover_cost_ratio_mean": _format_float(high_budget_acceptance.get("turnover_cost_ratio_mean"), digits=6),
-        },
+        "high_budget": dict(manual_training_summary),
+        "manual_training": dict(manual_training_summary),
         "offline_eval_rows": _build_offline_eval_rows(offline_eval_payload),
         "offline_eval_path": str((runtime_root_path / "trading_plan_offline_eval_last.json").as_posix()),
         "promotion_summary": {

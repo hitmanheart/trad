@@ -21,22 +21,22 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 730,
+    "window_days": 365,
     "reward_mode": "log_return_net_fee",
-    "turnover_penalty_coef": 0.0005,
+    "turnover_penalty_coef": 0.0006,
     "invalid_action_penalty": 0.001,
     "preferred_holding_count_min": 3,
     "preferred_holding_count_max": 5,
     "holding_count_penalty_coef": 0.006,
     "risk_pressure_reward_scale": 0.30,
     "state_standardization_mode": "window",
-    "stage1_timesteps": 100000,
-    "stage2_timesteps": 40000,
+    "stage1_timesteps": 400000,
+    "stage2_timesteps": 160000,
     "continue_stage1_scale": 0.45,
-    "continue_stage2_scale": 1.1,
-    "continue_lr_scale": 0.24,
-    "recent_adaptation_window_days": 300,
-    "current_market_window_days": 120,
+    "continue_stage2_scale": 0.95,
+    "continue_lr_scale": 0.20,
+    "recent_adaptation_window_days": 120,
+    "current_market_window_days": 60,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -44,7 +44,7 @@
     "fine_selection_min_ordered_count": 96,
     "fine_selection_backfill_shuffle": true,
     "algo_overrides": {
-      "ent_coef": 0.004
+      "ent_coef": 0.0035
     },
     "compare_score_weights": {
       "profitability": 0.45,
@@ -57,7 +57,7 @@
     "min_improvement_threshold": 0.006,
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
-    "eval_episodes": 15
+    "eval_episodes": 25
   },
   "trend": {
     "enabled": true,
@@ -81,7 +81,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 730,
+    "window_days": 365,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 0.00035,
     "invalid_action_penalty": 0.001,
@@ -90,13 +90,13 @@
     "holding_count_penalty_coef": 0.006,
     "risk_pressure_reward_scale": 0.30,
     "state_standardization_mode": "window",
-    "stage1_timesteps": 100000,
-    "stage2_timesteps": 40000,
+    "stage1_timesteps": 400000,
+    "stage2_timesteps": 160000,
     "continue_stage1_scale": 0.42,
     "continue_stage2_scale": 1.0,
     "continue_lr_scale": 0.24,
-    "recent_adaptation_window_days": 300,
-    "current_market_window_days": 120,
+    "recent_adaptation_window_days": 120,
+    "current_market_window_days": 60,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -114,7 +114,7 @@
     "min_improvement_threshold": 0.006,
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
-    "eval_episodes": 15
+    "eval_episodes": 25
   },
   "opportunistic": {
     "enabled": true,
@@ -138,22 +138,22 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 730,
+    "window_days": 365,
     "reward_mode": "log_return_net_fee",
-    "turnover_penalty_coef": 0.00018,
+    "turnover_penalty_coef": 0.00022,
     "invalid_action_penalty": 0.001,
     "preferred_holding_count_min": 2,
     "preferred_holding_count_max": 4,
     "holding_count_penalty_coef": 0.008,
     "risk_pressure_reward_scale": 0.30,
     "state_standardization_mode": "window",
-    "stage1_timesteps": 100000,
-    "stage2_timesteps": 40000,
+    "stage1_timesteps": 400000,
+    "stage2_timesteps": 160000,
     "continue_stage1_scale": 0.4,
-    "continue_stage2_scale": 0.9,
-    "continue_lr_scale": 0.3,
-    "recent_adaptation_window_days": 300,
-    "current_market_window_days": 120,
+    "continue_stage2_scale": 0.8,
+    "continue_lr_scale": 0.26,
+    "recent_adaptation_window_days": 120,
+    "current_market_window_days": 60,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -161,7 +161,7 @@
     "fine_selection_min_ordered_count": 120,
     "fine_selection_backfill_shuffle": false,
     "algo_overrides": {
-      "ent_coef": 0.015
+      "ent_coef": 0.011
     },
     "compare_score_weights": {
       "profitability": 0.55,
@@ -174,7 +174,7 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 15
+    "eval_episodes": 25
   },
   "explorer": {
     "enabled": true,
@@ -198,7 +198,7 @@
       1.0
     ],
     "disable_dynamic_risk_scaling": true,
-    "window_days": 730,
+    "window_days": 365,
     "reward_mode": "log_return_net_fee",
     "turnover_penalty_coef": 9e-05,
     "invalid_action_penalty": 0.001,
@@ -207,13 +207,13 @@
     "holding_count_penalty_coef": 0.004,
     "risk_pressure_reward_scale": 0.30,
     "state_standardization_mode": "window",
-    "stage1_timesteps": 100000,
-    "stage2_timesteps": 40000,
+    "stage1_timesteps": 400000,
+    "stage2_timesteps": 160000,
     "continue_stage1_scale": 0.55,
     "continue_stage2_scale": 1.25,
     "continue_lr_scale": 0.2,
-    "recent_adaptation_window_days": 300,
-    "current_market_window_days": 120,
+    "recent_adaptation_window_days": 120,
+    "current_market_window_days": 60,
     "max_broad_symbols": 240,
     "max_fine_symbols": 360,
     "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
@@ -231,6 +231,6 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 15
+    "eval_episodes": 25
   }
 }

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.evidence_chain_freshness_service import (
     DEFAULT_INPUT_ROOT,
@@ -16,6 +17,14 @@ from zservices.preflight.evidence_chain_freshness_service import (
     DEFAULT_REPORTS_ROOT,
     generate_evidence_chain_freshness_report,
 )
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -35,10 +44,10 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
     )
     status = str(payload.get("status") or "")
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    next_action = summary.get("next_refresh_action") if isinstance(summary.get("next_refresh_action"), dict) else {}
-    post_adopt = payload.get("post_adopt_freshness") if isinstance(payload.get("post_adopt_freshness"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
+    next_action = _dict_or_empty(summary.get("next_refresh_action"))
+    post_adopt = _dict_or_empty(payload.get("post_adopt_freshness"))
+    artifacts = _dict_or_empty(payload.get("artifacts"))
 
     print(f"build_evidence_chain_freshness {status}")
     print(f"input_root {Path(args.input_root).as_posix()}")
@@ -50,14 +59,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"latest_plan_stock_selector_version_id {str(payload.get('latest_plan_stock_selector_version_id') or '')}")
     print(f"latest_stock_selection_version_id {str(payload.get('latest_stock_selection_version_id') or '')}")
     print(f"post_adopt_freshness_status {str(post_adopt.get('status') or '')}")
-    print(f"post_adopt_required_actions {','.join(str(item) for item in (post_adopt.get('required_actions') or []))}")
-    refresh_plan = post_adopt.get("refresh_plan") if isinstance(post_adopt.get("refresh_plan"), dict) else {}
+    print(f"post_adopt_required_actions {','.join(str(item) for item in _list_or_empty(post_adopt.get('required_actions')))}")
+    refresh_plan = _dict_or_empty(post_adopt.get("refresh_plan"))
     print(f"post_adopt_preflight_command {str(refresh_plan.get('preflight_command') or '')}")
     print(
         "post_adopt_formal_refresh_requires_confirmation "
         f"{str(post_adopt.get('formal_refresh_requires_confirmation') or False)}"
     )
-    for idx, command in enumerate(refresh_plan.get("formal_refresh_commands_require_confirmation") or [], start=1):
+    for idx, command in enumerate(_list_or_empty(refresh_plan.get("formal_refresh_commands_require_confirmation")), start=1):
         print(f"post_adopt_formal_refresh_command_{idx} {str(command)}")
     print(f"post_adopt_validation_command {str(refresh_plan.get('validation_command') or '')}")
     print(f"next_refresh_action {str(next_action.get('action') or '')}")
@@ -65,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {str(artifacts.get('last_path') or '')}")
     print("只检查窗口新鲜度，不重算收益，不覆盖正式 latest。")
 
-    assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
+    assets = _list_or_empty(payload.get("assets"))
     for item in assets:
         if not isinstance(item, dict):
             continue

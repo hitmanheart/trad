@@ -9,20 +9,12 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
+from typing import Any, cast
 
 from share.types import DataType
+from tools.diagnostics import unified_metadata_recent_consistency_check as tool
 from zservices.data.core.metadata_manager import MetadataManager
-
-
-def _load_tool_module() -> object:
-    tool_path = Path("tools/diagnostics/unified_metadata_recent_consistency_check.py").resolve()
-    spec = importlib.util.spec_from_file_location("unified_metadata_recent_consistency_check", str(tool_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
 
 
 def test_recent_consistency_detects_raw_only_and_meta_only(tmp_path: Path) -> None:
@@ -66,8 +58,7 @@ def test_recent_consistency_detects_raw_only_and_meta_only(tmp_path: Path) -> No
     )
     mm.save(dt)
 
-    tool = _load_tool_module()
-    out = tool.run_recent_consistency_check(  # type: ignore[attr-defined]
+    out = tool.run_recent_consistency_check(
         raw_root=raw_root,
         metadata_root=meta_root,
         data_types=[dt],
@@ -76,9 +67,10 @@ def test_recent_consistency_detects_raw_only_and_meta_only(tmp_path: Path) -> No
         seed=7,
     )
 
-    per = out["per_type"][dt.value]
+    per_type = cast(dict[str, Any], out["per_type"])
+    per = cast(dict[str, Any], per_type[dt.value])
     assert per["status"] == "findings"
-    findings = per["findings"]
+    findings = cast(dict[str, Any], per["findings"])
 
     # raw-only: file exists but meta missing
     assert "raw_only_dates_recent" in findings

@@ -9,25 +9,16 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
+import pytest
 
-def _load_tool_module() -> object:
-    tool_path = Path("tools/diagnostics/backfill_unified_metadata_ssot.py").resolve()
-    spec = importlib.util.spec_from_file_location("backfill_unified_metadata_ssot", str(tool_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    # Python 3.14+：dataclasses 处理 string annotations 时会从 sys.modules 查找 __module__，
-    # 因此需要在 exec_module 前注册，避免出现 NoneType.__dict__ 错误。
-    sys.modules[str(spec.name)] = mod
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
+from tools.diagnostics import backfill_unified_metadata_ssot as tool
 
 
-def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatch) -> None:
+def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     raw_root = tmp_path / "raw"
     meta_root = tmp_path / "meta"
     raw_root.mkdir(parents=True, exist_ok=True)
@@ -61,8 +52,6 @@ def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatc
     }
     (meta_root / "margin.meta.json").write_text(json.dumps(wrong, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    tool = _load_tool_module()
-
     # Act: run tool main() with argv patched.
     monkeypatch.setattr(
         sys,
@@ -79,7 +68,7 @@ def test_backfill_rebuilds_wrong_storage_mode_to_ssot(tmp_path: Path, monkeypatc
             "0",
         ],
     )
-    assert tool.main() == 0  # type: ignore[attr-defined]
+    assert tool.main() == 0
 
     # Assert: meta rebuilt to date_based with date_index and correct file_path.
     fixed = json.loads((meta_root / "margin.meta.json").read_text(encoding="utf-8"))

@@ -11,45 +11,72 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+from typing import Any
 
 from tools import refresh_bayes_evidence_closure as m
 
 
-def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch, capsys) -> None:
+def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch: Any, capsys: Any) -> None:
     calls: list[str] = []
 
-    monkeypatch.setattr(
-        m,
-        "_run_replay_step",
-        lambda args: calls.append("replay") or {"status": "ok", "returncode": 0},
-    )
-    monkeypatch.setattr(
-        m,
-        "_run_weekly_progress_step",
-        lambda args: calls.append("progress") or {"status": "ok"},
-    )
-    monkeypatch.setattr(
-        m,
-        "_run_calibration_step",
-        lambda args: ({"inputs": {"window_end_latest": "2026-04-03"}}, calls.append("calibration") or {"status": "ok"}),
-    )
-    monkeypatch.setattr(
-        m,
-        "_run_posterior_step",
-        lambda args: ({"governed": {"window_end_latest": "2026-04-03"}}, calls.append("posterior") or {"status": "ok"}),
-    )
-    monkeypatch.setattr(
-        m,
-        "_run_mode_policy_step",
-        lambda args, calibration_rep, posterior_rep: calls.append("policy")
-        or {
+    def _fake_replay(_args: argparse.Namespace) -> dict[str, Any]:
+        calls.append("replay")
+        return {"status": "ok", "returncode": 0}
+
+    def _fake_progress(_args: argparse.Namespace) -> dict[str, Any]:
+        calls.append("progress")
+        return {"status": "ok"}
+
+    def _fake_calibration(_args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
+        calls.append("calibration")
+        return {"inputs": {"window_end_latest": "2026-04-03"}}, {"status": "ok"}
+
+    def _fake_posterior(_args: argparse.Namespace) -> tuple[dict[str, Any], dict[str, Any]]:
+        calls.append("posterior")
+        return {"governed": {"window_end_latest": "2026-04-03"}}, {"status": "ok"}
+
+    def _fake_policy(
+        _args: argparse.Namespace,
+        calibration_rep: dict[str, Any],
+        posterior_rep: dict[str, Any],
+    ) -> dict[str, Any]:
+        assert calibration_rep
+        assert posterior_rep
+        calls.append("policy")
+        return {
             "status": "ok",
             "mode_selected": "bayes_kelly",
             "usage_contract": {
                 "result_usage_scope": "position_sizing_mode_auto_policy_only",
                 "facts_only": True,
             },
-        },
+        }
+
+    monkeypatch.setattr(
+        m,
+        "_run_replay_step",
+        _fake_replay,
+    )
+    monkeypatch.setattr(
+        m,
+        "_run_weekly_progress_step",
+        _fake_progress,
+    )
+    monkeypatch.setattr(
+        m,
+        "_run_calibration_step",
+        _fake_calibration,
+    )
+    monkeypatch.setattr(
+        m,
+        "_run_posterior_step",
+        _fake_posterior,
+    )
+    monkeypatch.setattr(
+        m,
+        "_run_mode_policy_step",
+        _fake_policy,
     )
     monkeypatch.setattr(
         sys,
@@ -73,7 +100,7 @@ def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch, ca
     assert '"result_usage_scope": "position_sizing_mode_auto_policy_only"' in out
 
 
-def test_run_replay_step_reuses_canonical_replay_tool(monkeypatch) -> None:
+def test_run_replay_step_reuses_canonical_replay_tool(monkeypatch: Any) -> None:
     from tools import replay_weekly_offline_eval_history as replay_tool
 
     captured: dict[str, object] = {}
@@ -104,7 +131,7 @@ def test_run_replay_step_reuses_canonical_replay_tool(monkeypatch) -> None:
     assert "--dry-run" in argv
 
 
-def test_run_mode_policy_step_skips_when_compare_batch_missing(tmp_path) -> None:
+def test_run_mode_policy_step_skips_when_compare_batch_missing(tmp_path: Path) -> None:
     args = argparse.Namespace(
         compare_batch_last_path=str(tmp_path / "missing_batch.json"),
         policy_as_of_date="",

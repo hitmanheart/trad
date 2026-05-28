@@ -24,6 +24,10 @@ import json
 from typing import Any
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _short(obj: Any) -> Any:
     """Keep stdout concise (avoid dumping huge reports)."""
     if isinstance(obj, dict):
@@ -67,8 +71,8 @@ def main() -> int:
         )
         # Keep stdout concise.
         out["status"] = str(rep.get("status") or "ok")
-        res = rep.get("results") if isinstance(rep.get("results"), dict) else {}
-        arts = rep.get("artifacts") if isinstance(rep.get("artifacts"), dict) else {}
+        res = _as_dict(rep.get("results"))
+        arts = _as_dict(rep.get("artifacts"))
         out["results"] = {
             "market_env_trader_weight_policy": _short(res.get("market_env_trader_weight_policy")),
             "market_env_validation": _short(res.get("market_env_validation")),

@@ -96,3 +96,41 @@ def test_build_scene_workbench_rows_marks_recommended_when_upstream_newer(tmp_pa
     assert "治理案卷" in str(governance["upstream_label"])
     assert live_trading["recommend"] is False
     assert "真实交易窗口独立上游 SSOT 尚未接好" in str(live_trading["recommend_text"])
+
+
+def test_build_scene_workbench_rows_training_post_eval_prefers_formal_batch_last(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    review_root = runtime_root / "review"
+    review_root.mkdir(parents=True, exist_ok=True)
+    tmp_dir = runtime_root / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    (tmp_dir / "rl_training_batch_last.json").write_text(
+        json.dumps(
+            {
+                "status": "success",
+                "finished_at_utc": "2026-05-27T12:00:00+00:00",
+                "batch_id": "formal_batch_demo",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (tmp_dir / "rl_high_budget_training_last.json").write_text(
+        json.dumps(
+            {
+                "status": "success",
+                "finished_at_utc": "2026-05-26T12:00:00+00:00",
+                "batch_id": "legacy_manual_demo",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    rows = _build_scene_workbench_rows(runtime_root=runtime_root, review_root=review_root)
+    training_post_eval = next(row for row in rows if row["scene"] == "training_post_eval")
+
+    assert training_post_eval["upstream_label"] == "最近正式训练批次结果"
+    assert "2026-05-27 12:00" in str(training_post_eval["upstream_display"])
+    assert training_post_eval["recommend"] is True

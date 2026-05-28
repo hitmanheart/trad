@@ -29,6 +29,18 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 SETTINGS_PATH = get_path_manager().get_runtime_dir() / "system_scheduler_settings.json"
 
 _DEFAULT_SETTINGS: dict[str, Any] = {"enable_daily_scheduler": True}
+SCHEDULER_SETTINGS_LOAD_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+SCHEDULER_SETTINGS_SAVE_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+)
 
 
 def load_scheduler_settings() -> dict[str, Any]:
@@ -46,7 +58,7 @@ def load_scheduler_settings() -> dict[str, Any]:
                 merged = dict(_DEFAULT_SETTINGS)
                 merged.update(data)
                 return merged
-    except Exception as exc:  # pragma: no cover - 防御性日志
+    except SCHEDULER_SETTINGS_LOAD_EXCEPTIONS as exc:  # pragma: no cover - 防御性日志
         logger.warning(
             "Failed to load scheduler settings from %s: %s",
             SETTINGS_PATH,
@@ -72,7 +84,7 @@ def update_scheduler_settings(enable_daily_scheduler: bool) -> dict[str, Any]:
         SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
         with SETTINGS_PATH.open("w", encoding="utf-8") as f:
             json.dump(settings, f, ensure_ascii=False, indent=2)
-    except Exception as exc:  # pragma: no cover - 防御性日志
+    except SCHEDULER_SETTINGS_SAVE_EXCEPTIONS as exc:  # pragma: no cover - 防御性日志
         logger.warning(
             "Failed to save scheduler settings to %s: %s",
             SETTINGS_PATH,

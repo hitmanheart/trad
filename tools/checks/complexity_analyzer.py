@@ -203,7 +203,7 @@ class ComplexityAnalyzer:
                 complexity += len(child.values) - 1
         return complexity
 
-    def _find_high_complexity_functions(self, radon_data: dict) -> list[dict[str, Any]]:
+    def _find_high_complexity_functions(self, radon_data: dict[str, Any]) -> list[dict[str, Any]]:
         high_complexity: list[dict[str, Any]] = []
         for file_path, functions in radon_data.items():
             for func in functions:

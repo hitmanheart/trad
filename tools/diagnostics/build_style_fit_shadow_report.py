@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.style_fit_shadow_report_service import (
     DEFAULT_HISTORY_KEEP,
@@ -28,6 +29,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     payload = generate_style_fit_shadow_report(
@@ -37,8 +42,8 @@ def main(argv: list[str] | None = None) -> int:
         history_keep=int(args.history_keep),
         scan_limit=int(args.scan_limit),
     )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    artifacts = _as_dict(payload.get("artifacts"))
     print("build_style_fit_shadow_report ok" if str(payload.get("status") or "") == "ok" else "build_style_fit_shadow_report partial")
     print(f"headline {str(summary.get('headline') or '')}")
     print(f"wrote {str(artifacts.get('last_path') or '')}")

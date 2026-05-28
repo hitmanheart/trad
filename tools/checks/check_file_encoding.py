@@ -1,13 +1,14 @@
 import sys
+from typing import Any, cast
 
 import chardet
 
 
-def detect_encoding(file_path):
+def detect_encoding(file_path: str) -> dict[str, Any]:
     with open(file_path, "rb") as f:
         raw_data = f.read()
         result = chardet.detect(raw_data)
-        return result
+        return cast(dict[str, Any], result)
 
 
 if __name__ == "__main__":

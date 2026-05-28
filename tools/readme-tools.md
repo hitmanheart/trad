@@ -130,9 +130,10 @@
     - 推荐容器：`scheduler`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
     - 人话：现在正式 RL 主链默认已经是“当前统一正式版本”；具体值看版本总表，不要在这里重复背具体版本号。
+    - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
-    - 用途：高预算 RL 正式训练/验证入口
+    - 用途：高预算 RL 手工训练兼容外壳（退役迁移中）
     - 当前默认口径：
         - `stage1_timesteps=1000000`
         - `stage2_timesteps=400000`

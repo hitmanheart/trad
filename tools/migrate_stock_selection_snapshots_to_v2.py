@@ -95,8 +95,11 @@ def _convert_trader_payload_scores_to_v2(payload: dict[str, Any]) -> tuple[dict[
                 sym = str(row.get("symbol") or row.get("ts_code") or row.get("code") or "")
                 if not sym:
                     continue
+                score_obj = row.get("score")
+                if score_obj is None:
+                    continue
                 try:
-                    score_by_symbol[sym] = float(row.get("score"))
+                    score_by_symbol[sym] = float(score_obj)
                 except (TypeError, ValueError, OverflowError):
                     continue
             if not score_by_symbol:

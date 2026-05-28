@@ -208,7 +208,8 @@ class ProjectBackupV2:
         self._append_existing_file(files, seen, registry_path, group_entries=groups["registry"])
 
         registry = self._read_json_if_exists(registry_path)
-        incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
+        incumbents_raw = registry.get("incumbents")
+        incumbents = incumbents_raw if isinstance(incumbents_raw, dict) else {}
         for trader_type, node in sorted(incumbents.items()):
             node = node if isinstance(node, dict) else {}
             trader_group: list[str] = []
@@ -321,12 +322,12 @@ class ProjectBackupV2:
                 if candidates:
                     model_path = candidates[0]
             self._append_existing_file(files, seen, model_path, group_entries=trader_group)
-            manifest_path = (
+            selected_manifest_path = (
                 manifest_by_model_path.get(self._project_path_key(model_path))
                 if model_path is not None
                 else None
             )
-            self._append_existing_file(files, seen, manifest_path, group_entries=groups["manifests"])
+            self._append_existing_file(files, seen, selected_manifest_path, group_entries=groups["manifests"])
             groups["traders"][trader_type] = {
                 "model_path": str(model_path.relative_to(self.project_root)) if model_path is not None and model_path.exists() else "",
                 "paths": trader_group,

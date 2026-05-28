@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.cache_governance_inventory_service import (
     DEFAULT_SCAN_ROOTS,
@@ -29,14 +30,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     scan_roots = tuple(args.scan_root) if args.scan_root else DEFAULT_SCAN_ROOTS
-    report = generate_cache_governance_inventory(
+    report = _as_dict(generate_cache_governance_inventory(
         project_root=Path(args.project_root),
         scan_roots=scan_roots,
         limit=int(args.limit),
-    )
+    ))
     if bool(args.json):
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
@@ -48,16 +53,16 @@ def main(argv: list[str] | None = None) -> int:
     print(f"risk_counts {report['risk_counts']}")
     print(f"redis_fit_counts {report['redis_fit_counts']}")
     print(f"governance_bucket_counts {report.get('governance_bucket_counts') or {}}")
-    deps = report.get("dependency_status") if isinstance(report.get("dependency_status"), dict) else {}
+    deps = _as_dict(report.get("dependency_status"))
     for name in ("redis", "redis_cache", "cacheout", "mongo_cache"):
-        node = deps.get(name) if isinstance(deps.get(name), dict) else {}
+        node = _as_dict(deps.get(name))
         print(f"dependency {name} available={bool(node.get('available'))} role={node.get('role') or '-'}")
     missing = report.get("legacy_optional_backend_missing") or []
     print(f"legacy_optional_backend_missing {','.join(missing) if missing else '-'}")
-    policy = report.get("recommended_policy") if isinstance(report.get("recommended_policy"), dict) else {}
+    policy = _as_dict(report.get("recommended_policy"))
     print(f"redis_default_policy {policy.get('redis_default') or '-'}")
     print(f"redis_forbidden_policy {policy.get('do_not_cache_as_redis') or '-'}")
-    bucket_policy = report.get("governance_bucket_policy") if isinstance(report.get("governance_bucket_policy"), dict) else {}
+    bucket_policy = _as_dict(report.get("governance_bucket_policy"))
     print("governance_bucket_policy")
     for name in ("keep_local", "connect_redis", "forbid_redis", "watch"):
         print(f"{name} {bucket_policy.get(name) or '-'}")

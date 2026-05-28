@@ -46,8 +46,12 @@ def _sum_target_position(signals: Any) -> float:
     return float(s)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _extract_market_env(diagnostics: dict[str, Any]) -> dict[str, Any]:
-    me = diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {}
+    me = _as_dict(diagnostics.get("market_env"))
     return {
         "status": str(me.get("status") or "").strip().lower() or "unknown",
         "as_of_date": me.get("as_of_date"),
@@ -63,8 +67,8 @@ def _extract_market_env(diagnostics: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_trading_policy(diagnostics: dict[str, Any]) -> dict[str, Any]:
-    pol = diagnostics.get("trading_policy") if isinstance(diagnostics.get("trading_policy"), dict) else {}
-    budgets = pol.get("budgets") if isinstance(pol.get("budgets"), dict) else {}
+    pol = _as_dict(diagnostics.get("trading_policy"))
+    budgets = _as_dict(pol.get("budgets"))
     return {
         "status": str(pol.get("status") or "").strip().lower() or "unknown",
         "policy_version": pol.get("policy_version"),
@@ -139,7 +143,7 @@ def audit_trading_plan_exposure(
     for ddir in day_dirs:
         day = ddir.name
         payload = _try_read_json_dict(ddir / "trading_plan_default.json") or {}
-        diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
+        diagnostics = _as_dict(payload.get("diagnostics"))
         me = _extract_market_env(diagnostics)
         pol = _extract_trading_policy(diagnostics)
         s = _sum_target_position(payload.get("signals"))
@@ -238,7 +242,7 @@ def main() -> None:
         warn_high_risk_full_exposure_threshold=float(args.warn_high_risk_full_exposure_threshold),
     )
 
-    counts = out.get("counts") if isinstance(out.get("counts"), dict) else {}
+    counts = _as_dict(out.get("counts"))
     print(
         "[audit_trading_plan_exposure] "
         f"days={counts.get('days_scanned')} "

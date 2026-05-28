@@ -6,6 +6,7 @@
 """
 import sys
 from datetime import datetime, timedelta
+from typing import Any
 
 sys.path.insert(0, "/app")
 
@@ -13,7 +14,7 @@ from share.types import DataType
 from zservices.data.gap_analysis_service import GapAnalysisService
 
 
-def test_date_range_calculation():
+def test_date_range_calculation() -> tuple[str, str]:
     """测试日期范围计算"""
     print("=" * 80)
     print("📅 测试日期范围计算")
@@ -33,7 +34,7 @@ def test_date_range_calculation():
     return start_date_str, end_date_str
 
 
-def test_gap_analysis_with_date_range():
+def test_gap_analysis_with_date_range() -> Any:
     """测试缺口分析是否使用日期范围"""
     print("=" * 80)
     print("🔍 测试缺口分析（带日期范围）")
@@ -90,7 +91,7 @@ def test_gap_analysis_with_date_range():
     return result
 
 
-def main():
+def main() -> bool:
     """主测试函数"""
     print("\n" + "=" * 80)
     print("🧪 日期范围修复验证测试")

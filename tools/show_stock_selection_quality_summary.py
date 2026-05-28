@@ -33,6 +33,14 @@ def _load_snapshot(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _resolve_repair_report_path(explicit_path: str | None) -> Path:
     if explicit_path:
         return Path(str(explicit_path)).expanduser()
@@ -41,12 +49,8 @@ def _resolve_repair_report_path(explicit_path: str | None) -> Path:
 
 def _resolve_shared_dataset_cache_root(repair_payload: dict[str, Any] | None) -> Path:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
-    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
-    shared_reuse = (
-        retrain_result.get("shared_dataset_build_reuse")
-        if isinstance(retrain_result.get("shared_dataset_build_reuse"), dict)
-        else {}
-    )
+    retrain_result = _as_dict(payload.get("retrain_result"))
+    shared_reuse = _as_dict(retrain_result.get("shared_dataset_build_reuse"))
     cache_root = str(shared_reuse.get("cache_root") or "").strip()
     if cache_root:
         return Path(cache_root).expanduser()
@@ -89,8 +93,8 @@ def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None)
                     "size_bytes": int(item_bytes),
                 }
             )
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    retention = payload.get("paired_control_retention") if isinstance(payload.get("paired_control_retention"), dict) else {}
+    inputs = _as_dict(payload.get("inputs"))
+    retention = _as_dict(payload.get("paired_control_retention"))
     return {
         "cache_root": str(cache_root.as_posix()),
         "keep_run_count": int(
@@ -101,8 +105,8 @@ def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None)
         "cache_dir_count": int(len(rows)),
         "total_size_bytes": int(total_bytes),
         "rows": rows[:6],
-        "pruned_shared_dataset_cache_dirs": list(retention.get("pruned_shared_dataset_cache_dirs") or []),
-        "kept_paired_control_run_ids": list(retention.get("kept_paired_control_run_ids") or []),
+        "pruned_shared_dataset_cache_dirs": _as_list(retention.get("pruned_shared_dataset_cache_dirs")),
+        "kept_paired_control_run_ids": _as_list(retention.get("kept_paired_control_run_ids")),
     }
 
 
@@ -169,12 +173,12 @@ def _build_adopt_priority_notes() -> list[str]:
 
 def _print_acceptance_summary(repair_payload: dict[str, Any] | None, *, trader_filter: str | None = None) -> None:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
-    acceptance_summary = payload.get("acceptance_summary") if isinstance(payload.get("acceptance_summary"), dict) else {}
-    acceptance_protocol = payload.get("acceptance_protocol") if isinstance(payload.get("acceptance_protocol"), dict) else {}
-    weighted_layer = acceptance_summary.get("weighted_money_layer") if isinstance(acceptance_summary.get("weighted_money_layer"), dict) else {}
-    final_score_layer = acceptance_summary.get("final_score_layer") if isinstance(acceptance_summary.get("final_score_layer"), dict) else {}
-    trader_rows = weighted_layer.get("by_trader") if isinstance(weighted_layer.get("by_trader"), list) else []
-    final_score_rows = final_score_layer.get("by_trader") if isinstance(final_score_layer.get("by_trader"), list) else []
+    acceptance_summary = _as_dict(payload.get("acceptance_summary"))
+    acceptance_protocol = _as_dict(payload.get("acceptance_protocol"))
+    weighted_layer = _as_dict(acceptance_summary.get("weighted_money_layer"))
+    final_score_layer = _as_dict(acceptance_summary.get("final_score_layer"))
+    trader_rows = _as_list(weighted_layer.get("by_trader"))
+    final_score_rows = _as_list(final_score_layer.get("by_trader"))
     if not acceptance_summary and not acceptance_protocol:
         return
     print("selector_acceptance:")
@@ -221,9 +225,9 @@ def _print_acceptance_summary(repair_payload: dict[str, Any] | None, *, trader_f
         trader_type = str(row.get("trader_type") or "").strip()
         if selected_trader and trader_type != selected_trader:
             continue
-        weighted_money_layer = row.get("weighted_money_layer") if isinstance(row.get("weighted_money_layer"), dict) else {}
-        breadth_layer = row.get("breadth_layer") if isinstance(row.get("breadth_layer"), dict) else {}
-        pool_health_layer = row.get("pool_health_layer") if isinstance(row.get("pool_health_layer"), dict) else {}
+        weighted_money_layer = _as_dict(row.get("weighted_money_layer"))
+        breadth_layer = _as_dict(row.get("breadth_layer"))
+        pool_health_layer = _as_dict(row.get("pool_health_layer"))
         print(
             f" acceptance[{trader_type}]:"
             f" weighted_top10={float(weighted_money_layer.get('weighted_top10_avg_return') or 0.0):.4f}"
@@ -238,44 +242,24 @@ def _print_scope_summary(repair_payload: dict[str, Any] | None, *, trader_filter
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     if not payload:
         return
-    paired_control_plan = payload.get("paired_control_plan") if isinstance(payload.get("paired_control_plan"), dict) else {}
-    reference_classification = (
-        payload.get("reference_classification") if isinstance(payload.get("reference_classification"), dict) else {}
-    )
-    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
-    training_parameter_snapshot = (
-        retrain_result.get("training_parameter_snapshot")
-        if isinstance(retrain_result.get("training_parameter_snapshot"), dict)
-        else {}
-    )
-    feature_scope_by_trader = (
-        retrain_result.get("feature_scope_by_trader")
-        if isinstance(retrain_result.get("feature_scope_by_trader"), dict)
-        else training_parameter_snapshot.get("feature_scope_by_trader")
-        if isinstance(training_parameter_snapshot.get("feature_scope_by_trader"), dict)
-        else {}
-    )
-    feature_scope_details_by_trader = (
-        retrain_result.get("feature_scope_details_by_trader")
-        if isinstance(retrain_result.get("feature_scope_details_by_trader"), dict)
-        else training_parameter_snapshot.get("feature_scope_details_by_trader")
-        if isinstance(training_parameter_snapshot.get("feature_scope_details_by_trader"), dict)
-        else {}
-    )
+    paired_control_plan = _as_dict(payload.get("paired_control_plan"))
+    reference_classification = _as_dict(payload.get("reference_classification"))
+    retrain_result = _as_dict(payload.get("retrain_result"))
+    training_parameter_snapshot = _as_dict(retrain_result.get("training_parameter_snapshot"))
+    feature_scope_by_trader = _as_dict(retrain_result.get("feature_scope_by_trader"))
+    if not feature_scope_by_trader:
+        feature_scope_by_trader = _as_dict(training_parameter_snapshot.get("feature_scope_by_trader"))
+    feature_scope_details_by_trader = _as_dict(retrain_result.get("feature_scope_details_by_trader"))
+    if not feature_scope_details_by_trader:
+        feature_scope_details_by_trader = _as_dict(training_parameter_snapshot.get("feature_scope_details_by_trader"))
+    inputs = _as_dict(payload.get("inputs"))
+    effective_feature_scope_spec = _as_dict(inputs.get("retrain_effective_feature_scope_spec_by_trader"))
     scope_decision_note = str(
-        (
-            (payload.get("inputs") or {}).get("retrain_effective_feature_scope_spec_by_trader", {}).get("scope_decision_note")
-            if isinstance((payload.get("inputs") or {}).get("retrain_effective_feature_scope_spec_by_trader"), dict)
-            else ""
-        )
-        or (training_parameter_snapshot.get("scope_decision_note") if isinstance(training_parameter_snapshot, dict) else "")
+        effective_feature_scope_spec.get("scope_decision_note")
+        or training_parameter_snapshot.get("scope_decision_note")
         or ""
     ).strip()
-    scope_evidence_run_ids = (
-        training_parameter_snapshot.get("scope_evidence_run_ids")
-        if isinstance(training_parameter_snapshot.get("scope_evidence_run_ids"), list)
-        else []
-    )
+    scope_evidence_run_ids = _as_list(training_parameter_snapshot.get("scope_evidence_run_ids"))
     if not feature_scope_by_trader and not paired_control_plan:
         return
     print("selector_scope:")
@@ -294,8 +278,7 @@ def _print_scope_summary(repair_payload: dict[str, Any] | None, *, trader_filter
         trader_text = str(trader_type or "").strip()
         if selected_trader and trader_text != selected_trader:
             continue
-        detail = feature_scope_details_by_trader.get(trader_text) if isinstance(feature_scope_details_by_trader, dict) else {}
-        detail = detail if isinstance(detail, dict) else {}
+        detail = _as_dict(feature_scope_details_by_trader.get(trader_text))
         print(
             f" scope[{trader_text}]:"
             f" scope_id={str(scope_id or '')}"
@@ -320,13 +303,13 @@ def _print_cache_summary(repair_payload: dict[str, Any] | None) -> None:
         f" total_size={_format_bytes(cache_summary.get('total_size_bytes') or 0)}"
         f" cache_root={str(cache_summary.get('cache_root') or '')}"
     )
-    kept_run_ids = [str(item) for item in list(cache_summary.get("kept_paired_control_run_ids") or []) if str(item).strip()]
+    kept_run_ids = [str(item) for item in _as_list(cache_summary.get("kept_paired_control_run_ids")) if str(item).strip()]
     if kept_run_ids:
         print(" cache_kept_runs: " + ", ".join(kept_run_ids))
-    pruned_dirs = [str(item) for item in list(cache_summary.get("pruned_shared_dataset_cache_dirs") or []) if str(item).strip()]
+    pruned_dirs = [str(item) for item in _as_list(cache_summary.get("pruned_shared_dataset_cache_dirs")) if str(item).strip()]
     if pruned_dirs:
         print(" cache_pruned_dirs: " + ", ".join(pruned_dirs))
-    for row in list(cache_summary.get("rows") or []):
+    for row in _as_list(cache_summary.get("rows")):
         if not isinstance(row, dict):
             continue
         print(
@@ -341,13 +324,13 @@ def _print_text_summary(
     trader_filter: str | None = None,
     repair_payload: dict[str, Any] | None = None,
 ) -> None:
-    by_trader = payload.get("by_trader") if isinstance(payload.get("by_trader"), dict) else {}
+    by_trader = _as_dict(payload.get("by_trader"))
     traders = [str(trader_filter)] if trader_filter and str(trader_filter) in by_trader else list(by_trader.keys())
-    horizon_key_map = {}
+    horizon_key_map: dict[str, Any] = {}
     for trader_payload in by_trader.values():
         if not isinstance(trader_payload, dict):
             continue
-        rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+        rank_map = _as_dict(trader_payload.get("rank_ic_by_horizon"))
         for horizon, summary in rank_map.items():
             if not isinstance(summary, dict):
                 continue
@@ -374,10 +357,10 @@ def _print_text_summary(
         return
 
     for trader in traders:
-        trader_payload = by_trader.get(trader) if isinstance(by_trader.get(trader), dict) else {}
-        pool = trader_payload.get("candidate_pool_stats") if isinstance(trader_payload.get("candidate_pool_stats"), dict) else {}
-        rank_ic = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
-        topk = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+        trader_payload = _as_dict(by_trader.get(trader))
+        pool = _as_dict(trader_payload.get("candidate_pool_stats"))
+        rank_ic = _as_dict(trader_payload.get("rank_ic_by_horizon"))
+        topk = _as_dict(trader_payload.get("topk_quality_by_horizon"))
         print("")
         print(f"[{trader}]")
         print(
@@ -388,8 +371,8 @@ def _print_text_summary(
             f" coverage_days={int(pool.get('coverage_days') or 0)}"
         )
         for horizon_key in _sorted_horizon_keys(rank_ic, payload):
-            ic_payload = rank_ic.get(horizon_key) if isinstance(rank_ic.get(horizon_key), dict) else {}
-            topk_payload = topk.get(horizon_key) if isinstance(topk.get(horizon_key), dict) else {}
+            ic_payload = _as_dict(rank_ic.get(horizon_key))
+            topk_payload = _as_dict(topk.get(horizon_key))
             print(
                 f"{horizon_key}:"
                 f" rank_ic_mean={float(ic_payload.get('rank_ic_mean') or 0.0):.4f}"

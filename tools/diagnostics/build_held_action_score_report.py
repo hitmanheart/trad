@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_action_score_report_service import (
     DEFAULT_HISTORY_KEEP,
@@ -16,6 +17,10 @@ from zservices.preflight.held_action_score_report_service import (
     DEFAULT_REPORTS_ROOT,
     generate_held_action_score_report,
 )
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -36,8 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
         history_keep=int(args.history_keep),
     )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
+    artifacts = _dict_or_empty(payload.get("artifacts"))
     print(
         "build_held_action_score_report ok"
         if str(payload.get("status") or "") == "ok"

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 from datetime import timedelta
+from typing import Any, cast
 
 import pandas as pd
 
@@ -34,7 +35,7 @@ def _resolve_date_window_for_symbol(symbol: str, *, lookback_days: int) -> tuple
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
         raise ValueError(f"no local market data for symbol={symbol}")
 
-    idx = None
+    idx: Any = None
     if "trade_date" in df.columns:
         idx = pd.to_datetime(df["trade_date"], errors="coerce")
     elif "date" in df.columns:
@@ -93,7 +94,7 @@ def main() -> int:
     request = EvaluationRequest(config=cfg, strategy_instance=strategy)
 
     ue = UnifiedTrainingEvaluator()
-    resp = ue.evaluate(request)
+    resp = cast(Any, ue.evaluate(request))
     if not hasattr(resp, "is_success") or not callable(resp.is_success):
         raise TypeError("UnifiedTrainingEvaluator must return EvaluationResponse for EvaluationRequest input")
     if not resp.is_success():

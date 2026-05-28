@@ -39,6 +39,14 @@ def _safe_get(d: Any, *keys: str) -> Any:
     return cur
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _host_path_from_container_path(s: str) -> Path:
     p = str(s or "").strip()
     if p.startswith("/app/"):
@@ -152,6 +160,10 @@ def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
         return {}
 
 
+def _load_manifest_meta_for_handoff(manifest_path: str) -> dict[str, Any]:
+    return _as_dict(_load_manifest_for_handoff(manifest_path).get("metadata"))
+
+
 def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, str, str]:
     if not isinstance(meta, dict) or not meta:
         return "-", "-", "-", "-", "-"
@@ -159,12 +171,12 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, s
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
     role_source = str(meta.get("role_source") or "-").strip() or "-"
     style_card = str(meta.get("role_profit_style_summary_line") or "-").strip() or "-"
-    style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
-    own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
+    style = _as_dict(meta.get("style_divergence_report"))
+    own = _as_dict(style.get("own_metrics"))
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
-    gate = meta.get("research_divergence_gate") if isinstance(meta.get("research_divergence_gate"), dict) else {}
-    if not gate and isinstance(style.get("research_gate"), dict):
-        gate = style.get("research_gate")
+    gate = _as_dict(meta.get("research_divergence_gate"))
+    if not gate:
+        gate = _as_dict(style.get("research_gate"))
     gate_status = str(gate.get("status") or "").strip()
     gate_label = {
         "pass": "研究门禁=通过",
@@ -235,8 +247,8 @@ def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
 def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
     if not isinstance(meta, dict):
         return "-"
-    gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
-    promotion = meta.get("promotion_decision") if isinstance(meta.get("promotion_decision"), dict) else {}
+    gate = _as_dict(meta.get("registry_write_gate"))
+    promotion = _as_dict(meta.get("promotion_decision"))
     reason = str(gate.get("reason") or promotion.get("reason") or "").strip()
     compare_status = str(gate.get("compare_summary_status") or "").strip()
     allowed = gate.get("allowed")
@@ -392,18 +404,17 @@ def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
     epm = evalm.get("episode_metrics")
     epm_n = str(len(epm)) if isinstance(epm, list) else "-"
 
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
-    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
+    ad = _as_dict(evalm.get("action_diagnostics"))
+    ar = _as_dict(ad.get("action_rates"))
+    te = _as_dict(ad.get("trade_execution"))
     buy_exec = _safe_get(te, "buy", "executed")
     sell_exec = _safe_get(te, "sell", "executed")
 
-    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
-    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
-    env_proxy = fees.get("env_cost_proxy") if isinstance(fees.get("env_cost_proxy"), dict) else {}
-    manifest_obj = _load_manifest_for_handoff(mp)
-    meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
-    observation_preflight = meta.get("observation_preflight") if isinstance(meta.get("observation_preflight"), dict) else {}
+    fees = _as_dict(evalm.get("cost_diagnostics"))
+    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
+    env_proxy = _as_dict(fees.get("env_cost_proxy"))
+    meta = _load_manifest_meta_for_handoff(mp)
+    observation_preflight = _as_dict(meta.get("observation_preflight"))
     observation_builder_id = str(meta.get("observation_builder_id") or "-")
     observation_summary = _build_observation_summary(
         observation_schema_version=meta.get("observation_schema_version"),
@@ -466,8 +477,13 @@ def _load_homogeneity_avg(batch_obj: dict[str, Any]) -> tuple[str, str]:
     if isinstance(v, (int, float)):
         return _fmt_float(v), str(p.as_posix())
 
-    pr = obj.get("pairwise") if isinstance(obj.get("pairwise"), list) else []
-    vals = [float(x.get("action_rates_cosine")) for x in pr if isinstance(x, dict) and isinstance(x.get("action_rates_cosine"), (int, float))]
+    vals: list[float] = []
+    for row in _as_list(obj.get("pairwise")):
+        if not isinstance(row, dict):
+            continue
+        value = row.get("action_rates_cosine")
+        if isinstance(value, (int, float)):
+            vals.append(float(value))
     if not vals:
         return "-", str(p.as_posix())
     return _fmt_float(sum(vals) / float(len(vals))), str(p.as_posix())
@@ -565,17 +581,16 @@ def main() -> int:
     status = str(batch_obj.get("status") or "")
     as_of_date = str(batch_obj.get("as_of_date") or "")
     device = str(batch_obj.get("device") or "")
-    traders = batch_obj.get("trader_types") if isinstance(batch_obj.get("trader_types"), list) else []
+    traders = _as_list(batch_obj.get("trader_types"))
 
     duration_h, start_utc, finish_utc = _infer_batch_duration_from_receipts(batch_id)
     homo_avg, homo_path = _load_homogeneity_avg(batch_obj)
 
-    rb = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+    rb = _as_dict(batch_obj.get("results_by_trader_type"))
     facts: list[_TraderFacts] = []
     for tt in [str(x) for x in traders]:
-        node = rb.get(tt) if isinstance(rb, dict) else None
-        node = node if isinstance(node, dict) else {}
-        r = node.get("result") if isinstance(node.get("result"), dict) else {}
+        node = _as_dict(rb.get(tt))
+        r = _as_dict(node.get("result"))
         facts.append(_extract_trader_facts(tt, r))
 
     out_dir = Path(str(args.out_dir))
@@ -593,10 +608,10 @@ def main() -> int:
         lines.append(f"- 同质化（action_rates_cosine avg）：`{homo_avg}`；report：`{homo_path}`")
         try:
             homo_obj = _read_json(Path(homo_path))
-            summary = homo_obj.get("summary") if isinstance(homo_obj.get("summary"), dict) else {}
-            top20 = (summary.get("fine_top20_jaccard") or {}).get("avg") if isinstance(summary.get("fine_top20_jaccard"), dict) else None
-            top50 = (summary.get("fine_top50_jaccard") or {}).get("avg") if isinstance(summary.get("fine_top50_jaccard"), dict) else None
-            top100 = (summary.get("fine_top100_jaccard") or {}).get("avg") if isinstance(summary.get("fine_top100_jaccard"), dict) else None
+            summary = _as_dict(homo_obj.get("summary"))
+            top20 = _as_dict(summary.get("fine_top20_jaccard")).get("avg")
+            top50 = _as_dict(summary.get("fine_top50_jaccard")).get("avg")
+            top100 = _as_dict(summary.get("fine_top100_jaccard")).get("avg")
             if isinstance(top20, (int, float)) or isinstance(top50, (int, float)) or isinstance(top100, (int, float)):
                 lines.append(
                     f"- 候选前排重合（top20/top50/top100）：`{_fmt_float(top20, 6)}/{_fmt_float(top50, 6)}/{_fmt_float(top100, 6)}`"
@@ -683,8 +698,7 @@ def main() -> int:
     lines.append("| trader | reward_knob_audit |")
     lines.append("|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         lines.append(
             "| "
             + " | ".join(
@@ -701,8 +715,7 @@ def main() -> int:
     lines.append("| trader | observation_fit_audit |")
     lines.append("|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         lines.append(
             "| "
             + " | ".join(
@@ -719,8 +732,7 @@ def main() -> int:
     lines.append("| trader | reward_candidate_pack |")
     lines.append("|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         lines.append(
             "| "
             + " | ".join(
@@ -737,8 +749,7 @@ def main() -> int:
     lines.append("| trader | new_standard_precheck |")
     lines.append("|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         lines.append(
             "| "
             + " | ".join(
@@ -755,8 +766,7 @@ def main() -> int:
     lines.append("| trader | execution_friction |")
     lines.append("|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         lines.append(
             "| "
             + " | ".join(
@@ -773,8 +783,7 @@ def main() -> int:
     lines.append("| trader | role_contract | role_identity | style_card | role_source | behavior_profile |")
     lines.append("|---|---|---|---|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         role_contract, role_identity, style_card, role_source, behavior = _build_role_behavior_summary(meta)
         lines.append(
             "| "
@@ -796,17 +805,11 @@ def main() -> int:
     lines.append("| trader | behavior_profile | stage_fit |")
     lines.append("|---|---|---|")
     for f in facts:
-        manifest_obj = _load_manifest_for_handoff(f.manifest_path)
-        meta = manifest_obj.get("metadata") if isinstance(manifest_obj.get("metadata"), dict) else {}
+        meta = _load_manifest_meta_for_handoff(f.manifest_path)
         _role_contract, _role_identity, _style_card, _role_source, behavior = _build_role_behavior_summary(meta)
-        result_node = (
-            (rb.get(f.trader) or {}).get("result")
-            if isinstance(rb.get(f.trader), dict)
-            else {}
-        )
-        result_node = result_node if isinstance(result_node, dict) else {}
+        result_node = _as_dict(_as_dict(rb.get(f.trader)).get("result"))
         p1 = build_rl_evaluation_p1_facts(trader=f.trader, result_node=result_node, manifest_meta=meta)
-        stage_fit = str((p1.get("market_stage_fit") or {}).get("summary_line") or "-")
+        stage_fit = str(_as_dict(p1.get("market_stage_fit")).get("summary_line") or "-")
         lines.append(
             "| "
             + " | ".join(

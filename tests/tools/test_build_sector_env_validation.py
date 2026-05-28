@@ -8,14 +8,23 @@ from __future__ import annotations
 
 import importlib
 import sys
+from typing import Any, cast
+
+import pytest
 
 
-def test_build_sector_env_validation_cli_uses_service_defaults(monkeypatch) -> None:
+def test_build_sector_env_validation_cli_uses_service_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_sector_env_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_generate_sector_env_validation_report(*, window_days, as_of_date, write, config):
+    def _fake_generate_sector_env_validation_report(
+        *,
+        window_days: int,
+        as_of_date: str | None,
+        write: bool,
+        config: object,
+    ) -> dict[str, object]:
         captured["window_days"] = window_days
         captured["as_of_date"] = as_of_date
         captured["write"] = write
@@ -38,5 +47,5 @@ def test_build_sector_env_validation_cli_uses_service_defaults(monkeypatch) -> N
     assert captured["window_days"] == 180
     assert captured["as_of_date"] is None
     assert captured["write"] is False
-    config = captured["config"]
+    config = cast(Any, captured["config"])
     assert config.future_horizon_days == module.SectorValidationConfig().future_horizon_days

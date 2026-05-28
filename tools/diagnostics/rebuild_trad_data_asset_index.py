@@ -53,6 +53,8 @@ def main(argv: list[str] | None = None) -> int:
                 collection_name=str(args.collection),
             )
         if bool(args.reconcile):
+            if collection is None:
+                raise RuntimeError("collection is required when --reconcile is set")
             result = reconcile_trad_data_asset_index(
                 collection=collection,
                 unified_root=Path(args.unified_root),

@@ -6,19 +6,20 @@
 """
 
 import sys
+from typing import Any
 
 sys.path.insert(0, "/app")
 
 from zservices.jobs.task_queue_manager import get_task_queue_manager
 
 
-def test_task_queue():
+def test_task_queue() -> None:
     """测试任务队列基本功能"""
     print("=" * 60)
     print("测试MongoDB任务队列")
     print("=" * 60)
 
-    task_manager = get_task_queue_manager()
+    task_manager: Any = get_task_queue_manager()
 
     # 1. 创建测试任务
     print("\n1. 创建测试任务...")

@@ -117,6 +117,17 @@ def _load_snapshot_day(*, day_ymd: str, snapshot_cache: dict[str, pd.DataFrame |
     return out
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _load_feature_frame(
     *,
     as_of_date: str,
@@ -134,7 +145,10 @@ def _load_feature_frame(
     )
     if feats is None or feats.empty:
         raise RuntimeError(f"local_market_features_empty:{as_of_date}")
-    return feats.copy()
+    copied = feats.copy()
+    if not isinstance(copied, pd.DataFrame):
+        raise RuntimeError(f"local_market_features_invalid:{as_of_date}")
+    return copied
 
 
 def _load_snapshot_sidecars(date_key: str) -> tuple[dict[str, dict[str, float]] | None, set[str] | None]:
@@ -175,9 +189,12 @@ def _future_stats_from_snapshots(
             drop_count += 1
             continue
         try:
-            open_entry = float(entry_frame.loc[str(symbol), "open"])
-            open_exit = float(exit_frame.loc[str(symbol), "open"])
-        except (KeyError, TypeError, ValueError, OverflowError):
+            open_entry = _safe_float(entry_frame.loc[str(symbol), "open"])
+            open_exit = _safe_float(exit_frame.loc[str(symbol), "open"])
+        except KeyError:
+            drop_count += 1
+            continue
+        if open_entry is None or open_exit is None:
             drop_count += 1
             continue
         if open_entry <= 0.0:
@@ -294,20 +311,22 @@ def _run_one_policy(
 
 
 def _extract_eval_delta(base_eval: dict[str, Any], challenger_eval: dict[str, Any], *, horizon: int) -> dict[str, Any]:
-    base_row = dict(base_eval.get(f"future_{horizon}d") or {})
-    challenger_row = dict(challenger_eval.get(f"future_{horizon}d") or {})
-    base_avg = base_row.get("avg_return")
-    challenger_avg = challenger_row.get("avg_return")
-    base_hit = base_row.get("hit_rate")
-    challenger_hit = challenger_row.get("hit_rate")
+    base_row = _as_dict(base_eval.get(f"future_{horizon}d"))
+    challenger_row = _as_dict(challenger_eval.get(f"future_{horizon}d"))
+    base_avg = _safe_float(base_row.get("avg_return"))
+    challenger_avg = _safe_float(challenger_row.get("avg_return"))
+    base_hit = _safe_float(base_row.get("hit_rate"))
+    challenger_hit = _safe_float(challenger_row.get("hit_rate"))
     return {
-        "avg_delta": (float(challenger_avg) - float(base_avg))
-        if base_avg is not None and challenger_avg is not None
-        else None,
-        "hit_delta": (float(challenger_hit) - float(base_hit))
-        if base_hit is not None and challenger_hit is not None
-        else None,
+        "avg_delta": (challenger_avg - base_avg) if base_avg is not None and challenger_avg is not None else None,
+        "hit_delta": (challenger_hit - base_hit) if base_hit is not None and challenger_hit is not None else None,
     }
+
+
+def _delta_value(row: dict[str, Any], *, horizon: int, field: str) -> float | None:
+    selected_delta = _as_dict(row.get("selected_top12_delta"))
+    horizon_delta = _as_dict(selected_delta.get(f"{horizon}d"))
+    return _safe_float(horizon_delta.get(field))
 
 
 def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -319,16 +338,8 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "by_bucket": {},
     }
     for horizon in HORIZONS:
-        avg_deltas = [
-            float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta"))
-            for row in rows
-            if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta") is not None
-        ]
-        hit_deltas = [
-            float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("hit_delta"))
-            for row in rows
-            if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("hit_delta") is not None
-        ]
+        avg_deltas = [value for row in rows if (value := _delta_value(row, horizon=int(horizon), field="avg_delta")) is not None]
+        hit_deltas = [value for row in rows if (value := _delta_value(row, horizon=int(horizon), field="hit_delta")) is not None]
         summary["by_horizon"][f"{horizon}d"] = {
             "avg_better_days": int(sum(1 for x in avg_deltas if x > 0.0)),
             "hit_better_days": int(sum(1 for x in hit_deltas if x > 0.0)),
@@ -341,9 +352,7 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         bucket_summary: dict[str, Any] = {"count": int(len(scoped))}
         for horizon in HORIZONS:
             avg_deltas = [
-                float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta"))
-                for row in scoped
-                if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta") is not None
+                value for row in scoped if (value := _delta_value(row, horizon=int(horizon), field="avg_delta")) is not None
             ]
             bucket_summary[f"{horizon}d_avg_delta_mean"] = (
                 float(np.mean(np.asarray(avg_deltas, dtype=float))) if avg_deltas else None

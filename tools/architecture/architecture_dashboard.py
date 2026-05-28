@@ -20,7 +20,7 @@ from plotly.subplots import make_subplots
 class ArchitectureDashboard:
     """架构健康度仪表板"""
 
-    def __init__(self, project_root: str = "."):
+    def __init__(self, project_root: str = ".") -> None:
         self.project_root = Path(project_root)
         self.reports_dir = self.project_root / "reports" / "architecture"
 
@@ -28,7 +28,7 @@ class ArchitectureDashboard:
         """加载最近N天的架构报告"""
         if not self.reports_dir.exists():
             return []
-        reports = []
+        reports: list[dict[str, Any]] = []
         cutoff_date = datetime.now() - timedelta(days=days)
 
         for report_file in self.reports_dir.glob("architecture_report_*.json"):
@@ -46,7 +46,7 @@ class ArchitectureDashboard:
 
         return sorted(reports, key=lambda x: x["parsed_timestamp"])
 
-    def render_dashboard(self):
+    def render_dashboard(self) -> None:
         """渲染仪表板"""
         st.set_page_config(page_title="架构健康度仪表板", page_icon="🚀", layout="wide")
         st.title("🚀 架构健康度仪表板")
@@ -78,7 +78,7 @@ class ArchitectureDashboard:
         # 详细分析
         self._render_details(latest_report)
 
-    def _render_overview(self, report: dict[str, Any]):
+    def _render_overview(self, report: dict[str, Any]) -> None:
         """渲染概览信息"""
         st.subheader("📊 架构健康度概览")
 
@@ -102,7 +102,7 @@ class ArchitectureDashboard:
             health_score = report.get("health_score", 0)
             st.metric("健康度评分", f"{health_score:.1f}/10", delta=None)
 
-    def _render_trends(self, reports: list[dict[str, Any]]):
+    def _render_trends(self, reports: list[dict[str, Any]]) -> None:
         """渲染趋势分析"""
         st.subheader("📈 趋势分析")
 
@@ -159,7 +159,7 @@ class ArchitectureDashboard:
         fig.update_layout(height=600, showlegend=False)
         st.plotly_chart(fig, use_container_width=True)
 
-    def _render_details(self, report: dict[str, Any]):
+    def _render_details(self, report: dict[str, Any]) -> None:
         """渲染详细分析"""
         st.subheader("🔍 详细分析")
 
@@ -175,7 +175,7 @@ class ArchitectureDashboard:
         with tab4:
             self._render_recommendations(report)
 
-    def _render_violations_detail(self, report: dict[str, Any]):
+    def _render_violations_detail(self, report: dict[str, Any]) -> None:
         """渲染违规详情"""
         violations = report.get("import_linter", {}).get("violations", [])
         if not violations:
@@ -192,7 +192,7 @@ class ArchitectureDashboard:
                 if "forbidden_module" in violation:
                     st.write(f"**禁止模块**: {violation['forbidden_module']}")
 
-    def _render_files_detail(self, report: dict[str, Any]):
+    def _render_files_detail(self, report: dict[str, Any]) -> None:
         """渲染文件分析详情"""
         duplicates = report.get("duplicates", {})
         if not duplicates:
@@ -207,12 +207,12 @@ class ArchitectureDashboard:
         else:
             st.success("✅ 未发现重复代码")
 
-    def _render_dependencies_detail(self, report: dict[str, Any]):
+    def _render_dependencies_detail(self, report: dict[str, Any]) -> None:
         """渲染依赖关系详情"""
         st.subheader("模块依赖关系")
         st.info("依赖关系可视化功能开发中...")
 
-    def _render_recommendations(self, report: dict[str, Any]):
+    def _render_recommendations(self, report: dict[str, Any]) -> None:
         """渲染改进建议"""
         st.subheader("改进建议")
 
@@ -220,7 +220,7 @@ class ArchitectureDashboard:
         complexity = report.get("complexity", {})
         duplicates = report.get("duplicates", {})
 
-        recommendations = []
+        recommendations: list[dict[str, str]] = []
 
         if violations:
             recommendations.append(
@@ -260,7 +260,7 @@ class ArchitectureDashboard:
             st.success("🎉 架构状态良好，暂无改进建议")
 
 
-def main():
+def main() -> None:
     """主函数"""
     dashboard = ArchitectureDashboard()
     dashboard.render_dashboard()

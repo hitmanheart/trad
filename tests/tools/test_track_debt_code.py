@@ -6,24 +6,16 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
+import pytest
 
-def _load_track_debt_module(repo_root: Path):
-    tool_path = repo_root / "tools" / "checks" / "track_debt_code.py"
-    spec = importlib.util.spec_from_file_location("track_debt_code", tool_path)
-    assert spec is not None
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+from tools.checks import track_debt_code as mod
 
 
-def test_iter_findings_classifies_expected_kinds(tmp_path: Path):
+def test_iter_findings_classifies_expected_kinds(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_debt_module(Path(".").resolve())
 
     sample = repo_root / "sample.py"
     sample.write_text(
@@ -47,10 +39,12 @@ def test_iter_findings_classifies_expected_kinds(tmp_path: Path):
     assert {"method", "deprecated", "flag", "other"} & kinds
 
 
-def test_write_legacy_progress_json_writes_expected_schema(tmp_path: Path, monkeypatch):
+def test_write_legacy_progress_json_writes_expected_schema(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_debt_module(Path(".").resolve())
 
     sample = repo_root / "sample.py"
     sample.write_text("def legacy_fn():\n    return 1\n", encoding="utf-8")
@@ -65,10 +59,9 @@ def test_write_legacy_progress_json_writes_expected_schema(tmp_path: Path, monke
     assert "\"progress\"" in data
 
 
-def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch):
+def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
-    mod = _load_track_debt_module(Path(".").resolve())
 
     sample_py = repo_root / "sample.py"
     sample_py.write_text(
@@ -100,7 +93,8 @@ def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch
     )
 
     assert report["summary"]["total_findings"] >= 2
-    buckets = {f["bucket_hint"] for f in report["findings"]}
+    findings = report["findings"] if isinstance(report["findings"], list) else []
+    buckets = {str(f["bucket_hint"]) for f in findings if isinstance(f, dict)}
     assert "compat_shim" in buckets
     assert "silent_fallback" in buckets
     assert "docs_only" in buckets

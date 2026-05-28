@@ -132,6 +132,8 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
 def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
         "rl_high_budget_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
+        "rl_manual_compat_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
+        "rl_training_batch_last": input_root / "tmp" / "rl_training_batch_last.json",
         "paper_trading_last": input_root / "paper_trading_last.json",
         "paper_auto_evolution_last": input_root / "paper_active" / "paper_auto_evolution_last.json",
         "training_history": input_root / "training_history.json",
@@ -565,6 +567,38 @@ def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
+    payload = _try_read_json(path)
+    if not isinstance(payload, dict):
+        return None
+    results_by_trader = (
+        payload.get("results_by_trader_type")
+        if isinstance(payload.get("results_by_trader_type"), dict)
+        else {}
+    )
+    trader_types = [str(item) for item in list(payload.get("trader_types") or []) if str(item).strip()]
+    completed_traders = [
+        str(trader)
+        for trader, node in results_by_trader.items()
+        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
+    ]
+    cloud_review = (
+        payload.get("cloud_review_training_post_eval")
+        if isinstance(payload.get("cloud_review_training_post_eval"), dict)
+        else {}
+    )
+    return {
+        "status": str(payload.get("status") or ""),
+        "batch_id": str(payload.get("batch_id") or ""),
+        "mode": str(payload.get("mode") or ""),
+        "started_at_utc": str(payload.get("started_at_utc") or ""),
+        "finished_at_utc": str(payload.get("finished_at_utc") or ""),
+        "trader_types": trader_types,
+        "completed_traders": completed_traders,
+        "cloud_review_training_post_eval": dict(cloud_review),
+    }
+
+
 def _infer_review_scene(
     *,
     requested_scene: str,
@@ -610,16 +644,34 @@ def _build_scene_metadata(
     model_context: dict[str, Any] = {}
 
     if review_scene == "training_post_eval":
-        training_last = scene_artifacts.get("rl_high_budget_training_last") if isinstance(scene_artifacts.get("rl_high_budget_training_last"), dict) else {}
+        training_last = scene_artifacts.get("rl_training_batch_last") if isinstance(scene_artifacts.get("rl_training_batch_last"), dict) else {}
+        if not training_last:
+            training_last = (
+                scene_artifacts.get("rl_manual_compat_training_last")
+                if isinstance(scene_artifacts.get("rl_manual_compat_training_last"), dict)
+                else {}
+            )
+        if not training_last:
+            training_last = (
+                scene_artifacts.get("rl_high_budget_training_last")
+                if isinstance(scene_artifacts.get("rl_high_budget_training_last"), dict)
+                else {}
+            )
         training_history = scene_artifacts.get("training_history_latest") if isinstance(scene_artifacts.get("training_history_latest"), dict) else {}
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
         scene_context.update(
             {
                 "training_status": str(training_last.get("status") or ""),
-                "training_tool": str(training_last.get("tool") or ""),
+                "training_tool": str(training_last.get("tool") or "run_rl_training_from_schedule"),
                 "trader_types": list(training_last.get("trader_types") or []) if isinstance(training_last.get("trader_types"), list) else [],
-                "training_report_path": str((scene_artifacts.get("_paths") or {}).get("rl_high_budget_training_last") or ""),
+                "completed_traders": list(training_last.get("completed_traders") or []),
+                "training_report_path": str(
+                    (scene_artifacts.get("_paths") or {}).get("rl_training_batch_last")
+                    or (scene_artifacts.get("_paths") or {}).get("rl_manual_compat_training_last")
+                    or (scene_artifacts.get("_paths") or {}).get("rl_high_budget_training_last")
+                    or ""
+                ),
             }
         )
         model_context["latest_training_by_trader"] = training_history.get("latest_by_trader") if isinstance(training_history.get("latest_by_trader"), list) else []
@@ -676,6 +728,8 @@ def generate_cloud_review_payload(
     }
     scene_artifacts: dict[str, Any] = {
         "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
+        "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
+        "rl_training_batch_last": _load_training_batch_compact(scene_paths["rl_training_batch_last"]),
         "paper_trading_last": _try_read_json(scene_paths["paper_trading_last"]),
         "paper_auto_evolution_last": _try_read_json(scene_paths["paper_auto_evolution_last"]),
         "training_history_latest": _load_training_history_compact(scene_paths["training_history"]),

@@ -13,7 +13,7 @@ def _resolve_subprocess_timeout() -> int:
         return 300
 
 
-def run_pytest_with_output_capture():
+def run_pytest_with_output_capture() -> bool:
     """运行pytest测试并捕获输出"""
     try:
         # 构建命令
@@ -46,7 +46,7 @@ def run_pytest_with_output_capture():
         return False
 
 
-def run_pytest_on_docker():
+def run_pytest_on_docker() -> bool:
     """在Docker容器中运行pytest"""
     try:
         # 构建命令

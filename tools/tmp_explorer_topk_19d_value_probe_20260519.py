@@ -106,7 +106,7 @@ def _load_snapshot_day(
     *,
     day_ymd: str,
     snapshot_cache: dict[str, Any],
-):
+) -> Any:
     import pandas as pd
 
     cached = snapshot_cache.get(day_ymd)

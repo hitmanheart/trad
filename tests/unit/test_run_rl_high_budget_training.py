@@ -309,6 +309,55 @@ def test_merge_best_trader_reports_prefers_higher_compare_score() -> None:
     assert merged["opportunistic"]["continue_source_label"] == "high_budget_best_so_far"
 
 
+def test_merge_best_trader_reports_preserves_full_formal_report_fields() -> None:
+    current = {
+        "stable": {
+            "status": "done",
+            "run_id": "old_run",
+            "artifact_id": "artifact_old",
+            "manifest_path": "/tmp/old_manifest.json",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "promoted": False,
+            "promotion_reason": "old_reason",
+            "decision": "keep_incumbent",
+            "compare_score": 0.21,
+            "registry_write_gate_allowed": False,
+            "registry_write_gate_reason": "promotion_decision_not_promoted",
+            "metrics": {"profitability_after_fee": 0.011},
+            "evaluation_p1": {"summary_line": "old"},
+        }
+    }
+    candidate = {
+        "stable": {
+            "status": "done",
+            "run_id": "new_run",
+            "artifact_id": "artifact_new",
+            "manifest_path": "/tmp/new_manifest.json",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "promoted": False,
+            "promotion_reason": "max_drawdown_compensation_requirements_not_met",
+            "decision": "keep_incumbent",
+            "compare_score": 0.35,
+            "registry_write_gate_allowed": False,
+            "registry_write_gate_reason": "promotion_decision_not_promoted",
+            "metrics": {"profitability_after_fee": 0.017},
+            "evaluation_p1": {"summary_line": "new"},
+        }
+    }
+
+    merged = _merge_best_trader_reports(current_best=current, candidate_reports=candidate)
+
+    assert merged["stable"]["run_id"] == "new_run"
+    assert merged["stable"]["artifact_id"] == "artifact_new"
+    assert merged["stable"]["promotion_reason"] == "max_drawdown_compensation_requirements_not_met"
+    assert merged["stable"]["registry_write_gate_reason"] == "promotion_decision_not_promoted"
+    assert merged["stable"]["metrics"]["profitability_after_fee"] == 0.017
+    assert merged["stable"]["evaluation_p1"]["summary_line"] == "new"
+    assert merged["stable"]["continue_source_label"] == "high_budget_best_so_far"
+
+
 def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
     batch_obj = {
         "results_by_trader_type": {
@@ -1305,7 +1354,7 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
                     "profitability_after_fee": 0.07,
                 },
                 "monthly_return_summary": {
-                    "avg_monthly_return_20d": 0.05,
+                    "offline_eval_window_average_return_20d": 0.05,
                     "profitable_month_ratio_20d": 0.66,
                     "sample_months_20d": 6,
                 },
@@ -1333,7 +1382,7 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
     stable = out["by_trader"]["stable"]
     assert stable["training_profitability_mean"] == 0.12
     assert stable["training_profitability_after_fee"] == 0.07
-    assert stable["live_avg_monthly_return_20d"] == 0.05
+    assert stable["live_offline_eval_window_average_return_20d"] == 0.05
     assert stable["live_profitable_month_ratio_20d"] == 0.66
 
 
@@ -1926,7 +1975,7 @@ def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_
 
     out = _load_monthly_return_summary_for_trader(trader="stable", history_dir=history_dir)
 
-    assert out["avg_monthly_return_20d"] == 0.05
+    assert out["offline_eval_window_average_return_20d"] == 0.05
     assert out["profitable_month_ratio_20d"] == 0.5
     assert out["sample_months_20d"] == 2
 

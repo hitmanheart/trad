@@ -2,6 +2,7 @@
 """检查最近的任务"""
 
 import sys
+from typing import Any
 
 sys.path.insert(0, "/app")
 
@@ -9,7 +10,7 @@ from pymongo import DESCENDING
 
 from zservices.jobs.task_queue_manager import get_task_queue_manager
 
-tm = get_task_queue_manager()
+tm: Any = get_task_queue_manager()
 
 # 查询最近的所有任务
 tasks = list(tm.tasks.find().sort("created_at", DESCENDING).limit(10))

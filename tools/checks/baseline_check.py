@@ -58,7 +58,7 @@ def check_pytest() -> tuple[bool, str]:
     return success, output
 
 
-def main():
+def main() -> int:
     """Main function"""
     print("ð¯ Baseline validation started")
     print("=" * 50)

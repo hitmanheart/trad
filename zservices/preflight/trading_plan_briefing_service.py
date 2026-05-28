@@ -655,6 +655,62 @@ def _build_structure_intent_research_summary(report: dict[str, Any] | None) -> d
     }
 
 
+def _build_theme_structure_brief(report: dict[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(report, dict):
+        return {
+            "status": "missing",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "trading_plan_brief_readonly_display_only",
+        }
+
+    preview = (
+        report.get("theme_structure_brief_preview")
+        if isinstance(report.get("theme_structure_brief_preview"), dict)
+        else {}
+    )
+    themes = list(preview.get("themes") or [])
+    return {
+        "schema_version": str(preview.get("schema_version") or ""),
+        "status": str(preview.get("status") or str(report.get("status") or "")),
+        "as_of_date": str(preview.get("as_of_date") or str(report.get("as_of_date") or "")),
+        "theme_structure_status": str(
+            preview.get("theme_structure_status") or report.get("theme_structure_status") or ""
+        ),
+        "theme_structure_reason": str(
+            preview.get("theme_structure_reason") or report.get("theme_structure_reason") or ""
+        ),
+        "theme_structure_confidence": str(
+            preview.get("theme_structure_confidence") or report.get("theme_structure_confidence") or ""
+        ),
+        "themes": themes,
+        "theme_count": int(len(themes)),
+        "confidence": str(preview.get("confidence") or report.get("theme_structure_confidence") or ""),
+        "evidence": dict(preview.get("evidence") or {}) if isinstance(preview.get("evidence"), dict) else {},
+        "risk_flags": [str(x) for x in list(preview.get("risk_flags") or []) if str(x or "").strip()],
+        "input_data_freshness": (
+            dict(preview.get("input_data_freshness") or {})
+            if isinstance(preview.get("input_data_freshness"), dict)
+            else {}
+        ),
+        "member_window_segment": str(report.get("member_window_segment") or ""),
+        "member_snapshot_anchor_date": str(report.get("member_snapshot_anchor_date") or ""),
+        "member_lookahead_risk": str(report.get("member_lookahead_risk") or ""),
+        "research_only": bool(report.get("research_only", True)),
+        "formal_use_allowed": bool(report.get("formal_use_allowed", False)),
+        "usage_boundary": "trading_plan_brief_readonly_display_only",
+        "forbidden_uses": [
+            "orders",
+            "positions",
+            "trading_policy",
+            "position_sizing",
+            "team_gate_apply",
+            "selector_registry",
+            "rl_reward_observation_action_label_serving",
+        ],
+    }
+
+
 def generate_trading_plan_briefing_report(
     *,
     as_of_date: str | None = None,
@@ -748,6 +804,10 @@ def generate_trading_plan_briefing_report(
     )
     structure_intent_report = _try_read_runtime_json(
         relative_path=Path("tmp") / "structure_intent_report_last.json",
+        preferred_root=out_root,
+    )
+    theme_structure_research_readout = _try_read_runtime_json(
+        relative_path=Path("tmp") / "theme_structure_research_readout_last.json",
         preferred_root=out_root,
     )
     held_action_formal_candidate_evidence = _try_read_runtime_json(
@@ -998,6 +1058,11 @@ def generate_trading_plan_briefing_report(
                 if isinstance(structure_intent_report, dict)
                 else None
             ),
+            "theme_structure_research_readout": (
+                (Path("runtime_data") / "tmp" / "theme_structure_research_readout_last.json").as_posix()
+                if isinstance(theme_structure_research_readout, dict)
+                else None
+            ),
             "held_action_same_direction_assist_apply_candidate_compare": (
                 (
                     Path("runtime_data")
@@ -1055,6 +1120,7 @@ def generate_trading_plan_briefing_report(
         "market_breadth_crosscheck": market_breadth_crosscheck,
         "stable_env_shadow_summary": stable_env_shadow_summary,
         "structure_intent_research_summary": _build_structure_intent_research_summary(structure_intent_report),
+        "theme_structure_brief": _build_theme_structure_brief(theme_structure_research_readout),
         "active_experience_warnings": _build_active_experience_warnings(review_memory),
         "posterior_evidence": _build_position_sizing_posterior_brief(posterior_evidence),
         "team_gate_context": team_gate_context if isinstance(team_gate_context, dict) else {"status": "missing"},

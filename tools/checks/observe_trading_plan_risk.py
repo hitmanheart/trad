@@ -26,6 +26,10 @@ def _safe_load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _get_nested(d: dict[str, Any], keys: list[str]) -> Any:
     cur: Any = d
     for k in keys:
@@ -114,15 +118,15 @@ def main() -> int:
         if not doc:
             continue
 
-        plan_meta = doc.get("plan_metadata") if isinstance(doc.get("plan_metadata"), dict) else {}
+        plan_meta = _dict_or_empty(doc.get("plan_metadata"))
         trader_type = _as_str(plan_meta.get("trader_type") or "unknown")
         as_of_date = _as_str(plan_meta.get("as_of_date") or p.parent.name)
 
-        tp = doc.get("trading_plan") if isinstance(doc.get("trading_plan"), dict) else {}
+        tp = _dict_or_empty(doc.get("trading_plan"))
         plan_status = _as_str(tp.get("status") or "missing")
         plan_status_ctr[f"{trader_type}:{plan_status}"] += 1
 
-        diag = doc.get("diagnostics") if isinstance(doc.get("diagnostics"), dict) else {}
+        diag = _dict_or_empty(doc.get("diagnostics"))
         # Prefer portfolio-level risk facts, fall back to executable_orders diag.
         rh = _get_nested(diag, ["portfolio", "risk_hard_limits"])
         if not isinstance(rh, dict):
@@ -143,15 +147,15 @@ def main() -> int:
                 if len(reason_examples[rs]) < int(args.examples):
                     reason_examples[rs].append(f"{as_of_date} {trader_type} {p}")
 
-        ev = rh.get("evidence") if isinstance(rh.get("evidence"), dict) else {}
-        th = ev.get("thresholds") if isinstance(ev.get("thresholds"), dict) else {}
+        ev = _dict_or_empty(rh.get("evidence"))
+        th = _dict_or_empty(ev.get("thresholds"))
         if th:
             key = json.dumps(th, sort_keys=True, ensure_ascii=False)
             thresholds_ctr[key] += 1
             # keep one sample per unique thresholds blob
             thresholds_samples.setdefault(key, {"thresholds": th, "example": f"{as_of_date} {trader_type} {p}"})
 
-        rr = diag.get("risk_recommendations") if isinstance(diag.get("risk_recommendations"), dict) else {}
+        rr = _dict_or_empty(diag.get("risk_recommendations"))
         if rr:
             cap_k = _float_bucket(rr.get("market_env_cap_factor"))
             if cap_k:
@@ -163,7 +167,7 @@ def main() -> int:
             if eff_k:
                 rec_eff_max_pos_ctr[eff_k] += 1
 
-    summary = {
+    summary: dict[str, Any] = {
         "status": "ok",
         "root": str(root),
         "files_scanned": int(len(files)),

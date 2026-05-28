@@ -17,17 +17,21 @@ from tools.diagnostics.build_raw_trader_plan_adapter_smoke import build_raw_trad
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _extract_metrics(report: dict[str, Any]) -> dict[str, Any]:
-    result = report.get("result") if isinstance(report.get("result"), dict) else {}
-    metrics = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
-    diag = result.get("execution_diagnostics") if isinstance(result.get("execution_diagnostics"), dict) else {}
-    cash_util = diag.get("cash_utilization") if isinstance(diag.get("cash_utilization"), dict) else {}
-    plan_cov = diag.get("plan_coverage") if isinstance(diag.get("plan_coverage"), dict) else {}
+    result = _dict_or_empty(report.get("result"))
+    metrics = _dict_or_empty(result.get("metrics_basic"))
+    diag = _dict_or_empty(result.get("execution_diagnostics"))
+    cash_util = _dict_or_empty(diag.get("cash_utilization"))
+    plan_cov = _dict_or_empty(diag.get("plan_coverage"))
     return {
         "status": str(report.get("status") or ""),
         "total_return": metrics.get("total_return"),
@@ -72,8 +76,11 @@ def _summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         }
 
     def _avg(key: str) -> float | None:
-        vals = [_to_float(row.get(key)) for row in rows]
-        vals = [x for x in vals if x is not None]
+        vals: list[float] = []
+        for row in rows:
+            value = _to_float(row.get(key))
+            if value is not None:
+                vals.append(value)
         if not vals:
             return None
         return float(sum(vals) / len(vals))

@@ -22,7 +22,7 @@ from zinfra.logging import get_logger
 logger = get_logger(__name__)
 
 
-def test_button_workflow():
+def test_button_workflow() -> bool:
     """æµè¯æé®å®æ´å·¥ä½æµ"""
     print("\n" + "=" * 80)
     print("æµè¯'è¿3å¹´æ°æ®ä¸è½½'æé®å®æ´å·¥ä½æµ")
@@ -117,7 +117,7 @@ def test_button_workflow():
         return False
 
 
-def test_ui_integration():
+def test_ui_integration() -> bool:
     """æµè¯UIéæç¹"""
     print("\n" + "=" * 80)
     print("æµè¯UIéæç¹")
@@ -153,7 +153,7 @@ def test_ui_integration():
         return False
 
 
-def main():
+def main() -> bool:
     """ä¸»æµè¯æµç¨"""
     print("\n" + "=" * 80)
     print("'è¿3å¹´æ°æ®ä¸è½½'æé® - å®æ´éææµè¯")

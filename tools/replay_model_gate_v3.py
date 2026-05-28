@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.training.rl_training_runtime_promotion import _apply_training_release_gate
+from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -133,16 +134,20 @@ def _extract_base_promotion_decision(promotion_decision: dict[str, Any]) -> dict
 
 def _build_incumbent_candidate(compare: dict[str, Any], promotion_decision: dict[str, Any]) -> dict[str, Any] | None:
     incumbent_candidate = _as_dict(compare.get("incumbent_candidate"))
-    if incumbent_candidate:
-        return incumbent_candidate
-    incumbent_summary = _as_dict(promotion_decision.get("incumbent_compare_summary"))
-    if not incumbent_summary:
-        return None
-    return {
+    if not incumbent_candidate:
+        incumbent_summary = _as_dict(promotion_decision.get("incumbent_compare_summary"))
+        if not incumbent_summary:
+            return None
+        incumbent_candidate = {
         "artifact_id": str(promotion_decision.get("incumbent_artifact_id") or ""),
         "summary": dict(incumbent_summary),
         "compare_score": promotion_decision.get("incumbent_compare_score"),
-    }
+        }
+    return _hydrate_incumbent_candidate(
+        incumbent_candidate,
+        read_json_dict_fn=lambda path: _read_json(_resolve_path(str(path))),
+        diagnostic_exceptions=(OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError),
+    )
 
 
 def replay_manifest(manifest_path: Path) -> dict[str, Any]:

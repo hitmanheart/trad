@@ -32,6 +32,10 @@ def _mean(values: list[float]) -> float | None:
     return float(np.mean(np.asarray(values, dtype=float)))
 
 
+def _safe_float(value: Any) -> float:
+    return float(value)
+
+
 def _extract_delta(row: dict[str, Any], horizon: int) -> dict[str, Any]:
     return dict((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {})
 
@@ -47,12 +51,12 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
     for horizon in HORIZONS:
         avg_deltas = [
-            float(_extract_delta(row, horizon).get("avg_delta"))
+            _safe_float(_extract_delta(row, horizon).get("avg_delta"))
             for row in rows
             if _extract_delta(row, horizon).get("avg_delta") is not None
         ]
         hit_deltas = [
-            float(_extract_delta(row, horizon).get("hit_delta"))
+            _safe_float(_extract_delta(row, horizon).get("hit_delta"))
             for row in rows
             if _extract_delta(row, horizon).get("hit_delta") is not None
         ]
@@ -72,7 +76,7 @@ def _summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         }
         for horizon in HORIZONS:
             avg_deltas = [
-                float(_extract_delta(row, horizon).get("avg_delta"))
+                _safe_float(_extract_delta(row, horizon).get("avg_delta"))
                 for row in scoped
                 if _extract_delta(row, horizon).get("avg_delta") is not None
             ]

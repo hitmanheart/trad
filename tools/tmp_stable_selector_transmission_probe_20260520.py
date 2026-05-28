@@ -95,9 +95,11 @@ def _future_return_for_symbol(
     if str(symbol) not in entry_frame.index or str(symbol) not in exit_frame.index:
         return None
     try:
-        open_entry = float(entry_frame.loc[str(symbol), "open"])
-        open_exit = float(exit_frame.loc[str(symbol), "open"])
-    except (KeyError, TypeError, ValueError, OverflowError):
+        open_entry = _safe_float(entry_frame.loc[str(symbol), "open"])
+        open_exit = _safe_float(exit_frame.loc[str(symbol), "open"])
+    except KeyError:
+        return None
+    if open_entry is None or open_exit is None:
         return None
     if open_entry <= 0.0:
         return None

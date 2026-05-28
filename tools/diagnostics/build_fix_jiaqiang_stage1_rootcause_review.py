@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
     DEFAULT_HISTORY_KEEP,
@@ -17,6 +18,10 @@ from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
     DEFAULT_REPORTS_ROOT,
     generate_fix_jiaqiang_stage1_rootcause_report,
 )
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -37,9 +42,9 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
         history_keep=int(args.history_keep),
     )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    stage2 = payload.get("stage2_split") if isinstance(payload.get("stage2_split"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
+    stage2 = _dict_or_empty(payload.get("stage2_split"))
+    artifacts = _dict_or_empty(payload.get("artifacts"))
     print("build_fix_jiaqiang_stage1_rootcause_review ok" if str(payload.get("status") or "") == "ok" else "build_fix_jiaqiang_stage1_rootcause_review partial")
     print(f"headline {str(summary.get('headline') or '')}")
     print(f"stage2_split_decision {str(stage2.get('decision') or '')}")

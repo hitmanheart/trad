@@ -71,6 +71,23 @@ def _try_float(x: Any) -> float | None:
         return None
 
 
+def _safe_int(x: Any) -> int | None:
+    try:
+        if x is None:
+            return None
+        return int(x)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _p(arr: list[float], q: float) -> float | None:
     if not arr:
         return None
@@ -161,14 +178,14 @@ class _TradingPolicyThrottle:
 
 
 def _extract_trading_policy_throttle(*, plan: dict[str, Any]) -> _TradingPolicyThrottle:
-    diag = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
-    tp = diag.get("trading_policy") if isinstance(diag.get("trading_policy"), dict) else {}
-    budgets = tp.get("budgets") if isinstance(tp.get("budgets"), dict) else {}
-    eff = tp.get("effects") if isinstance(tp.get("effects"), dict) else {}
-    turn = eff.get("turnover_estimated") if isinstance(eff.get("turnover_estimated"), dict) else {}
+    diag = _as_dict(plan.get("diagnostics"))
+    tp = _as_dict(diag.get("trading_policy"))
+    budgets = _as_dict(tp.get("budgets"))
+    eff = _as_dict(tp.get("effects"))
+    turn = _as_dict(eff.get("turnover_estimated"))
     return _TradingPolicyThrottle(
-        held_symbols=int(eff.get("held_symbols")) if eff.get("held_symbols") is not None else None,
-        signal_symbols=int(eff.get("signal_symbols")) if eff.get("signal_symbols") is not None else None,
+        held_symbols=_safe_int(eff.get("held_symbols")),
+        signal_symbols=_safe_int(eff.get("signal_symbols")),
         buy_raw=_try_float(turn.get("buy_raw")),
         buy_budget=_try_float(turn.get("buy")),
         scale_buy=_try_float(turn.get("scale_buy")),
@@ -194,10 +211,9 @@ class _SizerEffects:
 
 
 def _extract_sizer_effects(*, plan: dict[str, Any]) -> _SizerEffects:
-    ps = (plan.get("diagnostics") or {}).get("position_sizing")
-    ps = ps if isinstance(ps, dict) else {}
-    per = ps.get("per_symbol")
-    per = per if isinstance(per, dict) else {}
+    diagnostics = _as_dict(plan.get("diagnostics"))
+    ps = _as_dict(diagnostics.get("position_sizing"))
+    per = _as_dict(ps.get("per_symbol"))
 
     cap_mults: list[float] = []
     post_scales: list[float] = []
@@ -216,12 +232,11 @@ def _extract_sizer_effects(*, plan: dict[str, Any]) -> _SizerEffects:
             if float(cm) + 1e-12 < 1.0:
                 capped += 1
 
-        reasons = rec.get("reasons")
-        if isinstance(reasons, list):
-            if any(str(x) == "boost_by_high_posterior" for x in reasons):
-                boosted += 1
-            if any(str(x) in ("shrink_by_low_posterior", "shrink_by_low_bucket_p10") for x in reasons):
-                shrunk += 1
+        reasons = _as_list(rec.get("reasons"))
+        if any(str(x) == "boost_by_high_posterior" for x in reasons):
+            boosted += 1
+        if any(str(x) in ("shrink_by_low_posterior", "shrink_by_low_bucket_p10") for x in reasons):
+            shrunk += 1
 
         pscl = _try_float(rec.get("posterior_scale"))
         if pscl is not None:
@@ -256,13 +271,13 @@ def _join_metrics_from_compare_hist(*, out_hist_path: str | None) -> dict[str, A
     if not p.exists():
         return {"status": "missing_out_hist", "out_hist_path": str(out_hist_path)}
     d = _load_json_dict(p) or {}
-    m = d.get("metrics") if isinstance(d.get("metrics"), dict) else {}
-    a = m.get("a") if isinstance(m.get("a"), dict) else {}
-    b = m.get("b") if isinstance(m.get("b"), dict) else {}
-    delta = m.get("delta") if isinstance(m.get("delta"), dict) else {}
+    m = _as_dict(d.get("metrics"))
+    a = _as_dict(m.get("a"))
+    b = _as_dict(m.get("b"))
+    delta = _as_dict(m.get("delta"))
 
-    cost_a = a.get("cost") if isinstance(a.get("cost"), dict) else {}
-    cost_b = b.get("cost") if isinstance(b.get("cost"), dict) else {}
+    cost_a = _as_dict(a.get("cost"))
+    cost_b = _as_dict(b.get("cost"))
 
     return {
         "status": "ok",
@@ -296,18 +311,20 @@ def generate_position_sizing_rootcause_report(
 ) -> dict[str, Any]:
     batch_path = Path(compare_batch_last_path)
     batch = _load_json_dict(batch_path) or {}
+    usage_contract = batch.get("usage_contract")
     source_compare_usage_contract = (
-        dict(batch.get("usage_contract"))
-        if isinstance(batch.get("usage_contract"), dict)
+        dict(usage_contract)
+        if isinstance(usage_contract, dict)
         else _default_compare_usage_contract()
     )
 
-    fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
-    fp_inputs = fp.get("inputs") if isinstance(fp.get("inputs"), dict) else {}
+    fp = _as_dict(batch.get("inputs_fingerprint"))
+    fp_inputs = _as_dict(fp.get("inputs"))
 
     window_ends = []
-    if isinstance(batch.get("inputs"), dict) and isinstance(batch["inputs"].get("window_ends"), list):
-        window_ends = [str(x) for x in batch["inputs"]["window_ends"] if str(x)]
+    batch_inputs = _as_dict(batch.get("inputs"))
+    window_end_values = _as_list(batch_inputs.get("window_ends"))
+    window_ends = [str(x) for x in window_end_values if str(x)]
 
     plan_root_a = Path(str(fp_inputs.get("plan_root_a") or "reports/position_sizing_mode_compare/plans_a"))
     plan_root_b = Path(str(fp_inputs.get("plan_root_b") or "reports/position_sizing_mode_compare/plans_b"))
@@ -348,7 +365,7 @@ def generate_position_sizing_rootcause_report(
 
     # Build an index from batch items to out_hist_path (facts-only metrics)
     item_by_we: dict[str, dict[str, Any]] = {}
-    for it in (batch.get("items") or []):
+    for it in _as_list(batch.get("items")):
         if not isinstance(it, dict):
             continue
         we = str(it.get("window_end") or "").strip()
@@ -420,9 +437,9 @@ def generate_position_sizing_rootcause_report(
             tp_rate_held_zero.append(bool(int(tp_th.held_symbols) == 0))
 
         if m.get("status") == "ok":
-            ma = (m.get("a") or {}) if isinstance(m.get("a"), dict) else {}
-            mb = (m.get("b") or {}) if isinstance(m.get("b"), dict) else {}
-            md = (m.get("delta") or {}) if isinstance(m.get("delta"), dict) else {}
+            ma = _as_dict(m.get("a"))
+            mb = _as_dict(m.get("b"))
+            md = _as_dict(m.get("delta"))
             if ma.get("total_return") is not None:
                 ret_a.append(float(ma["total_return"]))
             if mb.get("total_return") is not None:

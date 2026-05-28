@@ -41,7 +41,6 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_candidate_report_from_training_result as _shared_build_repeat_candidate_report_from_training_result,
     build_repeat_search_reuse_diagnostics as _shared_build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature as _shared_build_repeat_search_signature,
-    merge_best_repeat_candidate_reports as _shared_merge_best_repeat_candidate_reports,
 )
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
@@ -209,11 +208,11 @@ def _load_monthly_return_summary_for_trader(
     returns = [float(item["total_return"]) for item in rows]
     positive_count = sum(1 for value in returns if value > 0)
     return {
-        "avg_monthly_return_20d": round(sum(returns) / float(len(returns)), 6),
+        "offline_eval_window_average_return_20d": round(sum(returns) / float(len(returns)), 6),
         "profitable_month_ratio_20d": round(positive_count / float(len(returns)), 6),
         "sample_months_20d": int(len(returns)),
         "latest_window_end": str(rows[-1].get("window_end") or ""),
-        "note": "基于 trading_plan_offline_eval_history 的 20 交易日窗口近似月度收益，不是训练 episode 的随机收益。",
+        "note": "基于 trading_plan_offline_eval_history 的 20 交易日窗口平均收益，不是训练 episode 的随机收益。",
     }
 
 
@@ -864,11 +863,48 @@ def _merge_best_trader_reports(
     current_best: dict[str, dict[str, Any]],
     candidate_reports: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    return _shared_merge_best_repeat_candidate_reports(
-        current_best=current_best,
-        candidate_reports=candidate_reports,
-        best_source_label="high_budget_best_so_far",
-    )
+    merged: dict[str, dict[str, Any]] = {
+        str(trader): dict(node or {})
+        for trader, node in (current_best or {}).items()
+        if isinstance(node, dict)
+    }
+    for trader, node in (candidate_reports or {}).items():
+        if not isinstance(node, dict):
+            continue
+        trader_key = str(trader)
+        current = merged.get(trader_key)
+        if not isinstance(current, dict):
+            best = dict(node)
+            best["continue_source_label"] = str(best.get("continue_source_label") or "high_budget_best_so_far")
+            merged[trader_key] = best
+            continue
+        current_score = _coerce_float(current.get("compare_score"))
+        candidate_score = _coerce_float(node.get("compare_score"))
+        current_quality = 1 if current.get("quality_gate_passed") is True else 0
+        candidate_quality = 1 if node.get("quality_gate_passed") is True else 0
+        current_evidence = 1 if current.get("evidence_gate_passed") is True else 0
+        candidate_evidence = 1 if node.get("evidence_gate_passed") is True else 0
+        current_metrics = (current.get("metrics") or {}) if isinstance(current.get("metrics"), dict) else {}
+        candidate_metrics = (node.get("metrics") or {}) if isinstance(node.get("metrics"), dict) else {}
+        current_profit_after_fee = _coerce_float(current_metrics.get("profitability_after_fee"))
+        candidate_profit_after_fee = _coerce_float(candidate_metrics.get("profitability_after_fee"))
+        current_rank = (
+            current_quality,
+            current_evidence,
+            float("-inf") if current_score is None else float(current_score),
+            float("-inf") if current_profit_after_fee is None else float(current_profit_after_fee),
+        )
+        candidate_rank = (
+            candidate_quality,
+            candidate_evidence,
+            float("-inf") if candidate_score is None else float(candidate_score),
+            float("-inf") if candidate_profit_after_fee is None else float(candidate_profit_after_fee),
+        )
+        if candidate_rank >= current_rank:
+            best = dict(node)
+            best["continue_source_label"] = str(best.get("continue_source_label") or "high_budget_best_so_far")
+            merged[trader_key] = best
+    return merged
 
 
 def _build_continue_overrides_from_continue_source_snapshot(
@@ -1689,7 +1725,7 @@ def _build_trader_report(
             "max_drawdown_mean": evalm.get("max_drawdown_mean"),
             "turnover_cost_ratio": _extract_turnover_cost_ratio(evalm),
             "profitability_after_fee": _extract_profitability_after_fee(evalm),
-            "avg_monthly_return_20d": monthly_summary.get("avg_monthly_return_20d"),
+            "offline_eval_window_average_return_20d": monthly_summary.get("offline_eval_window_average_return_20d"),
             "profitable_month_ratio_20d": monthly_summary.get("profitable_month_ratio_20d"),
         },
     }
@@ -1782,12 +1818,14 @@ def _build_training_vs_live_metric_summary(
         monthly = node.get("monthly_return_summary") if isinstance(node.get("monthly_return_summary"), dict) else {}
         training_profitability_mean = _coerce_float(metrics.get("profitability_mean"))
         training_profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
-        live_avg_monthly_return_20d = _coerce_float(monthly.get("avg_monthly_return_20d"))
+        live_offline_eval_window_average_return_20d = _coerce_float(
+            monthly.get("offline_eval_window_average_return_20d")
+        )
         profitable_month_ratio_20d = _coerce_float(monthly.get("profitable_month_ratio_20d"))
         by_trader[str(trader)] = {
             "training_profitability_mean": training_profitability_mean,
             "training_profitability_after_fee": training_profitability_after_fee,
-            "live_avg_monthly_return_20d": live_avg_monthly_return_20d,
+            "live_offline_eval_window_average_return_20d": live_offline_eval_window_average_return_20d,
             "live_profitable_month_ratio_20d": profitable_month_ratio_20d,
             "live_sample_months_20d": int(monthly.get("sample_months_20d") or 0),
         }

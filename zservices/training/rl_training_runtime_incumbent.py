@@ -75,6 +75,132 @@ def _incumbent_candidate_is_formal_eligible(
     return True
 
 
+def _merge_missing_summary_fields(base: dict[str, Any], supplement: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base or {})
+    for key, value in dict(supplement or {}).items():
+        existing = out.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            out[key] = _merge_missing_summary_fields(existing, value)
+            continue
+        if key not in out or existing in (None, "", [], {}):
+            out[key] = dict(value) if isinstance(value, dict) else value
+    return out
+
+
+def _extract_candidate_summary_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(manifest, dict):
+        return {}
+    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
+    for candidate in (
+        promotion_decision.get("challenger_compare_summary"),
+        (manifest.get("metadata") or {}).get("compare_summary") if isinstance(manifest.get("metadata"), dict) else {},
+        compare.get("challenger_summary"),
+    ):
+        if isinstance(candidate, dict) and candidate:
+            return dict(candidate)
+    return {}
+
+
+def _resolve_manifest_eval_window_days(manifest: dict[str, Any]) -> int:
+    if not isinstance(manifest, dict):
+        return 0
+    metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
+    compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
+    compare_window = (
+        promotion_decision.get("compare_window") if isinstance(promotion_decision.get("compare_window"), dict) else {}
+    )
+    curriculum = (
+        compare_window.get("curriculum_window_plan")
+        if isinstance(compare_window.get("curriculum_window_plan"), dict)
+        else {}
+    )
+    for raw in (
+        curriculum.get("long_cycle_window_days"),
+        compare_window.get("window_days"),
+        manifest.get("window_days"),
+    ):
+        try:
+            value = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            value = 0
+        if value > 0:
+            return value
+    return 0
+
+
+def _backfill_eval_equivalent_fields_from_manifest(
+    summary: dict[str, Any],
+    *,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    out = dict(summary or {})
+    base_days = out.get("eval_profitability_after_fee_20d_equivalent_base_trading_days")
+    try:
+        base_days_int = int(base_days)
+    except (TypeError, ValueError, OverflowError):
+        base_days_int = 0
+    if base_days_int <= 0:
+        resolved_days = _resolve_manifest_eval_window_days(manifest)
+        if resolved_days > 0:
+            out["eval_profitability_after_fee_20d_equivalent_base_trading_days"] = int(resolved_days)
+            out.setdefault("eval_profitability_after_fee_20d_equivalent_target_trading_days", 20)
+            base_days_int = int(resolved_days)
+    if not isinstance(out.get("eval_profitability_after_fee_20d_equivalent"), (int, float)):
+        total_return = out.get("profitability_after_fee")
+        if isinstance(total_return, (int, float)) and base_days_int > 0 and float(total_return) > -1.0:
+            try:
+                out["eval_profitability_after_fee_20d_equivalent"] = float(
+                    (1.0 + float(total_return)) ** (20.0 / float(base_days_int)) - 1.0
+                )
+                out["eval_profitability_after_fee_20d_equivalent_source"] = (
+                    "profitability_after_fee_compounded_to_20_trading_days_manifest_backfill"
+                )
+                out.setdefault("eval_profitability_after_fee_20d_equivalent_target_trading_days", 20)
+            except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+                pass
+    return out
+
+
+def _hydrate_incumbent_candidate(
+    candidate: dict[str, Any] | None,
+    *,
+    read_json_dict_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any] | None:
+    if not isinstance(candidate, dict):
+        return None
+    out = dict(candidate)
+    manifest_path = str(out.get("manifest_path") or "").strip()
+    if not manifest_path:
+        return out
+    try:
+        manifest = read_json_dict_fn(Path(manifest_path))
+    except diagnostic_exceptions:
+        return out
+    if not isinstance(manifest, dict):
+        return out
+    manifest_summary = _extract_candidate_summary_from_manifest(manifest)
+    merged_summary = _merge_missing_summary_fields(
+        dict(out.get("summary") or {}) if isinstance(out.get("summary"), dict) else {},
+        manifest_summary,
+    )
+    if merged_summary:
+        merged_summary = _backfill_eval_equivalent_fields_from_manifest(merged_summary, manifest=manifest)
+        out["summary"] = dict(merged_summary)
+    if not str(out.get("trader_type") or "").strip():
+        trader_type = str(manifest.get("trader_type") or "").strip()
+        if trader_type:
+            out["trader_type"] = trader_type
+    return out
+
+
 def _resolve_incumbent_candidate(
     *,
     store: Any,
@@ -103,7 +229,14 @@ def _resolve_incumbent_candidate(
                 diagnostic_exceptions=diagnostic_exceptions,
             )
         ):
-            return dict(current), "registry"
+            return (
+                _hydrate_incumbent_candidate(
+                    dict(current),
+                    read_json_dict_fn=read_json_dict_fn,
+                    diagnostic_exceptions=diagnostic_exceptions,
+                ),
+                "registry",
+            )
 
     best = find_best_incumbent_model_fn(
         store,
@@ -118,7 +251,14 @@ def _resolve_incumbent_candidate(
         read_json_dict_fn=read_json_dict_fn,
         diagnostic_exceptions=diagnostic_exceptions,
     ):
-        return dict(best), "fallback_best_eligible"
+        return (
+            _hydrate_incumbent_candidate(
+                dict(best),
+                read_json_dict_fn=read_json_dict_fn,
+                diagnostic_exceptions=diagnostic_exceptions,
+            ),
+            "fallback_best_eligible",
+        )
     return None, "none"
 
 
@@ -145,23 +285,21 @@ def _resolve_forced_continue_candidate(
     if signature and not _signature_matches(dict(signature), required_signature):
         return None, "forced_continue_incompatible"
     compare_meta = (manifest.get("metadata") or {}) if isinstance(manifest, dict) else {}
-    compare_metrics = (manifest.get("metrics") or {}) if isinstance(manifest, dict) else {}
-    challenger_summary = (
-        ((compare_metrics.get("compare") or {}).get("challenger_summary"))
-        if isinstance(((compare_metrics.get("compare") or {})).get("challenger_summary"), dict)
-        else {}
-    )
+    challenger_summary = _extract_candidate_summary_from_manifest(manifest or {})
     compare_score = compare_meta.get("compare_score") if compare_meta.get("compare_score") is not None else None
-    return (
-        {
+    candidate = {
             "artifact_id": str(artifact_id),
             "manifest_path": str(manifest_path),
             "signature": dict(signature or {}),
             "summary": dict(challenger_summary or {}),
             "compare_score": float(compare_score or 0.0),
-        },
-        str(source),
+        }
+    hydrated = _hydrate_incumbent_candidate(
+        candidate,
+        read_json_dict_fn=read_json_dict_fn,
+        diagnostic_exceptions=(OSError, TypeError, ValueError, AttributeError, KeyError),
     )
+    return hydrated, str(source)
 
 
 def _evaluate_bootstrap_incumbent_decision(

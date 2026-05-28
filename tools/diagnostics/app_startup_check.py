@@ -11,7 +11,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def time_import(module_name):
+def time_import(module_name: str) -> float | None:
     """测试模块导入时间"""
     start = time.time()
     try:
@@ -24,7 +24,7 @@ def time_import(module_name):
         return None
 
 
-def test_startup_performance():
+def test_startup_performance() -> None:
     """测试应用启动性能"""
     logger.info("开始测试应用启动性能...")
 
@@ -38,7 +38,7 @@ def test_startup_performance():
         "redis",
     ]
 
-    total_time = 0
+    total_time = 0.0
     for module in modules:
         duration = time_import(module)
         if duration:

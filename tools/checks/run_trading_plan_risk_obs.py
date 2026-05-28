@@ -32,7 +32,10 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 def _load_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise SystemExit(f"json_object_expected:{path}")
+    return obj
 
 
 def _resolve_for_guard(path: Path) -> Path:
@@ -49,6 +52,10 @@ def _path_is_relative_to(path: Path, root: Path) -> bool:
 
 def _display_path(path: Path) -> str:
     return str(path).replace("\\", "/")
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _reject_protected_out_root(out_root: Path) -> None:
@@ -182,28 +189,30 @@ def main() -> int:
     loss_plan = _load_json(out_loss / "trading_plan_default.json")
 
     def _rh(doc: dict[str, Any]) -> dict[str, Any] | None:
-        diag = doc.get("diagnostics") if isinstance(doc.get("diagnostics"), dict) else {}
-        port = diag.get("portfolio") if isinstance(diag.get("portfolio"), dict) else {}
+        diag = _dict_or_empty(doc.get("diagnostics"))
+        port = _dict_or_empty(diag.get("portfolio"))
         rh = port.get("risk_hard_limits")
         return rh if isinstance(rh, dict) else None
 
     def _rr(doc: dict[str, Any]) -> dict[str, Any] | None:
-        diag = doc.get("diagnostics") if isinstance(doc.get("diagnostics"), dict) else {}
+        diag = _dict_or_empty(doc.get("diagnostics"))
         rr = diag.get("risk_recommendations")
         return rr if isinstance(rr, dict) else None
 
-    summary = {
+    ok_trading_plan = _dict_or_empty(ok_plan.get("trading_plan"))
+    loss_trading_plan = _dict_or_empty(loss_plan.get("trading_plan"))
+    summary: dict[str, Any] = {
         "as_of_date": as_of_date,
         "run_id": run_id,
         "out_ok": str(out_ok),
         "out_loss": str(out_loss),
         "ok": {
-            "trading_plan_status": (ok_plan.get("trading_plan") or {}).get("status"),
+            "trading_plan_status": ok_trading_plan.get("status"),
             "risk_hard_limits": _rh(ok_plan),
             "risk_recommendations": _rr(ok_plan),
         },
         "loss": {
-            "trading_plan_status": (loss_plan.get("trading_plan") or {}).get("status"),
+            "trading_plan_status": loss_trading_plan.get("status"),
             "risk_hard_limits": _rh(loss_plan),
             "risk_recommendations": _rr(loss_plan),
         },

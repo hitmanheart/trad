@@ -61,7 +61,8 @@ def _query_file_manifest(
         output_root=Path(output_root),
         write=False,
     )
-    assets = manifest.get("assets") if isinstance(manifest.get("assets"), list) else []
+    assets_raw = manifest.get("assets")
+    assets = assets_raw if isinstance(assets_raw, list) else []
     rows: list[dict[str, Any]] = []
     for item in assets:
         if not isinstance(item, dict):

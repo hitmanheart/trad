@@ -21,6 +21,7 @@ import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def parse_junit(xml_path: Path) -> list[FailItem]:
     return items
 
 
-def summarize(items: list[FailItem], *, top: int) -> dict:
+def summarize(items: list[FailItem], *, top: int) -> dict[str, Any]:
     by_kind = collections.Counter(i.kind for i in items)
     by_loc = collections.Counter(i.node_key or "<unknown>" for i in items)
     by_sig = collections.Counter(_normalize_signature(i.message) for i in items if i.message)

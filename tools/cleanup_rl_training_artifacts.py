@@ -12,7 +12,7 @@
 - 窄执行：可用 --only-run-dirs 只删除已复核的 run 目录，不触碰 tmp 证据。
 - 当前冠军保护：始终保护 trader_rl_incumbent_registry.json 引用的正式 run。
 - 历史证据保护：始终保护 training_history.json 引用的 run，避免历史记录断链。
-- tmp 证据保护：始终保护 active task / high-budget 指针 / README-docs 点名的 RL batch、homogeneity、handoff 文件。
+- tmp 证据保护：始终保护 active task / manual-compat 指针 / README-docs 点名的 RL batch、homogeneity、handoff 文件。
 - progress / run_receipts 先只做 dry-run 分类，不在本脚本 apply 阶段删除。
 - 普通训练回执窄复核：可用 --review-ordinary-run-receipts 单独列出普通 RL start/finish 候选，
   不混入 exception / reward_regression / batch receipt。
@@ -177,7 +177,7 @@ def _load_active_task_tmp_paths(*, active_tasks_path: Path, runtime_dir: Path) -
     return _extract_referenced_tmp_paths(obj=obj, runtime_dir=runtime_dir)
 
 
-def _load_high_budget_tmp_paths(*, tmp_dir: Path, runtime_dir: Path) -> set[Path]:
+def _load_manual_compat_tmp_paths(*, tmp_dir: Path, runtime_dir: Path) -> set[Path]:
     out: set[Path] = set()
     for path in (
         tmp_dir / "rl_high_budget_training_last.json",
@@ -425,8 +425,8 @@ def main() -> int:
         paths=_load_active_task_tmp_paths(active_tasks_path=active_tasks_path, runtime_dir=runtime_dir),
         runtime_dir=runtime_dir,
     )
-    high_budget_tmp_paths = _expand_tmp_paths_from_protected_files(
-        paths=_load_high_budget_tmp_paths(tmp_dir=tmp_dir, runtime_dir=runtime_dir),
+    manual_compat_tmp_paths = _expand_tmp_paths_from_protected_files(
+        paths=_load_manual_compat_tmp_paths(tmp_dir=tmp_dir, runtime_dir=runtime_dir),
         runtime_dir=runtime_dir,
     )
     docs_pinned_tmp_paths = _expand_tmp_paths_from_protected_files(
@@ -437,7 +437,7 @@ def main() -> int:
         paths={batch_last_path, homogeneity_last_path, handoff_last_path},
         runtime_dir=runtime_dir,
     )
-    protected_tmp_paths = active_task_tmp_paths | high_budget_tmp_paths | docs_pinned_tmp_paths | stable_pointer_tmp_paths
+    protected_tmp_paths = active_task_tmp_paths | manual_compat_tmp_paths | docs_pinned_tmp_paths | stable_pointer_tmp_paths
     protected_batch_paths, protected_homo_paths, protected_handoff_paths = _split_protected_tmp_paths(
         protected_tmp_paths,
         tmp_dir=tmp_dir,
@@ -610,17 +610,20 @@ def main() -> int:
         "keep": {
             "batch_files": sorted({str(p.as_posix()) for p in keep_batch_paths if p.exists()}),
             "batch_files_from_active_tasks": sorted({str(p.as_posix()) for p in protected_batch_paths & active_task_tmp_paths if p.exists()}),
-            "batch_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_batch_paths & high_budget_tmp_paths if p.exists()}),
+            "batch_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_batch_paths & manual_compat_tmp_paths if p.exists()}),
+            "batch_files_from_manual_compat": sorted({str(p.as_posix()) for p in protected_batch_paths & manual_compat_tmp_paths if p.exists()}),
             "batch_files_from_docs": sorted({str(p.as_posix()) for p in protected_batch_paths & docs_pinned_tmp_paths if p.exists()}),
             "batch_files_from_stable_pointers": sorted({str(p.as_posix()) for p in protected_batch_paths & stable_pointer_tmp_paths if p.exists()}),
             "batch_files_from_retained_run_ids": sorted({str(p.as_posix()) for p in retained_run_id_batch_paths if p.exists()}),
             "homogeneity_files_from_active_tasks": sorted({str(p.as_posix()) for p in protected_homo_paths & active_task_tmp_paths if p.exists()}),
-            "homogeneity_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_homo_paths & high_budget_tmp_paths if p.exists()}),
+            "homogeneity_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_homo_paths & manual_compat_tmp_paths if p.exists()}),
+            "homogeneity_files_from_manual_compat": sorted({str(p.as_posix()) for p in protected_homo_paths & manual_compat_tmp_paths if p.exists()}),
             "homogeneity_files_from_docs": sorted({str(p.as_posix()) for p in protected_homo_paths & docs_pinned_tmp_paths if p.exists()}),
             "homogeneity_files_from_stable_pointers": sorted({str(p.as_posix()) for p in protected_homo_paths & stable_pointer_tmp_paths if p.exists()}),
             "homogeneity_files_from_retained_run_ids": sorted({str(p.as_posix()) for p in retained_run_id_homo_paths if p.exists()}),
             "handoff_files_from_active_tasks": sorted({str(p.as_posix()) for p in protected_handoff_paths & active_task_tmp_paths if p.exists()}),
-            "handoff_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_handoff_paths & high_budget_tmp_paths if p.exists()}),
+            "handoff_files_from_high_budget": sorted({str(p.as_posix()) for p in protected_handoff_paths & manual_compat_tmp_paths if p.exists()}),
+            "handoff_files_from_manual_compat": sorted({str(p.as_posix()) for p in protected_handoff_paths & manual_compat_tmp_paths if p.exists()}),
             "handoff_files_from_docs": sorted({str(p.as_posix()) for p in protected_handoff_paths & docs_pinned_tmp_paths if p.exists()}),
             "handoff_files_from_stable_pointers": sorted({str(p.as_posix()) for p in protected_handoff_paths & stable_pointer_tmp_paths if p.exists()}),
             "handoff_files_from_retained_run_ids": sorted({str(p.as_posix()) for p in retained_run_id_handoff_paths if p.exists()}),

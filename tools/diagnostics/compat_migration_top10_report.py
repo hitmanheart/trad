@@ -45,6 +45,8 @@ def _load_inventory() -> dict[str, Any]:
             f"missing inventory: {INVENTORY_LAST} (run tools/diagnostics/compat_surface_inventory.py first)"
         )
     data = json.loads(INVENTORY_LAST.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("inventory payload must be a JSON object")
     if not data.get("facts_only", False):
         raise ValueError("inventory is not marked facts_only; refuse to continue")
     return data

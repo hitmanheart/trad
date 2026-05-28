@@ -53,6 +53,10 @@ def _format_bytes(size_bytes: Any) -> str:
     return f"{value:.2f}{units[unit_index]}"
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _collect_rows(tmp_root: Path, *, max_depth: int) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     if not tmp_root.exists() or not tmp_root.is_dir():
@@ -111,7 +115,7 @@ def _build_payload(tmp_root: Path, *, max_depth: int) -> dict[str, Any]:
 
 def _print_text(payload: dict[str, Any]) -> None:
     print(f"tmp_root: {str(payload.get('tmp_root') or '')}")
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
     print(
         "tmp_summary:"
         f" level1_dirs={int(summary.get('dir_count_level1') or 0)}"

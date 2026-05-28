@@ -3753,6 +3753,7 @@ def _build_post_eval_gate_and_compare_payloads(
     eval_metrics: dict[str, Any],
     recent_eval_metrics: dict[str, Any] | None,
     trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
+    trader_window_band_eval_metrics: dict[str, dict[str, Any]] | None = None,
     trader_type: str | None,
     meta: dict[str, Any],
     compare_cfg: dict[str, Any],
@@ -3765,6 +3766,7 @@ def _build_post_eval_gate_and_compare_payloads(
         eval_metrics=eval_metrics,
         recent_eval_metrics=recent_eval_metrics,
         trader_window_eval_metrics=trader_window_eval_metrics,
+        trader_window_band_eval_metrics=trader_window_band_eval_metrics,
         trader_type=str(trader_type or ""),
         meta=meta,
         compare_cfg=compare_cfg,
@@ -5387,6 +5389,7 @@ def run_scheduled_trader_rl_training_job(
             fine_map_effective=fine_map_effective,
         )
         trader_window_eval_metrics: dict[str, dict[str, Any]] = {}
+        trader_window_band_eval_metrics: dict[str, dict[str, Any]] = {}
         eval_started = time.perf_counter()
         long_eval_started = time.perf_counter()
         eval_metrics = _eval_once(seed + 99, eval_symbol_map=long_eval_symbol_map)
@@ -5406,7 +5409,12 @@ def run_scheduled_trader_rl_training_job(
             episodes=int(eval_episodes),
             selection_mode=str(selection_mode),
         )
-        trader_window_keep_days = (5, 10, 20, 60)
+        trader_window_keep_days = (
+            4, 5, 6,
+            8, 9, 10, 11, 12,
+            18, 19, 20, 21, 22,
+            55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
+        )
         for idx, keep_days in enumerate(trader_window_keep_days, start=1):
             eval_map_window, _window_stats = _clip_symbol_map_to_recent_window(
                 holdout_map if holdout_map else fine_map_effective,
@@ -5420,6 +5428,61 @@ def run_scheduled_trader_rl_training_job(
                 "label": f"{int(keep_days)}d",
                 "window_days": int(keep_days),
                 "metrics": dict(window_metrics),
+            }
+        for band_key, band_label, member_days in (
+            ("band_5d", "approx5d", (4, 5, 6)),
+            ("band_10d", "approx10d", (8, 9, 10, 11, 12)),
+            ("band_20d", "approx20d", (18, 19, 20, 21, 22)),
+            ("band_60d", "approx60d", (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65)),
+        ):
+            numeric_metric_keys = (
+                "profitability_mean",
+                "profitability_after_fee",
+                "risk_adjusted_return_mean",
+                "max_drawdown_mean",
+                "win_rate_mean",
+                "trade_win_rate_mean",
+                "turnover_cost_ratio",
+            )
+            member_payloads = [
+                trader_window_eval_metrics.get(f"window_{int(day)}d")
+                for day in member_days
+                if isinstance(trader_window_eval_metrics.get(f"window_{int(day)}d"), dict)
+            ]
+            member_metrics = [
+                dict(item.get("metrics") or {})
+                for item in member_payloads
+                if isinstance(item.get("metrics"), dict)
+            ]
+            aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
+            for metric_key in numeric_metric_keys:
+                values = [
+                    float(metrics.get(metric_key))
+                    for metrics in member_metrics
+                    if isinstance(metrics.get(metric_key), (int, float))
+                ]
+                if values:
+                    aggregated_metrics[metric_key] = float(sum(values) / float(len(values)))
+            profitability_sources = [
+                str(metrics.get("profitability_after_fee_source") or "").strip()
+                for metrics in member_metrics
+                if str(metrics.get("profitability_after_fee_source") or "").strip()
+            ]
+            if profitability_sources:
+                aggregated_metrics["profitability_after_fee_source"] = (
+                    f"band_mean[{','.join(str(int(day)) + 'd' for day in member_days)}]"
+                )
+            aggregated_metrics["notes"] = [
+                f"band_member_window_days={','.join(str(int(day)) for day in member_days)}",
+                "aggregation=mean",
+            ]
+            trader_window_band_eval_metrics[band_key] = {
+                "label": band_label,
+                "window_days": int(member_days[len(member_days) // 2]),
+                "min_window_days": int(member_days[0]),
+                "max_window_days": int(member_days[-1]),
+                "member_window_days": list(member_days),
+                "metrics": dict(aggregated_metrics),
             }
         eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
         _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
@@ -5468,6 +5531,7 @@ def run_scheduled_trader_rl_training_job(
             eval_metrics=eval_metrics,
             recent_eval_metrics=recent_eval_metrics,
             trader_window_eval_metrics=trader_window_eval_metrics,
+            trader_window_band_eval_metrics=trader_window_band_eval_metrics,
             trader_type=str(tt),
             meta=meta,
             compare_cfg=compare_cfg,

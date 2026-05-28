@@ -21,6 +21,8 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
                     "summary": {
                         "status": "ready",
                         "profitability_mean": 0.031,
+                        "eval_profitability_after_fee_20d_equivalent": 0.0125,
+                        "fixed_window_profitability_after_fee_20d": 0.0101,
                         "max_drawdown_mean": -0.082,
                     },
                 }
@@ -34,6 +36,9 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
+    assert stable["20交易日等效收益"] == "1.25%"
+    assert stable["近似20日窗口收益"] == "1.01%"
+    assert stable["近似窗口说明"] == "18-22日邻域平均（近似20日）"
     assert stable["最大回撤均值"] == "-8.20%"
     assert stable["compare_score"] == "0.1234"
     assert trend["状态"] == "缺失"
@@ -141,6 +146,11 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                             "challenger_summary": {
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
+                                "eval_profitability_after_fee_20d_equivalent": 0.018,
+                                "eval_profitability_after_fee_20d_equivalent_base_trading_days": 365,
+                                "eval_profitability_after_fee_20d_equivalent_target_trading_days": 20,
+                                "fixed_window_profitability_after_fee_20d": 0.014,
+                                "fixed_window_profitability_after_fee_20d_window_days": 20,
                                 "recent_horizon_window_days": 120,
                                 "recent_profitability_mean": 0.11,
                                 "recent_profitability_after_fee": 0.06,
@@ -177,9 +187,50 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
     row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
-    assert row["20交易日收益"] == "3.00%"
-    assert row["近月窗口"] == 20
+    latest_row = next(item for item in view["latest_training_rows"] if item["交易员"] == "stable")
+    assert latest_row["20交易日等效收益"] == "1.80%"
+    assert latest_row["近似20日窗口收益"] == "1.40%"
+    assert latest_row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
+    assert row["当前模型20交易日等效收益"] == "1.80%"
+    assert row["等效收益基准窗口"] == 365
+    assert row["近似20日窗口收益"] == "1.40%"
+    assert row["近似窗口范围"] == "18-22"
+    assert row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
+    assert row["正式离线评估20交易日收益"] == "3.00%"
+    assert row["离线评估窗口"] == 20
     assert "730天收益" not in row
     assert "120天收益" not in row
     assert "长期窗口" not in row
     assert "近期窗口" not in row
+
+
+def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tmp_path: Path, monkeypatch) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    (runtime_root / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps({"updated_at_utc": "2026-04-07T02:00:16Z", "incumbents": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (runtime_root / "training_history.json").write_text("[]", encoding="utf-8")
+    (runtime_root / "tmp").mkdir(parents=True, exist_ok=True)
+    (runtime_root / "tmp" / "rl_training_batch_last.json").write_text(
+        json.dumps(
+            {
+                "status": "success",
+                "started_at_utc": "2026-05-27T10:00:00Z",
+                "finished_at_utc": "2026-05-27T12:00:00Z",
+                "_report_path": "runtime_data/tmp/rl_training_batch_last.json",
+                "results_by_trader_type": {},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zui.services.rl_training_data_service.list_active_training_tasks", lambda: [])
+
+    view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
+
+    assert view["manual_training"]["status"] == "success"
+    assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
+    assert view["high_budget"]["report_path"] == view["manual_training"]["report_path"]

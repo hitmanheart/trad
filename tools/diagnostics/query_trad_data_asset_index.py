@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from pymongo.errors import PyMongoError
 
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     include_raw = not bool(args.derived_only)
     include_derived = not bool(args.raw_only)
     source = "file"
-    rows: list[dict] = []
+    rows: list[dict[str, Any]] = []
     mongo_error = ""
 
     if not args.file_only:

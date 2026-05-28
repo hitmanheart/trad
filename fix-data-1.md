@@ -15,10 +15,10 @@
 - 当前判断：数据链路不是“没有”，而是**分层存在**；核心问题不是“生成了多少文件”，而是要看每个模块到底读了哪些数据、产出哪些字段、下游是否把字段用对。
 - 2026-05-15 二次纠偏：用户真正关注的是**模块间交互数据字段**，不是生成物文件清单；所以本文后续重点应看“哪个模块读哪些字段、产出哪些字段、下游怎么解释这些字段”。
 - 2026-05-21 三次纠偏：本文主轴固定为**模块间数据依赖是否合理**，重点回答上游数据是什么、哪个模块读取、输出给哪个模块、字段语义是什么、是否影响正式选股/仓位/订单/RL/评估/治理、是否存在研究字段回流正式主链。
-- 2026-05-24 四次补齐：根据 `fix-zhishu-1.md` 已完成批次 0-8，补入 `INDEX_MINUTE_30M` 指数 30 分钟数据链路；该链路是统一 raw 数据 + metadata + MarketEnv facts-only / validation 读法，不是正式交易行为输入。
+- 2026-05-24 四次补齐：根据 `fix-zhishu-1` 这条线的已完成实施结论，补入 `INDEX_MINUTE_30M` 指数 30 分钟数据链路；该链路是统一 raw 数据 + metadata + MarketEnv facts-only / validation 读法，不是正式交易行为输入。
 - 本文证据来源：
   - 文档入口：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`、`trad_data/unified/raw/DATA_CATALOG.md`。
-  - 阶段实施方案：`fix-zhishu-1.md`。
+  - 历史实施归档：`docs/archive/fix-zhishu-1-archive.md`。
   - 代码入口：`config/data_download_config.py`、`share/types/business/data_types.py`、`zservices/data/*`、`zservices/market_env/*`、`zservices/trading/*`、`zservices/training/*`、`zservices/preflight/*`、`zservices/jobs/*`、`zui/*`、`tools/*`。
   - 本地事实：抽样检查 `trad_data/unified/raw/*`、`runtime_data/*_last.json`、`runtime_data/background_services/scheduler.json`。
   - 静态扫描：生产 `.py` 文件中命中数据路径的文件约 `241` 个、路径记录约 `927` 条，临时扫描结果写入 `runtime_data/tmp/fix_data_1_py_source_path_scan.json`。
@@ -636,7 +636,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 | `stock_fundamental` | `trad_data/unified/raw/stock/fundamental/{daily|symbol}` | `daily_basic` | 每日 | 高 | 选股特征、财务/估值类特征 |
 | `share_capital` | `trad_data/unified/raw/stock/share_capital/{daily|symbol}` | 由 `daily_basic` 派生的股本/市值/估值快照 | 每日 | 高 | 选股、仓位和估值相关特征 |
 | `index_daily` | `trad_data/unified/raw/index/daily` | 指数日线 | 每日 | 高 | MarketEnv、市场状态、仓位门控 |
-| `index_minute_30m` | `trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv` | Tushare `idx_mins`，固定 4 指数 30 分钟线 | 第一阶段专项/显式维护，不进每日自动更新 | 中高 | MarketEnv 日内结构 facts-only、validation report；不得影响正式交易行为 |
+| `index_minute_30m` | `trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv` | Tushare `idx_mins`，固定 4 指数 30 分钟线 | 已纳入既有每日自动更新；仍保持 facts-only/validation | 中高 | MarketEnv 日内结构 facts-only、validation report；不得影响正式交易行为 |
 | `ths_daily` | `trad_data/unified/raw/sector/ths_daily/daily` | 同花顺板块日行情 | 每日 | 高 | 板块环境、板块事实、市场状态 |
 | `moneyflow_ind_ths` | `trad_data/unified/raw/sector/moneyflow_ind_ths/daily` | 同花顺行业板块资金流 | 每日 | 中高 | 板块资金流特征、市场环境 |
 | `moneyflow_cnt_ths` | `trad_data/unified/raw/sector/moneyflow_cnt_ths/daily` | 同花顺概念板块资金流 | 每日 | 中高 | 板块资金流特征、市场环境 |
@@ -770,8 +770,8 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
   - `ADJ_FACTOR`
   - `MARGIN`
   - `CYQ_PERF`（当前限定基础股票池增量）
-- **专项/显式维护，不属于每日自动更新**：
-  - `INDEX_MINUTE_30M`（固定 4 指数，复用现有 `download_single_day(data_types=[DataType.INDEX_MINUTE_30M])` / 统一下载链路；已完成近 3 年回填和状态可见性）
+- **专项范围固定、但已纳入既有每日自动更新**：
+  - `INDEX_MINUTE_30M`（固定 4 指数，复用现有 `download_single_day(data_types=[DataType.INDEX_MINUTE_30M])` / 统一下载链路；已完成近 3 年回填和状态可见性；自动更新只代表数据补齐，不代表允许进入正式交易行为）
 - **月度更新**：
   - `STOCK_BASIC`
   - `MACRO`
@@ -784,7 +784,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 
 - **是持续更新的**：调度器在跑，多个关键日级 raw / latest 文件已更新到 2026-05-20；scheduler 心跳在 2026-05-21 仍活跃。
 - **不是所有数据都日更**：`stock_basic`、`fina_indicator` 这类本来就是月度/季度节奏。
-- **指数 30 分钟数据当前不是日更主链**：`INDEX_MINUTE_30M` 已有 raw/metadata/显式维护入口，但按 `fix-zhishu-1.md` 仍处于 facts-only/validation 阶段，未加入 `DAILY_UPDATE_DATA_TYPES`。
+- **指数 30 分钟数据当前已纳入既有日更数据集合，但仍不是正式交易行为主链**：`INDEX_MINUTE_30M` 已加入 `DAILY_UPDATE_DATA_TYPES`，会随既有收盘后数据更新编排补齐；但它仍处于 facts-only/validation 阶段，不得被误读为已进入正式交易计划、仓位、订单或 RL 主链。
 - **不是所有派生层都同频更新**：`weekly_governance_review`、`position_sizing_posterior`、`score_return_calibration`、`trading_plan_offline_eval` 这类本来就是周期更新；判断新鲜度时必须看 `as_of/window_end/status`。
 - **不是所有侧边数据都已统一自动化**：`news/policy` 这一块目前仍更像侧边系统，不宜直接和正式交易主链等价。
 
@@ -1156,13 +1156,13 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 - 本文的模块级 IO 依赖图可以解释当前真实样本。
 - 真正需要继续推进的不是继续扩写字段清单，而是持续强化“计划实际输入版本”的可追溯、不可误读：消费者必须读 `plan_metadata.stock_selection` 和 signal `decision_source`，不能按日期猜 latest。
 
-## 9B. 基于 `fix-zhishu-1.md` 的指数 30 分钟链路增量复核
+## 9B. 基于 `fix-zhishu-1` 归档结论的指数 30 分钟链路增量复核
 
-核验时间：北京时间 **2026-05-24 07:27**。本节只根据 `fix-zhishu-1.md`、正式契约和当前代码接线更新本文数据总账，不改代码、不触发下载、不改 runtime 数据。
+核验时间：北京时间 **2026-05-24 07:27**。本节只根据 `docs/archive/fix-zhishu-1-archive.md`、正式契约和当前代码接线更新本文数据总账，不改代码、不触发下载、不改 runtime 数据。
 
 ### 9B.1 需要修订 `fix-data-1.md` 的原因
 
-- `fix-zhishu-1.md` 已记录 `INDEX_MINUTE_30M` 从契约、数据类型、统一下载、metadata、状态服务、只读风险事实、验证报告、回填计划、真实回填到现有下载入口复用的批次 0-8 均已完成。
+- `fix-zhishu-1` 归档结论已记录 `INDEX_MINUTE_30M` 从契约、数据类型、统一下载、metadata、状态服务、只读风险事实、验证报告、回填计划、真实回填到现有下载入口复用的实施收口结果。
 - `fix-data-1.md` 原状态仍停在 2026-05-22，主表和 MarketEnv 专项没有纳入指数 30 分钟数据链路。
 - 若不补齐，后续看数据 IO 总账时会误以为项目只有 `index_daily` 日线市场事实，漏掉已落地但仍只读的日内结构事实。
 
@@ -1170,7 +1170,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 
 | 项目 | 当前事实 | 对 `fix-data-1.md` 的修订结论 |
 |---|---|---|
-| 数据类型 | `DataType.INDEX_MINUTE_30M = "index_minute_30m"` | 应进入采集型数据总表，但标注为专项/显式维护，不属于每日自动更新主链 |
+| 数据类型 | `DataType.INDEX_MINUTE_30M = "index_minute_30m"` | 应进入采集型数据总表，但标注为固定 4 指数专项，已纳入既有每日自动更新，仍不属于正式交易行为主链 |
 | SSOT 路径 | `trad_data/unified/raw/index/minute_30m/{symbol}_minute_30m.csv` | 应进入原始数据与字段样本定位路径 |
 | universe | 固定 `000300.SH / 000905.SH / 000852.SH / 399006.SZ` | 应标注固定 4 指数，不能随候选池或交易计划动态变化 |
 | metadata | `trad_data/unified/metadata/index_minute_30m.meta.json`，含 `latest_trade_time / bars_per_day_min / bars_per_day_median / time_grid_version` | 应进入状态/覆盖诊断口径 |
@@ -1187,7 +1187,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 
 ## 10. 下一步建议
 
-- 推荐方案：先不要推进 `INDEX_MINUTE_30M` 正式交易接线；下一步应按 `fix-zhishu-1.md` 的停止条件，观察最近至少 10 个交易日增量更新稳定性，并用 validation report 对比日线 baseline 是否存在稳定增量解释力。
+- 推荐方案：先不要推进 `INDEX_MINUTE_30M` 正式交易接线；下一步应继续核对既有每日自动更新的稳定性，并用 validation report 对比日线 baseline 是否存在稳定增量解释力。
 - 已完成建议保留：此前发现的 `snapshot_path=null` metadata 缺口已修复；仍建议做一次新 TradingPlan 小样本生成或等待下一次日更计划，确认新产物的 `plan_metadata.stock_selection.snapshot_path` 已稳定落盘。
 - 备选方案：做 `accounting / paper / positions` 专项下钻，确认账户、持仓、现金、T+1 锁定、paper event 与 TradingPlan/OrderBuilder/offline_eval 的字段边界。
 - 数据族评估备选：按 `stock_daily -> stock_behavior -> market_env_daily_facts -> sector/moneyflow -> accounting -> offline_eval` 做使用面评估。这个方式更适合判断哪些数据值得继续维护、补齐或降级。

@@ -52,6 +52,10 @@ def _coerce_float(value: Any) -> float | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _fmt_signed(value: float | None, ndigits: int = 4) -> str:
     if value is None:
         return "-"
@@ -62,21 +66,13 @@ def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     direct = _coerce_float(evalm.get("turnover_cost_ratio"))
     if direct is not None:
         return direct
-    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
-    fee_ratio = (
-        fees.get("estimated_fees_ratio_of_notional")
-        if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict)
-        else {}
-    )
+    fees = _as_dict(evalm.get("cost_diagnostics"))
+    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
 def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
-    payload = (
-        evalm.get("profitability_after_fee_estimate")
-        if isinstance(evalm.get("profitability_after_fee_estimate"), dict)
-        else {}
-    )
+    payload = _as_dict(evalm.get("profitability_after_fee_estimate"))
     return _coerce_float(payload.get("realistic_with_min_commission"))
 
 
@@ -93,8 +89,7 @@ def _load_manifest_metadata_from_result(result_node: dict[str, Any]) -> dict[str
         manifest = _read_json(path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
-    metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    return dict(metadata)
+    return _as_dict(manifest.get("metadata"))
 
 
 def build_baseline_delta(
@@ -104,17 +99,9 @@ def build_baseline_delta(
     offline_eval_last_path: Path = _OFFLINE_EVAL_LAST_PATH,
 ) -> dict[str, Any]:
     result = dict(result_node or {})
-    promotion = result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}
-    incumbent = (
-        promotion.get("incumbent_compare_summary")
-        if isinstance(promotion.get("incumbent_compare_summary"), dict)
-        else {}
-    )
-    challenger = (
-        promotion.get("challenger_compare_summary")
-        if isinstance(promotion.get("challenger_compare_summary"), dict)
-        else {}
-    )
+    promotion = _as_dict(result.get("promotion_decision"))
+    incumbent = _as_dict(promotion.get("incumbent_compare_summary"))
+    challenger = _as_dict(promotion.get("challenger_compare_summary"))
     out: dict[str, Any] = {
         "status": "partial",
         "equal_weight": {
@@ -146,20 +133,11 @@ def build_baseline_delta(
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             offline_obj = {}
         result_key = f"{str(trader)}__20"
-        node = offline_obj.get("results", {}).get(result_key) if isinstance(offline_obj.get("results"), dict) else {}
-        node = node if isinstance(node, dict) else {}
-        candidate_metrics = (
-            node.get("candidate", {}).get("metrics")
-            if isinstance(node.get("candidate"), dict) and isinstance(node.get("candidate", {}).get("metrics"), dict)
-            else {}
-        )
-        baselines = node.get("baselines") if isinstance(node.get("baselines"), dict) else {}
-        equal_weight_metrics = (
-            baselines.get("equal_weight", {}).get("metrics")
-            if isinstance(baselines.get("equal_weight"), dict)
-            and isinstance(baselines.get("equal_weight", {}).get("metrics"), dict)
-            else {}
-        )
+        results = _as_dict(offline_obj.get("results"))
+        node = _as_dict(results.get(result_key))
+        candidate_metrics = _as_dict(_as_dict(node.get("candidate")).get("metrics"))
+        baselines = _as_dict(node.get("baselines"))
+        equal_weight_metrics = _as_dict(_as_dict(baselines.get("equal_weight")).get("metrics"))
         if candidate_metrics and equal_weight_metrics:
             candidate_total_return = _coerce_float(candidate_metrics.get("total_return"))
             equal_total_return = _coerce_float(equal_weight_metrics.get("total_return"))
@@ -240,11 +218,11 @@ def build_baseline_delta(
             ),
         }
 
-    statuses = {str(out["equal_weight"].get("status")), str(out["incumbent"].get("status"))}
+    equal_weight_out = _as_dict(out.get("equal_weight"))
+    incumbent_out = _as_dict(out.get("incumbent"))
+    statuses = {str(equal_weight_out.get("status")), str(incumbent_out.get("status"))}
     out["status"] = "ready" if "ready" in statuses else "partial"
-    out["summary_line"] = (
-        f"{out['equal_weight']['summary_line']} {out['incumbent']['summary_line']}"
-    ).strip()
+    out["summary_line"] = f"{equal_weight_out.get('summary_line', '')} {incumbent_out.get('summary_line', '')}".strip()
     return out
 
 
@@ -272,14 +250,12 @@ def build_multi_window_consistency(
             obj = _read_json(path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             continue
-        results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
-        node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
-        if not isinstance(node, dict):
-            continue
-        baselines = node.get("baselines") if isinstance(node.get("baselines"), dict) else {}
-        equal_weight = baselines.get("equal_weight") if isinstance(baselines.get("equal_weight"), dict) else {}
-        candidate_metrics = node.get("candidate", {}).get("metrics") if isinstance(node.get("candidate"), dict) else {}
-        equal_weight_metrics = equal_weight.get("metrics") if isinstance(equal_weight.get("metrics"), dict) else {}
+        results = _as_dict(obj.get("results"))
+        node = _as_dict(results.get(result_key))
+        baselines = _as_dict(node.get("baselines"))
+        equal_weight = _as_dict(baselines.get("equal_weight"))
+        candidate_metrics = _as_dict(_as_dict(node.get("candidate")).get("metrics"))
+        equal_weight_metrics = _as_dict(equal_weight.get("metrics"))
         candidate_total_return = _coerce_float(candidate_metrics.get("total_return"))
         equal_weight_total_return = _coerce_float(equal_weight_metrics.get("total_return"))
         window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
@@ -340,11 +316,7 @@ def build_cross_seed_consistency(
             "summary_line": "缺少 training_runs 历史，暂时无法判断跨 seed 稳定性。",
         }
 
-    signature = (
-        manifest_meta.get("model_compatibility_signature")
-        if isinstance(manifest_meta.get("model_compatibility_signature"), dict)
-        else {}
-    )
+    signature = _as_dict(manifest_meta.get("model_compatibility_signature"))
     current_obs = str(
         manifest_meta.get("observation_schema_version")
         or manifest_meta.get("observation_profile")
@@ -365,8 +337,8 @@ def build_cross_seed_consistency(
             continue
         if str(manifest.get("trader_type") or "").strip() != str(trader):
             continue
-        meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-        meta_signature = meta.get("model_compatibility_signature") if isinstance(meta.get("model_compatibility_signature"), dict) else {}
+        meta = _as_dict(manifest.get("metadata"))
+        meta_signature = _as_dict(meta.get("model_compatibility_signature"))
         if current_obs and str(meta.get("observation_schema_version") or "").strip() != current_obs:
             continue
         if current_feature_set and str(meta.get("feature_set_id") or "").strip() != current_feature_set:
@@ -380,12 +352,14 @@ def build_cross_seed_consistency(
         seed_value = manifest.get("seed")
         if seed_value is None:
             seed_value = meta.get("seed")
+        if seed_value is None:
+            continue
         try:
             seed = int(seed_value)
         except (TypeError, ValueError, OverflowError):
             continue
-        metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
-        evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+        metrics = _as_dict(manifest.get("metrics"))
+        evalm = _as_dict(metrics.get("eval"))
         row = {
             "seed": seed,
             "run_id": str(manifest.get("run_id") or ""),
@@ -408,7 +382,7 @@ def build_cross_seed_consistency(
         }
 
     def _spread(key: str) -> float | None:
-        values = [float(row[key]) for row in rows if _coerce_float(row.get(key)) is not None]
+        values = [value for row in rows if (value := _coerce_float(row.get(key))) is not None]
         if len(values) < 2:
             return None
         return max(values) - min(values)
@@ -430,7 +404,7 @@ def build_cross_seed_consistency(
         "sample_runs": len(rows),
         "seed_list": sorted(int(seed) for seed in latest_by_seed.keys()),
         "metric_spread": {
-            key: round(float(value), 6) if _coerce_float(value) is not None else None
+            key: round(float(value), 6) if value is not None else None
             for key, value in metric_spread.items()
         },
         "summary_line": (
@@ -449,7 +423,7 @@ def build_market_stage_fit_facts(
     multi_window_consistency: dict[str, Any],
     cross_seed_consistency: dict[str, Any],
 ) -> dict[str, Any]:
-    equal_weight = baseline_delta.get("equal_weight") if isinstance(baseline_delta.get("equal_weight"), dict) else {}
+    equal_weight = _as_dict(baseline_delta.get("equal_weight"))
     current_delta = _coerce_float(equal_weight.get("total_return_delta"))
     multi_status = str(multi_window_consistency.get("status") or "").strip()
     cross_status = str(cross_seed_consistency.get("status") or "").strip()
@@ -528,9 +502,9 @@ def build_plan_input_consistency_facts(
         window_end_day=_date.fromisoformat(latest_window_end),
         trader_types=["default", str(trader)],
     )
-    by_trader = snapshot.get("by_trader") if isinstance(snapshot.get("by_trader"), dict) else {}
+    by_trader = _as_dict(snapshot.get("by_trader"))
     trader_key = str(trader) if str(trader) in by_trader else "default" if "default" in by_trader else ""
-    node = by_trader.get(trader_key) if isinstance(by_trader.get(trader_key), dict) else {}
+    node = _as_dict(by_trader.get(trader_key))
     trader_status = str(node.get("status") or snapshot.get("status") or "unknown")
     global_status = str(snapshot.get("status") or "unknown")
     stale_traders = [str(x) for x in (snapshot.get("stale_traders") or []) if str(x).strip()]

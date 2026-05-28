@@ -11,14 +11,18 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Any
+from typing import Any, cast
 
 from share.types import DataType
 from zservices.data.data_download_web_service import DataDownloadWebService
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _short(payload: dict[str, Any]) -> dict[str, Any]:
-    global_results = payload.get("global_results") if isinstance(payload.get("global_results"), dict) else {}
+    global_results = _as_dict(payload.get("global_results"))
     return {
         "status": payload.get("status"),
         "message": "本工具只归档当前快照，不补伪历史。",
@@ -34,13 +38,14 @@ def main() -> int:
     parser.add_argument("--years", type=float, default=0.01, help="保持与 scheduler 同口径的小正数即可。")
     args = parser.parse_args()
 
-    svc = DataDownloadWebService()
+    svc = cast(Any, DataDownloadWebService)()
     payload = svc.download_initial_data(
         years=max(float(args.years), 0.01),
         data_types=[DataType.THS_INDEX, DataType.THS_MEMBER],
     )
-    print(json.dumps(_short(payload), ensure_ascii=False, indent=2))
-    return 0 if str(payload.get("status") or "") == "success" else 1
+    payload_dict = _as_dict(payload)
+    print(json.dumps(_short(payload_dict), ensure_ascii=False, indent=2))
+    return 0 if str(payload_dict.get("status") or "") == "success" else 1
 
 
 if __name__ == "__main__":

@@ -1040,6 +1040,113 @@ def test_main_parallel_child_failure_marks_batch_failed(monkeypatch, tmp_path, c
     assert last_payload["reason"] == "child_batch_failed"
 
 
+def test_main_serial_parent_publishes_live_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500},'
+            '"trend":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+
+    upserts: list[dict[str, object]] = []
+    removes: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        mod,
+        "upsert_active_training_task",
+        lambda **kwargs: upserts.append(dict(kwargs)) or dict(kwargs.get("payload") or {}),
+    )
+    monkeypatch.setattr(
+        mod,
+        "remove_active_training_task",
+        lambda **kwargs: removes.append(dict(kwargs)),
+    )
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(mod, "_acquire_trader_locks", lambda **kwargs: ([], {}, None))
+    monkeypatch.setattr(
+        mod,
+        "_collect_local_index_daily_coverage",
+        lambda **kwargs: {
+            "dataset_dir": "trad_data/unified/raw/index/daily",
+            "exists": True,
+            "snapshot_file_count": 3,
+            "oldest_trade_date": "20260320",
+            "latest_trade_date": "20260322",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"ready": True, "status": "ready", "effective_source": "cache_hit"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "ready",
+            "requested_symbols": 240,
+            "loaded_symbols": 235,
+            "missing_symbols": 5,
+            "wall_seconds": 4.5,
+            "per_trader": {},
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": f"rl_{kwargs['trader_type']}_test_1",
+            "manifest_path": f"runtime_data/training_runs/rl_{kwargs['trader_type']}_test_1/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable,trend",
+            "--max-parallel-traders",
+            "1",
+            "--as-of-date",
+            "2026-03-22",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    assert len(upserts) >= 5
+    batch_started_payload = dict(upserts[0].get("payload") or {})
+    assert batch_started_payload["last_event"] == "batch_started"
+    stable_started_payload = dict(upserts[1].get("payload") or {})
+    assert stable_started_payload["last_event"] == "trader_started"
+    assert stable_started_payload["active_traders"] == ["stable"]
+    assert stable_started_payload["completed_units"] == 0
+    stable_completed_payload = dict(upserts[2].get("payload") or {})
+    assert stable_completed_payload["last_event"] == "trader_completed"
+    assert stable_completed_payload["active_traders"] == ["trend"]
+    assert stable_completed_payload["completed_units"] == 1
+    trend_completed_payload = dict(upserts[4].get("payload") or {})
+    assert trend_completed_payload["last_event"] == "trader_completed"
+    assert trend_completed_payload["active_traders"] == []
+    assert trend_completed_payload["completed_units"] == 2
+    assert len(removes) == 1
+
+
 def test_main_inner_child_run_does_not_publish_active_task(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

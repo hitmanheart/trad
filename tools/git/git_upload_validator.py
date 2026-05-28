@@ -9,7 +9,7 @@ from pathlib import Path
 from create_backup import ProjectBackup
 
 
-def validate_git_upload():
+def validate_git_upload() -> bool:
     """éªè¯Gitä¸ä¼ æä»¶æ¯å¦ç¬¦åå¤ä»½èæ¬çæé¤è§å"""
     print("ð Gitä¸ä¼ æä»¶éªè¯å·¥ä½")
     print("=" * 50)
@@ -39,7 +39,7 @@ def validate_git_upload():
     return True
 
 
-def get_git_tracked_files():
+def get_git_tracked_files() -> set[Path]:
     """è·åGitè·è¸ªçæææä»¶"""
     import subprocess
 
@@ -60,7 +60,7 @@ def get_git_tracked_files():
         return set()
 
 
-def create_git_upload_guide():
+def create_git_upload_guide() -> None:
     """åå»ºGitä¸ä¼ æå"""
     print("\nð Gitä¸ä¼ ä½ä¸æå")
     print("=" * 50)
@@ -80,12 +80,12 @@ def create_git_upload_guide():
     print("   - é¿åäºå¾å¤ä¸ä¸ä¼ æä»¶çRuffæ£æ¥")
 
 
-def validate_git_files():
+def validate_git_files() -> bool:
     """éªè¯Gitæä»¶éç½®"""
     return validate_git_upload()
 
 
-def main():
+def main() -> None:
     """ä¸»å½æ°"""
     if not validate_git_files():
         print("\nâ åç°é®é¢ï¼å»ºè®®ä¿®å¤.gitignoreæä»¶")
@@ -97,7 +97,7 @@ def main():
         print("\nâ Gitéç½®æ­£å¸¸ï¼å¯ä»¥ç´æ¥ä½¿ç¨Trae IDEçæäº¤åè½")
 
 
-def fix_gitignore():
+def fix_gitignore() -> None:
     """èªå¨ä¿®å¤.gitignoreæä»¶"""
     gitignore_path = Path(".gitignore")
 

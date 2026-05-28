@@ -32,6 +32,10 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_float(value: Any) -> float | None:
     try:
         if value is None:
@@ -67,7 +71,7 @@ def _load_breadth_history_map(history_dir: Path) -> dict[str, float]:
 
 def _load_positions(snapshot_path: Path) -> dict[str, dict[str, Any]]:
     payload = _read_json(snapshot_path) or {}
-    positions = payload.get("positions") if isinstance(payload.get("positions"), dict) else {}
+    positions = _as_dict(payload.get("positions"))
     out: dict[str, dict[str, Any]] = {}
     for sym, row in positions.items():
         if not isinstance(row, dict):
@@ -81,10 +85,10 @@ def _load_positions(snapshot_path: Path) -> dict[str, dict[str, Any]]:
 
 def _load_market_ctx(plan_path: Path) -> str:
     payload = _read_json(plan_path) or {}
-    diagnostics = payload.get("diagnostics") if isinstance(payload.get("diagnostics"), dict) else {}
-    tp = diagnostics.get("trading_policy") if isinstance(diagnostics.get("trading_policy"), dict) else {}
-    cont = tp.get("continuation_shadow_v1") if isinstance(tp.get("continuation_shadow_v1"), dict) else {}
-    ctx = cont.get("market_regime_4state_context") if isinstance(cont.get("market_regime_4state_context"), dict) else {}
+    diagnostics = _as_dict(payload.get("diagnostics"))
+    tp = _as_dict(diagnostics.get("trading_policy"))
+    cont = _as_dict(tp.get("continuation_shadow_v1"))
+    ctx = _as_dict(cont.get("market_regime_4state_context"))
     return str(ctx.get("bucket_4_state") or "unknown")
 
 
@@ -126,10 +130,11 @@ def _classify(*, pullback_quality: float | None, distribution_risk_score: float 
 
 def _future_stats(rows: list[dict[str, Any]], horizon: int) -> dict[str, Any]:
     key = str(int(horizon))
-    ready = [row for row in rows if isinstance(((row.get("future") or {}).get(key)), dict) and ((row.get("future") or {}).get(key) or {}).get("status") == "ready"]
-    returns = [_safe_float(((row.get("future") or {}).get(key) or {}).get("future_return")) for row in ready]
-    drawdowns = [_safe_float(((row.get("future") or {}).get(key) or {}).get("future_max_drawdown")) for row in ready]
-    runups = [_safe_float(((row.get("future") or {}).get(key) or {}).get("future_max_runup")) for row in ready]
+    future_rows = [_as_dict(_as_dict(row.get("future")).get(key)) for row in rows]
+    ready = [future for future in future_rows if future.get("status") == "ready"]
+    returns = [_safe_float(future.get("future_return")) for future in ready]
+    drawdowns = [_safe_float(future.get("future_max_drawdown")) for future in ready]
+    runups = [_safe_float(future.get("future_max_runup")) for future in ready]
     return {
         "sample_count": int(len(ready)),
         "avg_return": _mean(returns),
@@ -204,8 +209,8 @@ def _build_window_row(
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for sym, pos in sorted(held_symbols.items()):
-        row = structure_by_symbol.get(sym) if isinstance(structure_by_symbol.get(sym), dict) else {}
-        scores = row.get("structure_scores") if isinstance(row.get("structure_scores"), dict) else {}
+        row = _as_dict(structure_by_symbol.get(sym))
+        scores = _as_dict(row.get("structure_scores"))
         pullback_quality = _safe_float(scores.get("pullback_quality"))
         distribution_risk_score = _safe_float(scores.get("distribution_risk_score"))
         tier, reasons = _classify(
@@ -224,7 +229,7 @@ def _build_window_row(
                 "reasons": reasons,
                 "pullback_quality": pullback_quality,
                 "distribution_risk_score": distribution_risk_score,
-                "future": dict(row.get("future") or {}),
+                "future": _as_dict(row.get("future")),
                 "structure_label": row.get("structure_label"),
                 "risk_flags": list(row.get("risk_flags") or []),
             }
@@ -240,8 +245,8 @@ def _analyze_sandbox(
     horizons: list[int],
 ) -> dict[str, Any]:
     payload = _read_json(sandbox_root / "held_action_replay_sandbox_last.json") or {}
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    inputs = _as_dict(payload.get("inputs"))
+    artifacts = _as_dict(payload.get("artifacts"))
     stock_daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
     stock_behavior_root = Path("trad_data/unified/derived/stock_behavior/daily")
     breadth_history_dir = Path("runtime_data/market_breadth_daily_history")

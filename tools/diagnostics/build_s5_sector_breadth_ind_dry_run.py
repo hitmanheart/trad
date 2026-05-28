@@ -41,6 +41,13 @@ def _safe_float(value: Any) -> float | None:
     return out if np.isfinite(out) else None
 
 
+def _rolling_mean(series: pd.Series[Any], *, window: int) -> pd.Series[Any]:
+    numeric = pd.to_numeric(series, errors="coerce")
+    if isinstance(numeric, pd.Series):
+        return numeric.rolling(window=int(window), min_periods=1).mean()
+    return pd.Series([np.nan] * len(series), index=series.index)
+
+
 def _date_from_name(path: Path, prefix: str) -> str:
     name = path.name
     if prefix and name.startswith(prefix):
@@ -290,10 +297,10 @@ def build_s5_sector_breadth_ind_dry_run(
     if not all_rows.empty:
         all_rows = all_rows.sort_values(["sector_code", "as_of_date"]).copy()
         all_rows["breadth_ind_3d"] = all_rows.groupby("sector_code")["breadth_ind"].transform(
-            lambda s: pd.to_numeric(s, errors="coerce").rolling(window=3, min_periods=1).mean()
+            lambda s: _rolling_mean(s, window=3)
         )
         all_rows["breadth_ind_5d"] = all_rows.groupby("sector_code")["breadth_ind"].transform(
-            lambda s: pd.to_numeric(s, errors="coerce").rolling(window=5, min_periods=1).mean()
+            lambda s: _rolling_mean(s, window=5)
         )
         all_rows["breadth_ind_trend_3v5"] = all_rows["breadth_ind_3d"] - all_rows["breadth_ind_5d"]
 
@@ -377,20 +384,19 @@ def _records_for_output(frame: pd.DataFrame) -> list[dict[str, Any]]:
     ]
     rows: list[dict[str, Any]] = []
     for _, row in frame[fields].iterrows():
-        rows.append(
-            {
-                key: (
-                    None
-                    if pd.isna(row.get(key))
-                    else float(row.get(key))
-                    if key.startswith("breadth") or key == "sector_pct_change"
-                    else int(row.get(key))
-                    if key in {"member_count", "valid_member_count", "up_count", "down_count", "flat_count"}
-                    else str(row.get(key))
-                )
-                for key in fields
-            }
-        )
+        out_row: dict[str, Any] = {}
+        for key in fields:
+            value = row.get(key)
+            if pd.isna(value):
+                out_row[key] = None
+            elif key.startswith("breadth") or key == "sector_pct_change":
+                out_row[key] = _safe_float(value)
+            elif key in {"member_count", "valid_member_count", "up_count", "down_count", "flat_count"}:
+                numeric = _safe_float(value)
+                out_row[key] = int(numeric) if numeric is not None else None
+            else:
+                out_row[key] = str(value)
+        rows.append(out_row)
     return rows
 
 

@@ -35,7 +35,10 @@ class IRefreshManager(ABC):
 
     @abstractmethod
     def register_component(
-        self, component_id: str, refresh_func: Callable, conditions: list[RefreshCondition]
+        self,
+        component_id: str,
+        refresh_func: Callable[..., Any],
+        conditions: list[RefreshCondition],
     ) -> None:
         """注册需要刷新的组件
 

@@ -405,6 +405,43 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
         },
     )
     _write_json(
+        tmp_path / "runtime_data" / "test" / "tmp" / "theme_structure_research_readout_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "member_window_segment": "safe",
+            "member_snapshot_anchor_date": "2026-03-01",
+            "member_lookahead_risk": "low",
+            "theme_structure_status": "localized_resilience",
+            "theme_structure_reason": "全市场偏弱，但少数主题仍有价格和资金承接。",
+            "theme_structure_confidence": "medium",
+            "theme_structure_brief_preview": {
+                "schema_version": "theme_structure_brief_preview_v1",
+                "status": "ready",
+                "as_of_date": as_of,
+                "theme_structure_status": "localized_resilience",
+                "theme_structure_reason": "全市场偏弱，但少数主题仍有价格和资金承接。",
+                "theme_structure_confidence": "medium",
+                "themes": [
+                    {
+                        "theme_type": "concept",
+                        "theme_name": "黄金概念",
+                        "daily_pct_change": 1.56,
+                        "net_amount": 64.0,
+                        "theme_read": "flow_supported_rebound",
+                        "confidence": "medium",
+                    }
+                ],
+                "confidence": "medium",
+                "evidence": {"market_breadth": 0.527, "sector_heat_resonance_score": 0.6},
+                "risk_flags": ["not_diffusion_confirmed"],
+                "input_data_freshness": {"market_breadth_as_of_date": as_of},
+            },
+        },
+    )
+    _write_json(
         tmp_path / "runtime_data" / "test" / "stock_selection_quality_last.json",
         {
             "quality_run_id": "selector_quality_demo",
@@ -710,6 +747,16 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert "orders" in structure_intent["forbidden_uses"]
     assert str(out["input_sources"]["structure_intent_report"]).endswith(
         "runtime_data/tmp/structure_intent_report_last.json"
+    )
+    theme_structure = out["theme_structure_brief"]
+    assert theme_structure["status"] == "ready"
+    assert theme_structure["theme_structure_status"] == "localized_resilience"
+    assert theme_structure["member_window_segment"] == "safe"
+    assert theme_structure["theme_count"] == 1
+    assert theme_structure["themes"][0]["theme_name"] == "黄金概念"
+    assert "orders" in theme_structure["forbidden_uses"]
+    assert str(out["input_sources"]["theme_structure_research_readout"]).endswith(
+        "runtime_data/tmp/theme_structure_research_readout_last.json"
     )
     repair_priority = out["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"
@@ -1145,6 +1192,7 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     assert "market_breadth_daily_history" in str(out["input_sources"]["market_breadth_daily"])
     assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
     assert out["structure_intent_research_summary"]["status"] == "missing"
+    assert out["theme_structure_brief"]["status"] == "missing"
 
 
 def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(tmp_path: Path, monkeypatch) -> None:
@@ -1198,3 +1246,4 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
     assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
     assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")
     assert out["structure_intent_research_summary"]["status"] == "missing"
+    assert out["theme_structure_brief"]["status"] == "missing"

@@ -176,7 +176,7 @@ class ArchitectureGuidanceChecker:
         return recommendations
 
 
-def main():
+def main() -> int:
     """Main entry point"""
     try:
         project_root = Path(__file__).parent.parent.resolve()
@@ -210,4 +210,4 @@ def main():
 
 
 if __name__ == "__main__":
-    exit(main())
+    raise SystemExit(main())

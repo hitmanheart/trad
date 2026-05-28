@@ -15,6 +15,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 
 # 需要跟踪的源码目录（与你项目结构一致即可）
 SRC_DIRS = ("core", "services", "app", "quant")
@@ -38,16 +39,16 @@ IGNORE_PATTERNS = (
 )
 
 
-def _run(cmd):
+def _run(cmd: Sequence[str]) -> str:
     return subprocess.check_output(cmd, text=True).strip()
 
 
-def changed_files_cached():
+def changed_files_cached() -> list[str]:
     out = _run(["git", "diff", "--cached", "--name-only"])
     return [f for f in out.splitlines() if f.strip()]
 
 
-def last_commit_message():
+def last_commit_message() -> str:
     # staged commit message (not yet committed); fallback to last commit
     try:
         _run(["git", "var", "GIT_INDEX_FILE"])  # probe stage; not portable in all cases
@@ -90,7 +91,7 @@ def suggest_test_path(src_path: str) -> str:
     return str(target)
 
 
-def main():
+def main() -> None:
     files = changed_files_cached()
     if not files:
         sys.exit(0)

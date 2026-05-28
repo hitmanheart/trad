@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from typing import Any
 
 from share.contracts.stock_selection_feature_supply_registry import get_stock_selection_feature_supply_registry
 
 
-def _provider_bucket() -> dict[str, list[dict]]:
+def _provider_bucket() -> dict[str, list[dict[str, Any]]]:
     registry = get_stock_selection_feature_supply_registry()
-    bucket: dict[str, list[dict]] = defaultdict(list)
+    bucket: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in registry.values():
         bucket[str(item["source_provider"])].append(item)
     return bucket

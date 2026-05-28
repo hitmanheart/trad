@@ -7,22 +7,26 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def test_build_market_breadth_daily_cli_passes_no_write_and_paths(monkeypatch) -> None:
+def test_build_market_breadth_daily_cli_passes_no_write_and_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_breadth_daily")
     captured: dict[str, object] = {}
 
     def _fake_generate_market_breadth_daily_report(
         *,
-        as_of_date,
-        stock_daily_dir,
-        sector_daily_dir,
-        market_env_daily_facts_pointer,
-        output_root,
-        write,
-        config,
-    ):
+        as_of_date: str,
+        stock_daily_dir: Path,
+        sector_daily_dir: Path,
+        market_env_daily_facts_pointer: Path,
+        output_root: Path,
+        write: bool,
+        config: Any,
+    ) -> dict[str, object]:
         captured["as_of_date"] = as_of_date
         captured["stock_daily_dir"] = str(stock_daily_dir)
         captured["sector_daily_dir"] = str(sector_daily_dir)

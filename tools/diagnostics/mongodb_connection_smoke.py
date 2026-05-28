@@ -6,11 +6,12 @@
 """
 
 import sys
+from typing import Any
 
 sys.path.insert(0, "/app")
 
 
-def test_mongodb_connection():
+def test_mongodb_connection() -> bool:
     """测试MongoDB连接"""
     print("=" * 60)
     print("测试MongoDB连接和任务创建")
@@ -20,7 +21,7 @@ def test_mongodb_connection():
         from zservices.jobs.task_queue_manager import get_task_queue_manager
 
         print("\n1. 获取TaskQueueManager...")
-        task_manager = get_task_queue_manager()
+        task_manager: Any = get_task_queue_manager()
         print(f"✅ TaskQueueManager 已获取: {task_manager}")
 
         print("\n2. 创建测试任务...")

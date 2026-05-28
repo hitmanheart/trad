@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).parent.parent))
 
@@ -37,8 +38,9 @@ def _resolve_meta_path(data_type: DataType) -> Path:
     return candidates[0]
 
 
-def _load_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+def _load_json(path: Path) -> dict[str, Any]:
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    return obj if isinstance(obj, dict) else {}
 
 
 def _print_one(mm: MetadataManager, data_type: DataType, *, sample_key: str | None = None) -> None:

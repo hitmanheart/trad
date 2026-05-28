@@ -38,6 +38,14 @@ def _pick_first_non_empty(*vals: Any) -> str | None:
     return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _call_tool_main(*, argv: list[str], entrypoint: Any) -> int:
     old_argv = list(sys.argv)
     try:
@@ -91,7 +99,7 @@ def _run_weekly_progress_step(args: argparse.Namespace) -> dict[str, Any]:
         min_weeks_target=int(args.progress_min_weeks_target),
         write=(not bool(args.no_write)),
     )
-    summary = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    summary = _as_dict(rep.get("summary"))
     return {
         "status": str(rep.get("status") or "unknown"),
         "min_weeks_target": int(args.progress_min_weeks_target),
@@ -122,8 +130,8 @@ def _run_calibration_step(args: argparse.Namespace) -> tuple[dict[str, Any], dic
         ),
         write=(not bool(args.no_write)),
     )
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    inputs = rep.get("inputs") if isinstance(rep.get("inputs"), dict) else {}
+    diag = _as_dict(rep.get("diagnostics"))
+    inputs = _as_dict(rep.get("inputs"))
     summary = {
         "status": str(diag.get("status") or rep.get("status") or "unknown"),
         "reason": str(diag.get("reason") or "") or None,
@@ -131,11 +139,9 @@ def _run_calibration_step(args: argparse.Namespace) -> tuple[dict[str, Any], dic
         "ready_for_paper_enforce": bool(diag.get("ready_for_paper_enforce")),
         "window_end_latest": str(inputs.get("window_end_latest") or "") or None,
         "n_samples_total": diag.get("n_samples_total"),
-        "samples_by_horizon": dict(diag.get("samples_by_horizon")) if isinstance(diag.get("samples_by_horizon"), dict) else {},
-        "paper_ready_horizons": list(diag.get("paper_ready_horizons") or []),
-        "paper_samples_by_horizon": dict(diag.get("paper_samples_by_horizon"))
-        if isinstance(diag.get("paper_samples_by_horizon"), dict)
-        else {},
+        "samples_by_horizon": _as_dict(diag.get("samples_by_horizon")),
+        "paper_ready_horizons": _as_list(diag.get("paper_ready_horizons")),
+        "paper_samples_by_horizon": _as_dict(diag.get("paper_samples_by_horizon")),
     }
     return rep, summary
 
@@ -161,8 +167,8 @@ def _run_posterior_step(args: argparse.Namespace) -> tuple[dict[str, Any], dict[
         ),
         write=(not bool(args.no_write)),
     )
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    governed = rep.get("governed") if isinstance(rep.get("governed"), dict) else {}
+    diag = _as_dict(rep.get("diagnostics"))
+    governed = _as_dict(rep.get("governed"))
     summary = {
         "status": str(diag.get("status") or rep.get("status") or "unknown"),
         "reason": str(diag.get("reason") or "") or None,
@@ -193,8 +199,8 @@ def _run_mode_policy_step(
             "compare_batch_last_path": str(compare_path).replace("\\", "/"),
         }
 
-    calibration_inputs = calibration_rep.get("inputs") if isinstance((calibration_rep or {}).get("inputs"), dict) else {}
-    posterior_governed = posterior_rep.get("governed") if isinstance((posterior_rep or {}).get("governed"), dict) else {}
+    calibration_inputs = _as_dict(_as_dict(calibration_rep).get("inputs"))
+    posterior_governed = _as_dict(_as_dict(posterior_rep).get("governed"))
     as_of_date = _pick_first_non_empty(
         args.policy_as_of_date,
         args.end_day,
@@ -213,10 +219,10 @@ def _run_mode_policy_step(
         write=(not bool(args.no_write)),
         context={"tool": "refresh_bayes_evidence_closure"},
     )
-    diagnostics = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
-    decision = rep.get("decision") if isinstance(rep.get("decision"), dict) else {}
-    evidence = rep.get("evidence") if isinstance(rep.get("evidence"), dict) else {}
-    usage_contract = rep.get("usage_contract") if isinstance(rep.get("usage_contract"), dict) else {}
+    diagnostics = _as_dict(rep.get("diagnostics"))
+    decision = _as_dict(rep.get("decision"))
+    evidence = _as_dict(rep.get("evidence"))
+    usage_contract = _as_dict(rep.get("usage_contract"))
     return {
         "status": str(rep.get("status") or diagnostics.get("status") or "unknown"),
         "reason": str(decision.get("reason_human") or decision.get("reason") or diagnostics.get("reason") or "") or None,

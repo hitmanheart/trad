@@ -11,26 +11,27 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 
 
-def _load_tool_module() -> object:
+def _load_tool_module() -> Any:
     tool_path = Path("tools/checks/check_index_minute_30m_backfill_plan.py").resolve()
     spec = importlib.util.spec_from_file_location("check_index_minute_30m_backfill_plan", str(tool_path))
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     return mod
 
 
 def test_backfill_plan_uses_fixed_four_symbols_and_does_not_download(tmp_path: Path) -> None:
     tool = _load_tool_module()
 
-    plan = tool.build_backfill_plan(  # type: ignore[attr-defined]
+    plan = tool.build_backfill_plan(
         raw_root=tmp_path / "raw",
         metadata_root=tmp_path / "metadata",
         as_of_date=date(2026, 5, 22),
@@ -48,7 +49,7 @@ def test_backfill_plan_uses_fixed_four_symbols_and_does_not_download(tmp_path: P
 def test_backfill_segments_respect_row_cap() -> None:
     tool = _load_tool_module()
 
-    segments = tool.build_backfill_segments(  # type: ignore[attr-defined]
+    segments = tool.build_backfill_segments(
         start=date(2026, 1, 1),
         end=date(2026, 3, 31),
         max_rows_per_request=160,
@@ -95,7 +96,7 @@ def test_backfill_plan_reads_existing_csv_and_metadata(tmp_path: Path) -> None:
     mm.save(DataType.INDEX_MINUTE_30M)
 
     tool = _load_tool_module()
-    plan = tool.build_backfill_plan(  # type: ignore[attr-defined]
+    plan = tool.build_backfill_plan(
         raw_root=raw_root,
         metadata_root=metadata_root,
         as_of_date=date(2026, 5, 22),
@@ -111,10 +112,10 @@ def test_backfill_plan_reads_existing_csv_and_metadata(tmp_path: Path) -> None:
     assert plan["ready_count"] == 1
 
 
-def test_backfill_plan_cli_outputs_json(tmp_path: Path, capsys) -> None:
+def test_backfill_plan_cli_outputs_json(tmp_path: Path, capsys: Any) -> None:
     tool = _load_tool_module()
 
-    code = tool.main(  # type: ignore[attr-defined]
+    code = tool.main(
         [
             "--raw-root",
             str(tmp_path / "raw"),

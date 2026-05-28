@@ -377,7 +377,7 @@ class ArchitectureCIIntegration:
             return "warning", 0  # Warning but not failing
         return "passed", 0
 
-    def _output_ci_results(self, results: dict[str, Any]):
+    def _output_ci_results(self, results: dict[str, Any]) -> None:
         """Output CI check results"""
         summary = results["summary"]
         ci_status = results["ci_status"]
@@ -413,7 +413,7 @@ class ArchitectureCIIntegration:
         print("=" * 60)
 
 
-def main():
+def main() -> None:
     """Main function"""
     ci_integration = ArchitectureCIIntegration()
     results = ci_integration.run_ci_checks()

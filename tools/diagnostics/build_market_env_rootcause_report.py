@@ -20,10 +20,14 @@ from zservices.market_env.market_env_rootcause_report_service import (
 )
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _short(payload: dict[str, Any]) -> dict[str, Any]:
-    compare = payload.get("compare_profiles") if isinstance(payload.get("compare_profiles"), dict) else {}
-    cluster = payload.get("cluster_quality_comparison") if isinstance(payload.get("cluster_quality_comparison"), dict) else {}
-    ablation = payload.get("feature_ablation_comparison") if isinstance(payload.get("feature_ablation_comparison"), dict) else {}
+    compare = _dict_or_empty(payload.get("compare_profiles"))
+    cluster = _dict_or_empty(payload.get("cluster_quality_comparison"))
+    ablation = _dict_or_empty(payload.get("feature_ablation_comparison"))
     return {
         "status": payload.get("status"),
         "run_id": payload.get("run_id"),

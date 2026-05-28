@@ -1358,7 +1358,7 @@ def score_candidates_with_lgbm_ranker(
             )
             style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
             style_fit_score = _clip01(style_fit_prediction.get("score"))
-            style_fit_source = "missing_supervised_shadow_model"
+            style_fit_source = "missing_supervised_shadow_model_degraded_read"
             style_fit_raw_model_score = None
             style_fit_raw_percentile = None
             style_fit_calibration_mode = ""

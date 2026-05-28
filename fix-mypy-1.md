@@ -13,37 +13,52 @@
 ## 1. 当前结论
 
 - 问题存在：当前默认 `mypy --strict .` 会读取根目录 `mypy.ini`，但 `mypy.ini` 设置了 `ignore_errors = True`。
-- 当前禁用的 `error_code` 数量是 14 个，不是 17 个：
+- 当前禁用的 `error_code` 数量已从 14 个收敛到 5 个，不是 17 个：
   - `no-untyped-def`
   - `no-untyped-call`
   - `type-arg`
   - `no-any-return`
-  - `attr-defined`
   - `var-annotated`
+- 因此，当前 mypy 只能视为迁移期弱门禁，不能视为全仓 strict 类型质量证明。
+- 已恢复第一波高价值 `error_code`：
+  - `return-value`
+  - `call-arg`
+  - `arg-type`
+  - `attr-defined`
+  - `override`
+  - `abstract`
+- 已恢复第二波 `error_code`：
   - `assignment`
   - `index`
-  - `arg-type`
-  - `override`
   - `misc`
-  - `call-arg`
-  - `return-value`
-  - `abstract`
-- 因此，当前 mypy 只能视为迁移期弱门禁，不能视为全仓 strict 类型质量证明。
+- 注意：全局 `ignore_errors = True` 仍未移除；本次恢复主要保证后续设置 `ignore_errors=False` 的文件不再默认吞掉这些错误，不能包装成全仓 strict 已完成。
 
 ## 2. 已验证事实
 
 - `README.md` 与 CI 原本都写成 `mypy --strict .`，容易让开发者误解为全仓 strict 已有效。
-- 当前同时存在两份 mypy 配置：
+- 曾经同时存在两份 mypy 配置：
   - `mypy.ini`：默认生效，当前是迁移期弱门禁。
-  - `pyproject.toml [tool.mypy]`：默认不会被 `mypy --strict .` 读取，因为根目录 `mypy.ini` 优先级更高；但它仍会在显式 `--config-file pyproject.toml` 或未来删除 `mypy.ini` 后改变行为。
-- 双源配置风险：
-  - 开发者可能误读 `pyproject.toml [tool.mypy]` 为当前正式配置。
-  - 批次 2 若直接用 `pyproject.toml` 做局部 strict，必须说明这是临时探测口径，不是默认 CI 口径。
-  - 在两份配置未对齐前，不允许删除 `mypy.ini`，否则 `pyproject.toml [tool.mypy]` 会隐式激活，门禁行为突变。
+  - `pyproject.toml [tool.mypy]`：曾作为显式 `--config-file pyproject.toml` 的 strict 对照口径，但默认不会被 `mypy --strict .` 读取。
+- 双源配置已收口（2026-05-27）：
+  - 已删除 `pyproject.toml [tool.mypy]`。
+  - 当前唯一长期 mypy 配置入口为 `mypy.ini`。
+  - 后续 strict 探测不再依赖第二份配置，改用无配置 CLI 口径。
 - Docker/app 对比验证：
   - `mypy --strict --config-file mypy.ini tools/replay_model_gate_v3.py`：通过。
-  - `mypy --strict --config-file pyproject.toml tools/replay_model_gate_v3.py`：报 29 个类型错误。
+  - 早期用 `mypy --strict --config-file pyproject.toml tools/replay_model_gate_v3.py`：报 29 个类型错误。
 - 这说明当前根目录 `mypy.ini` 会让真实类型错误不阻断。
+- 2026-05-27 第一波 `error_code` 恢复探测：
+  - 临时配置移除 `return-value/call-arg/arg-type/attr-defined/override/abstract` 后，Docker/app 对 `tools/checks`、`tools/diagnostics`、`config share` 的 `mypy --strict --no-incremental` 均通过。
+  - 进一步把临时配置的 `ignore_errors=True` 改为 `False` 后，`tools/checks` 27 个文件通过；`config share` 仍暴露 20 个真实类型错误，集中在 `arg-type`、`attr-defined`、`override`、`abstract` 等高价值类别。
+  - 结论：可以恢复第一波错误码，但不应同时移除全仓 `ignore_errors=True`。
+- 2026-05-27 默认入口清理：
+  - `mypy.ini files` 中移除当前不存在的 `scripts`、`api` 路径。
+  - 原因：默认 `mypy --strict --config-file mypy.ini` 会因不存在路径直接失败，无法作为迁移期门禁入口。
+  - 边界：只清理文件发现入口；不改变被真实存在目录覆盖的代码面，不改变业务运行行为。
+- 2026-05-27 第二波 `error_code` 恢复探测：
+  - 临时配置继续移除 `assignment/index/misc` 后，Docker/app 默认 `mypy --strict --no-incremental --config-file <temp>` 通过，覆盖 1601 个源文件。
+  - 同一临时配置下把 `ignore_errors=True` 改为 `False` 后，`tools/checks` 27 个文件通过，但 `tools/diagnostics` 仍暴露 170 个错误，集中在 JSON/dict 可空收窄、过期属性、局部赋值类型等问题。
+  - 结论：可以恢复第二波错误码，但仍不应移除全仓 `ignore_errors=True`。
 
 ## 3. 影响
 
@@ -64,14 +79,15 @@
   - 只读 report / validation / preflight 工具
   - cache 读取和 facts-only 辅助模块
 - 每批只选择少量文件，用 Docker/app 验证。
-- 双源治理纪律：
+- 配置治理纪律：
   - 短期以 `mypy.ini` 作为默认生效配置。
-  - `pyproject.toml [tool.mypy]` 只作为暴露真实类型问题的临时对照口径。
-  - 批次 3 前必须决定 `pyproject.toml [tool.mypy]` 的去留：删除、迁入 `mypy.ini`，或明确标注为 placeholder；不能长期保留两套有效配置口径。
+  - 不再恢复 `pyproject.toml [tool.mypy]`，避免重新形成双源配置。
+  - 后续若要新增 mypy 长期配置，只能写入 `mypy.ini`。
 - 推荐的局部严格路径：
   - 优先在 `mypy.ini` 内用 per-module / per-file 白名单逐步恢复严格检查。
-  - 不优先新增第二套 CI 命令，也不依赖 `pyproject.toml` 作为长期局部 strict 配置。
+  - 不优先新增第二套 CI 命令，也不依赖第二份配置作为长期局部 strict 配置。
   - 这样默认 `mypy --strict .` 可以逐步对白名单文件变强，同时其他未治理文件仍保持迁移期弱门禁。
+  - 白名单前探测命令统一为：`MYPYPATH=. mypy --strict --ignore-missing-imports --namespace-packages --explicit-package-bases --config-file /dev/null <file>`。
 
 ## 5. 批次计划
 
@@ -110,9 +126,10 @@
     - 处理：无需代码修改，已能通过 strict。
     - 相关测试：`tests/tools/test_check_index_minute_30m_backfill_plan.py`。
 - 严格口径：
-  - 探测命令：`mypy --strict --config-file pyproject.toml <file>`，用于暴露当前真实类型问题。
+  - 早期探测曾使用 `mypy --strict --config-file pyproject.toml <file>`。
+  - 配置收口后，探测命令改为：`MYPYPATH=. mypy --strict --ignore-missing-imports --namespace-packages --explicit-package-bases --config-file /dev/null <file>`。
   - 落地命令：已在 `mypy.ini` 增加局部严格白名单，并用 `mypy --strict --config-file mypy.ini tools/replay_model_gate_v3.py tools/checks/check_index_minute_30m_backfill_plan.py` 验收。
-  - 不把 `pyproject.toml [tool.mypy]` 作为长期默认门禁。
+  - 不恢复 `pyproject.toml [tool.mypy]`。
 - 验收：
   - Docker/app：ruff passed。
   - Docker/app：py_compile passed。
@@ -141,24 +158,24 @@
   - 扩展 A：只读类型权威/依赖检查。
     - `tools/checks/check_type_authority.py`
     - `tools/checks/check_dependencies.py`
-    - 结果：2 个文件均已通过 `pyproject.toml` strict 探测，并纳入 `mypy.ini` 局部严格白名单。
+    - 结果：2 个文件均已通过 strict 探测，并纳入 `mypy.ini` 局部严格白名单。
   - 扩展 B：随机性使用只读报告与闸门。
     - `tools/checks/random_usage_report.py`
     - `tools/checks/random_usage_gate.py`
-    - 结果：2 个文件均已通过 `pyproject.toml` strict 探测，并纳入 `mypy.ini` 局部严格白名单。
+    - 结果：2 个文件均已通过 strict 探测，并纳入 `mypy.ini` 局部严格白名单。
   - 扩展 C：只读扫描类工具。
     - `tools/checks/scan_large_py.py`
     - `tools/checks/scan_suspect_tests.py`
     - `tools/checks/scan_broken_init_imports.py`
-    - 结果：3 个文件均已通过 `pyproject.toml` strict 探测，并纳入 `mypy.ini` 局部严格白名单。
+    - 结果：3 个文件均已通过 strict 探测，并纳入 `mypy.ini` 局部严格白名单。
   - 扩展 D：数据状态只读诊断。
     - `tools/diagnostics/unified_metadata_recent_consistency_check.py`
     - `tools/diagnostics/mode_b_data_types_check.py`
     - `tools/diagnostics/datatype_fix_check.py`
-    - 结果：3 个文件均已通过 `pyproject.toml` strict 探测，并纳入 `mypy.ini` 局部严格白名单。
+    - 结果：3 个文件均已通过 strict 探测，并纳入 `mypy.ini` 局部严格白名单。
   - 扩展 E：兼容面只读诊断。
     - `tools/diagnostics/compat_surface_inventory.py`
-    - 结果：1 个文件已通过 `pyproject.toml` strict 探测，并纳入 `mypy.ini` 局部严格白名单。
+    - 结果：1 个文件已通过 strict 探测，并纳入 `mypy.ini` 局部严格白名单。
   - 本轮未纳入：
     - `tools/checks/check_tushare_token.py`
     - `tools/diagnostics/tushare_connection_check.py`
@@ -167,26 +184,550 @@
   - 只纳入 strict 已通过的文件。
   - 不为凑数修改仍有类型债的文件。
   - 不碰正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+- 2026-05-27 继续扩展 10 批：
+  - 扩展 F：小型检查工具注解收敛。
+    - `tools/checks/check_file_encoding.py`
+    - `tools/checks/baseline_check.py`
+    - 处理：补函数返回类型与 chardet 返回值收窄；不改变 CLI 行为。
+  - 扩展 G：metadata/storage 只读诊断。
+    - `tools/diagnostics/metadata_and_storage_check.py`
+    - 处理：补 JSON object 返回类型收窄。
+  - 扩展 H：Redis 只读状态报告。
+    - `tools/diagnostics/read_redis_readout_cache_status.py`
+    - 处理：补 dict 收窄辅助，避免可空 JSON / report 字段被误读。
+  - 扩展 I：cache 治理只读清单。
+    - `tools/diagnostics/cache_governance_inventory.py`
+    - 处理：补 dict 收窄辅助，避免可空 report 字段被误读。
+  - 扩展 J：启动性能只读烟测。
+    - `tools/diagnostics/app_startup_check.py`
+    - 处理：补函数类型与浮点累计类型。
+  - 扩展 K：trad_data 资产索引只读查询。
+    - `tools/diagnostics/query_trad_data_asset_index.py`
+    - 处理：补行记录类型。
+  - 扩展 L：context_hub 资产索引只读查询。
+    - `tools/diagnostics/query_context_hub_index.py`
+    - 处理：补 list 字段收窄。
+  - 扩展 M：云端复盘测试态落盘。
+    - `tools/diagnostics/materialize_cloud_review_result.py`
+    - 处理：补 validation JSON object 收窄。
+  - 扩展 N：compat Top10 报告。
+    - `tools/diagnostics/compat_migration_top10_report.py`
+    - 处理：补 inventory JSON object 收窄。
+  - 扩展 O：只读训练/页面性能诊断。
+    - `tools/diagnostics/read_market_env_shadow_training.py`
+    - `tools/diagnostics/page_load_performance_check.py`
+    - 处理：无需代码修改，已通过 strict。
+  - 结论：本轮按 10 批落地；其中扩展 O 合并 2 个已 strict 通过的只读诊断文件，没有强行改动高噪音候选。
+- 2026-05-27 配置收口：
+  - 删除 `pyproject.toml [tool.mypy]`。
+  - 默认长期配置入口收敛为 `mypy.ini`。
+  - 后续白名单前 strict 探测改用无配置 CLI 口径：`MYPYPATH=. mypy --strict --ignore-missing-imports --namespace-packages --explicit-package-bases --config-file <仅含 [mypy] 的临时配置> <file>`。
+- 2026-05-27 继续扩展 20 批：
+  - P01：`tools/checks/check_unified_download_dry_run.py`
+  - P02：`tools/checks/no_scripts_imports_gate.py`
+  - P03：`tools/checks/no_strategies_zservices_imports_gate.py`
+  - P04：`tools/checks/track_debt_code.py`
+  - P05：`tools/checks/utf8_protection_template.py`
+  - P06：`tools/diagnostics/build_structure_intent_phase1a_probe.py`
+  - P07：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`
+  - P08：`tools/diagnostics/cognitive_review_smoke.py`
+  - P09：`tools/pytest/coverage_improvement_plan.py`
+  - P10：`tools/syntax_check_ast.py`
+  - P11：`tools/trad_data_unified_snapshot_check.py`
+  - P12：`tools/report_model_versions.py`
+  - P13：`tools/diagnostics/build_style_fit_shadow_report.py`
+  - P14：`tools/diagnostics/build_structure_intent_research_readout.py`
+  - P15：`tools/checks/complexity_analyzer.py`
+  - P16：`tools/diagnostics/compat_shim_surface_report.py`
+  - P17：`tools/show_tmp_storage_summary.py`
+  - P18：`tools/architecture/architecture_improvement.py`
+  - P19：`tools/architecture/architecture_report.py`
+  - P20：`tools/pytest/parse_junit.py`
+  - 处理：其中 12 个文件无需代码修改；8 个文件只做类型注解或 JSON/dict 收窄。
+  - 边界：不触碰正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+  - P21：`tools/checks/check_tests_changed.py`
+  - P22：`tools/checks/fake_metrics_gate.py`
+  - P23：`tools/show_rl_training_progress.py`
+  - P24：`tools/architecture/architecture_ci_integration.py`、`tools/architecture/architecture_compliance_checker.py`
+  - P25：`tools/checks/observe_trading_plan_risk.py`、`tools/checks/check_position_sizing_auto_once.py`、`tools/checks/run_trading_plan_risk_obs.py`
+  - P26：`tools/diagnostics/build_context_hub_manifest.py`、`tools/diagnostics/build_cognitive_asset_manifest.py`、`tools/diagnostics/build_evaluation_asset_manifest.py`
+  - 处理：P21-P25 只补函数注解、移除过期 ignore、做 JSON/dict 字段收窄；P26 为已通过 strict 的 manifest 构建工具，仅纳入白名单。
+  - 边界：风险观察工具仍只写隔离目录或读取既有报告；未修改正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+  - P27：`tools/diagnostics/build_cloud_review_payload.py`
+  - P28：`tools/diagnostics/d1d2_evidence_chain_report.py`
+  - P29：`tools/diagnostics/build_buy_path_compression_trace.py`
+  - P30：`tools/diagnostics/backfill_unified_metadata_ssot.py`
+  - P31：`tools/diagnostics/build_market_breadth_daily.py`
+  - P32：`tools/diagnostics/build_market_env_shadow_validation.py`
+  - P33：`tools/diagnostics/build_rl_attribution.py`
+  - P34：`tools/diagnostics/build_research_account_snapshots.py`
+  - P35：`tools/diagnostics/build_rl_step_c_system_review.py`
+  - P36：`tools/diagnostics/build_profit_path_diagnostics.py`
+  - P37：`tools/diagnostics/build_held_action_score_report.py`
+  - P38：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
+  - P39：`tools/diagnostics/build_market_env_rootcause_report.py`
+  - P40：`tools/diagnostics/build_evidence_chain_freshness.py`
+  - P41：`tools/diagnostics/compare_raw_vs_formal_plan_smoke.py`
+  - P42：`tools/diagnostics/analyze_raw_vs_formal_by_regime_bucket.py`
+  - P43：`tools/diagnostics/analyze_raw_vs_formal_research.py`
+  - P44：`tools/diagnostics/build_raw_trader_plan_adapter_smoke.py`
+  - P45：`tools/pytest/testing/run_single_test.py`
+  - P46：`tools/pytest/testing/run_pytest.py`
+  - P47：`tools/pytest/testing/run_tests.py`
+  - 处理：本轮 21 个文件通过无配置 strict 探测；其中一部分本来已通过，一部分只做函数注解、泛型补全、JSON/dict/list 收窄和 `SystemExit` 出口收敛。
+  - 边界：仍限定在只读诊断、隔离研究输出、测试运行工具；未改变正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+  - P48：`tools/submit_max_position_size_offline_compare_request.py`
+  - P49：`tools/submit_exit_policy_offline_compare_request.py`
+  - P50：`tools/submit_trading_policy_tuning_batch_request.py`
+  - P51：`tools/submit_team_gate_long_window_compare_request.py`
+  - P52：`tools/submit_position_sizing_mode_offline_compare_request.py`
+  - P53：`tools/submit_phase0_offline_compare_request.py`
+  - P54：`tools/build_model_asset_retention_index.py`
+  - P55：`tools/generate_weekly_evidence_progress_once.py`
+  - P56：`tools/calibrate_score_return_once.py`
+  - P57：`tools/build_stock_selection_quality_weekly_rollup.py`
+  - P58：`tools/build_stock_selection_quality_regime_slice.py`
+  - P59：`tools/build_stock_selection_factor_governance.py`
+  - P60：`tools/trad_data_unified_snapshot_refresh.py`
+  - P61：`tools/run_rl_shadow_reset_diagnostic.py`
+  - P62：`tools/run_rl_periodic_scratch_challenger.py`
+  - P63：`tools/run_production_aligned_replay.py`
+  - P64：`tools/run_trader_plan_export_once.py`
+  - P65：`tools/replay_weekly_offline_eval_history.py`
+  - P66：`tools/replay_weekly_stock_selection_history.py`
+  - P67：`tools/adopt_stock_selector_lgbm_candidate.py`
+  - P68：`tools/backfill_trader_plans.py`
+  - P69：`tools/backfill_weekly_offline_eval_history.py`
+  - P70：`tools/cleanup_tmp_storage.py`
+  - P71：`tools/cleanup_rl_training_artifacts.py`
+  - 处理：本轮 24 个文件均已通过无配置 strict 探测；无需代码修改，仅把默认 `mypy.ini` 对这些工具文件的真实类型检查打开。
+  - 边界：本轮只增强类型门禁；不运行提交、回放、回填、清理或训练脚本，不改变任何 runtime_data、报告、模型产物、latest/history/manifest。
+  - P72：diagnostics JSON 可空收窄小批次。
+    - `tools/diagnostics/raw_snapshot_coverage_audit.py`
+    - `tools/diagnostics/archive_sector_snapshot_once.py`
+    - `tools/diagnostics/weekly_governance_review.py`
+    - 处理：补 `_as_dict()` / `_as_list()` 局部收窄，避免 JSON/dict/list 缺失时被 mypy 识别为可空对象继续 `.get()` 或迭代。
+    - 边界：只改变诊断脚本内部的类型收窄与缺失值防御；不运行下载、周治理生成、数据写入或正式消费者，不改变交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+  - P73：diagnostics 只读工具边界收窄小批次。
+    - `tools/diagnostics/mirror_context_hub_to_mongo.py`
+    - `tools/diagnostics/catalog_path_debug.py`
+    - `tools/diagnostics/evaluate_bayes_kelly_sizing_overlay_v0.py`
+    - 处理：显式收窄 dry-run Mongo collection 边界、DI container 未注解边界和 batch items list；不改变默认 dry-run / 只读评估语义。
+    - 边界：不写 Mongo、不扫描 Catalog、不运行 Bayes/Kelly 评估；仅增强静态类型门禁，不改变 runtime_data、报告、模型产物、latest/history/manifest。
+  - P74：diagnostics smoke 工具类型边界收窄。
+    - `tools/diagnostics/parallel_data_loading_check.py`
+    - `tools/diagnostics/real_backtest_fitness_smoke.py`
+    - 处理：补函数注解、DataFrame 收窄、UnifiedTrainingEvaluator 返回对象边界收窄，并给已删除 SafeParallelDataLoader API 的诊断占位类补最小兼容方法。
+    - 边界：不运行数据加载 smoke，不运行真实回测 smoke；仅修复诊断脚本本身的类型与运行期防御，不改变正式训练、评估、交易计划、资金、订单、仓位或模型产物。
+  - P75：workflow/governance 诊断工具类型边界收窄。
+    - `tools/diagnostics/daily_workflow_smoke.py`
+    - `tools/diagnostics/walk_forward_governance_report.py`
+    - 处理：对手工 workflow smoke 中的 scheduler 诊断对象做 `Any` 边界收窄；对 walk-forward facts-only 报告中的 JSON dict 读取补 `_as_dict()` 收窄。
+    - 边界：不启动 scheduler 主循环，不运行 workflow smoke，不生成 walk-forward 报告；不改变正式调度、交易计划、资金、订单、仓位、模型 latest/history/manifest。
+  - P76：continuation shadow held windows 只读分析。
+    - `tools/diagnostics/analyze_continuation_shadow_held_windows.py`
+    - 处理：补 `_as_dict()` 收窄，统一处理 sandbox payload、positions、future、market ctx、artifacts 等可空 dict 读取。
+    - 边界：不运行 held-aware sandbox 分析，不写 output json；仅增强 research-only / facts-only 分析脚本的结构缺失防御，不改变正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest。
+  - P77：TradingPolicy tuning preview 只读门禁报告。
+    - `tools/diagnostics/trading_policy_tuning_gate_preview.py`
+    - 处理：补 `_as_dict()` / `_as_list()` 收窄，修复 best/results/rootcause/grid/evidence/artifacts 等嵌套 JSON 可空读取，以及 missing 输入分支局部变量重名。
+    - 边界：不运行 preview 生成，不写 `runtime_data/trading_policy_tuning_gate_preview_last.json`；仅增强 facts-only / monitoring-only 报告脚本的结构缺失防御，不修改 TradingPolicy 配置、paper_active、交易计划、资金、订单、仓位或模型产物。
+  - P78：shadow quality gate 只读门禁报告。
+    - `tools/diagnostics/shadow_quality_gate.py`
+    - 处理：补 `_as_dict()` / `_as_list()` 收窄，修复 shadow summary、offline eval、baseline、series metrics 等嵌套 JSON 可空读取。
+    - 边界：不运行 `init-baseline` / `check`，不写 `docs/quality/shadow_baseline.json` 或 report；仅增强 facts-only shadow/paper 质量门禁脚本的结构缺失防御，不改变任何生产配置、交易计划、资金、订单、仓位、模型 latest/history/manifest。
+  - P79：PositionSizing rootcause 只读报告。
+    - `tools/diagnostics/position_sizing_rootcause_report.py`
+    - 处理：补 `_as_dict()` / `_as_list()` / `_safe_int()` 收窄，修复 compare batch、plan diagnostics、metrics、TradingPolicy throttle 等嵌套 JSON 可空读取。
+    - 边界：不运行 rootcause 报告生成，不写 `runtime_data/position_sizing_rootcause_last.json` 或 history；仅增强 facts-only / monitoring-only 根因报告脚本的结构缺失防御，不改变 PositionSizing、TradingPolicy、交易计划、资金、订单、仓位或模型产物。
+  - P80：10 类数据下载诊断脚本。
+    - `tools/diagnostics/data_types_download_all_10_check.py`
+    - 处理：补 Tushare client 取用函数、方法返回注解和结果统计边界收窄，消除初始化后仍被识别为 `None` 的 API 调用风险。
+    - 边界：不运行该脚本，不触发 Tushare 真实下载，不写 raw 数据文件；仅增强诊断脚本静态类型门禁，不改变统一下载主链、每日更新、scheduler、交易计划、资金、订单、仓位或模型产物。
+  - P81：diagnostics 目录包级收口。
+    - `mypy.ini`
+    - 处理：新增 `[mypy-tools.diagnostics.*] ignore_errors = False`，让 `tools/diagnostics` 默认脱离全仓 `ignore_errors=True`。
+    - 边界：包级收口只恢复当前全局已启用的类型错误检查；逐文件 P72-P80 仍负责更严格的 `no-untyped-def / no-untyped-call / type-arg / no-any-return / var-annotated` 等 error_code。未运行任何诊断脚本本体，不写 runtime_data、reports、raw 数据或模型产物。
+  - P82：checks 目录包级收口。
+    - `mypy.ini`
+    - 处理：新增 `[mypy-tools.checks.*] ignore_errors = False`，让 `tools/checks` 默认脱离全仓 `ignore_errors=True`。
+    - 边界：包级收口只恢复当前全局已启用的类型错误检查；既有逐文件白名单继续负责更严格 error_code。不运行检查脚本本体，不触发文件扫描、数据下载、清理、调度或正式交易行为。
+  - P83：pytest 辅助工具目录包级收口。
+    - `mypy.ini`
+    - 处理：新增 `[mypy-tools.pytest.*] ignore_errors = False`，让 `tools/pytest` 默认脱离全仓 `ignore_errors=True`。
+    - 边界：不运行测试包装器本体，不启动额外 pytest 任务；仅恢复静态类型检查。
+  - P84：architecture 辅助工具目录包级收口。
+    - `mypy.ini`
+    - 处理：新增 `[mypy-tools.architecture.*] ignore_errors = False`，让 `tools/architecture` 默认脱离全仓 `ignore_errors=True`。
+    - 边界：不运行架构扫描/报告工具本体，不生成报告；仅恢复静态类型检查。
+  - P85：顶层只读/隔离辅助工具小批次。
+    - `tools/dependency_analyzer.py`
+    - `tools/replay_sector_resonance_daily_history.py`
+    - 处理：`dependency_analyzer.py` 仅补 `scan_project()` 与 `print_analysis_report()` 返回类型注解；`replay_sector_resonance_daily_history.py` 已可直接通过完整 strict 探测。
+    - 边界：不运行依赖分析工具，不运行 sector resonance replay，不使用 `--write`，不写 runtime_data/history；仅增强静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P86：正式备份工具。
+    - `tools/create_backup_v2.py`
+    - 处理：补 incumbent registry dict 收窄，避免 `registry.get(...)` 重复调用导致 mypy 识别为可空；重命名 LGBM manifest 局部变量，避免 `Path` / `Path | None` 复用冲突。
+    - 边界：不执行真实备份，不创建 zip，不读取/复制 `.env` 或模型文件；仅增强备份工具静态类型门禁，不改变备份文件选择规则、正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P87：顶层写入型维护工具类型边界收窄。
+    - `tools/migrate_stock_selection_snapshots_to_v2.py`
+    - `tools/run_weekend_offline_eval_once.py`
+    - `tools/update_position_sizing_posterior_once.py`
+    - 处理：对旧选股快照迁移、周末离线评估手动触发、PositionSizing posterior 更新入口中的 JSON/dict 可空对象做显式收窄，避免 `None` 被当作 dict 继续 `.get()` 或被送入 `float()`。
+    - 边界：不运行迁移、周末离线评估或 posterior 更新脚本，不写 `runtime_data`、`reports`、备份目录或模型产物；仅增强静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P88：stock selection quality 快照生成入口。
+    - `tools/build_stock_selection_quality_snapshot.py`
+    - 处理：摘要构建继续使用原始 `StockSelectionQualitySnapshot` 对象作为 typed contract 入参，避免把 `to_dict()` 的 `TypedDict` 误传给只接受 dataclass / 普通 dict 的摘要函数。
+    - 边界：不运行快照生成，不写 `runtime_data/stock_selection_quality_*` 或 latest；仅增强 CLI 入口静态类型门禁，不改变选股质量快照生成、周汇总、regime slice、factor governance 的业务语义。
+  - P89：score-return 展示与 selector quality repair 预设解析。
+    - `tools/show_score_return_calibration.py`
+    - `tools/stock_selector_quality_repair_presets.py`
+    - 处理：对 score-return 只读展示报告补 `_as_dict()` / `_as_list()` 边界收窄；对 selector repair 预设解析补 by_trader、可选 float、可选半衰期天数的显式收窄。
+    - 边界：不运行展示脚本，不运行 selector quality repair，不写训练、registry、runtime latest/history 或模型产物；仅增强静态类型门禁，不改变正式选股、调仓、资金、订单、仓位或模型 latest/history/manifest。
+  - P90：板块资金流候选字段 research-only 入口。
+    - `tools/build_sector_moneyflow_feature_research.py`
+    - 处理：补 `dict[str, Any]` 注解和 `_as_dict()` 边界收窄，让契约点名的板块资金流研究入口脱离全仓 `ignore_errors=True`。
+    - 边界：不运行研究快照生成，不写 `runtime_data/sector_moneyflow_feature_research_*`；仅增强静态类型门禁，不改变正式 LGBM/RL/sector_env 主链、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P91：market12 因子 research-only 探针。
+    - `tools/run_market12_factor_probe.py`
+    - 处理：补 JSON dict/list 收窄、pandas 数值列读取 helper、feature row 字典显式类型，避免缺列、可空 JSON 和 object 推断绕过 mypy。
+    - 边界：不运行 market12 probe，不写 `runtime_data/market12_probe` 或 `docs/research/market12_probe`；仅增强 research-only 探针静态类型门禁，不改变正式训练主链、冠军 registry、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P92：D2 action pair facts-only 收口报告。
+    - `tools/write_d2_action_pair_closure_report.py`
+    - 处理：补 `_as_dict()` / `_as_list()`，收窄 manifest metadata、action diagnostics、promotion rows、offline eval metrics/cost 等嵌套 JSON 读取。
+    - 边界：不运行报告生成，不写 pair 目录 `closure_report.md`；仅增强 facts-only 交接报告工具静态类型门禁，不改变 RL 训练、评估、promotion、正式交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P93：RL training handoff facts-only 交接读板。
+    - `tools/write_rl_training_handoff.py`
+    - 处理：补 `_as_dict()` / `_as_list()` / `_load_manifest_meta_for_handoff()`，统一收窄 role/style、registry gate、action/cost diagnostics、homogeneity、batch result、manifest metadata 与 stage-fit 读板输入。
+    - 边界：不运行 handoff 生成，不写 `runtime_data/tmp/rl_training_handoff`；仅增强交接读板静态类型门禁，不改变 RL 训练、registry、promotion、正式交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P94：stock selection quality 只读展示。
+    - `tools/show_stock_selection_quality_summary.py`
+    - 处理：补 `_as_dict()` / `_as_list()` 收窄，统一处理 selector acceptance、scope、cache、ICIR 摘要等 JSON 缺字段或类型漂移边界，避免可空 dict/list 被继续 `.get()`、迭代或格式化。
+    - 边界：不运行展示脚本本体，不读取或写入正式 latest/history/manifest；仅增强只读展示工具静态类型门禁，不改变选股、调仓、资金、订单、仓位或模型产物。
+  - P95：小型 diagnostics smoke。
+    - `tools/diagnostics/gap_analysis_smoke.py`
+    - `tools/diagnostics/task_queue_smoke.py`
+    - `tools/diagnostics/date_range_smoke.py`
+    - 处理：补 smoke 函数返回类型注解，并在任务队列 smoke 中把未注解 manager 边界显式隔离为 `Any`，避免 strict 模式下把手工 smoke 的动态依赖误判为源代码类型保证。
+    - 边界：不运行 gap analysis、Mongo task queue 或 date range smoke 本体；仅增强小型诊断脚本静态类型门禁，不改变数据下载、任务队列、正式调度、交易计划、资金、订单、仓位或模型产物。
+  - P96：启动/Mongo/任务队列只读 smoke。
+    - `tools/diagnostics/startup_comparison_check.py`
+    - `tools/diagnostics/mongodb_connection_smoke.py`
+    - `tools/checks/check_recent_tasks.py`
+    - 处理：补启动导入成本分析、Mongo smoke、最近任务检查的返回类型注解；对未注解的 task queue manager 边界显式隔离为 `Any`，让 strict 检查覆盖脚本自身而不把动态外部客户端包装成强类型契约。
+    - 边界：不运行启动分析、Mongo 连接 smoke 或最近任务查询本体；仅增强静态类型门禁，不创建任务、不连接 Mongo、不改变调度、交易计划、资金、订单、仓位或模型产物。
+  - P97：任务详情/Mongo 性能/metadata 重建入口。
+    - `tools/checks/check_task_detail.py`
+    - `tools/diagnostics/mongo_perf_check.py`
+    - `tools/dev/rebuild_metadata.py`
+    - 处理：补任务详情检查与 Mongo 性能 smoke 的动态客户端类型边界；`rebuild_metadata.py` 已通过 strict，直接纳入白名单。
+    - 边界：不运行任务详情查询、Mongo 性能 smoke 或 metadata 重建本体；仅增强静态类型门禁，不查询/创建 Mongo 任务、不回填 metadata、不写 raw、runtime_data、reports 或模型产物。
+  - P98：pytest/testing 导入迁移辅助工具。
+    - `tools/pytest/testing/import_path_checker.py`
+    - `tools/pytest/testing/batch_update_datatype_imports.py`
+    - 处理：补 dict 泛型、结果/错误列表类型和 `main()` 返回类型，让导入路径检查与 DataType 导入迁移辅助脚本脱离全仓 `ignore_errors=True`。
+    - 边界：不运行导入检查或批量迁移本体；尤其不执行 `batch_update_datatype_imports.py update`，不写 `datatype_import_update_result.json`，不批量改项目文件。
+  - P99：pytest/testing 测试运行器。
+    - `tools/pytest/testing/run_comprehensive_tests.py`
+    - `tools/pytest/testing/run_di_tests.py`
+    - 处理：补测试运行器入口、报告生成、测试环境初始化的返回类型，并对覆盖率估算值做显式 `float` 收窄。
+    - 边界：不运行综合测试运行器或 DI 测试运行器本体；仅增强静态类型门禁，不生成 `test_report.txt`，不启动额外测试批量执行。
+  - P100：TradeGate 离线对照 CLI。
+    - `tools/trade_gate/offline_compare.py`
+    - 处理：该文件已通过 strict 探测，无需代码修改；仅纳入 `mypy.ini` 局部严格白名单。
+    - 边界：不运行 TradeGate offline compare 本体；不写 `runtime_data/trade_gate_offline_compare_last.json` 或任何离线对照产物，不改变正式交易计划、资金、订单、仓位或调度。
+    - 未纳入：`tools/diagnostics/build_theme_structure_research_readout.py` 虽通过 strict 探测，但当前为未跟踪文件，且全仓 mypy 对其 per-module section 报 unused，本批不包装成默认门禁已生效。
+  - P101：held-action facts-only 读板 CLI。
+    - `tools/diagnostics/build_held_action_formal_candidate_evidence.py`
+    - `tools/diagnostics/build_held_action_h3_independent_override_readiness.py`
+    - `tools/diagnostics/build_held_quality_for_team_gate_shadow.py`
+    - 处理：补 `_as_dict()` 收窄，避免 summary/artifacts 缺失或类型漂移时被 mypy 识别为可空 dict 继续 `.get()`。
+    - 边界：不运行这些 CLI 本体；不写 held_action formal_candidate、H3 readiness 或 Team Gate shadow latest/history，不改变正式交易计划、资金、订单、仓位、Team Gate 正式裁决或模型产物。
+  - P102：Tushare 配置诊断与架构验证工具。
+    - `tools/checks/check_tushare_token.py`
+    - `tools/diagnostics/tushare_connection_check.py`
+    - `tools/architecture/architecture_validator.py`
+    - 处理：两个 Tushare 配置/连接诊断工具已通过 strict 探测，直接纳入白名单；架构验证工具仅补 `main() -> None` 返回注解，避免 CLI 入口在严格模式下退回未注解调用。
+    - 边界：不运行 Tushare token 检查或 live 连接检查，不触发网络请求；不运行架构扫描、不导出 JSON 报告；仅增强静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P103：sandbox、资产索引、缺口回填 CLI 边界收窄。
+    - `tools/diagnostics/build_held_action_replay_sandbox.py`
+    - `tools/diagnostics/rebuild_trad_data_asset_index.py`
+    - `tools/diagnostics/backfill_missing_date_snapshots.py`
+    - 处理：held replay sandbox 补 `_as_dict()`，避免 artifacts/evidence/summary 缺失时继续 `.get()`；资产索引 reconcile 分支补 collection 空值断言；缺口回填工具把未注解的 `DataDownloadWebService` 构造隔离到 `Any` 边界，避免把动态服务构造误当成强类型契约。
+    - 边界：不运行 replay sandbox、不写 sandbox 产物；不运行资产索引 rebuild/reconcile、不写 Mongo；不运行缺口回填、不下载或覆盖任何数据；仅增强 CLI 静态类型门禁和运行期防御，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P104：catalog 测试运行器。
+    - `tools/pytest/testing/run_catalog_tests.py`
+    - 处理：补测试运行器构造、分组运行、Docker 运行、报告生成、报告写入和 `main()` 的函数签名，让该测试辅助入口脱离 `no-untyped-def / no-untyped-call` 盲区。
+    - 边界：不运行 catalog 测试套件，不写 `test_report.md`；仅增强测试辅助工具静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P105：架构健康度 Streamlit 仪表板。
+    - `tools/architecture/architecture_dashboard.py`
+    - 处理：补构造、渲染、详情分区、建议生成和 `main()` 返回类型，并给报告列表/建议列表补显式泛型，避免只读展示工具继续依赖全局 `no-untyped-def` 豁免。
+    - 边界：不运行 Streamlit 仪表板，不读取/生成架构报告；仅增强展示工具静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P106：数据下载按钮手工集成诊断。
+    - `tools/diagnostics/button_integration_check.py`
+    - 处理：补按钮 workflow、UI 集成检查和 `main()` 返回类型，让手工诊断入口脱离 `no-untyped-def / no-untyped-call` 盲区。
+    - 边界：不运行按钮集成诊断，不触发缺口分析、数据下载、UI 页面构造或浏览器访问；仅增强静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P107：mypy `exclude` 误排除 build 命名脚本收口。
+    - `mypy.ini`
+    - 处理：将原 `exclude = (build|...)` 收窄为只排除 `build/` 目录，避免误排除所有文件名包含 `build` 的脚本；对当前严格口径下尚未就绪的 9 个高债 `build_*` 诊断脚本做显式临时排除。
+    - 验证事实：全仓 mypy 覆盖源文件数从 `1603` 增至 `1681`，且 `unused section(s)` 提示消失。
+    - 边界：不修复 9 个高债脚本本体，不运行任何 build/replay/validation 诊断，不写 runtime_data、reports、Mongo、模型产物、latest/history/manifest；本批只修正类型门禁发现口径，避免“看似白名单、实际未扫描”的假收口。
+  - P108：小型 `build_*` 诊断 CLI 可空收窄。
+    - `tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py`
+    - `tools/diagnostics/build_sector_env_validation.py`
+    - 处理：补 `_as_dict()`，收窄 evidence/payload/artifacts/summary/feature_checks/resonance_shadow_summary/member_history_audit 等 JSON dict 读取，避免缺字段或类型漂移时继续 `.get()` / `.items()`；同步从 mypy 临时排除清单移除这 2 个文件，并加入局部严格白名单。
+    - 边界：不运行 held_action apply_candidate compare，不运行 SectorEnv validation，不写 runtime_data/latest/history/reports；仅增强 facts-only 诊断 CLI 静态类型门禁和运行期防御，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P109：S5 breadth 与 RL plateau 只读诊断。
+    - `tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py`
+    - `tools/diagnostics/build_rl_plateau_diagnostics.py`
+    - 处理：S5 dry-run 补 pandas rolling helper 与输出字段转换收窄，避免把 `pd.to_numeric()` 和 row value 当成无条件可 rolling/float/int；RL plateau 补 `_as_dict()`，收窄 manifest metadata、promotion、registry gate、batch result、summary/artifacts 等 JSON dict 读取；同步从 mypy 临时排除清单移除这 2 个文件，并加入局部严格白名单。
+    - 边界：不运行 S5 breadth dry-run，不运行 RL plateau 诊断，不写 runtime_data/latest/history/reports；仅增强 research-only / facts-only 诊断 CLI 静态类型门禁和运行期防御，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P110：selector paired-control symbol diff 只读诊断。
+    - `tools/diagnostics/build_selector_pair_top10_symbol_diff.py`
+    - 处理：补 `_as_dict()`，收窄 cached ranker parts、future return/drawdown split、summary/metadata 等 JSON dict 读取；将 `_build_row_payload()` 调用改为显式参数传递，避免 `**common_payload` 的混合类型字典让 mypy 误判参数错位；同步从 mypy 临时排除清单移除该文件，并加入局部严格白名单。
+    - 边界：不运行 selector pair diff，不写输出 JSON，不读取或修改 selector registry、正式 latest/history、订单、Team Gate 或 held 主裁决；仅增强只读诊断 CLI 静态类型门禁和参数错位防御。
+  - P111：selection score saturation 只读诊断。
+    - `tools/diagnostics/build_selection_score_saturation_diagnostics.py`
+    - 处理：补 `_safe_int()`、`_as_dict()`、`_as_list()`，收窄 MarketEnv pointer、plan signals/orders、candidate lane preview、account positions、trading plan diagnostics、score shape observation、readiness 和 summary 打印等 JSON/dict/list 读取；修复 day bucket 统计与候选样本统计中的可空数值转换。
+    - 边界：不运行 selection score saturation 诊断，不写 runtime_data/tmp、candidate plan diff、报告或正式 latest/history；仅增强只读诊断 CLI 静态类型门禁和运行期防御，不改变 selector registry、RL latest/history/manifest、正式交易计划、订单、仓位、Team Gate 或 held 主裁决。
+  - P112：MarketEnv validation CLI 缺失导入评估与薄 wrapper。
+    - `tools/diagnostics/build_market_env_validation.py`
+    - 处理：确认 `write_market_env_boundary_candidate_pointer_artifact` 并非普通模块导出函数，而是 `validation_report_multi_index_axis.py` 通过 `install_validation_report_multi_index_axis()` 动态安装进 `validation_report_service` 命名空间；CLI 改为本地薄 wrapper，通过 legacy service 动态属性调用，保留测试 monkeypatch 入口。
+    - 边界：本批不把该大文件移出 mypy 临时排除清单；该文件仍有大量 JSON 可空收窄债，后续需专项治理。不运行 MarketEnv validation CLI，不写 runtime_data/tmp、latest/history 或模型产物。
+  - P113：MarketEnv validation CLI 可空收窄与 strict 纳入。
+    - `tools/diagnostics/build_market_env_validation.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_as_list()`，收窄 `_short()` 中 summary、divergence、by_index、consensus、confidence、state axis、candidate、window 等嵌套 JSON 读取；保留 P112 的动态安装薄 wrapper；同步从 mypy 临时排除清单移除该文件，并加入局部严格白名单。
+    - 边界：不运行 MarketEnv validation CLI 本体，不写 `runtime_data/market_env_validation_last.json`、history、tmp 读板或模型产物；仅增强 facts-only 诊断 CLI 静态类型门禁和缺字段运行期防御，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P114-P117：RL Step D candidate lane 只读证据包 strict 纳入。
+    - `tools/diagnostics/build_rl_step_d_candidate_lane_evidence.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_as_list()`，分段收窄 paper feedback、implementation checklist、profit blocker attribution、same-window release review、historical engine supplement、release package、formal signout、promotion readout、consumer wiring、rollback、AI preparation、主入口与 CLI 打印中的嵌套 JSON dict/list 读取；strict 错误从 139 收敛到 0；同步从 mypy 临时排除清单移除该文件，并加入局部严格白名单。
+    - 边界：不运行 Step D evidence CLI 本体，不写 `runtime_data/tmp/rl_step_d_candidate_lane_evidence_last.json`、history、promotion、paper feedback、offline eval、latest/history/manifest 或模型产物；仅增强只读证据包静态类型门禁和缺字段运行期防御，不改变正式 RL serving、交易计划、资金、订单、仓位、Team Gate、scheduler 主循环或模型 latest/history/manifest。
+  - P118：交易计划 exposure 只读审计与 cache benchmark。
+    - `tools/audit_trading_plan_exposure.py`
+    - `tools/benchmarks/cache_performance.py`
+    - `mypy.ini`
+    - 处理：`audit_trading_plan_exposure.py` 补 `_as_dict()`，收窄 MarketEnv、TradingPolicy、diagnostics、counts 等 JSON dict 读取；`cache_performance.py` 已通过 strict，直接纳入白名单。
+    - 边界：不运行交易计划 exposure 审计，不读取 `reports/trader_plans`，不写 `runtime_data/audits`；不运行 cache benchmark，不做性能压测；仅增强只读审计 / 手工 benchmark 的静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P119：Bayes evidence closure 维护入口 JSON 收窄。
+    - `tools/refresh_bayes_evidence_closure.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_as_list()`，收窄 weekly progress、score-return calibration、position sizing posterior、mode policy 的 summary/diagnostics/inputs/governed/decision/evidence/usage_contract 读取，并纳入局部严格白名单。
+    - 边界：不运行 Bayes 证据刷新入口，不触发 replay、calibration、posterior 或 mode policy 生成，不写任何 `runtime_data`、reports、latest/history/manifest；仅增强正式维护入口的静态类型门禁和缺字段防御，不改变仓位策略、交易计划、资金、订单、scheduler 主循环或模型产物。
+  - P120：RL formal batch runner 薄编排层。
+    - `tools/rl_formal_batch_runner.py`
+    - `mypy.ini`
+    - 处理：拆分串行 `subprocess.run()` 与并行 `subprocess.Popen()` 的局部变量，避免同名变量在 strict 下被推断为混合进程类型；将 wave wall seconds 先收窄为 `float` 再写入进度事件。
+    - 边界：不运行 RL formal batch runner，不启动训练子进程，不写训练进度、manifest、history 或模型产物；仅增强训练批处理薄编排层静态类型门禁，不改变训练命令、并行策略、交易计划、资金、订单或仓位。
+  - P121：Explorer 20260519 临时研究探针。
+    - `tools/tmp_explorer_baseline_history_topk_replay_20260519.py`
+    - `tools/tmp_explorer_current_topk_formal_probe_20260519.py`
+    - `tools/tmp_explorer_topk_19d_value_probe_20260519.py`
+    - `mypy.ini`
+    - 处理：补 `_load_snapshot_day()` 返回类型；对两个 summary 中的 future 5d 嵌套 dict 和 float 转换做显式收窄；纳入局部严格白名单。
+    - 边界：不运行 explorer 临时研究探针，不读取 daily snapshot、不写 runtime_data/tmp 探针结果；仅增强历史研究脚本静态类型门禁，不改变正式 selector、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P122：Stable/Trend 20260520 临时研究探针。
+    - `tools/tmp_stable_selector_shadow_repair_v1_20260520.py`
+    - `tools/tmp_stable_selector_transmission_probe_20260520.py`
+    - `tools/tmp_trend_soft_gate_conditional_constraint_probe_20260520.py`
+    - `tools/tmp_trend_soft_gate_promote_preflight_20260520.py`
+    - `tools/tmp_trend_soft_gate_promote_scope_probe_20260520.py`
+    - `mypy.ini`
+    - 处理：对 stable transmission 和 trend soft-gate/promote 研究探针补安全 float 转换与嵌套 delta dict 收窄；`tmp_stable_selector_shadow_repair_v1_20260520.py` 已通过 strict，直接纳入白名单。
+    - 边界：不运行 stable/trend 临时研究探针，不读写 runtime_data/tmp 结果；仅增强历史研究脚本静态类型门禁，不改变正式 candidate generation、selector、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P123：Stable/Trend candidate generation 18d 研究探针。
+    - `tools/tmp_stable_candidate_generation_lite_18d_probe_20260520.py`
+    - `tools/tmp_trend_candidate_generation_challenger_18d_probe_20260520.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_safe_float()` / `_delta_value()`，收窄 pandas open 价读取、feature frame copy 返回类型、future eval delta 与 summary 嵌套 JSON 读取；纳入局部严格白名单。
+    - 边界：不运行 candidate generation 临时研究探针，不读取 daily snapshot、不写 runtime_data/tmp 探针结果；仅增强历史研究脚本静态类型门禁，不改变正式 candidate generation、selector、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P124：Stable/Trend selector 边界与传导临时研究探针。
+    - `tools/tmp_trend_soft_gate_rebalance_probe_20260520.py`
+    - `tools/tmp_trend_selector_propagation_probe_20260520.py`
+    - `tools/tmp_stable_selector_boundary_rerank_v2_20260520.py`
+    - `tools/tmp_stable_selector_boundary_rerank_v3_20260520.py`
+    - `tools/tmp_trend_normal_negative_window_profile_probe_20260520.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_safe_float()` / `_feature_mean_delta()` 等局部收窄；对 selector 传导、rebalance summary、stable rerank v2/v3、normal 负样本画像中的嵌套 JSON 与数值聚合做 strict 可检查化；纳入局部严格白名单。
+    - 边界：不运行 selector 边界或传导临时研究探针，不读写 runtime_data/tmp 结果；仅增强历史研究脚本静态类型门禁，不改变正式 selector、candidate generation、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P125：Stable boundary helper 与 Trend ranker/mismatch 研究探针。
+    - `tools/tmp_stable_selector_boundary_feature_probe_20260520.py`
+    - `tools/tmp_trend_ranker_feature_priority_probe_20260520.py`
+    - `tools/tmp_trend_selector_rank_mismatch_probe_20260520.py`
+    - `mypy.ini`
+    - 处理：对 stable boundary helper 的非公开 ranker helper 导入显式标注，补 `_safe_float()` 收窄 margin/circ_mv、style-fit blend、rank shift、feature mean；移除 trend mismatch 过期 ignore，收窄 summary 计数；ranker priority 已通过 strict，直接纳入白名单。
+    - 边界：不运行 stable boundary / trend ranker / mismatch 研究探针，不读取 registry 或写 runtime_data/tmp 结果；仅增强历史研究脚本静态类型门禁，不改变正式 selector、ranker、candidate generation、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P126：训练/研究薄入口中已可 strict 的文件。
+    - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
+    - `tools/run_market12_factor_probe.py`
+    - `tools/write_d2_action_pair_closure_report.py`
+    - `tools/write_rl_training_handoff.py`
+    - `mypy.ini`
+    - 处理：4 个文件单文件 strict 已通过，直接纳入局部严格白名单；本批不改代码。
+    - 边界：不运行训练、factor probe、D2 closure 或 handoff 写入脚本，不写模型产物、runtime_data、latest/history/manifest；仅让这些入口脱离全仓 `ignore_errors=True`。
+  - P127：RL evaluation P1 facts-only 读板。
+    - `tools/rl_evaluation_p1_facts.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()`，收窄 offline eval、promotion、manifest metadata、training run metrics、plan input consistency 等 JSON 节点；对 seed 与 metric spread 做显式空值防御；纳入局部严格白名单。
+    - 边界：不运行 P1 facts 读板，不读取或写入 runtime_data 产物；仅增强 facts-only 汇总工具静态类型门禁和缺字段防御，不改变训练、评估、promotion、正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P128：RL training batch summary 只读展示工具。
+    - `tools/show_rl_training_batch_summary.py`
+    - `mypy.ini`
+    - 处理：补 `_as_dict()` / `_as_list()`，收窄 batch、offline history、manifest metadata、role/style/market/sector/fundamental、eval metrics、repeat summary、P1 facts 等嵌套 JSON；修正局部变量名复用导致的 `_TraderRow` 类型污染；纳入局部严格白名单。
+    - 边界：不运行 batch summary，不读取训练 batch 文件或 history，不写任何产物；仅增强只读展示工具静态类型门禁和缺字段防御，不改变训练执行、评估、promotion、交易计划、资金、订单、仓位、scheduler 主循环或模型产物。
+  - P129：Git upload validator 维护工具与训练编排入口预探测。
+    - `tools/git/git_upload_validator.py`
+    - `tools/run_rl_training_from_schedule.py`
+    - `mypy.ini`
+    - 处理：`git_upload_validator.py` 补函数返回类型并纳入局部严格白名单；`run_rl_training_from_schedule.py` 仅做小范围嵌套 JSON 收窄预处理，实际 strict 仍有大量剩余错误，暂不纳入白名单。
+    - 边界：不运行 Git validator 的交互修复，不改 `.gitignore`；不运行训练 schedule 入口，不启动训练、不写 runtime_data、latest/history/manifest 或模型产物；训练 schedule 后续需拆专项多批，不能在本批强行收口。
+  - P130：工具测试侧低风险类型收敛。
+    - `tests/unit/tools/test_replay_model_gate_v3.py`
+    - `tests/tools/test_replay_sector_resonance_daily_history.py`
+    - `tests/tools/test_check_index_minute_30m_backfill_plan.py`
+    - `tests/tools/test_refresh_bayes_evidence_closure.py`
+    - `mypy.ini`
+    - 处理：补测试 helper / fixture 参数注解，移除过期 `type: ignore`，将会被全仓 strict 扫描的工具测试纳入局部严格白名单。
+    - 边界：只改测试注解和测试 helper，不改被测工具逻辑、不改测试断言语义、不运行任何会写正式 runtime_data 或模型产物的工具本体。
+  - P131：工具测试侧只读诊断 CLI 小批次。
+    - `tests/tools/test_read_market_env_shadow_training.py`
+    - `tests/tools/test_build_market_breadth_daily.py`
+    - `tests/tools/test_build_market_env_shadow_validation.py`
+    - `tests/tools/test_archive_sector_snapshot_once.py`
+    - `tests/tools/test_unified_metadata_recent_consistency_check.py`
+    - `mypy.ini`
+    - 处理：补 `pytest.MonkeyPatch`、fake service 参数/返回值注解；把一个动态加载测试改为直接模块导入，移除过期 ignore；对 captured dict 做显式收窄。
+    - 边界：只改测试类型可见性和测试内读取收窄，不改被测只读诊断工具，不运行下载、归档、MarketEnv shadow 或 metadata 检查本体。
+  - P132：工具测试侧护栏与 trace 小批次。
+    - `tests/tools/test_track_debt_code.py`
+    - `tests/tools/test_run_trading_plan_risk_obs.py`
+    - `tests/tools/test_check_position_sizing_auto_once.py`
+    - `tests/tools/test_buy_path_compression_trace.py`
+    - `mypy.ini`
+    - 处理：补测试函数、monkeypatch/capsys、fake plan generator 注解；把 buy path trace 的嵌套 dict/list 读取改为测试内显式收窄。
+    - 边界：只改测试 helper 和断言读取方式，不改正式风险观察、PositionSizing auto 检查、债务扫描或 buy path trace 服务语义。
+  - P133：研究/诊断 CLI 参数传导测试。
+    - `tests/tools/test_build_sector_moneyflow_feature_research.py`
+    - `tests/tools/test_build_sector_env_validation.py`
+    - `tests/tools/test_build_market_env_rootcause_report.py`
+    - `mypy.ini`
+    - 处理：补 fake path manager、fake report builder、config captured 对象的类型边界。
+    - 边界：不运行研究/诊断 CLI 本体，不写 latest/history、runtime_data 或 reports；只让测试侧 strict 生效。
+  - P134：replay/position/backfill 工具测试。
+    - `tests/tools/test_replay_weekly_stock_selection_history.py`
+    - `tests/tools/test_position_sizing_rootcause_report.py`
+    - `tests/tools/test_backfill_unified_metadata_ssot_rebuild.py`
+    - `mypy.ini`
+    - 处理：补离线 replay fake、position rootcause monkeypatch、metadata backfill 测试入口注解；backfill 测试改为直接导入模块以消除动态导入 ignore。
+    - 边界：只改测试；不运行正式 replay、仓位 rootcause 或 metadata backfill 到项目真实目录。
+  - P135：小型契约/核心测试。
+    - `tests/contracts/test_cost_assumptions_contract.py`
+    - `tests/core/test_share_normalize_data_type_contract.py`
+    - `tests/core/test_no_download_datatypeenum_definitions.py`
+    - `tests/core/test_market_environment_types_contract.py`
+    - `mypy.ini`
+    - 处理：4 个文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试类型门禁，不改 core/share/MarketEnv 生产语义。
+  - P136：小型 contract 测试。
+    - `tests/contracts/test_cache_unification_contract.py`
+    - `tests/contracts/test_import_hygiene_exceptions.py`
+    - `tests/contracts/test_data_download_facade_contract.py`
+    - `mypy.ini`
+    - 处理：3 个文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强契约测试类型门禁，不改缓存、导入治理或下载 facade 生产语义。
+  - P137：主目录/trad_data/strategies 低风险测试。
+    - `tests/test_data_generator.py`
+    - `tests/trad_data/test_data_loader_config_update_contract.py`
+    - `tests/strategies/test_strategy_manager_retired_rl_guard.py`
+    - `tests/strategies/test_risk_manager_hard_limits.py`
+    - `mypy.ini`
+    - 处理：4 个文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试类型门禁，不改数据生成、数据加载配置、策略管理或风险 hard limit 生产语义。
+  - P138：UI/visualization/integration 低风险测试。
+    - `tests/zservices/visualization/test_visualization_service.py`
+    - `tests/integration/test_data_flow_validation.py`
+    - `tests/ui/test_stock_pool_stats_page.py`
+    - `mypy.ini`
+    - 处理：3 个文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试类型门禁，不改 UI、visualization service 或 integration 生产语义。
+  - P139：`contracts/` 目录误排除收窄。
+    - `mypy.ini`
+    - 处理：从全仓 `exclude` 的通用目录名中移除 `contracts`，避免 `tests/contracts`、`share/contracts`、`zservices/trading/contracts` 等代码目录被文件发现阶段整体跳过。
+    - 边界：只修正 mypy 文件发现覆盖面；当前全局 `ignore_errors=True` 仍保留，因此不会把尚未治理的 contracts 目录一次性升级为 strict。
+  - P140：contracts 目录小型源契约。
+    - `share/contracts/cost_assumptions_contract.py`
+    - `share/contracts/evaluation_enums.py`
+    - `share/contracts/model_version_contracts.py`
+    - `share/contracts/sector_moneyflow_feature_contracts.py`
+    - `zservices/trading/contracts/trading_plan_contracts.py`
+    - `zinfra/web_performance/contracts/optimization_types.py`
+    - `share/types/contracts/data_contracts.py`
+    - `mypy.ini`
+    - 处理：7 个源契约文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强契约源文件静态类型门禁，不改交易计划、模型版本、板块资金流或数据契约运行语义。
+  - P141：contracts 目录已可 strict 源契约。
+    - `share/contracts/unified_storage_layout.py`
+    - `share/contracts/ui_components.py`
+    - `share/contracts/tradability_contracts.py`
+    - `share/contracts/symbol_service_contracts.py`
+    - `share/contracts/stock_selection_feature_supply_registry.py`
+    - `share/contracts/stock_selection_contracts.py`
+    - `share/contracts/evolution_monitoring_contracts.py`
+    - `share/contracts/candidate_generation_contracts.py`
+    - `zinfra/web_performance/contracts/i_web_performance_manager.py`
+    - `zinfra/web_performance/contracts/i_performance_monitor.py`
+    - `share/types/contracts/field_contracts.py`
+    - `mypy.ini`
+    - 处理：11 个源契约文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强源契约类型门禁，不改变 UI、tradability、symbol、selector、candidate generation 或 web performance 行为。
+  - P142：web performance 与 fund behavior 源契约注解收敛。
+    - `zinfra/web_performance/contracts/i_refresh_manager.py`
+    - `zinfra/web_performance/contracts/i_optimizer.py`
+    - `share/contracts/fund_behavior_analysis_contract.py`
+    - `mypy.ini`
+    - 处理：补 `Callable[..., Any]` 和 `dict[str, Any]` 泛型注解，消除源契约在 strict 下的裸泛型债。
+    - 边界：只收窄接口类型表达，不改变刷新、优化器或资金行为分析实现逻辑。
+  - P143：unit/share contracts 测试侧类型收敛。
+    - `tests/unit/share/contracts/test_ths_sector_contracts.py`
+    - `tests/unit/share/contracts/test_stock_selection_quality_contracts.py`
+    - `tests/unit/share/contracts/test_stock_selection_feature_supply_registry_sector_moneyflow.py`
+    - `tests/unit/share/contracts/test_stock_selection_feature_supply_registry_quality_repair_groups.py`
+    - `tests/unit/share/contracts/test_sector_moneyflow_feature_contracts.py`
+    - `tests/unit/share/contracts/test_model_version_lifecycle_contracts.py`
+    - `tests/unit/share/contracts/test_market_env_axis_candidate_diagnostic_only.py`
+    - `mypy.ini`
+    - 处理：7 个测试文件已通过无配置 strict 探测；其中 2 个文件补 `dict[str, Any]` 泛型与 `TypedDict` 到 `dict[str, Any]` 的测试侧 `cast`，其余文件无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试类型门禁和测试 helper 类型表达，不改变 share contracts 源契约、正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P144：contracts 服务契约历史 helper 退役清理。
+    - `tests/contracts/domain_kernel_service_contract_tests.py`
+    - `tests/contracts/kernel_service_contract_tests.py`
+    - `mypy.ini`
+    - 处理：两个文件不符合 `pytest.ini` 的 `python_files = test_*.py` 自动收集规则；只被 `mypy.ini` / 本文档和自身命中；直接 pytest 收集会因历史相对导入 `tests.contracts.contracts` 缺失失败。因此删除两个历史 helper，并移除对应 `mypy.ini` 白名单，避免继续修复后再删除造成无效治理。
+    - 跳过：`tests/contracts/test_tribe_manager_contract.py`、`tests/contracts/test_symbol_service_contracts.py`、`tests/contracts/test_evaluation_contracts_contract.py` 错误较多或涉及源契约导出口径，暂不硬啃，留待专项拆分。
+    - 边界：只退役无消费者、非 pytest 自动收集的历史 helper，不改变生产契约、正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
 - 目标：
   - 在已有局部试点稳定后，再逐项评估是否移除 `ignore_errors=True` 或恢复部分 `error_code`。
 - error_code 恢复优先级：
   - 第一波：`return-value`、`call-arg`、`arg-type`、`attr-defined`、`override`、`abstract`。
+    - 状态：已恢复（2026-05-27）。
     - 价值：优先抓真实运行期风险，例如传参错误、返回值错、字段错接、继承签名漂移、抽象类误实例化。
   - 第二波：`assignment`、`index`、`misc`。
+    - 状态：已恢复（2026-05-27）。
     - 价值：继续收敛赋值、索引和复杂类型错误，但噪音可能更高。
   - 第三波：`no-untyped-def`、`no-untyped-call`、`type-arg`、`var-annotated`、`no-any-return`。
     - 价值：补类型完整性，但大概率带来大量注解债，最后治理。
 - tests 策略：
   - 批次 3 不优先全量恢复测试目录的 `no-untyped-def`。
   - 测试文件是否长期豁免缺注解，需单独评估；不得让测试注解债阻塞源代码真实类型 bug 收敛。
-- 双源收口：
-  - 在 `mypy.ini` 与 `pyproject.toml [tool.mypy]` 未明确对齐前，不允许删除 `mypy.ini`。
-  - 批次 3 必须同步决定 `pyproject.toml [tool.mypy]` 的处理方式，避免配置口径漂移。
+- 配置收口：
+  - 已删除 `pyproject.toml [tool.mypy]`。
+  - 不允许在未更新本文档和 README 质量口径前重新引入第二份 mypy 配置。
 - 停止条件：
   - 类型修复开始触碰正式交易行为。
   - 为了过 mypy 需要大范围重构。
   - 噪音超过本批收益。
-  - 双源配置未对齐，却需要删除或替换 `mypy.ini`。
+  - 需要删除或替换 `mypy.ini`。
 
 ## 6. 不采纳或暂缓建议
 

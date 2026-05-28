@@ -97,7 +97,15 @@ def _load_available_snapshot_days() -> list[str]:
     return days
 
 
-def _load_snapshot_day(*, day_ymd: str, snapshot_cache: dict[str, Any]):
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float(value: Any) -> float:
+    return float(value)
+
+
+def _load_snapshot_day(*, day_ymd: str, snapshot_cache: dict[str, Any]) -> Any:
     import pandas as pd
 
     cached = snapshot_cache.get(day_ymd)
@@ -255,8 +263,16 @@ def _run_one(
 
 def _summary_from_rows(rows: list[dict[str, Any]], *, topk: int) -> dict[str, Any]:
     scoped = [row for row in rows if int(row.get("topk") or 0) == int(topk)]
-    avg_values = [float((row.get("future_5d") or {}).get("avg_return")) for row in scoped if (row.get("future_5d") or {}).get("avg_return") is not None]
-    hit_values = [float((row.get("future_5d") or {}).get("hit_rate")) for row in scoped if (row.get("future_5d") or {}).get("hit_rate") is not None]
+    avg_values = [
+        _safe_float(_as_dict(row.get("future_5d")).get("avg_return"))
+        for row in scoped
+        if _as_dict(row.get("future_5d")).get("avg_return") is not None
+    ]
+    hit_values = [
+        _safe_float(_as_dict(row.get("future_5d")).get("hit_rate"))
+        for row in scoped
+        if _as_dict(row.get("future_5d")).get("hit_rate") is not None
+    ]
     pos = [x for x in avg_values if x > 0.0]
     neg = [x for x in avg_values if x < 0.0]
     return {

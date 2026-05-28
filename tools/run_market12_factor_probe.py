@@ -50,6 +50,14 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -65,7 +73,7 @@ def _write_text(path: Path, content: str) -> None:
 
 
 def _pick_index_symbol(pointer: dict[str, Any], preferred: str | None) -> str:
-    files_by_symbol = pointer.get("files_by_index_symbol") if isinstance(pointer.get("files_by_index_symbol"), dict) else {}
+    files_by_symbol = _as_dict(pointer.get("files_by_index_symbol"))
     if preferred and preferred in files_by_symbol:
         return str(preferred)
     for symbol in ("000001.SH", "000300.SH", "000905.SH", "000852.SH"):
@@ -78,8 +86,8 @@ def _pick_index_symbol(pointer: dict[str, Any], preferred: str | None) -> str:
 
 def _load_facts_frame(*, pointer_path: Path, index_symbol: str, as_of_date: str | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     pointer = _read_json(pointer_path)
-    files_by_symbol = pointer.get("files_by_index_symbol") if isinstance(pointer.get("files_by_index_symbol"), dict) else {}
-    symbol_payload = files_by_symbol.get(str(index_symbol)) if isinstance(files_by_symbol, dict) else None
+    files_by_symbol = _as_dict(pointer.get("files_by_index_symbol"))
+    symbol_payload = files_by_symbol.get(str(index_symbol))
     if not isinstance(symbol_payload, dict):
         raise FileNotFoundError(f"market_env_daily_facts_symbol_missing:{index_symbol}")
     csv_path = Path(str(symbol_payload.get("path") or ""))
@@ -141,6 +149,12 @@ def _safe_corr(lhs: pd.Series, rhs: pd.Series) -> float:
     return float(out)
 
 
+def _numeric_column(frame: pd.DataFrame, column: str) -> pd.Series:
+    if column not in frame.columns:
+        return pd.Series([np.nan] * len(frame), index=frame.index, dtype=float)
+    return pd.to_numeric(frame[column], errors="coerce")
+
+
 def _build_feature_row(
     *,
     feature_name: str,
@@ -148,23 +162,24 @@ def _build_feature_row(
     horizons: tuple[int, ...],
     quantile_bucket_count: int,
 ) -> dict[str, Any]:
-    feature = pd.to_numeric(merged.get(feature_name), errors="coerce")
-    if feature is None:
-        raise KeyError(feature_name)
+    feature = _numeric_column(merged, feature_name)
     work = pd.DataFrame({"feature": feature})
-    work["market_env_probability_top1"] = pd.to_numeric(merged.get("market_env_probability_top1"), errors="coerce")
-    work["market_env_probability_top2_margin"] = pd.to_numeric(merged.get("market_env_probability_top2_margin"), errors="coerce")
-    work["market_env_prob_high_volatility"] = pd.to_numeric(merged.get("market_env_prob_high_volatility"), errors="coerce")
+    work["market_env_probability_top1"] = _numeric_column(merged, "market_env_probability_top1")
+    work["market_env_probability_top2_margin"] = _numeric_column(merged, "market_env_probability_top2_margin")
+    work["market_env_prob_high_volatility"] = _numeric_column(merged, "market_env_prob_high_volatility")
     work = work.replace([np.inf, -np.inf], np.nan)
-    base = {
+    corr_top1 = _safe_corr(work["feature"], work["market_env_probability_top1"])
+    corr_top2_margin = _safe_corr(work["feature"], work["market_env_probability_top2_margin"])
+    corr_high_volatility = _safe_corr(work["feature"], work["market_env_prob_high_volatility"])
+    base: dict[str, Any] = {
         "feature_name": str(feature_name),
         "sample_count": int(work["feature"].notna().sum()),
         "mean": float(np.nanmean(work["feature"])) if work["feature"].notna().any() else 0.0,
         "std": float(np.nanstd(work["feature"])) if work["feature"].notna().any() else 0.0,
         "nonnull_ratio": float(work["feature"].notna().mean()) if len(work) else 0.0,
-        "corr_to_market_env_probability_top1": _safe_corr(work["feature"], work["market_env_probability_top1"]),
-        "corr_to_market_env_probability_top2_margin": _safe_corr(work["feature"], work["market_env_probability_top2_margin"]),
-        "corr_to_market_env_prob_high_volatility": _safe_corr(work["feature"], work["market_env_prob_high_volatility"]),
+        "corr_to_market_env_probability_top1": corr_top1,
+        "corr_to_market_env_probability_top2_margin": corr_top2_margin,
+        "corr_to_market_env_prob_high_volatility": corr_high_volatility,
         "horizons": {},
     }
     horizon_score_terms: list[float] = []
@@ -218,9 +233,9 @@ def _build_feature_row(
     redundancy_penalty = float(
         np.mean(
             [
-                abs(float(base["corr_to_market_env_probability_top1"])),
-                abs(float(base["corr_to_market_env_probability_top2_margin"])),
-                abs(float(base["corr_to_market_env_prob_high_volatility"])),
+                abs(float(corr_top1)),
+                abs(float(corr_top2_margin)),
+                abs(float(corr_high_volatility)),
             ]
         )
     )
@@ -294,6 +309,7 @@ def build_market12_factor_probe_report(
 
 
 def _render_markdown(report: dict[str, Any]) -> str:
+    trade_date_range = _as_dict(report.get("trade_date_range"))
     lines = [
         "# market12 因子研究报告",
         "",
@@ -301,19 +317,20 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- 研究范围：`{report.get('probe_scope')}`",
         f"- 特征口径：`{report.get('feature_profile')}`",
         f"- 指数：`{report.get('index_symbol')}`",
-        f"- 日期范围：`{((report.get('trade_date_range') or {}).get('start') or '')} -> {((report.get('trade_date_range') or {}).get('end') or '')}`",
-        f"- 推荐候选：`{', '.join(list(report.get('recommended_probe_features') or []))}`",
+        f"- 日期范围：`{trade_date_range.get('start') or ''} -> {trade_date_range.get('end') or ''}`",
+        f"- 推荐候选：`{', '.join(str(x) for x in _as_list(report.get('recommended_probe_features')))}`",
         "",
         "## 排名",
         "",
     ]
-    for idx, row in enumerate(list(report.get("feature_rankings") or []), start=1):
+    for idx, row_obj in enumerate(_as_list(report.get("feature_rankings")), start=1):
+        row = _as_dict(row_obj)
         lines.append(
             f"- `{idx}. {row.get('feature_name')}`：score=`{float(row.get('score') or 0.0):.6f}`，"
             f"冗余惩罚=`{float(row.get('redundancy_penalty') or 0.0):.4f}`，"
             f"样本数=`{int(row.get('sample_count') or 0)}`"
         )
-        horizons = row.get("horizons") if isinstance(row.get("horizons"), dict) else {}
+        horizons = _as_dict(row.get("horizons"))
         for horizon_name, horizon_payload in horizons.items():
             if not isinstance(horizon_payload, dict):
                 continue
@@ -371,10 +388,8 @@ def main() -> int:
     if bool(args.dry_run):
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
-    history_name = (
-        f"{((report.get('trade_date_range') or {}).get('end') or 'unknown')}"
-        f"__{index_symbol}__{_now_bjt_compact()}"
-    )
+    trade_date_range = _as_dict(report.get("trade_date_range"))
+    history_name = f"{trade_date_range.get('end') or 'unknown'}__{index_symbol}__{_now_bjt_compact()}"
     markdown = _render_markdown(report)
     _write_json(_JSON_LAST_PATH, report)
     _write_json(_JSON_HISTORY_DIR / f"{history_name}.json", report)

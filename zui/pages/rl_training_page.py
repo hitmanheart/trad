@@ -30,7 +30,7 @@ class RlTrainingPage(ZBasePage):
 
     def render_content(self) -> None:
         st.info(
-            "先看正式冠军和最近训练，再看三窗口结果与正式赚钱证据；"
+            "先看正式冠军和最近训练，再看主结果/近期适应/近似窗口解释与正式赚钱证据；"
             "RL归因、云端复盘只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
@@ -52,19 +52,23 @@ class RlTrainingPage(ZBasePage):
         else:
             st.info("当前没有训练历史可读。")
 
-        st.markdown("### 三窗口结果（730天 / 120天 / 20交易日）")
-        st.write("先看这里：730天看长期赚钱能力，120天看近期适应性，20交易日看近月表现。")
+        st.markdown("### 训练结果窗口（主结果 / 近期适应 / 近似窗口解释）")
+        st.write(
+            "主结果看整段正式评估期的真实训练表现；"
+            "近似窗口解释不再卡死单点20日，而是看邻域聚合窗口，例如近似20日=18-22日邻域平均。"
+        )
         training_window_rows = list(view.get("training_window_rows") or [])
         if training_window_rows:
             st.dataframe(pd.DataFrame(training_window_rows), use_container_width=True, hide_index=True)
         else:
             st.info("当前没有可展示的三窗口训练结果。")
 
-        st.markdown("### 高预算长训 / 当前运行中训练")
-        high_budget = view.get("high_budget") if isinstance(view.get("high_budget"), dict) else {}
+        st.markdown("### 手工正式训练 / 当前运行中训练")
+        manual_training = view.get("manual_training") if isinstance(view.get("manual_training"), dict) else {}
+        high_budget = manual_training or (view.get("high_budget") if isinstance(view.get("high_budget"), dict) else {})
         hb1, hb2, hb3, hb4 = st.columns(4)
         with hb1:
-            st.metric("高预算状态", str(high_budget.get("status") or "missing"))
+            st.metric("手工训练状态", str(high_budget.get("status") or "missing"))
         with hb2:
             st.metric("进度", str(high_budget.get("progress_pct") or "-"))
         with hb3:
@@ -73,7 +77,7 @@ class RlTrainingPage(ZBasePage):
             st.metric("晋升交易员数", len(list(high_budget.get("promoted_traders") or [])))
         report_exists = bool(high_budget.get("report_exists"))
         st.write(
-            f"- **报告路径**：`{str(high_budget.get('report_path') or '')}`"
+            f"- **训练批次/兼容报告路径**：`{str(high_budget.get('report_path') or '')}`"
             + ("（已存在）" if report_exists else "（当前未发现真实文件）")
         )
         st.write(f"- **开始时间**：`{str(high_budget.get('started_at') or '-')}`")

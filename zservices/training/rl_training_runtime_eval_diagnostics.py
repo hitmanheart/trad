@@ -16,6 +16,56 @@ from typing import Any
 import numpy as np
 
 
+def _compute_equivalent_return_for_trading_days(
+    *,
+    total_return: Any,
+    full_window_trading_days: int,
+    target_trading_days: int,
+) -> float | None:
+    try:
+        total = float(total_return)
+        full_days = int(full_window_trading_days)
+        target_days = int(target_trading_days)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if full_days <= 0 or target_days <= 0 or total <= -1.0:
+        return None
+    try:
+        return float((1.0 + total) ** (float(target_days) / float(full_days)) - 1.0)
+    except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+        return None
+
+
+def _resolve_window_profitability_proxy(
+    window_summary: dict[str, Any] | None,
+    *,
+    window_key: str,
+) -> tuple[float | None, str]:
+    node = dict(window_summary or {})
+    profitability_after_fee = node.get("profitability_after_fee")
+    if isinstance(profitability_after_fee, (int, float)):
+        return float(profitability_after_fee), f"trader_window_eval_summaries.{window_key}.profitability_after_fee"
+    profitability_mean = node.get("profitability_mean")
+    if isinstance(profitability_mean, (int, float)):
+        return float(profitability_mean), f"trader_window_eval_summaries.{window_key}.profitability_mean_degraded_read"
+    return None, ""
+
+
+def _resolve_band_profitability_proxy(
+    band_summary: dict[str, Any] | None,
+    *,
+    band_key: str,
+) -> tuple[float | None, str]:
+    node = dict(band_summary or {})
+    profitability_after_fee = node.get("profitability_after_fee")
+    if isinstance(profitability_after_fee, (int, float)):
+        return float(profitability_after_fee), f"trader_window_band_eval_summaries.{band_key}.profitability_after_fee"
+    profitability_mean = node.get("profitability_mean")
+    if isinstance(profitability_mean, (int, float)):
+        return float(profitability_mean), f"trader_window_band_eval_summaries.{band_key}.profitability_mean_degraded_read"
+    return None, ""
+
+
 def _build_quality_gate_payload(
     *,
     eval_metrics: dict[str, Any],
@@ -73,6 +123,7 @@ def _build_post_eval_gate_and_compare_payloads(
     eval_metrics: dict[str, Any],
     recent_eval_metrics: dict[str, Any] | None,
     trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
+    trader_window_band_eval_metrics: dict[str, dict[str, Any]] | None = None,
     trader_type: str | None,
     meta: dict[str, Any],
     compare_cfg: dict[str, Any],
@@ -126,6 +177,81 @@ def _build_post_eval_gate_and_compare_payloads(
             label=str(payload.get("label") or str(key)),
         )
     challenger_compare_summary["trader_window_eval_summaries"] = dict(trader_window_eval_summaries)
+    trader_window_band_eval_metrics = (
+        dict(trader_window_band_eval_metrics)
+        if isinstance(trader_window_band_eval_metrics, dict)
+        else {}
+    )
+    trader_window_band_eval_summaries: dict[str, Any] = {}
+    for key, payload in trader_window_band_eval_metrics.items():
+        if not isinstance(payload, dict):
+            continue
+        trader_window_band_eval_summaries[str(key)] = build_eval_summary_payload_fn(
+            eval_metrics=dict(payload.get("metrics") or {}) if isinstance(payload.get("metrics"), dict) else {},
+            window_days=int(payload.get("window_days") or 0),
+            label=str(payload.get("label") or str(key)),
+        )
+        if isinstance(trader_window_band_eval_summaries[str(key)], dict):
+            trader_window_band_eval_summaries[str(key)]["min_window_days"] = int(payload.get("min_window_days") or 0)
+            trader_window_band_eval_summaries[str(key)]["max_window_days"] = int(payload.get("max_window_days") or 0)
+            trader_window_band_eval_summaries[str(key)]["member_window_days"] = list(payload.get("member_window_days") or [])
+    challenger_compare_summary["trader_window_band_eval_summaries"] = dict(trader_window_band_eval_summaries)
+    full_eval_window_trading_days = int((curriculum_plan or {}).get("long_cycle_window_days") or 0)
+    eval_profitability_after_fee_20d_equivalent = _compute_equivalent_return_for_trading_days(
+        total_return=challenger_compare_summary.get("profitability_after_fee"),
+        full_window_trading_days=int(full_eval_window_trading_days),
+        target_trading_days=20,
+    )
+    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent"] = eval_profitability_after_fee_20d_equivalent
+    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_source"] = (
+        "profitability_after_fee_compounded_to_20_trading_days"
+        if isinstance(eval_profitability_after_fee_20d_equivalent, (int, float))
+        else ""
+    )
+    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_target_trading_days"] = 20
+    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_base_trading_days"] = int(
+        full_eval_window_trading_days
+    )
+    window_20d_summary = (
+        trader_window_eval_summaries.get("window_20d")
+        if isinstance(trader_window_eval_summaries.get("window_20d"), dict)
+        else {}
+    )
+    fixed_window_profitability_after_fee_20d, fixed_window_profitability_after_fee_20d_source = (
+        _resolve_window_profitability_proxy(
+            window_20d_summary,
+            window_key="window_20d",
+        )
+    )
+    fixed_window_profitability_after_fee_20d_window_days = int(window_20d_summary.get("window_days") or 20) if window_20d_summary else 20
+    challenger_compare_summary["fixed_window_profitability_after_fee_20d"] = fixed_window_profitability_after_fee_20d
+    challenger_compare_summary["fixed_window_profitability_after_fee_20d_source"] = (
+        str(fixed_window_profitability_after_fee_20d_source)
+    )
+    challenger_compare_summary["fixed_window_profitability_after_fee_20d_window_days"] = (
+        int(fixed_window_profitability_after_fee_20d_window_days)
+    )
+    band_20d_summary = (
+        trader_window_band_eval_summaries.get("band_20d")
+        if isinstance(trader_window_band_eval_summaries.get("band_20d"), dict)
+        else {}
+    )
+    approx_window_profitability_after_fee_20d, approx_window_profitability_after_fee_20d_source = (
+        _resolve_band_profitability_proxy(
+            band_20d_summary,
+            band_key="band_20d",
+        )
+    )
+    challenger_compare_summary["approx_window_profitability_after_fee_20d"] = approx_window_profitability_after_fee_20d
+    challenger_compare_summary["approx_window_profitability_after_fee_20d_source"] = str(
+        approx_window_profitability_after_fee_20d_source
+    )
+    challenger_compare_summary["approx_window_profitability_after_fee_20d_window_min_days"] = int(
+        band_20d_summary.get("min_window_days") or 18
+    )
+    challenger_compare_summary["approx_window_profitability_after_fee_20d_window_max_days"] = int(
+        band_20d_summary.get("max_window_days") or 22
+    )
     if str(recent_compare_summary.get("status") or "") != "ready":
         challenger_compare_summary["status"] = "degraded"
         errors = list(challenger_compare_summary.get("errors") or [])

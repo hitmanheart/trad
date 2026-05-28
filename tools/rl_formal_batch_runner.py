@@ -184,13 +184,13 @@ def run_trader_batches(
         for trader in wave_traders:
             command = _replace_trader_types_arg(base_command=base_command, trader=trader)
             if normalized_parallel <= 1:
-                proc = subprocess.run(command, capture_output=True, text=True, check=False)
+                completed = subprocess.run(command, capture_output=True, text=True, check=False)
                 results_by_trader[str(trader)] = {
                     "trader": str(trader),
                     "command": list(command),
-                    "returncode": int(proc.returncode),
-                    "stdout": str(proc.stdout or ""),
-                    "stderr": str(proc.stderr or ""),
+                    "returncode": int(completed.returncode),
+                    "stdout": str(completed.stdout or ""),
+                    "stderr": str(completed.stderr or ""),
                     "wall_seconds": round(time.monotonic() - wave_started, 3),
                     "wave_index": int(wave_index),
                 }
@@ -203,7 +203,7 @@ def run_trader_batches(
                         "wave_traders": list(wave_traders),
                         "completed_traders": sorted(results_by_trader.keys()),
                         "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
-                        "returncode": int(proc.returncode),
+                        "returncode": int(completed.returncode),
                         "wall_seconds": round(time.monotonic() - wave_started, 3),
                         "effective_max_parallel_traders": int(normalized_parallel),
                     },
@@ -255,10 +255,11 @@ def run_trader_batches(
                     },
                 )
 
+        wave_wall_seconds = round(time.monotonic() - wave_started, 3)
         wave_result = {
             "wave_index": int(wave_index),
             "traders": list(wave_traders),
-            "wall_seconds": round(time.monotonic() - wave_started, 3),
+            "wall_seconds": float(wave_wall_seconds),
             "returncodes": {
                 str(trader): int((results_by_trader.get(str(trader)) or {}).get("returncode") or 0)
                 for trader in wave_traders
@@ -273,7 +274,7 @@ def run_trader_batches(
                 "wave_traders": list(wave_traders),
                 "completed_traders": sorted(results_by_trader.keys()),
                 "remaining_traders": [str(x) for x in traders if str(x) not in results_by_trader],
-                "wave_wall_seconds": float(wave_result.get("wall_seconds") or 0.0),
+                "wave_wall_seconds": float(wave_wall_seconds),
                 "effective_max_parallel_traders": int(normalized_parallel),
             },
         )

@@ -1592,7 +1592,7 @@
 | compare / replay / policy / rootcause 用途边界收口 | 本文 `0.6.2B` | 完成 | 已明确 `historical_attribution_only`、`position_sizing_mode_auto_policy_only` 等只读边界，避免再把历史归因链误当 current promote 证据 | 后续新增链路沿用同边界 |
 | 解释层元数据留痕修正 | 本文 `0.6` | 完成 | 已完成正式解释层读口收口：保留 `feature_scope_signature_by_trader` 旧语义，同时补齐 `feature_scope_details_by_trader / effective_feature_cols_by_trader`，并打通 registry -> trading_plan -> style_fit shadow 的一致透传；对应 Docker 单测已补齐 | 后续仅保留运行观测；若 future manifest / explain payload 再变，再以新任务重新立题 |
 | 真实持有链归因补证据 | 本文 `0.6` | 完成 | 现有本地只读证据已足够完成其阶段职责：支持冻结旧 `candidate A(held_days>=5...)`，并确认真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。该项后续只保留为 reward regression 进入条件证据，不再单开 holding 主线 | 后续如要重开 held 方向，必须先以更贴近真实样本的新候选重新立题 |
-| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成 `4 trader` 统一评审、统一默认配方接线、最小功能验证，以及 `1000K+250K` 统一正式重训：高预算批次 `74fb621ba555`，内层 regression `afec15090a68`，formal batch `70a5999e05dd`。本轮 `4 trader` 均未晋级，但原因已进一步拆开：`stable` 更像训练目标与中期利润保留仍未对齐；`opportunistic` 为 `10d` 主窗口 fee 后收益转负；`trend / explorer` 在当前代码 replay 下已可过门，主矛盾已从“gate 不放行”切到“训练目标层为何仍学出更赚但更抖的 challenger”。当前进一步收口的简化结论是：最大回撤不再建议做单一硬门；先固定成“主窗口 + 收益优先 + 值不值 + 灾难底线”三层读法；随后优先回到 `stable / opportunistic` 做最小 reward / 参数修订卡，`trend / explorer` 暂不抢先继续大调。 | 本文 `18.4A` + `docs/research/rl_4trader_reward_regression_review_pack_2026_05.md`，先完成最大回撤简化正式设计，再只对 `stable / opportunistic` 评估是否开新的最小 reward / 参数卡 |
+| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成 `4 trader` 统一评审、统一默认配方接线、最小功能验证，以及 `1000K+250K` 统一正式重训：高预算批次 `74fb621ba555`，内层 regression `afec15090a68`，formal batch `70a5999e05dd`。本轮 `4 trader` 均未晋级，但原因已进一步拆开：`stable` 更像训练目标与中期利润保留仍未对齐；`opportunistic` 为 `10d` 主窗口 fee 后收益转负；`trend / explorer` 在当前代码 replay 下已可过门，主矛盾已从“gate 不放行”切到“训练目标层为何仍学出更赚但更抖的 challenger”。`2026-05-28` 已继续按只读根因完成 `stable / opportunistic` 最小 reward / 参数实装：`stable` 降低过重回吐惩罚、补 `60d` 低权重 retention reference，并小幅抬高 turnover penalty；`opportunistic` 降低 `5d` 权重、抬升 `10d` 权重，放松过早兑现惩罚，并把 `ent_coef` / turnover penalty 收到更克制。当前该条线下一步不再开新卡，而是直接进入下一轮正式重训验证。 | 本文 `18.4A` + `docs/research/rl_4trader_reward_regression_review_pack_2026_05.md`，按最新正式默认配方直接做下一轮正式重训与只读复盘 |
 | `RL formal training` early-stop 安全退役 | `fix-jiaqiang-2 4.3.9` + `runtime_data/tmp/rl_formal_training_early_stop_retire_card_20260527.md` | 完成 | 已完成正式退役落地：`RL formal training` 主链不再消费 early-stop knobs，不再因 early-stop 提前截断 `stage1/stage2` 预算；`training_schedule.json` 与 `tools/run_rl_periodic_scratch_challenger.py` 也已同步清掉对应入口。为兼容历史读板与 manifest 消费者，`metadata.training_early_stop` 仍保留静态兼容壳，但状态固定为 `enabled=false / status=retired / reason=retired_from_rl_formal_training`。Docker/app 已通过最小 runtime 单测，确认训练预算会按计划执行。 | 回到统一正式重训后的只读根因拆分，重点区分：哪些是模型真退步，哪些仍是回撤门 / 补偿带偏紧 |
 | `RL` 模型门 / business advisory 统一治理 | `fix-jiaqiang-2 4.3.8` + `docs/research/rl_model_gate_contract_plan_2026_05.md 8` | 进行中（`V1 / V2-card-1 / V2-card-2 / V3-card-1实现` 已完成，`score_delta_min` 已完成首轮重标定，`4 trader` 默认配方已统一，统一正式重训已完成） | 当前已完成九层收口：1）正式契约与 promotion 主链已切到 `promotion_decision.promoted = model_gate_passed`，`business advisory` 只做只读解释；2）`V2-card-1` 已在 eval/compare 层补齐多窗口事实，`challenger_compare_summary` 稳定带出 `trader_window_eval_summaries`（`5d/10d/20d/60d`）；3）`V2-card-2` 已让 `model_gate` 真正按 trader 主窗口读取这些字段，并完成最小阈值校准：总分线收口到 `56.0`，`score_delta_min` 按 trader 分层，secondary window 不再作为通用硬门；4）`2026-05-26` 已完成 `V3-card-1` 实装，并进一步收口 `120d recent market window` 的职责：`model_gate` 主门保留 trader-aware `window_score_ranges + soft_tol/hard_cap/compensation`，`120d recent` 退回 `business_advisory` 只读提示，不再作为正式硬门；5）同日已继续补齐正式实现细节：`max_drawdown / win_rate / RAR / turnover_cost` 也统一按 trader `primary window` 读取，`730d long horizon` 退出训练页主表与 `long_horizon_window_days` 正式 compare 主字段；6）当晚已对当前可得 `3` 个高预算完整 batch（`12` 个 manifest）完成 replay 重判，并结合全部 `periodic_scratch_challenger` manifest 做旁证，正式冻结 `score_delta_min`：`stable=1.0 / trend=1.5 / explorer=1.0 / opportunistic=2.5`；7）随后已把 `trend / explorer` 正式周训默认入口切到批准的 `reward_candidate` pack，消除 4 trader 默认配方脑裂；8）之后已完成 `1000K+250K` 统一正式重训；9）`2026-05-27` 已进一步把正式代码收口到 `profit_per_drawdown` 主导补偿判定、`RAR` 退为 floor、`hard_cap` 退为诊断留痕，并确认 `trend / explorer` 现代码 replay 已可过门。当前该条线的主问题不再是继续修 gate，而是把训练目标与 gate 口径真正对齐。 | 下一步不再直接重训，也不再先开新的 gate 修订卡；先做训练后只读根因拆分：1）明确 `max_drawdown` 是否应进入训练一阶目标；2）解释 `stable / opportunistic` 主窗口为何未学强；3）在训练目标设计收口后，再决定是否需要新的最小 reward / 参数卡 |
 | `extreme_risk` 观察 -> 修复确认后 tiny probe 语义卡 | 本文 `0.6 / 21.7` | 进行中 | 当前正式代码语义已经收口为 `observe_only_until_repair_evidence`：`extreme_risk` 默认先观察，不把它读成“正式放松买入区”。现有只读证据支持：`extreme_risk` 不是完全不能做，但也不支持默认放权；若后续继续研究，只允许定义“修复确认后 very small probe”的窄候选，不得直接升级成正式加速买入或全局放松规则 | 后续只做只读 compare / 条件卡设计；未补出更高置信正式证据前，不进入实现卡 |
@@ -5109,13 +5109,19 @@ RL 不该负责“重新发明选股”，更不该偷偷学回 selector 职责�
    - `risk_pressure_reward_scale`：`0.30 -> 0.00`
    - `risk_pressure_reward_scale_effective`：`0.30 -> 0.00`
 
-2. **4 个 trader 一致未改的项**
+2. **当时那批 reward candidate 的共同不变项（历史批次，只读留痕）**
    - `reward_mode` 仍是 `log_return_net_fee`
-   - `turnover_penalty_coef` 未改
    - `invalid_action_penalty` 未改
    - `preferred_holding_count_min / max` 未改
    - `holding_count_penalty_coef` 未改
-   - `ent_coef` 也未见 reward candidate 相对对应 baseline 发生变化
+
+   补充当前代码事实（北京时间 2026-05-28）：
+
+   - 这条“共同不变项”只描述当时那批历史 reward candidate；
+   - 当前 `stable / opportunistic` 已继续做了最小训练侧收口：
+     - `stable.turnover_penalty_coef` 已小幅上调；
+     - `opportunistic.turnover_penalty_coef / ent_coef` 已同步调整；
+   - 因此本段不得再被读成“当前正式默认训练配方完全没动”。
 
 3. **当前这批 reward candidate 的更准确读法**
    - 它们并不是“分 trader 多周期收益 reward 已开跑”

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     DEFAULT_HISTORY_KEEP,
@@ -16,6 +17,10 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     DEFAULT_OUTPUT_ROOT,
     generate_held_quality_for_team_gate_shadow,
 )
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -34,8 +39,8 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
         history_keep=int(args.history_keep),
     )
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    artifacts = _as_dict(payload.get("artifacts"))
     print("build_held_quality_for_team_gate_shadow ok")
     print(f"status {str(payload.get('status') or '')}")
     print(f"team_gate_formal_weight_allowed {bool(payload.get('team_gate_formal_weight_allowed'))}")

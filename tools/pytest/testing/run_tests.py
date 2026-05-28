@@ -8,7 +8,7 @@ import traceback
 import unittest
 
 
-def initialize_config_for_testing():
+def initialize_config_for_testing() -> None:
     """为测试环境初始化配置。
     确保必要的测试数据目录存在。
     """
@@ -24,7 +24,7 @@ def initialize_config_for_testing():
     # 测试数据目录可以用于存储临时测试文件，避免污染正式数据
 
 
-def run_all_tests():
+def run_all_tests() -> bool:
     """查找并运行所有测试。"""
     # 初始化测试环境
     initialize_config_for_testing()
@@ -94,11 +94,11 @@ def run_all_tests():
 if __name__ == "__main__":
     try:
         success = run_all_tests()
-        exit(0 if success else 1)
+        raise SystemExit(0 if success else 1)
     except KeyboardInterrupt:
         print("\n测试被用户中断")
-        exit(1)
+        raise SystemExit(1) from None
     except (ImportError, OSError, RuntimeError, TypeError, ValueError) as e:
         print(f"运行测试时发生未知异常: {e}")
         traceback.print_exc()
-        exit(1)
+        raise SystemExit(1) from None

@@ -32,7 +32,10 @@ PROTECTED_OUTPUT_ROOTS: tuple[tuple[str, Path], ...] = (
 
 
 def _load_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise SystemExit(f"json_object_expected:{path}")
+    return obj
 
 
 def _write_json(path: Path, payload: Any) -> None:
@@ -54,6 +57,10 @@ def _path_is_relative_to(path: Path, root: Path) -> bool:
 
 def _display_path(path: Path) -> str:
     return str(path).replace("\\", "/")
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _reject_protected_out_root(out_root: Path) -> None:
@@ -127,26 +134,29 @@ def main() -> int:
 
     plan_path = out_dir / "trading_plan_default.json"
     doc = _load_json(plan_path)
-    diag = doc.get("diagnostics") if isinstance(doc.get("diagnostics"), dict) else {}
-    ps = diag.get("position_sizing") if isinstance(diag.get("position_sizing"), dict) else {}
+    diag = _dict_or_empty(doc.get("diagnostics"))
+    ps = _dict_or_empty(diag.get("position_sizing"))
+    ps_inputs = _dict_or_empty(ps.get("inputs"))
+    trading_plan = _dict_or_empty(doc.get("trading_plan"))
+    position_sizing_summary: dict[str, Any] = {
+        "mode_requested": ps.get("mode_requested"),
+        "mode_effective": ps.get("mode_effective"),
+        "apply_mode_effective": ps.get("apply_mode_effective"),
+        "status": ps.get("status"),
+        "reason": ps.get("reason"),
+        "mode_policy_status": ps_inputs.get("mode_policy_status"),
+        "mode_policy_mode_selected": ps_inputs.get("mode_policy_mode_selected"),
+        "mode_policy_reason": ps_inputs.get("mode_policy_reason"),
+    }
 
-    summary = {
+    summary: dict[str, Any] = {
         "as_of_date": as_of,
         "run_id": run_id,
         "out_dir": str(out_dir).replace("\\", "/"),
         "plan_path": str(plan_path).replace("\\", "/"),
-        "position_sizing": {
-            "mode_requested": ps.get("mode_requested"),
-            "mode_effective": ps.get("mode_effective"),
-            "apply_mode_effective": ps.get("apply_mode_effective"),
-            "status": ps.get("status"),
-            "reason": ps.get("reason"),
-            "mode_policy_status": ((ps.get("inputs") or {}).get("mode_policy_status") if isinstance(ps.get("inputs"), dict) else None),
-            "mode_policy_mode_selected": ((ps.get("inputs") or {}).get("mode_policy_mode_selected") if isinstance(ps.get("inputs"), dict) else None),
-            "mode_policy_reason": ((ps.get("inputs") or {}).get("mode_policy_reason") if isinstance(ps.get("inputs"), dict) else None),
-        },
+        "position_sizing": position_sizing_summary,
         "signals_count": len(doc.get("signals") or []) if isinstance(doc.get("signals"), list) else None,
-        "trading_plan_status": (doc.get("trading_plan") or {}).get("status") if isinstance(doc.get("trading_plan"), dict) else None,
+        "trading_plan_status": trading_plan.get("status"),
     }
 
     _write_json(out_root / as_of / "verify_position_sizing_auto_last.json", summary)
@@ -159,11 +169,11 @@ def main() -> int:
             "check_position_sizing_auto_done",
             f"as_of_date={as_of}",
             f"signals={summary.get('signals_count')}",
-            f"mode_requested={summary['position_sizing'].get('mode_requested')}",
-            f"mode_effective={summary['position_sizing'].get('mode_effective')}",
-            f"policy_selected={summary['position_sizing'].get('mode_policy_mode_selected')}",
-            f"status={summary['position_sizing'].get('status')}",
-            f"reason={summary['position_sizing'].get('reason')}",
+            f"mode_requested={position_sizing_summary.get('mode_requested')}",
+            f"mode_effective={position_sizing_summary.get('mode_effective')}",
+            f"policy_selected={position_sizing_summary.get('mode_policy_mode_selected')}",
+            f"status={position_sizing_summary.get('status')}",
+            f"reason={position_sizing_summary.get('reason')}",
             f"out_dir={summary.get('out_dir')}",
         )
     return 0

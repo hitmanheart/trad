@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from typing import Any
 
 from zservices.preflight.redis_readout_cache_service import probe_readout_cache_keys
 
@@ -23,14 +24,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    report = probe_readout_cache_keys(catalog_limit=int(args.catalog_limit))
+    report = _as_dict(probe_readout_cache_keys(catalog_limit=int(args.catalog_limit)))
     if bool(args.json):
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
 
-    summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+    summary = _as_dict(report.get("summary"))
     print("redis_readout_cache_status", report.get("status") or "unknown")
     print(f"source {report.get('source') or '-'}")
     print(f"catalog_pattern {report.get('catalog_pattern') or '-'}")

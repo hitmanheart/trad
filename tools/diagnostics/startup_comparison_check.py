@@ -7,6 +7,7 @@ Import Cost Analysis Script
 import importlib
 import sys
 import time
+from typing import Any
 
 
 def measure_import_time(module_name: str) -> tuple[float, bool]:
@@ -76,7 +77,7 @@ def analyze_zcore_submodules() -> dict[str, float]:
     return results
 
 
-def test_lazy_import_strategy():
+def test_lazy_import_strategy() -> dict[str, float]:
     """测试延迟导入策略的效果"""
     print("\n=== Lazy Import Strategy Test ===")
 
@@ -90,7 +91,7 @@ def test_lazy_import_strategy():
         direct_import_time = 0
 
     # 测试延迟导入函数
-    def lazy_get_data_type():
+    def lazy_get_data_type() -> Any:
         from share.types import DataType
 
         return DataType
@@ -149,7 +150,7 @@ def generate_optimization_recommendations(results: dict[str, float]) -> list[str
     return recommendations
 
 
-def main():
+def main() -> None:
     """主函数"""
     print("Starting comprehensive import cost analysis...")
     print(f"Python version: {sys.version}")

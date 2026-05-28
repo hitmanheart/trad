@@ -567,7 +567,35 @@
   - team gate 的 diagnostics：`trading_plan_default.json.diagnostics.team_gate`（见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查“brief 已新但 weekly 仍旧”时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
-  - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / avg_monthly_return_20d / profitable_month_ratio_20d`，允许把它们作为“更贴真钱的人话补充指标”；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
+  - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为“更贴真钱的人话读板”参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
+  - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚改为 `eval_profitability_after_fee_20d_equivalent`：
+    - 语义：完整 eval 窗里，RL 交易结果的最终费后总收益，折算成“20 个交易日等效收益”；
+    - 人话：先看这位 trader 在完整评估窗里最终赚了多少钱，再统一换算成 20 个交易日大概赚多少，方便横向比较“到底会不会赚钱”；
+    - 当前默认来源：`challenger_compare_summary.profitability_after_fee` 结合 `curriculum_plan.long_cycle_window_days` 复利折算；
+    - 这是 RL model gate 的主收益门，不再让固定持仓窗口替代完整交易结果。
+  - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为“邻域聚合窗口（approx / band windows）”：
+    - `band_5d = 4-6d`
+    - `band_10d = 8-12d`
+    - `band_20d = 18-22d`
+    - `band_60d = 55-65d`
+    - 人话：不是机械盯死 `5/10/20/60` 单点，而是看目标持有节奏附近一小段窗口的平均表现，更贴近真实交易不会刚好卡在某一天卖出。
+    - 当前默认落点：
+      - compare summary：`approx_window_profitability_after_fee_20d`
+      - model gate 主/辅/三层窗口：`band_5d / band_10d / band_20d / band_60d`
+    - 当前底层事实仍保留原始单点窗口：
+      - `window_5d / window_10d / window_20d / window_60d`
+      - 以及 band 计算所需的成员窗口，如 `window_4d / 6d`、`window_18d / 19d / 21d / 22d`
+      - 这些字段继续保留为诊断事实，不再直接冒充正式 RL model gate 的现行辅助窗口口径。
+  - `fixed_window_profitability_after_fee_20d` 继续保留，但只作为 legacy 兼容字段：
+    - 语义：旧版“固定 20 日窗口收益”代理值；
+    - 当前主要用于兼容旧 manifest / history / 读板消费者；
+    - 当前正式 UI、摘要和文档口径应优先读：
+      - `eval_profitability_after_fee_20d_equivalent`
+      - `approx_window_profitability_after_fee_20d`
+    - 它不再承担 RL model gate 主收益或现行辅助窗口说明职责。
+  - `avg_monthly_return_20d` 已退役：
+    - 不再作为训练 compare/model gate 或 UI 摘要的现行字段名；
+    - 如需表达 `offline_eval` 历史 20 交易日窗口均值，应使用更明确的人话名，避免与 RL 模型主收益混淆。
   - 自 `2026-03-21` 起，训练后统一读板还会补充 P1 facts-only 结论：
     - `baseline_delta`（相对业务基线 / incumbent 的差值）
     - `multi_window_consistency`（多窗口稳定性）
@@ -658,16 +686,16 @@
     - scheduler 入口：`scheduler_training_mixin_rl_training._execute_rl_training_task()`
     - 两者必须共用同一 repeat 语义；若只改其中一侧，视为训练口径脑裂
     - 当前默认训练入口速记：
-      - 正式周训：`100000 + 40000`，`formal_repeat_runs=2`
-      - 高预算训练：`1000000 + 400000`，`formal_repeat_runs=1`，默认 `disable_incumbent_continue=true`
+      - 正式周训：`400000 + 160000`，`formal_repeat_runs=2`
+      - 手工兼容长训：`1000000 + 400000`，`formal_repeat_runs=1`，默认 `disable_incumbent_continue=true`
       - 周期性 scratch challenger：`1000000 + 400000`，`formal_repeat_runs=1`，默认从零训练
-    - 人话：周训负责维护正式冠军；高预算和 6 周 challenger 才是集中预算冲更强模型的主车道。
+    - 人话：周训负责维护正式冠军；手工兼容长训和 6 周 challenger 才是集中预算冲更强模型的主车道。
     - 截至 `2026-03-22`，常规 formal repeats 也会优先续当前 batch 内 best-so-far challenger，并补 `repeat_search_reuse_diagnostics`（人话：直接提醒有没有机械重复搜索）
     - 截至 `2026-03-23`，repeat 还允许显式区分 `formal_repeat_selection_mode / smoke_repeat_selection_mode`
       - `new_pool`：每轮独立采样候选池，更像泛化验证
       - `same_pool`：复用上一轮 `selection_symbols.json`，更像续训机制诊断
       - 读板要同时看：`repeat_results[].repeat_selection_mode` 与 `repeat_summary.best_repeat_* / latest_repeat_*`
-      - 当前正式纪律：这两种只保留为诊断工具；默认正式周训 / 高预算长训不要求 `same_pool + new_pool` 双跑，常规主线仍按单一正式训练口径执行
+      - 当前正式纪律：这两种只保留为诊断工具；默认正式周训 / 手工兼容长训不要求 `same_pool + new_pool` 双跑，常规主线仍按单一正式训练口径执行
     - 截至 `2026-03-23`，若 `--schedule-path` 指向 `runtime_data/tmp/` 下的临时/诊断 schedule，`tools/run_rl_training_from_schedule.py` 必须显式加 `--allow-diagnostic-schedule`
       - 人话：防止把 `same_pool/new_pool` 诊断配置误当成正式周训练入口，导致夜跑口径脑裂
   - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`

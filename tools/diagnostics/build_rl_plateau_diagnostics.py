@@ -25,7 +25,7 @@ OUT_HIST_DIR = RUNTIME_DIR / "rl_plateau_diagnostics_history"
 TRAINING_HISTORY_PATH = RUNTIME_DIR / "training_history.json"
 TRAINING_RUNS_DIR = RUNTIME_DIR / "training_runs"
 RL_BATCH_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_training_batch_last.json"
-RL_HIGH_BUDGET_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_high_budget_training_last.json"
+RL_MANUAL_COMPAT_LAST_PATH = RUNTIME_DIR / "tmp" / "rl_high_budget_training_last.json"
 SCHEMA_VERSION = "rl_plateau_diagnostics_v1"
 DEFAULT_HISTORY_KEEP = 20
 DEFAULT_RECENT_RUNS = 40
@@ -63,6 +63,10 @@ def _load_json_list(path: Path) -> list[Any]:
         return obj if isinstance(obj, list) else []
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return []
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _prune_history(history_dir: Path, keep: int) -> None:
@@ -120,8 +124,7 @@ def _resolve_manifest_path(entry: dict[str, Any]) -> Path | None:
 def _extract_manifest_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     p = _resolve_manifest_path(entry)
     obj = _load_json_dict(p) if isinstance(p, Path) else None
-    meta = obj.get("metadata") if isinstance(obj, dict) and isinstance(obj.get("metadata"), dict) else {}
-    return dict(meta) if isinstance(meta, dict) else {}
+    return _as_dict(_as_dict(obj).get("metadata"))
 
 
 def _collect_training_entries(*, traders: tuple[str, ...], recent_runs: int) -> list[dict[str, Any]]:
@@ -138,8 +141,8 @@ def _collect_training_entries(*, traders: tuple[str, ...], recent_runs: int) -> 
 
 
 def _extract_compare_metrics(*, entry: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-    promotion = meta.get("promotion_decision") if isinstance(meta.get("promotion_decision"), dict) else {}
-    registry_gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
+    promotion = _as_dict(meta.get("promotion_decision"))
+    registry_gate = _as_dict(meta.get("registry_write_gate"))
     observation_schema_version = str(
         meta.get("observation_schema_version") or entry.get("observation_schema_version") or ""
     ).strip()
@@ -267,11 +270,11 @@ def _build_trader_plateau_summary(*, trader: str, rows: list[dict[str, Any]]) ->
 
 def _load_batch_summary(path: Path) -> dict[str, Any]:
     obj = _load_json_dict(path) or {}
-    by_trader = obj.get("results_by_trader_type") if isinstance(obj.get("results_by_trader_type"), dict) else {}
+    by_trader = _as_dict(obj.get("results_by_trader_type"))
     out: dict[str, Any] = {}
     for trader, node in by_trader.items():
-        node = node if isinstance(node, dict) else {}
-        result = node.get("result") if isinstance(node.get("result"), dict) else {}
+        node = _as_dict(node)
+        result = _as_dict(node.get("result"))
         meta = _extract_manifest_metadata(result)
         metrics = _extract_compare_metrics(entry=result, meta=meta)
         out[str(trader)] = {
@@ -324,7 +327,9 @@ def generate_rl_plateau_diagnostics(
     )
 
     batch_last = _load_batch_summary(RL_BATCH_LAST_PATH) if RL_BATCH_LAST_PATH.exists() else {}
-    high_budget_last = _load_batch_summary(RL_HIGH_BUDGET_LAST_PATH) if RL_HIGH_BUDGET_LAST_PATH.exists() else {}
+    legacy_manual_last = (
+        _load_batch_summary(RL_MANUAL_COMPAT_LAST_PATH) if RL_MANUAL_COMPAT_LAST_PATH.exists() else {}
+    )
 
     headline = (
         f"最近{len(history_rows)}条训练记录中，"
@@ -342,7 +347,7 @@ def generate_rl_plateau_diagnostics(
             "training_history_path": str(TRAINING_HISTORY_PATH).replace("\\", "/"),
             "training_runs_dir": str(TRAINING_RUNS_DIR).replace("\\", "/"),
             "rl_training_batch_last_path": str(RL_BATCH_LAST_PATH).replace("\\", "/"),
-            "rl_high_budget_training_last_path": str(RL_HIGH_BUDGET_LAST_PATH).replace("\\", "/"),
+            "legacy_manual_training_last_path": str(RL_MANUAL_COMPAT_LAST_PATH).replace("\\", "/"),
             "recent_runs": int(recent_runs),
             "formal_traders": list(traders),
         },
@@ -357,7 +362,7 @@ def generate_rl_plateau_diagnostics(
         "by_trader": trader_summaries,
         "latest_batches": {
             "formal_or_smoke_last": batch_last,
-            "high_budget_last": high_budget_last,
+            "legacy_manual_last": legacy_manual_last,
         },
     }
 
@@ -398,8 +403,8 @@ def main(argv: list[str] | None = None) -> int:
     if bool(args.print_json):
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-        artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+        summary = _as_dict(payload.get("summary"))
+        artifacts = _as_dict(payload.get("artifacts"))
         print("build_rl_plateau_diagnostics ok")
         print(f"headline {str(summary.get('headline') or '')}")
         print(f"wrote {str(artifacts.get('last_path') or '')}")

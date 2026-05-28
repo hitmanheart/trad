@@ -77,7 +77,7 @@ class DependencyAnalyzer:
 
         return any(module_name.startswith(prefix) for prefix in internal_prefixes)
 
-    def scan_project(self):
+    def scan_project(self) -> None:
         """Scan the entire project's dependencies"""
         print(f"Scanning project: {self.project_root}")
 
@@ -168,7 +168,7 @@ class DependencyAnalyzer:
         module_rdep_counts.sort(key=lambda x: x[1], reverse=True)
         return module_rdep_counts[:top_n]
 
-    def print_analysis_report(self):
+    def print_analysis_report(self) -> bool:
         """Print analysis report"""
         print("\n" + "=" * 60)
         print("Module Dependency Analysis Report")

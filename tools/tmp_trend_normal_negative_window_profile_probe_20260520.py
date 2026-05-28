@@ -59,6 +59,18 @@ def _mean(values: list[float]) -> float | None:
     return float(np.mean(np.asarray(values, dtype=float)))
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _feature_mean_delta(left_values: list[float], right_values: list[float]) -> float | None:
+    left_mean = _mean(left_values)
+    right_mean = _mean(right_values)
+    if left_mean is None or right_mean is None:
+        return None
+    return float(left_mean - right_mean)
+
+
 def _load_probe_map() -> dict[str, dict[str, Any]]:
     payload = json.loads(INPUT_PATH.read_text(encoding="utf-8"))
     out: dict[str, dict[str, Any]] = {}
@@ -161,10 +173,12 @@ def main() -> int:
                 "year": int(meta["year"]),
                 "formal_bucket_4_state": str(meta["formal_bucket_4_state"]),
                 "selected_top12_delta_20d": float(
-                    ((probe_row.get("selected_top12_delta") or {}).get("20d") or {}).get("avg_delta") or 0.0
+                    _safe_float(_as_dict(_as_dict(probe_row.get("selected_top12_delta")).get("20d")).get("avg_delta"))
+                    or 0.0
                 ),
                 "candidate_top20_delta_20d": float(
-                    ((probe_row.get("candidate_top20_delta") or {}).get("20d") or {}).get("avg_delta") or 0.0
+                    _safe_float(_as_dict(_as_dict(probe_row.get("candidate_top20_delta")).get("20d")).get("avg_delta"))
+                    or 0.0
                 ),
                 "added_candidates": added_candidates,
                 "removed_candidates": removed_candidates,
@@ -180,21 +194,11 @@ def main() -> int:
     aggregate = {
         "window_count": int(len(rows)),
         "candidate_added_minus_removed_feature_mean": {
-            name: (
-                float(_mean(aggregate_added_feature_values[name]) - _mean(aggregate_removed_feature_values[name]))
-                if _mean(aggregate_added_feature_values[name]) is not None
-                and _mean(aggregate_removed_feature_values[name]) is not None
-                else None
-            )
+            name: _feature_mean_delta(aggregate_added_feature_values[name], aggregate_removed_feature_values[name])
             for name in FEATURES
         },
         "selected_added_minus_removed_feature_mean": {
-            name: (
-                float(_mean(aggregate_selected_added_values[name]) - _mean(aggregate_selected_removed_values[name]))
-                if _mean(aggregate_selected_added_values[name]) is not None
-                and _mean(aggregate_selected_removed_values[name]) is not None
-                else None
-            )
+            name: _feature_mean_delta(aggregate_selected_added_values[name], aggregate_selected_removed_values[name])
             for name in FEATURES
         },
     }

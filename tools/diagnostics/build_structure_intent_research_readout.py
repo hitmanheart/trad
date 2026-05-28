@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.structure_intent_research_readout_service import (
     DEFAULT_HISTORY_KEEP,
@@ -27,6 +28,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     payload = generate_structure_intent_research_readout(
@@ -35,13 +40,9 @@ def main(argv: list[str] | None = None) -> int:
         write=not bool(args.no_write),
         history_keep=int(args.history_keep),
     )
-    current = payload.get("current_candidate_readout") if isinstance(payload.get("current_candidate_readout"), dict) else {}
-    recommendation = (
-        payload.get("deeper_candidate_recommendation")
-        if isinstance(payload.get("deeper_candidate_recommendation"), dict)
-        else {}
-    )
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    current = _as_dict(payload.get("current_candidate_readout"))
+    recommendation = _as_dict(payload.get("deeper_candidate_recommendation"))
+    artifacts = _as_dict(payload.get("artifacts"))
     print(f"status {str(payload.get('status') or '')}")
     print(f"candidate_count {int(current.get('candidate_count') or 0)}")
     print(f"readout_counts {dict(current.get('readout_counts') or {})}")

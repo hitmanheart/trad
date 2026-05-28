@@ -16,7 +16,7 @@ class ImportPathChecker:
 
     def __init__(self, project_root: str):
         self.project_root = Path(project_root)
-        self.issues: list[dict] = []
+        self.issues: list[dict[str, Any]] = []
 
         # 定义接口模块的正确位置
         self.interface_locations = {
@@ -26,9 +26,9 @@ class ImportPathChecker:
             "ValidationContext": "share.interfaces.i_unified_data_validation_service",
         }
 
-    def check_file(self, file_path: Path) -> list[dict]:
+    def check_file(self, file_path: Path) -> list[dict[str, Any]]:
         """检查单个文件的导入路径"""
-        issues = []
+        issues: list[dict[str, Any]] = []
 
         try:
             with open(file_path, encoding="utf-8") as f:
@@ -101,9 +101,9 @@ class ImportPathChecker:
 
         return issues
 
-    def check_project(self) -> dict:
+    def check_project(self) -> dict[str, Any]:
         """检查整个项目"""
-        all_issues = []
+        all_issues: list[dict[str, Any]] = []
         checked_files = 0
 
         # 检查主要源代码目录
@@ -122,7 +122,7 @@ class ImportPathChecker:
             "issues": all_issues,
         }
 
-    def generate_report(self, results: dict) -> str:
+    def generate_report(self, results: dict[str, Any]) -> str:
         """生成检查报告"""
         report = []
         report.append("=" * 60)
@@ -174,7 +174,7 @@ class ImportPathChecker:
         return "\n".join(report)
 
 
-def main():
+def main() -> None:
     """主函数"""
     if len(sys.argv) > 1:
         project_root = sys.argv[1]

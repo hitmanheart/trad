@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import importlib
 import sys
+from collections.abc import Iterable
+from typing import cast
+
+import pytest
 
 
-def test_archive_sector_snapshot_once_uses_web_service(monkeypatch) -> None:
+def test_archive_sector_snapshot_once_uses_web_service(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.archive_sector_snapshot_once")
 
     captured: dict[str, object] = {}
 
     class _FakeService:
-        def download_initial_data(self, *, years, data_types):
+        def download_initial_data(self, *, years: float, data_types: Iterable[object]) -> dict[str, object]:
             captured["years"] = years
             captured["data_types"] = data_types
             return {
@@ -33,6 +37,6 @@ def test_archive_sector_snapshot_once_uses_web_service(monkeypatch) -> None:
     rc = module.main()
 
     assert rc == 0
-    assert float(captured["years"]) == 0.01
-    values = [getattr(item, "value", str(item)) for item in captured["data_types"]]
+    assert float(cast(float, captured["years"])) == 0.01
+    values = [getattr(item, "value", str(item)) for item in cast(Iterable[object], captured["data_types"])]
     assert values == ["ths_index", "ths_member"]

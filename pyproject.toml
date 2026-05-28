@@ -87,17 +87,6 @@ skip-string-normalization = true
 [tool.bandit]
 skips = ["B101"] # assert 使用先不阻断
 
-[tool.mypy]
-python_version = "3.11"
-ignore_missing_imports = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unused_configs = true
-namespace_packages = true
-explicit_package_bases = true
-mypy_path = "."
-exclude = '(build|dist|venv|.venv|node_modules|migrations|contracts|666|app\.py)'
-
 [tool.coverage.run]
 branch = true
 parallel = true

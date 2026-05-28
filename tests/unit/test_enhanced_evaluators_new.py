@@ -121,7 +121,7 @@ class TestRLEnhancedEvaluator:
                 "metric_overrides": {
                     "profitability_after_fee": 0.031,
                     "turnover_cost_ratio": 0.0012,
-                    "avg_monthly_return_20d": 0.015,
+                    "offline_eval_window_average_return_20d": 0.015,
                     "profitable_month_ratio_20d": 0.55,
                 }
             },
@@ -137,7 +137,7 @@ class TestRLEnhancedEvaluator:
         assert metrics is not None
         assert metrics.profitability_after_fee == pytest.approx(0.031)
         assert metrics.turnover_cost_ratio == pytest.approx(0.0012)
-        assert metrics.avg_monthly_return_20d == pytest.approx(0.015)
+        assert metrics.offline_eval_window_average_return_20d == pytest.approx(0.015)
         assert metrics.profitable_month_ratio_20d == pytest.approx(0.55)
 
 

@@ -18,6 +18,7 @@
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, "/app" if Path("/app").exists() else str(Path(__file__).parent.parent))
 
@@ -32,12 +33,12 @@ logger = get_logger(__name__)
 class MultiTypeDataDownloader:
     """多数据类型下载器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.data_root = get_path_manager().get_data_dir("raw")
-        self.tushare_pro = None
-        self.results = {}
+        self.tushare_pro: Any | None = None
+        self.results: dict[str, dict[str, Any]] = {}
 
-    def _init_tushare(self):
+    def _init_tushare(self) -> None:
         """初始化Tushare"""
         try:
             import tushare as ts
@@ -54,16 +55,22 @@ class MultiTypeDataDownloader:
             logger.error(f"Tushare初始化失败: {e}")
             raise
 
+    def _get_tushare_pro(self) -> Any:
+        if self.tushare_pro is None:
+            self._init_tushare()
+        if self.tushare_pro is None:
+            raise RuntimeError("Tushare初始化后仍不可用")
+        return self.tushare_pro
+
     # ========== 模式A: 单文件/标的 ==========
 
-    def test_stock_daily(self, symbols: list[str], start_date: str, end_date: str):
+    def test_stock_daily(self, symbols: list[str], start_date: str, end_date: str) -> None:
         """测试1: 股票日线数据（模式A）"""
         print("\n" + "=" * 80)
         print("测试1: stock_daily（股票日线数据）- 模式A")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "stock/daily"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -71,7 +78,7 @@ class MultiTypeDataDownloader:
         success_count = 0
         for symbol in symbols:
             try:
-                df = self.tushare_pro.daily(
+                df = pro.daily(
                     ts_code=symbol, start_date=start_date, end_date=end_date
                 )
 
@@ -93,14 +100,13 @@ class MultiTypeDataDownloader:
         self.results["stock"] = {"success": success_count, "total": len(symbols)}
         print(f"\n✅ 完成: {success_count}/{len(symbols)}")
 
-    def test_index_daily(self, symbols: list[str], start_date: str, end_date: str):
+    def test_index_daily(self, symbols: list[str], start_date: str, end_date: str) -> None:
         """测试2: 指数日线数据（模式A）"""
         print("\n" + "=" * 80)
         print("测试2: index_daily（指数日线数据）- 模式A")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "index/daily"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -108,7 +114,7 @@ class MultiTypeDataDownloader:
         success_count = 0
         for symbol in symbols:
             try:
-                df = self.tushare_pro.index_daily(
+                df = pro.index_daily(
                     ts_code=symbol, start_date=start_date, end_date=end_date
                 )
 
@@ -128,14 +134,13 @@ class MultiTypeDataDownloader:
         self.results["index_daily"] = {"success": success_count, "total": len(symbols)}
         print(f"\n✅ 完成: {success_count}/{len(symbols)}")
 
-    def test_stock_technical(self, symbols: list[str], start_date: str, end_date: str):
+    def test_stock_technical(self, symbols: list[str], start_date: str, end_date: str) -> None:
         """测试3: 股票技术指标（模式A）"""
         print("\n" + "=" * 80)
         print("测试3: stock_technical（股票技术指标）- 模式A")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "stock/technical"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -144,7 +149,7 @@ class MultiTypeDataDownloader:
         for symbol in symbols:
             try:
                 # Tushare的技术指标接口: stk_factor
-                df = self.tushare_pro.stk_factor(
+                df = pro.stk_factor(
                     ts_code=symbol, start_date=start_date, end_date=end_date
                 )
 
@@ -166,14 +171,13 @@ class MultiTypeDataDownloader:
         self.results["stock_technical"] = {"success": success_count, "total": len(symbols)}
         print(f"\n✅ 完成: {success_count}/{len(symbols)}")
 
-    def test_stock_fundamental(self, symbols: list[str]):
+    def test_stock_fundamental(self, symbols: list[str]) -> None:
         """测试4: 股票基本面数据（模式A）"""
         print("\n" + "=" * 80)
         print("测试4: stock_fundamental（股票基本面数据）- 模式A")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "stock/fundamental"
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -182,7 +186,7 @@ class MultiTypeDataDownloader:
         for symbol in symbols:
             try:
                 # 获取最近4个季度的财务数据
-                df = self.tushare_pro.income(
+                df = pro.income(
                     ts_code=symbol, start_date="20240101", end_date="20251231"
                 )
 
@@ -204,7 +208,7 @@ class MultiTypeDataDownloader:
         self.results["stock_fundamental"] = {"success": success_count, "total": len(symbols)}
         print(f"\n✅ 完成: {success_count}/{len(symbols)}")
 
-    def test_share_capital(self, symbols: list[str]):
+    def test_share_capital(self, symbols: list[str]) -> None:
         """测试5: 股本数据（模式A）"""
         print("\n" + "=" * 80)
         print("测试5: share_capital（股本数据）- 模式A")
@@ -224,21 +228,20 @@ class MultiTypeDataDownloader:
 
     # ========== 模式B: 日期合并 ==========
 
-    def test_fund_flow(self, trade_date: str):
+    def test_fund_flow(self, trade_date: str) -> None:
         """测试6: 资金流向数据（模式B）"""
         print("\n" + "=" * 80)
         print("测试6: fund_data（资金流向数据）- 模式B")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "fund/flow"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # 获取指定日期的全市场资金流数据
-            df = self.tushare_pro.moneyflow(trade_date=trade_date)
+            df = pro.moneyflow(trade_date=trade_date)
 
             if df is not None and not df.empty:
                 file_path = output_dir / f"fund_flow_{trade_date}.csv"
@@ -254,21 +257,20 @@ class MultiTypeDataDownloader:
             print(f"  ❌ {trade_date}: {e}")
             self.results["fund_data"] = {"success": 0, "total": 1}
 
-    def test_dragon_tiger_list(self, trade_date: str):
+    def test_dragon_tiger_list(self, trade_date: str) -> None:
         """测试7: 龙虎榜数据（模式B）"""
         print("\n" + "=" * 80)
         print("测试7: dragon_tiger_list（龙虎榜数据）- 模式B")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "dragon_tiger"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # 获取龙虎榜数据
-            df = self.tushare_pro.top_list(trade_date=trade_date)
+            df = pro.top_list(trade_date=trade_date)
 
             if df is not None and not df.empty:
                 file_path = output_dir / f"{trade_date}_dragon_tiger.csv"
@@ -283,21 +285,20 @@ class MultiTypeDataDownloader:
             print(f"  ❌ {trade_date}: {e}")
             self.results["dragon_tiger_list"] = {"success": 0, "total": 1}
 
-    def test_enhanced_money_flow(self, trade_date: str):
+    def test_enhanced_money_flow(self, trade_date: str) -> None:
         """测试8: 增强资金流数据（模式B）"""
         print("\n" + "=" * 80)
         print("测试8: enhanced_money_flow（增强资金流数据）- 模式B")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "fund/moneyflow"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # enhanced_money_flow is derived from moneyflow (not moneyflow_hsgt).
-            df = self.tushare_pro.moneyflow(trade_date=trade_date)
+            df = pro.moneyflow(trade_date=trade_date)
 
             if df is not None and not df.empty:
                 df = df.rename(
@@ -339,21 +340,20 @@ class MultiTypeDataDownloader:
             print(f"  ❌ {trade_date}: {e}")
             self.results["enhanced_money_flow"] = {"success": 0, "total": 1}
 
-    def test_institutional_flow(self, trade_date: str):
+    def test_institutional_flow(self, trade_date: str) -> None:
         """测试9: 机构资金流数据（模式B）"""
         print("\n" + "=" * 80)
         print("测试9: institutional_flow（机构资金流数据）- 模式B")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "fund/institutional_flow/daily"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # 使用block_trade（大宗交易）作为机构资金流代理
-            df = self.tushare_pro.block_trade(trade_date=trade_date)
+            df = pro.block_trade(trade_date=trade_date)
 
             if df is not None and not df.empty:
                 file_path = output_dir / f"{trade_date}_institutional_flow.csv"
@@ -370,21 +370,20 @@ class MultiTypeDataDownloader:
 
     # ========== 模式C: 全局单文件 ==========
 
-    def test_stock_basic(self):
+    def test_stock_basic(self) -> None:
         """测试10: 股票基本信息（模式C）"""
         print("\n" + "=" * 80)
         print("测试10: stock_basic（股票基本信息）- 模式C")
         print("=" * 80)
 
-        if not self.tushare_pro:
-            self._init_tushare()
+        pro = self._get_tushare_pro()
 
         output_dir = self.data_root / "stock/basic"
         output_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             # 获取全市场股票基本信息
-            df = self.tushare_pro.stock_basic(exchange="", list_status="L")
+            df = pro.stock_basic(exchange="", list_status="L")
 
             if df is not None and not df.empty:
                 today = datetime.now().strftime("%Y%m%d")
@@ -400,7 +399,7 @@ class MultiTypeDataDownloader:
             print(f"  ❌ 下载失败: {e}")
             self.results["stock_basic"] = {"success": 0, "total": 1}
 
-    def verify_all_files(self):
+    def verify_all_files(self) -> dict[str, dict[str, Any]]:
         """验证所有文件"""
         print("\n" + "=" * 80)
         print("验证数据文件")
@@ -439,7 +438,7 @@ class MultiTypeDataDownloader:
         return verification
 
 
-def main():
+def main() -> bool:
     """主测试流程"""
     print("\n" + "=" * 80)
     print("10种数据类型真实数据下载测试")
@@ -495,10 +494,12 @@ def main():
 
         print("\n📊 各数据类型测试结果:")
         for data_type, result in downloader.results.items():
-            success_rate = result["success"] / result["total"] * 100 if result["total"] > 0 else 0
-            status = "✅" if result["success"] > 0 else "❌"
+            success = int(result.get("success", 0))
+            total = int(result.get("total", 0))
+            success_rate = success / total * 100 if total > 0 else 0
+            status = "✅" if success > 0 else "❌"
             print(
-                f"  {status} {data_type:25s}: {result['success']}/{result['total']} "
+                f"  {status} {data_type:25s}: {success}/{total} "
                 f"({success_rate:.0f}%)"
             )
 
@@ -510,7 +511,7 @@ def main():
             else:
                 print(f"  ⚠️  {data_type:25s}: 目录不存在")
 
-        total_success = sum(r["success"] for r in downloader.results.values())
+        total_success = sum(int(r.get("success", 0)) for r in downloader.results.values())
         total_tests = len(downloader.results)
 
         print(

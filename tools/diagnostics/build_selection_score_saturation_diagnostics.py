@@ -61,6 +61,19 @@ def _safe_float(value: Any) -> float | None:
     return out if math.isfinite(out) else None
 
 
+def _safe_int(value: Any) -> int | None:
+    parsed = _safe_float(value)
+    return int(parsed) if parsed is not None else None
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _median(values: list[float]) -> float | None:
     return float(statistics.median(values)) if values else None
 
@@ -469,7 +482,7 @@ def _load_market_env_slice_by_day(pointer_path: Path) -> tuple[dict[str, dict[st
     pointer = _try_read_json(pointer_path)
     if not isinstance(pointer, dict):
         return {}, {"status": "missing_market_env_daily_facts_pointer", "pointer_path": pointer_path.as_posix()}
-    files_by_symbol = pointer.get("files_by_index_symbol") if isinstance(pointer.get("files_by_index_symbol"), dict) else {}
+    files_by_symbol = _as_dict(pointer.get("files_by_index_symbol"))
     csv_path = Path("")
     index_symbol = ""
     for candidate in ("000001.SH", "000300.SH", "000905.SH", "000852.SH"):
@@ -608,12 +621,18 @@ def _summarize_calibration_stability(rows: list[dict[str, float]], *, score_key:
                 "day_return_std": _round_or_none(std, 6),
             }
         )
-    std_values = [float(row["day_return_std"]) for row in rows_out if row.get("day_return_std") is not None]
+    std_values = [
+        float(std_value)
+        for row in rows_out
+        for std_value in [_safe_float(row.get("day_return_std"))]
+        if std_value is not None
+    ]
+    day_bucket_count = sum(int(_safe_int(row.get("day_count")) or 0) for row in rows_out)
     return {
         "status": "ready",
         "score_min": _round_or_none(score_min, 6),
         "score_max": _round_or_none(score_max, 6),
-        "day_bucket_count": int(sum(int(row["day_count"]) for row in rows_out)),
+        "day_bucket_count": int(day_bucket_count),
         "mean_bucket_day_return_std": _round_or_none(float(sum(std_values) / len(std_values)), 6)
         if std_values
         else None,
@@ -1040,12 +1059,12 @@ def _extract_plan_symbols(plan_path: Path) -> dict[str, Any]:
         }
     signals_obj = payload.get("signals")
     if not isinstance(signals_obj, list):
-        trading_plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
-        signals_obj = trading_plan.get("signals") if isinstance(trading_plan.get("signals"), list) else []
+        trading_plan = _as_dict(payload.get("trading_plan"))
+        signals_obj = _as_list(trading_plan.get("signals"))
     orders_obj = payload.get("orders")
     if not isinstance(orders_obj, list):
-        trading_plan = payload.get("trading_plan") if isinstance(payload.get("trading_plan"), dict) else {}
-        orders_obj = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+        trading_plan = _as_dict(payload.get("trading_plan"))
+        orders_obj = _as_list(trading_plan.get("orders"))
 
     def _symbols(rows: list[Any]) -> list[str]:
         out: list[str] = []
@@ -1077,7 +1096,7 @@ def _build_trading_plan_candidate_diff_precheck(
             "diagnostics_only": True,
             "formal_behavior_change_allowed_now": False,
         }
-    by_trader = lane.get("by_trader") if isinstance(lane.get("by_trader"), dict) else {}
+    by_trader = _as_dict(lane.get("by_trader"))
     ready_lane_count = 0
     lanes_with_top10_diff = 0
     max_top10_order_mismatch_count = 0
@@ -1085,7 +1104,7 @@ def _build_trading_plan_candidate_diff_precheck(
     lanes_with_baseline_order_outside_candidate_top10 = 0
     by_trader_out: dict[str, Any] = {}
     for trader in TRADERS:
-        trader_payload = by_trader.get(trader) if isinstance(by_trader.get(trader), dict) else {}
+        trader_payload = _as_dict(by_trader.get(trader))
         trader_ready = 0
         trader_diff = 0
         trader_max_mismatch = 0
@@ -1354,7 +1373,7 @@ def _readonly_account_config_from_accounting(
         "total_value": float(total_value),
         "cash": float(cash or 0.0),
         "available_cash": float(cash or 0.0),
-        "positions": dict(positions),
+        "positions": _as_dict(positions),
         "risk_inputs": {
             "current_portfolio_value": float(snapshot.get("current_portfolio_value") or 0.0),
             "peak_portfolio_value": float(snapshot.get("peak_portfolio_value") or 0.0),
@@ -1378,7 +1397,7 @@ def _readonly_account_config_from_accounting(
         "as_of_date": as_of_iso,
         "total_value": float(total_value),
         "cash": float(cash or 0.0),
-        "position_count": int(len(positions)),
+        "position_count": int(len(_as_dict(positions))),
         "formal_accounting_write_allowed": False,
     }
 
@@ -1473,8 +1492,8 @@ def _build_candidate_snapshot_payload(
         if not isinstance(trader_payload, dict):
             skipped[trader] = "missing_trader_payload"
             continue
-        preview = lane_by_trader.get(trader) if isinstance(lane_by_trader.get(trader), dict) else {}
-        horizon_preview = preview.get(horizon_key) if isinstance(preview.get(horizon_key), dict) else {}
+        preview = _as_dict(lane_by_trader.get(trader))
+        horizon_preview = _as_dict(preview.get(horizon_key))
         if str(horizon_preview.get("status") or "") != "ready":
             skipped[trader] = str(horizon_preview.get("status") or "missing_candidate_lane")
             continue
@@ -1606,7 +1625,7 @@ def _build_candidate_snapshot_payload(
 def _extract_symbol_rows(plan: dict[str, Any], field: str) -> list[dict[str, Any]]:
     rows = plan.get(field)
     if not isinstance(rows, list):
-        trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
+        trading_plan = _as_dict(plan.get("trading_plan"))
         rows = trading_plan.get(field)
     if not isinstance(rows, list):
         return []
@@ -1671,28 +1690,12 @@ def _compare_plan_files(*, baseline_path: Path, candidate_path: Path) -> dict[st
         }
     signal_diff = _compare_symbol_rows(_extract_symbol_rows(baseline, "signals"), _extract_symbol_rows(candidate, "signals"))
     order_diff = _compare_symbol_rows(_extract_symbol_rows(baseline, "orders"), _extract_symbol_rows(candidate, "orders"))
-    baseline_trading_plan = baseline.get("trading_plan") if isinstance(baseline.get("trading_plan"), dict) else {}
-    candidate_trading_plan = candidate.get("trading_plan") if isinstance(candidate.get("trading_plan"), dict) else {}
-    baseline_trader_diag = (
-        ((baseline.get("diagnostics") or {}).get("trader") or {})
-        if isinstance(baseline.get("diagnostics"), dict)
-        else {}
-    )
-    candidate_trader_diag = (
-        ((candidate.get("diagnostics") or {}).get("trader") or {})
-        if isinstance(candidate.get("diagnostics"), dict)
-        else {}
-    )
-    baseline_rl = (
-        baseline_trader_diag.get("rl_serving_summary")
-        if isinstance(baseline_trader_diag.get("rl_serving_summary"), dict)
-        else {}
-    )
-    candidate_rl = (
-        candidate_trader_diag.get("rl_serving_summary")
-        if isinstance(candidate_trader_diag.get("rl_serving_summary"), dict)
-        else {}
-    )
+    baseline_trading_plan = _as_dict(baseline.get("trading_plan"))
+    candidate_trading_plan = _as_dict(candidate.get("trading_plan"))
+    baseline_trader_diag = _as_dict(_as_dict(baseline.get("diagnostics")).get("trader"))
+    candidate_trader_diag = _as_dict(_as_dict(candidate.get("diagnostics")).get("trader"))
+    baseline_rl = _as_dict(baseline_trader_diag.get("rl_serving_summary"))
+    candidate_rl = _as_dict(candidate_trader_diag.get("rl_serving_summary"))
     baseline_capital_context = {
         "live_total_capital_estimate": baseline_rl.get("live_total_capital_estimate"),
         "live_balance_cash": baseline_rl.get("live_balance_cash"),
@@ -1717,8 +1720,8 @@ def _compare_plan_files(*, baseline_path: Path, candidate_path: Path) -> dict[st
         "candidate_plan_reason": str(candidate_trading_plan.get("reason") or ""),
         "baseline_trader_reason": str(baseline_trader_diag.get("reason") or ""),
         "candidate_trader_reason": str(candidate_trader_diag.get("reason") or ""),
-        "baseline_rl_action_counts": dict(baseline_rl.get("action_counts") or {}),
-        "candidate_rl_action_counts": dict(candidate_rl.get("action_counts") or {}),
+        "baseline_rl_action_counts": _as_dict(baseline_rl.get("action_counts")),
+        "candidate_rl_action_counts": _as_dict(candidate_rl.get("action_counts")),
         "baseline_capital_context": baseline_capital_context,
         "candidate_capital_context": candidate_capital_context,
         "baseline_no_actionable_signals": bool(
@@ -1757,16 +1760,12 @@ def _run_isolated_candidate_plan_diff(
         return {"status": "missing_candidate_lane_preview", "formal_use_allowed": False}
     horizon_key = f"{int(horizon_days)}d"
     as_of_yyyymmdd = _normalize_yyyymmdd(str(as_of_date or ""))
-    sample_pool = calibration.get("candidate_lane_sample_pool") if isinstance(calibration, dict) else {}
+    sample_pool = _as_dict(calibration.get("candidate_lane_sample_pool")) if isinstance(calibration, dict) else {}
     if as_of_yyyymmdd:
-        horizon_pool = (
-            (sample_pool.get("by_horizon") or {}).get(horizon_key)
-            if isinstance(sample_pool.get("by_horizon"), dict)
-            else None
-        )
-        by_date = horizon_pool.get("by_date") if isinstance(horizon_pool, dict) else {}
-        day_payload = by_date.get(as_of_yyyymmdd) if isinstance(by_date, dict) else None
-        sample_by_trader = day_payload.get("by_trader") if isinstance(day_payload, dict) else None
+        horizon_pool = _as_dict(_as_dict(sample_pool.get("by_horizon")).get(horizon_key))
+        by_date = _as_dict(horizon_pool.get("by_date"))
+        day_payload = _as_dict(by_date.get(as_of_yyyymmdd))
+        sample_by_trader = _as_dict(day_payload.get("by_trader"))
         if not isinstance(sample_by_trader, dict):
             return {
                 "status": "missing_candidate_lane_sample_for_date",
@@ -1780,11 +1779,11 @@ def _run_isolated_candidate_plan_diff(
             if isinstance(sample_by_trader.get(trader), dict)
         }
     else:
-        by_trader = lane.get("by_trader") if isinstance(lane.get("by_trader"), dict) else {}
+        by_trader = _as_dict(lane.get("by_trader"))
         as_of_values = []
         for trader in TRADERS:
-            trader_payload = by_trader.get(trader) if isinstance(by_trader.get(trader), dict) else {}
-            preview = trader_payload.get(horizon_key) if isinstance(trader_payload.get(horizon_key), dict) else {}
+            trader_payload = _as_dict(by_trader.get(trader))
+            preview = _as_dict(trader_payload.get(horizon_key))
             if str(preview.get("status") or "") == "ready":
                 as_of_values.append(str(preview.get("as_of_date") or ""))
         as_of_yyyymmdd = _normalize_yyyymmdd(as_of_values[-1] if as_of_values else "")
@@ -1915,7 +1914,7 @@ def _run_isolated_candidate_plan_diff(
             no_actionable_count += 1
         if bool(row.get("new_candidate_no_actionable_signals")):
             new_no_actionable_count += 1
-    score_shapes = snapshot_summary.get("score_shape_by_trader") if isinstance(snapshot_summary.get("score_shape_by_trader"), dict) else {}
+    score_shapes = _as_dict(snapshot_summary.get("score_shape_by_trader"))
     score_shape_observation = _score_shape_observation_summary(score_shapes)
     lanes_with_top10_all_tied = int(score_shape_observation.get("lanes_with_candidate_top10_all_tied") or 0)
     weight_within_contract_bounds = (
@@ -2017,17 +2016,14 @@ def _run_isolated_candidate_plan_diff_samples(
     calibration = report.get("selector_score_return_calibration")
     sample_pool = calibration.get("candidate_lane_sample_pool") if isinstance(calibration, dict) else None
     horizon_key = f"{int(horizon_days)}d"
-    horizon_pool = (
-        (sample_pool.get("by_horizon") or {}).get(horizon_key)
-        if isinstance(sample_pool, dict) and isinstance(sample_pool.get("by_horizon"), dict)
-        else None
-    )
-    by_date = horizon_pool.get("by_date") if isinstance(horizon_pool, dict) else {}
+    horizon_pool = _as_dict(_as_dict(sample_pool).get("by_horizon")).get(horizon_key)
+    horizon_pool = _as_dict(horizon_pool)
+    by_date = _as_dict(horizon_pool.get("by_date"))
     ready_dates: list[str] = []
     if isinstance(by_date, dict):
         for day in sorted(by_date):
-            day_payload = by_date.get(day) if isinstance(by_date.get(day), dict) else {}
-            by_trader = day_payload.get("by_trader") if isinstance(day_payload.get("by_trader"), dict) else {}
+            day_payload = _as_dict(by_date.get(day))
+            by_trader = _as_dict(day_payload.get("by_trader"))
             if all(isinstance(by_trader.get(trader), dict) for trader in TRADERS):
                 ready_dates.append(str(day))
     selected_dates = ready_dates[-int(max(0, sample_days)) :]
@@ -2068,11 +2064,11 @@ def _run_isolated_candidate_plan_diff_samples(
         for row in ready_samples
         if int(row.get("new_candidate_no_actionable_signal_plan_count") or 0) > 0
     )
-    score_shape_observations = [
-        row.get("score_shape_observation")
-        for row in ready_samples
-        if isinstance(row.get("score_shape_observation"), dict)
-    ]
+    score_shape_observations: list[dict[str, Any]] = []
+    for row in ready_samples:
+        score_shape_observation = _as_dict(row.get("score_shape_observation"))
+        if score_shape_observation:
+            score_shape_observations.append(score_shape_observation)
     min_jaccards: list[float] = []
     for obs in score_shape_observations:
         min_jaccard = _safe_float(obs.get("min_candidate_top10_jaccard_with_raw"))
@@ -2081,12 +2077,12 @@ def _run_isolated_candidate_plan_diff_samples(
     samples_with_top10_membership_change = sum(
         1
         for obs in score_shape_observations
-        if int(obs.get("lanes_with_candidate_top10_membership_changed") or 0) > 0
+        if int(_safe_int(obs.get("lanes_with_candidate_top10_membership_changed")) or 0) > 0
     )
     samples_with_top10_order_change = sum(
         1
         for obs in score_shape_observations
-        if int(obs.get("lanes_with_candidate_top10_order_changed") or 0) > 0
+        if int(_safe_int(obs.get("lanes_with_candidate_top10_order_changed")) or 0) > 0
     )
     samples_outside_contract_weight_bounds = sum(
         1
@@ -2385,17 +2381,13 @@ def _collect_default_plan_diagnostics(
 
 
 def _build_readiness(default_plan_diagnostics: dict[str, Any]) -> dict[str, Any]:
-    combined = (
-        default_plan_diagnostics.get("combined")
-        if isinstance(default_plan_diagnostics.get("combined"), dict)
-        else {}
-    )
-    summary = combined.get("summary") if isinstance(combined.get("summary"), dict) else {}
-    micro = summary.get("micro_turnover") if isinstance(summary.get("micro_turnover"), dict) else {}
+    combined = _as_dict(default_plan_diagnostics.get("combined"))
+    summary = _as_dict(combined.get("summary"))
+    micro = _as_dict(summary.get("micro_turnover"))
     pair_count = int(micro.get("pair_count") or 0)
     gap_le_001_rate = _safe_float(micro.get("gap_le_001_rate"))
     gap_le_005_rate = _safe_float(micro.get("gap_le_005_rate"))
-    forward = micro.get("forward_return") if isinstance(micro.get("forward_return"), dict) else {}
+    forward = _as_dict(micro.get("forward_return"))
     forward_status = str(forward.get("status") or "")
     forward_median = _safe_float(forward.get("buy_minus_held_return_median"))
     cost_covered_rate = _safe_float(forward.get("cost_covered_rate"))
@@ -2824,15 +2816,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _print_summary(payload: dict[str, Any]) -> None:
     print(f"build_selection_score_saturation_diagnostics {payload.get('status')}")
     print("diagnostics_only true")
-    snapshot = payload.get("snapshot_score_diagnostics") if isinstance(payload.get("snapshot_score_diagnostics"), dict) else {}
-    plan = payload.get("plan_signal_diagnostics") if isinstance(payload.get("plan_signal_diagnostics"), dict) else {}
-    default_plan = payload.get("default_plan_diagnostics") if isinstance(payload.get("default_plan_diagnostics"), dict) else {}
-    readiness = payload.get("readiness") if isinstance(payload.get("readiness"), dict) else {}
+    snapshot = _as_dict(payload.get("snapshot_score_diagnostics"))
+    plan = _as_dict(payload.get("plan_signal_diagnostics"))
+    default_plan = _as_dict(payload.get("default_plan_diagnostics"))
+    readiness = _as_dict(payload.get("readiness"))
     print(f"snapshot_files_considered {snapshot.get('file_count_considered')}")
     print(f"plan_files_considered {plan.get('file_count_considered')}")
-    default_combined = default_plan.get("combined") if isinstance(default_plan.get("combined"), dict) else {}
-    default_summary = default_combined.get("summary") if isinstance(default_combined.get("summary"), dict) else {}
-    default_micro = default_summary.get("micro_turnover") if isinstance(default_summary.get("micro_turnover"), dict) else {}
+    default_combined = _as_dict(default_plan.get("combined"))
+    default_summary = _as_dict(default_combined.get("summary"))
+    default_micro = _as_dict(default_summary.get("micro_turnover"))
     print(
         "default_plan "
         f"files={default_combined.get('plan_file_count_considered')} "
@@ -2843,7 +2835,7 @@ def _print_summary(payload: dict[str, Any]) -> None:
         f"micro_gap_median={default_micro.get('gap_median')} "
         f"readiness={readiness.get('trading_policy_hysteresis_review')}"
     )
-    forward = default_micro.get("forward_return") if isinstance(default_micro.get("forward_return"), dict) else {}
+    forward = _as_dict(default_micro.get("forward_return"))
     if forward:
         print(
             "default_plan_forward "
@@ -2865,9 +2857,9 @@ def _print_summary(payload: dict[str, Any]) -> None:
             f"missing={calibration.get('missing_forward_return_count')}"
         )
     for trader in TRADERS:
-        snap = (snapshot.get("by_trader") or {}).get(trader, {}) if isinstance(snapshot.get("by_trader"), dict) else {}
-        sig = (plan.get("by_trader") or {}).get(trader, {}) if isinstance(plan.get("by_trader"), dict) else {}
-        micro = sig.get("micro_turnover") if isinstance(sig.get("micro_turnover"), dict) else {}
+        snap = _as_dict(_as_dict(snapshot.get("by_trader")).get(trader))
+        sig = _as_dict(_as_dict(plan.get("by_trader")).get(trader))
+        micro = _as_dict(sig.get("micro_turnover"))
         print(
             "snapshot "
             f"{trader} "

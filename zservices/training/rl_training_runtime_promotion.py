@@ -367,6 +367,12 @@ def _evaluate_max_drawdown_gate(
     }
 
 
+def _append_unique_reason(reasons: list[str], reason: str) -> None:
+    value = str(reason or "").strip()
+    if value and value not in reasons:
+        reasons.append(value)
+
+
 def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_gate_version: str | None) -> dict[str, Any]:
     trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
     requested_version_raw = str(release_gate_version or "").strip()
@@ -413,7 +419,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "tertiary": {"min": -0.20, "max": 0.65},
                 }
             ),
-            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "window_metric_keys": {"primary": "band_20d", "secondary": "band_10d", "tertiary": "band_60d"},
             "max_drawdown_compensation": (
                 {"allow_compensation": False}
                 if use_v1
@@ -465,7 +471,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "tertiary": {"min": -0.20, "max": 0.85},
                 }
             ),
-            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "window_metric_keys": {"primary": "band_20d", "secondary": "band_10d", "tertiary": "band_60d"},
             "max_drawdown_compensation": (
                 {"allow_compensation": False}
                 if use_v1
@@ -520,13 +526,12 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "tertiary": {"min": -0.20, "max": 0.90},
                 }
             ),
-            "window_metric_keys": {"primary": "window_10d", "secondary": "window_5d", "tertiary": "window_20d"},
+            "window_metric_keys": {"primary": "band_10d", "secondary": "band_5d", "tertiary": "band_20d"},
             "max_drawdown_compensation": {"allow_compensation": False},
             "thresholds": {
                 **base_thresholds,
                 "challenger_total_score_min": 56.0,
                 "score_delta_min": 2.5,
-                "primary_window_profitability_after_fee_delta_min": 0.0,
             },
         },
         "explorer": {
@@ -563,7 +568,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
                     "tertiary": {"min": -0.20, "max": 0.80},
                 }
             ),
-            "window_metric_keys": {"primary": "window_20d", "secondary": "window_10d", "tertiary": "window_60d"},
+            "window_metric_keys": {"primary": "band_20d", "secondary": "band_10d", "tertiary": "band_60d"},
             "max_drawdown_compensation": (
                 {"allow_compensation": False}
                 if use_v1
@@ -664,18 +669,21 @@ def _resolve_release_gate_profile(*, challenger_summary: dict[str, Any], release
 def _resolve_window_eval_summary(
     summary: dict[str, Any],
     window_key: str,
+    *,
+    prefer_band: bool = False,
 ) -> tuple[float, str, dict[str, Any]]:
-    summaries = (
-        summary.get("trader_window_eval_summaries")
-        if isinstance(summary.get("trader_window_eval_summaries"), dict)
-        else {}
-    )
+    summaries_key = "trader_window_band_eval_summaries" if prefer_band else "trader_window_eval_summaries"
+    summaries = summary.get(summaries_key) if isinstance(summary.get(summaries_key), dict) else {}
     node = summaries.get(window_key) if isinstance(summaries.get(window_key), dict) else {}
+    if not node and str(window_key).startswith("band_"):
+        node = _build_band_summary_from_raw_windows(summary, window_key=window_key)
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
-        return float(profitability_after_fee), str(window_key), dict(node)
-    fallback, fallback_source = _resolve_compare_profitability_metric(summary)
-    return float(fallback), f"{window_key}_fallback:{fallback_source}", dict(node)
+        return float(profitability_after_fee), f"{window_key}.profitability_after_fee", dict(node)
+    profitability_mean = node.get("profitability_mean")
+    if isinstance(profitability_mean, (int, float)):
+        return float(profitability_mean), f"{window_key}.profitability_mean_degraded_read", dict(node)
+    return 0.0, f"{window_key}_missing", dict(node)
 
 
 def _resolve_window_eval_metric(
@@ -685,18 +693,127 @@ def _resolve_window_eval_metric(
     metric_key: str,
     fallback_summary_key: str | None = None,
     default: float = 0.0,
+    prefer_band: bool = False,
 ) -> tuple[float, str, dict[str, Any]]:
-    summaries = (
+    summaries_key = "trader_window_band_eval_summaries" if prefer_band else "trader_window_eval_summaries"
+    summaries = summary.get(summaries_key) if isinstance(summary.get(summaries_key), dict) else {}
+    node = summaries.get(window_key) if isinstance(summaries.get(window_key), dict) else {}
+    if not node and str(window_key).startswith("band_"):
+        node = _build_band_summary_from_raw_windows(summary, window_key=window_key)
+    value = node.get(metric_key)
+    if isinstance(value, (int, float)):
+        return float(value), f"{window_key}.{metric_key}", dict(node)
+    return float(default), f"{window_key}_missing:{metric_key}", dict(node)
+
+
+def _has_window_profitability_metric(summary: dict[str, Any], window_key: str) -> bool:
+    if str(window_key).startswith("band_"):
+        band_node = _build_band_summary_from_raw_windows(summary, window_key=window_key)
+        if band_node:
+            return isinstance(band_node.get("profitability_after_fee"), (int, float)) or isinstance(
+                band_node.get("profitability_mean"), (int, float)
+            )
+    for summaries_key in ("trader_window_band_eval_summaries", "trader_window_eval_summaries"):
+        summaries = summary.get(summaries_key) if isinstance(summary.get(summaries_key), dict) else {}
+        node = summaries.get(window_key) if isinstance(summaries.get(window_key), dict) else {}
+        if isinstance(node.get("profitability_after_fee"), (int, float)) or isinstance(
+            node.get("profitability_mean"), (int, float)
+        ):
+            return True
+    return False
+
+
+def _resolve_band_member_days(window_key: str) -> tuple[int, ...]:
+    mapping = {
+        "band_5d": (4, 5, 6),
+        "band_10d": (8, 9, 10, 11, 12),
+        "band_20d": (18, 19, 20, 21, 22),
+        "band_60d": (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65),
+    }
+    return tuple(mapping.get(str(window_key), ()))
+
+
+def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key: str) -> dict[str, Any]:
+    member_days = _resolve_band_member_days(window_key)
+    if not member_days:
+        return {}
+    raw_summaries = (
         summary.get("trader_window_eval_summaries")
         if isinstance(summary.get("trader_window_eval_summaries"), dict)
         else {}
     )
-    node = summaries.get(window_key) if isinstance(summaries.get(window_key), dict) else {}
-    value = node.get(metric_key)
+    member_nodes = [
+        raw_summaries.get(f"window_{int(day)}d")
+        for day in member_days
+        if isinstance(raw_summaries.get(f"window_{int(day)}d"), dict)
+    ]
+    if not member_nodes:
+        return {}
+    numeric_metric_keys = (
+        "profitability_mean",
+        "profitability_after_fee",
+        "risk_adjusted_return_mean",
+        "max_drawdown_mean",
+        "win_rate_mean",
+        "trade_win_rate_mean",
+        "turnover_cost_ratio",
+    )
+    out: dict[str, Any] = {
+        "label": str(window_key),
+        "window_days": int(member_days[len(member_days) // 2]),
+        "min_window_days": int(member_days[0]),
+        "max_window_days": int(member_days[-1]),
+        "member_window_days": list(member_days),
+        "status": "ready",
+    }
+    for metric_key in numeric_metric_keys:
+        values = [
+            float(node.get(metric_key))
+            for node in member_nodes
+            if isinstance(node.get(metric_key), (int, float))
+        ]
+        if values:
+            out[metric_key] = float(sum(values) / float(len(values)))
+    if isinstance(out.get("profitability_after_fee"), (int, float)):
+        out["profitability_after_fee_source"] = (
+            f"band_mean[{','.join(str(int(day)) + 'd' for day in member_days if isinstance(raw_summaries.get(f'window_{int(day)}d'), dict))}]"
+        )
+    return out
+
+
+def _resolve_fixed_window_profitability_after_fee_20d(summary: dict[str, Any]) -> tuple[float | None, str]:
+    # 现行正式辅助窗口已切到邻域聚合窗口；这里保留旧 fixed 字段读取顺序，只为兼容历史manifest/history。
+    fixed_window_profitability_after_fee_20d = summary.get("approx_window_profitability_after_fee_20d")
+    if isinstance(fixed_window_profitability_after_fee_20d, (int, float)):
+        return float(fixed_window_profitability_after_fee_20d), "approx_window_profitability_after_fee_20d"
+    fixed_window_profitability_after_fee_20d = summary.get("fixed_window_profitability_after_fee_20d")
+    if isinstance(fixed_window_profitability_after_fee_20d, (int, float)):
+        return float(fixed_window_profitability_after_fee_20d), "fixed_window_profitability_after_fee_20d_legacy"
+    window_value, window_source, _ = _resolve_window_eval_summary(summary, "band_20d", prefer_band=True)
+    if "_missing" not in str(window_source):
+        return float(window_value), str(window_source)
+    window_value, window_source, _ = _resolve_window_eval_summary(summary, "window_20d")
+    if "_missing" not in str(window_source):
+        return float(window_value), str(window_source)
+    return None, "band_20d_missing"
+
+
+def _resolve_eval_profitability_after_fee_20d_equivalent(summary: dict[str, Any]) -> tuple[float | None, str]:
+    value = summary.get("eval_profitability_after_fee_20d_equivalent")
     if isinstance(value, (int, float)):
-        return float(value), f"{window_key}.{metric_key}", dict(node)
-    summary_key = str(fallback_summary_key or metric_key)
-    return _safe_float(summary.get(summary_key), default), f"{window_key}_fallback:{summary_key}", dict(node)
+        return float(value), "eval_profitability_after_fee_20d_equivalent"
+    total_return = summary.get("profitability_after_fee")
+    if isinstance(total_return, (int, float)):
+        base_trading_days = summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days")
+        if isinstance(base_trading_days, (int, float)) and int(base_trading_days) > 0:
+            try:
+                compounded = float((1.0 + float(total_return)) ** (20.0 / float(int(base_trading_days))) - 1.0)
+            except (TypeError, ValueError, OverflowError, ZeroDivisionError):
+                compounded = None
+            if isinstance(compounded, float):
+                return compounded, "profitability_after_fee_compounded_to_20_trading_days_fallback"
+        return float(total_return), "profitability_after_fee_compat_fallback"
+    return None, "eval_profitability_after_fee_20d_equivalent_missing"
 
 
 def _build_model_gate_metric_breakdown(
@@ -729,8 +846,14 @@ def _build_model_gate_metric_breakdown(
     window_metric_keys = (
         gate_profile.get("window_metric_keys") if isinstance(gate_profile.get("window_metric_keys"), dict) else {}
     )
-    challenger_profitability, challenger_profitability_source = _resolve_compare_profitability_metric(challenger_summary)
-    incumbent_profitability, incumbent_profitability_source = _resolve_compare_profitability_metric(incumbent_summary)
+    challenger_profitability, challenger_profitability_source = _resolve_eval_profitability_after_fee_20d_equivalent(
+        challenger_summary
+    )
+    incumbent_profitability, incumbent_profitability_source = _resolve_eval_profitability_after_fee_20d_equivalent(
+        incumbent_summary
+    )
+    challenger_profitability = float(challenger_profitability) if isinstance(challenger_profitability, (int, float)) else 0.0
+    incumbent_profitability = float(incumbent_profitability) if isinstance(incumbent_profitability, (int, float)) else 0.0
     challenger_recent_profitability, challenger_recent_profitability_source = _resolve_recent_profitability_metric(
         challenger_summary
     )
@@ -1336,6 +1459,37 @@ def _apply_training_release_gate(
     profitability_after_fee, _ = _resolve_compare_profitability_metric(challenger_summary)
     incumbent_profitability_after_fee, _ = _resolve_compare_profitability_metric(incumbent_summary)
     profitability_delta = float(profitability_after_fee - incumbent_profitability_after_fee)
+    eval_profitability_after_fee_20d_equivalent, eval_profitability_after_fee_20d_equivalent_source = (
+        _resolve_eval_profitability_after_fee_20d_equivalent(challenger_summary)
+    )
+    incumbent_eval_profitability_after_fee_20d_equivalent, incumbent_eval_profitability_after_fee_20d_equivalent_source = (
+        _resolve_eval_profitability_after_fee_20d_equivalent(incumbent_summary)
+    )
+    eval_profitability_after_fee_20d_equivalent_delta = (
+        None
+        if not (
+            isinstance(eval_profitability_after_fee_20d_equivalent, (int, float))
+            and isinstance(incumbent_eval_profitability_after_fee_20d_equivalent, (int, float))
+        )
+        else float(
+            eval_profitability_after_fee_20d_equivalent
+            - incumbent_eval_profitability_after_fee_20d_equivalent
+        )
+    )
+    fixed_window_profitability_after_fee_20d, fixed_window_profitability_after_fee_20d_source = (
+        _resolve_fixed_window_profitability_after_fee_20d(challenger_summary)
+    )
+    incumbent_fixed_window_profitability_after_fee_20d, incumbent_fixed_window_profitability_after_fee_20d_source = (
+        _resolve_fixed_window_profitability_after_fee_20d(incumbent_summary)
+    )
+    fixed_window_profitability_after_fee_20d_delta = (
+        None
+        if not (
+            isinstance(fixed_window_profitability_after_fee_20d, (int, float))
+            and isinstance(incumbent_fixed_window_profitability_after_fee_20d, (int, float))
+        )
+        else float(fixed_window_profitability_after_fee_20d - incumbent_fixed_window_profitability_after_fee_20d)
+    )
     primary_window_key = str(model_window_metric_keys.get("primary") or "")
     secondary_window_key = str(model_window_metric_keys.get("secondary") or "")
     challenger_primary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, primary_window_key)
@@ -1424,15 +1578,35 @@ def _apply_training_release_gate(
         challenger_primary_window_turnover_cost - incumbent_primary_window_turnover_cost
     )
     hard_failures: list[str] = []
+    diagnostic_flags: list[str] = []
     drawdown_gate: dict[str, Any] = {}
     compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
     if compare_status != "ready":
-        hard_failures.append("challenger_compare_summary_not_ready")
+        _append_unique_reason(hard_failures, "challenger_compare_summary_not_ready")
     if not bool(challenger_summary.get("quality_gate_passed")):
-        hard_failures.append("challenger_quality_gate_failed")
+        _append_unique_reason(hard_failures, "challenger_quality_gate_failed")
     if not bool(challenger_summary.get("evidence_gate_passed")):
-        hard_failures.append("challenger_evidence_gate_failed")
+        _append_unique_reason(hard_failures, "challenger_evidence_gate_failed")
+    if not isinstance(eval_profitability_after_fee_20d_equivalent, (int, float)):
+        _append_unique_reason(hard_failures, "challenger_eval_profitability_after_fee_20d_equivalent_missing")
     if isinstance(incumbent_candidate, dict):
+        if not isinstance(incumbent_eval_profitability_after_fee_20d_equivalent, (int, float)):
+            _append_unique_reason(hard_failures, "incumbent_eval_profitability_after_fee_20d_equivalent_missing")
+        for required_window_key, required_label in (
+            (primary_window_key, "primary"),
+            (secondary_window_key, "secondary"),
+            (tertiary_window_key, "tertiary"),
+        ):
+            if not _has_window_profitability_metric(challenger_summary, required_window_key):
+                _append_unique_reason(
+                    hard_failures,
+                    f"challenger_{required_label}_window_profitability_missing",
+                )
+            if not _has_window_profitability_metric(incumbent_summary, required_window_key):
+                _append_unique_reason(
+                    hard_failures,
+                    f"incumbent_{required_label}_window_profitability_missing",
+                )
         drawdown_gate = _evaluate_max_drawdown_gate(
             challenger_summary=dict(challenger_summary or {}),
             incumbent_summary=dict(incumbent_summary or {}),
@@ -1445,29 +1619,31 @@ def _apply_training_release_gate(
             challenger_primary_window_rar=challenger_primary_window_rar,
         )
         if not bool(drawdown_gate.get("passed")):
-            hard_failures.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
+            _append_unique_reason(
+                hard_failures,
+                str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"),
+            )
         cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
         if challenger_primary_window_turnover_cost > (
             incumbent_primary_window_turnover_cost + cost_tol
         ):
-            hard_failures.append("turnover_cost_degraded_too_much")
-        primary_window_delta_min = thresholds.get("primary_window_profitability_after_fee_delta_min")
-        if primary_window_delta_min is not None and primary_window_profitability_delta < _safe_float(
-            primary_window_delta_min, -999.0
+            _append_unique_reason(diagnostic_flags, "turnover_cost_degraded_too_much")
+        eval_equivalent_delta_min = thresholds.get("profitability_after_fee_delta_min")
+        if (
+            eval_equivalent_delta_min is not None
+            and isinstance(eval_profitability_after_fee_20d_equivalent_delta, (int, float))
+            and eval_profitability_after_fee_20d_equivalent_delta < _safe_float(eval_equivalent_delta_min, -999.0)
         ):
-            hard_failures.append("primary_window_profitability_after_fee_delta_negative")
-        secondary_window_delta_min = thresholds.get("secondary_window_profitability_after_fee_delta_min")
-        if secondary_window_delta_min is not None and secondary_window_profitability_delta < _safe_float(
-            secondary_window_delta_min, -999.0
-        ):
-            hard_failures.append("secondary_window_profitability_after_fee_delta_below_floor")
+            _append_unique_reason(hard_failures, "eval_profitability_after_fee_20d_equivalent_delta_negative")
         if win_rate_delta <= _safe_float(thresholds.get("win_rate_delta_floor"), -0.03):
-            hard_failures.append("win_rate_delta_below_floor")
+            _append_unique_reason(diagnostic_flags, "win_rate_delta_below_floor")
     else:
-        if challenger_primary_window_profitability < 0.0:
-            hard_failures.append("primary_window_profitability_after_fee_negative_without_incumbent")
+        if profitability_after_fee < 0.0:
+            _append_unique_reason(hard_failures, "profitability_after_fee_negative_without_incumbent")
+        if isinstance(eval_profitability_after_fee_20d_equivalent, (int, float)) and eval_profitability_after_fee_20d_equivalent < 0.0:
+            _append_unique_reason(hard_failures, "eval_profitability_after_fee_20d_equivalent_negative_without_incumbent")
     if str(decision.get("reason") or "") == "observation_schema_lifecycle_not_formal":
-        hard_failures.append("observation_schema_lifecycle_not_formal")
+        _append_unique_reason(hard_failures, "observation_schema_lifecycle_not_formal")
     hard_passed = len(hard_failures) == 0
     model_gate_score_delta = (
         None if not isinstance(incumbent_candidate, dict) else float(model_challenger_total - model_incumbent_total)
@@ -1549,9 +1725,20 @@ def _apply_training_release_gate(
         "model_gate_metric_breakdown": {
             **dict(model_breakdown),
             "hard_failures": list(hard_failures),
+            "diagnostic_flags": list(diagnostic_flags),
             "thresholds": dict(thresholds),
             "deltas": {
                 "profitability_after_fee": float(profitability_delta),
+                "eval_profitability_after_fee_20d_equivalent": (
+                    float(eval_profitability_after_fee_20d_equivalent_delta)
+                    if isinstance(eval_profitability_after_fee_20d_equivalent_delta, (int, float))
+                    else None
+                ),
+                "fixed_window_profitability_after_fee_20d": (
+                    float(fixed_window_profitability_after_fee_20d_delta)
+                    if isinstance(fixed_window_profitability_after_fee_20d_delta, (int, float))
+                    else None
+                ),
                 "primary_window_profitability_after_fee": float(primary_window_profitability_delta),
                 "secondary_window_profitability_after_fee": float(secondary_window_profitability_delta),
                 "tertiary_window_profitability_after_fee": float(tertiary_window_profitability_delta),
@@ -1560,6 +1747,23 @@ def _apply_training_release_gate(
                 "max_drawdown_mean": float(max_drawdown_delta),
                 "win_rate_mean": float(win_rate_delta),
                 "turnover_cost_ratio": float(turnover_cost_delta),
+            },
+            "interpretability_metrics": {
+                "eval_profitability_after_fee_20d_equivalent": eval_profitability_after_fee_20d_equivalent,
+                "eval_profitability_after_fee_20d_equivalent_source": str(
+                    eval_profitability_after_fee_20d_equivalent_source
+                ),
+                "eval_profitability_after_fee_20d_equivalent_target_trading_days": int(
+                    challenger_summary.get("eval_profitability_after_fee_20d_equivalent_target_trading_days") or 20
+                ),
+                "eval_profitability_after_fee_20d_equivalent_base_trading_days": int(
+                    challenger_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0
+                ),
+                "fixed_window_profitability_after_fee_20d": fixed_window_profitability_after_fee_20d,
+                "fixed_window_profitability_after_fee_20d_source": str(
+                    fixed_window_profitability_after_fee_20d_source
+                ),
+                "fixed_window_profitability_after_fee_20d_window_days": 20,
             },
             "gate_profile": {
                 "version": str(model_gate_profile.get("version") or _MODEL_GATE_VERSION_V1),
@@ -1579,6 +1783,19 @@ def _apply_training_release_gate(
         "business_advisory_level": str(business_advisory_payload.get("business_advisory_level") or "none"),
         "business_advisory_reasons": list(business_advisory_payload.get("business_advisory_reasons") or []),
         "business_advisory_metrics": dict(business_advisory_payload.get("business_advisory_metrics") or {}),
+        "eval_profitability_after_fee_20d_equivalent": eval_profitability_after_fee_20d_equivalent,
+        "eval_profitability_after_fee_20d_equivalent_source": str(
+            eval_profitability_after_fee_20d_equivalent_source
+        ),
+        "eval_profitability_after_fee_20d_equivalent_target_trading_days": int(
+            challenger_summary.get("eval_profitability_after_fee_20d_equivalent_target_trading_days") or 20
+        ),
+        "eval_profitability_after_fee_20d_equivalent_base_trading_days": int(
+            challenger_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0
+        ),
+        "fixed_window_profitability_after_fee_20d": fixed_window_profitability_after_fee_20d,
+        "fixed_window_profitability_after_fee_20d_source": str(fixed_window_profitability_after_fee_20d_source),
+        "fixed_window_profitability_after_fee_20d_window_days": 20,
         "release_gate_mode": str(release_gate_mode),
         "release_gate_hard_passed": bool(hard_passed),
         "release_gate_passed": bool(release_gate_passed),
@@ -1591,6 +1808,7 @@ def _apply_training_release_gate(
         "release_gate_metric_breakdown": {
             **dict(legacy_breakdown),
             "hard_failures": list(hard_failures),
+            "diagnostic_flags": list(diagnostic_flags),
             "thresholds": dict(legacy_thresholds),
             "deltas": {
                 "profitability_after_fee": float(profitability_delta),
@@ -1608,12 +1826,12 @@ def _apply_training_release_gate(
     if model_gate_passed:
         if not isinstance(incumbent_candidate, dict):
             updated["decision"] = "promote_initial_incumbent"
-            updated["reason"] = "unified_release_gate_passed"
-            updated["decision_reasons"] = ["unified_release_gate_passed", "no_incumbent_available"]
+            updated["reason"] = "model_gate_passed"
+            updated["decision_reasons"] = ["model_gate_passed", "no_incumbent_available"]
         else:
             updated["decision"] = "promote"
-            updated["reason"] = "unified_release_gate_passed"
-            updated["decision_reasons"] = ["unified_release_gate_passed"]
+            updated["reason"] = "model_gate_passed"
+            updated["decision_reasons"] = ["model_gate_passed"]
         updated["promoted"] = True
     else:
         updated["decision"] = "keep_incumbent"

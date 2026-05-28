@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.profit_path_diagnostics_service import (
     DEFAULT_INPUT_ROOT,
@@ -16,6 +17,10 @@ from zservices.preflight.profit_path_diagnostics_service import (
     DEFAULT_REPORTS_ROOT,
     generate_profit_path_diagnostics,
 )
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -46,10 +51,12 @@ def main(argv: list[str] | None = None) -> int:
     print("build_profit_path_diagnostics ok" if str(payload.get("status") or "") == "ok" else "build_profit_path_diagnostics partial")
     print(f"scene_type {str(payload.get('scene_type') or '')}")
     print(f"window_end {str(payload.get('window_end') or '')}")
-    print(f"headline {str(((payload.get('summary') or {}).get('headline')) or '')}")
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    summary = _dict_or_empty(payload.get("summary"))
+    print(f"headline {str(summary.get('headline') or '')}")
+    artifacts = _dict_or_empty(payload.get("artifacts"))
     print(f"wrote {str(artifacts.get('last_path') or '')}")
-    missing_inputs = payload.get("diagnostics", {}).get("missing_inputs") if isinstance(payload.get("diagnostics"), dict) else []
+    diagnostics = _dict_or_empty(payload.get("diagnostics"))
+    missing_inputs = diagnostics.get("missing_inputs")
     if isinstance(missing_inputs, list) and missing_inputs:
         print(f"missing_inputs={missing_inputs}")
         return 1

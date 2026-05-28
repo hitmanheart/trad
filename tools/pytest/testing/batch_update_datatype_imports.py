@@ -6,6 +6,7 @@
 
 import re
 from pathlib import Path
+from typing import Any
 
 
 class DataTypeImportUpdater:
@@ -19,7 +20,7 @@ class DataTypeImportUpdater:
         ]
         self.new_import = "from share.types import DataType"
         self.updated_files: list[str] = []
-        self.errors: list[dict] = []
+        self.errors: list[dict[str, str]] = []
 
     def should_skip_file(self, file_path: Path) -> bool:
         """判断是否应该跳过文件"""
@@ -81,7 +82,7 @@ class DataTypeImportUpdater:
             print(f"❌ 更新失败: {file_path} - {e}")
             return False
 
-    def batch_update(self) -> dict:
+    def batch_update(self) -> dict[str, Any]:
         """批量更新所有文件"""
         print("=== 开始批量更新DataType导入路径 ===")
 
@@ -128,13 +129,13 @@ class DataTypeImportUpdater:
 
         return result
 
-    def verify_updates(self) -> dict:
+    def verify_updates(self) -> dict[str, Any]:
         """验证更新结果"""
         print("\n=== 验证更新结果 ===")
 
         remaining_old_imports = 0
         new_imports = 0
-        verification_errors = []
+        verification_errors: list[dict[str, str]] = []
 
         for py_file in self.project_root.rglob("*.py"):
             if self.should_skip_file(py_file):
@@ -176,7 +177,7 @@ class DataTypeImportUpdater:
         return result
 
 
-def main():
+def main() -> None:
     """主函数"""
     import sys
 

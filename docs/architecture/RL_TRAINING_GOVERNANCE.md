@@ -1,12 +1,12 @@
 # 文件路径：docs/architecture/RL_TRAINING_GOVERNANCE.md
 # 文件名：RL_TRAINING_GOVERNANCE.md
-# 文件职责：统一收口 RL 训练参数治理、训练加速、高预算训练、shadow reset、指标扩展、角色契约与归因治理，作为 RL 训练治理的唯一母文档。
+# 文件职责：统一收口 RL 训练参数治理、训练加速、手工正式训练兼容外壳、shadow reset、指标扩展、角色契约与归因治理，作为 RL 训练治理的唯一母文档。
 
 # RL 训练治理
 
 ## 结论小结
 
-- 目标：把 RL 怎么训、怎么留痕、怎么加速、怎么做高预算长训、怎么处理 shadow reset、怎么解释 trader 角色和训练归因，收口成一个治理母文档。
+- 目标：把 RL 怎么训、怎么留痕、怎么加速、怎么做手工正式训练兼容长训、怎么处理 shadow reset、怎么解释 trader 角色和训练归因，收口成一个治理母文档。
 - 为什么要做：如果 RL 训练治理散在多篇文档里，最直接的后果就是训练参数、角色边界、加速规则和归因解释各说各话，影响训练证据和后续赚钱判断。
 - 做完如何判断有没有用：后续协作者只看本文，就能知道 RL 训练的正式治理边界、允许的外壳、必须的留痕和不能越过的职责边界。
 
@@ -14,7 +14,7 @@
 
 - RL 训练参数治理
 - RL 训练归因与报告治理
-- 高预算训练外壳
+- 手工正式训练兼容外壳
 - 核心训练加速规范
 - shadow reset 与 self-bootstrap 诊断
 - 训练指标扩展与成本口径
@@ -36,17 +36,17 @@
 - RL 训练参数、归因、角色边界若未来变动，先更新本文和正式契约，再改代码。
 - 当前正式并发默认值：
   - 周期性正式 RL 训练：默认 `4 trader` 并发。
-  - 人工高预算 RL 训练：默认 `4 trader` 并发。
+  - 手工正式 RL 训练兼容外壳：默认 `4 trader` 并发。
   - 推荐执行容器：`scheduler_iofast`。
   - 容器边界：`scheduler_iofast` 负责 RL 长任务，`scheduler` 继续负责正式下载与常规写盘型调度。
-  - 人话：以后 RL 正式/高预算长训默认都按 4 人一起跑理解，但不要把“快训练容器”和“正式下载容器”混用。
+  - 人话：以后 RL 正式长训 / 手工正式训练兼容长训默认都按 4 人一起跑理解，但不要把“快训练容器”和“正式下载容器”混用。
 
 ## 4）吸收范围
 
 - 本文已吸收并替代：
   - RL 训练参数治理
   - RL 训练归因与报告治理
-  - 高预算训练 howto
+  - 手工正式训练兼容外壳 howto
   - 核心训练加速规范
   - shadow reset / self-bootstrap 诊断
   - 指标扩展与成本对齐说明
@@ -87,9 +87,9 @@
   - 人话：
     - 正式周训仍只有一条主线，但 4 个 trader 当前都已经读取批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
   - 当前窗口口径：
-    - `window_days=730`
-    - `recent_adaptation_window_days=300`
-    - `current_market_window_days=120`
+    - `window_days=365`
+    - `recent_adaptation_window_days=120`
+    - `current_market_window_days=60`
   - 当前默认训练量：
     - `stage1_timesteps=100000`
     - `stage2_timesteps=40000`
@@ -100,7 +100,7 @@
 - 2）人工高预算训练
   - 入口：`tools/run_rl_high_budget_training.py`
   - 周期：手动临时执行
-  - 正式身份：是（增强训练外壳）
+  - 正式身份：是（手工兼容外壳，退役迁移中）
   - 是否允许写正式冠军链：允许，但仍要走正式 compare / promotion / registry gate
   - 推荐容器：`scheduler_iofast`
   - 当前业务意义：
@@ -118,9 +118,10 @@
     - 若 RL 输入刚完成调整，先生成新的正式 observation 版本，再训练该版本对应的首批正式冠军；
     - 旧 observation 冠军不得继续表述成“最新版正式冠军”。
   - 当前窗口口径：
-    - 默认复用正式 `config/training_schedule.json`，不另造第二套长期窗口。
+    - 默认复用正式 `config/training_schedule.json`
+    - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
   - 人话：
-    - 这是“给 RL 一次更大训练量”的正式外壳，不是新的训练主链。
+    - 这是“给 RL 一次更大训练量”的手工兼容壳，不是新的训练主链，也不应继续当默认训练入口。
 
 - 3）周期性 scratch challenger
   - 入口：已接入正式调度与现有训练主链；继续复用正式训练内核，不另造第二条训练内核
@@ -347,7 +348,7 @@
 - 正式周训 `baseline`
   - 跟随周日正式链，保持现状
 
-- 人工高预算训练
+- 人工高预算训练（兼容称呼）
   - 手动执行
   - 不建议与周日正式链同天抢资源
 
@@ -363,13 +364,13 @@
 ### 7.3 容器纪律
 
 - `scheduler_iofast`
-  - 负责 RL 长任务：正式周训、高预算、scratch challenger、reward regression、shadow reset、smoke
+  - 负责 RL 长任务：正式周训、手工正式训练兼容外壳、scratch challenger、reward regression、shadow reset、smoke
 
 - `scheduler`
   - 继续负责正式下载与常规写盘型调度
 
 - 禁止事项
-  - 不要把 RL challenger / 高预算 / regression 塞进周日正式链最拥挤时段
+  - 不要把 RL challenger / 手工正式训练兼容外壳 / regression 塞进周日正式链最拥挤时段
   - 不要把 RL 长任务迁回 `scheduler` 和正式下载混跑
 
 ## 8）Observation 输入治理（当前正式口径）

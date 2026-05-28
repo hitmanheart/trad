@@ -174,6 +174,53 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             )
             raise
 
+    def _execute_governed_operation(
+        self,
+        *,
+        operation_name: str,
+        operation_type: str,
+        start_audit_operation: str,
+        start_audit_data: dict[str, Any],
+        success_audit_operation: str,
+        success_audit_data_builder,
+        action,
+        trace_id: str | None = None,
+        exception_data: dict[str, Any] | None = None,
+    ):
+        trace_id, start_time = self._start_governed_operation(trace_id)
+
+        try:
+            self.audit_operation(
+                operation=start_audit_operation,
+                data=start_audit_data,
+                trace_id=trace_id,
+            )
+
+            service = self._get_service()
+            result = action(service, trace_id)
+
+            operation_time = (datetime.now() - start_time).total_seconds()
+            success = bool(result) if isinstance(result, bool) else bool(result.get("success", False))
+            self._update_metrics(operation_type, success=success, operation_time=operation_time)
+
+            self.audit_operation(
+                operation=success_audit_operation,
+                data=success_audit_data_builder(result, operation_time),
+                trace_id=trace_id,
+            )
+            return result
+
+        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
+            self._handle_governed_operation_exception(
+                operation_type=operation_type,
+                operation=operation_name,
+                start_time=start_time,
+                exception=e,
+                trace_id=trace_id,
+                additional_data=exception_data,
+            )
+            raise
+
     @staticmethod
     def _build_health_check_status_details(
         data_status: dict[str, Any],
@@ -340,43 +387,20 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             是否成功启动
 
         """
-        trace_id, start_time = self._start_governed_operation()
-
-        try:
-            # 审计操作开始
-            self.audit_operation(
-                operation="trigger_full_load_start",
-                data={"years": years, "operation_type": "full_load"},
-                trace_id=trace_id,
-            )
-
-            # 执行全量加载
-            service = self._get_service()
-            result = service.trigger_full_load_async(years)
-
-            # 更新性能指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics("full_load", success=result, operation_time=operation_time)
-
-            # 审计操作结果
-            self.audit_operation(
-                operation="trigger_full_load_complete",
-                data={"success": result, "years": years, "operation_time_seconds": operation_time},
-                trace_id=trace_id,
-            )
-
-            return result
-
-        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            self._handle_governed_operation_exception(
-                operation_type="full_load",
-                operation="trigger_full_load",
-                start_time=start_time,
-                exception=e,
-                trace_id=trace_id,
-                additional_data={"years": years},
-            )
-            raise
+        return self._execute_governed_operation(
+            operation_name="trigger_full_load",
+            operation_type="full_load",
+            start_audit_operation="trigger_full_load_start",
+            start_audit_data={"years": years, "operation_type": "full_load"},
+            success_audit_operation="trigger_full_load_complete",
+            success_audit_data_builder=lambda result, operation_time: {
+                "success": result,
+                "years": years,
+                "operation_time_seconds": operation_time,
+            },
+            action=lambda service, _trace_id: service.trigger_full_load_async(years),
+            exception_data={"years": years},
+        )
 
     def trigger_incremental_update_async(self, data_status: dict[str, Any] | None = None) -> bool:
         """触发增量数据更新（带治理增强）
@@ -385,49 +409,21 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         Returns:
             是否成功启动
         """
-        trace_id, start_time = self._start_governed_operation()
-
-        try:
-            # 审计操作开始
-            self.audit_operation(
-                operation="trigger_incremental_update_start",
-                data={
-                    "has_data_status": data_status is not None,
-                    "operation_type": "incremental_update",
-                },
-                trace_id=trace_id,
-            )
-
-            # 执行增量更新
-            service = self._get_service()
-            result = service.trigger_incremental_update_async(data_status)
-
-            # 更新性能指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics(
-                "incremental_update",
-                success=result,
-                operation_time=operation_time,
-            )
-
-            # 审计操作结果
-            self.audit_operation(
-                operation="trigger_incremental_update_complete",
-                data={"success": result, "operation_time_seconds": operation_time},
-                trace_id=trace_id,
-            )
-
-            return result
-
-        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            self._handle_governed_operation_exception(
-                operation_type="incremental_update",
-                operation="trigger_incremental_update",
-                start_time=start_time,
-                exception=e,
-                trace_id=trace_id,
-            )
-            raise
+        return self._execute_governed_operation(
+            operation_name="trigger_incremental_update",
+            operation_type="incremental_update",
+            start_audit_operation="trigger_incremental_update_start",
+            start_audit_data={
+                "has_data_status": data_status is not None,
+                "operation_type": "incremental_update",
+            },
+            success_audit_operation="trigger_incremental_update_complete",
+            success_audit_data_builder=lambda result, operation_time: {
+                "success": result,
+                "operation_time_seconds": operation_time,
+            },
+            action=lambda service, _trace_id: service.trigger_incremental_update_async(data_status),
+        )
 
     def trigger_unified_download(
         self,
@@ -443,50 +439,25 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             下载结果
 
         """
-        trace_id, start_time = self._start_governed_operation(trace_id)
-
-        try:
-            # 审计操作开始
-            self.audit_operation(
-                operation="trigger_unified_download_start",
-                data={"dry_run": dry_run, "operation_type": "unified_download"},
-                trace_id=trace_id,
-            )
-
-            # 执行统一下载
-            service = self._get_service()
-            result = service.trigger_unified_download(dry_run, trace_id)
-
-            # 更新性能指标
-            operation_time = (datetime.now() - start_time).total_seconds()
-            success = result.get("success", False)
-            self._update_metrics("unified_download", success=success, operation_time=operation_time)
-
-            # 审计操作结果
-            self.audit_operation(
-                operation="trigger_unified_download_complete",
-                data={
-                    "success": success,
-                    "dry_run": dry_run,
-                    "operation_time_seconds": operation_time,
-                    "total_gaps": result.get("total_gaps", 0),
-                    "estimated_time": result.get("estimated_time", 0),
-                },
-                trace_id=trace_id,
-            )
-
-            return result
-
-        except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            self._handle_governed_operation_exception(
-                operation_type="unified_download",
-                operation="trigger_unified_download",
-                start_time=start_time,
-                exception=e,
-                trace_id=trace_id,
-                additional_data={"dry_run": dry_run},
-            )
-            raise
+        return self._execute_governed_operation(
+            operation_name="trigger_unified_download",
+            operation_type="unified_download",
+            start_audit_operation="trigger_unified_download_start",
+            start_audit_data={"dry_run": dry_run, "operation_type": "unified_download"},
+            success_audit_operation="trigger_unified_download_complete",
+            success_audit_data_builder=lambda result, operation_time: {
+                "success": result.get("success", False),
+                "dry_run": dry_run,
+                "operation_time_seconds": operation_time,
+                "total_gaps": result.get("total_gaps", 0),
+                "estimated_time": result.get("estimated_time", 0),
+            },
+            action=lambda service, actual_trace_id: service.trigger_unified_download(
+                dry_run, actual_trace_id
+            ),
+            trace_id=trace_id,
+            exception_data={"dry_run": dry_run},
+        )
 
     def check_data_status(self) -> dict[str, Any]:
         """检查数据状态（带治理增强）

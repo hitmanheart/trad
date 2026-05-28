@@ -155,7 +155,8 @@ def main() -> int:
     # Heavy import: only needed when actually performing downloads.
     from zservices.data.data_download_web_service import DataDownloadWebService
 
-    svc = DataDownloadWebService()
+    service_cls: Any = DataDownloadWebService
+    svc = service_cls()
     attempted = 0
     succeeded = 0
     failed = 0

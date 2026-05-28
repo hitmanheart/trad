@@ -319,11 +319,14 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
             "status": str((payload or {}).get("status") or ""),
         }
     if scene == "training_post_eval":
-        path = runtime_root / "tmp" / "rl_high_budget_training_last.json"
+        path = runtime_root / "tmp" / "rl_training_batch_last.json"
         payload = _read_json(path)
+        if not isinstance(payload, dict):
+            path = runtime_root / "tmp" / "rl_high_budget_training_last.json"
+            payload = _read_json(path)
         status = str((payload or {}).get("status") or "")
         return {
-            "label": "最近高预算训练结果",
+            "label": "最近正式训练批次结果",
             "path": path,
             "payload": payload,
             "display_time": _first_present(payload, "finished_at_utc", "started_at_utc"),

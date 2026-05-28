@@ -64,7 +64,7 @@
 | `LGBM` 当前正式训练主链 | `scheduler` | 是（训练前置阶段） | 当前入口先做 `stock_behavior` preflight，仍需可写正式派生层；正式周训成功后还会自动更新 `stock_selector_registry` | 日志进入 `shared_dataset_build`/`model_fit_start`，产出 manifest，并生成 `auto_promotion` 快照 |
 | `LGBM` 正式选股 smoke / manifest adopt 后验证 | `scheduler` | 是（会写正式选股快照） | 需要真实加载 `lightgbm` 模型并写 `runtime_data/stock_selection_by_trader.json`，当前不能用 `app` 冒充正式口径 | `stock_selector_version_id` 命中正式 version + `diagnostics.mode=lgbm_ranker` |
 | `LGBM` 未来纯 fit 阶段（目标态） | `scheduler_iofast` | 否 | 当前未完全拆分；未来若前置准备已完成，可迁入只读快照 runner | 训练只读快照 + manifest 标记同一批快照/参数 |
-| `RL` 正式长训练 / 高预算训练 | `scheduler_iofast` | 否 | 长跑、重 I/O、以稳定读取为主 | 训练 batch / handoff / summary 正常产出 |
+| `RL` 正式长训练 / 手工正式训练兼容外壳 | `scheduler_iofast` | 否 | 长跑、重 I/O、以稳定读取为主 | 训练 batch / handoff / summary 正常产出 |
 | 长窗 compare / 回测 / 研究请求提交 | `scheduler_iofast`（提交/执行环境） | 否 | 推荐的长跑环境；正式收件人仍是 `scheduler` | inbox receipt + 结果报告产出 |
 | `snapshotter` 快照生成 | `snapshotter` | 写快照卷，不写业务正式目录 | 只负责生成只读快照 | 快照检查脚本通过 |
 | UI 页面/一次性只读诊断 | `app` 或 `scheduler_iofast` | 否 | 仅用于查看，不作为正式训练验收口径 | 读到稳定报告/指针文件 |
@@ -76,7 +76,7 @@
   - 截至 `2026-05-19`，daily / startup-gap 这两条正式选股入口的当前默认配额口径是：
     - 候选池：`stable/trend/opportunistic/explorer = 200/200/200/50`
     - 最终池：`stable/trend/opportunistic/explorer = 20/20/20/20`
-  - 人话：后续 RL 周训、高预算训练、人工复核都应直接消费这份统一快照，但不能再假定 4 个 trader 的候选池一定对称；当前 explorer 已是正式窄池。
+  - 人话：后续 RL 周训、手工正式训练兼容外壳、人工复核都应直接消费这份统一快照，但不能再假定 4 个 trader 的候选池一定对称；当前 explorer 已是正式窄池。
   - 如果单 trader smoke 也去覆盖这两个 latest，下游会误以为“今天正式全量股票池只剩一个 trader”，直接把 `RL fine`、人工复核、后续训练输入带偏。
   - 所以从这次修复起：
     - 只有覆盖 `stable/trend/opportunistic/explorer` 四个 trader 的正式任务，才允许刷新 root latest；

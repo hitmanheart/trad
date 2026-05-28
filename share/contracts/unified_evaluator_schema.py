@@ -23,7 +23,7 @@ METRIC_TYPE_FIELD_MAP: dict[MetricType, tuple[str, ...]] = {
         "annualized_return",
         "cumulative_return",
         "profitability_after_fee",
-        "avg_monthly_return_20d",
+        "offline_eval_window_average_return_20d",
         "alpha",
     ),
     MetricType.RISK: (
@@ -125,7 +125,7 @@ class PerformanceMetrics:
     annualized_return: float = 0.0
     cumulative_return: float = 0.0
     profitability_after_fee: float = 0.0
-    avg_monthly_return_20d: float = 0.0
+    offline_eval_window_average_return_20d: float = 0.0
 
     # Risk metrics (5 fields)
     volatility: float = 0.0

@@ -50,6 +50,10 @@ def _safe_float(value: Any) -> float | None:
     return out
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _mean(values: list[float]) -> float | None:
     if not values:
         return None
@@ -207,7 +211,7 @@ def main() -> int:
             side="buy",
             price_field="open",
         )
-        detail_map = boundary_probe._build_symbol_detail_map(  # type: ignore[attr-defined]
+        detail_map = boundary_probe._build_symbol_detail_map(
             as_of_date=date_key,
             payload=ranker_payload,
             data_manager=ctx.data_manager,
@@ -349,7 +353,7 @@ def main() -> int:
                 "status": "ok",
                 "output_path": str(OUTPUT_PATH).replace("\\", "/"),
                 "window_count": len(out_rows),
-                "missed_good_count": summary["missed_good_group"]["count"],
+                "missed_good_count": int(_as_dict(summary.get("missed_good_group")).get("count") or 0),
             },
             ensure_ascii=False,
         )

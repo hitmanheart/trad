@@ -18,16 +18,21 @@ from tools.diagnostics.build_raw_trader_plan_adapter_smoke import build_raw_trad
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _extract_core_metrics(report: dict[str, Any]) -> dict[str, Any]:
-    result = report.get("result") if isinstance(report.get("result"), dict) else {}
-    metrics = result.get("metrics_basic") if isinstance(result.get("metrics_basic"), dict) else {}
-    diag = result.get("execution_diagnostics") if isinstance(result.get("execution_diagnostics"), dict) else {}
-    cash_util = diag.get("cash_utilization") if isinstance(diag.get("cash_utilization"), dict) else {}
+    result = _dict_or_empty(report.get("result"))
+    metrics = _dict_or_empty(result.get("metrics_basic"))
+    diag = _dict_or_empty(result.get("execution_diagnostics"))
+    cash_util = _dict_or_empty(diag.get("cash_utilization"))
+    plan_coverage = _dict_or_empty(diag.get("plan_coverage"))
     return {
         "status": report.get("status"),
         "total_return": metrics.get("total_return"),
@@ -37,7 +42,7 @@ def _extract_core_metrics(report: dict[str, Any]) -> dict[str, Any]:
         "final_value": metrics.get("final_value"),
         "avg_invested_ratio": cash_util.get("avg_invested_ratio"),
         "avg_cash_ratio": cash_util.get("avg_cash_ratio"),
-        "plan_coverage_ratio": ((diag.get("plan_coverage") or {}).get("plan_coverage_ratio") if isinstance(diag.get("plan_coverage"), dict) else None),
+        "plan_coverage_ratio": plan_coverage.get("plan_coverage_ratio"),
     }
 
 

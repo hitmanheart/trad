@@ -268,15 +268,22 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
 
 
 def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
-    """读取最近一次高预算长跑训练报告（正式报告优先；无正式报告时回退 last 指针）。"""
+    """兼容层：优先正式 batch last；若不存在则回退旧 manual-compat 报告。"""
+    batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
+    obj = _try_read_json_dict(batch_path)
+    if isinstance(obj, dict):
+        obj = dict(obj)
+        obj["_report_path"] = str(batch_path.as_posix())
+        return obj
+
     latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
     candidates: list[tuple[tuple[str, str, str], dict[str, Any]]] = []
 
     def _append_candidate(path: Path) -> None:
-        obj = _try_read_json_dict(path)
-        if not isinstance(obj, dict):
+        payload = _try_read_json_dict(path)
+        if not isinstance(payload, dict):
             return
-        enriched = dict(obj)
+        enriched = dict(payload)
         enriched["_report_path"] = str(path.as_posix())
         dry_run = bool(enriched.get("dry_run"))
         status = str(enriched.get("status") or "").strip().lower()
@@ -304,7 +311,7 @@ def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
 
 
 def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
-    """读取最近一次高预算长跑训练进度（只读）。"""
+    """兼容层：旧 manual-compat progress 仍可读，供迁移期工作台展示。"""
     path = Path("runtime_data") / "tmp" / "rl_high_budget_training_progress_last.json"
     obj = _try_read_json_dict(path)
     if isinstance(obj, dict):
@@ -727,16 +734,26 @@ def _build_rl_workspace_entry_summary(
     ]
     schema_versions = [item for item in schema_versions if item]
     latest_schema = max(schema_versions) if schema_versions else "-"
-    hb = rl_high_budget_last if isinstance(rl_high_budget_last, dict) else {}
-    acceptance = hb.get("acceptance_summary") if isinstance(hb.get("acceptance_summary"), dict) else {}
+    manual_training = rl_high_budget_last if isinstance(rl_high_budget_last, dict) else {}
+    acceptance = (
+        manual_training.get("acceptance_summary")
+        if isinstance(manual_training.get("acceptance_summary"), dict)
+        else {}
+    )
     promoted = list(acceptance.get("promoted_traders") or [])
     return {
         "latest_ready_trader_count": int(ready_count),
         "latest_schema": latest_schema,
-        "high_budget_status": str(hb.get("status") or "missing"),
+        "high_budget_status": str(manual_training.get("status") or "missing"),
+        "manual_training_status": str(manual_training.get("status") or "missing"),
         "promoted_count": int(len(promoted)),
         "promoted_traders": promoted,
-        "report_path": str(hb.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
+        "manual_training_report_path": str(
+            manual_training.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"
+        ),
+        "report_path": str(
+            manual_training.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"
+        ),
     }
 
 
@@ -1278,8 +1295,8 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
 
 def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rl_latest = _load_latest_trader_rl_training_entries()
-    rl_high_budget = _load_latest_rl_high_budget_training_report() or {}
-    rl_high_budget_progress = _load_latest_rl_high_budget_training_progress() or {}
+    manual_training_report = _load_latest_rl_high_budget_training_report() or {}
+    manual_training_progress = _load_latest_rl_high_budget_training_progress() or {}
     active_training_tasks = _load_active_training_tasks()
     market_env_last = _load_latest_market_env_training_history_entry() or {}
     sector_env_last = _load_latest_sector_env_training_history_entry() or {}
@@ -1291,29 +1308,87 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
     rows: list[dict[str, Any]] = []
     rows.append(_build_rl_regular_training_workbench_row(rl_latest))
 
-    hb_acceptance = rl_high_budget.get("acceptance_summary") if isinstance(rl_high_budget.get("acceptance_summary"), dict) else {}
-    hb_status = str(rl_high_budget_progress.get("status") or rl_high_budget.get("status") or "N/A")
-    hb_turnover_ratio = _format_metric_float(hb_acceptance.get("turnover_cost_ratio_mean"))
+    manual_training_results = (
+        manual_training_report.get("results_by_trader_type")
+        if isinstance(manual_training_report.get("results_by_trader_type"), dict)
+        else {}
+    )
+    manual_training_acceptance = (
+        manual_training_report.get("acceptance_summary")
+        if isinstance(manual_training_report.get("acceptance_summary"), dict)
+        else {}
+    )
+    manual_training_completed = sorted(
+        str(trader)
+        for trader, node in manual_training_results.items()
+        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
+    )
+    manual_training_quality = sorted(
+        str(trader)
+        for trader, node in manual_training_results.items()
+        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
+        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
+        if isinstance(node, dict)
+        and isinstance(result, dict)
+        and isinstance(promotion.get("challenger_compare_summary"), dict)
+        and promotion.get("challenger_compare_summary", {}).get("quality_gate_passed") is True
+    )
+    manual_training_promoted = sorted(
+        str(trader)
+        for trader, node in manual_training_results.items()
+        for result in [node.get("result") if isinstance(node.get("result"), dict) else {}]
+        for promotion in [result.get("promotion_decision") if isinstance(result.get("promotion_decision"), dict) else {}]
+        if isinstance(node, dict) and isinstance(result, dict) and promotion.get("promoted") is True
+    )
+    if not manual_training_completed:
+        manual_training_completed = sorted(
+            str(x) for x in list(manual_training_acceptance.get("completed_traders") or []) if str(x).strip()
+        )
+    if not manual_training_quality:
+        manual_training_quality = sorted(
+            str(x)
+            for x in list(manual_training_acceptance.get("quality_gate_passed_traders") or [])
+            if str(x).strip()
+        )
+    if not manual_training_promoted:
+        manual_training_promoted = sorted(
+            str(x) for x in list(manual_training_acceptance.get("promoted_traders") or []) if str(x).strip()
+        )
+    manual_training_turnover_ratio = _format_metric_float(
+        manual_training_acceptance.get("turnover_cost_ratio_mean")
+    )
+    manual_training_status = str(
+        manual_training_progress.get("status") or manual_training_report.get("status") or "N/A"
+    )
     rows.append(
         {
             "job_key": "rl_high_budget_training",
-            "job_name_en": "RL High Budget Training",
-            "job_name_zh": "RL 高预算长训",
-            "business_meaning_zh": "当模型刚建立、Observation 升级或长期不晋升时，给 RL 一次更大训练量，争取更快练出更强冠军。",
+            "job_name_en": "RL Manual Formal Batch",
+            "job_name_zh": "RL 手工正式训练",
+            "business_meaning_zh": "手工触发正式训练批次，允许按需要放大训练量或指定 trader，但不再维护第二套高预算训练入口。",
             "frequency": "人工触发",
             "cron": "-",
-            "last_started_at": _normalize_utc_text(rl_high_budget_progress.get("started_at_utc") or rl_high_budget.get("started_at_utc")),
-            "last_finished_at": _normalize_utc_text(rl_high_budget_progress.get("finished_at_utc") or rl_high_budget.get("finished_at_utc")),
-            "last_status": hb_status,
-            "last_result_summary": (
-                f"完成={len(list(hb_acceptance.get('completed_traders') or []))}；"
-                f"过质量门={len(list(hb_acceptance.get('quality_gate_passed_traders') or []))}；"
-                f"晋升={','.join(list(hb_acceptance.get('promoted_traders') or [])) or '-'}；"
-                f"换手成本比均值={hb_turnover_ratio}"
+            "last_started_at": _normalize_utc_text(
+                manual_training_progress.get("started_at_utc") or manual_training_report.get("started_at_utc")
             ),
-            "progress_pct": _format_progress_pct(rl_high_budget_progress.get("progress_pct")),
-            "eta": _format_eta_compact(rl_high_budget_progress.get("eta_seconds")),
-            "artifact_path": str(rl_high_budget_progress.get("_progress_path") or rl_high_budget.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"),
+            "last_finished_at": _normalize_utc_text(
+                manual_training_progress.get("finished_at_utc") or manual_training_report.get("finished_at_utc")
+            ),
+            "last_status": manual_training_status,
+            "last_result_summary": (
+                f"完成={len(manual_training_completed)}；"
+                f"过质量门={len(manual_training_quality)}；"
+                f"晋升={','.join(manual_training_promoted) or '-'}；"
+                f"batch_id={str(manual_training_report.get('batch_id') or '-')}；"
+                f"换手成本比均值={manual_training_turnover_ratio}"
+            ),
+            "progress_pct": _format_progress_pct(manual_training_progress.get("progress_pct")),
+            "eta": _format_eta_compact(manual_training_progress.get("eta_seconds")),
+            "artifact_path": str(
+                manual_training_progress.get("_progress_path")
+                or manual_training_report.get("_report_path")
+                or "runtime_data/tmp/rl_training_batch_last.json"
+            ),
         }
     )
 
@@ -1713,10 +1788,17 @@ class SystemOverviewPage(ZBasePage):
         with rr2:
             st.metric("最近观察版本", str(rl_workspace_summary.get("latest_schema") or "-"))
         with rr3:
-            st.metric("高预算状态", str(rl_workspace_summary.get("high_budget_status") or "missing"))
+            st.metric(
+                "手工训练状态",
+                str(
+                    rl_workspace_summary.get("manual_training_status")
+                    or rl_workspace_summary.get("high_budget_status")
+                    or "missing"
+                ),
+            )
         with rr4:
             st.metric("最近晋升数", int(rl_workspace_summary.get("promoted_count") or 0))
-        st.write(f"- **高预算报告**：`{str(rl_workspace_summary.get('report_path') or '')}`")
+        st.write(f"- **手工训练报告**：`{str(rl_workspace_summary.get('report_path') or '')}`")
         promoted_traders = list(rl_workspace_summary.get("promoted_traders") or [])
         if promoted_traders:
             st.write(f"- **最近晋升交易员**：`{','.join(str(item) for item in promoted_traders)}`")
@@ -2829,7 +2911,7 @@ class SystemOverviewPage(ZBasePage):
     def _render_periodic_workbench(self) -> None:
         st.subheader("🗂️ 周期工作台")
         st.caption(
-            "说明：拆成“训练任务表”和“其他自动任务表”，统一展示正式 cron / 最近一次落盘结果 / 高预算长训进度。"
+            "说明：拆成“训练任务表”和“其他自动任务表”，统一展示正式 cron / 最近一次落盘结果 / 手工正式训练进度。"
             "只读 facts-only（事实文件），不在 UI 内发明任务状态，也不触发训练。"
         )
         schedule = get_data_update_schedule_config()
@@ -2895,9 +2977,9 @@ class SystemOverviewPage(ZBasePage):
         if isinstance(high_budget_row, dict) and str(high_budget_row.get("last_status") or "").lower() == "running":
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("高预算长训进度", str(high_budget_row.get("progress_pct") or "-"))
+                st.metric("手工训练进度", str(high_budget_row.get("progress_pct") or "-"))
             with c2:
-                st.metric("高预算长训 ETA", str(high_budget_row.get("eta") or "-"))
+                st.metric("手工训练 ETA", str(high_budget_row.get("eta") or "-"))
             with c3:
                 st.metric("当前状态", str(high_budget_row.get("last_status") or "-"))
             with c4:
@@ -2947,7 +3029,7 @@ class SystemOverviewPage(ZBasePage):
         else:
             st.info("暂无其他自动任务事实。")
         st.caption(
-            "注：高预算长训的“整体进度/ETA”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
+            "注：手工正式训练的“整体进度/ETA”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
             "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
             "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
         )

@@ -20,16 +20,16 @@ from zservices.sector.sector_validation_service import (
 )
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _short(payload: dict[str, Any]) -> dict[str, Any]:
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
-    feature_checks = payload.get("feature_checks") if isinstance(payload.get("feature_checks"), dict) else {}
-    resonance_shadow_summary = (
-        payload.get("resonance_shadow_summary") if isinstance(payload.get("resonance_shadow_summary"), dict) else {}
-    )
-    member_history_audit = (
-        summary.get("member_history_audit") if isinstance(summary.get("member_history_audit"), dict) else {}
-    )
-    top_features = []
+    summary = _as_dict(payload.get("summary"))
+    feature_checks = _as_dict(payload.get("feature_checks"))
+    resonance_shadow_summary = _as_dict(payload.get("resonance_shadow_summary"))
+    member_history_audit = _as_dict(summary.get("member_history_audit"))
+    top_features: list[dict[str, Any]] = []
     for name, item in feature_checks.items():
         if not isinstance(item, dict):
             continue

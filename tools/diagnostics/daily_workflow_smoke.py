@@ -11,6 +11,8 @@
 
 import logging
 import sys
+from collections.abc import Callable
+from typing import Any, cast
 
 # 配置日志
 logging.basicConfig(
@@ -19,7 +21,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def test_workflow_creation():
+def test_workflow_creation() -> bool:
     """测试工作流创建"""
     try:
         from zservices.jobs.data_update_scheduler import (
@@ -36,7 +38,7 @@ def test_workflow_creation():
             max_concurrent_tasks=3,
             enable_retry=False,  # 禁用重试以便快速测试
         )
-        scheduler = DataUpdateScheduler(config)
+        scheduler = cast(Any, DataUpdateScheduler(config))
 
         # 手动调用工作流创建方法
         scheduler._create_daily_workflow()
@@ -74,7 +76,7 @@ def test_workflow_creation():
         return False
 
 
-def test_workflow_task_types():
+def test_workflow_task_types() -> bool:
     """测试工作流任务类型定义"""
     try:
         from share.types.business.data_types import DataUpdateTaskType
@@ -107,7 +109,7 @@ def test_workflow_task_types():
         return False
 
 
-def test_dag_structure():
+def test_dag_structure() -> bool:
     """测试DAG结构和依赖关系"""
     try:
         from zservices.jobs.data_update_scheduler import (
@@ -120,7 +122,7 @@ def test_dag_structure():
         logger.info("=" * 80)
 
         config = DataUpdateSchedulerConfig()
-        scheduler = DataUpdateScheduler(config)
+        scheduler = cast(Any, DataUpdateScheduler(config))
         scheduler._create_daily_workflow()
 
         # 验证DAG结构
@@ -128,7 +130,7 @@ def test_dag_structure():
             from zservices.jobs.data_update_scheduler import TaskPriority
 
             # 获取所有工作流任务（队列 + 待触发）
-            all_tasks = {}
+            all_tasks: dict[str, Any] = {}
 
             # 从HIGH队列获取起点任务
             for task in scheduler.task_queues[TaskPriority.HIGH]:
@@ -164,19 +166,19 @@ def test_dag_structure():
         return False
 
 
-def main():
+def main() -> int:
     """运行所有测试"""
     logger.info("\n" + "=" * 80)
     logger.info("每日工作流DAG功能测试套件")
     logger.info("=" * 80 + "\n")
 
-    tests = [
+    tests: list[tuple[str, Callable[[], bool]]] = [
         ("工作流创建", test_workflow_creation),
         ("任务类型枚举", test_workflow_task_types),
         ("DAG依赖结构", test_dag_structure),
     ]
 
-    results = []
+    results: list[tuple[str, bool]] = []
     for test_name, test_func in tests:
         try:
             result = test_func()

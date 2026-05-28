@@ -148,6 +148,29 @@ def _append_default_gap_recommendation(recommendations: list[str], *, total_gaps
         recommendations.append(f"✅ 缺口分析完成，共发现 {total_gaps} 个缺口，可以开始下载")
 
 
+def _collect_recommendation_inputs(
+    analysis_results: dict[str, Any], *, gap_analysis_result_cls: type
+) -> tuple[int, list[str], list[tuple[str, int]]]:
+    unknown_count = 0
+    metadata_unavailable_types: list[str] = []
+    high_gap_types: list[tuple[str, int]] = []
+
+    for data_type, result in analysis_results.items():
+        if not isinstance(result, gap_analysis_result_cls):
+            continue
+
+        unknown_gaps = sum(
+            1 for gap in result.gaps if gap.metadata.get("status") == "metadata_unavailable"
+        )
+        if unknown_gaps > 0:
+            unknown_count += 1
+            metadata_unavailable_types.append(data_type)
+        if result.total_gaps > 1000:
+            high_gap_types.append((data_type, result.total_gaps))
+
+    return unknown_count, metadata_unavailable_types, high_gap_types
+
+
 class DataOperationServiceOrchestrationMixin:
     logger: logging.Logger = logger
 
@@ -552,23 +575,10 @@ class DataOperationServiceOrchestrationMixin:
         from zservices.data.gap_analysis_service import GapAnalysisResult
 
         recommendations: list[str] = []
-
-        # 1. 检查元数据未知状态
-        unknown_count = 0
-        metadata_unavailable_types: list[str] = []
-        high_gap_types: list[tuple[str, int]] = []
-
-        for data_type, result in analysis_results.items():
-            if isinstance(result, GapAnalysisResult):
-                # 统计"元数据未知"的缺口数
-                unknown_gaps = sum(
-                    1 for gap in result.gaps if gap.metadata.get("status") == "metadata_unavailable"
-                )
-                if unknown_gaps > 0:
-                    unknown_count += 1
-                    metadata_unavailable_types.append(data_type)
-                if result.total_gaps > 1000:
-                    high_gap_types.append((data_type, result.total_gaps))
+        unknown_count, metadata_unavailable_types, high_gap_types = _collect_recommendation_inputs(
+            analysis_results,
+            gap_analysis_result_cls=GapAnalysisResult,
+        )
 
         _append_metadata_unavailable_recommendation(
             recommendations,

@@ -4,12 +4,17 @@
 文件名：show_rl_training_batch_summary.py
 文件职责：
 - 读取 `runtime_data/tmp/rl_training_batch_last.json`（或指定 batch 文件），用“人话一行/表格”汇总 4-trader RL batch 的关键结论：
-  - 是否完成、run_id、证据门禁（evidence_gate）、核心收益指标、成交情况、真实费用对照（cost_diagnostics）
+  - 是否完成、run_id、证据门禁（evidence_gate）、核心收益指标、固定20交易日收益解释、成交情况、真实费用对照（cost_diagnostics）
   - 同质化摘要（homogeneity：action_rates_cosine）
 
 设计约束：
 - facts-only：只读文件，不触网、不改业务 SSOT。
 - 防脑裂：把“怎么判断这次 batch 是否可用”的口径写死在统一脚本里，避免不同窗口各自拼字段。
+- 当前近似窗口读法固定为：
+  - `5d=4-6d`
+  - `10d=8-12d`
+  - `20d=18-22d`
+  - `60d=55-65d`
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from typing import Any
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 
 _OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history")
+_APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -67,12 +73,20 @@ def _coerce_float(v: Any) -> float | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     direct = _coerce_float(evalm.get("turnover_cost_ratio"))
     if direct is not None:
         return direct
-    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
-    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
+    fees = _as_dict(evalm.get("cost_diagnostics"))
+    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
@@ -87,10 +101,10 @@ def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = 
             obj = _read_json(path)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             continue
-        results = obj.get("results") if isinstance(obj.get("results"), dict) else {}
-        node = results.get(result_key) if isinstance(results.get(result_key), dict) else {}
-        candidate = node.get("candidate") if isinstance(node.get("candidate"), dict) else {}
-        metrics = candidate.get("metrics") if isinstance(candidate.get("metrics"), dict) else {}
+        results = _as_dict(obj.get("results"))
+        node = _as_dict(results.get(result_key))
+        candidate = _as_dict(node.get("candidate"))
+        metrics = _as_dict(candidate.get("metrics"))
         total_return = _coerce_float(metrics.get("total_return"))
         window_end = str(node.get("window_end") or obj.get("window_end") or "").strip()
         generated_at = str(obj.get("generated_at") or "")
@@ -114,7 +128,7 @@ def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = 
     returns = [float(item["total_return"]) for item in rows]
     positive_count = sum(1 for value in returns if value > 0)
     return {
-        "avg_monthly_return_20d": round(sum(returns) / float(len(returns)), 6),
+        "offline_eval_window_average_return_20d": round(sum(returns) / float(len(returns)), 6),
         "profitable_month_ratio_20d": round(positive_count / float(len(returns)), 6),
         "sample_months_20d": int(len(returns)),
     }
@@ -195,8 +209,7 @@ def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any
         obj = _read_json(p)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
-    meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
-    return dict(meta)
+    return _as_dict(obj.get("metadata"))
 
 
 def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
@@ -206,12 +219,12 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
     role_identity = str(meta.get("role_identity") or "-").strip() or "-"
     role_source = str(meta.get("role_source") or "-").strip() or "-"
     style_card = str(meta.get("role_profit_style_summary_line") or "-").strip() or "-"
-    style = meta.get("style_divergence_report") if isinstance(meta.get("style_divergence_report"), dict) else {}
-    own = style.get("own_metrics") if isinstance(style.get("own_metrics"), dict) else {}
+    style = _as_dict(meta.get("style_divergence_report"))
+    own = _as_dict(style.get("own_metrics"))
     behavior = str(own.get("behavior_profile_summary_line") or "-").strip() or "-"
-    gate = meta.get("research_divergence_gate") if isinstance(meta.get("research_divergence_gate"), dict) else {}
-    if not gate and isinstance(style.get("research_gate"), dict):
-        gate = style.get("research_gate")
+    gate = _as_dict(meta.get("research_divergence_gate"))
+    if not gate:
+        gate = _as_dict(style.get("research_gate"))
     gate_status = str(gate.get("status") or "").strip()
     gate_label = {
         "pass": "通过",
@@ -411,12 +424,11 @@ def _extract_trader_row(
     if qg is None:
         qg = _load_quality_gate_from_progress(run_id)
     qg_s = "True" if qg is True else ("False" if qg is False else "-")
-    eg = result_node.get("evidence_gate") if isinstance(result_node.get("evidence_gate"), dict) else {}
+    eg = _as_dict(result_node.get("evidence_gate"))
     evp = eg.get("passed")
     evp_s = "True" if evp is True else ("False" if evp is False else "-")
 
-    evalm = _safe_get(result_node, "metrics", "eval")
-    evalm = evalm if isinstance(evalm, dict) else {}
+    evalm = _as_dict(_safe_get(result_node, "metrics", "eval"))
     schema_v = evalm.get("schema_version")
     if isinstance(schema_v, int):
         schema_s = str(schema_v)
@@ -425,18 +437,18 @@ def _extract_trader_row(
     epm = evalm.get("episode_metrics")
     epm_n = str(len(epm)) if isinstance(epm, list) else "-"
 
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
-    action_space_summary = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
+    ad = _as_dict(evalm.get("action_diagnostics"))
+    ar = _as_dict(ad.get("action_rates"))
+    action_space_summary = _as_dict(ad.get("action_space_summary"))
     action_family = str(action_space_summary.get("family") or "-")
-    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
+    te = _as_dict(ad.get("trade_execution"))
     buy_exec = _safe_get(te, "buy", "executed")
     sell_exec = _safe_get(te, "sell", "executed")
 
-    fees = evalm.get("cost_diagnostics") if isinstance(evalm.get("cost_diagnostics"), dict) else {}
-    fee_ratio = fees.get("estimated_fees_ratio_of_notional") if isinstance(fees.get("estimated_fees_ratio_of_notional"), dict) else {}
-    repeat_search_status = str(repeat_search_diag.get("status") or "-").strip() if isinstance(repeat_search_diag, dict) else "-"
-    duplicate_count = int(repeat_search_diag.get("duplicate_signature_count") or 0) if isinstance(repeat_search_diag, dict) else 0
+    fees = _as_dict(evalm.get("cost_diagnostics"))
+    fee_ratio = _as_dict(fees.get("estimated_fees_ratio_of_notional"))
+    repeat_search_status = str(repeat_search_diag.get("status") or "-").strip()
+    duplicate_count = int(repeat_search_diag.get("duplicate_signature_count") or 0)
     repeat_search = repeat_search_status if repeat_search_status in {"-", ""} else f"{repeat_search_status}:{duplicate_count}"
 
     return _TraderRow(
@@ -499,8 +511,14 @@ def _load_homogeneity_summary(batch_obj: dict[str, Any]) -> tuple[str, str]:
         return _fmt_float(v, 6), str(p.as_posix())
 
     # Fallback (old): compute from pairwise list.
-    pr = obj.get("pairwise") if isinstance(obj.get("pairwise"), list) else []
-    vals = [float(x.get("action_rates_cosine")) for x in pr if isinstance(x, dict) and isinstance(x.get("action_rates_cosine"), (int, float))]
+    pr = _as_list(obj.get("pairwise"))
+    vals: list[float] = []
+    for x in pr:
+        if not isinstance(x, dict):
+            continue
+        value = x.get("action_rates_cosine")
+        if isinstance(value, (int, float)):
+            vals.append(float(value))
     if not vals:
         return "-", str(p.as_posix())
     return _fmt_float(sum(vals) / float(len(vals)), 6), str(p.as_posix())
@@ -519,8 +537,8 @@ def _infer_batch_duration_from_receipts(batch_id: str) -> str:
     if not start or not finish:
         return "-"
     try:
-        a = _read_json(start).get("receipt", {}).get("written_at_utc")
-        b = _read_json(finish).get("receipt", {}).get("written_at_utc")
+        a = _as_dict(_read_json(start).get("receipt")).get("written_at_utc")
+        b = _as_dict(_read_json(finish).get("receipt")).get("written_at_utc")
         if not (isinstance(a, str) and isinstance(b, str) and a and b):
             return "-"
         ta = datetime.fromisoformat(a.replace("Z", "+00:00"))
@@ -582,24 +600,24 @@ def main() -> int:
     mode = str(batch_obj.get("mode") or "")
     status = str(batch_obj.get("status") or "")
     as_of_date = str(batch_obj.get("as_of_date") or "")
-    traders = batch_obj.get("trader_types") if isinstance(batch_obj.get("trader_types"), list) else []
+    traders = _as_list(batch_obj.get("trader_types"))
 
     dur = _infer_batch_duration_from_receipts(batch_id)
     homo_avg, homo_path = _load_homogeneity_summary(batch_obj)
 
     print(f"batch_id={batch_id} mode={mode} status={status} as_of_date={as_of_date} duration={dur}")
+    print(_APPROX_WINDOW_GUIDE)
     if homo_path and homo_path != "-":
         print(f"homogeneity.action_rates_cosine.avg={homo_avg} report={homo_path}")
 
-    rb = batch_obj.get("results_by_trader_type") if isinstance(batch_obj.get("results_by_trader_type"), dict) else {}
+    rb = _as_dict(batch_obj.get("results_by_trader_type"))
     rows: list[_TraderRow] = []
     for tt in [str(x) for x in traders]:
-        node = rb.get(tt) if isinstance(rb, dict) else None
-        node = node if isinstance(node, dict) else {}
-        r = node.get("result") if isinstance(node.get("result"), dict) else {}
-        rs = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
-        sd = node.get("repeat_search_reuse_diagnostics") if isinstance(node.get("repeat_search_reuse_diagnostics"), dict) else {}
-        rows.append(_extract_trader_row(tt, r, rs, sd))
+        node = _as_dict(rb.get(tt))
+        result_payload = _as_dict(node.get("result"))
+        rs = _as_dict(node.get("repeat_summary"))
+        sd = _as_dict(node.get("repeat_search_reuse_diagnostics"))
+        rows.append(_extract_trader_row(tt, result_payload, rs, sd))
 
     # Simple table (ASCII, stable).
     header = (
@@ -620,26 +638,57 @@ def main() -> int:
         )
 
     for tt in [str(x) for x in traders]:
-        node = rb.get(tt) if isinstance(rb, dict) else None
-        node = node if isinstance(node, dict) else {}
-        result_node = node.get("result") if isinstance(node.get("result"), dict) else {}
+        node = _as_dict(rb.get(tt))
+        result_node = _as_dict(node.get("result"))
+        promotion = _as_dict(result_node.get("promotion_decision"))
+        compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
         meta = _load_result_manifest_metadata(result_node)
         monthly = _load_monthly_return_summary_for_trader(trader=tt)
+        model_eq20 = _fmt_float(compare_summary.get("eval_profitability_after_fee_20d_equivalent"), 6)
+        model_eq20_base = _fmt_int(compare_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0)
+        model_eq20_source = str(compare_summary.get("eval_profitability_after_fee_20d_equivalent_source") or "").strip() or "-"
+        model_fixed20 = _fmt_float(
+            compare_summary.get("approx_window_profitability_after_fee_20d")
+            if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
+            else compare_summary.get("fixed_window_profitability_after_fee_20d"),
+            6,
+        )
+        model_fixed20_window = (
+            f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
+            f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_max_days') or 22)}"
+        )
+        model_fixed20_window_human = f"{model_fixed20_window}d(~20d)"
+        model_fixed20_source = str(
+            compare_summary.get("approx_window_profitability_after_fee_20d_source")
+            or compare_summary.get("fixed_window_profitability_after_fee_20d_source")
+            or ""
+        ).strip() or "-"
         if not meta:
+            if monthly or compare_summary:
+                print(
+                    "model20."
+                    f"{tt} "
+                    f"eq20={model_eq20} "
+                    f"base={model_eq20_base} "
+                    f"source={model_eq20_source} "
+                    f"approx20={model_fixed20} "
+                    f"approx_window={model_fixed20_window_human} "
+                    f"approx_source={model_fixed20_source}"
+                )
             if monthly:
                 print(
                     "context."
                     f"{tt} "
-                    f"month_avg20={_fmt_float(monthly.get('avg_monthly_return_20d'), 6)} "
+                    f"offline_eval_avg20={_fmt_float(monthly.get('offline_eval_window_average_return_20d'), 6)} "
                     f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4)} "
                     f"month_n20={monthly.get('sample_months_20d')}"
                 )
             continue
         optimization_summary_line = str(meta.get("optimization_summary_line") or "").strip()
         selection_reuse_summary_line = str(meta.get("selection_reuse_summary_line") or "").strip()
-        repeat_summary = node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {}
+        repeat_summary = _as_dict(node.get("repeat_summary"))
         repeat_modes = ",".join(
-            str(x).strip() for x in (repeat_summary.get("repeat_selection_modes") or []) if str(x).strip()
+            str(x).strip() for x in _as_list(repeat_summary.get("repeat_selection_modes")) if str(x).strip()
         ) or "-"
         repeat_digest = (
             f"primary#{repeat_summary.get('primary_repeat_index') or '-'}"
@@ -662,10 +711,20 @@ def main() -> int:
                 f"repeat_digest={repeat_digest} "
                 f"train_pool=runtime_data/candidate_symbols_by_trader.json "
                 f"prod_pool=runtime_data/stock_selection_by_trader.json "
-                f"month_avg20={_fmt_float(monthly.get('avg_monthly_return_20d'), 6) if monthly else '-'} "
+                f"offline_eval_avg20={_fmt_float(monthly.get('offline_eval_window_average_return_20d'), 6) if monthly else '-'} "
                 f"month_win20={_fmt_float(monthly.get('profitable_month_ratio_20d'), 4) if monthly else '-'} "
                 f"month_n20={monthly.get('sample_months_20d') if monthly else '-'}"
             )
+        print(
+            "model20."
+            f"{tt} "
+            f"eq20={model_eq20} "
+            f"base={model_eq20_base} "
+            f"source={model_eq20_source} "
+            f"approx20={model_fixed20} "
+            f"approx_window={model_fixed20_window_human} "
+            f"approx_source={model_fixed20_source}"
+        )
         print(
             "behavior."
             f"{tt} "
@@ -694,10 +753,10 @@ def main() -> int:
         print(
             "evalp1."
             f"{tt} "
-            f"baseline={str((p1.get('baseline_delta') or {}).get('summary_line') or '-')}"
-            f" multi_window={str((p1.get('multi_window_consistency') or {}).get('summary_line') or '-')}"
-            f" cross_seed={str((p1.get('cross_seed_consistency') or {}).get('summary_line') or '-')}"
-            f" stage_fit={str((p1.get('market_stage_fit') or {}).get('summary_line') or '-')}"
+            f"baseline={str(_as_dict(p1.get('baseline_delta')).get('summary_line') or '-')}"
+            f" multi_window={str(_as_dict(p1.get('multi_window_consistency')).get('summary_line') or '-')}"
+            f" cross_seed={str(_as_dict(p1.get('cross_seed_consistency')).get('summary_line') or '-')}"
+            f" stage_fit={str(_as_dict(p1.get('market_stage_fit')).get('summary_line') or '-')}"
         )
 
     return 0

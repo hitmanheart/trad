@@ -36,6 +36,10 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -339,7 +343,7 @@ def _classify_overlay(
 
 def build_report(args: argparse.Namespace) -> dict[str, Any]:
     batch = _load_json_dict(Path(args.batch_path)) or {}
-    items = batch.get("items") if isinstance(batch.get("items"), list) else []
+    items = _as_list(batch.get("items"))
     plans_root = Path(args.plans_root)
 
     loaded: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]] = []

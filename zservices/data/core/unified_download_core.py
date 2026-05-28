@@ -1539,18 +1539,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     f"(业务层面无数据，非下载失败)"
                 )
                 # ===== 临时调试日志 END =====
-                meta_key = self._coerce_metadata_key(
+                meta_key, meta_start, meta_end = self._resolve_metadata_identity(
                     data_type=data_type,
                     symbol=symbol,
                     trade_date=trade_date,
                     file_path=None,
                     storage_mode=storage_mode,
-                )
-                meta_start, meta_end = self._coerce_metadata_date_range(
-                    key=meta_key,
                     start_date=start_date,
                     end_date=end_date,
-                    storage_mode=storage_mode,
                 )
                 self._update_metadata_no_data(data_type, meta_key, meta_start, meta_end)
                 return
@@ -1560,18 +1556,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
             metadata_df = self._load_saved_data_for_metadata(data_type=data_type, file_path=file_path, fallback_df=df)
 
             # 5. 更新元数据
-            meta_key = self._coerce_metadata_key(
+            meta_key, meta_start, meta_end = self._resolve_metadata_identity(
                 data_type=data_type,
                 symbol=symbol,
                 trade_date=trade_date,
                 file_path=file_path,
                 storage_mode=storage_mode,
-            )
-            meta_start, meta_end = self._coerce_metadata_date_range(
-                key=meta_key,
                 start_date=start_date,
                 end_date=end_date,
-                storage_mode=storage_mode,
             )
             self._update_metadata_with_data(
                 data_type, meta_key, metadata_df, file_path, meta_start, meta_end
@@ -1890,6 +1882,33 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 return k, k
         return start_date, end_date
 
+    @classmethod
+    def _resolve_metadata_identity(
+        cls,
+        *,
+        data_type: DataType,
+        symbol: str,
+        trade_date: str | None,
+        file_path: str | None,
+        storage_mode: str,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> tuple[str, str | None, str | None]:
+        key = cls._coerce_metadata_key(
+            data_type=data_type,
+            symbol=symbol,
+            trade_date=trade_date,
+            file_path=file_path,
+            storage_mode=storage_mode,
+        )
+        actual_start, actual_end = cls._coerce_metadata_date_range(
+            key=key,
+            start_date=start_date,
+            end_date=end_date,
+            storage_mode=storage_mode,
+        )
+        return key, actual_start, actual_end
+
     def _update_metadata_no_data(
         self,
         data_type: DataType,
@@ -1898,7 +1917,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         end_date: str | None
     ):
         """更新元数据（无数据场景）"""
-        self.metadata_manager.update_metadata(
+        self._persist_metadata_update(
             data_type=data_type,
             key=key,
             file_path=None,
@@ -1906,11 +1925,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
             end_date=end_date,
             record_count=0,
             file_size_kb=0,
-            # 语义：无落盘文件时，不应标记为 downloaded=True（否则读侧会误以为“应有文件但缺失”）。
             downloaded=False,
-            note="no_data_or_not_downloaded",
+            extra_metadata={"note": "no_data_or_not_downloaded"},
         )
-        self.metadata_manager.save(data_type)
 
     @staticmethod
     def _build_metadata_range_and_extras(
@@ -1952,16 +1969,17 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         return start_date, end_date, extra_metadata
 
-    def _save_metadata_update(
+    def _persist_metadata_update(
         self,
         *,
         data_type: DataType,
         key: str,
-        file_path: str,
+        file_path: str | None,
         start_date: str | None,
         end_date: str | None,
         record_count: int,
         file_size_kb: float,
+        downloaded: bool,
         extra_metadata: dict[str, object],
     ) -> None:
         self.metadata_manager.update_metadata(
@@ -1972,10 +1990,39 @@ class UnifiedDataDownloadCore(UnifiedManager):
             end_date=end_date,
             record_count=record_count,
             file_size_kb=round(file_size_kb, 2),
-            downloaded=True,
+            downloaded=downloaded,
             **extra_metadata,
         )
         self.metadata_manager.save(data_type)
+
+    def _build_metadata_update_payload(
+        self,
+        *,
+        data_type: DataType,
+        key: str,
+        df,
+        file_path: str,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> dict[str, object]:
+        full_path = self.data_root / file_path
+        file_size_kb = full_path.stat().st_size / 1024 if full_path.exists() else 0
+        actual_start, actual_end, extra_metadata = self._build_metadata_range_and_extras(
+            data_type=data_type,
+            start_date=start_date,
+            end_date=end_date,
+            df=df,
+        )
+        return {
+            "data_type": data_type,
+            "key": key,
+            "file_path": file_path,
+            "start_date": actual_start,
+            "end_date": actual_end,
+            "record_count": len(df),
+            "file_size_kb": file_size_kb,
+            "extra_metadata": extra_metadata,
+        }
 
     def _update_metadata_with_data(
         self,
@@ -1987,26 +2034,17 @@ class UnifiedDataDownloadCore(UnifiedManager):
         end_date: str | None
     ):
         """更新元数据（有数据场景）"""
-        # 计算文件大小
-        full_path = self.data_root / file_path
-        file_size_kb = full_path.stat().st_size / 1024 if full_path.exists() else 0
-
-        actual_start, actual_end, extra_metadata = self._build_metadata_range_and_extras(
-            data_type=data_type,
-            start_date=start_date,
-            end_date=end_date,
-            df=df,
-        )
-
-        self._save_metadata_update(
+        payload = self._build_metadata_update_payload(
             data_type=data_type,
             key=key,
+            df=df,
             file_path=file_path,
-            start_date=actual_start,
-            end_date=actual_end,
-            record_count=len(df),
-            file_size_kb=file_size_kb,
-            extra_metadata=extra_metadata,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        self._persist_metadata_update(
+            downloaded=True,
+            **payload,
         )
 
     def _get_subdir(self, data_type: DataType) -> str:

@@ -64,6 +64,10 @@ def _safe_float(value: Any) -> float | None:
     return parsed
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _safe_mean(values: list[float | None]) -> float | None:
     clean_values = [float(item) for item in values if item is not None and math.isfinite(float(item))]
     if not clean_values:
@@ -171,19 +175,11 @@ def _iter_cached_ranker_groups_from_parts(
     split: str,
     max_groups: int | None,
 ) -> tuple[Any, dict[str, Any]] | None:
-    parts_X = cached_parts.get("parts_X") if isinstance(cached_parts.get("parts_X"), dict) else {}
-    group_symbols = cached_parts.get("group_symbols") if isinstance(cached_parts.get("group_symbols"), dict) else {}
-    group_as_of_dates = (
-        cached_parts.get("group_as_of_dates") if isinstance(cached_parts.get("group_as_of_dates"), dict) else {}
-    )
-    future_return_parts = (
-        cached_parts.get("future_return_parts") if isinstance(cached_parts.get("future_return_parts"), dict) else {}
-    )
-    future_max_drawdown_parts = (
-        cached_parts.get("future_max_drawdown_parts")
-        if isinstance(cached_parts.get("future_max_drawdown_parts"), dict)
-        else {}
-    )
+    parts_X = _as_dict(cached_parts.get("parts_X"))
+    group_symbols = _as_dict(cached_parts.get("group_symbols"))
+    group_as_of_dates = _as_dict(cached_parts.get("group_as_of_dates"))
+    future_return_parts = _as_dict(cached_parts.get("future_return_parts"))
+    future_max_drawdown_parts = _as_dict(cached_parts.get("future_max_drawdown_parts"))
     split_key = str(split)
     split_X = list(parts_X.get(split_key) or [])
     split_symbols = list(group_symbols.get(split_key) or [])
@@ -200,17 +196,13 @@ def _iter_cached_ranker_groups_from_parts(
         if feature_matrix.ndim != 2 or feature_matrix.shape[0] != len(symbols):
             return None
         future_returns_by_horizon = {}
-        split_future_parts = future_return_parts.get(split_key) if isinstance(future_return_parts.get(split_key), dict) else {}
+        split_future_parts = _as_dict(future_return_parts.get(split_key))
         for horizon_key, horizon_groups in dict(split_future_parts or {}).items():
             horizon_list = list(horizon_groups or [])
             if group_index < len(horizon_list):
                 future_returns_by_horizon[str(horizon_key)] = np.asarray(horizon_list[group_index], dtype=float)
         future_max_drawdowns_by_horizon = {}
-        split_dd_parts = (
-            future_max_drawdown_parts.get(split_key)
-            if isinstance(future_max_drawdown_parts.get(split_key), dict)
-            else {}
-        )
+        split_dd_parts = _as_dict(future_max_drawdown_parts.get(split_key))
         for horizon_key, horizon_groups in dict(split_dd_parts or {}).items():
             horizon_list = list(horizon_groups or [])
             if group_index < len(horizon_list):
@@ -690,7 +682,12 @@ def build_selector_pair_topk_symbol_diff(
             else:
                 candidate_added_rows.append(
                     _build_row_payload(
-                        **common_payload,
+                        as_of_date=str(common_payload["as_of_date"]),
+                        future_returns_by_horizon=future_returns_by_horizon,
+                        future_max_drawdowns_by_horizon=future_max_drawdowns_by_horizon,
+                        feature_matrix=feature_matrix,
+                        feature_cols=source_feature_cols,
+                        profile_feature_cols=profile_feature_cols,
                         symbol=symbols[row_index],
                         row_index=row_index,
                         baseline_score=float(baseline_scores[row_index]),
@@ -711,7 +708,12 @@ def build_selector_pair_topk_symbol_diff(
             else:
                 baseline_removed_rows.append(
                     _build_row_payload(
-                        **common_payload,
+                        as_of_date=str(common_payload["as_of_date"]),
+                        future_returns_by_horizon=future_returns_by_horizon,
+                        future_max_drawdowns_by_horizon=future_max_drawdowns_by_horizon,
+                        feature_matrix=feature_matrix,
+                        feature_cols=source_feature_cols,
+                        profile_feature_cols=profile_feature_cols,
                         symbol=symbols[row_index],
                         row_index=row_index,
                         baseline_score=float(baseline_scores[row_index]),
@@ -854,11 +856,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     output_path = Path(args.output)
     _write_json(output_path, payload)
-    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    summary = _as_dict(payload.get("summary"))
+    metadata = _as_dict(payload.get("metadata"))
     print(f"build_selector_pair_top10_symbol_diff wrote {output_path.as_posix()}")
-    print(f"diagnostic_version {str((payload.get('metadata') or {}).get('diagnostic_version') or '')}")
-    print(f"trader_type {str((payload.get('metadata') or {}).get('trader_type') or '')}")
-    print(f"split {str((payload.get('metadata') or {}).get('split') or '')}")
+    print(f"diagnostic_version {str(metadata.get('diagnostic_version') or '')}")
+    print(f"trader_type {str(metadata.get('trader_type') or '')}")
+    print(f"split {str(metadata.get('split') or '')}")
     print(f"group_count {int(summary.get('group_count') or 0)}")
     print(f"candidate_added_row_count {int(summary.get('candidate_added_row_count') or 0)}")
     print(f"baseline_removed_row_count {int(summary.get('baseline_removed_row_count') or 0)}")

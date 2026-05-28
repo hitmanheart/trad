@@ -49,6 +49,10 @@ def _mean(values: list[float]) -> float | None:
     return float(np.mean(np.asarray(values, dtype=float)))
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _current_challenger_config() -> dict[str, Any]:
     return {
         "config_version_id": "cg_fix_fengge1_trend_challenger_soft_gate_probe_20260520",
@@ -105,9 +109,11 @@ def _future_20d_for_symbol(
     if str(symbol) not in entry_frame.index or str(symbol) not in exit_frame.index:
         return None
     try:
-        open_entry = float(entry_frame.loc[str(symbol), "open"])
-        open_exit = float(exit_frame.loc[str(symbol), "open"])
-    except (KeyError, TypeError, ValueError, OverflowError):
+        open_entry = _safe_float(entry_frame.loc[str(symbol), "open"])
+        open_exit = _safe_float(exit_frame.loc[str(symbol), "open"])
+    except KeyError:
+        return None
+    if open_entry is None or open_exit is None:
         return None
     if open_entry <= 0.0:
         return None
@@ -141,7 +147,7 @@ def main() -> int:
     snapshot_index = {day: idx for idx, day in enumerate(snapshot_days)}
     policy_config = _current_challenger_config()
     out_rows: list[dict[str, Any]] = []
-    agg = {
+    agg: dict[str, list[float]] = {
         "added_count": [],
         "tradable_count": [],
         "selected_count": [],
@@ -269,9 +275,10 @@ def main() -> int:
                 "date": date_key,
                 "year": int(row["year"]),
                 "formal_bucket_4_state": str(row["formal_bucket_4_state"]),
-                "selected_top12_delta_20d": float(
-                    ((row.get("selected_top12_delta") or {}).get("20d") or {}).get("avg_delta") or 0.0
-                ),
+                "selected_top12_delta_20d": _safe_float(
+                    _as_dict(_as_dict(row.get("selected_top12_delta")).get("20d")).get("avg_delta")
+                )
+                or 0.0,
                 "added_count": int(len(added)),
                 "added_tradable_count": int(len(added_tradable)),
                 "added_raw_top12_count": int(len(added_raw_top12)),

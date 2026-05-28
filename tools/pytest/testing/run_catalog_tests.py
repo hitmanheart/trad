@@ -31,7 +31,7 @@ class TestGroupResult(TypedDict):
 class CatalogTestRunner:
     """Catalog测试运行器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.project_root = Path(__file__).parent
         self.test_results: dict[str, TestGroupResult] = {
             "unit": {"passed": 0, "failed": 0, "errors": []},
@@ -39,7 +39,7 @@ class CatalogTestRunner:
             "e2e": {"passed": 0, "failed": 0, "errors": []},
         }
 
-    def run_unit_tests(self, verbose=False, coverage=False):
+    def run_unit_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行单元测试"""
         print("\n" + "=" * 60)
         print("🧪 运行单元测试")
@@ -55,7 +55,7 @@ class CatalogTestRunner:
 
         return self._run_test_group("unit", unit_tests, verbose, coverage)
 
-    def run_integration_tests(self, verbose=False, coverage=False):
+    def run_integration_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行集成测试"""
         print("\n" + "=" * 60)
         print("🔗 运行集成测试")
@@ -68,7 +68,7 @@ class CatalogTestRunner:
 
         return self._run_test_group("integration", integration_tests, verbose, coverage)
 
-    def run_e2e_tests(self, verbose=False, coverage=False):
+    def run_e2e_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行E2E测试"""
         print("\n" + "=" * 60)
         print("🎯 运行端到端测试")
@@ -82,7 +82,13 @@ class CatalogTestRunner:
 
         return self._run_test_group("e2e", e2e_tests, verbose, coverage)
 
-    def _run_test_group(self, group_name, test_files, verbose=False, coverage=False):
+    def _run_test_group(
+        self,
+        group_name: str,
+        test_files: list[str],
+        verbose: bool = False,
+        coverage: bool = False,
+    ) -> bool:
         """运行测试组"""
         success = True
 
@@ -146,7 +152,12 @@ class CatalogTestRunner:
 
         return success
 
-    def run_docker_tests(self, test_type="all", verbose=False, coverage=False):
+    def run_docker_tests(
+        self,
+        test_type: str = "all",
+        verbose: bool = False,
+        coverage: bool = False,
+    ) -> bool:
         """在Docker容器中运行测试"""
         print("\n" + "=" * 60)
         print("🐳 在Docker容器中运行测试")
@@ -188,7 +199,7 @@ class CatalogTestRunner:
             print(f"💥 Docker测试异常: {e}")
             return False
 
-    def generate_test_report(self):
+    def generate_test_report(self) -> bool:
         """生成测试报告"""
         print("\n" + "=" * 60)
         print("📊 测试报告")
@@ -225,7 +236,13 @@ class CatalogTestRunner:
 
         return total_failed == 0
 
-    def _write_test_report_file(self, report_file, total_passed, total_failed, total_tests):
+    def _write_test_report_file(
+        self,
+        report_file: Path,
+        total_passed: int,
+        total_failed: int,
+        total_tests: int,
+    ) -> None:
         """写入测试报告文件"""
         with open(report_file, "w", encoding="utf-8") as f:
             f.write("# Catalog构建刷新动态系统测试报告\n\n")
@@ -256,7 +273,7 @@ class CatalogTestRunner:
         print(f"\n📄 测试报告已保存到: {report_file}")
 
 
-def main():
+def main() -> None:
     """主函数"""
     parser = argparse.ArgumentParser(description="Catalog构建刷新动态系统测试套件")
     parser.add_argument(

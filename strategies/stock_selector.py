@@ -35,6 +35,16 @@ except ImportError:
 
 logger = get_logger(__name__)
 
+SELECTOR_DIAGNOSTIC_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+)
+
 
 class StockSelector:
     """股票选择器类
@@ -194,6 +204,64 @@ class StockSelector:
             trend_strength=0.0,
             timestamp=datetime.now(),
         )
+
+    def _build_lgbm_runtime_readiness(self, trader_type: str) -> dict[str, Any]:
+        """只读诊断：汇总 formal LGBM path 的前置可用性，不改变行为。"""
+        model_payload = self._load_lgbm_ranker_model(str(trader_type))
+        readiness = {
+            "enabled": bool(self.config.get("lgbm_ranker_enabled", False)),
+            "stock_pool_ready": self.stock_pool is not None,
+            "data_manager_ready": self.data_manager is not None
+            and callable(getattr(self.data_manager, "get_stock_data", None)),
+            "as_of_date_ready": bool(self._as_of_date),
+            "model_payload_ready": isinstance(model_payload, dict),
+        }
+        readiness["ready"] = all(bool(readiness[key]) for key in (
+            "enabled",
+            "stock_pool_ready",
+            "data_manager_ready",
+            "as_of_date_ready",
+            "model_payload_ready",
+        ))
+        return readiness
+
+    def _build_lgbm_unavailable_reason(
+        self,
+        *,
+        readiness: dict[str, Any],
+    ) -> str:
+        if not bool(readiness.get("enabled")):
+            return "lgbm_ranker_disabled"
+        if not bool(readiness.get("stock_pool_ready")):
+            return "stock_pool_missing"
+        if not bool(readiness.get("data_manager_ready")):
+            return "data_manager_missing"
+        if not bool(readiness.get("as_of_date_ready")):
+            return "as_of_date_missing"
+        if not bool(readiness.get("model_payload_ready")):
+            return "lgbm_model_payload_missing"
+        return "lgbm_ranker_unavailable_or_failed"
+
+    def _mark_lgbm_runtime_readiness(
+        self,
+        *,
+        trader_type: str,
+        readiness: dict[str, Any],
+    ) -> None:
+        diagnostics = (
+            dict(self._pending_diagnostics)
+            if isinstance(self._pending_diagnostics, dict)
+            else {}
+        )
+        diagnostics["formal_lgbm_runtime_readiness"] = dict(readiness)
+        diagnostics["formal_lgbm_readiness_status"] = (
+            "ready" if bool(readiness.get("ready")) else "not_ready"
+        )
+        diagnostics["formal_lgbm_runtime_trader_type"] = str(trader_type)
+        diagnostics["formal_lgbm_unavailable_reason"] = self._build_lgbm_unavailable_reason(
+            readiness=readiness,
+        )
+        self._pending_diagnostics = diagnostics
 
     def _get_basic_technical_indicators(self, symbol: str) -> dict[str, Any]:
         """获取轻量技术指标（用于选股过滤）。
@@ -490,7 +558,11 @@ class StockSelector:
 
         """
         try:
-            lgbm_requested = bool(self.config.get("lgbm_ranker_enabled", False))
+            readiness = self._build_lgbm_runtime_readiness(str(trader_type))
+            self._mark_lgbm_runtime_readiness(
+                trader_type=str(trader_type),
+                readiness=readiness,
+            )
             # LGBMRanker 优先（若启用并可用）：这是当前唯一正式模型主链。
             lgbm_ranker = self._select_stocks_lgbm_ranker(market_data, trader_type, trace_id)
             if lgbm_ranker is not None:
@@ -503,7 +575,7 @@ class StockSelector:
 
             legacy_fallback_reason = (
                 "lgbm_ranker_unavailable_or_failed"
-                if lgbm_requested
+                if bool(self.config.get("lgbm_ranker_enabled", False))
                 else "lgbm_ranker_disabled"
             )
 
@@ -568,7 +640,7 @@ class StockSelector:
             logger.error(f"未知的交易员类型: {trader_type} [trace_id={trace_id}]")
             return []
 
-        except Exception as e:
+        except SELECTOR_DIAGNOSTIC_EXCEPTIONS as e:
             logger.error(f"传统选股过程出错 [trace_id={trace_id}]: {e}")
             return []
 

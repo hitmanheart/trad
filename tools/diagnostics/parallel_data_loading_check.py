@@ -9,7 +9,11 @@
 
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pandas as pd
 
 # SafeParallelDataLoader已被删除，使用DataLoader的并行功能
 from zinfra.base.enhanced_data_loader import EnhancedDataLoader
@@ -26,21 +30,57 @@ logger = get_logger(__name__)
 class ParallelEnhancedDataLoader(EnhancedDataLoader):
     """轻量并行加载器，用于测试占位"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__(name="parallel_loader")
         self.cpu_limit = 90
         self.mem_limit = 90
+        self._parallel_stats: dict[str, float | int] = {
+            "parallel_batches": 0,
+            "sequential_fallbacks": 0,
+            "success_rate": 0.0,
+        }
 
-    def _load_data(self, source, **kwargs):
+    def _load_data(self, source: Any, **kwargs: Any) -> list[Any]:
         _ = kwargs
         # 简化：返回空列表作为占位数据
         return []
 
-    def _custom_validate_data(self, data):
+    def _custom_validate_data(self, data: Any) -> None:
+        _ = data
         return None
 
+    def load_data_parallel(
+        self,
+        *,
+        symbols: list[str],
+        load_func: Callable[..., Any],
+        start_date: str,
+        end_date: str,
+    ) -> tuple[list[pd.DataFrame], list[str]]:
+        """Compatibility shim for the removed SafeParallelDataLoader API."""
+        combined: list[pd.DataFrame] = []
+        failed: list[str] = []
+        for symbol in symbols:
+            data = load_func(symbol=symbol, start_date=start_date, end_date=end_date)
+            if isinstance(data, pd.DataFrame) and not data.empty:
+                data = data.copy()
+                data["symbol"] = symbol
+                combined.append(data)
+            else:
+                failed.append(symbol)
+        total = max(len(symbols), 1)
+        self._parallel_stats = {
+            "parallel_batches": 1,
+            "sequential_fallbacks": 0,
+            "success_rate": float((len(symbols) - len(failed)) / total),
+        }
+        return combined, failed
 
-def test_parallel_loading():
+    def get_stats(self) -> dict[str, float | int]:
+        return dict(self._parallel_stats)
+
+
+def test_parallel_loading() -> tuple[bool, float]:
     """测试并行加载功能"""
     logger.info("=" * 60)
     logger.info("测试1：并行数据加载功能")
@@ -106,10 +146,10 @@ def test_parallel_loading():
 
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"✗ 并行加载失败: {e}", exc_info=True)
-        return False, 0
+        return False, 0.0
 
 
-def test_sequential_loading():
+def test_sequential_loading() -> tuple[bool, float]:
     """测试顺序加载功能（对照组）"""
     logger.info("")
     logger.info("=" * 60)
@@ -148,7 +188,7 @@ def test_sequential_loading():
     # 测试顺序加载
     start_time = time.time()
     success_count = 0
-    all_data = []
+    all_data: list[pd.DataFrame] = []
 
     try:
         for i, symbol in enumerate(test_symbols):
@@ -159,7 +199,7 @@ def test_sequential_loading():
                 data = data_manager.get_fund_data(
                     symbol=symbol, start_date="20240101", end_date="20241014"
                 )
-                if data is not None and not data.empty:
+                if isinstance(data, pd.DataFrame) and not data.empty:
                     data["symbol"] = symbol
                     all_data.append(data)
                     success_count += 1
@@ -179,10 +219,10 @@ def test_sequential_loading():
 
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
         logger.error(f"✗ 顺序加载失败: {e}", exc_info=True)
-        return False, 0
+        return False, 0.0
 
 
-def test_resource_monitoring():
+def test_resource_monitoring() -> bool:
     """测试资源监控功能"""
     logger.info("")
     logger.info("=" * 60)
@@ -220,7 +260,7 @@ def test_resource_monitoring():
         return True
 
 
-def compare_performance(parallel_time: float, sequential_time: float):
+def compare_performance(parallel_time: float, sequential_time: float) -> None:
     """比较性能"""
     logger.info("")
     logger.info("=" * 60)
@@ -243,7 +283,7 @@ def compare_performance(parallel_time: float, sequential_time: float):
         logger.warning("无法计算性能对比（部分测试失败）")
 
 
-def main():
+def main() -> None:
     """主测试流程"""
     logger.info("")
     logger.info("=" * 60)

@@ -7,14 +7,17 @@
 from __future__ import annotations
 
 import importlib
+from typing import Any
+
+import pytest
 
 
-def test_build_market_env_shadow_validation_cli_uses_runtime_report(monkeypatch) -> None:
+def test_build_market_env_shadow_validation_cli_uses_runtime_report(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.build_market_env_shadow_validation")
 
     captured: dict[str, object] = {}
 
-    def _fake_build_market_env_shadow_validation_report(**kwargs):
+    def _fake_build_market_env_shadow_validation_report(**kwargs: Any) -> dict[str, object]:
         captured.update(kwargs)
         return {
             "validation_version": "market_env_shadow_validation_no_write_v1",

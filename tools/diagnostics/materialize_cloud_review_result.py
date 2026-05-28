@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.review.cloud_review_reasoning_service import (
     DEFAULT_OUTPUT_ROOT,
@@ -39,6 +40,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     response_json = Path(args.response_json)
@@ -60,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {out_path.as_posix()}")
     print("说明 read_only=true formal_publish=false")
     print("note 当前结果只落测试态 runtime_data/test/*，不能直接冒充正式云端结论")
-    validation = result.get("validation") if isinstance(result.get("validation"), dict) else {}
+    validation = _as_dict(result.get("validation"))
     issues = validation.get("issues") if isinstance(validation.get("issues"), list) else []
     if issues:
         print(f"validation_issues={issues}")

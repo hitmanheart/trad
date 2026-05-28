@@ -13,7 +13,7 @@ def _resolve_subprocess_timeout() -> int:
         return 300
 
 
-def run_test_in_docker(test_file):
+def run_test_in_docker(test_file: str) -> bool:
     """在Docker容器中运行测试"""
     try:
         # 构建命令

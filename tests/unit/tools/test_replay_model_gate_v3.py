@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_replay_manifest_reports_old_vs_new_gate_and_flip(tmp_path: Path) -> None:
+def test_replay_manifest_reports_old_vs_new_gate_reason_change(tmp_path: Path) -> None:
     import tools.replay_model_gate_v3 as replay_tool
 
     incumbent_manifest_path = tmp_path / "runtime_data" / "training_runs" / "incumbent" / "manifest.json"
@@ -37,6 +38,26 @@ def test_replay_manifest_reports_old_vs_new_gate_and_flip(tmp_path: Path) -> Non
             "window_20d": {"profitability_after_fee": 0.16},
             "window_60d": {"profitability_after_fee": 0.18},
         },
+        "trader_window_band_eval_summaries": {
+            "band_10d": {
+                "profitability_after_fee": 0.08,
+                "risk_adjusted_return_mean": 0.78,
+                "max_drawdown_mean": 0.08,
+                "win_rate_mean": 0.57,
+            },
+            "band_20d": {
+                "profitability_after_fee": 0.16,
+                "risk_adjusted_return_mean": 0.84,
+                "max_drawdown_mean": 0.10,
+                "win_rate_mean": 0.58,
+            },
+            "band_60d": {
+                "profitability_after_fee": 0.18,
+                "risk_adjusted_return_mean": 0.88,
+                "max_drawdown_mean": 0.11,
+                "win_rate_mean": 0.59,
+            },
+        },
     }
     challenger_summary = {
         "trader_type": "stable",
@@ -53,6 +74,26 @@ def test_replay_manifest_reports_old_vs_new_gate_and_flip(tmp_path: Path) -> Non
             "window_10d": {"profitability_after_fee": 0.18},
             "window_20d": {"profitability_after_fee": 0.28},
             "window_60d": {"profitability_after_fee": 0.34},
+        },
+        "trader_window_band_eval_summaries": {
+            "band_10d": {
+                "profitability_after_fee": 0.18,
+                "risk_adjusted_return_mean": 1.02,
+                "max_drawdown_mean": 0.12,
+                "win_rate_mean": 0.61,
+            },
+            "band_20d": {
+                "profitability_after_fee": 0.28,
+                "risk_adjusted_return_mean": 1.08,
+                "max_drawdown_mean": 0.15,
+                "win_rate_mean": 0.62,
+            },
+            "band_60d": {
+                "profitability_after_fee": 0.34,
+                "risk_adjusted_return_mean": 1.12,
+                "max_drawdown_mean": 0.16,
+                "win_rate_mean": 0.63,
+            },
         },
     }
 
@@ -154,11 +195,13 @@ def test_replay_manifest_reports_old_vs_new_gate_and_flip(tmp_path: Path) -> Non
     assert row["trader_type"] == "stable"
     assert row["cycle_id"] == "demo_cycle"
     assert row["old"]["model_gate_passed"] is False
-    assert row["new"]["model_gate_passed"] is True
-    assert row["new"]["promoted"] is True
-    assert row["flip_summary"]["model_gate_passed_flipped"] is True
-    assert row["flip_summary"]["promoted_flipped"] is True
-    assert row["new_model_gate_breakdown"]["max_drawdown_gate"]["in_compensation_band"] is True
+    assert row["new"]["model_gate_passed"] is False
+    assert row["new"]["promoted"] is False
+    assert row["new"]["reason"] == "model_gate_score_below_threshold"
+    assert row["flip_summary"]["model_gate_passed_flipped"] is False
+    assert row["flip_summary"]["promoted_flipped"] is False
+    assert row["flip_summary"]["reason_changed"] is True
+    assert row["new"]["model_gate_score_delta"] is not None
 
 
 def test_replay_manifests_summarizes_by_trader(tmp_path: Path) -> None:
@@ -277,3 +320,133 @@ def test_replay_manifests_summarizes_by_trader(tmp_path: Path) -> None:
     assert payload["facts_only"] is True
     assert payload["summary"]["manifest_count"] == 2
     assert payload["summary"]["by_trader"]["explorer"]["count"] == 2
+
+
+def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path: Path) -> None:
+    import tools.replay_model_gate_v3 as replay_tool
+
+    incumbent_manifest_path = tmp_path / "runtime_data" / "training_runs" / "incumbent2" / "manifest.json"
+    challenger_manifest_path = tmp_path / "runtime_data" / "training_runs" / "challenger2" / "manifest.json"
+    _write_json(
+        incumbent_manifest_path,
+        {
+            "run_id": "incumbent_run_2",
+            "trader_type": "stable",
+            "window_days": 730,
+            "metadata": {
+                "compare_summary": {
+                    "trader_type": "stable",
+                    "status": "ready",
+                    "quality_gate_passed": True,
+                    "evidence_gate_passed": True,
+                    "profitability_after_fee": 0.40,
+                    "recent_profitability_after_fee": 0.03,
+                    "risk_adjusted_return_mean": 0.90,
+                    "max_drawdown_mean": -0.12,
+                    "win_rate_mean": 0.55,
+                    "turnover_cost_ratio": 0.001,
+                    "trader_window_eval_summaries": {
+                        "window_10d": {"profitability_after_fee": 0.08},
+                        "window_20d": {"profitability_after_fee": 0.14},
+                        "window_60d": {"profitability_after_fee": 0.16},
+                    },
+                }
+            },
+            "metrics": {
+                "compare": {
+                    "promotion_decision": {
+                        "compare_window": {
+                            "window_days": 730,
+                            "curriculum_window_plan": {"long_cycle_window_days": 730},
+                        }
+                    }
+                }
+            },
+        },
+    )
+    challenger_summary = {
+        "trader_type": "stable",
+        "status": "ready",
+        "quality_gate_passed": True,
+        "evidence_gate_passed": True,
+        "profitability_after_fee": 0.30,
+        "recent_profitability_after_fee": 0.02,
+        "risk_adjusted_return_mean": 0.82,
+        "max_drawdown_mean": -0.11,
+        "win_rate_mean": 0.54,
+        "turnover_cost_ratio": 0.001,
+        "trader_window_eval_summaries": {
+            "window_10d": {"profitability_after_fee": 0.07},
+            "window_20d": {"profitability_after_fee": 0.12},
+            "window_60d": {"profitability_after_fee": 0.15},
+        },
+        "eval_profitability_after_fee_20d_equivalent": 0.007,
+        "eval_profitability_after_fee_20d_equivalent_base_trading_days": 730,
+    }
+    _write_json(
+        challenger_manifest_path,
+        {
+            "run_id": "challenger_run_2",
+            "trader_type": "stable",
+            "metadata": {
+                "compare_config_effective": {
+                    "weights": {
+                        "profitability": 0.45,
+                        "risk_adjusted_return": 0.25,
+                        "max_drawdown": 0.15,
+                        "win_rate": 0.10,
+                        "trade_win_rate": 0.0,
+                        "turnover_cost": 0.05,
+                    },
+                    "min_improvement_threshold": 0.0,
+                    "max_drawdown_degrade_tolerance": 0.03,
+                    "turnover_cost_degrade_tolerance": 0.003,
+                }
+            },
+            "metrics": {
+                "compare": {
+                    "challenger_summary": challenger_summary,
+                    "incumbent_candidate": {
+                        "artifact_id": "incumbent_2",
+                        "manifest_path": str(incumbent_manifest_path),
+                        "summary": {"profitability_after_fee": 0.40},
+                        "compare_score": 0.20,
+                    },
+                    "optimization_context": {
+                        "training_release_lane": "periodic_scratch_challenger",
+                        "scratch_challenger_replace_gate_version": "unified_champion_replace_gate_v1",
+                    },
+                    "promotion_decision": {
+                        "decision": "keep_incumbent",
+                        "promoted": False,
+                        "reason": "legacy_reason",
+                        "model_gate_version": "rl_model_gate_v2",
+                        "model_gate_profile_id": "stable_model_gate_v2",
+                        "model_gate_passed": False,
+                        "challenger_artifact_id": "challenger_2",
+                        "incumbent_artifact_id": "incumbent_2",
+                        "challenger_compare_summary": challenger_summary,
+                        "compare_score_formula": {
+                            "weights": {
+                                "profitability": 0.45,
+                                "risk_adjusted_return": 0.25,
+                                "max_drawdown": 0.15,
+                                "win_rate": 0.10,
+                                "trade_win_rate": 0.0,
+                                "turnover_cost": 0.05,
+                            },
+                            "min_improvement_threshold": 0.0,
+                            "max_drawdown_degrade_tolerance": 0.03,
+                            "turnover_cost_degrade_tolerance": 0.003,
+                        },
+                    },
+                }
+            },
+        },
+    )
+
+    row = replay_tool.replay_manifest(challenger_manifest_path)
+
+    hard_failures = list((row.get("new_model_gate_breakdown") or {}).get("hard_failures") or [])
+    assert "incumbent_eval_profitability_after_fee_20d_equivalent_missing" not in hard_failures
+    assert "incumbent_primary_window_missing" not in hard_failures

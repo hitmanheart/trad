@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.rl_step_c_system_review_service import (
     ALLOWED_FIELDS,
     generate_rl_step_c_system_review,
 )
+
+
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def main() -> None:
@@ -36,7 +41,7 @@ def main() -> None:
     print(f"system_review_status {str(payload.get('system_review_status') or '')}")
     print(f"blocking_reason {str(payload.get('blocking_reason') or '')}")
     print(f"path_blockers {','.join(str(item or '') for item in (payload.get('path_blockers') or []))}")
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    artifacts = _dict_or_empty(payload.get("artifacts"))
     print(f"last_path {str(artifacts.get('last_path') or '')}")
 
 

@@ -100,7 +100,7 @@ MONGODB_TTL_INDEX = ("created_at", 180 * 24 * 3600)  # 180天
 # ========== 查询接口规范 ==========
 
 
-def validate_output(output: dict) -> tuple[bool, str]:
+def validate_output(output: dict[str, Any]) -> tuple[bool, str]:
     """验证输出格式是否符合契约
 
     Args:

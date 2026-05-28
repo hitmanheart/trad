@@ -23,6 +23,14 @@ from zservices.preflight.raw_snapshot_coverage_audit_service import (
 )
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--end-day", default=None, help="YYYYMMDD/YYYY-MM-DD；默认昨天")
@@ -40,10 +48,10 @@ def main() -> int:
         return 2
 
     # 简明控制台输出（便于人工查看）
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    inputs = _as_dict(payload.get("inputs"))
     end_day = str(inputs.get("end_day") or "")
     start_day = str(inputs.get("start_day") or "")
-    datasets = payload.get("datasets") if isinstance(payload.get("datasets"), list) else []
+    datasets = _as_list(payload.get("datasets"))
     open_days_in_window = None
     if datasets and isinstance(datasets[0], dict):
         open_days_in_window = datasets[0].get("open_days_in_window")
@@ -54,17 +62,17 @@ def main() -> int:
         print(
             f"{r['key']}: missing={r['missing_in_window']} latest={r['latest_present_day']} dir={r['dir']} required={r['required_each_open_day']}"
         )
-    macro = payload.get("macro") if isinstance(payload.get("macro"), dict) else {}
+    macro = _as_dict(payload.get("macro"))
     print(f"macro: latest={macro.get('latest_version_day')} lag_days={macro.get('lag_days_vs_end_day')}")
-    breadth = payload.get("market_breadth_history") if isinstance(payload.get("market_breadth_history"), dict) else {}
+    breadth = _as_dict(payload.get("market_breadth_history"))
     print(
         "market_breadth_history: "
         f"status={breadth.get('status')} present={breadth.get('present_in_window')}/"
         f"{breadth.get('open_days_in_window')} latest={breadth.get('latest_history_day')}"
     )
-    sector_global = payload.get("sector_global_snapshots") if isinstance(payload.get("sector_global_snapshots"), dict) else {}
+    sector_global = _as_dict(payload.get("sector_global_snapshots"))
     print(f"sector_global_snapshots: status={sector_global.get('status')} missing={sector_global.get('missing')}")
-    readiness = payload.get("rl_raw_env_facts_readiness") if isinstance(payload.get("rl_raw_env_facts_readiness"), dict) else {}
+    readiness = _as_dict(payload.get("rl_raw_env_facts_readiness"))
     print(f"rl_raw_env_facts_readiness: status={readiness.get('status')} blockers={readiness.get('blockers')}")
 
     if args.write:

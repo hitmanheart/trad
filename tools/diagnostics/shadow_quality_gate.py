@@ -35,6 +35,14 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj if isinstance(obj, dict) else {}
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _safe_write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -61,8 +69,8 @@ def _ratio_pos(values: list[float]) -> float | None:
 
 
 def _extract_shadow_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    win = summary.get("window") if isinstance(summary.get("window"), dict) else {}
-    stats = summary.get("stats") if isinstance(summary.get("stats"), dict) else {}
+    win = _as_dict(summary.get("window"))
+    stats = _as_dict(summary.get("stats"))
     return {
         "window": {
             "start": str(win.get("start") or ""),
@@ -103,14 +111,14 @@ class SeriesMetrics:
 
 
 def _extract_series_metrics(offline_eval: dict[str, Any], key: str) -> SeriesMetrics:
-    results = offline_eval.get("results") if isinstance(offline_eval.get("results"), dict) else {}
-    item = results.get(key) if isinstance(results, dict) else None
+    results = _as_dict(offline_eval.get("results"))
+    item = results.get(key)
     if not isinstance(item, dict):
         return SeriesMetrics(key=key, sharpe_ratio=None, total_return=None, max_drawdown=None, volatility=None, trade_count=None, daily_win_rate=None)
 
-    cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
-    mets = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-    raw = cand.get("raw") if isinstance(cand.get("raw"), dict) else {}
+    cand = _as_dict(item.get("candidate"))
+    mets = _as_dict(cand.get("metrics"))
+    raw = _as_dict(cand.get("raw"))
     daily = raw.get("daily_returns")
     daily_returns: list[float] = []
     if isinstance(daily, list):
@@ -207,7 +215,7 @@ def check_against_baseline(
     report_out: Path | None,
 ) -> dict[str, Any]:
     baseline = _read_json(baseline_path)
-    eps_metric = float((baseline.get("eps") or {}).get("metric") or 1e-6)
+    eps_metric = float(_as_dict(baseline.get("eps")).get("metric") or 1e-6)
 
     summary = _extract_shadow_summary(_read_json(summary_path))
     offline_eval = _read_json(offline_eval_path)
@@ -216,8 +224,8 @@ def check_against_baseline(
     warns: list[str] = []
 
     # 1) 稳定性/链路约束：shadow window 必须可跑通
-    base_stats = baseline.get("summary_stats_baseline") if isinstance(baseline.get("summary_stats_baseline"), dict) else {}
-    cur_stats = summary.get("stats") if isinstance(summary.get("stats"), dict) else {}
+    base_stats = _as_dict(baseline.get("summary_stats_baseline"))
+    cur_stats = _as_dict(summary.get("stats"))
 
     # 硬门禁：失败/错误/shortfall 不允许从 baseline 变差（当前 baseline 预期为 0）
     for k in ["failed_days", "error_plan_days", "shortfall_days"]:
@@ -237,12 +245,12 @@ def check_against_baseline(
         blocks.append(f"summary_stat_regressed:empty_plan_days: actual={a_empty} baseline={b_empty}")
 
     # 2) C + 胜率/稳定性代理（horizon=20）
-    required_series = baseline.get("required_series") if isinstance(baseline.get("required_series"), list) else []
-    base_series = baseline.get("series_metrics_baseline") if isinstance(baseline.get("series_metrics_baseline"), dict) else {}
+    required_series = _as_list(baseline.get("required_series"))
+    base_series = _as_dict(baseline.get("series_metrics_baseline"))
 
     series_report: dict[str, Any] = {}
     for key in [str(x) for x in required_series if isinstance(x, str) and x.strip()]:
-        base_m = base_series.get(key) if isinstance(base_series.get(key), dict) else {}
+        base_m = _as_dict(base_series.get(key))
         cur_m = _extract_series_metrics(offline_eval, key).to_dict()
         series_report[key] = {"baseline": base_m, "actual": cur_m, "checks": {}}
 

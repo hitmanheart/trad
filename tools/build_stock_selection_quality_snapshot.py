@@ -92,7 +92,7 @@ def main() -> int:
     payload = snapshot.to_dict()
     summary = {
         trader: build_trader_quality_manifest_summary(
-            payload,
+            snapshot,
             trader_type=str(trader),
             source_path=str(paths.get("last_path") or paths.get("history_path") or ""),
         )

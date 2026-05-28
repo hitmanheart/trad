@@ -8,6 +8,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
+
+
+def _as_dict(value: object) -> dict[str, Any]:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
+def _as_list_of_dict(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [cast(dict[str, Any], item) for item in value if isinstance(item, dict)]
 
 
 def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
@@ -82,21 +93,22 @@ def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
     assert out.get("facts_only") is True
     assert out.get("read_only") is True
     assert out.get("status") == "ok"
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _as_list_of_dict(out.get("rows"))
     assert len(rows) == 2
 
     aaa = next(row for row in rows if row.get("symbol") == "AAA.SZ")
-    assert abs(float(((aaa.get("learning_intent") or {}).get("local_intended_target_position_before_position_sizing")) or 0.0) - 0.20) < 1e-9
-    assert abs(float(((aaa.get("position_sizing") or {}).get("final_target_position")) or 0.0) - 0.08) < 1e-9
-    assert abs(float(((aaa.get("rebalance_scheduler") or {}).get("scheduled_target_today")) or 0.0) - 0.05) < 1e-9
-    assert str(((aaa.get("compression_judgement") or {}).get("dominant_layer")) or "") == "order_builder_or_execution_constraint"
+    assert abs(float(_as_dict(aaa.get("learning_intent")).get("local_intended_target_position_before_position_sizing") or 0.0) - 0.20) < 1e-9
+    assert abs(float(_as_dict(aaa.get("position_sizing")).get("final_target_position") or 0.0) - 0.08) < 1e-9
+    assert abs(float(_as_dict(aaa.get("rebalance_scheduler")).get("scheduled_target_today") or 0.0) - 0.05) < 1e-9
+    assert str(_as_dict(aaa.get("compression_judgement")).get("dominant_layer") or "") == "order_builder_or_execution_constraint"
 
     bbb = next(row for row in rows if row.get("symbol") == "BBB.SZ")
-    assert str((((bbb.get("execution") or {}).get("orders_preview") or [])[0].get("action")) or "") == "buy"
+    orders_preview = _as_list_of_dict(_as_dict(bbb.get("execution")).get("orders_preview"))
+    assert str(orders_preview[0].get("action") or "") == "buy"
 
     written = json.loads((tmp_path / "runtime_data" / "test" / "review" / "buy_path_compression_trace_last.json").read_text(encoding="utf-8"))
     assert written.get("status") == "ok"
-    assert ((written.get("usage_contract") or {}).get("result_usage_scope")) == "buy_path_readonly_trace_only"
+    assert _as_dict(written.get("usage_contract")).get("result_usage_scope") == "buy_path_readonly_trace_only"
 
 
 def test_generate_buy_path_compression_trace_filters_symbols(tmp_path: Path) -> None:
@@ -138,6 +150,6 @@ def test_generate_buy_path_compression_trace_filters_symbols(tmp_path: Path) -> 
         write=False,
     )
 
-    rows = out.get("rows") if isinstance(out.get("rows"), list) else []
+    rows = _as_list_of_dict(out.get("rows"))
     assert [str(row.get("symbol") or "") for row in rows] == ["BBB.SZ"]
-    assert ((out.get("summary") or {}).get("symbol_count")) == 1
+    assert _as_dict(out.get("summary")).get("symbol_count") == 1

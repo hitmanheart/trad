@@ -41,7 +41,7 @@ class IOptimizer(ABC):
     def register_optimization_strategy(
         self,
         optimization_type: OptimizationType,
-        strategy: Callable,
+        strategy: Callable[..., Any],
     ) -> None:
         """Register a strategy callable for the given optimization type."""
 
@@ -59,7 +59,7 @@ class IOptimizer(ABC):
     @abstractmethod
     def measure_performance(
         self,
-        func: Callable,
+        func: Callable[..., Any],
         *args: Any,
         **kwargs: Any,
     ) -> dict[str, Any]:
@@ -69,7 +69,7 @@ class IOptimizer(ABC):
     def create_performance_decorator(
         self,
         optimization_type: OptimizationType,
-    ) -> Callable:
+    ) -> Callable[..., Any]:
         """Create a decorator that measures and applies the given optimization type."""
 
     @abstractmethod

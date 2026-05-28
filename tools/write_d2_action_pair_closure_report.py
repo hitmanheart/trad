@@ -37,6 +37,14 @@ def _safe_get(d: Any, *keys: str) -> Any:
     return cur
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _fmt_float(v: Any, nd: int = 6) -> str:
     try:
         if v is None:
@@ -122,13 +130,13 @@ def _extract_batch_facts(pair_dir: Path, label: str, trader: str, batch_id: str)
     if manifest_path.exists():
         try:
             manifest = _read_json(manifest_path)
-            meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+            meta = _as_dict(manifest.get("metadata"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
             meta = {}
     evalm = _safe_get(result, "metrics", "eval")
     evalm = evalm if isinstance(evalm, dict) else {}
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ass = ad.get("action_space_summary") if isinstance(ad.get("action_space_summary"), dict) else {}
+    ad = _as_dict(evalm.get("action_diagnostics"))
+    action_space_summary = _as_dict(ad.get("action_space_summary"))
     return {
         "run_id": str(result.get("run_id") or "-"),
         "quality_gate": _fmt_bool(result.get("quality_gate_passed")),
@@ -145,10 +153,10 @@ def _extract_batch_facts(pair_dir: Path, label: str, trader: str, batch_id: str)
         "net5": _fmt_float(_safe_get(evalm, "profitability_after_fee_estimate", "realistic_with_min_commission")),
         "mdd": _fmt_float(evalm.get("max_drawdown_mean")),
         "sharpe_like": _fmt_float(evalm.get("risk_adjusted_return_mean")),
-        "action_summary": str(ass.get("summary_line") or "-"),
-        "lower_edge": _fmt_pct(ass.get("lower_boundary_hit_rate")),
-        "upper_edge": _fmt_pct(ass.get("upper_boundary_hit_rate")),
-        "middle_rate": _fmt_pct(ass.get("non_boundary_rate")),
+        "action_summary": str(action_space_summary.get("summary_line") or "-"),
+        "lower_edge": _fmt_pct(action_space_summary.get("lower_boundary_hit_rate")),
+        "upper_edge": _fmt_pct(action_space_summary.get("upper_boundary_hit_rate")),
+        "middle_rate": _fmt_pct(action_space_summary.get("non_boundary_rate")),
     }
 
 
@@ -161,7 +169,7 @@ def _extract_eval_facts(pair_dir: Path, label: str, trader: str) -> dict[str, st
     if promotion_path.exists():
         pobj = _read_json(promotion_path)
         preferred_horizon = str(_safe_get(pobj, "inputs", "preferred_horizon") or "60")
-        rows = pobj.get("rows") if isinstance(pobj.get("rows"), list) else []
+        rows = _as_list(pobj.get("rows"))
         for row in rows:
             if isinstance(row, dict) and str(row.get("trader_type") or "") == trader:
                 promotion_reason = str(row.get("reason") or "-")
@@ -181,9 +189,9 @@ def _extract_eval_facts(pair_dir: Path, label: str, trader: str) -> dict[str, st
         result_key = f"{trader}__{preferred_horizon}"
         node = _safe_get(oobj, "results", result_key, "candidate")
         node = node if isinstance(node, dict) else {}
-        metrics = node.get("metrics") if isinstance(node.get("metrics"), dict) else {}
-        exec_diag = node.get("execution_diagnostics") if isinstance(node.get("execution_diagnostics"), dict) else {}
-        cost = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
+        metrics = _as_dict(node.get("metrics"))
+        exec_diag = _as_dict(node.get("execution_diagnostics"))
+        cost = _as_dict(exec_diag.get("cost"))
         eval_total_return = _fmt_float(metrics.get("total_return"))
         eval_mdd = _fmt_float(metrics.get("max_drawdown"))
         eval_win_rate = _fmt_float(metrics.get("win_rate"))

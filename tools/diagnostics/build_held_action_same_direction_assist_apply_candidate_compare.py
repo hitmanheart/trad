@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service import (
     DEFAULT_HISTORY_KEEP,
@@ -17,6 +18,10 @@ from zservices.preflight.held_action_same_direction_assist_apply_candidate_compa
     build_minimal_same_direction_assist_apply_candidate_compare_evidence,
     generate_held_action_same_direction_assist_apply_candidate_compare,
 )
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -47,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
             write=True,
             history_keep=int(args.history_keep),
         )
-        artifacts = evidence.get("artifacts") if isinstance(evidence.get("artifacts"), dict) else {}
+        artifacts = _as_dict(evidence.get("artifacts"))
         compare_evidence_path = str(artifacts.get("last_path") or "")
     payload = generate_held_action_same_direction_assist_apply_candidate_compare(
         input_root=Path(args.runtime_dir),
@@ -56,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
         history_keep=int(args.history_keep),
     )
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    artifacts = _as_dict(payload.get("artifacts"))
     print("build_held_action_same_direction_assist_apply_candidate_compare ok")
     print(f"system_review_status {str(payload.get('system_review_status') or '')}")
     print(f"blocking_reason {str(payload.get('blocking_reason') or '')}")

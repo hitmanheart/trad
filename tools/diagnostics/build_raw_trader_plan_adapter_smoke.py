@@ -36,6 +36,14 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _build_raw_signal_row(row: dict[str, Any]) -> dict[str, Any] | None:
     symbol = str(row.get("symbol") or "").strip()
     if not symbol:
@@ -85,7 +93,7 @@ def _build_raw_orders(signals: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
-    signals_in = payload.get("signals") if isinstance(payload.get("signals"), list) else []
+    signals_in = _list_or_empty(payload.get("signals"))
     signals_out = []
     for item in signals_in:
         if not isinstance(item, dict):
@@ -95,10 +103,10 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
             signals_out.append(converted)
 
     out = deepcopy(payload)
-    out.setdefault("plan_metadata", {})
-    if isinstance(out["plan_metadata"], dict):
-        out["plan_metadata"]["plan_type"] = "raw_trader_adapter_default_plan"
-        out["plan_metadata"]["generator_id"] = "raw_trader_plan_adapter_smoke_v1"
+    plan_metadata = _dict_or_empty(out.get("plan_metadata"))
+    plan_metadata["plan_type"] = "raw_trader_adapter_default_plan"
+    plan_metadata["generator_id"] = "raw_trader_plan_adapter_smoke_v1"
+    out["plan_metadata"] = plan_metadata
 
     out["signals"] = signals_out
     out["trading_plan"] = {
@@ -107,7 +115,7 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "status": "generated",
         "source": "raw_trader_plan_adapter",
     }
-    diagnostics = out.get("diagnostics") if isinstance(out.get("diagnostics"), dict) else {}
+    diagnostics = _dict_or_empty(out.get("diagnostics"))
     diagnostics["raw_trader_adapter"] = {
         "status": "ok",
         "scope": "shared_total_capital_no_formal_team_gate_or_seat_budget",

@@ -2,12 +2,13 @@
 """检查任务详情"""
 
 import sys
+from typing import Any
 
 sys.path.insert(0, "/app")
 
 from zservices.jobs.task_queue_manager import get_task_queue_manager
 
-tm = get_task_queue_manager()
+tm: Any = get_task_queue_manager()
 
 # 查询最近完成的任务
 task = tm.get_task("68f50cad59ace14646da0cd3")

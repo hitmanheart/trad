@@ -40,8 +40,20 @@
   - 这不代表 `P2` 的体量或结构压力更小，`P2` 实际上是更重的中心文件，只是首轮更不适合先动。
 - 当前默认边界保持收紧：
   - `P1` 首轮只看 `adapter + orchestration_mixin`；
-  - `P2` 首轮只做职责切片草案，不碰正式下载语义；
+  - `P2` 首轮优先从 metadata / helper 同层收口起步，不碰正式下载语义；
   - `P3` 当前先保留观察，不默认进入下一轮执行。
+- 当前最新实施状态（2026-05-28）：
+  - `P1-M1` 已完成：`_generate_recommendations()` 内部统计已收口为局部 helper；
+  - `P1-M2` 已完成：adapter 的重复治理包装已收口为同层 helper；
+  - `P2-M1` 已完成第一步：metadata 更新前的 payload 组装已收口为同层 helper；
+  - `P3` 已完成两张零行为小卡：
+    - `stable / trend / opportunistic` 共有 diagnostics 组装 helper；
+    - `stable / trend / opportunistic` 共有 finalize 收尾 helper；
+    - `stable / trend` 共用 `local_feats` 规范化 helper；
+    - `stable / trend / opportunistic` 共用 `data_mode` 解析 helper；
+    - `stable` score_row 分支决策 helper；
+    - `trend` score_row 分支决策 helper；
+  - `P3` 除既有 `explorer` 局部治理和上述零行为 helper 收口外，当前未进入新的正式选股语义整理。
 
 ## 2. 当前判断
 
@@ -412,6 +424,18 @@
   - `O4` 兼容入口返回结构
   - `O5` Mongo 历史查询 best-effort 语义
 
+#### 3.9.3A P1 已实施记录（2026-05-28）
+
+- `P1-M1 / O3`
+  - 已在 `zservices/data/data_operation_service_orchestration_mixin.py` 落地；
+  - 把 recommendations 所需统计抽为局部 helper；
+  - 不改建议文案、不改返回列表顺序、不改主流程。
+- `P1-M2 / A2`
+  - 已在 `zservices/governance/adapters/data_operation_service_adapter.py` 落地；
+  - 新增同层 `_execute_governed_operation(...)`；
+  - 收口 `trigger_full_load_async / trigger_incremental_update_async / trigger_unified_download` 共有治理包装模板；
+  - 保持入口函数名、trace 透传、metrics 更新时机、异常重抛语义不变。
+
 #### 3.9.4 首轮切片后的最小验证建议
 
 - 文档审查层：
@@ -462,6 +486,7 @@
 - `zservices/data/core/unified_download_core.py`
 - 首轮执行边界：
   - 只允许做职责切片草案、helper 候选归类、最小验证集设计
+  - 允许在 `C6/C7/C8` 范围内做零行为同层 helper 收口
   - 不默认进入正式代码迁移
 
 ### 4.2 当前现象
@@ -711,6 +736,29 @@
 - 放行条件：
   - 上述最小测试集必须全绿，才允许进入下一轮 helper 下沉。
   - 任一 fixture 的主输出与基线 diff 非零，默认整批回退该次同层整理。
+
+#### 4.8.4A P2 已实施记录（2026-05-28）
+
+- `P2-M1`
+  - 已在 `zservices/data/core/unified_download_core.py` 落地第一步最小收口；
+  - 新增 `_build_metadata_update_payload(...)`；
+  - 把 `_update_metadata_with_data(...)` 中“文件大小计算 + metadata 范围与额外字段组装”收为同层 helper；
+  - metadata 的 key / start / end / record_count / extra 字段组装语义保持不变。
+- `P2-M2`
+  - 已在同文件落地第二步最小收口；
+  - 新增 `_persist_metadata_update(...)`；
+  - 把 `_update_metadata_no_data(...)` 与 `_update_metadata_with_data(...)` 的最终 metadata 持久化收为同层 helper；
+  - `downloaded=True/False`、`note` 字段、metadata save 时机与落盘语义保持不变。
+- `P2-M3`
+  - 已在同文件落地第三步最小收口；
+  - 新增 `_resolve_metadata_identity(...)`；
+  - 把 no-data / with-data 两条分支中重复的 metadata `key + start/end` 解析收为同层 helper；
+  - `storage_mode` 判定、global_versioned version key、date-based start/end 归一化语义保持不变。
+- 当前明确保持不变：
+  - 正式入口函数名；
+  - 落盘路径；
+  - metadata key / start / end / downloaded / extra 字段语义；
+  - `INDEX_MINUTE_30M` 的特殊 metadata 摘要逻辑。
 
 #### 4.8.5 首轮零行为边界
 
@@ -997,6 +1045,60 @@
     - 禁止把结构修复读法改成追涨规则；
     - 禁止跨 lane 抽通用技术评分 helper。
 
+#### 5.6.3A P3 传统 lane 零行为 helper 收口实施记录（2026-05-28）
+
+- 当前状态：
+  - 已实施；
+  - 已验证；
+  - 属于零行为同层 helper 收口。
+- 修改文件：
+  - `strategies/stock_selector_modules/stock_selector_trader_lane_selectors.py`
+- 已实施小卡 1：
+  - 新增 `_build_lane_pending_diagnostics(...)`
+  - 收口 `stable / trend / opportunistic` 三条 lane 的重复 diagnostics 组装。
+- 已实施小卡 2：
+  - 新增 `_finalize_traditional_lane_selection(...)`
+  - 收口三条 lane 共有的：
+    - 排序；
+    - `selected_stocks` 提取；
+    - `_pending_scores` 设置；
+    - `_pending_diagnostics` 设置；
+    - `_pending_used_supervised=False` 收尾。
+- 已实施小卡 3：
+  - 新增 `_normalize_local_market_features(...)`
+  - 收口 `stable / trend` 共用的本地特征表规范化：
+    - 空表透传；
+    - `symbol` 转字符串；
+    - 统一按 `symbol` 建索引。
+- 已实施小卡 4：
+  - 新增 `_resolve_lane_data_mode(...)`
+  - 收口 `stable / trend / opportunistic` 共有的 `analysis.data_mode` 解析与 `offline_mode` 回退逻辑。
+- 已实施小卡 5：
+  - 新增 `_build_stable_lane_score_row(...)`
+  - 收口 `stable` 内部：
+    - `daily_basic` 分支的 `feat_row` 提取；
+    - `daily_basic / comprehensive` 双分支 score_row 决策。
+- 已实施小卡 6：
+  - 新增 `_build_trend_lane_score_row(...)`
+  - 收口 `trend` 内部：
+    - growth 门槛判断；
+    - 技术确认读取与跳过语义；
+    - `trend` score_row 组装调用。
+- 明确保持不变：
+  - `stable / trend / opportunistic` 的筛选条件；
+  - 打分公式；
+  - 排序结果；
+  - diagnostics 字段名与取值；
+  - 异常路径与空结果语义。
+- Docker/app 验证保护：
+  - `tests/unit/strategies/test_stock_selector_stable_lane_zero_behavior.py`
+  - `tests/unit/strategies/test_stock_selector_trend_lane_zero_behavior.py`
+  - `tests/unit/strategies/test_stock_selector_opportunistic_lane_zero_behavior.py`
+- 当前收益：
+  - 传统三条 lane 的收尾逻辑更统一；
+  - 后续继续做零行为整理时，有现成 helper 可复用；
+  - 降低不同 lane 后续局部修改后悄悄漂移的风险。
+
 ### 5.6.4 P3-explorer 去 fallback 化设计与实施记录
 
 - 当前结论：
@@ -1276,17 +1378,13 @@
 ## 7. 推荐执行顺序
 
 - 第一步：
-  - 先把 `P1/P2/P3` 保留为候选专题，不直接开工。
+  - 先完成 `P1` 的同层 helper 收口与保护测试。
 - 第二步：
-  - 若用户同意，优先对 `P1` 做一次更细的只读梳理：
-    - 生产者；
-    - 消费者；
-    - 返回结构；
-    - 最小回滚路径。
+  - 再完成 `P2` 的 metadata / normalize / 路径辅助小步收口。
 - 第三步：
-  - 再对 `P2` 做职责切片草案，但先不挪代码。
+  - `P3` 只在具备零行为证明或正式专项授权时继续推进。
 - 第四步：
-  - `P3` 只在选股主线需要继续推进时，再结合 `fix-celue-1.md` 单独开专题。
+  - 若 `P3` 启动，优先从零行为护栏和只读切片开始，不直接改选股主语义。
 - 以上顺序不建议调换；除非后续出现新的正式证据，证明 `P2` 或 `P3` 比 `P1` 更急迫且边界更可控。
 
 ## 8. 建议的后续使用方式
@@ -1338,6 +1436,8 @@
 
 ### 9.3 第 3 步：代码中显式降级为 legacy/fallback-only
 
+- 当前状态：
+  - 已完成。
 - 本轮目标：
   - 不改正式选股结果；
   - 只补显式 diagnostics / 契约边界。
@@ -1352,6 +1452,31 @@
 - 当前价值：
   - 后续可以直接统计正式运行是否仍在掉回 fallback；
   - 为第 4 步物理删除提供真实证据，而不是凭直觉删。
+- 已落地代码事实：
+  - 文件：
+    - `strategies/stock_selector.py`
+  - 已补运行路径留痕：
+    - `selector_runtime_path`
+    - `legacy_fallback_active`
+    - `legacy_fallback_reason`
+    - `legacy_runtime_path_status`
+    - `legacy_fallback_fundamental_contract_mode`
+  - 已补轻量统计沉淀：
+    - `formal_lgbm_primary_count`
+    - `legacy_fallback_count`
+    - `legacy_fallback_reason_counts`
+    - `selector_runtime_path_last`
+  - 当前对外可读入口：
+    - `get_last_selection_payload()`
+    - `get_performance_report()`
+    - `get_status()`
+- 当前验证保护：
+  - `tests/unit/strategies/test_stock_selector_selection_scoring.py`
+  - 已锁定：
+    - LGBM 主路径时写 `formal_lgbm_ranker_primary`
+    - fallback 路径时写 `legacy_traditional_fallback_lane`
+    - `legacy_fallback_active` 与 `legacy_fallback_reason` 语义
+    - 轻量统计累计语义
 
 ### 9.4 第 4 步：物理删除
 

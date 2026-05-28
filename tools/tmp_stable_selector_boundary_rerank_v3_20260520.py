@@ -47,6 +47,10 @@ def _safe_float(value: Any) -> float | None:
     return out
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _clip01(value: float | None) -> float:
     if value is None or not np.isfinite(float(value)):
         return 0.0
@@ -112,11 +116,13 @@ def _summarize_deltas(rows: list[dict[str, Any]]) -> dict[str, Any]:
         avg_deltas = []
         hit_deltas = []
         for row in rows:
-            node = dict((row.get("repair_vs_current_delta") or {}).get(f"{horizon}d") or {})
-            if node.get("avg_delta") is not None:
-                avg_deltas.append(float(node["avg_delta"]))
-            if node.get("hit_delta") is not None:
-                hit_deltas.append(float(node["hit_delta"]))
+            node = _as_dict(_as_dict(row.get("repair_vs_current_delta")).get(f"{horizon}d"))
+            avg_delta = _safe_float(node.get("avg_delta"))
+            hit_delta = _safe_float(node.get("hit_delta"))
+            if avg_delta is not None:
+                avg_deltas.append(avg_delta)
+            if hit_delta is not None:
+                hit_deltas.append(hit_delta)
         out[f"{horizon}d"] = {
             "avg_better_days": int(sum(1 for x in avg_deltas if x > 0.0)),
             "avg_delta_mean": float(np.mean(np.asarray(avg_deltas, dtype=float))) if avg_deltas else None,
@@ -183,20 +189,16 @@ def main() -> int:
 
         final_sorted = sorted(
             [
-                {
-                    "symbol": str(sym),
-                    "final_score": float(detail.get("final_score") or 0.0),
-                    "final_rank": int(detail.get("final_rank") or 0),
-                }
+                (str(sym), _safe_float(detail.get("final_score")) or 0.0, int(detail.get("final_rank") or 0))
                 for sym, detail in detail_by_symbol.items()
                 if isinstance(detail, dict)
             ],
-            key=lambda item: float(item["final_score"]),
+            key=lambda item: item[1],
             reverse=True,
         )
         if len(final_sorted) < FORMAL_TOPN:
             continue
-        threshold_12 = float(final_sorted[FORMAL_TOPN - 1]["final_score"])
+        threshold_12 = float(final_sorted[FORMAL_TOPN - 1][1])
 
         lite_candidate_top20 = [str(x) for x in list(lite_row.get("candidate_top20") or []) if str(x)]
         candidate_rank_map = {sym: idx + 1 for idx, sym in enumerate(lite_candidate_top20)}
@@ -210,7 +212,7 @@ def main() -> int:
             detail = detail_by_symbol.get(str(sym))
             if not isinstance(detail, dict):
                 continue
-            final_score = float(detail.get("final_score") or 0.0)
+            final_score = _safe_float(detail.get("final_score")) or 0.0
             final_rank = int(detail.get("final_rank") or 0)
             candidate_rank = candidate_rank_map.get(str(sym))
             eligible, meta = _eligible_boundary_candidate(
@@ -274,12 +276,12 @@ def main() -> int:
         )
         promoted_20d = dict(promoted_eval.get("future_20d") or {})
         demoted_20d = dict(demoted_eval.get("future_20d") or {})
-        promoted_future20d_mean = promoted_20d.get("avg_return")
-        demoted_future20d_mean = demoted_20d.get("avg_return")
+        promoted_future20d_mean = _safe_float(promoted_20d.get("avg_return"))
+        demoted_future20d_mean = _safe_float(demoted_20d.get("avg_return"))
         if promoted_future20d_mean is not None:
-            aggregate_promoted_future20d.append(float(promoted_future20d_mean))
+            aggregate_promoted_future20d.append(promoted_future20d_mean)
         if demoted_future20d_mean is not None:
-            aggregate_demoted_future20d.append(float(demoted_future20d_mean))
+            aggregate_demoted_future20d.append(demoted_future20d_mean)
 
         rows.append(
             {

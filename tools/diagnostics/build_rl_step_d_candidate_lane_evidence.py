@@ -95,6 +95,14 @@ def _get_nested(payload: dict[str, Any], *keys: str) -> Any:
     return current
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _build_paper_feedback_research_context(input_root: Path) -> dict[str, Any]:
     """Attach paper feedback facts without changing Step D admission.
 
@@ -109,31 +117,11 @@ def _build_paper_feedback_research_context(input_root: Path) -> dict[str, Any]:
     formal_feedback = _try_read_json(formal_feedback_path) or {}
     promotion = _try_read_json(promotion_path) or {}
 
-    research_metrics = (
-        research.get("metrics_basic")
-        if isinstance(research.get("metrics_basic"), dict)
-        else {}
-    )
-    research_feedback = (
-        research.get("feedback_summary")
-        if isinstance(research.get("feedback_summary"), dict)
-        else {}
-    )
-    formal_summary = (
-        formal_feedback.get("summary")
-        if isinstance(formal_feedback.get("summary"), dict)
-        else {}
-    )
-    recommendation = (
-        promotion.get("recommendation")
-        if isinstance(promotion.get("recommendation"), dict)
-        else {}
-    )
-    formal_blockers = (
-        recommendation.get("blockers")
-        if isinstance(recommendation.get("blockers"), list)
-        else []
-    )
+    research_metrics = _as_dict(research.get("metrics_basic"))
+    research_feedback = _as_dict(research.get("feedback_summary"))
+    formal_summary = _as_dict(formal_feedback.get("summary"))
+    recommendation = _as_dict(promotion.get("recommendation"))
+    formal_blockers = _as_list(recommendation.get("blockers"))
 
     research_available = bool(research)
     formal_blocker = "paper_trading_feedback_insufficient_days" in [str(item) for item in formal_blockers]
@@ -198,34 +186,16 @@ def _build_implementation_review_checklist(
     same_window_release_evidence_review: dict[str, Any],
     historical_engine_supplement_review: dict[str, Any],
 ) -> dict[str, Any]:
-    readout = (
-        paper_feedback_context.get("readout")
-        if isinstance(paper_feedback_context.get("readout"), dict)
-        else {}
-    )
-    formal_promotion = (
-        paper_feedback_context.get("formal_promotion_gate")
-        if isinstance(paper_feedback_context.get("formal_promotion_gate"), dict)
-        else {}
-    )
-    formal_blockers = (
-        formal_promotion.get("blockers")
-        if isinstance(formal_promotion.get("blockers"), list)
-        else []
-    )
+    readout = _as_dict(paper_feedback_context.get("readout"))
+    formal_promotion = _as_dict(paper_feedback_context.get("formal_promotion_gate"))
+    formal_blockers = _as_list(formal_promotion.get("blockers"))
     formal_paper_gate_clear = bool(readout.get("clears_formal_paper_gate"))
     formal_promotion_clear = not any(str(item).strip() for item in formal_blockers)
     research_supports_development = bool(readout.get("supports_development_without_waiting_real_time"))
-    historical_sample_readout = (
+    historical_sample_readout = _as_dict(
         historical_engine_supplement_review.get("sample_gap_readout")
-        if isinstance(historical_engine_supplement_review.get("sample_gap_readout"), dict)
-        else {}
     )
-    same_window_readout = (
-        same_window_release_evidence_review.get("readout")
-        if isinstance(same_window_release_evidence_review.get("readout"), dict)
-        else {}
-    )
+    same_window_readout = _as_dict(same_window_release_evidence_review.get("readout"))
     historical_sample_gap_clear_for_evaluation = bool(
         historical_sample_readout.get("historical_real_data_counts_as_valid_evidence")
         and historical_sample_readout.get("resolves_waiting_for_calendar_time_for_step_d_evaluation")
@@ -507,13 +477,9 @@ def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, An
     profit = _try_read_json(profit_path) or {}
     promotion = _try_read_json(promotion_path) or {}
 
-    aggregate = profit.get("aggregate") if isinstance(profit.get("aggregate"), dict) else {}
-    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    profitability_gate = (
-        promotion.get("profitability_gate")
-        if isinstance(promotion.get("profitability_gate"), dict)
-        else {}
-    )
+    aggregate = _as_dict(profit.get("aggregate"))
+    recommendation = _as_dict(promotion.get("recommendation"))
+    profitability_gate = _as_dict(promotion.get("profitability_gate"))
 
     loss_rows: list[dict[str, Any]] = []
     for layer in [
@@ -522,7 +488,7 @@ def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, An
         "execution_constraint_loss",
         "posterior_sizing_loss",
     ]:
-        row = aggregate.get(layer) if isinstance(aggregate.get(layer), dict) else {}
+        row = _as_dict(aggregate.get(layer))
         if not row:
             continue
         loss_rows.append(
@@ -569,14 +535,7 @@ def _build_readonly_profit_blocker_attribution(input_root: Path) -> dict[str, An
         "promotion_snapshot": {
             "decision": str(recommendation.get("decision") or ""),
             "reason": str(recommendation.get("reason") or ""),
-            "blockers": [
-                str(item)
-                for item in (
-                    recommendation.get("blockers")
-                    if isinstance(recommendation.get("blockers"), list)
-                    else []
-                )
-            ],
+            "blockers": [str(item) for item in _as_list(recommendation.get("blockers"))],
             "profitability_gate_status": str(profitability_gate.get("status") or ""),
             "profitability_gate_decision_level": str(profitability_gate.get("decision_level") or ""),
             "formal_capital_action_allowed": bool(recommendation.get("formal_capital_action_allowed", False)),
@@ -618,23 +577,11 @@ def _build_same_window_release_evidence_review(
     promotion = _try_read_json(promotion_path) or {}
     profit = _try_read_json(profit_path) or {}
 
-    recommendation = promotion.get("recommendation") if isinstance(promotion.get("recommendation"), dict) else {}
-    profitability_gate = promotion.get("profitability_gate") if isinstance(promotion.get("profitability_gate"), dict) else {}
-    attribution_readout = (
-        profit_blocker_attribution.get("attribution_readout")
-        if isinstance(profit_blocker_attribution.get("attribution_readout"), dict)
-        else {}
-    )
-    likely_blockers = (
-        attribution_readout.get("likely_current_blockers")
-        if isinstance(attribution_readout.get("likely_current_blockers"), list)
-        else []
-    )
-    recommendation_blockers = (
-        recommendation.get("blockers")
-        if isinstance(recommendation.get("blockers"), list)
-        else []
-    )
+    recommendation = _as_dict(promotion.get("recommendation"))
+    profitability_gate = _as_dict(promotion.get("profitability_gate"))
+    attribution_readout = _as_dict(profit_blocker_attribution.get("attribution_readout"))
+    likely_blockers = _as_list(attribution_readout.get("likely_current_blockers"))
+    recommendation_blockers = _as_list(recommendation.get("blockers"))
     promotion_blocks_release = (
         str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
         or any(str(item).strip() for item in recommendation_blockers)
@@ -770,9 +717,9 @@ def _build_historical_engine_supplement_review(input_root: Path) -> dict[str, An
     replay_formal_latest_not_overwritten = True
     replay_samples: list[dict[str, Any]] = []
     for report in replay_reports:
-        results = report.get("results") if isinstance(report.get("results"), dict) else {}
-        backfill = results.get("backfill") if isinstance(results.get("backfill"), dict) else {}
-        trading_days = results.get("trading_days") if isinstance(results.get("trading_days"), dict) else {}
+        results = _as_dict(report.get("results"))
+        backfill = _as_dict(results.get("backfill"))
+        trading_days = _as_dict(results.get("trading_days"))
         rows_total = _get_nested(report, "summary", "rows_total")
         if rows_total is None:
             rows_total = _get_nested(report, "results", "summary", "rows_total")
@@ -811,8 +758,8 @@ def _build_historical_engine_supplement_review(input_root: Path) -> dict[str, An
 
     reset_summary_path = input_root / "tmp" / "paper_feedback_research_backfill" / "research_backfill_reset_archive_summary_last.json"
     reset_summary = _try_read_json(reset_summary_path) or {}
-    reset_metrics = reset_summary.get("metrics_basic") if isinstance(reset_summary.get("metrics_basic"), dict) else {}
-    reset_feedback = reset_summary.get("feedback_summary") if isinstance(reset_summary.get("feedback_summary"), dict) else {}
+    reset_metrics = _as_dict(reset_summary.get("metrics_basic"))
+    reset_feedback = _as_dict(reset_summary.get("feedback_summary"))
     reset_archive_valid = bool(
         reset_summary
         and int(reset_feedback.get("portfolio_days") or 0) > 0
@@ -950,22 +897,10 @@ def _build_release_review_package(
     same_window_release_evidence_review: dict[str, Any],
     historical_engine_supplement_review: dict[str, Any],
 ) -> dict[str, Any]:
-    release_prep = (
-        implementation_review_checklist.get("release_review_preparation")
-        if isinstance(implementation_review_checklist.get("release_review_preparation"), dict)
-        else {}
-    )
+    release_prep = _as_dict(implementation_review_checklist.get("release_review_preparation"))
     prep_ready = bool(release_prep.get("ready"))
-    same_window_readout = (
-        same_window_release_evidence_review.get("readout")
-        if isinstance(same_window_release_evidence_review.get("readout"), dict)
-        else {}
-    )
-    historical_readout = (
-        historical_engine_supplement_review.get("sample_gap_readout")
-        if isinstance(historical_engine_supplement_review.get("sample_gap_readout"), dict)
-        else {}
-    )
+    same_window_readout = _as_dict(same_window_release_evidence_review.get("readout"))
+    historical_readout = _as_dict(historical_engine_supplement_review.get("sample_gap_readout"))
     rollback_ready = str(rollback_contract.get("status") or "") == "ready_readonly_contract"
     consumer_boundary_ready = str(consumer_boundary_review.get("status") or "") == "documented_readonly_boundaries"
     profit_attribution_ready = str(readonly_profit_blocker_attribution.get("status") or "") == "ready_readonly_attribution"
@@ -1193,28 +1128,16 @@ def _build_formal_signout_gap_checklist(
     rollback_contract: dict[str, Any],
     formal_behavior_change_gate_design: dict[str, Any],
 ) -> dict[str, Any]:
-    formal_release = (
-        same_window_release_evidence_review.get("formal_release_status")
-        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
-        else {}
-    )
-    release_readout = (
-        same_window_release_evidence_review.get("readout")
-        if isinstance(same_window_release_evidence_review.get("readout"), dict)
-        else {}
-    )
-    gate_snapshot = (
-        formal_behavior_change_gate_design.get("readiness_snapshot")
-        if isinstance(formal_behavior_change_gate_design.get("readiness_snapshot"), dict)
-        else {}
-    )
+    formal_release = _as_dict(same_window_release_evidence_review.get("formal_release_status"))
+    release_readout = _as_dict(same_window_release_evidence_review.get("readout"))
+    gate_snapshot = _as_dict(formal_behavior_change_gate_design.get("readiness_snapshot"))
     promotion_clear = bool(formal_release.get("formal_release_clear"))
     profitability_soft_advisory_only = bool(formal_release.get("profitability_gate_soft_advisory_only"))
     profitability_blocks_capital = bool(formal_release.get("profitability_gate_blocks_formal_capital_action"))
     capital_action_block_reason = str(formal_release.get("formal_capital_action_block_reason") or "")
     consumer_material_ready = str(consumer_boundary_review.get("status") or "") == "documented_readonly_boundaries"
     release_package_ready = str(release_review_package.get("status") or "") == "ready"
-    required_signouts = [
+    required_signouts: list[dict[str, Any]] = [
         {
             "id": "promotion_evidence_allows_release",
             "necessity": "required",
@@ -1223,12 +1146,7 @@ def _build_formal_signout_gap_checklist(
             "current_evidence": {
                 "promotion_decision": str(formal_release.get("promotion_decision") or ""),
                 "promotion_blockers": [
-                    str(item)
-                    for item in (
-                        formal_release.get("promotion_blockers")
-                        if isinstance(formal_release.get("promotion_blockers"), list)
-                        else []
-                    )
+                    str(item) for item in _as_list(formal_release.get("promotion_blockers"))
                 ],
                 "profitability_gate_status": str(formal_release.get("profitability_gate_status") or ""),
                 "profitability_gate_decision_level": str(formal_release.get("profitability_gate_decision_level") or ""),
@@ -1266,7 +1184,7 @@ def _build_formal_signout_gap_checklist(
             ],
         },
     ]
-    derived_items = [
+    derived_items: list[dict[str, Any]] = [
         {
             "id": "rollback_drill",
             "necessity": "replaced_by_manual_backup_restore_strategy",
@@ -1342,16 +1260,8 @@ def _build_formal_money_gate_simplification_review(
     same_window_release_evidence_review: dict[str, Any],
     formal_signout_gap_checklist: dict[str, Any],
 ) -> dict[str, Any]:
-    formal_release = (
-        same_window_release_evidence_review.get("formal_release_status")
-        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
-        else {}
-    )
-    current_readout = (
-        formal_signout_gap_checklist.get("current_readout")
-        if isinstance(formal_signout_gap_checklist.get("current_readout"), dict)
-        else {}
-    )
+    formal_release = _as_dict(same_window_release_evidence_review.get("formal_release_status"))
+    current_readout = _as_dict(formal_signout_gap_checklist.get("current_readout"))
     profitability_status = str(formal_release.get("profitability_gate_status") or "")
     profitability_decision_level = str(formal_release.get("profitability_gate_decision_level") or "")
     profitability_blocks_capital = bool(formal_release.get("profitability_gate_blocks_formal_capital_action"))
@@ -1444,39 +1354,14 @@ def _build_promotion_release_readout_material(
     formal_money_gate_simplification_review: dict[str, Any],
     paper_feedback_context: dict[str, Any],
 ) -> dict[str, Any]:
-    formal_release = (
-        same_window_release_evidence_review.get("formal_release_status")
-        if isinstance(same_window_release_evidence_review.get("formal_release_status"), dict)
-        else {}
-    )
-    candidate_non_objection = (
+    formal_release = _as_dict(same_window_release_evidence_review.get("formal_release_status"))
+    candidate_non_objection = _as_dict(
         same_window_release_evidence_review.get("candidate_lane_non_objection")
-        if isinstance(same_window_release_evidence_review.get("candidate_lane_non_objection"), dict)
-        else {}
     )
-    paper_gate = (
-        paper_feedback_context.get("formal_paper_gate")
-        if isinstance(paper_feedback_context.get("formal_paper_gate"), dict)
-        else {}
-    )
-    money_gate_readout = (
-        formal_money_gate_simplification_review.get("current_readout")
-        if isinstance(formal_money_gate_simplification_review.get("current_readout"), dict)
-        else {}
-    )
-    signout_readout = (
-        formal_signout_gap_checklist.get("current_readout")
-        if isinstance(formal_signout_gap_checklist.get("current_readout"), dict)
-        else {}
-    )
-    promotion_blockers = [
-        str(item)
-        for item in (
-            formal_release.get("promotion_blockers")
-            if isinstance(formal_release.get("promotion_blockers"), list)
-            else []
-        )
-    ]
+    paper_gate = _as_dict(paper_feedback_context.get("formal_paper_gate"))
+    money_gate_readout = _as_dict(formal_money_gate_simplification_review.get("current_readout"))
+    signout_readout = _as_dict(formal_signout_gap_checklist.get("current_readout"))
+    promotion_blockers = [str(item) for item in _as_list(formal_release.get("promotion_blockers"))]
     candidate_lane_not_blamed = bool(candidate_non_objection.get("non_objection_visible"))
     supports_bounded_transfer = bool(signout_readout.get("supports_bounded_responsibility_transfer_review"))
     formal_release_clear = bool(formal_release.get("formal_release_clear"))
@@ -1572,32 +1457,14 @@ def _build_consumer_wiring_readout_material(
     formal_behavior_change_gate_design: dict[str, Any],
     formal_signout_gap_checklist: dict[str, Any],
 ) -> dict[str, Any]:
-    formal_consumers = (
-        consumer_boundary_review.get("formal_consumers")
-        if isinstance(consumer_boundary_review.get("formal_consumers"), list)
-        else []
-    )
+    formal_consumers = _as_list(consumer_boundary_review.get("formal_consumers"))
     future_touchpoints = [
-        str(item)
-        for item in (
-            consumer_boundary_review.get("future_release_touchpoints")
-            if isinstance(consumer_boundary_review.get("future_release_touchpoints"), list)
-            else []
-        )
+        str(item) for item in _as_list(consumer_boundary_review.get("future_release_touchpoints"))
     ]
     confirmed_not_affected = [
-        str(item)
-        for item in (
-            consumer_boundary_review.get("confirmed_not_affected_now")
-            if isinstance(consumer_boundary_review.get("confirmed_not_affected_now"), list)
-            else []
-        )
+        str(item) for item in _as_list(consumer_boundary_review.get("confirmed_not_affected_now"))
     ]
-    signout_rows = (
-        formal_signout_gap_checklist.get("required_signouts")
-        if isinstance(formal_signout_gap_checklist.get("required_signouts"), list)
-        else []
-    )
+    signout_rows = _as_list(formal_signout_gap_checklist.get("required_signouts"))
     consumer_signout = next(
         (row for row in signout_rows if isinstance(row, dict) and str(row.get("id") or "") == "consumer_wiring_review"),
         {},
@@ -1633,12 +1500,7 @@ def _build_consumer_wiring_readout_material(
         "current_formal_consumers": current_rows,
         "future_review_touchpoints": future_touchpoints,
         "shadow_or_research_consumers": [
-            str(item)
-            for item in (
-                consumer_boundary_review.get("shadow_or_research_consumers")
-                if isinstance(consumer_boundary_review.get("shadow_or_research_consumers"), list)
-                else []
-            )
+            str(item) for item in _as_list(consumer_boundary_review.get("shadow_or_research_consumers"))
         ],
         "wiring_scope": {
             "candidate_lane": "effective_scores_rank_based",
@@ -1701,11 +1563,7 @@ def _build_rollback_drill_simplification_review(
 ) -> dict[str, Any]:
     backup_paths = sorted(Path("backups").glob("trad_code_*.zip"), key=lambda item: item.stat().st_mtime, reverse=True)
     latest_backup = backup_paths[0].as_posix() if backup_paths else ""
-    derived_items = (
-        formal_signout_gap_checklist.get("derived_or_deferred_items")
-        if isinstance(formal_signout_gap_checklist.get("derived_or_deferred_items"), list)
-        else []
-    )
+    derived_items = _as_list(formal_signout_gap_checklist.get("derived_or_deferred_items"))
     rollback_row = next(
         (row for row in derived_items if isinstance(row, dict) and str(row.get("id") or "") == "rollback_drill"),
         {},
@@ -1724,12 +1582,7 @@ def _build_rollback_drill_simplification_review(
             "failure_default": str(rollback_contract.get("failure_default") or ""),
             "candidate_lane_formal_wiring": str(rollback_contract.get("candidate_lane_formal_wiring") or ""),
             "protected_assets": [
-                str(item)
-                for item in (
-                    rollback_contract.get("protected_assets")
-                    if isinstance(rollback_contract.get("protected_assets"), list)
-                    else []
-                )
+                str(item) for item in _as_list(rollback_contract.get("protected_assets"))
             ],
         },
         "signout_readout": {
@@ -1737,10 +1590,10 @@ def _build_rollback_drill_simplification_review(
             "counts_as_current_primary_signout": bool(rollback_row.get("counts_as_separate_material", True)),
             "current_primary_signouts": [
                 str(item)
-                for item in (
-                    formal_signout_gap_checklist.get("anti_sprawl_policy", {}).get("primary_signouts")
-                    if isinstance(formal_signout_gap_checklist.get("anti_sprawl_policy"), dict)
-                    else []
+                for item in _as_list(
+                    _as_dict(formal_signout_gap_checklist.get("anti_sprawl_policy")).get(
+                        "primary_signouts"
+                    )
                 )
             ],
         },
@@ -1796,25 +1649,11 @@ def _build_ai_development_preparation(
     rollback_drill_simplification_review: dict[str, Any],
 ) -> dict[str, Any]:
     release_ready = str(release_review_package.get("status") or "") == "ready"
-    gate_snapshot = (
-        formal_behavior_change_gate_design.get("readiness_snapshot")
-        if isinstance(formal_behavior_change_gate_design.get("readiness_snapshot"), dict)
-        else {}
-    )
-    signout_policy = (
-        formal_signout_gap_checklist.get("anti_sprawl_policy")
-        if isinstance(formal_signout_gap_checklist.get("anti_sprawl_policy"), dict)
-        else {}
-    )
-    consumer_answer = (
-        consumer_wiring_readout_material.get("answer")
-        if isinstance(consumer_wiring_readout_material.get("answer"), dict)
-        else {}
-    )
-    rollback_policy = (
+    gate_snapshot = _as_dict(formal_behavior_change_gate_design.get("readiness_snapshot"))
+    signout_policy = _as_dict(formal_signout_gap_checklist.get("anti_sprawl_policy"))
+    consumer_answer = _as_dict(consumer_wiring_readout_material.get("answer"))
+    rollback_policy = _as_dict(
         rollback_drill_simplification_review.get("manual_backup_restore_policy")
-        if isinstance(rollback_drill_simplification_review.get("manual_backup_restore_policy"), dict)
-        else {}
     )
     formal_behavior_apply_allowed = bool(gate_snapshot.get("formal_behavior_apply_allowed"))
     ready_for_formal_deletion = bool(gate_snapshot.get("ready_for_formal_deletion"))
@@ -1932,12 +1771,7 @@ def _build_ai_development_preparation(
             "consumer_wiring_review_material_ready": bool(consumer_material_ready),
             "manual_backup_restore_available": bool(manual_backup_restore_available),
             "primary_human_signouts": [
-                str(item)
-                for item in (
-                    signout_policy.get("primary_signouts")
-                    if isinstance(signout_policy.get("primary_signouts"), list)
-                    else []
-                )
+                str(item) for item in _as_list(signout_policy.get("primary_signouts"))
             ],
             "formal_behavior_apply_allowed": bool(formal_behavior_apply_allowed),
             "ready_for_formal_deletion": bool(ready_for_formal_deletion),
@@ -2007,31 +1841,11 @@ def build_rl_step_d_candidate_lane_evidence(
     )
     historical_engine_supplement_review = _build_historical_engine_supplement_review(input_root)
 
-    bounded_review = (
-        effective_review.get("bounded_transfer_review")
-        if isinstance(effective_review.get("bounded_transfer_review"), dict)
-        else {}
-    )
-    admission = (
-        bounded_review.get("candidate_lane_replay_admission")
-        if isinstance(bounded_review.get("candidate_lane_replay_admission"), dict)
-        else {}
-    )
-    evidence = (
-        bounded_review.get("candidate_lane_replay_evidence")
-        if isinstance(bounded_review.get("candidate_lane_replay_evidence"), dict)
-        else {}
-    )
-    historical = (
-        evidence.get("historical_production_aligned_replay")
-        if isinstance(evidence.get("historical_production_aligned_replay"), dict)
-        else {}
-    )
-    supplier = (
-        bounded_review.get("supplier_stability_review")
-        if isinstance(bounded_review.get("supplier_stability_review"), dict)
-        else {}
-    )
+    bounded_review = _as_dict(effective_review.get("bounded_transfer_review"))
+    admission = _as_dict(bounded_review.get("candidate_lane_replay_admission"))
+    evidence = _as_dict(bounded_review.get("candidate_lane_replay_evidence"))
+    historical = _as_dict(evidence.get("historical_production_aligned_replay"))
+    supplier = _as_dict(bounded_review.get("supplier_stability_review"))
 
     formal_behavior_apply_allowed = bool(effective_review.get("formal_behavior_apply_allowed"))
     ready_for_formal_deletion = bool(effective_review.get("ready_for_formal_deletion"))
@@ -2246,12 +2060,13 @@ def main(argv: list[str] | None = None) -> int:
         history_keep=int(args.history_keep),
         refresh_step_c=bool(args.refresh_step_c),
     )
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
+    artifacts = _as_dict(payload.get("artifacts"))
     print(f"build_rl_step_d_candidate_lane_evidence {str(payload.get('status') or '')}")
     print(f"readonly_evidence_pack_ready {bool(payload.get('readonly_evidence_pack_ready'))}")
-    print(f"implementation_admission_status {str((payload.get('implementation_admission') or {}).get('status') or '')}")
-    print(f"formal_behavior_apply_allowed {bool((payload.get('implementation_admission') or {}).get('formal_behavior_apply_allowed'))}")
-    print(f"ready_for_formal_deletion {bool((payload.get('implementation_admission') or {}).get('ready_for_formal_deletion'))}")
+    implementation_admission = _as_dict(payload.get("implementation_admission"))
+    print(f"implementation_admission_status {str(implementation_admission.get('status') or '')}")
+    print(f"formal_behavior_apply_allowed {bool(implementation_admission.get('formal_behavior_apply_allowed'))}")
+    print(f"ready_for_formal_deletion {bool(implementation_admission.get('ready_for_formal_deletion'))}")
     print(f"blockers {','.join(str(item) for item in (payload.get('readonly_evidence_blockers') or []))}")
     print(f"last_path {str(artifacts.get('last_path') or '')}")
     return 0

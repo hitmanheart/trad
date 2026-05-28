@@ -28,7 +28,7 @@ def _resolve_stock_meta_json_path() -> Path:
     return candidates[0]
 
 
-def test_metadata_reading():
+def test_metadata_reading() -> None:
     """测试元数据读取"""
     print("=" * 60)
     print("测试1: 验证元数据格式")

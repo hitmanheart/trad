@@ -60,7 +60,10 @@ def _is_prod_path(p: str) -> bool:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    obj = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(obj, dict):
+        raise ValueError(f"expected JSON object: {path}")
+    return obj
 
 
 def _scan_thin_facade_hint(src: str, *, rel_path: str) -> bool:
@@ -208,7 +211,7 @@ def main() -> int:
     run_id = str(uuid.uuid4())
     candidates = _extract_shim_candidates(repo_root=repo_root, inventory=inv)
 
-    payload = {
+    payload: dict[str, Any] = {
         "facts_only": True,
         "generated_at": _utcnow_iso(),
         "run_id": run_id,

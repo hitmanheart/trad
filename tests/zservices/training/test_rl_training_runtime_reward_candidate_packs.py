@@ -62,25 +62,29 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a1() -> None:
     assert out["pack_id"] == "opportunistic_reward_regression_v2a1"
     algo = meta.get("algo_overrides")
     assert isinstance(algo, dict)
-    assert algo["ent_coef"] == 0.012
+    assert algo["ent_coef"] == 0.011
     reward_cfg = meta.get("reward_shaping_config")
     assert isinstance(reward_cfg, dict)
     assert reward_cfg["pack_id"] == "opportunistic_reward_regression_v2a1"
     assert reward_cfg["lane"] == "reward_candidate"
     assert reward_cfg["target_trader"] == "opportunistic"
     assert reward_cfg["multi_horizon_return_weights"] == {
-        "h5": 0.35,
-        "h10": 0.50,
+        "h5": 0.25,
+        "h10": 0.60,
         "h20": 0.15,
     }
-    assert reward_cfg["retrace_penalty_coef"] == 0.41
+    assert reward_cfg["retrace_penalty_coef"] == 0.34
     assert reward_cfg["extension_gate"] == {
-        "min_unrealized_pnl_ratio": 0.07,
-        "min_take_profit_progress_ratio": 0.55,
-        "max_retrace_from_peak_ratio": 0.25,
-        "bonus": 0.008,
+        "min_unrealized_pnl_ratio": 0.06,
+        "min_take_profit_progress_ratio": 0.48,
+        "max_retrace_from_peak_ratio": 0.30,
+        "bonus": 0.012,
     }
-    assert reward_cfg["early_peak_decay_guard"]["penalty"] == 0.026
+    assert reward_cfg["early_peak_decay_guard"] == {
+        "min_peak_pnl_ratio": 0.06,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.020,
+    }
 
 
 def test_apply_reward_candidate_pack_overrides_for_stable_v1() -> None:
@@ -131,21 +135,22 @@ def test_apply_reward_candidate_pack_overrides_for_stable_v2() -> None:
     assert reward_cfg["lane"] == "reward_candidate"
     assert reward_cfg["target_trader"] == "stable"
     assert reward_cfg["multi_horizon_return_weights"] == {
-        "h5": 0.10,
-        "h10": 0.30,
-        "h20": 0.60,
+        "h5": 0.05,
+        "h10": 0.20,
+        "h20": 0.65,
+        "h60": 0.10,
     }
-    assert reward_cfg["retrace_penalty_coef"] == 0.22
+    assert reward_cfg["retrace_penalty_coef"] == 0.20
     assert reward_cfg["extension_gate"] == {
-        "min_unrealized_pnl_ratio": 0.06,
-        "min_take_profit_progress_ratio": 0.58,
-        "max_retrace_from_peak_ratio": 0.20,
-        "bonus": 0.006,
+        "min_unrealized_pnl_ratio": 0.07,
+        "min_take_profit_progress_ratio": 0.45,
+        "max_retrace_from_peak_ratio": 0.22,
+        "bonus": 0.012,
     }
     assert reward_cfg["early_peak_decay_guard"] == {
-        "min_peak_pnl_ratio": 0.08,
-        "min_drawdown_from_peak_ratio": 0.05,
-        "penalty": 0.028,
+        "min_peak_pnl_ratio": 0.07,
+        "min_drawdown_from_peak_ratio": 0.06,
+        "penalty": 0.020,
     }
 
 

@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from strategies.stock_selector_lgbm_ranker import (
+from strategies.stock_selector_lgbm_ranker import (  # type: ignore[attr-defined]
     _build_structure_intent_row_from_ohlcv,
     _clip01,
     _get_market_env_daily_facts_adapter,
@@ -297,8 +297,8 @@ def _build_symbol_detail_map(
             as_of_date=as_of_date,
             fundamental_row=fr,
             industry_code=ind_code,
-            margin_balance=float(mr.get("margin_balance")) if mr else None,
-            circ_mv=float((fr or {}).get("circ_mv")) if fr else None,
+            margin_balance=_safe_float(mr.get("margin_balance")) if mr else None,
+            circ_mv=_safe_float((fr or {}).get("circ_mv")) if fr else None,
             margin_buy_hist=mb_hist if mb_hist else None,
             fina_indicator_row=(static_inputs.get("fina_pit_map") or {}).get(str(sym)),
             sector_pct_change=sf.sector_pct_change if sf is not None else None,
@@ -383,16 +383,20 @@ def _build_symbol_detail_map(
         style_fit_source = str(style_fit_prediction.get("score_source") or "")
         style_fit_score = _clip01(style_fit_prediction.get("score"))
         can_blend = bool(style_fit_blend_enabled and style_fit_source == "supervised_shadow_model" and style_fit_score is not None)
+        style_fit_score_value = float(style_fit_score) if style_fit_score is not None else None
         if can_blend:
-            final_score = float(((1.0 - style_fit_blend_weight) * raw_percentile) + (style_fit_blend_weight * float(style_fit_score)))
+            final_score = float(
+                ((1.0 - style_fit_blend_weight) * raw_percentile)
+                + (style_fit_blend_weight * (style_fit_score_value or 0.0))
+            )
         else:
             final_score = float(raw_percentile)
         final_score = float(np.clip(final_score, 0.0, 1.0))
-        row = {
+        row: dict[str, Any] = {
             "symbol": str(sym),
             "raw_lgbm_score": float(raw_score_by_symbol.get(sym, float("nan"))),
             "raw_lgbm_percentile": float(raw_percentile),
-            "style_fit_score": float(style_fit_score) if style_fit_score is not None else None,
+            "style_fit_score": style_fit_score_value,
             "style_fit_source": style_fit_source or None,
             "style_fit_blend_applied": bool(can_blend),
             "style_fit_blend_weight": float(style_fit_blend_weight),
@@ -408,12 +412,16 @@ def _build_symbol_detail_map(
     }
     out: dict[str, dict[str, Any]] = {}
     for sym, row in detail_rows:
-        one = dict(row)
+        one: dict[str, Any] = dict(row)
         one["final_rank"] = int(final_rank.get(sym, 0))
-        one["rank_shift_final_minus_raw"] = int(one["final_rank"]) - int(one["raw_rank"])
+        final_rank_value = int(_safe_float(one.get("final_rank")) or 0)
+        raw_rank_value = int(_safe_float(one.get("raw_rank")) or 0)
+        one["rank_shift_final_minus_raw"] = final_rank_value - raw_rank_value
         score_delta = None
-        if one.get("style_fit_score") is not None:
-            score_delta = float(one["final_score"]) - float(one["raw_lgbm_percentile"])
+        final_score_value = _safe_float(one.get("final_score"))
+        raw_percentile_value = _safe_float(one.get("raw_lgbm_percentile"))
+        if one.get("style_fit_score") is not None and final_score_value is not None and raw_percentile_value is not None:
+            score_delta = final_score_value - raw_percentile_value
         one["score_delta_from_style_fit"] = score_delta
         out[str(sym)] = one
     return out
@@ -423,8 +431,8 @@ def _mean_feature_map(feature_maps: list[dict[str, Any]], *, feature_cols: list[
     out: dict[str, float | None] = {}
     for col in feature_cols:
         vals = [_safe_float(row.get(col)) for row in feature_maps]
-        vals = [float(v) for v in vals if v is not None]
-        out[col] = float(np.mean(vals)) if vals else None
+        clean_vals = [float(v) for v in vals if v is not None]
+        out[col] = float(np.mean(clean_vals)) if clean_vals else None
     return out
 
 

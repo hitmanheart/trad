@@ -24,6 +24,18 @@ def _mean(values: list[float]) -> float | None:
     return float(np.mean(np.asarray(values, dtype=float)))
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_float(value: Any) -> float:
+    return float(value)
+
+
+def _delta(row: dict[str, Any], horizon: int) -> dict[str, Any]:
+    return _as_dict(_as_dict(row.get("selected_top12_delta")).get(f"{horizon}d"))
+
+
 def main() -> int:
     payload = json.loads(INPUT_PATH.read_text(encoding="utf-8"))
     rows = [row for row in list(payload.get("rows") or []) if str(row.get("date") or "") >= POST_SCHEMA_CUTOFF]
@@ -48,14 +60,14 @@ def main() -> int:
     }
     for horizon in HORIZONS:
         avg_deltas = [
-            float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta"))
+            _safe_float(_delta(row, horizon).get("avg_delta"))
             for row in out_rows
-            if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta") is not None
+            if _delta(row, horizon).get("avg_delta") is not None
         ]
         hit_deltas = [
-            float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("hit_delta"))
+            _safe_float(_delta(row, horizon).get("hit_delta"))
             for row in out_rows
-            if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("hit_delta") is not None
+            if _delta(row, horizon).get("hit_delta") is not None
         ]
         summary["by_horizon"][f"{horizon}d"] = {
             "avg_delta_mean": _mean(avg_deltas),
@@ -69,9 +81,9 @@ def main() -> int:
         bucket_summary: dict[str, Any] = {"count": int(len(scoped))}
         for horizon in HORIZONS:
             avg_deltas = [
-                float(((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta"))
+                _safe_float(_delta(row, horizon).get("avg_delta"))
                 for row in scoped
-                if ((row.get("selected_top12_delta") or {}).get(f"{horizon}d") or {}).get("avg_delta") is not None
+                if _delta(row, horizon).get("avg_delta") is not None
             ]
             bucket_summary[f"{horizon}d_avg_delta_mean"] = _mean(avg_deltas)
         summary["by_bucket"][bucket] = bucket_summary

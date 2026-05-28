@@ -228,7 +228,7 @@ class ArchitectureReporter:
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError, TypeError, ValueError) as exc:
             return {"available": False, "error": str(exc)}
 
-    def _summarize_complexity(self, complexity_data: dict) -> dict[str, Any]:
+    def _summarize_complexity(self, complexity_data: dict[str, Any]) -> dict[str, Any]:
         total_functions = 0
         high_complexity = 0
 

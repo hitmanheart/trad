@@ -62,7 +62,8 @@ def main() -> None:
         write=True,
     )
 
-    diag = rep.get("diagnostics") if isinstance(rep.get("diagnostics"), dict) else {}
+    diag_obj = rep.get("diagnostics")
+    diag = diag_obj if isinstance(diag_obj, dict) else {}
     print(
         "position_sizing_posterior_done",
         "status=" + str(diag.get("status")),

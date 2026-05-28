@@ -37,7 +37,7 @@ from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_tra
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
-from zservices.training.rl_training_runtime import (
+from zservices.training.rl_training_runtime import (  # type: ignore[attr-defined]
     _build_training_repeat_plan,
     _filter_symbols_for_local_d1_features,
     _is_rl_training_prepared_cache_on_slow_filesystem,
@@ -464,20 +464,21 @@ def _build_reward_candidate_pack_summary(*, manifest_meta: dict[str, Any], trade
 
 def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[str, Any]:
     result = result_node if isinstance(result_node, dict) else {}
-    evalm = (result.get("metrics") or {}).get("eval") if isinstance(result.get("metrics"), dict) else {}
-    evalm = evalm if isinstance(evalm, dict) else {}
-    action_diag = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    trade_exec = action_diag.get("trade_execution") if isinstance(action_diag.get("trade_execution"), dict) else {}
-    buy_exec = trade_exec.get("buy") if isinstance(trade_exec.get("buy"), dict) else {}
-    sell_exec = trade_exec.get("sell") if isinstance(trade_exec.get("sell"), dict) else {}
-    buy_diag = evalm.get("buy_execution_diagnostics") if isinstance(evalm.get("buy_execution_diagnostics"), dict) else {}
+    evalm = _as_dict(_as_dict(result.get("metrics")).get("eval"))
+    action_diag = _as_dict(evalm.get("action_diagnostics"))
+    trade_exec = _as_dict(action_diag.get("trade_execution"))
+    buy_exec = _as_dict(trade_exec.get("buy"))
+    sell_exec = _as_dict(trade_exec.get("sell"))
+    buy_diag = _as_dict(evalm.get("buy_execution_diagnostics"))
     partial_fill = _safe_float(buy_diag.get("buy_partial_fill_count_mean"))
     lot_blocked = _safe_float(buy_diag.get("buy_lot_size_blocked_count_mean"))
     fill_ratio = _safe_float(buy_diag.get("buy_fill_ratio_total_mean"))
     buy_blocked = int(buy_exec.get("blocked") or 0)
     sell_blocked = int(sell_exec.get("blocked") or 0)
-    sell_no_position = int(((sell_exec.get("block_reasons") or {}).get("no_position")) or 0)
-    buy_cash_blocked = int(((buy_exec.get("block_reasons") or {}).get("insufficient_cash")) or 0)
+    sell_block_reasons = _as_dict(sell_exec.get("block_reasons"))
+    buy_block_reasons = _as_dict(buy_exec.get("block_reasons"))
+    sell_no_position = int(sell_block_reasons.get("no_position") or 0)
+    buy_cash_blocked = int(buy_block_reasons.get("insufficient_cash") or 0)
     blocked_total = int(buy_blocked + sell_blocked)
     top_reasons: list[str] = []
     for side, node in (("buy", buy_exec), ("sell", sell_exec)):
@@ -1000,6 +1001,10 @@ def _safe_float(v: Any) -> float | None:
         return float(v)
     except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return None
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _select_stock_selection_quality_weekly_row(
@@ -4292,13 +4297,28 @@ def _run_serial_trader_training_batches(
     args: argparse.Namespace,
     results: dict[str, Any],
     write_results: Callable[[], None],
+    publish_active_training_task_update: Callable[[str, int, list[str], str, dict[str, Any] | None], None] | None = None,
 ) -> None:
+    completed_traders: list[str] = []
     for tt in traders:
         context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
         planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
         repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
         if bool(args.dry_run):
             continue
+        if callable(publish_active_training_task_update):
+            publish_active_training_task_update(
+                status="running",
+                completed_units=len(completed_traders),
+                active_traders=[str(tt)],
+                last_event="trader_started",
+                last_event_detail={
+                    "trader": str(tt),
+                    "repeat_runs_planned": int(len(repeat_plan)),
+                    "completed_traders": list(completed_traders),
+                    "remaining_traders": [str(x) for x in traders if str(x) not in completed_traders and str(x) != str(tt)],
+                },
+            )
 
         repeat_results: list[dict[str, Any]] = []
         best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
@@ -4360,6 +4380,20 @@ def _run_serial_trader_training_batches(
                 ),
             }
             write_results()
+        completed_traders.append(str(tt))
+        if callable(publish_active_training_task_update):
+            publish_active_training_task_update(
+                status="running",
+                completed_units=len(completed_traders),
+                active_traders=[str(x) for x in traders if str(x) not in completed_traders],
+                last_event="trader_completed",
+                last_event_detail={
+                    "trader": str(tt),
+                    "repeat_runs_completed": int(len(repeat_results)),
+                    "completed_traders": list(completed_traders),
+                    "remaining_traders": [str(x) for x in traders if str(x) not in completed_traders],
+                },
+            )
 
 
 def _release_locks(locks: list[Any]) -> None:
@@ -4557,6 +4591,7 @@ def main() -> int:
                         args=args,
                         results=results,
                         write_results=_write_results,
+                        publish_active_training_task_update=_publish_active_training_task,
                     )
 
                 # ── Cross-trader style divergence report (facts-only) ─────────────────

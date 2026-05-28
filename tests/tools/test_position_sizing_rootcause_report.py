@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 def _write_plan(*, path: Path, exposure_before: float, exposure_after: float, n: int = 2) -> None:
     # Minimal plan shape consumed by the report.
@@ -39,7 +41,7 @@ def _write_plan(*, path: Path, exposure_before: float, exposure_after: float, n:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch) -> None:
+def test_generate_position_sizing_rootcause_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.diagnostics.position_sizing_rootcause_report as rc
 
     # Patch outputs to tmp

@@ -58,7 +58,7 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(mod, "TRAINING_HISTORY_PATH", runtime_dir / "training_history.json")
     monkeypatch.setattr(mod, "TRAINING_RUNS_DIR", runtime_dir / "training_runs")
     monkeypatch.setattr(mod, "RL_BATCH_LAST_PATH", runtime_dir / "tmp" / "rl_training_batch_last.json")
-    monkeypatch.setattr(mod, "RL_HIGH_BUDGET_LAST_PATH", runtime_dir / "tmp" / "rl_high_budget_training_last.json")
+    monkeypatch.setattr(mod, "RL_MANUAL_COMPAT_LAST_PATH", runtime_dir / "tmp" / "rl_high_budget_training_last.json")
 
     stable_manifest = runtime_dir / "training_runs" / "rl_stable_demo" / "manifest.json"
     trend_manifest = runtime_dir / "training_runs" / "rl_trend_demo" / "manifest.json"

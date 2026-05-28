@@ -83,7 +83,8 @@ def main() -> int:
                     f"artifact.{k}.window_end={obj.get('window_end')} generated_at={obj.get('generated_at')} status={obj.get('status')}"
                 )
             elif k == "promotion_evidence":
-                rec = obj.get("recommendation") if isinstance(obj.get("recommendation"), dict) else {}
+                rec_obj = obj.get("recommendation")
+                rec = rec_obj if isinstance(rec_obj, dict) else {}
                 print(f"artifact.{k}.decision={rec.get('decision')} status={rec.get('status')}")
             else:
                 print(f"artifact.{k}.decision={obj.get('decision')} status={obj.get('status')} reason={obj.get('reason')}")
@@ -96,10 +97,13 @@ def main() -> int:
 
             evo_p = paths.get("paper_auto_evolution")
             evo = _safe_read_json(evo_p) if isinstance(evo_p, Path) else None
-            mr = evo.get("manual_review") if isinstance(evo, dict) and isinstance(evo.get("manual_review"), dict) else {}
+            mr_obj = evo.get("manual_review") if isinstance(evo, dict) else None
+            mr = mr_obj if isinstance(mr_obj, dict) else {}
             item_id = str(mr.get("item_id") or "").strip()
             acked = bool(mr.get("acked")) if mr else False
-            reason = str((evo.get("decision") or {}).get("reason") or "") if isinstance(evo, dict) else ""
+            decision_obj = evo.get("decision") if isinstance(evo, dict) else None
+            decision = decision_obj if isinstance(decision_obj, dict) else {}
+            reason = str(decision.get("reason") or "")
 
             if item_id and (not acked) and ("awaiting_manual_ack" in reason):
                 ok_ack = bool(

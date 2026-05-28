@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from share.contracts import STOCK_SELECTION_QUALITY_SCHEMA_VERSION
 from share.contracts.stock_selection_quality_contracts import (
     CandidatePoolStats,
@@ -103,7 +105,7 @@ def test_stock_selection_quality_snapshot_round_trip_preserves_nested_fields() -
     )
 
     payload = snapshot.to_dict()
-    restored = StockSelectionQualitySnapshot.from_dict(payload)
+    restored = StockSelectionQualitySnapshot.from_dict(cast(dict[str, Any], payload))
 
     assert payload["schema_version"] == STOCK_SELECTION_QUALITY_SCHEMA_VERSION
     assert restored.schema_version == STOCK_SELECTION_QUALITY_SCHEMA_VERSION

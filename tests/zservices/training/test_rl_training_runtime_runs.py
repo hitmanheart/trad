@@ -2597,6 +2597,86 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     assert str(source) == "none"
 
 
+def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = runtime_dir / "training_runs" / "incumbent_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "trader_type": "stable",
+                "window_days": 730,
+                "metadata": {
+                    "observation_schema_lifecycle": "formal",
+                    "compare_summary": {
+                        "trader_type": "stable",
+                        "profitability_after_fee": 0.46,
+                        "trader_window_eval_summaries": {
+                            "window_10d": {"profitability_after_fee": 0.05},
+                            "window_20d": {"profitability_after_fee": 0.12},
+                            "window_60d": {"profitability_after_fee": 0.18},
+                        },
+                    },
+                },
+                "metrics": {
+                    "compare": {
+                        "promotion_decision": {
+                            "compare_window": {
+                                "window_days": 730,
+                                "curriculum_window_plan": {"long_cycle_window_days": 730},
+                            }
+                        }
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-20T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "incumbent_artifact",
+                        "manifest_path": str(manifest_path.as_posix()),
+                        "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                        "summary": {"profitability_after_fee": 0.46},
+                        "compare_score": 0.42,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=object(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert str(source) == "registry"
+    summary = (candidate or {}).get("summary") if isinstance(candidate, dict) else {}
+    assert isinstance(summary, dict)
+    windows = summary.get("trader_window_eval_summaries") if isinstance(summary.get("trader_window_eval_summaries"), dict) else {}
+    assert float(((windows.get("window_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
+    assert int(summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0) == 730
+    assert isinstance(summary.get("eval_profitability_after_fee_20d_equivalent"), float)
+
+
 def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(

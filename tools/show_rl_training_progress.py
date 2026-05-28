@@ -50,6 +50,10 @@ def _safe_int(v: Any, default: int) -> int:
         return int(default)
 
 
+def _dict_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _auto_pick_path(run_id_contains: str) -> Path | None:
     d = Path("runtime_data/tmp/rl_training_progress")
     if not d.exists():
@@ -119,8 +123,8 @@ def _render_one(obj: dict[str, Any]) -> str:
     run_id = obj.get("run_id")
     tt = obj.get("trader_type")
     stage = obj.get("stage")
-    overall = obj.get("overall") if isinstance(obj.get("overall"), dict) else {}
-    stg = obj.get("stage_progress") if isinstance(obj.get("stage_progress"), dict) else {}
+    overall = _dict_or_empty(obj.get("overall"))
+    stg = _dict_or_empty(obj.get("stage_progress"))
     manifest = obj.get("manifest_path")
 
     done = _safe_int(overall.get("timesteps_done"), 0)

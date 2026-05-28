@@ -623,7 +623,8 @@ def _normalize_scope_node(raw_node: dict[str, Any] | None) -> dict[str, Any]:
 
 def _normalize_feature_scope_spec_by_trader(payload: dict[str, Any] | None) -> dict[str, Any]:
     raw = dict(payload or {})
-    by_trader = raw.get("by_trader") if isinstance(raw.get("by_trader"), dict) else {}
+    by_trader_obj = raw.get("by_trader")
+    by_trader = by_trader_obj if isinstance(by_trader_obj, dict) else {}
     normalized_by_trader: dict[str, dict[str, Any]] = {}
     for trader_type, node in dict(by_trader).items():
         trader_key = str(trader_type or "").strip().lower()
@@ -700,13 +701,19 @@ def _normalize_label_spec_overrides_by_trader(payload: dict[str, Any] | None) ->
         if "industry_neutral_label" in node:
             normalized["industry_neutral_label"] = bool(node.get("industry_neutral_label"))
         if "label_epsilon" in node:
+            label_epsilon = node.get("label_epsilon")
+            if label_epsilon is None:
+                continue
             try:
-                normalized["label_epsilon"] = float(node.get("label_epsilon"))
+                normalized["label_epsilon"] = float(label_epsilon)
             except (TypeError, ValueError, OverflowError):
                 pass
         if "tail_risk_threshold" in node:
+            tail_risk_threshold = node.get("tail_risk_threshold")
+            if tail_risk_threshold is None:
+                continue
             try:
-                normalized["tail_risk_threshold"] = float(node.get("tail_risk_threshold"))
+                normalized["tail_risk_threshold"] = float(tail_risk_threshold)
             except (TypeError, ValueError, OverflowError):
                 pass
         if normalized:
@@ -729,6 +736,11 @@ def _merge_label_spec_overrides(
     return out
 
 
+def _positive_int_or_none(value: int | None) -> int | None:
+    parsed = int(value or 0)
+    return parsed if parsed > 0 else None
+
+
 def _resolve_shared_label_domain_experiment(
     *,
     experiment_code: str,
@@ -740,7 +752,7 @@ def _resolve_shared_label_domain_experiment(
     code = str(experiment_code or "").strip().lower()
     normalized_traders = _normalize_trader_types(trader_types)
     manual_overrides = _normalize_label_spec_overrides_by_trader(manual_label_spec_overrides_by_trader)
-    manual_half_life = int(manual_sample_time_decay_half_life_days) if int(manual_sample_time_decay_half_life_days or 0) > 0 else None
+    manual_half_life = _positive_int_or_none(manual_sample_time_decay_half_life_days)
     if not code:
         return {
             "experiment_code": "",
@@ -785,7 +797,7 @@ def _resolve_trader_label_domain_experiment(
     code = str(experiment_code or "").strip().lower()
     normalized_traders = _normalize_trader_types(trader_types)
     manual_overrides = _normalize_label_spec_overrides_by_trader(manual_label_spec_overrides_by_trader)
-    manual_half_life = int(manual_sample_time_decay_half_life_days) if int(manual_sample_time_decay_half_life_days or 0) > 0 else None
+    manual_half_life = _positive_int_or_none(manual_sample_time_decay_half_life_days)
     if not code:
         return {
             "experiment_code": "",
@@ -832,7 +844,7 @@ def _resolve_research_trader_label_domain_experiment(
     code = str(experiment_code or "").strip().lower()
     normalized_traders = _normalize_trader_types(trader_types)
     manual_overrides = _normalize_label_spec_overrides_by_trader(manual_label_spec_overrides_by_trader)
-    manual_half_life = int(manual_sample_time_decay_half_life_days) if int(manual_sample_time_decay_half_life_days or 0) > 0 else None
+    manual_half_life = _positive_int_or_none(manual_sample_time_decay_half_life_days)
     if not code:
         return {
             "experiment_code": "",

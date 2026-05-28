@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 
 from zservices.trading.held_action_replay_sandbox_service import (
     DEFAULT_RUNTIME_INPUT_ROOT,
@@ -15,6 +16,10 @@ from zservices.trading.held_action_replay_sandbox_service import (
     DEFAULT_TRADER_TYPES,
     run_held_action_replay_sandbox,
 )
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -61,9 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
         trace_id=str(args.trace_id or ""),
     )
-    artifacts = payload.get("artifacts") if isinstance(payload.get("artifacts"), dict) else {}
-    evidence = payload.get("evidence") if isinstance(payload.get("evidence"), dict) else {}
-    summary = evidence.get("summary") if isinstance(evidence.get("summary"), dict) else {}
+    artifacts = _as_dict(payload.get("artifacts"))
+    evidence = _as_dict(payload.get("evidence"))
+    summary = _as_dict(evidence.get("summary"))
     print("build_held_action_replay_sandbox ok")
     print(f"trace_id {str(payload.get('trace_id') or '')}")
     print(f"sandbox_root {str(artifacts.get('sandbox_root') or '')}")

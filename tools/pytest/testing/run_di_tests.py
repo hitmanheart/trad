@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 
-def setup_test_environment():
+def setup_test_environment() -> Path:
     """设置测试环境"""
     # 添加项目根目录到Python路径
     project_root = Path(__file__).parent
@@ -111,7 +111,7 @@ def run_test_file(test_file_path: Path, project_root: Path) -> dict[str, Any]:
     return result
 
 
-def main():
+def main() -> int:
     """主函数"""
     print("=" * 80)
     print("依赖注入测试执行器")

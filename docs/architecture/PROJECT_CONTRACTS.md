@@ -374,6 +374,33 @@
 
 - 消费者边界
   - 允许：持仓续航 / 止盈节奏 shadow 设计、research-only LGBM 候选、只读诊断、后续板块+个股联动研究
+
+0.0I `fix-theme-1` 主线结构 research-only 读板原型口径（2026-05-27，强约束）
+
+- 当前正式语义
+  - `fix-theme-1` 批次 3 当前只允许落一个 `theme_structure` research-only 当前读板原型，用来回答“今天更像广泛退潮、局部活口、情绪修复、扩散尝试，还是混合轮动”。
+  - 该原型只读复用 `market_breadth_daily`、`sector_resonance_daily`、`ths_daily`、`moneyflow_ind_ths`、`moneyflow_cnt_ths` 和 `ths_member` 快照边界，不生成正式交易行为字段，不改正式 `trading_plan_brief_last.json`。
+  - 人话：先做一张只读研究卡片，把主线结构今天怎么看说清楚；先不给正式交易简报主链加新负担。
+
+- 生产者
+  - 服务：`zservices/preflight/theme_structure_research_readout_service.py`
+  - CLI：`tools/diagnostics/build_theme_structure_research_readout.py`
+
+- 产物位置
+  - latest：`runtime_data/tmp/theme_structure_research_readout_last.json`
+  - history：`runtime_data/tmp/theme_structure_research_readout_history/*.json`
+
+- 当前字段语义
+  - `theme_structure_status`：当前研究读法，固定候选为 `risk_off_broad_decline / localized_resilience / emotional_repair / diffusion_attempt / mixed_rotation`。
+  - `selected_themes`：按当天 `ths_daily + moneyflow_ind_ths + moneyflow_cnt_ths` 汇总出的前排主题样本，只读表达价格与资金是否共振，不是正式候选池或交易指令。
+  - `member_window_segment / member_snapshot_anchor_date / member_lookahead_risk`：只用于标记 `ths_member` 快照边界；当前原型不做龙头历史验证，不得把该字段读成已完成 safe/anchored forward-return 结论。
+  - `theme_structure_brief_preview`：未来 `default briefing` 可复用的摘要原型，只做预览，不等于正式 `trading_plan_brief_last.json` 已接线。
+
+- 消费者边界
+  - 允许：人工复盘、`fix-theme-1` 批次 3 调试、只读诊断、后续 `default briefing` 原型对齐、validation/review 材料摘录。
+  - 禁止：正式 `trading_plan_brief_last.json` 主产物、team briefing、Team Gate、TradingPolicy、PositionSizing、selector registry、订单、仓位、RL observation/reward/action/label/serving、模型 latest/history/manifest。
+  - 若未来要把 `theme_structure_brief_preview` 接入正式 `trading_plan_brief_last.json`，必须另起后续批次，先补最小摘要契约和对应 Docker/app 验证；当前批次不得直接把研究原型塞进正式 brief。
+  - 自 `2026-05-27` 批次 3.2 起，允许 `trading_plan_brief_last.json.theme_structure_brief` 只读复制 `runtime_data/tmp/theme_structure_research_readout_last.json.theme_structure_brief_preview` 及其最小边界字段 `member_window_segment / member_snapshot_anchor_date / member_lookahead_risk`；不得在 `trading_plan_brief` 内重算第二套主线结构结论，不得改写订单、仓位、TradingPolicy、PositionSizing、Team Gate、selector registry 或 RL 字段。
   - 禁止：正式订单、仓位、TradingPolicy、PositionSizing、selector registry、RL observation/reward/action/label/serving、正式 `sector_env` active pointer
 
 - 失败回退

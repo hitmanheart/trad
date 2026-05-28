@@ -54,6 +54,14 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _try_float(x: Any) -> float | None:
     try:
         if x is None:
@@ -89,10 +97,10 @@ class _CandidateView:
 
 
 def _candidate_view(row: dict[str, Any]) -> _CandidateView:
-    cand = row.get("candidate") if isinstance(row.get("candidate"), dict) else {}
-    mb = row.get("metrics_basic") if isinstance(row.get("metrics_basic"), dict) else {}
-    ex = row.get("execution_diagnostics") if isinstance(row.get("execution_diagnostics"), dict) else {}
-    cash = ex.get("cash_utilization") if isinstance(ex.get("cash_utilization"), dict) else {}
+    cand = _as_dict(row.get("candidate"))
+    mb = _as_dict(row.get("metrics_basic"))
+    ex = _as_dict(row.get("execution_diagnostics"))
+    cash = _as_dict(ex.get("cash_utilization"))
     return _CandidateView(
         cash_shift=_try_float(cand.get("cash_shift")),
         turnover_scale=_try_float(cand.get("turnover_scale")),
@@ -119,7 +127,7 @@ def generate_trading_policy_tuning_gate_preview_report(
     root = _load_json_dict(Path(rootcause_last_path))
 
     if tuning is None:
-        out = {
+        missing_out = {
             "schema_id": "trading_policy_tuning_gate_preview_v1",
             "generated_at": _utc_now_iso(),
             "facts_only": True,
@@ -130,12 +138,12 @@ def generate_trading_policy_tuning_gate_preview_report(
         }
         if write:
             run_id = uuid.uuid4().hex[:8]
-            _safe_write_json(OUT_LAST, out)
-            _safe_write_json(OUT_HIST_DIR / f"{run_id}_trading_policy_tuning_gate_preview.json", out)
-        return out
+            _safe_write_json(OUT_LAST, missing_out)
+            _safe_write_json(OUT_HIST_DIR / f"{run_id}_trading_policy_tuning_gate_preview.json", missing_out)
+        return missing_out
 
-    best = tuning.get("best") if isinstance(tuning.get("best"), dict) else {}
-    results = tuning.get("results") if isinstance(tuning.get("results"), list) else []
+    best = _as_dict(tuning.get("best"))
+    results = _as_list(tuning.get("results"))
     window_end = tuning.get("window_end")
 
     best_v = _candidate_view(best)
@@ -145,18 +153,20 @@ def generate_trading_policy_tuning_gate_preview_report(
     for r in results:
         if not isinstance(r, dict):
             continue
-        c = r.get("candidate") if isinstance(r.get("candidate"), dict) else {}
+        c = _as_dict(r.get("candidate"))
         if _try_float(c.get("cash_shift")) == 0.0 and _try_float(c.get("turnover_scale")) == 1.0 and _try_float(c.get("entry_delta_shift")) == 0.0:
             baseline_row = r
             break
     baseline_v = _candidate_view(baseline_row) if isinstance(baseline_row, dict) else None
 
     # Rootcause signals
-    kn = ((root or {}).get("summary") or {}).get("key_numbers") if isinstance(((root or {}).get("summary") or {}).get("key_numbers"), dict) else {}
+    root_payload = root or {}
+    root_summary = _as_dict(root_payload.get("summary"))
+    kn = _as_dict(root_summary.get("key_numbers"))
     policy_ratio_p50_b = _try_float(kn.get("policy_ratio_after_over_before_p50_b"))
     rate_cap_a = _try_float(kn.get("rate_any_cap_triggered_a"))
     rate_boost_b = _try_float(kn.get("rate_any_boost_by_posterior_b"))
-    main_bottleneck = ((root or {}).get("summary") or {}).get("main_bottleneck_guess")
+    main_bottleneck = root_summary.get("main_bottleneck_guess")
 
     is_low_exposure = (policy_ratio_p50_b is not None) and (policy_ratio_p50_b < float(low_exposure_ratio_threshold))
     is_high_cash = (best_v.avg_cash_ratio is not None) and (best_v.avg_cash_ratio > float(high_cash_ratio_threshold))
@@ -193,7 +203,7 @@ def generate_trading_policy_tuning_gate_preview_report(
     have_multi_window = False
     if isinstance(root, dict):
         # RootCause itself was computed on many window_ends (n_rows_ok).
-        n_rows_ok = _try_float((root.get("summary") or {}).get("n_rows_ok"))
+        n_rows_ok = _try_float(root_summary.get("n_rows_ok"))
         have_multi_window = (n_rows_ok is not None) and (n_rows_ok >= float(min_windows_for_auto_promotion))
     # Even if we have multi-window rootcause, we still do NOT have multi-window tuning evidence.
     # So recommend_backup_auto_promotion stays False by default.
@@ -216,19 +226,21 @@ def generate_trading_policy_tuning_gate_preview_report(
     }
     grid_used: dict[str, Any] | None = None
     try:
-        t_inputs = tuning.get("inputs") if isinstance(tuning.get("inputs"), dict) else {}
-        grid_used = t_inputs.get("tuning_grid_options") if isinstance(t_inputs.get("tuning_grid_options"), dict) else None
+        t_inputs = _as_dict(tuning.get("inputs"))
+        grid_options = _as_dict(t_inputs.get("tuning_grid_options"))
+        grid_used = grid_options or None
     except AttributeError:
         grid_used = None
 
     # Top-3 candidates by score for context
-    cands = []
+    cands: list[_CandidateView] = []
     for r in results:
         if not isinstance(r, dict):
             continue
         v = _candidate_view(r)
         cands.append(v)
-    cands_sorted = sorted([x for x in cands if x.score is not None], key=lambda x: float(x.score), reverse=True)
+    cands_scored = [x for x in cands if x.score is not None]
+    cands_sorted = sorted(cands_scored, key=lambda x: float(x.score or 0.0), reverse=True)
     top3 = [
         {
             "candidate": {"cash_shift": x.cash_shift, "turnover_scale": x.turnover_scale, "entry_delta_shift": x.entry_delta_shift},
@@ -345,15 +357,18 @@ def main() -> int:
     if bool(args.print_json):
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
-        rm = out.get("reason_metrics") if isinstance(out.get("reason_metrics"), dict) else {}
-        dec = out.get("decision") if isinstance(out.get("decision"), dict) else {}
+        rm = _as_dict(out.get("reason_metrics"))
+        dec = _as_dict(out.get("decision"))
+        evidence = _as_dict(out.get("evidence"))
+        tuning_evidence = _as_dict(evidence.get("tuning"))
+        artifacts = _as_dict(out.get("artifacts"))
         print(
             "trading_policy_tuning_gate_preview_done",
-            f"window_end={((out.get('evidence') or {}).get('tuning') or {}).get('window_end')}",
+            f"window_end={tuning_evidence.get('window_end')}",
             f"policy_ratio_p50_b={rm.get('policy_ratio_after_over_before_p50_b')}",
             f"best_avg_cash_ratio={rm.get('best_avg_cash_ratio')}",
             f"recommended_next_action={dec.get('recommended_next_action')}",
-            f"out_last={((out.get('artifacts') or {}).get('out_last') if isinstance(out.get('artifacts'), dict) else OUT_LAST.as_posix())}",
+            f"out_last={artifacts.get('out_last', OUT_LAST.as_posix())}",
         )
     return 0
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from typing import Any, cast
 
 from zservices.preflight.context_hub_manifest_service import (
     DEFAULT_INPUT_ROOT,
@@ -73,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
 
         result = mirror_context_hub_manifest_to_mongo(
             manifest=manifest,
-            collection=collection,
+            collection=cast(Any, collection),
             collection_name=str(args.collection),
             dry_run=dry_run,
         )

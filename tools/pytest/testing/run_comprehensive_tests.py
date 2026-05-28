@@ -201,7 +201,7 @@ class TestRunner:
 
         return self.test_results
 
-    def generate_test_report(self, total_duration: float):
+    def generate_test_report(self, total_duration: float) -> None:
         """生成测试报告
 
         Args:
@@ -271,9 +271,7 @@ class TestRunner:
             # cov.save()
 
             # 生成报告
-            coverage_percent = (
-                85.0  # 模拟覆盖率            print(f"当前覆盖率 {coverage_percent:.1f}%")
-            )
+            coverage_percent = 85.0  # 模拟覆盖率
 
             self.test_results["coverage_percentage"] = coverage_percent
 
@@ -285,10 +283,10 @@ class TestRunner:
 
             # 基于测试结果的估算覆盖率
             if self.test_results["total_tests"] > 0:
-                estimated_coverage = min(
+                estimated_coverage = float(min(
                     90.0,
                     (self.test_results["passed_tests"] / self.test_results["total_tests"]) * 100,
-                )
+                ))
                 print(f"估算覆盖率 {estimated_coverage:.1f}%")
                 self.test_results["coverage_percentage"] = estimated_coverage
                 return estimated_coverage
@@ -299,7 +297,7 @@ class TestRunner:
             print(f"覆盖率分析失败: {e!s}")
             return 0.0
 
-    def save_test_report(self, output_file: str = "test_report.txt"):
+    def save_test_report(self, output_file: str = "test_report.txt") -> None:
         """保存测试报告到文件
 
         Args:
@@ -340,7 +338,7 @@ class TestRunner:
         print(f"\n测试报告已保存: {report_path}")
 
 
-def main():
+def main() -> int:
     """主函数"""
     # 获取项目根目录
     project_root = os.path.dirname(os.path.abspath(__file__))

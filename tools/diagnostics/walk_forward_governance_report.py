@@ -58,6 +58,10 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _parse_day_prefix(name: str) -> date | None:
     try:
         # expected: YYYY-MM-DD_<runid>_trading_plan_offline_eval.json
@@ -153,11 +157,11 @@ def _compute_quality_for_trader(
         data_q_w_sum += w_h
 
         # evidence success: candidate + equal_weight baseline must both be success
-        cand = per.get("candidate") if isinstance(per.get("candidate"), dict) else {}
-        base = per.get("baselines") if isinstance(per.get("baselines"), dict) else {}
-        eq = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
-        cand_m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-        eq_m = eq.get("metrics") if isinstance(eq.get("metrics"), dict) else {}
+        cand = _as_dict(per.get("candidate"))
+        base = _as_dict(per.get("baselines"))
+        eq = _as_dict(base.get("equal_weight"))
+        cand_m = _as_dict(cand.get("metrics"))
+        eq_m = _as_dict(eq.get("metrics"))
         if cand_m.get("success") is True and eq_m.get("success") is True:
             success_w += w_h
 
@@ -179,8 +183,8 @@ def _extract_metric(
     metric_key: str,
     block: str = "candidate",
 ) -> float | None:
-    blk = per.get(block) if isinstance(per.get(block), dict) else {}
-    mets = blk.get("metrics") if isinstance(blk.get("metrics"), dict) else {}
+    blk = _as_dict(per.get(block))
+    mets = _as_dict(blk.get("metrics"))
     return _safe_float(mets.get(metric_key))
 
 
@@ -221,11 +225,11 @@ def _compute_advantage_score_01(
         if not isinstance(per, dict) or not per:
             continue
 
-        cand = per.get("candidate") if isinstance(per.get("candidate"), dict) else {}
-        base = per.get("baselines") if isinstance(per.get("baselines"), dict) else {}
-        eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
-        cand_m = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
-        eq_m = eq_blk.get("metrics") if isinstance(eq_blk.get("metrics"), dict) else {}
+        cand = _as_dict(per.get("candidate"))
+        base = _as_dict(per.get("baselines"))
+        eq_blk = _as_dict(base.get("equal_weight"))
+        cand_m = _as_dict(cand.get("metrics"))
+        eq_m = _as_dict(eq_blk.get("metrics"))
 
         if not (cand_m.get("success") is True and eq_m.get("success") is True):
             continue
@@ -388,8 +392,8 @@ def generate_walk_forward_governance_report(
                 cand_mdd = _extract_metric(per=per, metric_key="max_drawdown", block="candidate")
                 eq_sharpe = _extract_metric(per=per, metric_key="sharpe_ratio", block="baselines")  # will be None
                 # equal_weight lives under baselines.equal_weight
-                base = per.get("baselines") if isinstance(per.get("baselines"), dict) else {}
-                eq_blk = base.get("equal_weight") if isinstance(base.get("equal_weight"), dict) else {}
+                base = _as_dict(per.get("baselines"))
+                eq_blk = _as_dict(base.get("equal_weight"))
                 eq_sharpe = _extract_metric(per={"candidate": eq_blk}, metric_key="sharpe_ratio", block="candidate")
                 eq_ret = _extract_metric(per={"candidate": eq_blk}, metric_key="total_return", block="candidate")
 

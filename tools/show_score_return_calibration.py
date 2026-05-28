@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _parse_args() -> argparse.Namespace:
@@ -22,13 +23,21 @@ def _parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def _fmt_pct(x) -> str:  # noqa: ANN001
+def _fmt_pct(x: Any) -> str:
     try:
         if x is None:
             return "-"
         return f"{float(x)*100:.2f}%"
     except (TypeError, ValueError, OverflowError):
         return "-"
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
 
 
 def main() -> int:
@@ -38,9 +47,13 @@ def main() -> int:
         print(f"missing: {p}")
         return 2
 
-    obj = json.loads(p.read_text(encoding="utf-8"))
-    diag = obj.get("diagnostics") if isinstance(obj.get("diagnostics"), dict) else {}
-    inp = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+    raw_obj = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(raw_obj, dict):
+        print(f"invalid_json_object: {p}")
+        return 2
+    obj: dict[str, Any] = raw_obj
+    diag = _as_dict(obj.get("diagnostics"))
+    inp = _as_dict(obj.get("inputs"))
     window_start = inp.get("window_start")
     window_end_latest = inp.get("window_end_latest") or obj.get("window_end")
     paper_window_start = inp.get("paper_window_start")
@@ -50,11 +63,9 @@ def main() -> int:
     paper_status = diag.get("paper_status")
     paper_reason = diag.get("paper_reason")
     insufficient_buckets = diag.get("insufficient_buckets_count")
-    paper_insufficient_buckets = (
-        (obj.get("paper") or {}).get("diagnostics", {}).get("insufficient_buckets_count")
-        if isinstance(obj.get("paper"), dict)
-        else None
-    )
+    paper = _as_dict(obj.get("paper"))
+    paper_diag = _as_dict(paper.get("diagnostics"))
+    paper_insufficient_buckets = paper_diag.get("insufficient_buckets_count")
 
     print(
         " | ".join(
@@ -78,42 +89,42 @@ def main() -> int:
         )
     )
 
-    sbh = diag.get("samples_by_horizon") if isinstance(diag.get("samples_by_horizon"), dict) else {}
+    sbh = _as_dict(diag.get("samples_by_horizon"))
     if sbh:
         parts = [f"{k}:{int(v or 0)}" for k, v in sorted(sbh.items(), key=lambda kv: int(kv[0]))]
         print("samples_by_horizon(governed)=" + ", ".join(parts))
 
-    psbh = diag.get("paper_samples_by_horizon") if isinstance(diag.get("paper_samples_by_horizon"), dict) else {}
+    psbh = _as_dict(diag.get("paper_samples_by_horizon"))
     if psbh:
         parts = [f"{k}:{int(v or 0)}" for k, v in sorted(psbh.items(), key=lambda kv: int(kv[0]))]
         print("samples_by_horizon(paper)=" + ", ".join(parts))
 
-    skipped = diag.get("skipped") if isinstance(diag.get("skipped"), dict) else {}
+    skipped = _as_dict(diag.get("skipped"))
     if skipped:
         keys = ["missing_calendar", "exit_day_in_future", "missing_price", "missing_score"]
         parts = [f"{k}:{int(skipped.get(k, 0) or 0)}" for k in keys]
         print("skipped=" + ", ".join(parts))
 
-    mec = diag.get("window_end_mode_counts") if isinstance(diag.get("window_end_mode_counts"), dict) else {}
+    mec = _as_dict(diag.get("window_end_mode_counts"))
     if mec:
         parts = [f"{k}:{int(v or 0)}" for k, v in sorted(mec.items(), key=lambda kv: kv[0])]
         print("window_end_mode_counts=" + ", ".join(parts))
 
-    res = obj.get("results") if isinstance(obj.get("results"), dict) else {}
-    default = res.get("default") if isinstance(res.get("default"), dict) else {}
+    res = _as_dict(obj.get("results"))
+    default = _as_dict(res.get("default"))
     if not default:
         return 0
 
     for h in sorted(default.keys(), key=lambda x: int(x)):
-        blk = default.get(h) if isinstance(default.get(h), dict) else {}
-        overall = blk.get("overall") if isinstance(blk.get("overall"), dict) else {}
+        blk = _as_dict(default.get(h))
+        overall = _as_dict(blk.get("overall"))
         n = int(overall.get("n_samples") or 0)
         mean = overall.get("expected_net_return_mean")
         p10 = overall.get("expected_net_return_p10")
         p90 = overall.get("expected_net_return_p90")
         print(f"h={h}d | n={n} | mean={_fmt_pct(mean)} | p10={_fmt_pct(p10)} | p90={_fmt_pct(p90)}")
 
-        buckets = blk.get("buckets") if isinstance(blk.get("buckets"), list) else []
+        buckets = _as_list(blk.get("buckets"))
         shown = 0
         for b in buckets:
             if not isinstance(b, dict):

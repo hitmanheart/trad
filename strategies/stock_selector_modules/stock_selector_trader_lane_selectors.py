@@ -230,6 +230,141 @@ def _build_opportunistic_score_row(
     }
 
 
+def _build_lane_pending_diagnostics(
+    *,
+    selection_kind: str,
+    as_of_yyyymmdd: str,
+    stock_pool_size: int,
+    scored_count: int,
+    offline_mode: bool,
+) -> dict[str, Any]:
+    return {
+        "mode": "traditional",
+        "selection_kind": str(selection_kind),
+        "as_of_yyyymmdd": str(as_of_yyyymmdd),
+        "candidate_count": int(stock_pool_size),
+        "scored_count": int(scored_count),
+        "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
+    }
+
+
+def _resolve_lane_data_mode(
+    *, analysis: dict[str, Any], offline_mode: bool
+) -> str:
+    return str(
+        analysis.get("data_mode")
+        or ("daily_basic" if offline_mode else "comprehensive")
+    )
+
+
+def _normalize_local_market_features(local_feats: pd.DataFrame) -> pd.DataFrame:
+    if local_feats.empty or "symbol" not in local_feats.columns:
+        return local_feats
+    out = local_feats.copy()
+    out["symbol"] = out["symbol"].astype(str)
+    return out.set_index("symbol", drop=False)
+
+
+def _finalize_traditional_lane_selection(
+    self,
+    *,
+    stock_scores: list[dict[str, Any]],
+    selection_kind: str,
+    as_of_yyyymmdd: str,
+    stock_pool_size: int,
+    offline_mode: bool,
+) -> list[str]:
+    stock_scores.sort(key=lambda x: x["score"], reverse=True)
+    selected_stocks = [item["symbol"] for item in stock_scores[:20]]
+    self._pending_scores = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
+    self._pending_diagnostics = _build_lane_pending_diagnostics(
+        selection_kind=selection_kind,
+        as_of_yyyymmdd=str(as_of_yyyymmdd),
+        stock_pool_size=stock_pool_size,
+        scored_count=len(stock_scores),
+        offline_mode=offline_mode,
+    )
+    self._pending_used_supervised = False
+    return selected_stocks
+
+
+def _build_stable_lane_score_row(
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+    data_mode: str,
+    local_feats: pd.DataFrame,
+) -> dict[str, Any] | None:
+    if data_mode == "daily_basic":
+        feat_row = None
+        if (
+            isinstance(local_feats, pd.DataFrame)
+            and (not local_feats.empty)
+            and (symbol in local_feats.index)
+        ):
+            feat_row = local_feats.loc[symbol]
+        return _build_stable_daily_basic_score_row(
+            symbol=symbol,
+            analysis=analysis,
+            feat_row=feat_row,
+        )
+
+    return _build_stable_comprehensive_score_row(
+        symbol=symbol,
+        analysis=analysis,
+    )
+
+
+def _build_trend_lane_score_row(
+    self,
+    *,
+    symbol: str,
+    analysis: dict[str, Any],
+    data_mode: str,
+    local_feats: pd.DataFrame,
+    trace_id: str | None = None,
+) -> dict[str, Any] | None:
+    scores = analysis.get("scores", {})
+    growth_score = scores.get("growth", 0)
+
+    if data_mode != "daily_basic" and growth_score <= 70:
+        logger.debug(
+            f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
+            f"[trace_id={trace_id}]"
+        )
+        return None
+
+    try:
+        indicators = self._get_basic_technical_indicators(symbol)
+        rsi = indicators.get("rsi", 50)
+        macd_signal = indicators.get("macd_signal", 0)
+        ma_trend = indicators.get("ma_trend", "neutral")
+        tech_confirmed = 30 < rsi < 70 and macd_signal > 0 and ma_trend == "up"
+
+        if not tech_confirmed:
+            logger.debug(
+                f"[{symbol}] 技术趋势不确认 - "
+                f"RSI:{rsi:.1f}, MACD:{macd_signal:.2f}, "
+                f"MA趋势:{ma_trend} [trace_id={trace_id}]"
+            )
+            return None
+    except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as tech_error:
+        logger.debug(
+            f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
+        )
+        return None
+
+    return _build_trend_score_row(
+        symbol=symbol,
+        analysis=analysis,
+        growth_score=growth_score,
+        data_mode=data_mode,
+        rsi=float(rsi),
+        ma_trend=str(ma_trend),
+        local_feats=local_feats,
+    )
+
+
 def _build_explorer_soft_fundamental_entry(
     self,
     *,
@@ -475,14 +610,12 @@ def _select_stable_stocks(
 
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
         offline_mode = bool(self._uses_daily_basic_fundamental_only())
-        local_feats = self._compute_local_market_features_from_snapshots(
-            symbols=[str(s) for s in self.stock_pool],
-            as_of_yyyymmdd=as_of_yyyymmdd,
+        local_feats = _normalize_local_market_features(
+            self._compute_local_market_features_from_snapshots(
+                symbols=[str(s) for s in self.stock_pool],
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
         )
-        if not local_feats.empty and "symbol" in local_feats.columns:
-            local_feats = local_feats.copy()
-            local_feats["symbol"] = local_feats["symbol"].astype(str)
-            local_feats = local_feats.set_index("symbol", drop=False)
 
         for symbol in self.stock_pool:
             try:
@@ -502,42 +635,27 @@ def _select_stable_stocks(
                 if analysis is None:
                     continue
 
-                data_mode = str(
-                    analysis.get("data_mode")
-                    or ("daily_basic" if offline_mode else "comprehensive")
+                data_mode = _resolve_lane_data_mode(
+                    analysis=analysis,
+                    offline_mode=offline_mode,
                 )
-                if data_mode == "daily_basic":
-                    feat_row = None
-                    if (
-                        isinstance(local_feats, pd.DataFrame)
-                        and (not local_feats.empty)
-                        and (sym in local_feats.index)
-                    ):
-                        feat_row = local_feats.loc[sym]
-                    score_row = _build_stable_daily_basic_score_row(
-                        symbol=sym,
-                        analysis=analysis,
-                        feat_row=feat_row,
-                    )
-                    if score_row is None:
-                        continue
-                    stock_scores.append(score_row)
-                    continue
-
-                score_row = _build_stable_comprehensive_score_row(
+                score_row = _build_stable_lane_score_row(
                     symbol=sym,
                     analysis=analysis,
+                    data_mode=data_mode,
+                    local_feats=local_feats,
                 )
                 if score_row is None:
-                    health_score = (analysis.get("scores", {}) or {}).get("health", 0)
-                    health_rating = (analysis.get("ratings", {}) or {}).get("health", "D")
-                    profitability_rating = (analysis.get("ratings", {}) or {}).get("profitability", "D")
-                    risk_level = (analysis.get("risk_assessment", {}) or {}).get("risk_level", "high")
-                    logger.debug(
-                        f"[{symbol}] 不符合稳健型标准 - "
-                        f"健康:{health_score:.1f}/{health_rating}, "
-                        f"盈利:{profitability_rating}, 风险:{risk_level} [trace_id={trace_id}]"
-                    )
+                    if data_mode != "daily_basic":
+                        health_score = (analysis.get("scores", {}) or {}).get("health", 0)
+                        health_rating = (analysis.get("ratings", {}) or {}).get("health", "D")
+                        profitability_rating = (analysis.get("ratings", {}) or {}).get("profitability", "D")
+                        risk_level = (analysis.get("risk_assessment", {}) or {}).get("risk_level", "high")
+                        logger.debug(
+                            f"[{symbol}] 不符合稳健型标准 - "
+                            f"健康:{health_score:.1f}/{health_rating}, "
+                            f"盈利:{profitability_rating}, 风险:{risk_level} [trace_id={trace_id}]"
+                        )
                     continue
 
                 stock_scores.append(score_row)
@@ -546,21 +664,14 @@ def _select_stable_stocks(
                 logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
                 continue
 
-        # 按最终评分排序
-        stock_scores.sort(key=lambda x: x["score"], reverse=True)
-        selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-        score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-        self._pending_scores = score_list
-        self._pending_diagnostics = {
-            "mode": "traditional",
-            "selection_kind": "stable",
-            "as_of_yyyymmdd": str(as_of_yyyymmdd),
-            "candidate_count": int(len(self.stock_pool)),
-            "scored_count": int(len(stock_scores)),
-            "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-        }
-        self._pending_used_supervised = False
+        selected_stocks = _finalize_traditional_lane_selection(
+            self,
+            stock_scores=stock_scores,
+            selection_kind="stable",
+            as_of_yyyymmdd=str(as_of_yyyymmdd),
+            stock_pool_size=len(self.stock_pool),
+            offline_mode=offline_mode,
+        )
 
         logger.info(
             f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 "
@@ -600,14 +711,12 @@ def _select_trend_stocks(
 
         as_of_yyyymmdd = self._get_as_of_yyyymmdd()
         offline_mode = bool(self._uses_daily_basic_fundamental_only())
-        local_feats = self._compute_local_market_features_from_snapshots(
-            symbols=[str(s) for s in self.stock_pool],
-            as_of_yyyymmdd=as_of_yyyymmdd,
+        local_feats = _normalize_local_market_features(
+            self._compute_local_market_features_from_snapshots(
+                symbols=[str(s) for s in self.stock_pool],
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
         )
-        if not local_feats.empty and "symbol" in local_feats.columns:
-            local_feats = local_feats.copy()
-            local_feats["symbol"] = local_feats["symbol"].astype(str)
-            local_feats = local_feats.set_index("symbol", drop=False)
 
         for symbol in self.stock_pool:
             try:
@@ -621,80 +730,35 @@ def _select_trend_stocks(
                 if analysis is None:
                     continue
 
-                # 趋势型偏好：成长性、技术趋势
-                scores = analysis.get("scores", {})
-                growth_score = scores.get("growth", 0)
-
-                data_mode = str(
-                    analysis.get("data_mode")
-                    or ("daily_basic" if offline_mode else "comprehensive")
+                data_mode = _resolve_lane_data_mode(
+                    analysis=analysis,
+                    offline_mode=offline_mode,
                 )
-
-                # 成长性要求：仅在 comprehensive 可用时启用；daily_basic-only 用技术趋势兜底
-                if data_mode != "daily_basic" and growth_score <= 70:
-                    logger.debug(
-                        f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
-                        f"[trace_id={trace_id}]"
-                    )
+                score_row = _build_trend_lane_score_row(
+                    self,
+                    symbol=sym,
+                    analysis=analysis,
+                    data_mode=data_mode,
+                    local_feats=local_feats,
+                    trace_id=trace_id,
+                )
+                if score_row is None:
                     continue
 
-                # 获取技术指标
-                try:
-                    indicators = self._get_basic_technical_indicators(symbol)
-
-                    # 趋势型技术筛选：上升趋势+动量指标
-                    rsi = indicators.get("rsi", 50)
-                    macd_signal = indicators.get("macd_signal", 0)
-                    ma_trend = indicators.get("ma_trend", "neutral")
-
-                    # 技术条件：RSI在30-70区间，MACD金叉，均线上升
-                    tech_confirmed = 30 < rsi < 70 and macd_signal > 0 and ma_trend == "up"
-
-                    if not tech_confirmed:
-                        logger.debug(
-                            f"[{symbol}] 技术趋势不确认 - "
-                            f"RSI:{rsi:.1f}, MACD:{macd_signal:.2f}, "
-                            f"MA趋势:{ma_trend} [trace_id={trace_id}]"
-                        )
-                        continue
-
-                except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as tech_error:
-                    logger.debug(
-                        f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
-                    )
-                    continue
-
-                stock_scores.append(
-                    _build_trend_score_row(
-                        symbol=sym,
-                        analysis=analysis,
-                        growth_score=growth_score,
-                        data_mode=data_mode,
-                        rsi=float(rsi),
-                        ma_trend=str(ma_trend),
-                        local_feats=local_feats,
-                    )
-                )
+                stock_scores.append(score_row)
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
                 logger.error(f"计算股票 {symbol} 时出错 [trace_id={trace_id}]: {e}")
                 continue
 
-        # 按最终评分排序
-        stock_scores.sort(key=lambda x: x["score"], reverse=True)
-        selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-        score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-        self._pending_scores = score_list
-        self._pending_diagnostics = {
-            "mode": "traditional",
-            "selection_kind": "trend",
-            "as_of_yyyymmdd": str(as_of_yyyymmdd),
-            "candidate_count": int(len(self.stock_pool)),
-            "scored_count": int(len(stock_scores)),
-            "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-        }
-        self._pending_used_supervised = False
+        selected_stocks = _finalize_traditional_lane_selection(
+            self,
+            stock_scores=stock_scores,
+            selection_kind="trend",
+            as_of_yyyymmdd=str(as_of_yyyymmdd),
+            stock_pool_size=len(self.stock_pool),
+            offline_mode=offline_mode,
+        )
 
         logger.info(
             f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 "
@@ -747,9 +811,9 @@ def _select_opportunistic_stocks(
                 if analysis is None:
                     continue
 
-                data_mode = str(
-                    analysis.get("data_mode")
-                    or ("daily_basic" if offline_mode else "comprehensive")
+                data_mode = _resolve_lane_data_mode(
+                    analysis=analysis,
+                    offline_mode=offline_mode,
                 )
 
                 stock_scores.append(
@@ -764,21 +828,14 @@ def _select_opportunistic_stocks(
                 logger.error(f"分析股票 {symbol} 基本面时出错 [trace_id={trace_id}]: {e}")
                 continue
 
-        # 按最终评分排序
-        stock_scores.sort(key=lambda x: x["score"], reverse=True)
-        selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-
-        score_list = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
-        self._pending_scores = score_list
-        self._pending_diagnostics = {
-            "mode": "traditional",
-            "selection_kind": "opportunistic",
-            "as_of_yyyymmdd": str(as_of_yyyymmdd),
-            "candidate_count": int(len(self.stock_pool)),
-            "scored_count": int(len(stock_scores)),
-            "fundamental_data_mode": "daily_basic" if offline_mode else "comprehensive",
-        }
-        self._pending_used_supervised = False
+        selected_stocks = _finalize_traditional_lane_selection(
+            self,
+            stock_scores=stock_scores,
+            selection_kind="opportunistic",
+            as_of_yyyymmdd=str(as_of_yyyymmdd),
+            stock_pool_size=len(self.stock_pool),
+            offline_mode=offline_mode,
+        )
 
         logger.info(
             f"机会型选股完成，选中 {len(selected_stocks)} 只股票 "

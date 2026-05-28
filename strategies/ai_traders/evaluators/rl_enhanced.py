@@ -33,6 +33,24 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = logging.getLogger(__name__)
 
+RL_ENHANCED_ENV_CHECK_EXCEPTIONS = (TypeError, ValueError, AttributeError)
+RL_ENHANCED_EVALUATION_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+)
+RL_ENHANCED_COLLECTION_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+RL_ENHANCED_DF_TO_DICT_EXCEPTIONS = (TypeError, ValueError, AttributeError)
+
 
 def _extract_metric_overrides(
     config: EvaluationConfig,
@@ -51,7 +69,7 @@ def _extract_metric_overrides(
     for key in (
         "profitability_after_fee",
         "turnover_cost_ratio",
-        "avg_monthly_return_20d",
+        "offline_eval_window_average_return_20d",
         "profitable_month_ratio_20d",
     ):
         value = merged.get(key)
@@ -69,7 +87,7 @@ def _is_gym_env(env: Any) -> bool:
         return False
     try:
         return isinstance(env, gym.Env)  # type: ignore[name-defined]
-    except Exception:
+    except RL_ENHANCED_ENV_CHECK_EXCEPTIONS:
         return False
 
 
@@ -225,7 +243,7 @@ def evaluate_rl_enhanced(
         logger.info(f"强化学习增强评估完成，平均奖励: {mean_reward:.4f} ± {std_reward:.4f}")
         return result
 
-    except Exception as e:
+    except RL_ENHANCED_EVALUATION_EXCEPTIONS as e:
         logger.error(f"RL增强评估失败: {e}")
         return _create_fallback_result(config, model_or_engine, str(e))
 
@@ -361,7 +379,7 @@ def _collect_episode_data_enhanced(
             portfolio_values.extend(episode_portfolio)
             trades.extend(episode_trades)
 
-    except Exception as e:
+    except RL_ENHANCED_COLLECTION_EXCEPTIONS as e:
         logger.warning(f"数据收集失败: {e}")
 
     # 转换为DataFrame
@@ -525,7 +543,9 @@ def _calculate_rl_enhanced_metrics(
         annualized_return=annualized_return,
         cumulative_return=cumulative_return,
         profitability_after_fee=float(metric_overrides.get("profitability_after_fee") or 0.0),
-        avg_monthly_return_20d=float(metric_overrides.get("avg_monthly_return_20d") or 0.0),
+        offline_eval_window_average_return_20d=float(
+            metric_overrides.get("offline_eval_window_average_return_20d") or 0.0
+        ),
         alpha=alpha,
         # RISK类指标
         volatility=volatility,
@@ -586,7 +606,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
         records = df.to_dict("records")
         # 确保返回类型为 list[dict[str, Any]]
         return [{str(k): v for k, v in record.items()} for record in records]
-    except Exception as e:
+    except RL_ENHANCED_DF_TO_DICT_EXCEPTIONS as e:
         logger.warning(f"DataFrame转换失败: {e}")
         return []
 

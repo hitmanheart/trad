@@ -19,7 +19,7 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.checks.random_usage_report import _bucket_for_path  # type: ignore
+from tools.checks.random_usage_report import _bucket_for_path
 
 _METRIC_KEYS = {
     "accuracy",
@@ -93,6 +93,8 @@ def scan_file(repo_root: Path, path: Path) -> list[Violation]:
         keys: list[str] = []
         suspicious_value = False
         for k, v in zip(node.keys, node.values, strict=False):
+            if k is None:
+                continue
             sk = _extract_string_key(k)
             if sk is None:
                 continue
@@ -101,7 +103,8 @@ def scan_file(repo_root: Path, path: Path) -> list[Violation]:
             if _is_number_const(v):
                 # Ignore pure "empty/default metrics" dicts that are all zeros/ones.
                 # We only fail on non-trivial hardcoded numeric metrics (e.g. 0.85).
-                val = float(getattr(v, "value", 0.0))  # type: ignore[arg-type]
+                const_value = v.value if isinstance(v, ast.Constant) else None
+                val = float(const_value) if isinstance(const_value, (int, float)) else 0.0
                 if val not in (0.0, 1.0):
                     suspicious_value = True
                 keys.append(sk)
