@@ -15,79 +15,13 @@ from zservices.training.rl_training_runtime import (
 from zservices.training.rl_training_runtime_metadata import _apply_completed_manifest_metadata
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 from zservices.training.rl_training_runtime_promotion import (
-    _apply_training_release_gate as _apply_training_release_gate_impl,
+    _apply_training_release_gate,
     _build_model_gate_metric_breakdown,
     _evaluate_promotion_decision,
     _resolve_eval_profitability_after_fee_20d_equivalent,
     _resolve_gate_rolling_20d_profitability_after_fee,
     _resolve_model_gate_profile,
 )
-
-
-def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:
-    out = dict(summary or {})
-    rolling_p50 = out.get("rolling_20d_profitability_after_fee_p50")
-    if isinstance(rolling_p50, (int, float)):
-        rolling_ready = True
-    else:
-        rolling_ready = False
-    rolling_mean = (
-        out.get("rolling_20d_profitability_after_fee")
-        if isinstance(out.get("rolling_20d_profitability_after_fee"), dict)
-        else {}
-    )
-    mean_value = rolling_mean.get("mean") if isinstance(rolling_mean, dict) else None
-    if not rolling_ready:
-        if isinstance(mean_value, (int, float)):
-            out["rolling_20d_profitability_after_fee_p50"] = float(mean_value)
-            rolling_ready = True
-        else:
-            trader_windows = out.get("trader_window_eval_summaries")
-            window_20d = trader_windows.get("window_20d") if isinstance(trader_windows, dict) else {}
-            window_20d_profitability = (
-                window_20d.get("profitability_after_fee") if isinstance(window_20d, dict) else None
-            )
-            if not isinstance(window_20d_profitability, (int, float)):
-                window_20d_profitability = out.get("fixed_window_profitability_after_fee_20d")
-            if not isinstance(window_20d_profitability, (int, float)):
-                window_20d_profitability = out.get("profitability_after_fee")
-            if isinstance(window_20d_profitability, (int, float)):
-                value = float(window_20d_profitability)
-                out["rolling_20d_profitability_after_fee_p50"] = value
-                out["rolling_20d_profitability_after_fee"] = {"mean": value}
-                rolling_ready = True
-    trader_windows = out.get("trader_window_eval_summaries")
-    if isinstance(trader_windows, dict) and not isinstance(out.get("trader_window_band_eval_summaries"), dict):
-        band_summaries: dict[str, dict[str, Any]] = {}
-        band_sources = {
-            "band_5d": ("window_10d", 5),
-            "band_10d": ("window_20d", 10),
-            "band_20d": ("window_60d", 20),
-            "band_60d": ("window_60d", 60),
-        }
-        for band_key, (window_key, window_days) in band_sources.items():
-            window_summary = trader_windows.get(window_key) if isinstance(trader_windows, dict) else None
-            if not isinstance(window_summary, dict):
-                continue
-            band_summary = dict(window_summary)
-            band_summary.setdefault("window_days", int(window_days))
-            band_summaries[band_key] = band_summary
-        if band_summaries:
-            out["trader_window_band_eval_summaries"] = band_summaries
-    return out
-
-
-def _apply_training_release_gate(**kwargs: Any) -> dict[str, Any]:
-    challenger_summary = _ensure_gate_rolling_20d(kwargs.get("challenger_summary"))
-    incumbent_candidate = kwargs.get("incumbent_candidate")
-    if isinstance(incumbent_candidate, dict):
-        incumbent_candidate = dict(incumbent_candidate)
-        incumbent_candidate["summary"] = _ensure_gate_rolling_20d(
-            incumbent_candidate.get("summary") if isinstance(incumbent_candidate.get("summary"), dict) else {}
-        )
-    kwargs["challenger_summary"] = challenger_summary
-    kwargs["incumbent_candidate"] = incumbent_candidate
-    return _apply_training_release_gate_impl(**kwargs)
 
 
 def test_normalize_reward_mode_defaults_to_formal_and_rejects_unknown() -> None:
@@ -829,13 +763,13 @@ def test_resolve_model_gate_profile_distinguishes_all_four_traders() -> None:
 
 def test_resolve_model_gate_profile_defaults_to_v2_for_formal_lane_versions() -> None:
     expected = {
-        "stable": ("stable_model_gate_v2", 1.0),
-        "trend": ("trend_model_gate_v2", 1.5),
-        "opportunistic": ("opportunistic_model_gate_v2", 2.5),
-        "explorer": ("explorer_model_gate_v2", 1.0),
+        "stable": ("stable_model_gate_v2", 1.0, 0.0, 8.0),
+        "trend": ("trend_model_gate_v2", 1.5, 0.0, 10.0),
+        "opportunistic": ("opportunistic_model_gate_v2", 2.5, 16.0, 8.0),
+        "explorer": ("explorer_model_gate_v2", 1.0, 0.0, 0.0),
     }
 
-    for trader_type, (profile_id, score_delta_min) in expected.items():
+    for trader_type, (profile_id, score_delta_min, secondary_weight, tertiary_weight) in expected.items():
         profile = _resolve_model_gate_profile(
             challenger_summary={"trader_type": trader_type},
             release_gate_version="unified_champion_replace_gate_v1",
@@ -847,6 +781,9 @@ def test_resolve_model_gate_profile_defaults_to_v2_for_formal_lane_versions() ->
             assert (profile.get("window_metric_keys") or {}).get("primary") == "band_5d"
             assert (profile.get("window_metric_keys") or {}).get("secondary") == "band_10d"
             assert (profile.get("window_metric_keys") or {}).get("tertiary") == "band_20d"
+        score_weights = profile.get("score_weights") or {}
+        assert score_weights["secondary_window_profitability_after_fee"] == pytest.approx(secondary_weight)
+        assert score_weights["tertiary_window_profitability_after_fee"] == pytest.approx(tertiary_weight)
         thresholds = profile.get("thresholds") or {}
         assert thresholds["score_delta_min"] == pytest.approx(score_delta_min)
 
@@ -1995,6 +1932,85 @@ def test_apply_training_release_gate_marks_incumbent_without_window_summaries_in
     assert "incumbent_secondary_window_profitability_missing" in diagnostic_flags
     assert "incumbent_tertiary_window_profitability_missing" in diagnostic_flags
     assert "max_drawdown_gate_skipped_due_to_missing_primary_window_metrics" in diagnostic_flags
+
+
+def test_apply_training_release_gate_v2_treats_secondary_and_tertiary_windows_as_auxiliary_only() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.58,
+            "rolling_20d_profitability_after_fee_p50": 0.12,
+            "recent_profitability_after_fee": 0.06,
+            "max_drawdown_mean": -0.08,
+            "risk_adjusted_return_mean": 1.12,
+            "win_rate_mean": 0.61,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_5d": {
+                    "profitability_after_fee": 0.60,
+                    "rolling_20d_profitability_after_fee_p50": 0.12,
+                    "max_drawdown_mean": -0.08,
+                    "risk_adjusted_return_mean": 1.12,
+                    "win_rate_mean": 0.61,
+                    "turnover_cost_ratio": 0.0010,
+                },
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.36,
+                "rolling_20d_profitability_after_fee_p50": 0.08,
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.82,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0012,
+                "trader_window_eval_summaries": {
+                    "window_5d": {
+                        "profitability_after_fee": 0.36,
+                        "rolling_20d_profitability_after_fee_p50": 0.08,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.82,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0012,
+                    },
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    hard_failures = list(model_breakdown.get("hard_failures") or [])
+    diagnostic_flags = list(model_breakdown.get("diagnostic_flags") or [])
+    secondary_score = model_breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    tertiary_score = model_breakdown.get("tertiary_window_profitability_after_fee_score") or {}
+    assert bool(decision.get("model_gate_passed")) is True
+    assert float(secondary_score.get("max_score") or 0.0) == pytest.approx(0.0)
+    assert float(tertiary_score.get("max_score") or 0.0) == pytest.approx(8.0)
+    assert "challenger_secondary_window_profitability_missing" not in hard_failures
+    assert "challenger_tertiary_window_profitability_missing" not in hard_failures
+    assert "challenger_secondary_window_profitability_missing" in diagnostic_flags
+    assert "challenger_tertiary_window_profitability_missing" in diagnostic_flags
 
 
 def test_resolve_eval_profitability_after_fee_20d_equivalent_preserves_explicit_source() -> None:

@@ -754,6 +754,11 @@
   - 新增 `_resolve_metadata_identity(...)`；
   - 把 no-data / with-data 两条分支中重复的 metadata `key + start/end` 解析收为同层 helper；
   - `storage_mode` 判定、global_versioned version key、date-based start/end 归一化语义保持不变。
+- `P2-M4`
+  - 已在同文件落地第四步最小收口；
+  - 新增 `_get_snapshot_path_spec(...)` 与 `_get_snapshot_scan_spec(...)`；
+  - 把 `_get_snapshot_rel_path(...)`、`_get_dual_storage_spec(...)`、`_list_snapshot_trade_dates(...)` 共享的 snapshot 路径/文件名事实收为同层 helper；
+  - 所有既有 snapshot 相对路径、dual-storage snapshot 读取路径、按文件名扫描交易日的规则保持不变。
 - 当前明确保持不变：
   - 正式入口函数名；
   - 落盘路径；

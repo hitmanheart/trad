@@ -1436,6 +1436,7 @@
      - `band_10d = 8-12d`
      - `band_20d = 18-22d`
      - `band_60d = 55-65d`
+   - 其中 `band_10d / band_60d` 仅做辅助参考，不再作为缺窗硬拦截；在正式 `v2 model_gate_profile` 中，它们也不再承担拦门分值，只保留解释和诊断展示。
    - `fixed_window_profitability_after_fee_20d` 下调为 legacy 兼容解释
    - 人话：
      - 现在主门只看“完整 eval 窗里这位 trader 的 rolling 20d 费后收益中位数/均值”，不再回退到 20 个交易日等效收益；

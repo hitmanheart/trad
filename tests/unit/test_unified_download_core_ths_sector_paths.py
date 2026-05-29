@@ -60,3 +60,10 @@ def test_snapshot_ths_daily_path_uses_sector_ths_daily_daily_yyyymmdd_file() -> 
         core._get_snapshot_rel_path(data_type=DataType.THS_DAILY, trade_date="20260228")
         == "sector/ths_daily/daily/20260228_ths_daily.csv"
     )
+
+
+def test_snapshot_scan_spec_matches_ths_daily_snapshot_contract() -> None:
+    mod = importlib.import_module("zservices.data.core.unified_download_core")
+    rel_dir, pat = mod.UnifiedDataDownloadCore._get_snapshot_scan_spec(DataType.THS_DAILY)
+    assert rel_dir == "sector/ths_daily/daily"
+    assert pat.match("20260228_ths_daily.csv")

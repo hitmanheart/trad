@@ -1053,40 +1053,62 @@ class UnifiedDataDownloadCore(UnifiedManager):
             "batch_size": batch_size,
         }
 
-    def _get_snapshot_rel_path(self, *, data_type: DataType, trade_date: str) -> str:
-        """date snapshot 的相对路径（相对于 data_root=/.../unified/raw）。"""
+    @staticmethod
+    def _get_snapshot_path_spec(data_type: DataType) -> tuple[str, str] | None:
         if data_type == DataType.STOCK:
-            return f"stock/stock_daily/daily/{trade_date}_stock_daily.csv"
+            return "stock/stock_daily/daily", "{trade_date}_stock_daily.csv"
         if data_type == DataType.STOCK_FUNDAMENTAL:
-            return f"stock/fundamental/daily/{trade_date}_fundamental.csv"
+            return "stock/fundamental/daily", "{trade_date}_fundamental.csv"
         if data_type == DataType.SHARE_CAPITAL:
-            return f"stock/share_capital/daily/{trade_date}_share_capital.csv"
+            return "stock/share_capital/daily", "{trade_date}_share_capital.csv"
         if data_type == DataType.INDEX_DAILY:
-            return f"index/daily/{trade_date}_index_daily.csv"
+            return "index/daily", "{trade_date}_index_daily.csv"
         if data_type == DataType.FUND_DATA:
-            return f"fund/flow/fund_flow_{trade_date}.csv"
+            return "fund/flow", "fund_flow_{trade_date}.csv"
         if data_type == DataType.ENHANCED_MONEY_FLOW:
-            return f"fund/moneyflow/{trade_date}_moneyflow.csv"
+            return "fund/moneyflow", "{trade_date}_moneyflow.csv"
         if data_type == DataType.DRAGON_TIGER_LIST:
-            return f"dragon_tiger/{trade_date}_dragon_tiger.csv"
+            return "dragon_tiger", "{trade_date}_dragon_tiger.csv"
         if data_type == DataType.INSTITUTIONAL_FLOW:
-            return f"fund/institutional_flow/daily/{trade_date}_institutional_flow.csv"
+            return "fund/institutional_flow/daily", "{trade_date}_institutional_flow.csv"
         if data_type == DataType.STK_LIMIT:
-            return f"stock/stk_limit/daily/{trade_date}_stk_limit.csv"
+            return "stock/stk_limit/daily", "{trade_date}_stk_limit.csv"
         if data_type == DataType.SUSPEND:
-            return f"stock/suspend/daily/{trade_date}_suspend.csv"
+            return "stock/suspend/daily", "{trade_date}_suspend.csv"
         if data_type == DataType.ADJ_FACTOR:
-            return f"stock/adj_factor/daily/{trade_date}_adj_factor.csv"
+            return "stock/adj_factor/daily", "{trade_date}_adj_factor.csv"
         if data_type == DataType.MARGIN:
-            return f"stock/margin/daily/{trade_date}_margin.csv"
+            return "stock/margin/daily", "{trade_date}_margin.csv"
         if data_type == DataType.THS_DAILY:
-            # SSOT: 同花顺板块日行情按日快照存储到 sector/ths_daily/daily/{YYYYMMDD}_ths_daily.csv
-            return f"sector/ths_daily/daily/{trade_date}_ths_daily.csv"
+            return "sector/ths_daily/daily", "{trade_date}_ths_daily.csv"
         if data_type == DataType.MONEYFLOW_IND_THS:
-            return f"sector/moneyflow_ind_ths/daily/{trade_date}_moneyflow_ind_ths.csv"
+            return "sector/moneyflow_ind_ths/daily", "{trade_date}_moneyflow_ind_ths.csv"
         if data_type == DataType.MONEYFLOW_CNT_THS:
-            return f"sector/moneyflow_cnt_ths/daily/{trade_date}_moneyflow_cnt_ths.csv"
-        raise ValueError(f"unsupported snapshot data_type: {data_type}")
+            return "sector/moneyflow_cnt_ths/daily", "{trade_date}_moneyflow_cnt_ths.csv"
+        return None
+
+    @classmethod
+    def _get_snapshot_scan_spec(cls, data_type: DataType) -> tuple[str, re.Pattern[str]] | None:
+        spec = cls._get_snapshot_path_spec(data_type)
+        if spec is None:
+            return None
+
+        rel_dir, file_name_template = spec
+        pattern = "^" + re.escape(file_name_template).replace(
+            re.escape("{trade_date}"),
+            r"(\d{8})",
+        ) + "$"
+        return rel_dir, re.compile(pattern)
+
+    @classmethod
+    def _get_snapshot_rel_path(cls, *, data_type: DataType, trade_date: str) -> str:
+        """date snapshot 的相对路径（相对于 data_root=/.../unified/raw）。"""
+        spec = cls._get_snapshot_path_spec(data_type)
+        if spec is None:
+            raise ValueError(f"unsupported snapshot data_type: {data_type}")
+        rel_dir, file_name_template = spec
+        file_name = file_name_template.format(trade_date=trade_date)
+        return f"{rel_dir}/{file_name}"
 
     def _get_period_rel_path(self, *, data_type: DataType, period: str) -> str:
         """period snapshot 的相对路径（相对于 data_root=/.../unified/raw）。"""
@@ -1368,7 +1390,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
         """双存储（date snapshot -> symbol 派生）规格定义。"""
         if data_type == DataType.STOCK:
             return {
-                "snapshot_rel_path": lambda td: f"stock/stock_daily/daily/{td}_stock_daily.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.STOCK,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"stock/stock_daily/symbol/{sym}_stock_daily.csv",
                 "symbol_col": "symbol",
                 "date_col": "trade_date",
@@ -1376,7 +1401,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.STOCK_FUNDAMENTAL:
             return {
-                "snapshot_rel_path": lambda td: f"stock/fundamental/daily/{td}_fundamental.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.STOCK_FUNDAMENTAL,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"stock/fundamental/{sym}_fundamental.csv",
                 "symbol_col": "ts_code",
                 "date_col": "trade_date",
@@ -1384,7 +1412,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.SHARE_CAPITAL:
             return {
-                "snapshot_rel_path": lambda td: f"stock/share_capital/daily/{td}_share_capital.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.SHARE_CAPITAL,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"stock/share_capital/symbol/{sym}_share_capital.csv",
                 "symbol_col": "symbol",
                 "date_col": "date",
@@ -1392,7 +1423,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.INDEX_DAILY:
             return {
-                "snapshot_rel_path": lambda td: f"index/daily/{td}_index_daily.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.INDEX_DAILY,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"index/daily/{sym}_daily.csv",
                 "symbol_col": "symbol",
                 "date_col": "date",
@@ -1404,7 +1438,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.INSTITUTIONAL_FLOW:
             return {
-                "snapshot_rel_path": lambda td: f"fund/institutional_flow/daily/{td}_institutional_flow.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.INSTITUTIONAL_FLOW,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"fund/institutional_flow/symbol/{sym}_institutional_flow.csv",
                 "symbol_col": "ts_code",
                 "date_col": "trade_date",
@@ -1413,7 +1450,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.ENHANCED_MONEY_FLOW:
             return {
-                "snapshot_rel_path": lambda td: f"fund/moneyflow/{td}_moneyflow.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.ENHANCED_MONEY_FLOW,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"fund/moneyflow/{sym}_moneyflow.csv",
                 "symbol_col": "symbol",
                 "date_col": "date",
@@ -1421,7 +1461,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
             }
         if data_type == DataType.ADJ_FACTOR:
             return {
-                "snapshot_rel_path": lambda td: f"stock/adj_factor/daily/{td}_adj_factor.csv",
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.ADJ_FACTOR,
+                    trade_date=td,
+                ),
                 "symbol_rel_path": lambda sym: f"stock/adj_factor/symbol/{sym}_adj_factor.csv",
                 "symbol_col": "symbol",
                 "date_col": "date",
@@ -1431,49 +1474,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     def _list_snapshot_trade_dates(self, *, data_type: DataType, start_date: str, end_date: str) -> list[str]:
         """从 snapshot 目录扫描可用日期（基于文件名），并按范围过滤。"""
-        import re
-
         start_yyyymmdd = start_date.replace("-", "")
         end_yyyymmdd = end_date.replace("-", "")
 
-        if data_type == DataType.STOCK:
-            rel_dir = "stock/stock_daily/daily"
-            pat = re.compile(r"^(\d{8})_stock_daily\.csv$")
-        elif data_type == DataType.STOCK_FUNDAMENTAL:
-            rel_dir = "stock/fundamental/daily"
-            pat = re.compile(r"^(\d{8})_fundamental\.csv$")
-        elif data_type == DataType.SHARE_CAPITAL:
-            rel_dir = "stock/share_capital/daily"
-            pat = re.compile(r"^(\d{8})_share_capital\.csv$")
-        elif data_type == DataType.INSTITUTIONAL_FLOW:
-            rel_dir = "fund/institutional_flow/daily"
-            pat = re.compile(r"^(\d{8})_institutional_flow\.csv$")
-        elif data_type == DataType.INDEX_DAILY:
-            rel_dir = "index/daily"
-            pat = re.compile(r"^(\d{8})_index_daily\.csv$")
-        elif data_type == DataType.ENHANCED_MONEY_FLOW:
-            rel_dir = "fund/moneyflow"
-            pat = re.compile(r"^(\d{8})_moneyflow\.csv$")
-        elif data_type == DataType.STK_LIMIT:
-            rel_dir = "stock/stk_limit/daily"
-            pat = re.compile(r"^(\d{8})_stk_limit\.csv$")
-        elif data_type == DataType.SUSPEND:
-            rel_dir = "stock/suspend/daily"
-            pat = re.compile(r"^(\d{8})_suspend\.csv$")
-        elif data_type == DataType.ADJ_FACTOR:
-            rel_dir = "stock/adj_factor/daily"
-            pat = re.compile(r"^(\d{8})_adj_factor\.csv$")
-        elif data_type == DataType.MARGIN:
-            rel_dir = "stock/margin/daily"
-            pat = re.compile(r"^(\d{8})_margin\.csv$")
-        elif data_type == DataType.MONEYFLOW_IND_THS:
-            rel_dir = "sector/moneyflow_ind_ths/daily"
-            pat = re.compile(r"^(\d{8})_moneyflow_ind_ths\.csv$")
-        elif data_type == DataType.MONEYFLOW_CNT_THS:
-            rel_dir = "sector/moneyflow_cnt_ths/daily"
-            pat = re.compile(r"^(\d{8})_moneyflow_cnt_ths\.csv$")
-        else:
+        scan_spec = self._get_snapshot_scan_spec(data_type)
+        if scan_spec is None:
             return []
+        rel_dir, pat = scan_spec
 
         d = self.data_root / rel_dir
         if not d.exists():

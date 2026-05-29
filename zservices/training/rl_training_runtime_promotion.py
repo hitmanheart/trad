@@ -389,7 +389,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
             "profile_id": "stable_model_gate_v1" if use_v1 else "stable_model_gate_v2",
             "score_weights": {
                 "primary_window_profitability_after_fee": 34.0,
-                "secondary_window_profitability_after_fee": 16.0,
+                "secondary_window_profitability_after_fee": 16.0 if use_v1 else 0.0,
                 "tertiary_window_profitability_after_fee": 8.0,
                 "long_horizon_profitability_after_fee": 15.0 if use_v1 else 0.0,
                 "recent_horizon_profitability_after_fee": 0.0,
@@ -441,7 +441,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
             "profile_id": "trend_model_gate_v1" if use_v1 else "trend_model_gate_v2",
             "score_weights": {
                 "primary_window_profitability_after_fee": 26.0,
-                "secondary_window_profitability_after_fee": 24.0,
+                "secondary_window_profitability_after_fee": 24.0 if use_v1 else 0.0,
                 "tertiary_window_profitability_after_fee": 10.0,
                 "long_horizon_profitability_after_fee": 10.0 if use_v1 else 0.0,
                 "recent_horizon_profitability_after_fee": 0.0,
@@ -538,8 +538,8 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
             "profile_id": "explorer_model_gate_v1" if use_v1 else "explorer_model_gate_v2",
             "score_weights": {
                 "primary_window_profitability_after_fee": 32.0,
-                "secondary_window_profitability_after_fee": 16.0,
-                "tertiary_window_profitability_after_fee": 10.0,
+                "secondary_window_profitability_after_fee": 16.0 if use_v1 else 0.0,
+                "tertiary_window_profitability_after_fee": 10.0 if use_v1 else 0.0,
                 "long_horizon_profitability_after_fee": 12.0 if use_v1 else 0.0,
                 "recent_horizon_profitability_after_fee": 0.0,
                 "max_drawdown": 10.0,
@@ -1643,10 +1643,16 @@ def _apply_training_release_gate(
             _append_unique_reason(diagnostic_flags, "incumbent_rolling_20d_profitability_after_fee_missing")
         for required_label in ("primary", "secondary", "tertiary"):
             if not bool(challenger_window_coverage.get(required_label)):
-                _append_unique_reason(
-                    hard_failures,
-                    f"challenger_{required_label}_window_profitability_missing",
-                )
+                if required_label == "primary":
+                    _append_unique_reason(
+                        hard_failures,
+                        f"challenger_{required_label}_window_profitability_missing",
+                    )
+                else:
+                    _append_unique_reason(
+                        diagnostic_flags,
+                        f"challenger_{required_label}_window_profitability_missing",
+                    )
             if not bool(incumbent_window_coverage.get(required_label)):
                 _append_unique_reason(
                     diagnostic_flags,
