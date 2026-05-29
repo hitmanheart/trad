@@ -26,6 +26,10 @@ from . import DataUpdateScheduler, DataUpdateSchedulerConfig
 configure_logging()
 logger = get_logger(__name__)
 
+SCHEDULER_TCP_PROBE_EXCEPTIONS = (OSError,)
+SCHEDULER_HEARTBEAT_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
+SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS = (OSError, TypeError, ValueError, RuntimeError)
+
 
 def _iso_utc_now() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -57,7 +61,7 @@ def _probe_tcp(*, host: str, port: int, timeout_seconds: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, int(port)), timeout=float(timeout_seconds)):
             return True
-    except Exception:
+    except SCHEDULER_TCP_PROBE_EXCEPTIONS:
         return False
 
 
@@ -100,7 +104,7 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
                 int(log_stats.get("removed_files", 0) or 0),
                 int(log_stats.get("reclaimed_bytes", 0) or 0),
             )
-    except Exception:
+    except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS:
         pass
     targets: list[tuple[Path, str]] = [
         (Path("/app/reports/governance"), "governance_report_*.json"),
@@ -118,9 +122,9 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
                         continue
                     p.unlink()
                     removed += 1
-                except Exception:
+                except OSError:
                     continue
-        except Exception:
+        except OSError:
             continue
     if removed:
         logger.info("workspace artifacts purged: removed=%d retention_days=%d", removed, retention_days)
@@ -142,7 +146,7 @@ def main() -> int:
                     started_at_utc=str(getattr(scheduler, "scheduler_started_at_utc", started) or started),
                     boot_id=str(getattr(scheduler, "scheduler_boot_id", "") or ""),
                 )
-            except Exception:
+            except SCHEDULER_HEARTBEAT_EXCEPTIONS:
                 # 只影响可观测性，不影响调度器主语义
                 pass
             # Plan B: emit probe alerts + purge old alert SSOT (best-effort; must not block).
@@ -157,7 +161,7 @@ def main() -> int:
                           )
                       )
                       last_purge_day = day
-            except Exception:
+            except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS:
                   pass
 
             time.sleep(20)

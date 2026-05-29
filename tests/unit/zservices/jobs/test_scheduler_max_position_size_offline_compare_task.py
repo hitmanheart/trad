@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -15,10 +19,10 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkeypatch) -> None:
+def test_scheduler_max_position_size_offline_compare_task_writes_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.max_position_size_offline_compare_service as svc
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, Any]:
         assert kwargs["window_end"] == "2026-03-06"
         assert kwargs["position_sizes"] == ["0.10", "0.15", "0.20", "0.25", "0.30"]
         assert kwargs["account_snapshot_root"] == "runtime_data/accounting"

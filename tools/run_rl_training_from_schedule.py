@@ -67,7 +67,9 @@ _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _OPTIMIZATION_LANES = {"baseline", "algo_tune", "reward_candidate"}
 _FORMALIZED_REWARD_CANDIDATE_PACK_IDS = {
     "stable_reward_regression_v2",
+    "trend_reward_regression_v1",
     "opportunistic_reward_regression_v2a1",
+    "explorer_reward_regression_v1_1",
 }
 
 RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS = (

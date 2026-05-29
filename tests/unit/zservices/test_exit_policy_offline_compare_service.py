@@ -6,8 +6,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
 
-def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(tmp_path, monkeypatch) -> None:
+import pytest
+
+
+def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import exit_policy_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -26,13 +34,16 @@ def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(tmp_path, 
 
     assert out.get("status") == "error"
     assert out.get("reason") == "exit_policy_compare_plan_root_points_to_formal_root"
-    error = out.get("error") or {}
+    error = cast(dict[str, Any], out.get("error") or {})
     assert error.get("parameter") == "plan_root_off"
     assert error.get("protected_root") == "formal_trading_plan_root"
     assert not (tmp_path / "reports" / "trader_plans").exists()
 
 
-def test_exit_policy_offline_compare_rejects_formal_accounting_root_child(tmp_path, monkeypatch) -> None:
+def test_exit_policy_offline_compare_rejects_formal_accounting_root_child(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import exit_policy_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -51,19 +62,22 @@ def test_exit_policy_offline_compare_rejects_formal_accounting_root_child(tmp_pa
 
     assert out.get("status") == "error"
     assert out.get("reason") == "exit_policy_compare_plan_root_points_to_formal_root"
-    error = out.get("error") or {}
+    error = cast(dict[str, Any], out.get("error") or {})
     assert error.get("parameter") == "plan_root_on"
     assert error.get("protected_root") == "formal_accounting_root"
     assert not (tmp_path / "runtime_data" / "accounting").exists()
 
 
-def test_exit_policy_offline_compare_report_contains_usage_contract(tmp_path, monkeypatch) -> None:
+def test_exit_policy_offline_compare_report_contains_usage_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import exit_policy_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
 
     class _Calendar:
-        def get_trading_days(self, start_date, end_date):  # noqa: ANN001
+        def get_trading_days(self, start_date: str, end_date: str) -> Any:
             class _Result:
                 trading_days = ["2026-03-04", "2026-03-05", "2026-03-06"]
 

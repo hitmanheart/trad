@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
+import pytest
 
 
 def _write_stock_daily_csv(path: Path) -> None:
@@ -23,25 +26,29 @@ def _write_stock_daily_csv(path: Path) -> None:
     df.to_csv(path, index=False)
 
 
-def test_local_loader_stock_daily_lru_cache_reduces_read_csv(monkeypatch, tmp_path: Path) -> None:
+def test_local_loader_stock_daily_lru_cache_reduces_read_csv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     # Enable a small cache explicitly for this test.
     os.environ["LOCAL_LOADER_STOCK_DAILY_LRU_MAX"] = "8"
 
     from trad_data.sources.local import local_loader as local_loader_mod
     from trad_data.sources.local.local_loader import LocalLoader
+    local_loader_any = cast(Any, local_loader_mod)
 
     csv_file = tmp_path / "stock" / "stock_daily" / "symbol" / "000001.SZ_stock_daily.csv"
     _write_stock_daily_csv(csv_file)
 
     # Count read_csv calls inside the module.
-    calls = {"n": 0}
-    orig = local_loader_mod.pd.read_csv
+    calls: dict[str, int] = {"n": 0}
+    orig = local_loader_any.pd.read_csv
 
-    def _wrapped_read_csv(*args, **kwargs):  # type: ignore[no-untyped-def]
+    def _wrapped_read_csv(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
-        return orig(*args, **kwargs)
+        read_csv: Callable[..., Any] = orig
+        return read_csv(*args, **kwargs)
 
-    monkeypatch.setattr(local_loader_mod.pd, "read_csv", _wrapped_read_csv)
+    monkeypatch.setattr(local_loader_any.pd, "read_csv", _wrapped_read_csv)
 
     loader = LocalLoader(data_root=tmp_path)
 

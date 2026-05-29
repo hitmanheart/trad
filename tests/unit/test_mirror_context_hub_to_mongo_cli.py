@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/mirror_context_hub_to_mongo.py")
     spec = importlib.util.spec_from_file_location("mirror_context_hub_to_mongo", path)
     assert spec is not None and spec.loader is not None
@@ -20,15 +23,18 @@ def _load_module():
     return module
 
 
-def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         calls["generate"] = kwargs
         return {"assets": [{"key": "review_case_pack"}], "topic_indexes": []}
 
-    def _fake_mirror(**kwargs):
+    def _fake_mirror(**kwargs: Any) -> dict[str, Any]:
         calls["mirror"] = kwargs
         return {
             "collection": "context_hub_asset_index",
@@ -52,8 +58,11 @@ def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(capsys, monkeypatch
     assert "Mongo 只保存可重建索引元数据" in captured
 
 
-def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
     class _FakeClient:
@@ -66,15 +75,15 @@ def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(capsys, mon
     collection = object()
     client = _FakeClient()
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         calls["generate"] = kwargs
         return {"assets": [], "topic_indexes": []}
 
-    def _fake_get_collection(**kwargs):
+    def _fake_get_collection(**kwargs: Any) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return client, collection
 
-    def _fake_mirror(**kwargs):
+    def _fake_mirror(**kwargs: Any) -> dict[str, Any]:
         calls["mirror"] = kwargs
         return {
             "collection": kwargs["collection_name"],

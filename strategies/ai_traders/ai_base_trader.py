@@ -4,13 +4,25 @@ from typing import Any
 
 import pandas as pd
 
+_OPTIONAL_SB3_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
+_PREDICT_FALLBACK_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
+_UPDATE_WEIGHTS_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
+_AUTO_SAVE_BEST_EFFORT_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
+_MODEL_SAVE_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
+_MODEL_LOAD_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
+_MODEL_METADATA_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
+_MODEL_LIST_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
+_MODEL_DELETE_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError, OSError)
+_MODEL_EVALUATION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
+_MODEL_SELECTION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
+
 # stable_baselines3 是可选依赖：
 # - 生产/训练环境通常会安装；
 # - 但在部分“只跑计划生成/治理/CI 单测”的环境里可能缺失。
 # 缺失时允许导入通过（让不依赖 RL 的链路可运行），真正用到 RL 算法时再在调用点失败并显式报错。
 try:  # pragma: no cover - depends on optional external dependency
     from stable_baselines3.common.base_class import BaseAlgorithm
-except Exception:  # pragma: no cover
+except _OPTIONAL_SB3_IMPORT_EXCEPTIONS:  # pragma: no cover
     BaseAlgorithm = Any  # type: ignore[assignment]
 
 from share.interfaces import IModelArtifactStore
@@ -151,7 +163,7 @@ class BaseEnvTrader(IExpertModel):
             # 转换为标准化的ExpertPrediction格式
             return self._convert_to_expert_prediction(prediction_result, features)
 
-        except Exception as e:
+        except _PREDICT_FALLBACK_EXCEPTIONS as e:
             logger.error(f"专家预测失败 {self.trader_id}: {e}")
             # 返回保守的默认预测
             return create_expert_prediction(
@@ -223,7 +235,7 @@ class BaseEnvTrader(IExpertModel):
 
             return True
 
-        except Exception as e:
+        except _UPDATE_WEIGHTS_EXCEPTIONS as e:
             logger.error(f"更新模型权重失败 {self.trader_id}: {e}")
             return False
 
@@ -462,7 +474,7 @@ class BaseEnvTrader(IExpertModel):
 
                     logger.debug(f"历史残留候选模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
 
-                except Exception as eval_e:
+                except _MODEL_EVALUATION_EXCEPTIONS as eval_e:
                     logger.warning(f"历史残留候选模型 {i} 评估失败: {eval_e}")
                     model_evaluations.append(
                         {
@@ -523,7 +535,7 @@ class BaseEnvTrader(IExpertModel):
 
             return best_model, selection_details
 
-        except Exception as e:
+        except _MODEL_SELECTION_EXCEPTIONS as e:
             logger.error(f"历史残留模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
             # 异常情况下选择第一个模型
             return models[0], {
@@ -547,7 +559,7 @@ class BaseEnvTrader(IExpertModel):
 
         try:
             self.save_model(metadata=metadata or {})
-        except Exception as e:
+        except _AUTO_SAVE_BEST_EFFORT_EXCEPTIONS as e:
             logger.warning(f"交易器 {self.trader_id} 训练后自动保存失败: {e!s}")
 
     def save_model(
@@ -585,7 +597,7 @@ class BaseEnvTrader(IExpertModel):
             logger.info(f"交易器 {self.trader_id} 模型保存成功: {save_id}")
             return result
 
-        except Exception as e:
+        except _MODEL_SAVE_EXCEPTIONS as e:
             logger.error(f"交易器 {self.trader_id} 模型保存失败: {e}")
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
@@ -619,7 +631,7 @@ class BaseEnvTrader(IExpertModel):
         except ModelNotFoundError:
             logger.warning(f"交易器 {self.trader_id} 的模型 {load_id} 未找到")
             return False
-        except Exception as e:
+        except _MODEL_LOAD_EXCEPTIONS as e:
             logger.error(f"交易器 {self.trader_id} 模型加载失败: {e}")
             return False
 
@@ -641,7 +653,7 @@ class BaseEnvTrader(IExpertModel):
 
             models = self._artifact_store.list_models(prefix=load_id)
             return models[0] if models else None
-        except Exception as e:
+        except _MODEL_METADATA_EXCEPTIONS as e:
             logger.error(f"获取模型元数据失败: {e}")
             return None
 
@@ -662,7 +674,7 @@ class BaseEnvTrader(IExpertModel):
                     result[key] = dict(item)
             return result
 
-        except Exception as e:
+        except _MODEL_LIST_EXCEPTIONS as e:
             logger.error(f"列出已保存模型失败: {e}")
             return {}
 
@@ -681,7 +693,7 @@ class BaseEnvTrader(IExpertModel):
             )
             return False
 
-        except Exception as e:
+        except _MODEL_DELETE_EXCEPTIONS as e:
             logger.error(f"交易器 {self.trader_id} 模型删除失败: {e}")
             return False
 

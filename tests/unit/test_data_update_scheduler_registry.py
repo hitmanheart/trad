@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 
-def test_data_update_scheduler_registry_set_get_reset():
+def test_data_update_scheduler_registry_set_get_reset() -> None:
     from zservices.jobs.data_update_scheduler import (
         DataUpdateScheduler,
         DataUpdateSchedulerConfig,

@@ -9,6 +9,40 @@ import pandas as pd
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 
 logger = logging.getLogger(__name__)
+_TREND_GENERATE_SIGNAL_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    RuntimeError,
+    ZeroDivisionError,
+)
+_TREND_SIGNAL_CALCULATION_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    RuntimeError,
+    ZeroDivisionError,
+)
+_TREND_MACD_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    RuntimeError,
+)
+_TREND_COMBINE_SIGNAL_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    RuntimeError,
+    ZeroDivisionError,
+)
 
 
 class TrendTrader(TraderRuntimeBase):
@@ -236,7 +270,7 @@ class TrendTrader(TraderRuntimeBase):
                 extra_fields=dict(final_signal),
             )
 
-        except Exception as e:
+        except _TREND_GENERATE_SIGNAL_EXCEPTIONS as e:
             logger.error(f"生成交易信号时发生错误: {e}")
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
@@ -286,7 +320,7 @@ class TrendTrader(TraderRuntimeBase):
                 else:
                     signals["price_trend"] = 0.0  # 震荡
 
-        except Exception as e:
+        except _TREND_SIGNAL_CALCULATION_EXCEPTIONS as e:
             logger.error(f"计算趋势信号时发生错误: {e}")
             signals = {"ma_trend": 0.0, "price_trend": 0.0}
 
@@ -352,7 +386,7 @@ class TrendTrader(TraderRuntimeBase):
                     else:
                         signals["macd_momentum"] = 0.0
 
-        except Exception as e:
+        except _TREND_SIGNAL_CALCULATION_EXCEPTIONS as e:
             logger.error(f"计算动量信号时发生错误: {e}")
             signals = {"price_momentum": 0.0, "volume_momentum": 0.0, "macd_momentum": 0.0}
 
@@ -374,7 +408,7 @@ class TrendTrader(TraderRuntimeBase):
 
             return macd_line, macd_signal
 
-        except Exception as e:
+        except _TREND_MACD_EXCEPTIONS as e:
             logger.error(f"计算MACD时发生错误: {e}")
             return pd.Series(dtype=float), pd.Series(dtype=float)
 
@@ -436,7 +470,7 @@ class TrendTrader(TraderRuntimeBase):
                 "momentum_signals": momentum_signals,
             }
 
-        except Exception as e:
+        except _TREND_COMBINE_SIGNAL_EXCEPTIONS as e:
             logger.error(f"组合信号时发生错误: {e}")
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 

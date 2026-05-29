@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -22,7 +23,7 @@ def test_path_manager_testing_writes_to_test_unified(
     monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("TESTING", "true")
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     raw_dir = pm.get_data_dir("raw")
     assert str(raw_dir).replace("\\", "/").endswith("/test_unified/raw")
 
@@ -32,7 +33,7 @@ def test_get_data_dir_strips_double_unified(monkeypatch: pytest.MonkeyPatch, tmp
     monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("TESTING", "true")
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     a = pm.get_data_dir("raw")
     b = pm.get_data_dir("unified/raw")
     assert a == b

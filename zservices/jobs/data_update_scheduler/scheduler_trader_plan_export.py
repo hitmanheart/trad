@@ -22,6 +22,25 @@ BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+TRADE_EXECUTABILITY_SNAPSHOT_GATE_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+TRADER_PLAN_EXPORT_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+    json.JSONDecodeError,
+)
 
 
 def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
@@ -1205,7 +1224,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                         f"missing_keys={missing_keys}. "
                         f"{hint}"
                     )
-            except Exception as exc:
+            except TRADE_EXECUTABILITY_SNAPSHOT_GATE_EXCEPTIONS as exc:
                 if "trade_executability_snapshot_gate" not in (task.metadata or {}):
                     task.metadata["trade_executability_snapshot_gate"] = {
                         "enabled": True,
@@ -1603,7 +1622,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         )
         return True
 
-    except Exception as e:  # pragma: no cover - 防御性兜底
+    except TRADER_PLAN_EXPORT_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
         logger.error(f"[{trace_id}] Trader 计划导出任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

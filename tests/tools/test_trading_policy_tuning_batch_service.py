@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def test_trading_policy_tuning_batch_service_main(tmp_path: Path, monkeypatch) -> None:
+def test_trading_policy_tuning_batch_service_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_policy_tuning_batch_service as tool
 
     # Patch runtime outputs
@@ -27,7 +30,14 @@ def test_trading_policy_tuning_batch_service_main(tmp_path: Path, monkeypatch) -
     # Monkeypatch generator
     import zservices.trading.trading_plan_offline_evaluation_service as svc
 
-    def _fake_report(*, plan_root: str, horizon_trading_days: int, window_end: str | None = None, write: bool = False, tuning=None):
+    def _fake_report(
+        *,
+        plan_root: str,
+        horizon_trading_days: int,
+        window_end: str | None = None,
+        write: bool = False,
+        tuning: object = None,
+    ) -> dict[str, Any]:
         return {
             "status": "ok",
             "summary": "fake",

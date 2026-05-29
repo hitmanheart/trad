@@ -1,4 +1,5 @@
 import unittest
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -13,16 +14,16 @@ from zservices.data.data_baseline_service import (
 class TestDataBaselineService(unittest.TestCase):
     """DataBaselineService test class"""
 
-    def test_singleton_instance(self):
+    def test_singleton_instance(self) -> None:
         """Test singleton instance"""
         service1 = get_data_baseline_service()
         service2 = get_data_baseline_service()
         assert service1 is service2
 
-    def test_set_custom_service(self):
+    def test_set_custom_service(self) -> None:
         """Test setting custom service instance"""
         # Reset service instance
-        set_data_baseline_service(None)
+        set_data_baseline_service(cast(Any, None))
         get_data_baseline_service()  # Call to ensure initialization
         custom_service = DataBaselineService()
         set_data_baseline_service(custom_service)
@@ -32,7 +33,11 @@ class TestDataBaselineService(unittest.TestCase):
     @patch("zservices.data.data_baseline_service.StockPoolManager")
     @patch("zservices.data.data_baseline_service.DataLoader")
     @unittest.skip("Skip network dependency test to avoid affecting coverage target")
-    def test_end_to_end_calculation(self, mock_data_loader_class, mock_stock_pool_manager_class):
+    def test_end_to_end_calculation(
+        self,
+        mock_data_loader_class: Mock,
+        mock_stock_pool_manager_class: Mock,
+    ) -> None:
         """End-to-end test for data baseline calculation"""
         # Setup mock data
         mock_stock_pool_manager = Mock()
@@ -41,7 +46,7 @@ class TestDataBaselineService(unittest.TestCase):
         mock_data_loader_class.return_value = mock_data_loader
 
         # Mock stock data
-        stock_data = pd.DataFrame(
+        _stock_data = pd.DataFrame(
             [
                 {
                     "symbol": "000001.SZ",

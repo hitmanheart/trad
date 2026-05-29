@@ -16,6 +16,14 @@ from pathlib import Path
 from typing import Any
 
 CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
+_RECOVERABLE_ACK_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 # --- 默认阈值（可回放、可解释；后续再用离线对照调参） ---
 # 若校准桶的保守下界(p10)很差，建议 exit；证据不足以 exit 时允许 reduce（止损护栏语义：宁可先降风险）。
@@ -196,7 +204,7 @@ def apply_exit_policy_to_signals(
                     status = "success"
                     reason = "ok"
                     ack_item_id = need_id
-            except Exception as exc:
+            except _RECOVERABLE_ACK_EXCEPTIONS as exc:
                 pending_ack = True
                 effective = "shadow"
                 status = "pending_ack"

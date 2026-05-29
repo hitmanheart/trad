@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -84,12 +85,13 @@ def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
         index_symbol=None,
         write=False,
     )
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    item = results.get("explorer__3") if isinstance(results.get("explorer__3"), dict) else {}
+    results = cast(dict[str, Any], report.get("results") if isinstance(report.get("results"), dict) else {})
+    result_item = results.get("explorer__3")
+    item = cast(dict[str, Any], result_item if isinstance(result_item, dict) else {})
 
     assert float(item.get("universe_drop_ratio") or 0.0) > 0.0
     assert int(item.get("universe_dropped_count") or 0) == 1
 
-    cand = item.get("candidate") if isinstance(item.get("candidate"), dict) else {}
-    cm = cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {}
+    cand = cast(dict[str, Any], item.get("candidate") if isinstance(item.get("candidate"), dict) else {})
+    cm = cast(dict[str, Any], cand.get("metrics") if isinstance(cand.get("metrics"), dict) else {})
     assert cm.get("success") is True

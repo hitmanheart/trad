@@ -7,14 +7,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
 from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.task_defs import TaskPriority
 
 
 def test_create_scheduled_task_keeps_default_metadata_for_plain_job(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
 
@@ -25,7 +30,7 @@ def test_create_scheduled_task_keeps_default_metadata_for_plain_job(
 
     scheduler._create_scheduled_task("daily_basic_update")
 
-    queue = scheduler.task_queues[TaskPriority.NORMAL]
+    queue = cast(Any, scheduler).task_queues[TaskPriority.NORMAL]
     assert len(queue) == 1
     task = queue[0]
     assert task.metadata["data_type"] == "stock"
@@ -34,8 +39,8 @@ def test_create_scheduled_task_keeps_default_metadata_for_plain_job(
 
 
 def test_create_scheduled_task_keeps_default_and_custom_metadata_for_special_job(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
 
@@ -46,7 +51,7 @@ def test_create_scheduled_task_keeps_default_and_custom_metadata_for_special_job
 
     scheduler._create_scheduled_task("weekly_governance_review")
 
-    queue = scheduler.task_queues[TaskPriority.NORMAL]
+    queue = cast(Any, scheduler).task_queues[TaskPriority.NORMAL]
     assert len(queue) == 1
     task = queue[0]
     assert task.metadata["data_type"] == "governance"

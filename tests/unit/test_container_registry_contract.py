@@ -38,7 +38,7 @@ def test_register_instance_and_resolve_by_string_key() -> None:
     inst = _Dummy(7)
     c.register_instance("dummy", inst, allow_override=True)
     assert c.is_registered("dummy") is True
-    got = c.resolve("dummy")
+    got: _Dummy = c.resolve("dummy")
     assert got is inst
     assert got.value == 7
 
@@ -55,8 +55,8 @@ def test_register_factory_singleton_returns_same_instance() -> None:
     )
 
     assert c.is_registered(_Dummy) is True
-    a = c.resolve(_Dummy)
-    b = c.resolve(_Dummy)
+    a: _Dummy = c.resolve(_Dummy)
+    b: _Dummy = c.resolve(_Dummy)
     assert a is b
     assert a.value == 3
 
@@ -73,7 +73,7 @@ def test_register_callable_by_string_key_singleton_returns_same_instance() -> No
         allow_override=True,
     )
 
-    a = c.resolve("dummy_string_singleton")
-    b = c.resolve("dummy_string_singleton")
+    a: _Dummy = c.resolve("dummy_string_singleton")
+    b: _Dummy = c.resolve("dummy_string_singleton")
     assert a is b
     assert a.value == 9

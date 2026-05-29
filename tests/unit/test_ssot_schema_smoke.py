@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 
-def _validate_offline_eval_minimal(obj: dict) -> list[str]:
+def _validate_offline_eval_minimal(obj: dict[str, Any]) -> list[str]:
     errs: list[str] = []
     if not isinstance(obj.get("run_id"), str) or not str(obj.get("run_id")).strip():
         errs.append("run_id")
@@ -26,7 +27,7 @@ def _validate_offline_eval_minimal(obj: dict) -> list[str]:
     return errs
 
 
-def _validate_promotion_evidence_minimal(obj: dict) -> list[str]:
+def _validate_promotion_evidence_minimal(obj: dict[str, Any]) -> list[str]:
     errs: list[str] = []
     if not isinstance(obj.get("run_id"), str) or not str(obj.get("run_id")).strip():
         errs.append("run_id")
@@ -92,7 +93,10 @@ def test_manual_review_item_id_contract_smoke() -> None:
     )
 
 
-def test_manual_review_optional_snapshots_includes_d1d2_when_present(tmp_path: Path, monkeypatch) -> None:
+def test_manual_review_optional_snapshots_includes_d1d2_when_present(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zui.services.manual_review_data_service import list_optional_review_snapshots
 
     monkeypatch.chdir(tmp_path)
@@ -131,5 +135,5 @@ def test_manual_review_optional_snapshots_includes_d1d2_when_present(tmp_path: P
         {"run_id": "x", "generated_at": "t", "window_end": "d"},
     ],
 )
-def test_offline_eval_schema_smoke_rejects_missing_fields(bad: dict) -> None:
+def test_offline_eval_schema_smoke_rejects_missing_fields(bad: dict[str, Any]) -> None:
     assert _validate_offline_eval_minimal(bad) != []

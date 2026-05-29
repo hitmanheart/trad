@@ -3,6 +3,7 @@
 # 文件职责：保护低风险延迟导入入口治理后的失败语义与轻量导出行为。
 
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -27,21 +28,24 @@ def test_zui_refresh_manager_resolver_prefers_unified_getter() -> None:
     from zui import utils
 
     module = ModuleType("fake_refresh_module")
-    module.get_unified_refresh_manager = lambda: "unified"
-    module.get_refresh_manager = lambda: "legacy"
+    module_any: Any = module
+    module_any.get_unified_refresh_manager = lambda: "unified"
+    module_any.get_refresh_manager = lambda: "legacy"
 
     getter = utils._resolve_refresh_manager_getter(module)
 
     assert getter() == "unified"
 
 
-def test_zservices_data_lazy_loader_keeps_clear_known_entrypoint(monkeypatch) -> None:
+def test_zservices_data_lazy_loader_keeps_clear_known_entrypoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.data as data_pkg
 
     class DummyUnifiedDataDownloadService:
         pass
 
-    def fake_import_module(module_name: str, package: str):
+    def fake_import_module(module_name: str, package: str) -> SimpleNamespace:
         assert module_name == ".unified_download_service"
         assert package == "zservices.data"
         return SimpleNamespace(UnifiedDataDownloadService=DummyUnifiedDataDownloadService)
@@ -53,13 +57,15 @@ def test_zservices_data_lazy_loader_keeps_clear_known_entrypoint(monkeypatch) ->
         data_pkg.__getattr__("MissingService")
 
 
-def test_zservices_jobs_lazy_loader_keeps_clear_known_entrypoint(monkeypatch) -> None:
+def test_zservices_jobs_lazy_loader_keeps_clear_known_entrypoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.jobs as jobs_pkg
 
     class DummyDataUpdateScheduler:
         pass
 
-    def fake_import_module(module_name: str, package: str):
+    def fake_import_module(module_name: str, package: str) -> SimpleNamespace:
         assert module_name == ".data_update_scheduler"
         assert package == "zservices.jobs"
         return SimpleNamespace(DataUpdateScheduler=DummyDataUpdateScheduler)

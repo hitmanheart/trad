@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 from zservices.data.trad_data_snapshot_runtime import build_snapshot_status, ensure_snapshot_ready
 
@@ -45,7 +48,10 @@ def test_build_snapshot_status_detects_stale_snapshot(tmp_path: Path) -> None:
     assert out["status"] == "stale"
 
 
-def test_ensure_snapshot_ready_refreshes_stale_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_snapshot_ready_refreshes_stale_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     host = tmp_path / "host"
     snapshot = tmp_path / "snapshot"
     status_path = tmp_path / "runtime_data" / "tmp" / "trad_data_snapshot_status_last.json"
@@ -71,13 +77,26 @@ def test_ensure_snapshot_ready_refreshes_stale_snapshot(tmp_path: Path, monkeypa
 
     assert out["status"] == "ready_after_refresh"
     assert json.loads(status_path.read_text(encoding="utf-8"))["status"] == "ready_after_refresh"
-    assert str((((out.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or "") == "20260323"
-    assert str((((out.get("snapshot") or {}).get("index_daily") or {}).get("latest_trade_date")) or "") == "20260323"
-    assert str((((out.get("snapshot") or {}).get("trading_calendar") or {}).get("max_trade_date")) or "") == "20260323"
+    snapshot_payload = cast(dict[str, Any], out.get("snapshot") or {})
+    assert (
+        str((cast(dict[str, Any], snapshot_payload.get("stock_daily") or {})).get("latest_trade_date") or "")
+        == "20260323"
+    )
+    assert (
+        str((cast(dict[str, Any], snapshot_payload.get("index_daily") or {})).get("latest_trade_date") or "")
+        == "20260323"
+    )
+    assert (
+        str((cast(dict[str, Any], snapshot_payload.get("trading_calendar") or {})).get("max_trade_date") or "")
+        == "20260323"
+    )
     assert out["calendar_in_sync"] is True
 
 
-def test_ensure_snapshot_ready_reports_host_not_ready(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_snapshot_ready_reports_host_not_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     host = tmp_path / "host"
     snapshot = tmp_path / "snapshot"
     status_path = tmp_path / "runtime_data" / "tmp" / "trad_data_snapshot_status_last.json"

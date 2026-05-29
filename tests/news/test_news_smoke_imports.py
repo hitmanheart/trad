@@ -4,6 +4,8 @@ Purpose: Smoke tests for news modules (importable; no network).
 """
 
 import importlib
+from collections.abc import Callable
+from typing import Any, cast
 
 
 def test_news_modules_importable() -> None:
@@ -21,12 +23,12 @@ def test_news_modules_importable() -> None:
 def test_news_loader_factories_return_classes() -> None:
     from news import loaders
 
-    factories = [
-        loaders.get_akshare_news_loader,
-        loaders.get_baidu_economic_loader,
-        loaders.get_cls_xinhua_loader,
-        loaders.get_eastmoney_news_loader,
-        loaders.get_nbs_news_loader,
+    factories: list[Callable[[], type[Any]]] = [
+        cast(Callable[[], type[Any]], loaders.get_akshare_news_loader),
+        cast(Callable[[], type[Any]], loaders.get_baidu_economic_loader),
+        cast(Callable[[], type[Any]], loaders.get_cls_xinhua_loader),
+        cast(Callable[[], type[Any]], loaders.get_eastmoney_news_loader),
+        cast(Callable[[], type[Any]], loaders.get_nbs_news_loader),
     ]
 
     for f in factories:
@@ -41,13 +43,15 @@ def test_news_loader_public_lazy_surface_is_explicit() -> None:
         "news.loaders.akshare_news_loader",
         "AkShareNewsLoader",
     )
-    assert loaders._load_loader_class("eastmoney").__name__ == "EastMoneyNewsLoader"
+    load_loader_class = cast(Any, loaders._load_loader_class)
+    assert load_loader_class("eastmoney").__name__ == "EastMoneyNewsLoader"
 
 
 def test_news_analyzer_public_lazy_surface_is_explicit() -> None:
     from news import analyzers
 
-    cls = analyzers.get_news_policy_analyzer()
+    get_news_policy_analyzer = cast(Any, analyzers.get_news_policy_analyzer)
+    cls = get_news_policy_analyzer()
     assert cls.__name__ == "NewsPolicyAnalyzer"
 
 

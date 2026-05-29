@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/query_context_hub_index.py")
     spec = importlib.util.spec_from_file_location("query_context_hub_index", path)
     assert spec is not None and spec.loader is not None
@@ -20,8 +23,11 @@ def _load_module():
     return module
 
 
-def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
     class _FakeClient:
@@ -34,11 +40,11 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(capsys, monkeypa
     client = _FakeClient()
     collection = object()
 
-    def _fake_get_collection(**kwargs):
+    def _fake_get_collection(**kwargs: Any) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return client, collection
 
-    def _fake_query(**kwargs):
+    def _fake_query(**kwargs: Any) -> list[dict[str, Any]]:
         calls["query"] = kwargs
         return [
             {
@@ -51,7 +57,7 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(capsys, monkeypa
             }
         ]
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> None:
         raise AssertionError("file fallback should not run when Mongo returns rows")
 
     monkeypatch.setattr(module, "get_context_hub_mongo_collection", _fake_get_collection)
@@ -70,21 +76,24 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(capsys, monkeypa
     assert "review review_case_pack exists required" in captured
 
 
-def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
     class _FakeClient:
         def close(self) -> None:
             calls["closed"] = True
 
-    def _fake_get_collection(**_kwargs):
+    def _fake_get_collection(**_kwargs: Any) -> tuple[_FakeClient, object]:
         return _FakeClient(), object()
 
-    def _fake_query(**_kwargs):
+    def _fake_query(**_kwargs: Any) -> list[dict[str, Any]]:
         return []
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         calls["generate"] = kwargs
         return {
             "assets": [
@@ -114,13 +123,16 @@ def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(capsys,
     assert "evaluation promotion_evidence missing required" in captured
 
 
-def test_query_context_hub_index_cli_file_only_skips_mongo(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_query_context_hub_index_cli_file_only_skips_mongo(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
 
-    def _fake_get_collection(**_kwargs):
+    def _fake_get_collection(**_kwargs: Any) -> None:
         raise AssertionError("Mongo should be skipped in file-only mode")
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {
             "assets": [
                 {

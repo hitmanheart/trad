@@ -7,9 +7,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 
-def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monkeypatch) -> None:
+def test_auto_promote_manifest_updates_registry_and_cleanup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
@@ -70,7 +76,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
             {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
         ],
     }
-    for item in manifest["models"]:
+    for item in cast(list[dict[str, Any]], manifest["models"]):
         (model_subdir / Path(str(item["model_path"])).name).write_text("new", encoding="utf-8")
 
     report = auto_promote_stock_selector_manifest(
@@ -97,7 +103,10 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(tmp_path: Path, monk
     assert (model_subdir / "stable__new.pkl").exists() is True
 
 
-def test_auto_promote_manifest_blocks_when_trader_missing(tmp_path: Path, monkeypatch) -> None:
+def test_auto_promote_manifest_blocks_when_trader_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest

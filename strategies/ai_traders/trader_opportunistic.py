@@ -15,6 +15,19 @@ import pandas as pd
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 
 logger = logging.getLogger(__name__)
+_OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS = (TypeError, ValueError)
+_OPPORTUNISTIC_METRICS_SNAPSHOT_EXCEPTIONS = (TypeError, ValueError)
+_OPPORTUNISTIC_METRICS_UPDATE_EXCEPTIONS = (TypeError, ValueError, AttributeError)
+_OPPORTUNISTIC_SIGNAL_CAST_EXCEPTIONS = (TypeError, ValueError)
+_OPPORTUNISTIC_HELD_SIGNAL_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    RuntimeError,
+    ZeroDivisionError,
+)
 
 
 class OpportunisticTrader(TraderRuntimeBase):
@@ -47,7 +60,7 @@ class OpportunisticTrader(TraderRuntimeBase):
         self._data_loader = data_loader
         try:
             self.position_size = float(self.COMPAT_POSITION_SIZE)
-        except Exception:
+        except _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS:
             self.position_size = 0.1
         self.position_size = float(max(0.0, min(1.0, self.position_size)))
 
@@ -77,7 +90,7 @@ class OpportunisticTrader(TraderRuntimeBase):
         """
         try:
             return dict(self.performance_metrics)
-        except Exception:
+        except _OPPORTUNISTIC_METRICS_SNAPSHOT_EXCEPTIONS:
             return {}
 
     def log_performance(self, metrics: dict[str, Any] | None = None, **kwargs: Any) -> None:
@@ -90,7 +103,7 @@ class OpportunisticTrader(TraderRuntimeBase):
                 self.performance_metrics.update(metrics)
             if kwargs:
                 self.performance_metrics.update({str(k): v for k, v in kwargs.items()})
-        except Exception:
+        except _OPPORTUNISTIC_METRICS_UPDATE_EXCEPTIONS:
             return
         logger.debug("opportunistic_performance_updated", extra={"metrics": dict(self.performance_metrics)})
 
@@ -113,12 +126,12 @@ class OpportunisticTrader(TraderRuntimeBase):
         a_raw = self._infer_signal_direction(ohlcv)
         try:
             a = int(a_raw)
-        except Exception:
+        except _OPPORTUNISTIC_SIGNAL_CAST_EXCEPTIONS:
             a = 0
 
         try:
             pos_size = float(getattr(self, "position_size", 0.0) or 0.0)
-        except Exception:
+        except _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS:
             pos_size = 0.0
         pos_size = float(max(0.0, min(1.0, pos_size)))
 
@@ -276,7 +289,7 @@ class OpportunisticTrader(TraderRuntimeBase):
                     reasoning_snapshot=reasoning_snapshot,
                     extra_fields={"raw": a_raw},
                 )
-            except Exception:
+            except _OPPORTUNISTIC_HELD_SIGNAL_EXCEPTIONS:
                 pass
 
         if a > 0:

@@ -350,6 +350,13 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
                         "window_20d": {"profitability_after_fee": 0.14},
                         "window_60d": {"profitability_after_fee": 0.16},
                     },
+                    "trader_window_band_eval_summaries": {
+                        "band_20d": {
+                            "profitability_mean": 0.15,
+                            "min_window_days": 18,
+                            "max_window_days": 22,
+                        }
+                    },
                 }
             },
             "metrics": {
@@ -450,3 +457,8 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
     hard_failures = list((row.get("new_model_gate_breakdown") or {}).get("hard_failures") or [])
     assert "incumbent_eval_profitability_after_fee_20d_equivalent_missing" not in hard_failures
     assert "incumbent_primary_window_missing" not in hard_failures
+    interpret = ((row.get("new_model_gate_breakdown") or {}).get("interpretability") or {})
+    assert float(interpret.get("incumbent_fixed_window_profitability_after_fee_20d") or 0.0) == 0.15
+    assert str(interpret.get("incumbent_fixed_window_profitability_after_fee_20d_source") or "") == (
+        "approx_window_profitability_after_fee_20d"
+    )

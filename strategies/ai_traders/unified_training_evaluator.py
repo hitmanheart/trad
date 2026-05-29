@@ -50,6 +50,15 @@ OPTIONAL_BACKTEST_IMPORT_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
+TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+)
 
 HAS_RL_SUPPORT = True
 
@@ -655,7 +664,7 @@ class UnifiedTrainingEvaluator:
                 ):
                     self._backtest_engine = BacktestEngine()
                 evaluator = self._backtest_engine
-            except Exception as exc:  # noqa: BLE001
+            except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as exc:
                 return self._build_failure_result(
                     request,
                     evaluator_mode="backtest",
@@ -904,7 +913,7 @@ class UnifiedTrainingEvaluator:
             response = EvaluationResponse(result=result, processing_time=duration)
             return response.result if return_result_only else response
 
-        except Exception as exc:  # noqa: BLE001
+        except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as exc:
             self.logger.error("评估过程出错: %s", exc)
             failed_type = getattr(config, "evaluator_type", EvaluatorType.SSOT)
             exc_str = str(exc)
@@ -1034,7 +1043,7 @@ class UnifiedTrainingEvaluator:
                     "UnifiedTrainingEvaluator.evaluate_rl_model_enhanced",
                 )
             return payload
-        except Exception as e:
+        except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as e:
             return {
                 "success": False,
                 "evaluator_type": "rl_unified",

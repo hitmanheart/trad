@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pandas as pd
 import pytest
 
@@ -33,7 +35,7 @@ def test_trading_env_factory_retires_legacy_real_trading_env() -> None:
     )
 
     with pytest.raises(RuntimeError, match="legacy_trading_env_retired:single_symbol_episode_v1"):
-        RLEnvironmentFactory().create_trading_env(config)
+        cast(Any, RLEnvironmentFactory)().create_trading_env(config)
 
 
 def test_trading_env_factory_allows_explicit_mock_after_legacy_retirement() -> None:
@@ -45,6 +47,6 @@ def test_trading_env_factory_allows_explicit_mock_after_legacy_retirement() -> N
         custom_params={"allow_mock_data": True},
     )
 
-    env = RLEnvironmentFactory().create_trading_env(config)
+    env = cast(Any, RLEnvironmentFactory)().create_trading_env(config)
 
     assert isinstance(env, MockTradingEnv)

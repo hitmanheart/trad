@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections import deque
 from types import SimpleNamespace
 
+import pytest
+
 from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.runner import get_runnable_tasks
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -16,7 +18,7 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, T
 
 
 class _Logger:
-    def info(self, *_args, **_kwargs) -> None:
+    def info(self, *_args: object, **_kwargs: object) -> None:
         return None
 
 
@@ -24,10 +26,12 @@ class _Scheduler:
     TaskStatus = TaskStatus
 
     def __init__(self, task: DataUpdateTask) -> None:
-        self.task_queues = {TaskPriority.LOW: deque([task])}
+        self.task_queues: dict[TaskPriority, deque[DataUpdateTask]] = {
+            TaskPriority.LOW: deque([task])
+        }
         self.config = SimpleNamespace(max_concurrent_tasks=1)
-        self.running_tasks = {}
-        self.completed_tasks = {}
+        self.running_tasks: dict[str, DataUpdateTask] = {}
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.logger = _Logger()
         self.persisted = 0
 
@@ -35,7 +39,9 @@ class _Scheduler:
         self.persisted += 1
 
 
-def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(monkeypatch) -> None:
+def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("SCHEDULER_EXECUTION_LANE", raising=False)
     task = DataUpdateTask(
         task_id="task-research",
@@ -59,7 +65,9 @@ def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(monkeypat
     assert scheduler.persisted == 1
 
 
-def test_get_runnable_tasks_allows_research_iofast_task_on_matching_lane(monkeypatch) -> None:
+def test_get_runnable_tasks_allows_research_iofast_task_on_matching_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("SCHEDULER_EXECUTION_LANE", "research_iofast")
     task = DataUpdateTask(
         task_id="task-research",

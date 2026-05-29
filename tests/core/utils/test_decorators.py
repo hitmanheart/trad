@@ -19,11 +19,11 @@ from zinfra.utils.decorators import timeit as timer_decorator
 class TestDecorators(unittest.TestCase):
     """Decorator functionality test"""
 
-    def test_timer_decorator_basic(self):
+    def test_timer_decorator_basic(self) -> None:
         """Test basic timer functionality"""
 
         @timer_decorator
-        def test_function():
+        def test_function() -> str:
             time.sleep(0.01)  # Simulate time-consuming operation
             return "test_result"
 
@@ -36,11 +36,11 @@ class TestDecorators(unittest.TestCase):
         output = captured_output.getvalue()
         self.assertIn("test_function", output)
 
-    def test_timer_decorator_with_args(self):
+    def test_timer_decorator_with_args(self) -> None:
         """Test timer for function with parameters"""
 
         @timer_decorator
-        def add_numbers(a, b):
+        def add_numbers(a: int, b: int) -> int:
             time.sleep(0.005)  # Simulate calculation
             return a + b
 
@@ -53,11 +53,11 @@ class TestDecorators(unittest.TestCase):
         output = captured_output.getvalue()
         self.assertIn("add_numbers", output)
 
-    def test_timer_decorator_exception_handling(self):
+    def test_timer_decorator_exception_handling(self) -> None:
         """Test timer when exception occurs"""
 
         @timer_decorator
-        def failing_function():
+        def failing_function() -> None:
             time.sleep(0.005)
             raise ValueError("Test exception")
 
@@ -73,11 +73,11 @@ class TestDecorators(unittest.TestCase):
         output = captured_output.getvalue()
         self.assertIn("failing_function", output)
 
-    def test_timer_decorator_return_none(self):
+    def test_timer_decorator_return_none(self) -> None:
         """Test timer for function returning None"""
 
         @timer_decorator
-        def void_function():
+        def void_function() -> None:
             time.sleep(0.005)
             # Return nothing
 

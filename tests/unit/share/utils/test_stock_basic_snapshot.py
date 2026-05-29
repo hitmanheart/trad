@@ -13,7 +13,7 @@ import pandas as pd
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 
 
-def _write_basic(path: Path, rows: list[dict]) -> None:
+def _write_basic(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(path, index=False)
 

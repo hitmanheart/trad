@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -15,10 +19,10 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatch) -> None:
+def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.team_gate_long_window_compare_service as svc
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, Any]:
         assert kwargs["sandbox_root"] == "temp/team_gate_apply_18m/run2"
         assert kwargs["start_date"] == "2026-02-02"
         assert kwargs["mode"] == "decision_fast"
@@ -67,7 +71,7 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
 
     ok = _Host()._execute_team_gate_long_window_compare(task, trace_id="t1")
     assert ok is True
-    meta = task.metadata.get("team_gate_long_window_compare") or {}
+    meta = cast(dict[str, Any], task.metadata.get("team_gate_long_window_compare") or {})
     assert meta.get("generated") is True
     assert meta.get("output_path") == "temp/team_gate_apply_18m/run2/final_summary.json"
     assert meta.get("start_date") == "2026-02-02"

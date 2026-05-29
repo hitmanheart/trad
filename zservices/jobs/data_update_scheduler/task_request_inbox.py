@@ -71,6 +71,14 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
 _DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload"}
 _RESET_CONFIRM_TEXT = "确认重置"
 _RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
+TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
 
 
 def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
@@ -1082,7 +1090,7 @@ def process_task_request_inbox(
             recent_hashes[payload_hash] = now_ts
             _move_file_best_effort(req_path, _processed_marker_path(p, rid))
 
-        except Exception as exc:
+        except TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS as exc:
             rejected += 1
             receipt = {
                 **norm,

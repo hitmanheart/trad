@@ -8,6 +8,16 @@ from config.unified_config_v2 import get_risk_management_config
 from share.exceptions import StrategyError as RiskException
 from zinfra.logging.log_config import get_audit_logger, get_logger
 
+_RECOVERABLE_RISK_INPUT_EXCEPTIONS = (
+    AttributeError,
+    json.JSONDecodeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 class RiskManager:
     """风险管理类，负责监控和控制交易风险。
@@ -98,7 +108,7 @@ class RiskManager:
                         applied[key] = int(v)
                     else:
                         applied[key] = float(v)
-                except Exception:
+                except (TypeError, ValueError, OverflowError):
                     continue
 
             if not applied:
@@ -119,9 +129,9 @@ class RiskManager:
                     str(p).replace("\\", "/"),
                     ",".join(sorted(list(applied.keys()))),
                 )
-            except Exception:
+            except _RECOVERABLE_RISK_INPUT_EXCEPTIONS:
                 pass
-        except Exception:
+        except _RECOVERABLE_RISK_INPUT_EXCEPTIONS:
             return
 
     def update_risk_parameters(self, params: dict):
@@ -254,7 +264,7 @@ class RiskManager:
             raw = self.config.get(key, self.risk_params.get(key, 0.0))
             try:
                 out[key] = float(raw)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 out[key] = 0.0
         return out
 
@@ -364,7 +374,7 @@ class RiskManager:
             }
             self.audit_logger.info(json.dumps(log_entry))
             self.logger.info(f"审计记录: {audit_type} - {status} - {message}")
-        except Exception as e:
+        except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
             self.logger.error(f"写入审计日志失败: {e!s}")
 
     def _update_portfolio_risk_score(self, portfolio: dict) -> float:
@@ -398,7 +408,7 @@ class RiskManager:
         try:
             normalized_assets = self._normalize_portfolio_assets(portfolio)
             risk_score = self._update_portfolio_risk_score(portfolio)
-        except Exception as exc:
+        except (AttributeError, TypeError, ValueError, KeyError) as exc:
             return {
                 "is_compliant": False,
                 "message": "检查组合风险限制失败",
@@ -411,7 +421,7 @@ class RiskManager:
 
         try:
             risk_limit = float(self.config.get("portfolio_risk_limit", 0.15))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return {
                 "is_compliant": False,
                 "message": "检查组合风险限制失败",
@@ -435,7 +445,7 @@ class RiskManager:
         if total_value > 0:
             try:
                 max_position_size = float(self.config.get("max_position_size", 0.2))
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return {
                     "is_compliant": False,
                     "message": "检查组合风险限制失败",
@@ -465,12 +475,12 @@ class RiskManager:
         """检查单资产风险限制"""
         try:
             safe_position_size = float(position_size)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return False, "风险检查失败: 非法仓位输入"
 
         try:
             max_position_size = float(self.config.get("max_position_size", 0.2))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return False, "风险检查失败: max_position_size 配置非法"
 
         if safe_position_size > max_position_size:
@@ -487,7 +497,7 @@ class RiskManager:
                         max_position_size,
                     )
                 )
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 return False, f"风险检查失败: 资产 {asset_id} 风控上限非法"
             if safe_position_size > asset_limit:
                 return (
@@ -510,12 +520,12 @@ class RiskManager:
         """检查止损止盈"""
         try:
             safe_current_price = float(current_price)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             safe_current_price = 0.0
 
         try:
             safe_entry_price = float(entry_price)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             self.logger.warning("止损止盈检查收到非法入场价，保持 hold")
             return "hold", safe_current_price
 
@@ -527,7 +537,7 @@ class RiskManager:
         try:
             raw_asset_params = self.asset_specific_risk.get(asset_id, {})
             asset_params = raw_asset_params if isinstance(raw_asset_params, dict) else {}
-        except Exception:
+        except (AttributeError, TypeError):
             asset_params = {}
 
         used_stop_loss_terminal_fallback = False
@@ -540,7 +550,7 @@ class RiskManager:
                     used_stop_loss_terminal_fallback = True
                     stop_loss_raw = 0.06
             stop_loss_threshold = float(stop_loss_raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             used_stop_loss_terminal_fallback = True
             stop_loss_threshold = 0.06
 
@@ -554,7 +564,7 @@ class RiskManager:
                     used_take_profit_terminal_fallback = True
                     take_profit_raw = 0.15
             take_profit_threshold = float(take_profit_raw)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             used_take_profit_terminal_fallback = True
             take_profit_threshold = 0.15
 
@@ -726,7 +736,7 @@ class RiskManager:
                     "paper_active_overrides": self._paper_active_override_diag,
                 },
             }
-        except Exception as e:
+        except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
             self.logger.error(f"计算风控限制失败: {e}")
             return {
                 "status": "error",
@@ -746,7 +756,7 @@ class RiskManager:
         try:
             v = float(value)  # type: ignore[arg-type]
             return v if v > 0.0 else None
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             return None
 
     def _calc_drawdown_bundle(self, market_data: dict) -> tuple[float, float, float, list[str]]:
@@ -821,7 +831,7 @@ class RiskManager:
             drawdown_component = max(dd_peak_score, dd_daily_score) if has_intraday_peak else dd_peak_score
             score = 0.45 * drawdown_component + 0.35 * loss_score + 0.20 * consec_score
             return float(max(0.0, min(1.0, score)))
-        except Exception:
+        except (TypeError, ValueError, OverflowError, ZeroDivisionError):
             return 1.0
 
     def set_expected_return(self, asset_id: str, expected_return: float):
@@ -904,7 +914,7 @@ class RiskManager:
         for asset_id, target_position in target_positions.items():
             try:
                 normalized_positions[str(asset_id)] = float(target_position)
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 normalized_positions[str(asset_id)] = 0.0
         return normalized_positions
 
@@ -918,11 +928,11 @@ class RiskManager:
                 raise ValueError(f"asset_data 非法: {asset_id}")
             try:
                 value = float(asset_data.get("value", 0.0) or 0.0)
-            except Exception as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"asset_value 非法: {asset_id}") from exc
             try:
                 volatility = float(asset_data.get("volatility", 0.1) or 0.1)
-            except Exception as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"asset_volatility 非法: {asset_id}") from exc
             normalized_assets.append(
                 {
@@ -1046,13 +1056,13 @@ class RiskManager:
                             ensure_ascii=False,
                         ),
                     )
-                except Exception:
+                except _RECOVERABLE_RISK_INPUT_EXCEPTIONS:
                     self.audit_logger.info("institutional_flow risk assessment recorded")
 
             self.logger.info(f"机构资金流风险评估完成，风险等级: {risk_level}")
             return risk_assessment
 
-        except Exception as e:
+        except (AttributeError, TypeError, ValueError, KeyError) as e:
             self.logger.error(f"机构资金流风险评估失败: {e}")
             return {
                 "error": str(e),
@@ -1079,7 +1089,7 @@ class RiskManager:
 
             return min(total_exposure, 1.0)  # 限制在0-1之间
 
-        except Exception as e:
+        except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
             self.logger.error(f"计算机构暴露度失败: {e}")
             return 0.0
 

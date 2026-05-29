@@ -506,6 +506,13 @@ def _call_trading_plan_evidence_renderer(name: str, /, *args: Any, **kwargs: Any
     return getattr(_mod, name)(*args, **kwargs)
 
 
+def _call_trading_plan_seat_state_readout(name: str, /, *args: Any, **kwargs: Any) -> Any:
+    """Canonical thin wrapper: keep seat-state helper imports on trading_plan_page.py."""
+    from zui.pages.trading_plan_page_modules import trading_plan_page_seat_state_readouts as _mod
+
+    return getattr(_mod, name)(*args, **kwargs)
+
+
 def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
     return _call_trading_plan_evidence_renderer("_build_d1_observation_contract_brief", diagnostics)
 
@@ -705,11 +712,23 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     return _call_trading_plan_evidence_renderer("_build_position_sizing_reason_sheet", full_plan)
 
 
+def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    return _call_trading_plan_evidence_renderer("_build_h2_soft_gate_ui_readout", full_plan)
+
+
+def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
+    return _call_trading_plan_evidence_renderer(
+        "render_plan_evidence",
+        full_plan=full_plan,
+        expected_trader_types=expected_trader_types,
+    )
+
+
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
     row: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return _call_trading_plan_evidence_renderer(
+    return _call_trading_plan_seat_state_readout(
         "_build_single_trader_seat_state_action_readout",
         trader_name,
         row,
@@ -719,35 +738,39 @@ def _build_single_trader_seat_state_action_readout(
 def _build_team_trader_seat_state_action_rows(
     window_by_trader: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_seat_state_action_rows", window_by_trader)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
 
 
 def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_held_add_summary_line", action_rows)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
     action_rows: list[dict[str, Any]] | None,
 ) -> list[dict[str, str]]:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
     rows: list[dict[str, Any]] | None,
 ) -> str:
-    return _call_trading_plan_evidence_renderer("_build_team_trader_held_reasoning_alert_summary_line", rows)
+    return _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+
+
+def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
+    return _call_trading_plan_seat_state_readout("_build_signal_held_snapshot_brief", row)
 
 
 def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:

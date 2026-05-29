@@ -41,6 +41,14 @@ _LAST_CALL_TIME = time.time()
 _GLOBAL_CALL_INTERVAL = 60 / 450  # 450 calls per minute
 _GLOBAL_MAX_CALLS_PER_MINUTE = 450
 _OFFLINE_NOTICE_SENT = False
+_RECOVERABLE_SAVE_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class UnifiedMapper:
@@ -478,7 +486,7 @@ class TushareLoaderHeavyMixin:
                 df.to_csv(file_path, index=False, encoding="utf-8")
                 logger.info(f"Saved {data_type} data to {file_path} ({len(df)} rows)")
 
-        except Exception as e:
+        except _RECOVERABLE_SAVE_EXCEPTIONS as e:
             logger.error(f"Failed to save share capital data: {e}")
             raise RuntimeError(
                 "Failed to save share capital data while save_to_file=True.",

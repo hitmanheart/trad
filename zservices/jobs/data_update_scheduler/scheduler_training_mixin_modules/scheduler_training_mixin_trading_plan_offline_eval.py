@@ -25,6 +25,24 @@ BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+OFFLINE_EVAL_BACKFILL_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
@@ -92,7 +110,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
             }
         )
         return diag
-    except Exception as exc:
+    except OFFLINE_EVAL_BACKFILL_EXCEPTIONS as exc:
         diag.update(
             {
                 "ran": True,
@@ -794,7 +812,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
         )
         return True
 
-    except Exception as exc:  # pragma: no cover
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata["trading_plan_offline_eval"] = {
             "generated": False,
             "error": str(exc),

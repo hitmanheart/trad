@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
-from typing import Any
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/rebuild_trad_data_asset_index.py")
     spec = importlib.util.spec_from_file_location("rebuild_trad_data_asset_index", path)
     assert spec is not None and spec.loader is not None
@@ -20,11 +23,14 @@ def _load_module():
     return module
 
 
-def test_rebuild_trad_data_asset_index_cli_defaults_to_dry_run(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_rebuild_trad_data_asset_index_cli_defaults_to_dry_run(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
-    def _fake_rebuild(**kwargs):
+    def _fake_rebuild(**kwargs: Any) -> dict[str, Any]:
         calls["rebuild"] = kwargs
         return {
             "source_root": "trad_data/unified",
@@ -48,8 +54,11 @@ def test_rebuild_trad_data_asset_index_cli_defaults_to_dry_run(capsys, monkeypat
     assert "upserted_count 0" in captured
 
 
-def test_rebuild_trad_data_asset_index_cli_write_mongo_opens_collection(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_rebuild_trad_data_asset_index_cli_write_mongo_opens_collection(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: dict[str, Any] = {}
 
     class _FakeClient:
@@ -58,11 +67,11 @@ def test_rebuild_trad_data_asset_index_cli_write_mongo_opens_collection(capsys, 
 
     collection = object()
 
-    def _fake_get_collection(**kwargs):
+    def _fake_get_collection(**kwargs: Any) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return _FakeClient(), collection
 
-    def _fake_rebuild(**kwargs):
+    def _fake_rebuild(**kwargs: Any) -> dict[str, Any]:
         calls["rebuild"] = kwargs
         return {
             "source_root": "trad_data/unified",
@@ -88,8 +97,11 @@ def test_rebuild_trad_data_asset_index_cli_write_mongo_opens_collection(capsys, 
     assert "upserted_count 2" in captured
 
 
-def test_rebuild_trad_data_asset_index_cli_reconcile_returns_nonzero_on_mismatch(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_rebuild_trad_data_asset_index_cli_reconcile_returns_nonzero_on_mismatch(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
 
     class _FakeClient:
         def close(self) -> None:

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
+_SELL_SUMMARY_MEAN_EXCEPTIONS = (TypeError, ValueError, ZeroDivisionError)
+
 
 def _build_empty_sell_execution_summary() -> dict[str, Any]:
     return {
@@ -232,7 +234,7 @@ def _build_sell_execution_summary_payload(stats: dict[str, Any] | None) -> dict[
             if count <= 0:
                 return None
             return float(float(stats_eff.get(sum_key) or 0.0) / float(count))
-        except Exception:
+        except _SELL_SUMMARY_MEAN_EXCEPTIONS:
             return None
 
     return {

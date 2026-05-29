@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -18,11 +22,14 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 class _Scheduler:
     def __init__(self) -> None:
         self.logger = logging.getLogger("test_scheduler_trader_plan_export_cloud_review")
-        self.completed_tasks = {}
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.config = SimpleNamespace(history_dir="runtime_data/history")
 
 
-def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(tmp_path, monkeypatch) -> None:
+def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
@@ -54,7 +61,7 @@ def test_execute_trader_plan_export_triggers_paper_trading_window_cloud_review(t
 
     captured: dict[str, object] = {}
 
-    def _fake_cloud_review(**kwargs):  # type: ignore[no-untyped-def]
+    def _fake_cloud_review(**kwargs: Any) -> dict[str, str]:
         captured.update(kwargs)
         return {"status": "ok", "review_scene": "paper_trading_window"}
 

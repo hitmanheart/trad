@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from zservices.preflight.cache_governance_inventory_service import DEFAULT_SCAN_ROOTS, generate_cache_governance_inventory
 
 
-def test_cache_governance_inventory_detects_cache_mechanisms(tmp_path) -> None:
+def test_cache_governance_inventory_detects_cache_mechanisms(tmp_path: Path) -> None:
     root = tmp_path
     pkg = root / "zservices" / "demo"
     pkg.mkdir(parents=True)

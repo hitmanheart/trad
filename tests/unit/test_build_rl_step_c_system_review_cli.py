@@ -9,9 +9,14 @@ from __future__ import annotations
 import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _pytest.capture import CaptureFixture
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_rl_step_c_system_review.py")
     spec = importlib.util.spec_from_file_location("build_rl_step_c_system_review", path)
     assert spec is not None and spec.loader is not None
@@ -21,10 +26,13 @@ def _load_module():
     return module
 
 
-def test_build_rl_step_c_system_review_cli_defaults_and_output(monkeypatch, capsys) -> None:
+def test_build_rl_step_c_system_review_cli_defaults_and_output(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: CaptureFixture[str],
+) -> None:
     module = _load_module()
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         assert kwargs["field"] == "selection_scores_raw"
         return {
             "field": "selection_scores_raw",

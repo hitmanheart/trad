@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 
 def _write_ssot_symbol_daily(path: Path, *, close_value: float) -> None:
@@ -59,7 +60,10 @@ def _write_legacy_symbol_daily(path: Path, *, close_value: float) -> None:
     df.to_csv(path, index=False, encoding="utf-8")
 
 
-def test_tushare_loader_prefer_local_hard_error_on_legacy_exact(monkeypatch, tmp_path: Path) -> None:
+def test_tushare_loader_prefer_local_hard_error_on_legacy_exact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from trad_data.sources.tushare.tushare_config import TushareConfig
     from trad_data.sources.tushare.tushare_loader import TushareLoader
 
@@ -80,7 +84,10 @@ def test_tushare_loader_prefer_local_hard_error_on_legacy_exact(monkeypatch, tmp
         assert "000001.SZ_daily.csv" in msg
 
 
-def test_tushare_loader_prefer_local_reads_ssot_when_present_even_if_legacy_exists(monkeypatch, tmp_path: Path) -> None:
+def test_tushare_loader_prefer_local_reads_ssot_when_present_even_if_legacy_exists(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from trad_data.sources.tushare.tushare_config import TushareConfig
     from trad_data.sources.tushare.tushare_loader import TushareLoader
 
@@ -94,12 +101,16 @@ def test_tushare_loader_prefer_local_reads_ssot_when_present_even_if_legacy_exis
     monkeypatch.setattr(loader, "_unified_raw_stock_dir", lambda: root)
 
     df = loader.load_stock_daily("000001.SZ", "20260101", "20260131", prefer_local=True)
+    assert df is not None
     assert not df.empty
     assert "date" in df.columns
     assert float(df["close"].iloc[0]) == 1.23
 
 
-def test_tushare_loader_prefer_local_reads_ssot(monkeypatch, tmp_path: Path) -> None:
+def test_tushare_loader_prefer_local_reads_ssot(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from trad_data.sources.tushare.tushare_config import TushareConfig
     from trad_data.sources.tushare.tushare_loader import TushareLoader
 
@@ -111,5 +122,6 @@ def test_tushare_loader_prefer_local_reads_ssot(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(loader, "_unified_raw_stock_dir", lambda: root)
 
     df = loader.load_stock_daily("000001.SZ", "20260101", "20260131", prefer_local=True)
+    assert df is not None
     assert not df.empty
     assert float(df["close"].iloc[0]) == 2.34

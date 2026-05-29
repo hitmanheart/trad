@@ -35,6 +35,15 @@ from zservices.trading.trading_plan_generation_shared import (
     _try_load_json,
 )
 
+_RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 _REENTRY_L1_PROBE_POSITION_LIMIT = 0.05
 _HELD_ACTION_FORMAL_CANDIDATE_EVIDENCE_LAST = (
     Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json"
@@ -294,7 +303,7 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
         from zservices.preflight.held_action_formal_candidate_evidence_service import (
             build_same_direction_assist_consumer_summary,
         )
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         build_held_action_same_direction_assist_apply_candidate_compare_summary = None
         build_held_action_same_direction_assist_gate_summary = None
         build_same_direction_assist_consumer_summary = None
@@ -512,7 +521,7 @@ def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any
         from zservices.preflight.held_action_h3_independent_override_readiness_service import (
             build_h3_independent_override_readiness_summary,
         )
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         build_h3_independent_override_readiness_summary = None
 
     raw = _try_read_json_dict(_HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST) or {}
@@ -1690,7 +1699,7 @@ def _resolve_base_risk_hard_limits(
         base_risk_hard_limits = _get_shared_risk_manager().get_hard_risk_limits(dict(ri))
         portfolio_diag["risk_hard_limits"] = base_risk_hard_limits
         return base_risk_hard_limits
-    except Exception as exc:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         portfolio_diag["risk_hard_limits"] = {
             "status": "error",
             "reasons": [f"risk_manager_error:{exc}"],
@@ -1740,7 +1749,7 @@ def _attach_apply_mode_diagnostics(
                 out["degradation_events"].append(
                     f"{degradation_prefix}:{(diag or {}).get('reason') or 'degraded'}"
                 )
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         pass
     return out
 
@@ -1781,7 +1790,7 @@ def _try_build_policy_closes_by_symbol(
     closes_by_symbol: dict[str, list[float]] = {}
     try:
         data_manager = get_unified_data_manager()
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         data_manager = None
     if data_manager is None:
         return closes_by_symbol
@@ -1804,7 +1813,7 @@ def _try_build_policy_closes_by_symbol(
                 continue
             if series:
                 closes_by_symbol[str(symbol)] = series
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         return {}
     return closes_by_symbol
 
@@ -1826,7 +1835,7 @@ def _resolve_per_name_cap_from_risk_hard_limits(
 def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> dict[str, Any] | None:
     try:
         return _position_sizing().resolve_market_regime_position_cap_for_trading_policy(str(as_of_date))
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         return None
 
 
@@ -1911,7 +1920,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
             )
             or ""
         ).strip()
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         ps_mode_req = "off"
         ps_apply_req = "shadow"
 
@@ -1919,7 +1928,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
         vol_evidence_for_ps: dict[str, Any] | None = None
         try:
             dm_ps = get_unified_data_manager()
-        except Exception:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
             dm_ps = None
         if dm_ps is not None:
             try:
@@ -1931,7 +1940,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 )
                 if isinstance(out_diag, dict) and "position_sizing_preview" not in out_diag:
                     out_diag["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
-            except Exception:
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                 vol_evidence_for_ps = None
 
         try:
@@ -2061,7 +2070,7 @@ def _surface_rebalance_scheduler_diagnostics(
                     out["degradation_events"].append(
                         f"rebalance_scheduler:{rs.get('reason') or 'degraded'}"
                     )
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         pass
     return out
 
@@ -2268,7 +2277,7 @@ def generate_trading_plan_for_date(
     )
     try:
         dm_for_fresh = _get_unified_data_manager()
-    except Exception:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         dm_for_fresh = None
 
     # Cache auto-exclusions per snapshot_path to avoid repeated local IO across per-trader artifacts.
@@ -2544,7 +2553,7 @@ def generate_trading_plan_for_date(
                 try:
                     dm = _get_unified_data_manager()
                     dm_reason: str | None = "ok"
-                except Exception as exc:
+                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
                     dm = None
                     dm_reason = f"data_manager_load_error: {exc}"
                 signals, trader_diag = _build_trader_signals_from_stock_selection_snapshot(
@@ -2596,7 +2605,7 @@ def generate_trading_plan_for_date(
                             diag_reason = str(plan_diagnostics.get("reason") or "") or None
                     if diag_reason:
                         base_reason = diag_reason
-                except Exception:
+                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                     pass
                 result = _build_trading_plan_result(
                     cfg_effective=cfg_effective,
@@ -2738,10 +2747,10 @@ def generate_trading_plan_for_date(
             if isinstance(eo, dict) and "summary" not in eo:
                 try:
                     eo["summary"] = _build_executable_orders_summary(eo)
-                except Exception:
+                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                     pass
             plan_diagnostics["executable_orders"] = eo
-        except Exception:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
             plan_diagnostics["executable_orders"] = {"status": "skipped", "reason": "exec_diag_error"}
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
@@ -2778,7 +2787,7 @@ def generate_trading_plan_for_date(
                     signals_list=list(signals_list),
                 )
                 plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
-            except Exception as exc:
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
                 plan_diagnostics["team_account_exposure"] = {
                     "facts_only": True,
                     "status": "error",
@@ -2827,7 +2836,7 @@ def generate_trading_plan_for_date(
                             trader_type=trader_name,
                         )
                         per_trader_node[trader_name] = row
-            except Exception as exc:
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
                 plan_diagnostics["team_seat_budget"] = {
                     "facts_only": True,
                     "status": "error",
@@ -2935,7 +2944,7 @@ def generate_trading_plan_for_date(
                 order_symbols = _dedup_keep_order(
                     [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
                 )
-        except Exception:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
             order_symbols = []
         # Strengthen evidence coverage: include symbols from signals / candidate pool / holdings,
         # so "no_orders/no_signals" cases still surface local SSOT freshness deterministically.
@@ -2961,7 +2970,7 @@ def generate_trading_plan_for_date(
                 "total_deduped": int(len(fresh_symbols)),
             }
             plan_diagnostics["data_freshness"] = df
-        except Exception as exc:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             plan_diagnostics["data_freshness"] = {
                 "status": "skipped",
                 "reason": f"data_freshness_error: {exc}",
@@ -2979,7 +2988,7 @@ def generate_trading_plan_for_date(
                     as_of_date=str(as_of_date),
                     lookback_days=int(cfg.candidate_ohlcv_lookback_days),
                 )
-        except Exception as exc:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             plan_diagnostics["position_sizing_preview"] = {
                 "status": "skipped",
                 "reason": f"position_sizing_preview_error: {exc}",
@@ -3198,7 +3207,7 @@ def generate_trading_plan_for_date(
             exp_plan_diagnostics["held_add_experiment"]["target_position_compare_preview"] = list(compare_preview)
             try:
                 exp_plan_diagnostics["executable_orders"] = dict(exp_exec_diag or {})
-            except Exception:
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                 pass
             held_add_experiment_full_plan = {
                 "plan_metadata": _build_plan_metadata(
@@ -3378,7 +3387,7 @@ def generate_trading_plan_for_date(
             try:
                 gov_plan_diagnostics["executable_orders"] = dict(gov_exec_diag or {})
                 gov_plan_diagnostics["governed"] = True
-            except Exception:
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
             governed_full_plan = {

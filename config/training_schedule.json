@@ -58,6 +58,33 @@
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
     "eval_episodes": 25
+    ,
+    "reward_shaping_config": {
+      "enabled": true,
+      "multi_horizon_return_weights": {
+        "h5": 0.10,
+        "h10": 0.25,
+        "h20": 0.50,
+        "h60": 0.15
+      },
+      "retrace_penalty_coef": 0.18,
+      "extension_gate": {
+        "min_unrealized_pnl_ratio": 0.04,
+        "min_take_profit_progress_ratio": 0.55,
+        "max_retrace_from_peak_ratio": 0.12,
+        "bonus": 0.0018
+      },
+      "early_peak_decay_guard": {
+        "min_peak_pnl_ratio": 0.07,
+        "min_drawdown_from_peak_ratio": 0.04,
+        "penalty": 0.0025
+      },
+      "false_breakout_penalty": {
+        "min_peak_pnl_ratio": 0.06,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.0022
+      }
+    }
   },
   "trend": {
     "enabled": true,
@@ -114,7 +141,33 @@
     "min_improvement_threshold": 0.006,
     "max_drawdown_degrade_tolerance": 0.03,
     "turnover_cost_degrade_tolerance": 0.003,
-    "eval_episodes": 25
+    "eval_episodes": 25,
+    "reward_shaping_config": {
+      "enabled": true,
+      "multi_horizon_return_weights": {
+        "h5": 0.15,
+        "h10": 0.35,
+        "h20": 0.35,
+        "h60": 0.15
+      },
+      "retrace_penalty_coef": 0.22,
+      "extension_gate": {
+        "min_unrealized_pnl_ratio": 0.05,
+        "min_take_profit_progress_ratio": 0.50,
+        "max_retrace_from_peak_ratio": 0.10,
+        "bonus": 0.0016
+      },
+      "early_peak_decay_guard": {
+        "min_peak_pnl_ratio": 0.08,
+        "min_drawdown_from_peak_ratio": 0.04,
+        "penalty": 0.0028
+      },
+      "false_breakout_penalty": {
+        "min_peak_pnl_ratio": 0.07,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.0026
+      }
+    }
   },
   "opportunistic": {
     "enabled": true,
@@ -174,7 +227,33 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 25
+    "eval_episodes": 25,
+    "reward_shaping_config": {
+      "enabled": true,
+      "multi_horizon_return_weights": {
+        "h5": 0.30,
+        "h10": 0.45,
+        "h20": 0.20,
+        "h60": 0.05
+      },
+      "retrace_penalty_coef": 0.12,
+      "extension_gate": {
+        "min_unrealized_pnl_ratio": 0.06,
+        "min_take_profit_progress_ratio": 0.60,
+        "max_retrace_from_peak_ratio": 0.16,
+        "bonus": 0.0012
+      },
+      "early_peak_decay_guard": {
+        "min_peak_pnl_ratio": 0.09,
+        "min_drawdown_from_peak_ratio": 0.06,
+        "penalty": 0.0020
+      },
+      "false_breakout_penalty": {
+        "min_peak_pnl_ratio": 0.08,
+        "min_drawdown_from_peak_ratio": 0.06,
+        "penalty": 0.0024
+      }
+    }
   },
   "explorer": {
     "enabled": true,
@@ -231,6 +310,32 @@
     "min_improvement_threshold": 0.004,
     "max_drawdown_degrade_tolerance": 0.05,
     "turnover_cost_degrade_tolerance": 0.004,
-    "eval_episodes": 25
+    "eval_episodes": 25,
+    "reward_shaping_config": {
+      "enabled": true,
+      "multi_horizon_return_weights": {
+        "h5": 0.10,
+        "h10": 0.25,
+        "h20": 0.45,
+        "h60": 0.20
+      },
+      "retrace_penalty_coef": 0.20,
+      "extension_gate": {
+        "min_unrealized_pnl_ratio": 0.04,
+        "min_take_profit_progress_ratio": 0.45,
+        "max_retrace_from_peak_ratio": 0.14,
+        "bonus": 0.0018
+      },
+      "early_peak_decay_guard": {
+        "min_peak_pnl_ratio": 0.07,
+        "min_drawdown_from_peak_ratio": 0.04,
+        "penalty": 0.0023
+      },
+      "false_repair_penalty": {
+        "min_peak_pnl_ratio": 0.06,
+        "min_drawdown_from_peak_ratio": 0.05,
+        "penalty": 0.0021
+      }
+    }
   }
 }

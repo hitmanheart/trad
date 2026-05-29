@@ -7,11 +7,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from trad_data.index_manager import IndexManager
 
 
-def test_index_manager_records_evidence_on_invalid_json(tmp_path, monkeypatch):
+def test_index_manager_records_evidence_on_invalid_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     alias_path = tmp_path / "aliases.json"

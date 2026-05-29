@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from zui.pages import system_overview_page as page
 
 
-def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatch) -> None:
+def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
@@ -82,7 +84,7 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
     assert "待正式日选刷新" in str(lgbm_row["last_result_summary"])
 
 
-def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatch) -> None:
+def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})

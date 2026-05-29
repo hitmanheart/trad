@@ -4,6 +4,11 @@
 文件职责：验证 INDEX_MINUTE_30M 只读 metadata 状态可见性。
 """
 
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
@@ -15,8 +20,8 @@ from zservices.data.data_download_web_service import DataDownloadWebService
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 
-def test_index_minute_30m_metadata_status_summary_reports_missing_metadata(tmp_path) -> None:
-    service = UnifiedDataStatusService()
+def test_index_minute_30m_metadata_status_summary_reports_missing_metadata(tmp_path: Path) -> None:
+    service = cast(Any, UnifiedDataStatusService)()
     service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
 
     rows = service.get_metadata_status_summary([DataType.INDEX_MINUTE_30M])
@@ -33,7 +38,7 @@ def test_index_minute_30m_metadata_status_summary_reports_missing_metadata(tmp_p
     ]
 
 
-def test_index_minute_30m_metadata_status_summary_reports_minute_fields(tmp_path) -> None:
+def test_index_minute_30m_metadata_status_summary_reports_minute_fields(tmp_path: Path) -> None:
     metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     metadata_manager.update_metadata(
         DataType.INDEX_MINUTE_30M,
@@ -63,7 +68,7 @@ def test_index_minute_30m_metadata_status_summary_reports_minute_fields(tmp_path
     )
     metadata_manager.save(DataType.INDEX_MINUTE_30M)
 
-    service = UnifiedDataStatusService()
+    service = cast(Any, UnifiedDataStatusService)()
     service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
 
     rows = service.get_metadata_status_summary(["index_minute_30m"])
@@ -84,7 +89,7 @@ def test_index_minute_30m_metadata_status_summary_reports_minute_fields(tmp_path
 
 
 def test_data_download_web_service_exposes_index_minute_30m_metadata_status_summary(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     service = DataDownloadWebService.__new__(DataDownloadWebService)
     service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))

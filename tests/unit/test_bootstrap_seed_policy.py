@@ -9,6 +9,8 @@ from __future__ import annotations
 from argparse import Namespace
 from types import SimpleNamespace
 
+import pytest
+
 from zinfra.bootstrap_seed_policy import resolve_bootstrap_seed
 
 
@@ -16,7 +18,7 @@ def _args(*, cli: bool = False, mode: str = "backtest") -> Namespace:
     return Namespace(cli=cli, mode=mode)
 
 
-def test_env_seed_has_highest_priority(monkeypatch) -> None:
+def test_env_seed_has_highest_priority(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TRAD_GLOBAL_SEED", "77")
 
     seed, source = resolve_bootstrap_seed(_args(cli=True, mode="training"))
@@ -25,13 +27,13 @@ def test_env_seed_has_highest_priority(monkeypatch) -> None:
     assert source == "env:TRAD_GLOBAL_SEED"
 
 
-def test_training_mode_prefers_training_seed(monkeypatch) -> None:
+def test_training_mode_prefers_training_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TRAD_GLOBAL_SEED", raising=False)
 
-    def fake_get_training_config():
+    def fake_get_training_config() -> SimpleNamespace:
         return SimpleNamespace(environment={"seed": 123})
 
-    def fake_get_system_config():
+    def fake_get_system_config() -> SimpleNamespace:
         return SimpleNamespace(random_seed=42)
 
     monkeypatch.setattr(
@@ -49,13 +51,15 @@ def test_training_mode_prefers_training_seed(monkeypatch) -> None:
     assert source == "config.training.environment.seed"
 
 
-def test_training_mode_falls_back_to_system_seed_when_training_seed_missing(monkeypatch) -> None:
+def test_training_mode_falls_back_to_system_seed_when_training_seed_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("TRAD_GLOBAL_SEED", raising=False)
 
-    def fake_get_training_config():
+    def fake_get_training_config() -> SimpleNamespace:
         return SimpleNamespace(environment={})
 
-    def fake_get_system_config():
+    def fake_get_system_config() -> SimpleNamespace:
         return SimpleNamespace(random_seed=88)
 
     monkeypatch.setattr(
@@ -73,13 +77,13 @@ def test_training_mode_falls_back_to_system_seed_when_training_seed_missing(monk
     assert source == "config.system.random_seed"
 
 
-def test_non_training_mode_uses_system_seed(monkeypatch) -> None:
+def test_non_training_mode_uses_system_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TRAD_GLOBAL_SEED", raising=False)
 
-    def fake_get_training_config():
+    def fake_get_training_config() -> SimpleNamespace:
         return SimpleNamespace(environment={"seed": 999})
 
-    def fake_get_system_config():
+    def fake_get_system_config() -> SimpleNamespace:
         return SimpleNamespace(random_seed=66)
 
     monkeypatch.setattr(
@@ -97,13 +101,13 @@ def test_non_training_mode_uses_system_seed(monkeypatch) -> None:
     assert source == "config.system.random_seed"
 
 
-def test_invalid_env_seed_falls_back_to_config(monkeypatch) -> None:
+def test_invalid_env_seed_falls_back_to_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TRAD_GLOBAL_SEED", "bad_seed")
 
-    def fake_get_training_config():
+    def fake_get_training_config() -> SimpleNamespace:
         return SimpleNamespace(environment={"seed": 123})
 
-    def fake_get_system_config():
+    def fake_get_system_config() -> SimpleNamespace:
         return SimpleNamespace(random_seed=55)
 
     monkeypatch.setattr(
@@ -121,13 +125,13 @@ def test_invalid_env_seed_falls_back_to_config(monkeypatch) -> None:
     assert source == "config.system.random_seed"
 
 
-def test_config_error_uses_stable_fallback_seed(monkeypatch) -> None:
+def test_config_error_uses_stable_fallback_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TRAD_GLOBAL_SEED", raising=False)
 
-    def fake_get_training_config():
+    def fake_get_training_config() -> None:
         raise RuntimeError("config broken")
 
-    def fake_get_system_config():
+    def fake_get_system_config() -> None:
         raise RuntimeError("config broken")
 
     monkeypatch.setattr(

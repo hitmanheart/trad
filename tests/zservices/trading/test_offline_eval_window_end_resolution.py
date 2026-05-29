@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 
-def test_resolve_window_end_day_falls_back_when_no_calendar(monkeypatch) -> None:
+
+def test_resolve_window_end_day_falls_back_when_no_calendar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as s
 
     class _FakeCal:
@@ -19,7 +23,9 @@ def test_resolve_window_end_day_falls_back_when_no_calendar(monkeypatch) -> None
     assert diag["status"] == "fallback"
 
 
-def test_resolve_window_end_day_picks_latest_trading_day(monkeypatch) -> None:
+def test_resolve_window_end_day_picks_latest_trading_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as s
 
     class _FakeCal:

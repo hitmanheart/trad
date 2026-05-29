@@ -21,6 +21,16 @@ from .state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+D1D2_EVIDENCE_CHECK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 def execute_d1d2_evidence_check(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 D1/D2 证据链护栏任务。
@@ -71,7 +81,7 @@ def execute_d1d2_evidence_check(scheduler: Any, task: DataUpdateTask, trace_id: 
         logger.info("[%s] D1/D2 证据链护栏通过: output=%s", trace_id, str(OUT_LAST).replace("\\", "/"))
         return True
 
-    except Exception as exc:  # pragma: no cover - 护栏兜底：宁可 fail-fast 也不要静默放行
+    except D1D2_EVIDENCE_CHECK_EXCEPTIONS as exc:  # pragma: no cover - 护栏兜底：宁可 fail-fast 也不要静默放行
         task.metadata["d1d2_evidence_check"] = {"generated": False, "error": str(exc)}
         task.error_message = f"d1d2_evidence_check_error: {exc}"
         logger.error("[%s] D1/D2 证据链护栏执行异常: %s", trace_id, exc, exc_info=True)

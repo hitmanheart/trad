@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 
 def test_mode_policy_defaults_follow_unified_governance_contract() -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
@@ -25,7 +27,10 @@ def test_mode_policy_defaults_follow_unified_governance_contract() -> None:
     assert defaults["max_age_days"] == 21
 
 
-def test_mode_policy_selects_mode_a_when_mode_b_loses_return(tmp_path: Path, monkeypatch) -> None:
+def test_mode_policy_selects_mode_a_when_mode_b_loses_return(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 
     monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
@@ -64,7 +69,10 @@ def test_mode_policy_selects_mode_a_when_mode_b_loses_return(tmp_path: Path, mon
     assert obj.get("decision", {}).get("mode_selected") == "kelly_cap_only"
 
 
-def test_mode_policy_rejects_compare_batch_mode_mismatch(tmp_path: Path, monkeypatch) -> None:
+def test_mode_policy_rejects_compare_batch_mode_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 
     monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)
@@ -99,7 +107,10 @@ def test_mode_policy_rejects_compare_batch_mode_mismatch(tmp_path: Path, monkeyp
     assert out["decision"]["mode_selected"] == "kelly_cap_only"
 
 
-def test_mode_policy_can_select_mode_b_when_it_beats_return_and_drawdown_ok(tmp_path: Path, monkeypatch) -> None:
+def test_mode_policy_can_select_mode_b_when_it_beats_return_and_drawdown_ok(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 
     monkeypatch.setattr(svc, "RUNTIME_DIR", tmp_path)

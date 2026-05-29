@@ -14,6 +14,14 @@ from share.contracts.rl_environment_contracts import RLEnvironmentConfig, RLEnvi
 
 logger = logging.getLogger(__name__)
 
+RL_ENVIRONMENT_FACTORY_CREATE_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 # 检查gymnasium依赖
 try:
     from gymnasium import spaces
@@ -116,7 +124,7 @@ class RLEnvironmentFactory:
 
             return env
 
-        except Exception as e:
+        except RL_ENVIRONMENT_FACTORY_CREATE_EXCEPTIONS as e:
             self.logger.error(f"创建交易环境失败: {e}")
             # Mock env must be explicit opt-in; otherwise fail-fast.
             if self._allow_mock_data(config):

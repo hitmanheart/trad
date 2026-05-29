@@ -33,6 +33,15 @@ _LAST_CALL_TIME = time.time()
 _GLOBAL_CALL_INTERVAL = 60 / 450  # 450 calls per minute
 _GLOBAL_MAX_CALLS_PER_MINUTE = 450
 _OFFLINE_NOTICE_SENT = False
+_RECOVERABLE_LOCAL_READ_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    OverflowError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class UnifiedMapper:
@@ -367,7 +376,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             except RuntimeError:
                 # SSOT-only enforcement (legacy detection) must be hard-error.
                 raise
-            except Exception:
+            except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
                 pass
 
             try:
@@ -378,7 +387,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 legacy_wild = []
                 try:
                     legacy_wild = sorted(list(legacy_dir.glob(f"{ts_code}_*_daily.csv")), key=lambda p: p.name)
-                except Exception:
+                except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
                     legacy_wild = []
 
                 legacy_found = []
@@ -394,7 +403,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     )
             except RuntimeError:
                 raise
-            except Exception:
+            except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
                 pass
 
         # 离线模式下禁止网络请求：本地没有则直接返回空
@@ -649,7 +658,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                             ]
                             if keep and "symbol" in keep:
                                 return df.loc[:, keep].copy()
-            except Exception:
+            except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
                 pass
 
         # 离线模式下禁止网络请求：本地没有则直接返回空
@@ -788,7 +797,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
     def _pick_latest_daily_csv(self, *, dataset_dir: Path, suffix: str) -> Path | None:
         try:
             candidates = sorted(dataset_dir.glob(f"*_{suffix}.csv"))
-        except Exception:
+        except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
             return None
         if not candidates:
             return None
@@ -818,7 +827,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             if value is None:
                 return None
             return float(value)
-        except Exception:
+        except (OverflowError, TypeError, ValueError):
             return None
 
     def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
@@ -846,7 +855,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                             out = df.loc[:, ["symbol", "circ_mv"]].copy()
                             out["circ_mv"] = pd.to_numeric(out["circ_mv"], errors="coerce")
                             return out.dropna(subset=["symbol", "circ_mv"])
-        except Exception as exc:
+        except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
             logger.debug(f"get_market_cap: failed local share_capital daily fast path: {exc}")
 
         # 2) 回退：API 路径（可能较慢；在离线/测试环境中直接返回空）
@@ -898,7 +907,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                         out = df.loc[:, ["symbol", "close"]].copy()
                         out["close"] = pd.to_numeric(out["close"], errors="coerce")
                         return out.dropna(subset=["symbol", "close"])
-        except Exception as exc:
+        except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
             logger.debug(f"get_latest_prices: failed local stock_daily daily fast path: {exc}")
 
         # 2) 回退：逐个 symbol 读取（会较慢）
@@ -912,7 +921,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     continue
                 last = df.tail(1).iloc[0]
                 rows.append({"symbol": s, "close": self._safe_float(last.get("close"))})
-            except Exception:
+            except _RECOVERABLE_LOCAL_READ_EXCEPTIONS:
                 continue
         if not rows:
             return pd.DataFrame(columns=["symbol", "close"])
@@ -953,7 +962,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 if "close" in df.columns:
                     df["close"] = pd.to_numeric(df["close"], errors="coerce")
                 return df.dropna(subset=["symbol"]) if "symbol" in df.columns else df
-        except Exception as exc:
+        except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
             logger.debug(f"get_daily_data: local per-symbol fast path failed: {exc}")
 
         try:

@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any, cast
 
 from tools.build_model_asset_retention_index import build_index
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -93,7 +94,7 @@ def test_build_index_protects_current_formal_and_shadow_references(tmp_path: Pat
     def _status(family: str, suffix: str) -> str:
         for row in payload["families"][family]["assets"]:
             if row["path"].endswith(suffix):
-                return row["status"]
+                return cast(str, row["status"])
         raise AssertionError(f"missing asset ending with {suffix}")
 
     assert _status("stock_selection_lgbm_ranker", "stable__current.pkl") == "current_formal_reference"

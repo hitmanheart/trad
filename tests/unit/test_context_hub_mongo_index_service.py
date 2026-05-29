@@ -26,6 +26,9 @@ class _FakeCollection:
         assert upsert is True
         self.docs[str(filter["_id"])] = replacement
 
+    def find(self, filter: dict[str, Any], projection: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        return []
+
 
 def _manifest() -> dict[str, Any]:
     return {

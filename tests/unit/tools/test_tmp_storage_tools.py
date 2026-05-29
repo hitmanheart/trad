@@ -13,6 +13,9 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 import tools.cleanup_tmp_storage as cleanup_tool
 import tools.show_tmp_storage_summary as show_tool
@@ -25,12 +28,15 @@ def test_show_tmp_storage_summary_collects_rows(tmp_path: Path) -> None:
     (tmp_path / "sector_feature_provider_cache" / "default" / "b.bin").write_bytes(b"y" * 20)
 
     payload = show_tool._build_payload(tmp_path, max_depth=2)
-    rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
+    rows = cast(list[dict[str, Any]], payload.get("rows") if isinstance(payload.get("rows"), list) else [])
     assert any(isinstance(row, dict) and str(row.get("path") or "").endswith("/selector_quality_repair") for row in rows)
     assert any(isinstance(row, dict) and str(row.get("path") or "").endswith("/sector_feature_provider_cache/default") for row in rows)
 
 
-def test_cleanup_tmp_storage_dry_run_keeps_recent_and_does_not_delete(tmp_path: Path, monkeypatch) -> None:
+def test_cleanup_tmp_storage_dry_run_keeps_recent_and_does_not_delete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = tmp_path / "selector_quality_repair"
     old_dir = root / "old_run"
     new_dir = root / "new_run"
@@ -60,7 +66,10 @@ def test_cleanup_tmp_storage_dry_run_keeps_recent_and_does_not_delete(tmp_path: 
     assert new_dir.exists()
 
 
-def test_cleanup_tmp_storage_apply_only_deletes_old_whitelist_dirs(tmp_path: Path, monkeypatch) -> None:
+def test_cleanup_tmp_storage_apply_only_deletes_old_whitelist_dirs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = tmp_path / "selector_quality_repair"
     old_dir = root / "old_run"
     new_dir = root / "new_run"
@@ -96,7 +105,7 @@ def test_cleanup_tmp_storage_apply_only_deletes_old_whitelist_dirs(tmp_path: Pat
     assert other_child.exists()
 
 
-def test_cleanup_tmp_storage_writes_receipt(tmp_path: Path, monkeypatch) -> None:
+def test_cleanup_tmp_storage_writes_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "sector_feature_provider_cache"
     child = root / "default"
     child.mkdir(parents=True)

@@ -6,14 +6,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
 
-def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
+import pytest
+
+
+def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_generation_service as svc
 
-    monkeypatch.setattr(
-        svc,
-        "_load_active_market_env_daily_fact",
-        lambda **_kwargs: (
+    def _fake_daily_fact(**_kwargs: Any) -> tuple[dict[str, Any], dict[str, str]]:
+        return (
             {
                 "trade_date": "2026-03-19",
                 "market_env_probability_distribution_json": (
@@ -27,15 +30,22 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch) -> None:
                 "market_env_model_version_id": "market_env_v_active_01",
             },
             {"status": "ready", "source": "market_env_daily_facts"},
-        ),
+        )
+
+    monkeypatch.setattr(
+        svc,
+        "_load_active_market_env_daily_fact",
+        _fake_daily_fact,
     )
 
     out = svc._try_get_market_env_evidence(as_of_date="2026-03-19")
+    probability_distribution = out["probability_distribution"]
+    assert isinstance(probability_distribution, Mapping)
 
     assert out["status"] == "success"
     assert out["source"] == "market_env_daily_facts"
     assert out["probability_market_top1"] == "trend_up"
-    assert out["probability_distribution"]["trend_up"] == 0.70
+    assert probability_distribution["trend_up"] == 0.70
     assert "legacy_environment" not in out
     assert "risk_level" not in out
     assert out["model_version"] == "market_env_v_active_01"

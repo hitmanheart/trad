@@ -12,6 +12,14 @@ import pandas as pd
 from strategies.base_trader import BaseTrader
 
 logger = logging.getLogger(__name__)
+_MOVING_AVERAGE_DECISION_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    RuntimeError,
+)
 
 
 class MovingAverageTrader(BaseTrader):
@@ -111,7 +119,7 @@ class MovingAverageTrader(BaseTrader):
                 ),
             }
 
-        except Exception as e:
+        except _MOVING_AVERAGE_DECISION_EXCEPTIONS as e:
             logger.error(f"移动平均线策略决策逻辑执行失败: {e}")
             return {
                 "action": "hold",

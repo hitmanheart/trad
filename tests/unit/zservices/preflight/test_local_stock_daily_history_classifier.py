@@ -9,9 +9,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 
-def test_classify_symbols_by_local_stock_daily_history_window(monkeypatch, tmp_path: Path) -> None:
+def test_classify_symbols_by_local_stock_daily_history_window(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -19,7 +25,7 @@ def test_classify_symbols_by_local_stock_daily_history_window(monkeypatch, tmp_p
         classify_symbols_by_local_stock_daily_history_window,
     )
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     raw = pm.get_data_dir("raw")
     sym_dir = raw / "stock" / "stock_daily" / "symbol"
     sym_dir.mkdir(parents=True, exist_ok=True)

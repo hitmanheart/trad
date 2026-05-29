@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pandas as pd
+import pytest
 
 from share.types import DataType
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
@@ -16,7 +19,7 @@ class _DummyPro:
     def __init__(self) -> None:
         self.calls: list[dict[str, str]] = []
 
-    def idx_mins(self, **kwargs):
+    def idx_mins(self, **kwargs: str) -> pd.DataFrame:
         self.calls.append(kwargs)
         return pd.DataFrame(
             [
@@ -40,16 +43,17 @@ class _DummyLoader:
         return None
 
 
-def test_index_minute_30m_download_uses_idx_mins_with_fixed_freq(monkeypatch) -> None:
-    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+def test_index_minute_30m_download_uses_idx_mins_with_fixed_freq(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "zservices.data.extensions.tushare_download_handler._wait_api_slot",
         lambda api_name: None,
     )
 
-    handler = TushareDownloadHandler()
+    handler = TushareDownloadHandler.__new__(TushareDownloadHandler)
     loader = _DummyLoader()
-    handler.tushare_loader = loader
+    handler.tushare_loader = cast(Any, loader)
 
     df = handler.download(
         DataType.INDEX_MINUTE_30M,

@@ -25,6 +25,8 @@ FORMAL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 FORMAL_RUNTIME_SURFACE = "signal_and_learning_fields_only"
 TRAINING_ENTRY_BOUNDARY = "legacy_compatibility_only"
 CONTRACT_RUNTIME_ONLY_ROLE = "contract_runtime_only"
+_TRADER_RUNTIME_SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
+_LEGACY_RULE_COMPATIBILITY_COUNT_EXCEPTIONS = (TypeError, ValueError)
 
 
 class TraderRuntimeBase:
@@ -102,7 +104,7 @@ class TraderRuntimeBase:
             if num != num:
                 return float(default)
             return float(num)
-        except Exception:
+        except _TRADER_RUNTIME_SAFE_FLOAT_EXCEPTIONS:
             return float(default)
 
     def _extract_current_symbol_position(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
@@ -550,7 +552,7 @@ class TraderRuntimeBase:
         raw = getattr(self, "LEGACY_RULE_COMPATIBILITY_COUNT", 0)
         try:
             return max(0, int(raw or 0))
-        except Exception:
+        except _LEGACY_RULE_COMPATIBILITY_COUNT_EXCEPTIONS:
             return 0
 
     def get_status(self) -> dict[str, Any]:

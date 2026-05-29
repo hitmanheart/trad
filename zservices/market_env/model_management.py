@@ -20,6 +20,15 @@ import pandas as pd
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
 
 logger = logging.getLogger(__name__)
+_RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS = (
+    AttributeError,
+    json.JSONDecodeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 @dataclass
@@ -468,7 +477,7 @@ class ModelManager:
             logger.info(f"模型训练完成，版本ID: {version_id}")
             return version_id
 
-        except Exception as e:
+        except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
             logger.error(f"模型训练失败: {e}")
 
             # 更新任务状态
@@ -512,7 +521,7 @@ class ModelManager:
             logger.info(f"成功加载模型: {version_id}")
             return model
 
-        except Exception as e:
+        except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
             logger.error(f"加载模型失败: {e}")
             return None
 
@@ -550,7 +559,7 @@ class ModelManager:
                     results[version_id] = {
                         metric: evaluation.metrics.get(metric, 0.0) for metric in metrics
                     }
-            except Exception as e:
+            except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
                 logger.error(f"评估模型 {version_id} 失败: {e}")
                 continue
 
@@ -629,7 +638,7 @@ class ModelManager:
             logger.info(f"模型导出成功: {export_path}")
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
             logger.error(f"模型导出失败: {e}")
             return False
 
@@ -672,7 +681,7 @@ class ModelManager:
             logger.info(f"模型导入成功: {version_id}")
             return version_id
 
-        except Exception as e:
+        except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
             logger.error(f"模型导入失败: {e}")
             return None
 
@@ -754,7 +763,7 @@ class ModelManager:
 
             return evaluation
 
-        except Exception as e:
+        except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
             logger.error(f"模型评估失败: {e}")
             return None
 

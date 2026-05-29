@@ -13,6 +13,14 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+STOCK_POOL_UPDATE_TASK_EXCEPTIONS = (
+    ImportError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+
 if TYPE_CHECKING:
     pass
 
@@ -54,7 +62,7 @@ def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> boo
         logger.info(f"[{trace_id}] 股票池更新成功: {len(stock_pool)}只股票")
         return True
 
-    except Exception as e:  # pragma: no cover - 原始实现保持
+    except STOCK_POOL_UPDATE_TASK_EXCEPTIONS as e:  # pragma: no cover - 原始实现保持
         logger.error(f"[{trace_id}] 股票池更新失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

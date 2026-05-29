@@ -11,6 +11,7 @@ import logging
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import (
     SchedulerTaskStateService,
@@ -26,6 +27,10 @@ class _Host:
             history_dir=str(tmp_path / "history"),
             history_retention_days=30,
         )
+        self.task_queues: dict[TaskPriority, list[Any]] = {}
+        self.running_tasks: dict[str, Any] = {}
+        self.completed_tasks: dict[str, Any] = {}
+        self.pending_workflow_tasks: dict[str, Any] = {}
         Path(self.config.history_dir).mkdir(parents=True, exist_ok=True)
 
 

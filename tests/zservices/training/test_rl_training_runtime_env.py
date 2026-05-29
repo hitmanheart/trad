@@ -1955,6 +1955,11 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert int(episode_metrics.get("sell_rebalance_count") or 0) == 0
     assert float(episode_metrics.get("sell_stop_loss_realized_pnl_ratio_mean") or 0.0) < 0.0
     assert float(episode_metrics.get("sell_take_profit_realized_pnl_ratio_mean") or 0.0) > 0.0
+    assert float(episode_metrics.get("avg_holding_period") or 0.0) > 0.0
+    assert int(episode_metrics.get("position_holding_days_sample_count") or 0) >= 2
+    daily_path = episode_metrics.get("daily_profitability_after_fee_path")
+    assert isinstance(daily_path, list)
+    assert len(daily_path) >= 1
     risk_response = info.get("risk_response_summary") if isinstance(info, dict) else {}
     by_signal_response = risk_response.get("by_signal") if isinstance(risk_response, dict) else {}
     stop_loss_response = by_signal_response.get("stop_loss") if isinstance(by_signal_response, dict) else {}

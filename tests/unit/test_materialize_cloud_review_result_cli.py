@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/materialize_cloud_review_result.py")
     spec = importlib.util.spec_from_file_location("materialize_cloud_review_result", path)
     assert spec is not None and spec.loader is not None
@@ -19,11 +23,21 @@ def _load_module():
     return module
 
 
-def test_materialize_cloud_review_result_cli_success(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_materialize_cloud_review_result_cli_success(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: list[tuple[str, str, str, bool]] = []
 
-    def _fake_materialize(*, response_json_path=None, payload_json_path=None, output_root=None, write=False, **_kwargs):
+    def _fake_materialize(
+        *,
+        response_json_path: Any = None,
+        payload_json_path: Any = None,
+        output_root: Any = None,
+        write: bool = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
         calls.append(
             (
                 Path(response_json_path).as_posix(),
@@ -49,10 +63,13 @@ def test_materialize_cloud_review_result_cli_success(capsys, monkeypatch) -> Non
     ]
 
 
-def test_materialize_cloud_review_result_cli_returns_nonzero_when_invalid(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_materialize_cloud_review_result_cli_returns_nonzero_when_invalid(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
 
-    def _fake_materialize(**_kwargs):
+    def _fake_materialize(**_kwargs: Any) -> dict[str, Any]:
         return {"status": "invalid_cloud_review_response", "as_of_date": "", "validation": {"issues": ["read_only_must_be_true"]}}
 
     monkeypatch.setattr(module, "materialize_cloud_review_reasoning", _fake_materialize)

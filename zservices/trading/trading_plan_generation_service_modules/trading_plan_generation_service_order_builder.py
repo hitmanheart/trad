@@ -10,6 +10,16 @@ from __future__ import annotations
 
 from typing import Any
 
+_RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 def _safe_float(value: Any) -> float | None:
     try:
@@ -293,14 +303,14 @@ def _build_executable_orders_from_signals(
         from zcore.execution.paper_trading import PaperTradingPortfolio
         from zcore.signal_to_order import SignalConverter
         from zinfra.persistence.structures import Signal
-    except Exception as exc:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         diag["reason"] = f"import_error: {exc}"
         return [], diag
 
     try:
         dm = _get_unified_data_manager()
         dm_reason = "ok"
-    except Exception as exc:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         dm = None
         dm_reason = f"data_manager_load_error: {exc}"
     diag["data_manager"] = {"reason": dm_reason}
@@ -385,7 +395,7 @@ def _build_executable_orders_from_signals(
                 if s in signals_for_orders:
                     continue
                 auto_sell_skipped += 1
-        except Exception:
+        except (AttributeError, TypeError, ValueError, OverflowError):
             auto_sell_skipped = 0
 
     per_name_cap: float | None = None
@@ -414,7 +424,7 @@ def _build_executable_orders_from_signals(
                     "thresholds": dict(thresholds),
                 },
             }
-        except Exception:
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             diag["risk_hard_limits"] = {"status": "error", "reason": "non_jsonable"}
 
         if bool(risk_trade_permissions.get("allow_new_buy")):
@@ -460,7 +470,7 @@ def _build_executable_orders_from_signals(
             rs_max_frac = float(_get_cfg("rebalance_scheduler.max_trade_fraction_per_day", 0.5) or 0.5)
         except (TypeError, ValueError, OverflowError):
             rs_max_frac = 0.5
-    except Exception:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         rs_mode_req = "off"
         rs_apply_req = "shadow"
         rs_max_frac = 0.0
@@ -472,7 +482,7 @@ def _build_executable_orders_from_signals(
             from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
                 apply_rebalance_scheduler,
             )
-        except Exception as exc:  # pragma: no cover
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:  # pragma: no cover
             diag["rebalance_scheduler"] = {
                 "status": "error",
                 "reason": f"import_error:{exc}",
@@ -546,7 +556,7 @@ def _build_executable_orders_from_signals(
                     apply_mode_requested=str(rs_apply_req),
                     max_trade_fraction_per_day=float(rs_max_frac),
                 )
-            except Exception as exc:  # pragma: no cover
+            except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:  # pragma: no cover
                 rs_diag = {
                     "status": "error",
                     "reason": f"rebalance_scheduler_error:{exc}",
@@ -568,7 +578,7 @@ def _build_executable_orders_from_signals(
                                 "current_position_symbol_count": int(len(cur_pos_w)),
                             }
                         )
-            except Exception:
+            except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
             # Apply scheduled targets only when enforce is effective.
@@ -627,7 +637,7 @@ def _build_executable_orders_from_signals(
     # but holdings are available to rotate.
     try:
         decision_value = float(converter._get_decision_value(pt, latest_market_data))  # noqa: SLF001
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         decision_value = 0.0
     if decision_value <= 0.0:
         # Fallback: still allow sell-to-zero orders based on current holdings.
@@ -835,7 +845,7 @@ def _build_executable_orders_from_signals(
                     qty = float(max_qty)
                     try:
                         req.quantity = int(max_qty)
-                    except Exception:
+                    except (AttributeError, TypeError, ValueError, OverflowError):
                         pass
                     diag["buy_qty_adjusted_count"] = int(diag.get("buy_qty_adjusted_count") or 0) + 1
                     prev = diag.get("buy_qty_adjusted_preview")
@@ -910,7 +920,7 @@ def _build_executable_orders_from_signals(
 
     try:
         diag["cash_after"] = float(getattr(pt, "get_cash", lambda: 0.0)())
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         diag["cash_after"] = None
 
     orders: list[dict[str, Any]] = []
@@ -1006,7 +1016,7 @@ def _build_executable_orders_from_signals(
         diag["h3_formal_apply_contract_order_count"] = int(
             sum(1 for o in orders if isinstance(o, dict) and isinstance(o.get("h3_formal_apply_contract"), dict))
         )
-    except Exception:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         pass
     if seat_budget_diag:
         diag["seat_budget_guard"]["remaining_by_seat"] = {
@@ -1018,6 +1028,6 @@ def _build_executable_orders_from_signals(
     # Final, stable summary bucket for UI/debugging (facts-only).
     try:
         diag["summary"] = _build_executable_orders_summary(diag)
-    except Exception:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         pass
     return orders, diag

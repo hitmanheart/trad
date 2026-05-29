@@ -6,15 +6,20 @@
 
 from __future__ import annotations
 
+from types import TracebackType
+from typing import Any, Self, cast
+
+import pytest
+
 from zui import page_factory as page_factory_mod
 from zui.page_factory import PageFactory
 
 
-class _SessionState(dict):
-    def __getattr__(self, key: str):
+class _SessionState(dict[str, Any]):
+    def __getattr__(self, key: str) -> Any:
         return self[key]
 
-    def __setattr__(self, key: str, value) -> None:
+    def __setattr__(self, key: str, value: Any) -> None:
         self[key] = value
 
 
@@ -22,14 +27,19 @@ class _Placeholder:
     def __init__(self, events: list[str]) -> None:
         self._events = events
 
-    def container(self):
+    def container(self) -> Self:
         return self
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self._events.append("placeholder_enter")
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self._events.append("placeholder_exit")
 
     def empty(self) -> None:
@@ -49,11 +59,13 @@ class _FakeStreamlit:
         self.events.append(f"info:{text}")
 
 
-def test_render_current_page_shows_switch_placeholder_before_render(monkeypatch) -> None:
+def test_render_current_page_shows_switch_placeholder_before_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fake_st = _FakeStreamlit()
     monkeypatch.setattr(page_factory_mod, "st", fake_st)
 
-    factory = PageFactory()
+    factory = cast(Any, PageFactory)()
     factory._pages = {"data_management": lambda: fake_st.events.append("render")}
     factory._lazy_loaded = {"data_management"}
 

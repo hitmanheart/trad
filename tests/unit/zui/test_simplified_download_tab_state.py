@@ -3,7 +3,7 @@ from zui.pages.data_management_page_modules.simplified_download_tab import (
 )
 
 
-def test_initial_download_submit_state_locks_when_active_download_exists():
+def test_initial_download_submit_state_locks_when_active_download_exists() -> None:
     result = _compute_initial_download_submit_state(
         {"has_active_download": True, "task_count": 1},
         pending_submit=False,
@@ -15,7 +15,7 @@ def test_initial_download_submit_state_locks_when_active_download_exists():
     assert result["state"] == "active_download"
 
 
-def test_initial_download_submit_state_locks_while_waiting_receipt():
+def test_initial_download_submit_state_locks_while_waiting_receipt() -> None:
     result = _compute_initial_download_submit_state(
         {"has_active_download": False},
         pending_submit=True,
@@ -27,7 +27,7 @@ def test_initial_download_submit_state_locks_while_waiting_receipt():
     assert result["state"] == "waiting_receipt"
 
 
-def test_initial_download_submit_state_locks_after_accept_before_running():
+def test_initial_download_submit_state_locks_after_accept_before_running() -> None:
     result = _compute_initial_download_submit_state(
         {"has_active_download": False},
         pending_submit=True,
@@ -39,7 +39,7 @@ def test_initial_download_submit_state_locks_after_accept_before_running():
     assert result["state"] == "accepted_waiting_start"
 
 
-def test_initial_download_submit_state_unlocks_after_skipped_receipt():
+def test_initial_download_submit_state_unlocks_after_skipped_receipt() -> None:
     result = _compute_initial_download_submit_state(
         {"has_active_download": False},
         pending_submit=True,
@@ -51,7 +51,7 @@ def test_initial_download_submit_state_unlocks_after_skipped_receipt():
     assert result["state"] == "skipped"
 
 
-def test_initial_download_submit_state_keeps_submit_cooldown_after_click():
+def test_initial_download_submit_state_keeps_submit_cooldown_after_click() -> None:
     result = _compute_initial_download_submit_state(
         {"has_active_download": False},
         pending_submit=True,

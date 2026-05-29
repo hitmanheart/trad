@@ -15,6 +15,16 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
+_RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 def _verify_module() -> Any:
     return import_module(
@@ -1371,7 +1381,7 @@ def _build_team_signals_from_trader_models(
     try:
         data_manager = _get_unified_data_manager()
         dm_reason = "ok"
-    except Exception as exc:
+    except _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS as exc:
         data_manager = None
         dm_reason = f"data_manager_load_error: {exc}"
 
@@ -1396,7 +1406,7 @@ def _build_team_signals_from_trader_models(
             if isinstance(diag, dict):
                 diag = dict(diag)
                 diag["raw_strength_stats"] = _raw_strength_stats_from_signals(sigs)
-        except Exception:  # pragma: no cover
+        except _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS:  # pragma: no cover
             pass
         per_trader_diag[str(tr)] = diag
         if sigs:
@@ -1523,7 +1533,7 @@ def _build_team_signals_from_trader_models(
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
             try:
                 conf = _resolve_team_policy_entry_score(meta or {})
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
@@ -1570,7 +1580,7 @@ def _build_team_signals_from_trader_models(
             meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
             try:
                 conf = _resolve_team_policy_entry_score(meta or {})
-            except Exception:
+            except (TypeError, ValueError, OverflowError):
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
@@ -1630,7 +1640,7 @@ def _build_team_signals_from_trader_models(
             try:
                 meta = (per_trader_signals.get(str(t)) or {}).get(str(sym)) or {}
                 conf = _resolve_team_policy_entry_score(meta)
-            except Exception:
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         policy_entry_score = float(max(conf_by_trader.values())) if conf_by_trader else 0.0

@@ -8,11 +8,16 @@ from __future__ import annotations
 
 import importlib
 from datetime import datetime as _real_datetime
+from typing import Any, cast
+
+import pytest
 
 from share.types import DataType
 
 
-def test_global_versioned_ths_index_path_uses_sector_subdir_and_prefix_date_csv(monkeypatch) -> None:
+def test_global_versioned_ths_index_path_uses_sector_subdir_and_prefix_date_csv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
 
     class _FakeDatetime:
@@ -22,14 +27,16 @@ def test_global_versioned_ths_index_path_uses_sector_subdir_and_prefix_date_csv(
 
     monkeypatch.setattr(mod, "datetime", _FakeDatetime)
 
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core = cast(Any, object.__new__(mod.UnifiedDataDownloadCore))
     assert (
         core._get_global_versioned_rel_path(data_type=DataType.THS_INDEX)
         == "sector/ths_index/ths_index_20260228.csv"
     )
 
 
-def test_global_versioned_ths_member_path_uses_sector_subdir_and_prefix_date_csv(monkeypatch) -> None:
+def test_global_versioned_ths_member_path_uses_sector_subdir_and_prefix_date_csv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
 
     class _FakeDatetime:
@@ -39,7 +46,7 @@ def test_global_versioned_ths_member_path_uses_sector_subdir_and_prefix_date_csv
 
     monkeypatch.setattr(mod, "datetime", _FakeDatetime)
 
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core = cast(Any, object.__new__(mod.UnifiedDataDownloadCore))
     assert (
         core._get_global_versioned_rel_path(data_type=DataType.THS_MEMBER)
         == "sector/ths_member/ths_member_20260228.csv"
@@ -48,7 +55,7 @@ def test_global_versioned_ths_member_path_uses_sector_subdir_and_prefix_date_csv
 
 def test_snapshot_ths_daily_path_uses_sector_ths_daily_daily_yyyymmdd_file() -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core = cast(Any, object.__new__(mod.UnifiedDataDownloadCore))
     assert (
         core._get_snapshot_rel_path(data_type=DataType.THS_DAILY, trade_date="20260228")
         == "sector/ths_daily/daily/20260228_ths_daily.csv"

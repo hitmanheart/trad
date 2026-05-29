@@ -11,7 +11,7 @@ import pytest
 from zinfra.config.secret_provider import SecretProvider
 
 
-def test_secret_provider_required_and_optional(monkeypatch) -> None:
+def test_secret_provider_required_and_optional(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UNIT_TEST_SECRET", "secret-value")
     provider = SecretProvider(auto_load_dotenv=False)
 
@@ -21,7 +21,7 @@ def test_secret_provider_required_and_optional(monkeypatch) -> None:
     assert provider.get_optional("UNIT_TEST_SECRET_MISSING", default="fallback") == "fallback"
 
 
-def test_secret_provider_rejects_blank_secret(monkeypatch) -> None:
+def test_secret_provider_rejects_blank_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UNIT_TEST_SECRET_EMPTY", "   ")
     provider = SecretProvider(auto_load_dotenv=False)
 

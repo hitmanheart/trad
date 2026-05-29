@@ -8,14 +8,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def _write_json(path: Path, obj: dict) -> None:
+def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_generate_weekly_evidence_progress_report_counts(tmp_path: Path, monkeypatch) -> None:
+def test_generate_weekly_evidence_progress_report_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.preflight.weekly_evidence_progress_service import (
         OFFLINE_EVAL_HIST_DIR,
         OUT_LAST,

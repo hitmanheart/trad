@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
@@ -15,7 +16,7 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 

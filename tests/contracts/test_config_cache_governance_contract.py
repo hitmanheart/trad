@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 import config.unified_config_v2 as m
 
@@ -25,8 +28,12 @@ def _reset_unified_config_manager_state(manager: m.UnifiedConfigManagerV2) -> No
     manager._dirty_non_persistable_paths = set()
 
 
-def test_unified_config_system_getter_is_lazy_cached(monkeypatch) -> None:
-    manager = m.UnifiedConfigManagerV2()
+def _new_unified_config_manager() -> m.UnifiedConfigManagerV2:
+    return cast(m.UnifiedConfigManagerV2, cast(Any, m.UnifiedConfigManagerV2)())
+
+
+def test_unified_config_system_getter_is_lazy_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = _new_unified_config_manager()
     original_load_config = m.UnifiedConfigManagerV2._load_config
     calls = {"count": 0}
 
@@ -45,7 +52,7 @@ def test_unified_config_system_getter_is_lazy_cached(monkeypatch) -> None:
 
 
 def test_unified_config_reload_rebuilds_typed_config_snapshot() -> None:
-    manager = m.UnifiedConfigManagerV2()
+    manager = _new_unified_config_manager()
 
     _reset_unified_config_manager_state(manager)
     cfg_one = manager.get_system_config()
@@ -95,8 +102,10 @@ def test_config_cache_governance_doc_is_linked_from_main_indexes() -> None:
     project_contracts = (REPO_ROOT / "docs/architecture/PROJECT_CONTRACTS.md").read_text(
         encoding="utf-8"
     )
-    governance_doc = REPO_ROOT / "docs/architecture/CONFIG_CACHE_GOVERNANCE.md"
+    governance_doc = REPO_ROOT / "docs/architecture/CONFIG_GOVERNANCE.md"
+    governance_text = governance_doc.read_text(encoding="utf-8")
 
     assert governance_doc.exists() is True
-    assert "docs/architecture/CONFIG_CACHE_GOVERNANCE.md" in readme
-    assert "docs/architecture/CONFIG_CACHE_GOVERNANCE.md" in project_contracts
+    assert "配置缓存治理" in governance_text
+    assert "docs/architecture/CONFIG_GOVERNANCE.md" in readme
+    assert "docs/architecture/CONFIG_GOVERNANCE.md" in project_contracts

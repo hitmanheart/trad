@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
 def _write_offline_eval_history_sample(path: Path) -> None:
-    payload = {
+    payload: dict[str, Any] = {
         "window_end": "2026-02-05",
         "results": {},
     }
@@ -46,6 +47,6 @@ def test_walk_forward_governance_report_tier_and_gate(tmp_path: Path) -> None:
     per_trader = w0.get("per_trader") or {}
     stable = (per_trader.get("stable") or {}).get("quality") or {}
     # advantage_score_01: diff=0.5 => 0.75; quality factor=1 => governance_score_01=0.75 => tier=0.4
-    assert abs(float(stable.get("advantage_score_01")) - 0.75) < 1e-9
-    assert abs(float(stable.get("governance_score_01")) - 0.75) < 1e-9
-    assert float(stable.get("display_tier_5")) == 0.4
+    assert abs(float(stable["advantage_score_01"]) - 0.75) < 1e-9
+    assert abs(float(stable["governance_score_01"]) - 0.75) < 1e-9
+    assert float(stable["display_tier_5"]) == 0.4

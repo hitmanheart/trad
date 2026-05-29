@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import pytest
 
-def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch) -> None:
+
+def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
@@ -31,7 +33,7 @@ def test_portfolio_snapshot_reports_dict_positions_schema(monkeypatch) -> None:
     assert portfolio["positions"] == {"000001.SZ": 0.1}
 
 
-def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeypatch) -> None:
+def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
@@ -56,7 +58,7 @@ def test_portfolio_snapshot_keeps_legacy_float_as_observable_share_count(monkeyp
     assert portfolio["positions"] == {"000001.SZ": 0.1}
 
 
-def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch) -> None:
+def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())

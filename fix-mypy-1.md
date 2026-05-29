@@ -706,6 +706,722 @@
     - 处理：两个文件不符合 `pytest.ini` 的 `python_files = test_*.py` 自动收集规则；只被 `mypy.ini` / 本文档和自身命中；直接 pytest 收集会因历史相对导入 `tests.contracts.contracts` 缺失失败。因此删除两个历史 helper，并移除对应 `mypy.ini` 白名单，避免继续修复后再删除造成无效治理。
     - 跳过：`tests/contracts/test_tribe_manager_contract.py`、`tests/contracts/test_symbol_service_contracts.py`、`tests/contracts/test_evaluation_contracts_contract.py` 错误较多或涉及源契约导出口径，暂不硬啃，留待专项拆分。
     - 边界：只退役无消费者、非 pytest 自动收集的历史 helper，不改变生产契约、正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P145：coverage 改进计划历史工具退出 mypy 检查入口。
+    - `tools/pytest/coverage_improvement_plan.py`
+    - `mypy.ini`
+    - 处理：只读确认该 2024 覆盖率计划工具未被 README、docs、CI、pytest 或业务代码消费；除自身外仅被 `mypy.ini` / 本文档命中，且文件头仍带历史 `# mypy: ignore-errors`。因此不继续作为 strict 治理对象，从局部严格白名单移除，并加入 mypy exclude，避免低价值历史工具占用后续类型治理预算。
+    - 边界：不删除文件，不运行覆盖率计划工具，不读取或写入 reports/runtime_data；仅调整 mypy 覆盖范围与治理记录，不改变生产代码、测试语义、正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P146：20260519/20260520 临时策略研究探针保留但退出 mypy 检查入口。
+    - `tools/tmp_explorer_baseline_history_topk_replay_20260519.py`
+    - `tools/tmp_explorer_current_topk_formal_probe_20260519.py`
+    - `tools/tmp_explorer_topk_19d_value_probe_20260519.py`
+    - `tools/tmp_stable_candidate_generation_lite_18d_probe_20260520.py`
+    - `tools/tmp_stable_selector_boundary_feature_probe_20260520.py`
+    - `tools/tmp_stable_selector_boundary_rerank_v2_20260520.py`
+    - `tools/tmp_stable_selector_boundary_rerank_v3_20260520.py`
+    - `tools/tmp_stable_selector_shadow_repair_v1_20260520.py`
+    - `tools/tmp_stable_selector_transmission_probe_20260520.py`
+    - `tools/tmp_trend_candidate_generation_challenger_18d_probe_20260520.py`
+    - `tools/tmp_trend_normal_negative_window_profile_probe_20260520.py`
+    - `tools/tmp_trend_ranker_feature_priority_probe_20260520.py`
+    - `tools/tmp_trend_selector_propagation_probe_20260520.py`
+    - `tools/tmp_trend_selector_rank_mismatch_probe_20260520.py`
+    - `tools/tmp_trend_soft_gate_conditional_constraint_probe_20260520.py`
+    - `tools/tmp_trend_soft_gate_promote_preflight_20260520.py`
+    - `tools/tmp_trend_soft_gate_promote_scope_probe_20260520.py`
+    - `tools/tmp_trend_soft_gate_rebalance_probe_20260520.py`
+    - `mypy.ini`
+    - 处理：只读确认这组脚本未被 README、docs、CI 或 pytest 自动入口消费；代码层仅探针之间互相 import。但 `fix-celue-1.md` 将其作为 stable/trend/explorer 策略研究证据链的一部分点名，因此不删除，保留历史追溯能力；同时从 P121-P125 局部 strict 白名单移除，并加入 mypy exclude，避免继续把一次性临时研究探针当作长期类型治理对象。
+    - 边界：不删除探针，不运行探针，不读取或写入 `runtime_data/tmp`、reports、模型产物、latest/history/manifest；仅调整 mypy 覆盖范围与治理记录，不改变正式 selector、candidate generation、交易计划、资金、订单、仓位、scheduler 主循环或模型行为。
+  - P147：工具目录通配 strict 退场。
+    - `mypy.ini`
+    - 处理：移除 P81-P84 的 `tools.diagnostics.*`、`tools.checks.*`、`tools.pytest.*`、`tools.architecture.*` 通配 section。只读分层显示这些目录内混有正式只读治理工具、smoke、probe、debug、历史辅助脚本和 pytest 包装器；整目录脱离 `ignore_errors` 会把低价值或临时工具默认拉进真实类型检查，和“先判断是否值得治理”的方向冲突。
+    - 边界：不移除已逐文件纳入 strict 的白名单 section，不删除文件，不运行任何工具脚本；仅让未逐文件确认价值的工具回到全仓迁移期默认口径，不改变生产链、测试语义、交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P148：core 已可 strict 的低风险测试。
+    - `tests/core/test_circular_import.py`
+    - `tests/core/test_market_environment_types_contract.py`
+    - `tests/core/test_no_download_datatypeenum_definitions.py`
+    - `tests/core/test_share_normalize_data_type_contract.py`
+    - `mypy.ini`
+    - 处理：4 个测试文件已通过无配置 strict 探测与 pytest 验证，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：同批探测中 `tests/contracts/test_data_migration_contract.py`、`tests/contracts/test_download_entry_contract.py`、`tests/contracts/test_evolution_monitoring_contracts.py`、`tests/contracts/test_share_exceptions.py`、`tests/contracts/test_share_governance.py`、`tests/core/config/test_unified_data_type_manager_enum_contract.py`、`tests/core/monitoring/test_performance_monitor_metric_type.py`、`tests/tools/test_max_position_size_compare_helpers.py`、`tests/tools/test_position_sizing_compare_helpers.py`、`tests/tools/test_exit_policy_compare_helpers.py` 主要是测试注解债或旧契约口径，不在本批硬啃；`tests/tools/test_random_usage_report.py` 与 `tests/tools/test_replay_model_gate_v3.py` 虽通过 strict 探测，但本轮 pytest 快速验证超时，暂不纳入。
+    - 边界：只增强低风险测试静态类型门禁，不改变 core 契约、工具行为、生产代码、交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P149：100 项检查入口分层判断压缩记录。
+    - `mypy.ini`
+    - `fix-mypy-1.md`
+    - 处理：完成不少于 100 个文件/入口的只读分层判断，覆盖 `tools/` 白名单入口、`tests/core`、`tests/contracts`、`tests/tools`、`tests/unit` 中的候选。
+    - 退出检查入口：`tools/pytest/coverage_improvement_plan.py` 与 18 个 `tools/tmp_*_20260519/20260520.py` 已在 P145/P146 退出 mypy 检查入口。
+    - 退出整目录 strict：`tools.diagnostics.*`、`tools.checks.*`、`tools.pytest.*`、`tools.architecture.*` 已在 P147 移除，保留逐文件 strict。
+    - 纳入 strict：`tests/core/test_circular_import.py`、`tests/core/test_market_environment_types_contract.py`、`tests/core/test_no_download_datatypeenum_definitions.py`、`tests/core/test_share_normalize_data_type_contract.py` 已在 P148 纳入。
+    - 保留并继续治理：多数 `tools/` 白名单入口被 README、docs、测试、Makefile、服务代码或 `tools/readme-tools.md` 消费，例如 replay/offline-eval、quality snapshot、calibration、diagnostics、checks、training handoff、weekly governance 等，不按脚本名退出。
+    - 暂缓专项：旧 contracts/core/interface/UI 大测试文件错误集中在测试注解债、抽象接口保活、旧契约口径、JSON 可空索引与 UI readout TypedDict 收窄，不做机械修复。
+    - 边界：本批只做检查入口与静态类型治理分层，不删除文件，不运行会写 `runtime_data`、reports、Mongo、模型产物、latest/history/manifest、调度、训练或离线对照的脚本本体，不改变正式交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P150：无正式消费者历史/手工工具退出 mypy 检查入口。
+    - `tools/architecture/architecture_ci_integration.py`
+    - `tools/architecture/architecture_compliance_checker.py`
+    - `tools/architecture/architecture_dashboard.py`
+    - `tools/architecture/architecture_improvement.py`
+    - `tools/checks/check_recent_tasks.py`
+    - `tools/checks/check_task_detail.py`
+    - `tools/checks/check_tests_changed.py`
+    - `tools/checks/check_tushare_token.py`
+    - `tools/checks/utf8_protection_template.py`
+    - `tools/diagnostics/app_startup_check.py`
+    - `tools/diagnostics/button_integration_check.py`
+    - `tools/diagnostics/data_types_download_all_10_check.py`
+    - `tools/diagnostics/datatype_fix_check.py`
+    - `tools/diagnostics/mode_b_data_types_check.py`
+    - `tools/diagnostics/mongo_perf_check.py`
+    - `tools/diagnostics/page_load_performance_check.py`
+    - `tools/diagnostics/parallel_data_loading_check.py`
+    - `tools/diagnostics/startup_comparison_check.py`
+    - `tools/git/git_upload_validator.py`
+    - `tools/pytest/testing/import_path_checker.py`
+    - `tools/pytest/testing/run_comprehensive_tests.py`
+    - `tools/pytest/testing/run_di_tests.py`
+    - `tools/pytest/testing/run_tests.py`
+    - `mypy.ini`
+    - 处理：只读确认上述工具主要只被 `mypy.ini` / 本文档命中，或属于历史手工诊断、旧测试运行器、占位工具、性能/按钮/下载手工检查脚本；无 README/PROJECT_CONTRACTS 正式入口或当前测试消费者。因此保留文件但退出 mypy 检查入口，并移除重复 strict section。
+    - 边界：不删除文件，不运行这些工具本体，不触发下载、Mongo、性能诊断、测试运行器、Git 上传校验或任何写状态动作；仅调整 mypy 覆盖范围与治理记录，不改变生产链、交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P151：core/base 与 unified config contract 候选 strict 探测暂缓。
+    - 探测：`tests/core/test_imports.py`、`tests/core/test_exception_handlers.py`、`tests/core/test_trading_context.py`、`tests/core/base/test_base_data_loader.py`、`tests/core/base/test_enhanced_data_loader.py`、`tests/contracts/test_unified_config_v2_contract.py` 等。
+    - 结论：错误集中在测试注解债、mock 类未注解、抽象基类直接实例化、旧 helper 调用和测试数据类型收窄；不适合作为本轮低风险 strict 扩展。
+    - 边界：不改测试语义，不为了 mypy 重写旧 contract/mock，留待专项拆分。
+  - P152：reward/visualization/tools 候选 strict 探测暂缓。
+    - 探测：`tests/contracts/test_reward_function_contracts.py`、`tests/contracts/test_reward_registry_contract.py`、`tests/contracts/test_performance_metrics_contract.py`、`tests/contracts/test_strategy_selector_contracts.py`、`tests/contracts/test_visualization_service_contract.py`、`tests/tools/test_build_market_env_validation.py`、`tests/tools/test_build_rl_plateau_diagnostics.py`、`tests/tools/test_build_selection_score_saturation_diagnostics.py`、`tests/tools/test_market_state_layered_shadow_retirement_contract.py`、`tests/tools/test_rl_learning_fields_shadow_report.py`。
+    - 结论：错误集中在测试注解债、reward/visualization 旧契约测试口径、fixture/mock 类型、JSON 可空读取和大型工具测试 helper 泛型；不适合本轮小批 strict。
+    - 边界：不改 reward、visualization、MarketEnv validation、RL learning fields 或 selector score 语义；留待专项按测试 helper 类型收窄处理。
+  - P153：小型 surface/governance 测试纳入 strict。
+    - `tests/unit/test_web_performance_circular_import.py`
+    - `tests/unit/test_ai_role_registry_fundamental_boundary.py`
+    - `tests/unit/test_share_business_types_surface.py`
+    - `tests/unit/test_share_types_trader_type_ssot.py`
+    - `tests/unit/test_zcore_interfaces_surface.py`
+    - `tests/unit/test_zinfra_interfaces_surface.py`
+    - `tests/unit/test_zservices_interfaces_surface.py`
+    - `mypy.ini`
+    - 处理：7 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：`tests/unit/test_config_utils_secret_governance.py`、`tests/unit/test_zcore_governance_health_monitor_no_zservices_backflow.py`、`tests/unit/test_zcore_governance_no_data_downloader_adapter_backflow.py` 分别涉及 pytest fixture 注解、模块显式导出边界和未类型化工厂调用，不在本批硬啃。
+    - 边界：只增强小型 surface/governance 回归测试静态类型门禁，不改变接口导出、角色注册、web performance、正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P154：无消费者手工 smoke/debug 工具退役。
+    - `tools/diagnostics/catalog_path_debug.py`
+    - `tools/diagnostics/real_backtest_fitness_smoke.py`
+    - `tools/diagnostics/task_queue_smoke.py`
+    - `tools/diagnostics/mongodb_connection_smoke.py`
+    - `mypy.ini`
+    - 处理：只读确认 4 个工具除本文档记录外无 README、docs、Makefile、测试或代码消费者；分别属于手工路径调试、真实回测 smoke、Mongo 任务队列 smoke、Mongo 连接 smoke。为避免无入口手工脚本、可能触发 Mongo/真实回测语义的烟测工具长期占用类型治理与检查入口，已删除文件并从 `mypy.ini` exclude / 旧 strict section 移除。
+    - 回滚：如后续确认仍需保留，可从 Git 恢复上述 4 个文件，并重新评估是否需要回到 mypy 覆盖。
+    - 边界：不运行这些工具本体，不触发 Mongo、真实回测、任务创建、数据目录扫描、runtime_data/reports/模型产物/latest/history/manifest 写入；仅退役无消费者手工工具并调整 mypy 覆盖范围，不改变生产链、交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P155：短小 unit 回归测试 strict 与无消费者 diagnostics 手工脚本退役。
+    - strict 纳入：
+      - `tests/unit/strategies/test_ai_role_registry_impl_files_exist.py`
+      - `tests/unit/zcore/test_atr_stop_loss.py`
+      - `tests/unit/zservices/market_env/test_sector_heat_analyzer.py`
+      - `tests/unit/test_manual_review_ack_copy.py`
+      - `tests/unit/share/utils/test_stock_selection_feature_builders_archive.py`
+      - `tests/unit/zservices/data/test_no_circular_imports_core_gap_analysis.py`
+      - `tests/unit/test_scheduler_sector_env_cron_semantics.py`
+      - `tests/unit/test_margin_detail_download_config_contract.py`
+      - `tests/unit/test_bootstrap_market_env_judge_service_registry.py`
+    - 退役：
+      - `tools/diagnostics/app_startup_check.py`
+      - `tools/diagnostics/button_integration_check.py`
+      - `tools/diagnostics/data_types_download_all_10_check.py`
+      - `tools/diagnostics/datatype_fix_check.py`
+      - `tools/diagnostics/mode_b_data_types_check.py`
+      - `tools/diagnostics/mongo_perf_check.py`
+      - `tools/diagnostics/page_load_performance_check.py`
+      - `tools/diagnostics/parallel_data_loading_check.py`
+      - `tools/diagnostics/startup_comparison_check.py`
+    - `mypy.ini`
+    - 处理：9 个短小测试已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单；另只读确认 9 个 diagnostics 手工脚本除本文档历史记录外无 README、docs、Makefile、测试或代码消费者，且多为旧 UI/下载/Mongo/性能/启动手工 smoke，已删除文件并从 mypy exclude 清理。
+    - 暂缓：`tests/unit/trad_data/sources/local/test_local_loader_ssot_warning_guard.py`、`tests/unit/zservices/test_trading_calendar_service_local_only.py`、`tests/unit/test_data_update_scheduler_registry.py` 存在 fixture/未类型化服务调用/缺返回注解，留待专项，不为本批 strict 重写。
+    - 回滚：如后续确认退役脚本仍需人工入口，可从 Git 恢复对应文件，并重新评估 README/docs 入口与 mypy 覆盖。
+    - 边界：不运行退役脚本本体，不触发下载、Mongo、性能诊断、启动导入评测、runtime_data/reports/模型产物/latest/history/manifest 写入；测试 strict 只增强静态类型门禁，不改变生产链、交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P156：短小 unit 边界测试 strict 与 diagnostics 退役候选保留判断。
+    - strict 纳入：
+      - `tests/unit/zui/test_system_overview_rl_workspace_summary.py`
+      - `tests/unit/test_app_config_composition_root_governance.py`
+      - `tests/unit/share/utils/test_stock_selection_feature_import_guard.py`
+      - `tests/unit/zservices/data/test_no_legacy_meta_manager_factory_imports.py`
+      - `tests/unit/test_share_interfaces_surface.py`
+    - `mypy.ini`
+    - 处理：5 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓 strict：`tests/unit/test_build_held_action_score_report_cli.py`、`tests/unit/zservices/test_scheduler_trader_plan_export_defaults.py`、`tests/unit/test_secret_provider.py`、`tests/unit/test_web_performance_metrics_instrumentation.py`、`tests/unit/test_market_state_provider_import_debt_governance.py`、`tests/unit/test_di_public_diagnostics_contract.py` 存在 CLI helper 注解、裸泛型、pytest fixture、未类型化工厂调用或容器类型收窄问题，留待专项。
+    - 退役候选保留：`tools/diagnostics/gap_analysis_smoke.py`、`tools/diagnostics/date_range_smoke.py`、`tools/diagnostics/daily_workflow_smoke.py` 仍被 README 点名；`tools/diagnostics/train_market_env_shadow_dry_run.py` 有 PROJECT_CONTRACTS 契约与测试；`tools/diagnostics/build_raw_trader_plan_adapter_smoke.py` 与 `tools/diagnostics/compare_raw_vs_formal_plan_smoke.py` 仍有代码消费者；本批不删除。
+    - 边界：只增强测试静态类型门禁，不运行 diagnostics 脚本本体，不触发下载、训练、Mongo、回测、runtime_data/reports/模型产物/latest/history/manifest 写入，不改变生产链、交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P157：短小 unit 测试 strict 与无消费者旧工具退役。
+    - strict 纳入：
+      - `tests/unit/share/utils/test_industry_neutral_label.py`
+      - `tests/unit/test_run_rl_periodic_scratch_challenger.py`
+      - `tests/unit/strategies/test_evolutionary_optimizer_seed_reproducibility.py`
+      - `tests/unit/test_run_market12_factor_probe.py`
+      - `tests/unit/strategies/test_daily_basic_fundamental_service.py`
+    - 退役：
+      - `tools/architecture/architecture_ci_integration.py`
+      - `tools/architecture/architecture_compliance_checker.py`
+      - `tools/architecture/architecture_dashboard.py`
+      - `tools/architecture/architecture_improvement.py`
+      - `tools/checks/check_recent_tasks.py`
+      - `tools/checks/check_task_detail.py`
+      - `tools/checks/check_tests_changed.py`
+      - `tools/checks/check_tushare_token.py`
+      - `tools/checks/utf8_protection_template.py`
+      - `tools/pytest/coverage_improvement_plan.py`
+      - `tools/pytest/testing/import_path_checker.py`
+      - `tools/pytest/testing/run_comprehensive_tests.py`
+      - `tools/pytest/testing/run_di_tests.py`
+      - `tools/pytest/testing/run_tests.py`
+    - `mypy.ini`
+    - 处理：5 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单；14 个已退出检查入口的旧 architecture/checks/pytest 手工工具或占位工具，经只读确认除本文档历史记录或文件自身外无 README、docs、Makefile、测试或代码消费者，已删除并从 mypy exclude 清理。
+    - 暂缓 strict：`tests/unit/test_unified_download_core_write_guard.py`、`tests/unit/test_model_comparator_fitness_diagnostics.py`、`tests/unit/test_manual_review_stock_selector_auto_promotion_snapshot.py`、`tests/unit/zservices/jobs/test_scheduler_lgbm_weekly_asset_index_reconcile.py`、`tests/unit/zservices/preflight/test_local_stock_daily_history_classifier.py`、`tests/unit/zui/test_simplified_download_tab_state.py`、`tests/unit/test_scheduler_cognitive_tasks_wiring.py` 存在 fixture、stub、未类型化工厂、私有 scheduler 属性或多处缺返回注解，留待专项。
+    - 退役暂缓：`tools/git/git_upload_validator.py` 虽无外部消费者命中，但历史上已做过 strict 修复记录，本批先不混入退役，后续单独复核。
+    - 回滚：如后续确认退役脚本仍需人工入口，可从 Git 恢复对应文件，并重新评估 README/docs 入口与 mypy 覆盖。
+    - 边界：不运行退役工具本体，不触发 Mongo、Tushare、覆盖率报告、测试运行器、Git 上传校验、runtime_data/reports/模型产物/latest/history/manifest 写入；测试 strict 只增强静态类型门禁，不改变生产链、交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P158：短小 unit 服务/日期测试 strict。
+    - `tests/unit/test_formal_plan_day_resolution.py`
+    - `tests/unit/zcore/position_sizing/test_bayes_posterior_determinism.py`
+    - `tests/unit/zservices/test_import_surface_audit_service.py`
+    - `mypy.ini`
+    - 处理：3 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：同批探测中下载 stub、UI factory、CLI helper、validation factory 等测试存在 fixture 注解、stub 类型、未类型化工厂调用或导出边界问题，留待专项。
+    - 边界：只增强测试静态类型门禁，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P159：trading plan fail-fast 测试 strict。
+    - `tests/unit/zservices/test_trading_plan_generation_fail_fast_no_b1_fallback.py`
+    - `mypy.ini`
+    - 处理：1 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：同批探测中 PageFactory、container registry、scheduler workflow、local loader、sector resonance 等测试存在未类型化工厂、fixture、私有属性、裸变量注解或 pandas 导出边界问题，留待专项。
+    - 边界：只增强 fail-fast 测试静态类型门禁，不改变 trading plan 生成行为、资金、订单、仓位或 scheduler 主循环。
+  - P160：短小 zservices/accounting 契约测试 strict。
+    - `tests/unit/zservices/test_trading_plan_offline_eval_cost_model.py`
+    - `tests/unit/zservices/test_evidence_metrics_prefer_contract.py`
+    - `tests/unit/test_no_schema_evaluation_config_imports.py`
+    - `tests/unit/zservices/accounting/test_account_reconciliation_service.py`
+    - `mypy.ini`
+    - 处理：4 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：同批探测中 CLI loader、Redis readout、production replay page、PathManager、scheduler task、account reset 等测试存在 helper 注解、fixture、裸泛型、未类型化工厂或私有 scheduler 属性问题，留待专项。
+    - 边界：只增强测试静态类型门禁，不改变离线评估、证据指标、accounting、正式交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P161：direct backtest 与 training gate 测试 strict。
+    - `tests/unit/test_no_new_direct_backtest_entrypoints.py`
+    - `tests/unit/zservices/training/test_feature_coverage_gate.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变 backtest 入口、training gate、正式交易计划或模型产物。
+  - P162：local loader 与 alert SSOT 测试 strict。
+    - `tests/unit/test_local_loader_stock_daily_ssot_only.py`
+    - `tests/unit/test_alert_ssot.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变本地数据加载、alert SSOT、正式数据源或调度。
+  - P163：trading plan effective limits 与 index loader 测试 strict。
+    - `tests/unit/zservices/test_trading_plan_generation_effective_limits.py`
+    - `tests/unit/test_local_loader_index_data.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变交易计划生成、指数本地加载、资金、订单或仓位。
+  - P164：signal export 与 cognitive layer 测试 strict。
+    - `tests/unit/zservices/test_signal_generation_service_export.py`
+    - `tests/unit/test_cognitive_layer_contracts.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变 signal generation、cognitive layer、正式交易计划或调度。
+  - P165：sector moneyflow feature research 测试 strict。
+    - `tests/unit/zservices/training/test_sector_moneyflow_feature_research_service.py`
+    - `mypy.ini`
+    - 处理：1 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：`tests/unit/test_internal_modules_boundary_guards.py` 虽可通过 strict 探测，但 pytest 会扫描当前工作区并暴露既有 internal modules import 边界违规，暂不纳入本批 strict。
+    - 边界：只增强测试静态类型门禁，不改变 sector moneyflow research 服务、训练或模型产物。
+  - P166：MarketEnv model 与 validation report 测试 strict。
+    - `tests/unit/test_market_env_model_predict_soft_probs.py`
+    - `tests/unit/zservices/market_env/test_validation_report_market_breadth.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变 MarketEnv active model、validation report、正式交易计划或 RL 输入。
+  - P167：MarketEnv gating 与 valuation detector 测试 strict。
+    - `tests/unit/share/utils/test_market_env_gating_adapter.py`
+    - `tests/unit/strategies/test_valuation_deviation_detector_contract.py`
+    - `mypy.ini`
+    - 处理：2 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试静态类型门禁，不改变 MarketEnv gating、估值偏离检测、正式交易计划、资金、订单或仓位。
+  - P161-P167 暂缓汇总：
+    - CLI loader 系列、fixture-heavy 服务测试、scheduler 私有属性测试、裸 `dict` 历史 helper、stub 与协议不完全匹配文件暂缓。
+    - 处理原则：不为了过 mypy 重写旧测试 helper 或改变真实业务语义；后续按专项收窄 fixture/helper 类型。
+  - P168：CLI helper 测试注解专项。
+    - `tests/unit/test_build_rl_attribution_cli.py`
+    - `tests/unit/test_build_rl_step_c_system_review_cli.py`
+    - `tests/unit/test_read_redis_readout_cache_status_cli.py`
+    - `tests/unit/test_build_cloud_review_payload_cli.py`
+    - `tests/unit/test_build_evidence_chain_freshness_cli.py`
+    - `mypy.ini`
+    - 处理：给重复 CLI loader 测试补 `ModuleType` 返回类型、`pytest.MonkeyPatch`、`CaptureFixture[str]`、fake 生成函数参数和 `dict[str, Any]` 返回类型；对传入路径参数做非 None 类型收窄。
+    - 边界：只增强测试 helper 类型表达，不改变 CLI 默认参数、读写口径、返回码、runtime_data/reports/模型产物/latest/history/manifest 行为。
+  - P169：scheduler 测试兼容属性类型专项。
+    - `tests/unit/zservices/jobs/test_scheduler_scheduled_task_contract.py`
+    - `tests/unit/test_scheduler_cognitive_tasks_wiring.py`
+    - `tests/unit/zservices/jobs/test_scheduler_execution_lane_guard.py`
+    - `tests/unit/zservices/jobs/test_scheduler_lgbm_weekly_asset_index_reconcile.py`
+    - `tests/unit/zservices/test_scheduler_trader_plan_export_cloud_review.py`
+    - `mypy.ini`
+    - 处理：给 pytest fixtures、测试 fake 容器和 fake cloud review 补类型；对生产 scheduler 的历史兼容属性访问在测试侧使用 `cast(Any, scheduler)` 或具体 `dict[str, DataUpdateTask]` 收窄，避免把兼容属性误改成生产公开契约。
+    - 边界：只增强 scheduler 相关测试类型表达，不改变 scheduler 主循环、任务入队、workflow DAG、lane guard、trader plan export 或任何 runtime_data/reports/模型产物/latest/history/manifest 行为。
+  - P170：stub/协议不匹配测试专项。
+    - `tests/unit/test_unified_download_core_empty_event_snapshot.py`
+    - `tests/unit/test_unified_download_core_write_guard.py`
+    - `tests/unit/test_tushare_download_handler_index_minute_30m.py`
+    - `tests/unit/test_context_hub_mongo_index_service.py`
+    - `mypy.ini`
+    - 处理：为下载与 Mongo 测试 fake 补返回类型、fixture 类型和最小协议方法；对 `__new__` 半初始化对象在测试侧使用 `cast(Any, ...)` 接入 fake handler/loader，明确这是测试绕过初始化。
+    - 边界：只增强测试 fake 的协议表达，不改变统一下载、Tushare 下载、Mongo 镜像索引或任何真实数据写入行为。
+  - P171：internal modules 边界违规专项。
+    - `zui/pages/trading_plan_page.py`
+    - `zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py`
+    - `zservices/jobs/data_update_scheduler/scheduler_training_mixin.py`
+    - `tests/unit/test_internal_modules_boundary_guards.py`
+    - `tests/unit/zui/test_trading_plan_page_evidence_renderers.py`
+    - `tests/unit/zui/test_trading_plan_page_view_models.py`
+    - `tests/unit/zservices/jobs/data_update_scheduler/test_scheduler_training_mixin_cognitive_cloud_review.py`
+    - `tests/unit/zservices/jobs/test_scheduler_lgbm_weekly_asset_index_reconcile.py`
+    - `tests/unit/zservices/test_trading_plan_offline_eval_weekly_dedupe.py`
+    - `mypy.ini`
+    - 处理：UI evidence renderer 不再顶层直连 sibling internal module，改为经 `trading_plan_page.py` canonical thin wrapper 运行期绑定；测试改为依赖 canonical 入口或字符串 monkeypatch，不再把 internal modules 当外部 API；低债边界守卫/认知云审测试纳入局部 strict。
+    - 边界：只修 import surface 与测试依赖方向，不改变 UI 展示语义、scheduler 任务执行语义、训练/离线评估/模型产物/latest/history/manifest 行为；高债 UI 文件未强行纳入 strict，后续另做 UI 专项。
+  - P172：短小配置/入口契约测试 strict。
+    - `tests/unit/test_training_schedule_contract.py`
+    - `tests/unit/test_production_aligned_replay_entry_docs.py`
+    - `tests/unit/test_sitecustomize_pytest_coverage_isolation.py`
+    - `tests/unit/test_margin_detail_download_config_contract.py`
+    - `tests/unit/test_data_download_config_d_stage_daily_contract.py`
+    - `mypy.ini`
+    - 处理：只读确认 `mypy.ini` 149 个局部 section 均对应现存 Python 文件，未发现可证明已退役的无效 section；随后筛出 5 个短小测试已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：CLI loader 系列、PathManager/secret provider/lazy import governance 等候选仍有 fixture 注解、未类型化构造或 attr-defined 债务，留待专项，不为本批硬啃。
+    - 边界：只增强配置/入口契约测试静态类型门禁，不改变训练计划、数据下载配置、production replay 入口、sitecustomize 或正式运行行为。
+  - P173：短小治理/服务测试 strict。
+    - `tests/unit/zservices/test_gap_analysis_sampling_deterministic.py`
+    - `tests/unit/strategies/test_explorer_trader_deterministic.py`
+    - `tests/unit/test_run_rl_shadow_reset_diagnostic.py`
+    - `tests/unit/zservices/data/test_metadata_manager_atomic_save.py`
+    - `tests/unit/zservices/test_production_import_surface_guard.py`
+    - `tests/unit/zservices/jobs/test_scheduler_fundamental_analysis_boundary.py`
+    - `mypy.ini`
+    - 处理：重新排除已在 P153-P162 纳入 strict 的重复候选后，筛出 6 个未白名单短小测试已通过无配置 strict 探测与 pytest 验证，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：`test_system_overview_render_switch.py` 虽可通过 strict 探测，但当前 pytest 断言未命中目标分支，先不纳入；`test_build_held_action_score_report_cli.py`、`test_scheduler_trader_plan_export_defaults.py`、`test_page_factory_ui_governance.py`、`test_web_performance_metrics_instrumentation.py`、`test_market_state_provider_import_debt_governance.py`、`test_di_public_diagnostics_contract.py` 等仍有 CLI helper、PageFactory、容器/服务未类型化调用或裸泛型债务，留待专项。
+    - 边界：只增强短小治理/服务测试静态类型门禁，不改变 gap analysis、system overview、explorer trader、RL shadow reset、metadata manager、production import surface、scheduler fundamental boundary 或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P174：短小页面文案/导入/本地加载测试 strict。
+    - `tests/unit/test_trade_switches_page_copy.py`
+    - `tests/unit/strategies/test_stock_selector_import_guard.py`
+    - `tests/unit/test_local_loader_stock_basic_selection.py`
+    - `mypy.ini`
+    - 处理：从未纳入 strict 的短小测试中筛出 3 个文件，已通过无配置 strict 探测与 pytest 验证，无需代码修改，仅纳入局部严格白名单。
+    - 暂缓：`test_weekly_evidence_progress_service.py`、`test_manual_review_stock_selector_quality_repair.py` pytest 可过但 strict 仍有 helper 注解或裸泛型债；PathManager、Tushare secret、cache governance、scheduler cron、production replay page 等候选仍有未类型化构造、导出边界或 fixture 债，留待专项。
+    - 边界：只增强页面文案、stock selector 导入守卫、本地 loader 选择测试静态类型门禁，不改变 UI 文案语义、本地数据加载行为、正式数据源、交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P175：短小 helper 注解收敛测试 strict。
+    - `tests/unit/zservices/test_weekly_evidence_progress_service.py`
+    - `tests/unit/test_manual_review_stock_selector_quality_repair.py`
+    - `tests/unit/test_cache_governance_inventory_service.py`
+    - `tests/unit/test_scheduler_cron_semantics.py`
+    - `mypy.ini`
+    - 处理：给 pytest fixture 参数补 `pytest.MonkeyPatch` / `Path` 注解，给测试 JSON helper 补 `dict[str, Any]`，对 APScheduler `get_next_fire_time` 返回值做测试侧 `cast(datetime, ...)` 收窄；4 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试 helper 类型表达，不改变周度证据统计、人工审核列表、缓存治理清单、scheduler cron 配置或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P176：下载/配置/loader 小型测试注解收敛 strict。
+    - `tests/unit/test_download_status_manager_batch_summary.py`
+    - `tests/unit/test_unified_config_v2_writeback_policy.py`
+    - `tests/unit/zservices/test_trading_plan_market_env_daily_facts.py`
+    - `tests/unit/test_unified_download_core_macro_path.py`
+    - `tests/unit/test_local_loader_stock_daily_lru_cache.py`
+    - `mypy.ini`
+    - 处理：给 `tmp_path` / `monkeypatch` 补测试 fixture 类型，给 fake daily fact 和局部计数器补结构化类型；对半初始化下载 core 和测试 monkeypatch 生产模块内部 `pd` 的访问使用测试侧 `Any` / `cast` 收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强测试类型表达，不改变下载状态管理、配置写回、MarketEnv daily facts 读取、本地 loader LRU、统一下载 core 路径规则或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P177：资产清单/扫描/契约小型测试注解收敛 strict。
+    - `tests/unit/test_cognitive_asset_manifest_service.py`
+    - `tests/unit/test_structure_intent_research_readout_service.py`
+    - `tests/unit/zservices/data/test_d_stage_registered_data_types_contracts.py`
+    - `tests/unit/zservices/test_invisible_mainline_scan_service.py`
+    - `tests/unit/strategies/test_stock_selector_fundamental_filter_contract.py`
+    - `mypy.ini`
+    - 处理：给 JSON helper 补 `dict[str, Any]`，对半初始化 `UnifiedDataDownloadCore` 使用测试侧 `Any`，对扫描报告嵌套 dict 使用 `Mapping` 收窄，给 stock selector 测试 fixture 补 `Path` / `pytest.MonkeyPatch` 注解。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强测试类型表达，不改变认知资产清单、结构意图 research 读板、D 阶段数据类型契约、隐形主线扫描、stock selector daily_basic 基本面筛选或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P178：reward SSOT 与 CLI helper 测试注解收敛 strict。
+    - `tests/unit/test_reward_functions_ssot.py`
+    - `tests/unit/test_build_held_action_score_report_cli.py`
+    - `tests/unit/test_build_held_quality_for_team_gate_shadow_cli.py`
+    - `tests/unit/test_build_context_hub_manifest_cli.py`
+    - `mypy.ini`
+    - 处理：移除 reward 测试文件级 `# mypy: ignore-errors`，补测试函数返回类型和参数化 float 类型；给 3 个 CLI helper 测试补 `ModuleType`、pytest fixture、fake 生成器返回值与动态模块访问的测试侧类型收窄。4 个文件已通过无配置 strict 探测。
+    - 边界：只增强 reward 契约测试和只读诊断 CLI 测试的类型表达，不改变 reward 函数、held_action_score 读板、Team Gate held shadow、context hub manifest 生成逻辑或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P179：治理/DI/本地 loader 小型测试注解收敛 strict。
+    - `tests/unit/zservices/test_trading_calendar_service_local_only.py`
+    - `tests/unit/test_config_utils_secret_governance.py`
+    - `tests/unit/test_zcore_governance_health_monitor_no_zservices_backflow.py`
+    - `tests/unit/test_zcore_governance_no_data_downloader_adapter_backflow.py`
+    - `tests/unit/trad_data/sources/local/test_local_loader_ssot_warning_guard.py`
+    - `tests/unit/test_data_update_scheduler_registry.py`
+    - `tests/unit/test_di_public_diagnostics_contract.py`
+    - `tests/unit/test_web_performance_metrics_instrumentation.py`
+    - `tests/unit/test_market_state_provider_import_debt_governance.py`
+    - `mypy.ini`
+    - 处理：给 pytest fixture、临时路径、log capture、dummy data manager、异常 helper 补类型；对未类型化历史/动态服务构造与动态导出断言使用测试侧 `cast(Any, ...)` 收窄。9 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`tests/unit/test_system_overview_render_switch.py` 虽通过 strict 探测，但 Docker/app pytest 仍有既有断言失败，未纳入本批白名单。
+    - 边界：只增强治理边界、DI 诊断、本地 loader、calendar、web performance facts-only 与 market provider 防回流测试的类型表达，不改变配置加载、DI 容器、交易日历、本地数据加载、web performance、市场数据 provider、scheduler registry 或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P180：CLI/retired facade/工厂小型测试注解收敛 strict。
+    - `tests/unit/test_secret_provider.py`
+    - `tests/unit/zservices/test_scheduler_trader_plan_export_defaults.py`
+    - `tests/unit/zcore/evaluation/test_rl_environment_factory.py`
+    - `tests/unit/share/utils/test_stock_basic_snapshot.py`
+    - `tests/unit/zservices/market_env/test_auto_rollback_no_mock_success.py`
+    - `tests/unit/trad_data/test_data_cache_retired_backends.py`
+    - `tests/unit/test_build_held_action_h3_independent_override_readiness_cli.py`
+    - `tests/unit/test_train_held_action_shadow_supervised_cli.py`
+    - `tests/unit/test_validation_service_factory_lazy_imports.py`
+    - `tests/unit/test_build_held_action_formal_candidate_evidence_cli.py`
+    - `mypy.ini`
+    - 处理：给 pytest fixture、临时路径、CLI loader、fake 生成器、retired cache facade、stock_basic rows、metadata dict 和未类型化工厂构造补测试侧类型收窄。10 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强测试类型表达，不改变密钥读取、TRADER_PLAN_EXPORT 默认行为、RL 环境工厂、stock_basic 快照、MarketEnv rollback、DataCache 兼容门面、held_action CLI、validation service factory 或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P181：download/UI state/container/sector 小型测试注解收敛 strict。
+    - `tests/unit/zui/test_simplified_download_tab_state.py`
+    - `tests/unit/test_unified_download_core_ths_sector_paths.py`
+    - `tests/unit/test_container_registry_contract.py`
+    - `tests/unit/zservices/test_market_env_trader_weight_policy_report.py`
+    - `tests/unit/zservices/sector/test_sector_resonance_daily_service.py`
+    - `tests/unit/test_unified_download_core_period_snapshot_fina_indicator.py`
+    - `mypy.ini`
+    - 处理：给 UI state 测试补返回类型，给 THS 路径/period snapshot 半初始化下载 core 使用测试侧 `Any`，给 DI container resolve 结果、MarketEnv trader weight policy 嵌套 dict、sector dummy provider 与 monkeypatch 补类型收窄。6 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`tests/unit/zui/test_page_factory_ui_governance.py`、`tests/unit/zui/test_page_factory_page_switch_placeholder.py`、`tests/unit/zui/test_data_management_ui_governance.py` 等 UI/PageFactory 文件错误较集中，留待 UI 测试专项。
+    - 边界：只增强测试类型表达，不改变初始下载按钮状态、THS 路径、DI 容器、MarketEnv trader weight policy、sector resonance research 产物、period snapshot 下载路径或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P182：scheduler compare/accounting/provider 小型测试注解收敛 strict。
+    - `tests/unit/zservices/jobs/test_scheduler_phase0_offline_compare_task.py`
+    - `tests/unit/zservices/jobs/test_scheduler_max_position_size_offline_compare_task.py`
+    - `tests/unit/zservices/jobs/test_scheduler_position_sizing_mode_offline_compare_task.py`
+    - `tests/unit/zservices/accounting/test_trading_account_reset_service.py`
+    - `tests/unit/zservices/providers/test_cyq_feature_provider.py`
+    - `mypy.ini`
+    - 处理：给 scheduler fake report、pytest fixture、账户 reset 临时路径、CYQ pandas 标量读取补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_production_replay_page_service.py`、`test_path_manager_testing_detection.py`、`test_tushare_secret_provider.py`、`test_lazy_import_entrypoints_governance.py`、`test_service_bootstrap_injection_debt_governance.py` 等仍有动态导出、未类型化服务构造或 Page/PathManager 专项债务。
+    - 边界：只增强测试类型表达，不运行离线对照脚本本体，不改变 scheduler 主循环、Phase0/PositionSizing/max position compare 服务、账户 reset 服务、CYQ provider、正式交易计划、资金、订单、仓位或模型 latest/history/manifest 行为。
+  - P183：asset/materialize/cache/rebuild CLI helper 测试注解收敛 strict。
+    - `tests/unit/test_build_cognitive_asset_manifest_cli.py`
+    - `tests/unit/test_build_evaluation_asset_manifest_cli.py`
+    - `tests/unit/test_materialize_cloud_review_result_cli.py`
+    - `tests/unit/test_cache_governance_inventory_cli.py`
+    - `tests/unit/test_rebuild_trad_data_asset_index_cli.py`
+    - `mypy.ini`
+    - 处理：给 CLI 动态 loader、pytest fixture、fake 生成器、fake collection/reconcile helper 与动态模块访问补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_mirror_context_hub_to_mongo_cli.py`、`test_build_held_action_replay_sandbox_cli.py`、`test_query_context_hub_index_cli.py`、`test_show_rl_training_progress.py`、`test_build_held_action_same_direction_assist_apply_candidate_compare_cli.py` 等 CLI helper 错误更多，留待后续 CLI 专项继续拆。
+    - 边界：只增强 CLI 外壳测试类型表达；测试中均 monkeypatch 掉核心生成/重建函数，不运行真实资产索引重建、Mongo mirror、云端结果落盘、cache inventory 扫描或任何会写 runtime_data/reports/模型 latest/history/manifest 的脚本本体。
+  - P184：context/held action CLI helper 测试注解收敛 strict。
+    - `tests/unit/test_query_context_hub_index_cli.py`
+    - `tests/unit/test_build_held_action_replay_sandbox_cli.py`
+    - `tests/unit/test_build_held_action_same_direction_assist_apply_candidate_compare_cli.py`
+    - `mypy.ini`
+    - 处理：给 CLI 动态 loader、pytest fixture、fake Mongo collection/query、fake replay sandbox runner、held action compare fake helper 和动态模块访问补测试侧类型收窄。3 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_mirror_context_hub_to_mongo_cli.py`、`test_show_rl_training_progress.py` 仍有动态导出/CLI helper 注解债，留给下一小批继续拆。
+    - 边界：只增强 CLI 外壳测试类型表达；不运行真实 context hub Mongo 查询/镜像、held action replay sandbox、同向辅助对照或任何会写 runtime_data/reports/模型 latest/history/manifest 的脚本本体。
+  - P185：Mongo mirror/progress CLI helper 测试注解收敛 strict。
+    - `tests/unit/test_mirror_context_hub_to_mongo_cli.py`
+    - `tests/unit/test_show_rl_training_progress.py`
+    - `mypy.ini`
+    - 处理：给 context hub Mongo mirror CLI 动态 loader、pytest fixture、fake mirror/get_collection/generate helper 补类型；对 `show_rl_training_progress` 测试中模块动态 `json` 访问使用测试侧 `cast(Any, ...)` 收窄。2 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强 CLI/progress 测试类型表达；不运行真实 Mongo mirror、真实 RL 训练进度扫描以外的写入动作，不改变训练、调度、runtime_data、reports、模型 latest/history/manifest 行为。
+  - P186：PathManager/ServiceBootstrap/Tushare secret 治理测试注解收敛 strict。
+    - `tests/unit/test_path_manager_testing_detection.py`
+    - `tests/unit/test_service_bootstrap_injection_debt_governance.py`
+    - `tests/unit/test_tushare_secret_provider.py`
+    - `mypy.ini`
+    - 处理：给 pytest fixture、fake service、fake Tushare loader、PathManager/Container/Tushare/TradingCalendar 动态构造补测试侧类型收窄。3 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_production_replay_page_service.py` 与 `test_lazy_import_entrypoints_governance.py` 仍有动态导出和页面服务专项债务。
+    - 边界：只增强测试类型表达，不改变 PathManager testing 检测、ServiceBootstrap 注册、Tushare secret provider、下载 handler、交易日历或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P187：scheduler compare 与 import/preflight 小型测试注解收敛 strict。
+    - `tests/unit/test_imports.py`
+    - `tests/unit/zservices/jobs/test_scheduler_exit_policy_offline_compare_task.py`
+    - `tests/unit/zservices/jobs/test_scheduler_trading_policy_tuning_batch_task.py`
+    - `tests/unit/zservices/jobs/test_scheduler_team_gate_long_window_compare_task.py`
+    - `tests/unit/zservices/preflight/test_local_stock_daily_history_classifier.py`
+    - `mypy.ini`
+    - 处理：给 import smoke 测试补返回注解；给 scheduler fake report、pytest fixture、metadata 读取和 PathManager 动态构造补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：大型 trading plan/team gate 服务测试错误集中在旧 helper 注解、JSON 可空索引和配置对象协议，不在本批硬啃。
+    - 边界：只增强测试类型表达；不运行离线 compare、Team Gate 长窗 compare、下载、调度或任何会写 runtime_data/reports/模型 latest/history/manifest 的脚本本体，不改变正式交易计划、资金、订单、仓位或 scheduler 主循环行为。
+  - P188：缓存/schema/candidate/market breadth/macro 小型测试注解收敛 strict。
+    - `tests/unit/test_redis_readout_cache_service.py`
+    - `tests/unit/zservices/test_account_positions_schema.py`
+    - `tests/unit/zservices/test_candidate_generation_config_per_trader.py`
+    - `tests/unit/zservices/jobs/test_scheduler_market_env_breadth_refresh.py`
+    - `tests/unit/test_tushare_download_handler_macro.py`
+    - `mypy.ini`
+    - 处理：给 fake Redis scan、pytest fixture、tmp_path、fake market breadth/sector report 和 Tushare macro monkeypatch 补测试侧类型；5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_scheduler_task_state_service.py`、RL training repeat、TradingPlan/Page/Team Gate 长测试仍有协议对象、动态属性或 JSON 可空索引债务，留待专项。
+    - 边界：只增强测试类型表达；不改变 Redis 只读缓存、账户 positions schema、candidate generation 配置合并、market breadth facts-only 刷新、macro 下载归一化或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P189：training/runtime/weekly rollup/short-history 小型测试注解收敛 strict。
+    - `tests/unit/zservices/test_training_activity_runtime.py`
+    - `tests/unit/zservices/test_evolution_monitor_di_registration.py`
+    - `tests/unit/zservices/training/test_rank_label_encoding.py`
+    - `tests/unit/zservices/training/test_stock_selection_quality_weekly_rollup_service.py`
+    - `tests/unit/zservices/jobs/test_scheduler_stock_selection_short_history_fill.py`
+    - `mypy.ini`
+    - 处理：给 training activity runtime、evolution monitor DI、rank label、weekly rollup 和短历史补齐测试补 fixture 类型、dict 泛型、tuple 配置字段与动态 DI/PathManager 测试侧收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 暂缓：`test_scheduler_rl_training_repeat.py`、`test_tushare_loader_prefer_local_stock_daily_ssot_only.py` 等仍有协议对象、DataFrame 可空返回和 scheduler task 类型债务，留待专项。
+    - 边界：只增强测试类型表达；不运行训练、调度、下载或质量周报真实入口，不改变 training activity runtime、evolution monitor、rank label 编码、weekly rollup、短历史补齐或任何正式交易计划、资金、订单、仓位、scheduler 主循环、模型 latest/history/manifest 行为。
+  - P190：model asset/held shadow/regime/serving/model comparator 小型测试注解收敛 strict。
+    - `tests/unit/test_build_model_asset_retention_index.py`
+    - `tests/unit/test_held_quality_for_team_gate_shadow_service.py`
+    - `tests/unit/test_regime_similarity_service.py`
+    - `tests/unit/test_serving_model_snapshots.py`
+    - `tests/unit/test_model_comparator_fitness_diagnostics.py`
+    - `mypy.ini`
+    - 处理：给 JSON helper、identity scaler、pytest fixture、serving snapshot monkeypatch 与 ModelComparator 动态构造补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强测试类型表达；不改变模型资产保留索引、held shadow、regime similarity、serving snapshot 或 ModelComparator 业务语义，不触碰模型 latest/history/manifest 行为。
+  - P191：schema/strategy/system overview/backtest/logging 小型测试注解收敛 strict。
+    - `tests/unit/test_ssot_schema_smoke.py`
+    - `tests/unit/test_strategy_quality_service.py`
+    - `tests/unit/test_system_overview_periodic_rows.py`
+    - `tests/unit/backtest/test_real_daily_backtest_local_ssot.py`
+    - `tests/unit/zinfra/test_logging_governance.py`
+    - `mypy.ini`
+    - 处理：给 schema validator、strategy quality helper、system overview monkeypatch、local SSOT backtest PathManager、logging tmp_path fixture 补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：测试写入均在 `tmp_path` 隔离目录内；不运行正式回测、日志清理或 UI 页面入口，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型产物行为。
+  - P192：theme/fina/tmp/coverage/manual review 小型测试注解收敛 strict。
+    - `tests/unit/test_theme_structure_research_readout_service.py`
+    - `tests/unit/share/utils/test_fina_indicator_pit.py`
+    - `tests/unit/tools/test_tmp_storage_tools.py`
+    - `tests/unit/test_conftest_coverage_fragment_guard.py`
+    - `tests/unit/test_manual_review_stock_selector_auto_promotion_snapshot.py`
+    - `mypy.ini`
+    - 处理：给 theme readout JSON helper、fina PIT DataFrame monkeypatch、tmp storage rows、conftest 动态 loader 和 manual review fixture 补测试侧类型收窄。5 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只运行 pytest 隔离路径，不运行真实 tmp 清理、coverage 主流程、正式 review 或数据补齐入口；不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P193：readonly probe/scheduler DAG/quality slice/UI view model 小型测试注解收敛 strict。
+    - `tests/unit/test_weekly_s1_s3_readonly_probe_service.py`
+    - `tests/unit/zservices/jobs/test_scheduler_task_registry.py`
+    - `tests/unit/zservices/jobs/test_scheduler_workflow_factory.py`
+    - `tests/unit/zservices/training/test_stock_selection_quality_regime_slice_service.py`
+    - `tests/unit/zui/test_trading_plan_page_view_models.py`
+    - `mypy.ini`
+    - 处理：给 TradingPlan UI view model 动态 dict 断言补局部 `cast`，其余 4 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试侧类型表达；不运行真实 weekly refresh、scheduler 主循环、质量切片生产任务或 UI 页面入口，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P194：data snapshot/status/market breadth/local coverage/factor governance 测试 strict。
+    - `tests/unit/zservices/data/test_trad_data_snapshot_runtime.py`
+    - `tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py`
+    - `tests/unit/zservices/market_env/test_market_breadth_service.py`
+    - `tests/unit/zservices/test_local_data_coverage_service_report.py`
+    - `tests/unit/zservices/training/test_stock_selection_factor_governance_service.py`
+    - `mypy.ini`
+    - 处理：5 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只扩大测试侧类型检查覆盖；不运行真实数据下载、市场广度生成、覆盖报告生成或 factor governance 任务，不改变正式数据、调度、交易计划、资金、订单、仓位或模型 latest/history/manifest 行为。
+  - P195：sector loader/export snapshot/backfill/exit policy 测试 strict。
+    - `tests/unit/zinfra/persistence/test_unified_data_manager_sector_loaders.py`
+    - `tests/unit/zservices/test_exit_policy_diagnostics.py`
+    - `tests/unit/zservices/test_scheduler_trader_plan_export_snapshot_priority.py`
+    - `tests/unit/zservices/test_trading_plan_backfill_service.py`
+    - `tests/unit/zservices/test_exit_policy_offline_compare_service.py`
+    - `mypy.ini`
+    - 处理：5 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只扩大测试侧类型检查覆盖；不运行真实 sector loader、计划导出、回填或 exit policy compare 任务，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+    - 暂缓：`tests/unit/zui/test_trading_plan_page_evidence_renderers.py`、`tests/unit/zservices/test_trading_plan_offline_eval_weekly_dedupe.py` 暴露较多测试注解债，后续按专项小批处理，不硬凑本批。
+  - P196：offline eval/stock selector/model selection 测试 strict。
+    - `tests/unit/zservices/test_trading_plan_offline_eval_filters_universe.py`
+    - `tests/unit/zservices/trading/test_stock_selector_auto_promotion_service.py`
+    - `tests/unit/test_ai_base_trader_model_selection.py`
+    - `tests/unit/test_unified_training_evaluator_engine_facts_merge.py`
+    - `mypy.ini`
+    - 处理：给 offline eval JSON 读取、stock selector manifest、BaseEnvTrader 降级测试和 UnifiedTrainingEvaluator stub 补测试侧类型收窄。4 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强测试类型表达；不运行离线评估脚本本体、stock selector 自动晋升任务、训练或模型产物更新，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P197：ranker/risk label 与 index risk facts 测试 strict。
+    - `tests/unit/share/utils/test_lgbm_ranker_label_family.py`
+    - `tests/unit/share/utils/test_risk_adjusted_label.py`
+    - `tests/unit/zservices/market_env/test_market_index_risk_facts_service.py`
+    - `mypy.ini`
+    - 处理：3 个测试文件已通过无配置 strict 探测与 pytest 验证，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只扩大测试侧类型检查覆盖；不改变 ranker label、风险调整标签或 index risk facts-only 业务语义，不接入正式交易计划、资金、订单、仓位或模型产物。
+  - P198：cloud/context 只读服务测试 strict。
+    - `tests/unit/test_cloud_review_reasoning_service.py`
+    - `tests/unit/test_cloud_review_payload_service.py`
+    - `tests/unit/test_context_hub_manifest_service.py`
+    - `mypy.ini`
+    - 处理：给 cloud review/context hub JSON helper 补 `dict[str, Any]` 与 payload 注解。3 个文件已通过无配置 strict 探测与 pytest 验证。
+    - 边界：只增强只读服务测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不运行真实云端请求，不写正式 review/runtime_data，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P199：cloud review provider config 测试 strict。
+    - `tests/unit/test_cloud_review_provider_config_service.py`
+    - `mypy.ini`
+    - 处理：给两个 `monkeypatch` fixture 补 `pytest.MonkeyPatch` 注解。1 个文件已通过 pytest 验证；纳入局部严格白名单前后均只做测试侧类型收窄。
+    - 边界：只增强云端归因 provider 配置测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不读取真实密钥、不发起云端请求、不写正式 runtime_data，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P200：reward candidate guard 与 TradingPlan evidence UI 测试 strict。
+    - `tests/test_rl_reward_candidate_guard.py`
+    - `tests/unit/zui/test_trading_plan_page_evidence_renderers.py`
+    - `mypy.ini`
+    - 处理：给动态导入的 RL schedule runner 增加测试侧 `Protocol` 边界，给假 Streamlit 对象和 UI evidence rows 补注解/`cast`。2 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不运行真实 RL 训练、不触发 schedule runner 执行、不打开 UI 页面、不写正式 runtime_data，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P201：weekly offline eval dedupe 测试 strict。
+    - `tests/unit/zservices/test_trading_plan_offline_eval_weekly_dedupe.py`
+    - `mypy.ini`
+    - 处理：给 JSON helper、pytest monkeypatch fixture、fake backfill helper 与 `SimpleNamespace` task 测试替身补测试侧类型收窄；用标准库 `date` 替代从服务模块读取未显式导出的 `date`。1 个文件已通过无配置 strict 探测。
+    - 边界：只增强周度离线评估 dedupe 测试类型表达；测试仍在 `tmp_path` 隔离路径内，不运行真实离线评估、不写正式 reports/runtime_data，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P202：news/core/OBV smoke 测试 strict。
+    - `tests/news/test_news_smoke_imports.py`
+    - `tests/indicators/test_obv.py`
+    - `tests/core/test_imports.py`
+    - `mypy.ini`
+    - 处理：给 news lazy loader/analyzer 动态函数调用增加测试侧 `cast` 边界；给 OBV fixture 与 core import smoke 测试补返回/入参注解。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强 smoke/指标测试类型表达；不改 news loader/analyzer、OBV 指标实现或核心 import surface，不运行外部网络请求，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P203：news provider / indicator compat / position sizing policy 测试 strict。
+    - `tests/news/test_news_policy_analyzer_provider_contract.py`
+    - `tests/indicators/test_training_adapter_pandas_compat.py`
+    - `tests/services/test_position_sizing_mode_policy_service.py`
+    - `mypy.ini`
+    - 处理：给 NewsPolicyAnalyzer 测试替身补返回类型与测试侧 `cast` 边界；给 PositionSizing policy 测试的 `monkeypatch` fixture 补 `pytest.MonkeyPatch`；indicator pandas compat 测试已自然通过，无需代码修改。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不改 news analyzer/provider、training_adapter 指标、PositionSizing policy 生产逻辑，不运行真实外部新闻加载、真实交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P204：data download / index minute / coverage consistency 测试 strict。
+    - `tests/zservices/data/test_data_download_web_service_failfast_contract.py`
+    - `tests/zservices/data/test_unified_download_core_index_minute_30m.py`
+    - `tests/zservices/services/test_coverage_field_consistency.py`
+    - `mypy.ini`
+    - 处理：给 DataDownloadWebService fail-fast 测试的 fake status manager 和 boom helper 补测试侧 `cast`/类型注解；给 INDEX_MINUTE_30M fake Tushare handler 补 `download` 返回类型与动态赋值边界；给 coverage consistency 测试类补返回注解。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不改统一下载核心、metadata、GapAnalysisService 或 DataDownloadWebService 生产逻辑，不运行真实下载、不写正式 trad_data/runtime_data/reports，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P205：data baseline / stock daily sort / dual storage normalization 测试 strict。
+    - `tests/zservices/data/test_data_baseline_service.py`
+    - `tests/zservices/data/test_unified_download_core_symbol_based_stock_daily_sort.py`
+    - `tests/zservices/data/test_unified_download_core_dual_storage_date_normalization.py`
+    - `mypy.ini`
+    - 处理：给 DataBaselineService 测试方法与 skip 测试 mock 参数补注解，并用测试侧 `cast` 保留 reset singleton 语义；给 UnifiedDownloadCore symbol-based/dual-storage 测试补 stub metadata、monkeypatch、merge-failure helper 和 CSV helper 类型边界，同时清理已失效 `type: ignore`。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不改 DataBaselineService、UnifiedDownloadCore、stock_daily SSOT、dual-storage 转换或真实 metadata 逻辑，不运行真实下载、不写正式 trad_data/runtime_data/reports，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P206：fix jiaqiang execution 与 overview/UI 测试 strict。
+    - `tests/unit/test_fix_jiaqiang_1_execution_cards.py`
+    - `tests/unit/test_system_overview_render_switch.py`
+    - `tests/unit/zui/test_cloud_review_settings_page.py`
+    - `mypy.ini`
+    - 处理：3 个测试文件已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只增强测试侧类型检查覆盖；不生成正式 execution card，不打开真实 UI 页面，不读取真实密钥、不发起云端请求，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P207：evaluation asset 与 rootcause 只读服务测试 strict。
+    - `tests/unit/test_evaluation_asset_manifest_service.py`
+    - `tests/unit/test_fix_jiaqiang_stage1_rootcause_service.py`
+    - `mypy.ini`
+    - 处理：给两个测试 JSON helper 补 `dict[str, Any]` 注解；2 个文件已通过无配置 strict 探测。
+    - 边界：只增强只读服务测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不写正式 runtime_data/reports，不生成正式 review，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P208：RL Step C 与 H3 readiness 只读复核测试 strict。
+    - `tests/unit/test_rl_step_c_system_review_service.py`
+    - `tests/unit/test_held_action_h3_independent_override_readiness_service.py`
+    - `mypy.ini`
+    - 处理：给两个测试 JSON helper 补 `dict[str, Any]` 注解；2 个文件已通过无配置 strict 探测。
+    - 边界：只增强只读复核测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不推进正式 RL serving、不启用正式 H3 override，不改变订单、仓位、目标仓位、action_hint、reward/observation/action/training label 或模型 latest/history/manifest。
+  - P209：theme structure forward validation 测试 strict。
+    - `tests/unit/test_theme_structure_forward_validation_service.py`
+    - `mypy.ini`
+    - 处理：给测试 JSON helper 补 `dict[str, Any]` 注解；1 个文件已通过无配置 strict 探测。
+    - 边界：只增强 research-only forward validation 测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不运行正式 forward validation 脚本本体，不接入正式交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P210：data recommendations 与短小 smoke/contract 测试 strict。
+    - `tests/zservices/data/test_data_operation_service_orchestration_mixin_recommendations.py`
+    - `tests/zservices/training/test_rl_training_quality_gate.py`
+    - `tests/zservices/trading/test_executable_orders_summary_always_present.py`
+    - `tests/backtest/test_backtest.py`
+    - `tests/core/data/test_data_loader.py`
+    - `mypy.ini`
+    - 处理：给 data recommendations 测试补 `pytest.MonkeyPatch` 与 `__init__ -> None` 注解；其余 4 个短小 smoke/contract 测试无需代码修改；5 个文件已通过无配置 strict 探测。
+    - 暂缓：`tests/zservices/services/test_universe_resolver.py`、`tests/zservices/services/test_background_service_manager.py`、`tests/zservices/services/test_data_type_specific_handler.py` 错误较多；`tests/zservices/services/test_gap_analysis_no_fallback.py` / `test_gap_analysis_health.py` 仍带文件级 `# mypy: ignore-errors`，不能作为真实 strict 进展纳入本批。
+    - 边界：只增强测试侧类型检查覆盖，不改被测业务代码；不运行回测、下载、训练或正式计划生成，不写 runtime_data/reports/模型产物/latest/history/manifest，不改变正式交易计划、资金、订单、仓位或 scheduler 主循环。
+  - P211：fallback evidence 与短小配置/监控测试 strict。
+    - `tests/core/monitoring/test_performance_monitor_metric_type.py`
+    - `tests/utils/test_run_receipts.py`
+    - `tests/zservices/trading/test_offline_eval_window_end_resolution.py`
+    - `tests/zinfra/config/test_mongo_settings.py`
+    - `tests/trad_data/test_index_manager_fallback_evidence.py`
+    - `mypy.ini`
+    - 处理：补测试方法 `-> None`、`tmp_path: Path`、`monkeypatch: pytest.MonkeyPatch` 注解；5 个文件已通过无配置 strict 探测。
+    - 暂缓：`tests/zservices/market_env/test_market_env_judge_service_fallback_evidence.py` 的 pytest 期望空 `index_data` fallback，但当前生产代码已 fail-fast 抛 `ValueError`；该文件需要测试语义专项同步，不能在本批为 strict 强行纳入。
+    - 边界：只增强 fallback evidence、配置读取、监控枚举和 offline eval 日历解析测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不改 fallback 业务语义，不触发正式下载、回测、训练、计划生成、runtime_data/reports/模型产物/latest/history/manifest 写入。
+  - P212：trading replay/retirement/data source helper 测试 strict。
+    - `tests/zservices/trading/test_paper_replay_signal_expansion.py`
+    - `tests/zservices/trading/test_trading_plan_generation_service_empty_candidates.py`
+    - `tests/tools/test_market_state_layered_shadow_retirement_contract.py`
+    - `tests/zinfra/test_data_source_helper_fallback_evidence.py`
+    - `mypy.ini`
+    - 处理：给 data source helper fallback evidence 测试补 `Path`、`pytest.MonkeyPatch` 与 `NoReturn` 注解；其余 3 个短小测试无需代码修改；4 个文件已通过无配置 strict 探测。
+    - 边界：只增强 paper replay、空候选计划生成、退役契约和 data source helper fallback evidence 测试类型表达；不运行正式回测、下载、训练或调度，不改变正式计划生成语义，不写正式 runtime_data/reports/模型产物/latest/history/manifest。
+  - P213：training orchestrator/trading diagnostics 短小测试 strict。
+    - `tests/contracts/test_unified_training_orchestrator_contracts.py`
+    - `tests/zservices/trading/test_trading_plan_generation_universe_exclusions_attach.py`
+    - `tests/zservices/trading/test_trade_gate_service.py`
+    - `tests/zservices/trading/test_trading_plan_offline_eval_execution_diagnostics.py`
+    - `mypy.ini`
+    - 处理：4 个短小 contract/diagnostics 测试已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只扩大测试侧类型检查覆盖；不恢复 legacy training orchestrator，不运行正式交易计划、离线评估、订单、资金、仓位、scheduler 主循环或模型 latest/history/manifest 行为。
+  - P214：path/random/metadata cache 短小测试 strict。
+    - `tests/config/test_path_manager_data_isolation.py`
+    - `tests/tools/test_random_usage_report.py`
+    - `tests/integration/test_gap_analysis_metadata_cache.py`
+    - `mypy.ini`
+    - 处理：给 PathManager 动态构造补测试侧 `cast` 边界，给 metadata cache 测试补 `-> None`；random usage report 测试无需代码修改。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不改 PathManager、random usage report 工具、GapAnalysisService 或 metadata cache 生产逻辑，不运行真实下载、调度、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P215：TradingContext/config evidence/tradability gate 测试 strict。
+    - `tests/core/test_trading_context.py`
+    - `tests/zinfra/test_unified_base_manager_config_evidence.py`
+    - `tests/zservices/jobs/test_tradability_snapshot_gate_config.py`
+    - `mypy.ini`
+    - 处理：给 TradingContext 测试的混合类型输入补测试侧 `cast`，给 UnifiedManager config evidence 与 tradability gate config 测试补返回/fixture 类型注解。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不改 TradingContext、UnifiedManager 降级证据、tradability snapshot gate 或 scheduler/trader plan export 生产逻辑，不运行正式调度、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P216：weekly/trading policy 只读证据测试 strict。
+    - `tests/zservices/preflight/test_weekly_evidence_progress_by_mode.py`
+    - `tests/tools/test_trading_policy_tuning_gate_preview.py`
+    - `tests/zservices/trading/test_trading_policy_chain_evidence_service.py`
+    - `mypy.ini`
+    - 处理：给 weekly evidence progress、trading policy tuning gate preview、trading policy chain evidence 测试补 `Path`、`pytest.MonkeyPatch`、`dict[str, Any]` 与 Optional dict 收窄。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强只读证据/诊断测试类型表达；测试写入均在 `tmp_path` 隔离目录内，不写正式 runtime_data/reports，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P217：tradability/UI cache/model persistence 短小测试 strict。
+    - `tests/zservices/trading/test_stock_selection_tradability_filter.py`
+    - `tests/ui/services/test_catalog_cache.py`
+    - `tests/zinfra/persistence/test_filesystem_model_persistence_sb3_compat.py`
+    - `mypy.ini`
+    - 处理：3 个短小测试已通过无配置 strict 探测，无需代码修改，仅纳入局部严格白名单。
+    - 边界：只扩大测试侧类型检查覆盖；不改 stock selection tradability、UI catalog cache 或 filesystem model persistence 业务语义，不写正式 runtime_data/reports，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P218：task queue 与计划覆盖诊断测试 strict。
+    - `tests/zservices/jobs/test_task_queue_manager_config.py`
+    - `tests/zservices/trading/test_plan_coverage_diagnostics_helpers.py`
+    - `mypy.ini`
+    - 处理：给 fake Mongo client/DB/collection 与 pytest fixture 补测试侧类型注解，给计划覆盖诊断 JSON helper 补 `dict[str, Any]`。2 个文件已通过无配置 strict 探测。
+    - 边界：只增强测试类型表达；不连接真实 Mongo，不运行 scheduler 主循环，不改 TaskQueueManager、计划覆盖诊断 helper 或交易计划语义，不写正式 runtime_data/reports/模型产物/latest/history/manifest。
+  - P219：decorators 工具测试 strict。
+    - `tests/core/utils/test_decorators.py`
+    - `mypy.ini`
+    - 处理：给 unittest 测试方法和局部装饰器函数补返回/参数类型注解；1 个文件已通过无配置 strict 探测。
+    - 边界：只增强工具装饰器测试类型表达；不改 decorator 实现，不改变正式交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P220：walk-forward 与 UI governance 测试 strict。
+    - `tests/scripts/test_walk_forward_governance_report.py`
+    - `tests/unit/zui/test_page_factory_ui_governance.py`
+    - `tests/unit/zui/test_data_management_ui_governance.py`
+    - `mypy.ini`
+    - 处理：给 walk-forward 测试样本 payload 补 `dict[str, Any]`，用索引收窄必填断言字段；给 PageFactory / DataManagement UI governance 测试补测试侧 `cast(Any, ...)` 与回调参数类型；同步 PageFactory 当前 UI 分类/标题测试断言。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强 facts-only 报告与 UI governance 测试类型表达；测试写入均在 `tmp_path` 或 mock/patch 内，不运行正式调度、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P221：lazy import 与 PageFactory 页面切换测试 strict。
+    - `tests/unit/test_lazy_import_entrypoints_governance.py`
+    - `tests/unit/zui/test_page_factory_page_switch_placeholder.py`
+    - `mypy.ini`
+    - 处理：给 lazy import 测试的 fake import module、pytest monkeypatch fixture 与返回值补类型；给 PageFactory 页面切换测试的 fake Streamlit/session/placeholder 补 `dict[str, Any]`、`Self`、`TracebackType` 与测试侧 `cast(Any, PageFactory)`。2 个文件已通过无配置 strict 探测。
+    - 边界：只增强 lazy import 入口与 UI placeholder 测试类型表达；不改 zcore/zservices/zui 导入行为，不改 PageFactory 生产逻辑，不运行正式调度、交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P222：offline eval/exit policy/trading policy 工具测试 strict。
+    - `tests/tools/test_exit_policy_compare_helpers.py`
+    - `tests/tools/test_trading_policy_tuning_batch_service.py`
+    - `tests/zservices/trading/test_trading_plan_offline_eval_zero_target_replay.py`
+    - `mypy.ini`
+    - 处理：给 exit policy cache helper、trading policy tuning batch、offline eval zero-target replay 测试补 `pytest.MonkeyPatch`、`Path`、fake report/backtest 参数与返回值类型。3 个文件已通过无配置 strict 探测。
+    - 边界：只增强工具/只读评估测试类型表达；测试写入均在 `tmp_path` 或 monkeypatch 内，不运行正式调度，不改交易计划、资金、订单、仓位、scheduler 主循环或模型 latest/history/manifest。
+  - P223：market breadth/paper feedback/scheduler task state 测试 strict。
+    - `tests/tools/test_backfill_market_breadth_daily_history.py`
+    - `tests/zservices/preflight/test_paper_trading_feedback_service.py`
+    - `tests/unit/zservices/jobs/test_scheduler_task_state_service.py`
+    - `mypy.ini`
+    - 处理：给 market breadth facts-only 回填测试补 `pytest.MonkeyPatch` 与 fake report 类型；给 paper feedback 测试补 `dict[str, Any]` 与 fixture 类型；给 scheduler task state 测试 host 兼容属性补测试侧类型声明。3 个文件已通过无配置 strict 探测。
+    - 暂缓：`tests/tools/test_weekly_offline_eval_refresh_derived.py` 同批探测暴露较多 monkeypatch 属性与导出面类型问题，涉及多个派生报告入口，不适合本批硬啃。
+    - 边界：只增强 facts-only 工具、paper feedback 预检和 scheduler task state 测试类型表达；测试写入均在 `tmp_path` 或 monkeypatch 内，不运行正式调度主循环，不改交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P224：production replay UI service 与 Tushare local SSOT 测试 strict。
+    - `tests/unit/test_production_replay_page_service.py`
+    - `tests/unit/test_tushare_loader_prefer_local_stock_daily_ssot_only.py`
+    - `mypy.ini`
+    - 处理：给 production replay 页面服务测试补 `pytest.MonkeyPatch`、`Path`、subprocess monkeypatch 的测试侧 `cast(Any, ...)`；给 Tushare local SSOT 测试补 fixture 类型和 `DataFrame | None` 收窄。2 个文件已通过无配置 strict 探测。
+    - 暂缓：`tests/ui/test_ui_button.py` 会触发较重的数据服务路径，不适合作为本批小范围 strict；`tests/core/position_sizing/test_sizer_engines.py` 与 backtest facts 测试涉及生产契约/返回联合类型，留待专项。
+    - 边界：只增强 UI service 边界测试与本地数据读取契约测试的类型表达；测试写入均在 `tmp_path` 或 monkeypatch 内，不运行正式调度主循环，不改交易计划、资金、订单、仓位或模型 latest/history/manifest。
+  - P225：cognitive isolation/config cache/bootstrap seed 测试 strict。
+    - `tests/integration/test_cognitive_runtime_test_isolation.py`
+    - `tests/contracts/test_config_cache_governance_contract.py`
+    - `tests/unit/test_bootstrap_seed_policy.py`
+    - `mypy.ini`
+    - 处理：给认知层 runtime_data/test 隔离测试补 `Any`、`pytest.MonkeyPatch`、JSON payload 类型与 scaler stub 类型；给配置缓存治理契约测试补 `pytest.MonkeyPatch`、未类型化 `UnifiedConfigManagerV2` 构造边界，并同步当前 SSOT 入口为 `docs/architecture/CONFIG_GOVERNANCE.md`；给 bootstrap seed 策略测试补 fixture 与 fake config 函数返回类型。3 个文件已通过无配置 strict 探测，并纳入局部严格白名单。
+    - 测试语义同步：`CONFIG_CACHE_GOVERNANCE.md` 已并入 `CONFIG_GOVERNANCE.md`，README 与 `PROJECT_CONTRACTS.md` 当前均指向合并后的配置治理入口；本批不恢复第二份配置缓存治理文档。
+    - 边界：只增强测试侧类型表达与已合并文档入口断言；测试写入均在 `tmp_path` 或 monkeypatch 内，不运行正式调度主循环，不改交易计划、资金、订单、仓位或模型 latest/history/manifest。
 - 目标：
   - 在已有局部试点稳定后，再逐项评估是否移除 `ignore_errors=True` 或恢复部分 `error_code`。
 - error_code 恢复优先级：

@@ -9,8 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 
-def test_best_effort_write_run_receipt_writes_json(tmp_path, monkeypatch):
+
+def test_best_effort_write_run_receipt_writes_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     from zinfra.utils.run_receipts import best_effort_write_run_receipt

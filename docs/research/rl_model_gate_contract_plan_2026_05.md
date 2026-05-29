@@ -612,8 +612,8 @@
 
 | trader | model gate 主窗口 | model gate 辅窗口 | 暂不作为主门的窗口 | 当前读法 |
 |---|---|---|---|---|
-| `stable` | `20d` | `10d` + `60d retention reference` | `5d`、统一 `120d recent market window` | 先看中期利润保留，再看是不是能更久留住利润 |
-| `trend` | `20d` + `10d` 双核心 | `60d continuation reference` | `5d`、统一 `120d recent market window` | 重点考趋势初段到中段的延续质量 |
+| `stable` | `5d` | `10d` + `20d` | `60d retention reference` + 统一 `120d recent market window` | 先看短中期利润保留，再看是不是能更久留住利润 |
+| `trend` | `5d` + `10d` 双核心 | `20d` continuation reference | `60d` reference + 统一 `120d recent market window` | 重点考趋势初段到中段的延续质量 |
 | `opportunistic` | `10d` | `5d` + 低权重 `20d` | `60d`、统一 `120d recent market window` | 重点考高赔率机会窗口，不鼓励机械长拿 |
 | `explorer` | `20d` | `10d` + `60d repair reference` | `5d`、统一 `120d recent market window` | 重点考修复确认后的中期延续，不考短打 |
 
@@ -678,8 +678,8 @@
 4. `stable / trend / explorer`
    - 当前更高置信的不是“真实持有 run 精确分布”；
    - 而是 oracle-first 与 reward 设计都持续支持：
-     - `stable` 更像 `20d > 10d > 5d`
-     - `trend` 更像 `20d ~= 10d > 5d`，并保留 `60d` 趋势续航参考
+     - `stable` 更像 `5d > 10d > 20d`
+     - `trend` 更像 `5d ~= 10d > 20d`，并保留 `60d` 趋势续航参考
      - `explorer` 更像修复确认后的 `20d / 60d`
 
 #### E2. 推荐的正式两层门
@@ -709,8 +709,8 @@
 
 | trader | 主窗口 | 辅窗口 | 参考窗口 | 当前建议读法 |
 |---|---|---|---|---|
-| `stable` | `20d` | `10d` + `60d` | `120d` advisory + `730d` long reference | 先看中期利润保留，再看是否能更久留住利润 |
-| `trend` | `20d` + `10d` 双核心 | `60d` | `120d` advisory + `730d` long reference | 重点考真趋势初段到中段是否更能拿住 |
+| `stable` | `5d` | `10d` + `20d` | `60d` + `120d` advisory + `730d` long reference | 先看短中期利润保留，再看是否能更久留住利润 |
+| `trend` | `5d` + `10d` 双核心 | `20d` | `60d` + `120d` advisory + `730d` long reference | 重点考真趋势初段到中段是否更能拿住 |
 | `opportunistic` | `10d` 主核 + `5d` 强辅助 | `20d` 低权重 | `120d` advisory + `730d` long reference | 重点考高赔率机会窗口，不再被长窗总收益主导 |
 | `explorer` | `20d` | `10d` + `60d` | `120d` advisory + `730d` long reference | 重点考修复确认后的中期延续，不考短打 |
 
@@ -1428,7 +1428,9 @@
    - `profitability_after_fee_delta_negative` 不再作为正式硬门；根节点总收益只保留解释价值
    - `60d` 继续保留为持续性参考，不再承担硬拦截职责
    - 正式主收益锚调整为：
-     - `eval_profitability_after_fee_20d_equivalent`
+     - `rolling_20d_profitability_after_fee_p50`
+     - `rolling_20d_profitability_after_fee.mean`
+     - `eval_profitability_after_fee_20d_equivalent` 仅保留为兼容展示，不再参与正式门禁回退
    - 正式辅助窗口口径调整为“邻域聚合窗口（approx / band windows）”：
      - `band_5d = 4-6d`
      - `band_10d = 8-12d`
@@ -1436,8 +1438,8 @@
      - `band_60d = 55-65d`
    - `fixed_window_profitability_after_fee_20d` 下调为 legacy 兼容解释
    - 人话：
-     - 现在主门先看“完整 eval 窗里这位 trader 最终费后赚了多少钱”，再折算成“20 个交易日等效收益”；
-     - 这样看的是真实交易结果的赚钱能力，不是只盯某个固定持仓窗口；
+     - 现在主门只看“完整 eval 窗里这位 trader 的 rolling 20d 费后收益中位数/均值”，不再回退到 20 个交易日等效收益；
+     - 这样看的是完整交易序列里的真实赚钱能力，不是只盯某个固定持仓窗口；
      - 近似 `5/10/20/60` 日窗口现在会按邻域聚合窗口来读，不再机械卡单点；
      - 固定 20 日窗口收益继续保留，但只作为旧字段兼容，不再替代主收益门或现行辅助窗口口径；
      - `avg_monthly_return_20d` 这个名字已经退役，不再作为现行实现口径。
@@ -1710,8 +1712,8 @@
    - 实施前诊断指向“被过严回撤硬门误杀”。
    - 关键事实：
      - fee 后总收益增量约 `+0.3307`
-     - `20d` 主窗口增量约 `+0.0558`
-     - `10d` 辅窗口增量约 `+0.0562`
+     - `5d` 主窗口增量约 `+0.0571`
+     - `10d` 辅窗口增量约 `+0.0464`
      - `RAR` 增量约 `+0.2263`
      - `model_gate_score_delta = +5.0219`
      - 最大回撤增量约 `-0.0500`
@@ -1921,7 +1923,7 @@
 - `soft_tol = 0.03`
 - `hard_cap = 0.06`
 - 当 `0.03 < 回撤恶化 <= 0.06` 时，要求：
-  - `20d 主窗口增量 >= +0.03`
+  - `5d 主窗口增量 >= +0.03`
   - `profit_per_drawdown >= 2.5`
   - `challenger_primary_window_rar >= 0.8`
 
@@ -1937,14 +1939,14 @@
 - `soft_tol = 0.03`
 - `hard_cap = 0.08`
 - 当 `0.03 < 回撤恶化 <= 0.07` 时，要求：
-  - `20d 主窗口增量 >= +0.05`
+  - `5d 主窗口增量 >= +0.05`
   - `profit_per_drawdown >= 1.8`
   - `challenger_primary_window_rar >= 0.45`
 
 当前样本判断：
 
 - `trend` 仍不适合因为长窗更高就自动放行；
-- 关键不是把 `RAR` 单项卡死，而是要求它在 `10d / 20d` 主风格窗口里也更强，且收益/回撤交换比达标。
+- 关键不是把 `RAR` 单项卡死，而是要求它在 `5d / 10d` 主风格窗口里也更强，且收益/回撤交换比达标。
 
 补一条 `2026-05-27` 的训练后只读结论：
 

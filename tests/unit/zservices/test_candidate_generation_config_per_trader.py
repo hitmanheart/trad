@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from zservices.trading.candidate_generation_config_registry import (
     DEFAULT_CANDIDATE_GENERATION_VERSION_ID,
     CandidateGenerationConfigRegistry,
@@ -75,7 +77,7 @@ def test_generate_candidates_by_trader_exposes_role_contract_diagnostics() -> No
     assert "return_20d(repair_zone_preference)" in per_trader["explorer"]["divergence_seed_fields"]
 
 
-def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path) -> None:
+def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path / "runtime_data"))
     reg.ensure_bootstrap_defaults(env_tag="global")
     current = reg.get_current("global") or {}

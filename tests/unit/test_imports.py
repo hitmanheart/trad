@@ -4,28 +4,28 @@
 import pytest
 
 
-def test_core_exceptions_import():
+def test_core_exceptions_import() -> None:
     """Test core.exceptions import."""
     from zinfra.di.exceptions import DependencyResolutionError
 
     assert DependencyResolutionError is not None
 
 
-def test_stock_basic_info_service_import():
+def test_stock_basic_info_service_import() -> None:
     """Test StockBasicInfoService import."""
     from zservices.services.stock_basic_info_service import StockBasicInfoService
 
     assert StockBasicInfoService is not None
 
 
-def test_unified_mapper_import():
+def test_unified_mapper_import() -> None:
     """Test UnifiedMapper import."""
     from zcore.mapping.unified_mapper import UnifiedMapper
 
     assert UnifiedMapper is not None
 
 
-def test_zinfra_base_import():
+def test_zinfra_base_import() -> None:
     """Test zinfra.base module import."""
     try:
         from share.exceptions import InsufficientPositionError
@@ -37,7 +37,7 @@ def test_zinfra_base_import():
         pytest.fail(f"Failed to import zinfra.base module: {e}")
 
 
-def test_audit_import():
+def test_audit_import() -> None:
     """Test audit module import."""
     from zinfra.base.audit import audit_logger, generate_trace_id
 
@@ -45,7 +45,7 @@ def test_audit_import():
     assert generate_trace_id is not None
 
 
-def test_catalog_refresh_service_import():
+def test_catalog_refresh_service_import() -> None:
     """Test catalog refresh service import - migrated to infra.persistence."""
     try:
         from zinfra.persistence.catalog_refresh_service import RefreshMode
@@ -55,21 +55,21 @@ def test_catalog_refresh_service_import():
         pytest.fail(f"Failed to import RefreshMode: {e}")
 
 
-def test_catalog_service_import():
+def test_catalog_service_import() -> None:
     """Test CatalogService import."""
     from zinfra.persistence.catalog_service import CatalogService
 
     assert CatalogService is not None
 
 
-def test_background_service_manager_import():
+def test_background_service_manager_import() -> None:
     """Test BackgroundServiceManager import."""
     from zservices.services.background_service_manager import BackgroundServiceManager
 
     assert BackgroundServiceManager is not None
 
 
-def test_data_service_coordinator_import():
+def test_data_service_coordinator_import() -> None:
     """Test data service coordinator import - data service coordinator migrated."""
     try:
         from zinfra.persistence.data_loader_impl import DataLoaderImpl
@@ -81,7 +81,7 @@ def test_data_service_coordinator_import():
         pytest.fail(f"Failed to import data service coordinator: {e}")
 
 
-def test_signal_converter_import():
+def test_signal_converter_import() -> None:
     """Test SignalConverter import."""
     from zcore.signal_to_order import SignalConverter
 

@@ -7,11 +7,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from config.config_utils import load_config
 
 
-def test_load_config_missing_file_does_not_persist_tushare_secret(tmp_path, monkeypatch) -> None:
+def test_load_config_missing_file_does_not_persist_tushare_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "token-from-env")
 
     config_path = tmp_path / "generated_config.json"

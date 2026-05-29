@@ -168,6 +168,157 @@ def _backfill_eval_equivalent_fields_from_manifest(
     return out
 
 
+def _resolve_band_member_days(window_key: str) -> tuple[int, ...]:
+    mapping = {
+        "band_5d": (4, 5, 6),
+        "band_10d": (8, 9, 10, 11, 12),
+        "band_20d": (18, 19, 20, 21, 22),
+        "band_60d": (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65),
+    }
+    return tuple(mapping.get(str(window_key), ()))
+
+
+def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key: str) -> dict[str, Any]:
+    member_days = _resolve_band_member_days(window_key)
+    if not member_days:
+        return {}
+    raw_summaries = (
+        summary.get("trader_window_eval_summaries")
+        if isinstance(summary.get("trader_window_eval_summaries"), dict)
+        else {}
+    )
+    member_nodes = [
+        raw_summaries.get(f"window_{int(day)}d")
+        for day in member_days
+        if isinstance(raw_summaries.get(f"window_{int(day)}d"), dict)
+    ]
+    if not member_nodes:
+        return {}
+    numeric_metric_keys = (
+        "profitability_mean",
+        "profitability_after_fee",
+        "risk_adjusted_return_mean",
+        "max_drawdown_mean",
+        "win_rate_mean",
+        "trade_win_rate_mean",
+        "turnover_cost_ratio",
+    )
+    out: dict[str, Any] = {
+        "label": str(window_key),
+        "window_days": int(member_days[len(member_days) // 2]),
+        "min_window_days": int(member_days[0]),
+        "max_window_days": int(member_days[-1]),
+        "member_window_days": list(member_days),
+        "status": "ready",
+    }
+    for metric_key in numeric_metric_keys:
+        values = [
+            float(node.get(metric_key))
+            for node in member_nodes
+            if isinstance(node.get(metric_key), (int, float))
+        ]
+        if values:
+            out[metric_key] = float(sum(values) / float(len(values)))
+    if isinstance(out.get("profitability_after_fee"), (int, float)):
+        member_labels = [
+            f"{int(day)}d"
+            for day in member_days
+            if isinstance(raw_summaries.get(f"window_{int(day)}d"), dict)
+        ]
+        out["profitability_after_fee_source"] = f"band_mean[{','.join(member_labels)}]_manifest_backfill"
+    return out
+
+
+def _backfill_window_profitability_fields_from_manifest(
+    summary: dict[str, Any],
+    *,
+    manifest: dict[str, Any],
+) -> dict[str, Any]:
+    del manifest
+    out = dict(summary or {})
+    raw_windows = (
+        out.get("trader_window_eval_summaries")
+        if isinstance(out.get("trader_window_eval_summaries"), dict)
+        else {}
+    )
+    band_windows = (
+        out.get("trader_window_band_eval_summaries")
+        if isinstance(out.get("trader_window_band_eval_summaries"), dict)
+        else {}
+    )
+
+    def _ensure_fee_from_mean(node: dict[str, Any], *, source_prefix: str) -> dict[str, Any]:
+        patched = dict(node or {})
+        if not isinstance(patched.get("profitability_after_fee"), (int, float)):
+            profitability_mean = patched.get("profitability_mean")
+            if isinstance(profitability_mean, (int, float)):
+                patched["profitability_after_fee"] = float(profitability_mean)
+                patched["profitability_after_fee_source"] = f"{source_prefix}.profitability_mean_manifest_backfill"
+        return patched
+
+    if raw_windows:
+        patched_raw: dict[str, Any] = {}
+        for key, node in raw_windows.items():
+            if not isinstance(node, dict):
+                continue
+            patched_raw[str(key)] = _ensure_fee_from_mean(dict(node), source_prefix=f"trader_window_eval_summaries.{key}")
+        out["trader_window_eval_summaries"] = patched_raw
+        raw_windows = patched_raw
+
+    if band_windows:
+        patched_band: dict[str, Any] = {}
+        for key, node in band_windows.items():
+            if not isinstance(node, dict):
+                continue
+            patched_band[str(key)] = _ensure_fee_from_mean(
+                dict(node),
+                source_prefix=f"trader_window_band_eval_summaries.{key}",
+            )
+        out["trader_window_band_eval_summaries"] = patched_band
+        band_windows = patched_band
+
+    if raw_windows:
+        patched_band = dict(band_windows or {})
+        for band_key in ("band_5d", "band_10d", "band_20d", "band_60d"):
+            if isinstance(patched_band.get(band_key), dict):
+                continue
+            band_node = _build_band_summary_from_raw_windows(out, window_key=band_key)
+            if band_node:
+                patched_band[band_key] = band_node
+        if patched_band:
+            out["trader_window_band_eval_summaries"] = patched_band
+            band_windows = patched_band
+
+    if not isinstance(out.get("fixed_window_profitability_after_fee_20d"), (int, float)):
+        window_20d = raw_windows.get("window_20d") if isinstance(raw_windows.get("window_20d"), dict) else {}
+        profitability_after_fee = window_20d.get("profitability_after_fee")
+        if isinstance(profitability_after_fee, (int, float)):
+            out["fixed_window_profitability_after_fee_20d"] = float(profitability_after_fee)
+            out["fixed_window_profitability_after_fee_20d_source"] = (
+                "trader_window_eval_summaries.window_20d.profitability_after_fee_manifest_backfill"
+            )
+            out.setdefault("fixed_window_profitability_after_fee_20d_window_days", int(window_20d.get("window_days") or 20))
+
+    if not isinstance(out.get("approx_window_profitability_after_fee_20d"), (int, float)):
+        band_20d = band_windows.get("band_20d") if isinstance(band_windows.get("band_20d"), dict) else {}
+        profitability_after_fee = band_20d.get("profitability_after_fee")
+        if isinstance(profitability_after_fee, (int, float)):
+            out["approx_window_profitability_after_fee_20d"] = float(profitability_after_fee)
+            out["approx_window_profitability_after_fee_20d_source"] = (
+                "trader_window_band_eval_summaries.band_20d.profitability_after_fee_manifest_backfill"
+            )
+            out.setdefault(
+                "approx_window_profitability_after_fee_20d_window_min_days",
+                int(band_20d.get("min_window_days") or 18),
+            )
+            out.setdefault(
+                "approx_window_profitability_after_fee_20d_window_max_days",
+                int(band_20d.get("max_window_days") or 22),
+            )
+
+    return out
+
+
 def _hydrate_incumbent_candidate(
     candidate: dict[str, Any] | None,
     *,
@@ -193,6 +344,7 @@ def _hydrate_incumbent_candidate(
     )
     if merged_summary:
         merged_summary = _backfill_eval_equivalent_fields_from_manifest(merged_summary, manifest=manifest)
+        merged_summary = _backfill_window_profitability_fields_from_manifest(merged_summary, manifest=manifest)
         out["summary"] = dict(merged_summary)
     if not str(out.get("trader_type") or "").strip():
         trader_type = str(manifest.get("trader_type") or "").strip()

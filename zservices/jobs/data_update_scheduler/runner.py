@@ -11,6 +11,24 @@ from zinfra.base.audit import generate_trace_id
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.preflight.data_update_scheduler_preflight import run_data_update_task_preflight
 
+SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def get_runnable_tasks(scheduler) -> list:
     runnable_tasks = []
@@ -124,7 +142,7 @@ def execute_task(scheduler, task) -> None:
                 )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             logger.debug("emit_alert_task_failed", exc_info=True)
-    except Exception as e:  # pragma: no cover - 保留原兜底
+    except SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS as e:  # pragma: no cover - 保留原兜底
         logger.error(f"任务执行失败: {task.task_id}, 错误: {e}")
         task.status = scheduler.TaskStatus.FAILED
         task.error_message = str(e)
@@ -163,7 +181,7 @@ def _trigger_callbacks(scheduler, event: str, task, context: TaskContext) -> Non
     for callback in callbacks:
         try:
             callback(task, context)
-        except Exception as e:
+        except SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS as e:
             scheduler.logger.warning(f"回调执行失败: {event}, 错误: {e}")
 
 

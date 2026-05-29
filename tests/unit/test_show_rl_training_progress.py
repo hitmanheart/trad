@@ -8,11 +8,15 @@
 """
 
 from pathlib import Path
+from typing import Any, cast
 
 import tools.show_rl_training_progress as show_progress
 
 
-def test_render_with_runtime_context_marks_terminal_progress_as_history(tmp_path, monkeypatch) -> None:
+def test_render_with_runtime_context_marks_terminal_progress_as_history(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
     monkeypatch.chdir(tmp_path)
     progress_path = Path("runtime_data/tmp/rl_training_progress/run_done.json")
     progress_path.parent.mkdir(parents=True, exist_ok=True)
@@ -25,7 +29,7 @@ def test_render_with_runtime_context_marks_terminal_progress_as_history(tmp_path
         "stage_progress": {"timesteps_done": 20, "timesteps_total": 20, "eta_sec": 0},
         "manifest_path": "runtime_data/training_runs/run_done/manifest.json",
     }
-    progress_path.write_text(f"{show_progress.json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
+    progress_path.write_text(f"{cast(Any, show_progress).json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
     monkeypatch.setattr(show_progress, "_list_active_rl_training_tasks", lambda: [])
 
     line = show_progress._render_with_runtime_context(obj=obj, path=progress_path)
@@ -35,7 +39,10 @@ def test_render_with_runtime_context_marks_terminal_progress_as_history(tmp_path
     assert "progress_path=runtime_data/tmp/rl_training_progress/run_done.json" in line
 
 
-def test_render_with_runtime_context_marks_running_progress_without_active_task_as_stale(tmp_path, monkeypatch) -> None:
+def test_render_with_runtime_context_marks_running_progress_without_active_task_as_stale(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
     monkeypatch.chdir(tmp_path)
     progress_path = Path("runtime_data/tmp/rl_training_progress/run_running.json")
     progress_path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,7 +55,7 @@ def test_render_with_runtime_context_marks_running_progress_without_active_task_
         "stage_progress": {"timesteps_done": 50, "timesteps_total": 100, "eta_sec": 120},
         "manifest_path": "runtime_data/training_runs/run_running/manifest.json",
     }
-    progress_path.write_text(f"{show_progress.json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
+    progress_path.write_text(f"{cast(Any, show_progress).json.dumps(obj, ensure_ascii=False)}\n", encoding="utf-8")
     monkeypatch.setattr(show_progress, "_list_active_rl_training_tasks", lambda: [])
 
     line = show_progress._render_with_runtime_context(obj=obj, path=progress_path)
@@ -57,7 +64,10 @@ def test_render_with_runtime_context_marks_running_progress_without_active_task_
     assert "该progress文件疑似历史残留" in line
 
 
-def test_render_with_runtime_context_surfaces_active_training_fact(tmp_path, monkeypatch) -> None:
+def test_render_with_runtime_context_surfaces_active_training_fact(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
     monkeypatch.chdir(tmp_path)
     progress_path = Path("runtime_data/tmp/rl_training_progress/run_live.json")
     progress_path.parent.mkdir(parents=True, exist_ok=True)

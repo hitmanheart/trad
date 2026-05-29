@@ -7,8 +7,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
 
-def test_validate_production_replay_request_checks_supported_date_range(monkeypatch) -> None:
+import pytest
+
+
+def test_validate_production_replay_request_checks_supported_date_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zui.services import production_replay_page_service as svc
 
     monkeypatch.setattr(
@@ -32,7 +39,10 @@ def test_validate_production_replay_request_checks_supported_date_range(monkeypa
     assert any("最晚只能到 2026-02-05" in str(item) for item in issues)
 
 
-def test_start_production_replay_background_returns_started(monkeypatch, tmp_path) -> None:
+def test_start_production_replay_background_returns_started(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from zui.services import production_replay_page_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -50,13 +60,13 @@ def test_start_production_replay_background_returns_started(monkeypatch, tmp_pat
     class _Proc:
         pid = 4321
 
-    popen_calls: list[dict] = []
+    popen_calls: list[dict[str, Any]] = []
 
-    def _fake_popen(command, **kwargs):
+    def _fake_popen(command: list[str], **kwargs: Any) -> _Proc:
         popen_calls.append({"command": list(command), **kwargs})
         return _Proc()
 
-    monkeypatch.setattr(svc.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(cast(Any, svc).subprocess, "Popen", _fake_popen)
 
     result = svc.start_production_replay_background(
         start_date="2026-01-10",

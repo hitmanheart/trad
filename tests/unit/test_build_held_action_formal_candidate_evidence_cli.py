@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_held_action_formal_candidate_evidence.py")
     spec = importlib.util.spec_from_file_location("build_held_action_formal_candidate_evidence", path)
     assert spec and spec.loader
@@ -19,8 +23,12 @@ def _load_module():
     return module
 
 
-def test_build_held_action_formal_candidate_evidence_cli_defaults_and_output(capsys, monkeypatch, tmp_path) -> None:
-    module = _load_module()
+def test_build_held_action_formal_candidate_evidence_cli_defaults_and_output(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    module = cast(Any, _load_module())
     monkeypatch.chdir(tmp_path)
     captured_discover: dict[str, object] = {}
     monkeypatch.setattr(
@@ -29,7 +37,7 @@ def test_build_held_action_formal_candidate_evidence_cli_defaults_and_output(cap
         lambda **kwargs: captured_discover.update(kwargs) or [Path("reports/trader_plans")],
     )
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         assert kwargs["write"] is True
         assert kwargs["reports_roots"] == [Path("reports/trader_plans")]
         return {

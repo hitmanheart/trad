@@ -7,14 +7,21 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
 
 import zinfra.config.data_source_helper as helper
 
 
-def test_get_preferred_data_source_records_evidence_on_exception(tmp_path, monkeypatch):
+def test_get_preferred_data_source_records_evidence_on_exception(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
 
-    def boom():
+    def boom() -> NoReturn:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(helper, "get_data_source_config", boom)

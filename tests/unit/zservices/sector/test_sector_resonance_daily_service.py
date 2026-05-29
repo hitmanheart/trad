@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
+import pytest
 
 from zservices.sector.sector_resonance_daily_service import generate_sector_resonance_daily_report
 
 
 class _DummyProvider:
-    def __init__(self, *_args, **_kwargs) -> None:
+    def __init__(self, *_args: Any, **_kwargs: Any) -> None:
         pass
 
     def build_global_sector_summary_feature_frame(self, *, start_date: str, end_date: str, member_date: str | None = None) -> pd.DataFrame:
@@ -30,7 +32,10 @@ class _DummyProvider:
         )
 
 
-def test_generate_sector_resonance_daily_report_writes_facts_only_artifacts(tmp_path: Path, monkeypatch) -> None:
+def test_generate_sector_resonance_daily_report_writes_facts_only_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(
         "zservices.sector.sector_resonance_daily_service.SectorFeatureProvider",

@@ -43,6 +43,20 @@ from zservices.market_env.rollback_manager import (
 )
 
 logger = logging.getLogger(__name__)
+_RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+_RECOVERABLE_AUTO_ROLLBACK_CALLBACK_EXCEPTIONS = (
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class AutoRollbackTrigger(Enum):
@@ -517,7 +531,7 @@ class MarketEnvAutoRollback:
             for callback in self.rollback_callbacks:
                 try:
                     callback(event)
-                except Exception as e:
+                except _RECOVERABLE_AUTO_ROLLBACK_CALLBACK_EXCEPTIONS as e:
                     logger.error(f"Rollback callback execution failed: {e}")
 
             # Clean current event
@@ -527,21 +541,16 @@ class MarketEnvAutoRollback:
 
     def _switch_model_version(self, from_version: str, to_version: str) -> bool:
         """Switch model version"""
-        try:
-            # Hard constraint: do NOT claim a version switch succeeded unless we actually
-            # updated the runtime service and the registry "current version" mark.
-            # Until the operational hooks are implemented, fail-fast.
-            _ = from_version
-            _ = to_version
-            logger.error(
-                "AutoRollback version switch is not implemented (refusing to mock success). "
-                "Keep require_manual_approval=true (default) and perform ops manually."
-            )
-            return False
-
-        except Exception as e:
-            logger.error(f"Model version switch failed: {e}")
-            return False
+        # Hard constraint: do NOT claim a version switch succeeded unless we actually
+        # updated the runtime service and the registry "current version" mark.
+        # Until the operational hooks are implemented, fail-fast.
+        _ = from_version
+        _ = to_version
+        logger.error(
+            "AutoRollback version switch is not implemented (refusing to mock success). "
+            "Keep require_manual_approval=true (default) and perform ops manually."
+        )
+        return False
 
     def _verify_rollback_success(self, target_version: str) -> dict[str, Any]:
         """Verify rollback success"""
@@ -562,7 +571,7 @@ class MarketEnvAutoRollback:
                 "success": version_match and model_available,
             }
 
-        except Exception as e:
+        except _RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS as e:
             logger.error(f"Rollback verification failed: {e}")
             return {
                 "success": False,

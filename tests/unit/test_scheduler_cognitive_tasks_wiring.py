@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from share.types.business.data_types import DataUpdateTaskType
 from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import _TASK_TYPE_PARAMS
 
 
@@ -26,9 +29,10 @@ def test_cognitive_tasks_registered_in_task_defs_and_handlers() -> None:
 
 def test_daily_workflow_contains_p0_and_p1_sidecar_tasks() -> None:
     scheduler = DataUpdateScheduler()
-    scheduler._create_daily_workflow()
+    scheduler_any = cast(Any, scheduler)
+    scheduler_any._create_daily_workflow()
 
-    pending = scheduler.pending_workflow_tasks
+    pending = cast(dict[str, DataUpdateTask], scheduler_any.pending_workflow_tasks)
     assert any(task_id.endswith("_market_env_regime_similarity") for task_id in pending)
     assert any(task_id.endswith("_trading_plan_briefing") for task_id in pending)
 

@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_held_action_h3_independent_override_readiness.py")
     spec = importlib.util.spec_from_file_location(
         "build_held_action_h3_independent_override_readiness",
@@ -22,11 +26,14 @@ def _load_module():
     return module
 
 
-def test_build_held_action_h3_readiness_cli_defaults_and_output(capsys, monkeypatch) -> None:
-    module = _load_module()
-    calls: list[dict] = []
+def test_build_held_action_h3_readiness_cli_defaults_and_output(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
+    calls: list[dict[str, Any]] = []
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs)
         return {
             "status": "blocked_h3_frozen",

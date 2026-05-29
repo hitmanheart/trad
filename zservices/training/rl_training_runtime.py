@@ -1180,6 +1180,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._episode_count = 0
         self._episode_max_steps = 0
         self._performance_history: list[float] = []
+        self._episode_holding_periods_days: list[float] = []
         self._episode_buy_diagnostics = self._new_buy_execution_summary()
         self._episode_bucket_diagnostics = self._new_bucket_action_summary()
         self._episode_sell_diagnostics = self._new_sell_execution_summary()
@@ -1278,6 +1279,9 @@ class _SeatPortfolioEnv(gym.Env):
             lot_sellable = bool((current_ts - lot_ts).days >= 1)
             if lot_sellable and remaining > 0.0:
                 used = float(min(lot_shares, remaining))
+                if used > 0.0:
+                    holding_days = float(max(0.0, float((current_ts - lot_ts).days)))
+                    self._episode_holding_periods_days.append(float(holding_days))
                 lot_shares -= float(used)
                 remaining -= float(used)
                 consumed += float(used)
@@ -1312,6 +1316,16 @@ class _SeatPortfolioEnv(gym.Env):
             return float(data.iloc[idx]["close"])
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return None
+
+    def _get_current_step_date(self) -> pd.Timestamp | None:
+        active_symbols = list(self._active_symbols)
+        if not active_symbols:
+            return None
+        sym = str(active_symbols[0] or "")
+        if not sym:
+            return None
+        env = self._get_or_create_symbol_env(sym)
+        return self._get_step_date(env=env, current_step=int(self._current_step), for_trade=True)
 
     def _build_reward_candidate_shaping(
         self,
@@ -2423,6 +2437,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._purchase_dates = {sym: [] for sym in self._active_symbols}
         self._current_step = 0
         self._performance_history = []
+        self._episode_holding_periods_days = []
         self._episode_buy_diagnostics = self._new_buy_execution_summary()
         self._episode_bucket_diagnostics = self._new_bucket_action_summary()
         self._episode_sell_diagnostics = self._new_sell_execution_summary()
@@ -3139,6 +3154,8 @@ class _SeatPortfolioEnv(gym.Env):
         if holding_count_penalty > 0.0:
             reward -= float(holding_count_penalty)
 
+        episode_metrics_payload = dict(self.get_performance_metrics()) if done else {}
+
         if done:
             self._balance = float(portfolio_value)
             for sym in list(self._positions.keys()):
@@ -3216,7 +3233,7 @@ class _SeatPortfolioEnv(gym.Env):
         if isinstance(bucket_action_summary, dict) and bucket_action_summary:
             info["bucket_action_summary"] = dict(bucket_action_summary)
         if done:
-            info["episode_metrics"] = dict(self.get_performance_metrics())
+            info["episode_metrics"] = dict(episode_metrics_payload)
         return self._build_state(), float(reward), bool(done), False, info
 
     def get_performance_metrics(self) -> dict[str, float]:
@@ -3242,6 +3259,40 @@ class _SeatPortfolioEnv(gym.Env):
         sell_summary = self._build_sell_execution_summary()
         risk_response_summary = self._build_risk_response_summary()
         cash_reserve_summary = self._build_cash_reserve_summary()
+        holding_periods_days: list[float] = [float(v) for v in list(self._episode_holding_periods_days)]
+        current_ts = self._get_current_step_date()
+        for lots in list(self._purchase_dates.values()):
+            if not isinstance(lots, list):
+                continue
+            for raw_lot_date, _raw_lot_shares in lots:
+                try:
+                    lot_ts = pd.Timestamp(raw_lot_date)
+                except (TypeError, ValueError):
+                    continue
+                if pd.isna(lot_ts):
+                    continue
+                if current_ts is None:
+                    continue
+                holding_days = float(max(0.0, float((pd.Timestamp(current_ts) - lot_ts).days)))
+                holding_periods_days.append(holding_days)
+        position_holding_days_mean = (
+            float(np.mean(np.asarray(holding_periods_days, dtype=float))) if holding_periods_days else 0.0
+        )
+        position_holding_days_p50 = (
+            float(np.quantile(np.asarray(holding_periods_days, dtype=float), 0.50)) if holding_periods_days else 0.0
+        )
+        position_holding_days_p75 = (
+            float(np.quantile(np.asarray(holding_periods_days, dtype=float), 0.75)) if holding_periods_days else 0.0
+        )
+        position_holding_days_p95 = (
+            float(np.quantile(np.asarray(holding_periods_days, dtype=float), 0.95)) if holding_periods_days else 0.0
+        )
+        portfolio_value_history = [float(v) for v in list(self._performance_history)]
+        daily_profitability_after_fee_path: list[float] = []
+        if portfolio_value_history:
+            initial_balance = float(self._initial_balance) if float(self._initial_balance or 0.0) > 0.0 else 1.0
+            for value in portfolio_value_history:
+                daily_profitability_after_fee_path.append(float(float(value) / initial_balance - 1.0))
         out = {
             "profitability": float(profitability),
             "risk_adjusted_return": float(sharpe_ratio),
@@ -3278,6 +3329,14 @@ class _SeatPortfolioEnv(gym.Env):
             "sell_take_profit_realized_pnl_ratio_mean": sell_summary.get("take_profit_realized_pnl_ratio_mean"),
             "sell_rebalance_realized_pnl_ratio_mean": sell_summary.get("rebalance_realized_pnl_ratio_mean"),
             "sell_execution_summary": dict(sell_summary),
+            "avg_holding_period": float(position_holding_days_mean),
+            "position_holding_days_mean": float(position_holding_days_mean),
+            "position_holding_days_p50": float(position_holding_days_p50),
+            "position_holding_days_p75": float(position_holding_days_p75),
+            "position_holding_days_p95": float(position_holding_days_p95),
+            "position_holding_days_sample_count": int(len(holding_periods_days)),
+            "daily_profitability_after_fee_path": list(daily_profitability_after_fee_path),
+            "portfolio_value_history": list(portfolio_value_history),
             "risk_response_summary": dict(risk_response_summary),
             "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
             "preferred_holding_count_min": self._preferred_holding_count_min,

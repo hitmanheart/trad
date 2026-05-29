@@ -6,7 +6,7 @@
 import importlib
 
 
-def test_core_imports():
+def test_core_imports() -> bool:
     """æµè¯æ ¸å¿æ¨¡åå¯¼å¥"""
     modules = ["zcore", "zinfra", "zservices", "zapi", "zui"]
     for module_name in modules:

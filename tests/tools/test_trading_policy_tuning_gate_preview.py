@@ -10,9 +10,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def test_generate_trading_policy_tuning_gate_preview_report(tmp_path: Path, monkeypatch) -> None:
+def test_generate_trading_policy_tuning_gate_preview_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import tools.diagnostics.trading_policy_tuning_gate_preview as mod
 
     # Patch outputs to tmp
@@ -69,5 +75,9 @@ def test_generate_trading_policy_tuning_gate_preview_report(tmp_path: Path, monk
     assert out.get("facts_only") is True
     assert out.get("monitoring_only") is True
     assert (tmp_path / "trading_policy_tuning_gate_preview_last.json").exists()
-    dec = out.get("decision") if isinstance(out.get("decision"), dict) else {}
-    assert dec.get("recommended_next_action") in {"expand_tuning_search_space_for_profit", "paper_apply_best_candidate_then_recheck"}
+    decision_raw = out.get("decision")
+    dec: dict[str, Any] = decision_raw if isinstance(decision_raw, dict) else {}
+    assert str(dec.get("recommended_next_action") or "") in {
+        "expand_tuning_search_space_for_profit",
+        "paper_apply_best_candidate_then_recheck",
+    }

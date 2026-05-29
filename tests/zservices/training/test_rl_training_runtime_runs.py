@@ -2618,6 +2618,13 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
                             "window_20d": {"profitability_after_fee": 0.12},
                             "window_60d": {"profitability_after_fee": 0.18},
                         },
+                        "trader_window_band_eval_summaries": {
+                            "band_20d": {
+                                "profitability_mean": 0.15,
+                                "min_window_days": 18,
+                                "max_window_days": 22,
+                            }
+                        },
                     },
                 },
                 "metrics": {
@@ -2673,8 +2680,97 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
     assert isinstance(summary, dict)
     windows = summary.get("trader_window_eval_summaries") if isinstance(summary.get("trader_window_eval_summaries"), dict) else {}
     assert float(((windows.get("window_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
+    bands = summary.get("trader_window_band_eval_summaries") if isinstance(summary.get("trader_window_band_eval_summaries"), dict) else {}
+    assert float(((bands.get("band_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.15)
     assert int(summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0) == 730
     assert isinstance(summary.get("eval_profitability_after_fee_20d_equivalent"), float)
+    assert float(summary.get("fixed_window_profitability_after_fee_20d") or 0.0) == pytest.approx(0.12)
+    assert float(summary.get("approx_window_profitability_after_fee_20d") or 0.0) == pytest.approx(0.15)
+
+
+def test_resolve_incumbent_candidate_backfills_band_windows_from_raw_windows_only(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = runtime_dir / "training_runs" / "incumbent_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "trader_type": "stable",
+                "window_days": 365,
+                "metadata": {
+                    "observation_schema_lifecycle": "formal",
+                    "compare_summary": {
+                        "trader_type": "stable",
+                        "profitability_after_fee": 0.24,
+                        "trader_window_eval_summaries": {
+                            "window_10d": {
+                                "profitability_after_fee": 0.08,
+                                "risk_adjusted_return_mean": 0.60,
+                                "max_drawdown_mean": -0.05,
+                                "win_rate_mean": 0.56,
+                            },
+                            "window_20d": {
+                                "profitability_after_fee": 0.12,
+                                "risk_adjusted_return_mean": 0.72,
+                                "max_drawdown_mean": -0.08,
+                                "win_rate_mean": 0.58,
+                            },
+                            "window_60d": {
+                                "profitability_after_fee": 0.18,
+                                "risk_adjusted_return_mean": 0.84,
+                                "max_drawdown_mean": -0.11,
+                                "win_rate_mean": 0.60,
+                            },
+                        },
+                    },
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-20T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "incumbent_artifact",
+                        "manifest_path": str(manifest_path.as_posix()),
+                        "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+                        "summary": {"profitability_after_fee": 0.24},
+                        "compare_score": 0.42,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=object(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert str(source) == "registry"
+    summary = (candidate or {}).get("summary") if isinstance(candidate, dict) else {}
+    bands = summary.get("trader_window_band_eval_summaries") if isinstance(summary.get("trader_window_band_eval_summaries"), dict) else {}
+    assert float(((bands.get("band_10d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.08)
+    assert float(((bands.get("band_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
+    assert float(((bands.get("band_60d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.18)
+    assert str(((bands.get("band_20d") or {}).get("profitability_after_fee_source")) or "") == "band_mean[20d]_manifest_backfill"
 
 
 def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Path) -> None:

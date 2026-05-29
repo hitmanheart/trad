@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.scheduler_workflow_factory import SchedulerWorkflowFactory
@@ -20,7 +21,7 @@ class _Host:
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
         self.completed_tasks: dict[str, DataUpdateTask] = {}
         self.running_tasks: dict[str, DataUpdateTask] = {}
-        self.task_queues = {
+        self.task_queues: dict[TaskPriority, list[DataUpdateTask]] = {
             TaskPriority.EMERGENCY: [],
             TaskPriority.HIGH: [],
             TaskPriority.NORMAL: [],
@@ -33,7 +34,14 @@ class _Host:
         self.queued.append(task)
         self.task_queues[task.priority].append(task)
 
-    def create_task(self, task_type, *, priority, metadata=None, **kwargs):
+    def create_task(
+        self,
+        task_type: DataUpdateTaskType,
+        *,
+        priority: TaskPriority,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> str:
         del kwargs
         self.created.append(
             {

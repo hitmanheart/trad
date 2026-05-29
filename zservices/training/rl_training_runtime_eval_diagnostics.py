@@ -15,6 +15,11 @@ from typing import Any
 
 import numpy as np
 
+from zservices.training.rl_training_runtime_eval import (
+    _build_position_holding_days_payload,
+    _build_rolling_20d_profitability_after_fee_payload,
+)
+
 
 def _compute_equivalent_return_for_trading_days(
     *,
@@ -252,6 +257,41 @@ def _build_post_eval_gate_and_compare_payloads(
     challenger_compare_summary["approx_window_profitability_after_fee_20d_window_max_days"] = int(
         band_20d_summary.get("max_window_days") or 22
     )
+    rolling_20d_payload = (
+        eval_metrics.get("rolling_20d_profitability_after_fee")
+        if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
+        else {}
+    )
+    if not rolling_20d_payload:
+        episode_metrics = eval_metrics.get("episode_metrics")
+        if isinstance(episode_metrics, list):
+            rolling_20d_payload = _build_rolling_20d_profitability_after_fee_payload(
+                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)]
+            )
+    challenger_compare_summary["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload or {})
+    if isinstance(rolling_20d_payload.get("mean"), (int, float)):
+        challenger_compare_summary["rolling_20d_profitability_after_fee_mean"] = float(
+            rolling_20d_payload.get("mean")
+        )
+    if isinstance(rolling_20d_payload.get("p50"), (int, float)):
+        challenger_compare_summary["rolling_20d_profitability_after_fee_p50"] = float(
+            rolling_20d_payload.get("p50")
+        )
+    challenger_compare_summary["rolling_20d_profitability_after_fee_source"] = str(
+        rolling_20d_payload.get("source") or ""
+    )
+    position_holding_days_payload = (
+        eval_metrics.get("position_holding_days")
+        if isinstance(eval_metrics.get("position_holding_days"), dict)
+        else {}
+    )
+    if not position_holding_days_payload:
+        episode_metrics = eval_metrics.get("episode_metrics")
+        if isinstance(episode_metrics, list):
+            position_holding_days_payload = _build_position_holding_days_payload(
+                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)]
+            )
+    challenger_compare_summary["position_holding_days"] = dict(position_holding_days_payload or {})
     if str(recent_compare_summary.get("status") or "") != "ready":
         challenger_compare_summary["status"] = "degraded"
         errors = list(challenger_compare_summary.get("errors") or [])

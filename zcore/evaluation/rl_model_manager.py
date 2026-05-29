@@ -21,6 +21,29 @@ from zcore.evaluation.rl_feature_extractors import get_feature_extractor_class
 
 logger = logging.getLogger(__name__)
 
+RL_MODEL_MANAGER_ADAPT_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+RL_MODEL_MANAGER_SAVE_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    pickle.PickleError,
+)
+RL_MODEL_MANAGER_ALGORITHM_LOAD_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+
 # 检查stable_baselines3依赖
 SB3BaseAlgorithm: type[Any]
 try:
@@ -88,7 +111,7 @@ class RLModelManager:
             # 如果是自定义模型，创建包装器
             return self._create_model_wrapper(model, config)
 
-        except Exception as e:
+        except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
             # Hard constraint (赚钱业务/证据链路): do not fabricate a "usable" model when
             # dependencies or artifacts are missing. Fail-fast so the issue is fixed at
             # the source.
@@ -129,7 +152,7 @@ class RLModelManager:
             self.logger.warning(f"未知模型格式: {model_path.suffix}")
             raise ValueError(f"未知模型格式: {model_path.suffix}")
 
-        except Exception as e:
+        except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
             self.logger.error(f"模型加载失败（fail-fast）: {e}")
             raise
 
@@ -179,7 +202,7 @@ class RLModelManager:
             self.logger.info(f"模型保存成功: {save_path}")
             return True
 
-        except Exception as e:
+        except RL_MODEL_MANAGER_SAVE_EXCEPTIONS as e:
             self.logger.error(f"模型保存失败: {e}")
             return False
 
@@ -225,7 +248,7 @@ class RLModelManager:
             self.logger.info(f"成功创建{algo_name}模型")
             return model
 
-        except Exception as e:
+        except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
             self.logger.error(f"模型创建失败（fail-fast）: {e}")
             raise
 
@@ -254,7 +277,7 @@ class RLModelManager:
         for alg_class in ALGORITHM_MAP.values():
             try:
                 return alg_class.load(str(model_path))
-            except Exception:
+            except RL_MODEL_MANAGER_ALGORITHM_LOAD_EXCEPTIONS:
                 continue
 
         raise ValueError("无法确定模型算法类型")
@@ -350,7 +373,7 @@ class RLModelManager:
             self.logger.info(f"成功创建增强{config.algorithm.value}模型: {config.model_name}")
             return model
 
-        except Exception as e:
+        except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
             self.logger.error(f"增强模型创建失败（fail-fast）: {e}")
             raise
 

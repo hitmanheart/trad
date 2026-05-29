@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -16,12 +17,12 @@ from share.types.business.data_types import DataType
 # UnifiedDataDownloadCore imports Tushare handlers transitively. In minimal local envs
 # (e.g. without `pip install -r requirements.txt`), tushare may be missing.
 try:
-    import tushare  # type: ignore[import-not-found]  # noqa: F401
+    import tushare  # noqa: F401
 except ImportError:  # pragma: no cover
     tushare = None
 
 
-def _write_csv(path: Path, rows: list[dict]) -> None:
+def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(path, index=False, encoding="utf-8")
 

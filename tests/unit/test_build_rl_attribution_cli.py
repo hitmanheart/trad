@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _pytest.capture import CaptureFixture
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_rl_attribution.py")
     spec = importlib.util.spec_from_file_location("build_rl_attribution", path)
     assert spec is not None and spec.loader is not None
@@ -19,11 +24,20 @@ def _load_module():
     return module
 
 
-def test_build_rl_attribution_cli_defaults_and_output(capsys, monkeypatch) -> None:
+def test_build_rl_attribution_cli_defaults_and_output(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: list[tuple[str, str, bool]] = []
 
-    def _fake_generate(*, input_root=None, output_root=None, write=False, **_kwargs):
+    def _fake_generate(
+        *,
+        input_root: str | Path,
+        output_root: str | Path,
+        write: bool = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
         calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), bool(write)))
         return {"status": "ok", "as_of_date": "2026-04-03"}
 
@@ -40,10 +54,13 @@ def test_build_rl_attribution_cli_defaults_and_output(capsys, monkeypatch) -> No
     assert calls == [("runtime_data", "runtime_data", True)]
 
 
-def test_build_rl_attribution_cli_returns_nonzero_when_missing_inputs(capsys, monkeypatch) -> None:
+def test_build_rl_attribution_cli_returns_nonzero_when_missing_inputs(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {"status": "partial_missing_inputs", "as_of_date": "", "missing_inputs": ["offline_eval"]}
 
     monkeypatch.setattr(module, "generate_rl_attribution", _fake_generate)

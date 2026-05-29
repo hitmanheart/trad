@@ -6,6 +6,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
 from bootstrap_app_services import register_zservices_adapters
 from zinfra.di.bootstrap import reset_container
 from zinfra.di.container import Container
@@ -16,13 +21,16 @@ def test_evolution_monitor_registered_in_container() -> None:
     container = Container.get_instance()
     register_zservices_adapters(container)
 
-    svc = container.resolve("evolution_monitor")
+    svc = cast(Any, container.resolve("evolution_monitor"))
     assert svc is not None
     assert hasattr(svc, "get_evolution_summary")
     assert callable(svc.get_evolution_summary)
 
 
-def test_trading_plan_offline_eval_can_record_to_evolution_monitor(tmp_path, monkeypatch) -> None:
+def test_trading_plan_offline_eval_can_record_to_evolution_monitor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Regression: TRADING_PLAN_OFFLINE_EVAL writes facts-only metrics into evolution_monitor SSOT.
 
     关键约束：

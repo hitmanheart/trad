@@ -13,7 +13,7 @@ def test_trader_plan_export_defaults_are_conservative() -> None:
         _resolve_prefer_governed_output,
     )
 
-    meta: dict = {}
+    meta: dict[str, object] = {}
     assert _resolve_gate_version_id(meta) == "gate_v1_preview"
     assert _resolve_prefer_governed_output(meta) is False
 
@@ -24,7 +24,7 @@ def test_prefer_governed_output_is_decoupled_from_gate_version() -> None:
         _resolve_prefer_governed_output,
     )
 
-    meta: dict = {"gate_version_id": "gate_v1_governed_artifacts"}
+    meta: dict[str, object] = {"gate_version_id": "gate_v1_governed_artifacts"}
     assert _resolve_gate_version_id(meta) == "gate_v1_governed_artifacts"
     assert _resolve_prefer_governed_output(meta) is False
 

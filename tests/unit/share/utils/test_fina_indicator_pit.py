@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
 
 
-def _write_quarterly(tmp_root: Path, *, period: str, rows: list[dict]) -> Path:
+def _write_quarterly(tmp_root: Path, *, period: str, rows: list[dict[str, Any]]) -> Path:
     qdir = tmp_root / "stock" / "fina_indicator" / "quarterly"
     qdir.mkdir(parents=True, exist_ok=True)
     fp = qdir / f"{period}_fina_indicator.csv"
@@ -111,7 +112,7 @@ def test_fina_indicator_pit_returns_dataframe_when_cache_write_is_read_only(
 
     orig_to_csv = pd.DataFrame.to_csv
 
-    def _to_csv_read_only(self, path_or_buf=None, *args, **kwargs):
+    def _to_csv_read_only(self: pd.DataFrame, path_or_buf: Any = None, *args: Any, **kwargs: Any) -> Any:
         path_str = str(path_or_buf or "")
         if path_str.endswith("20240401_fina_pit.csv"):
             raise OSError(30, "Read-only file system")

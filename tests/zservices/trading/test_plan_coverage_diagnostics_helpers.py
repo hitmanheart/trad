@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _build_plan_fs_diagnostics,
@@ -11,7 +12,7 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -101,4 +102,3 @@ def test_build_trader_plan_export_history_diagnostics_counts_status_by_day(tmp_p
     missing_sample = diag.get("missing_task_days_sample")
     assert isinstance(missing_sample, list)
     assert "2026-01-03" in [str(x) for x in missing_sample]
-

@@ -8,14 +8,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
-def _write_json(path: Path, obj: dict) -> None:
+def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_paper_trading_feedback_missing_is_not_error(tmp_path: Path, monkeypatch) -> None:
+def test_paper_trading_feedback_missing_is_not_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.preflight.paper_trading_feedback_service import (
         OUT_LAST_DEFAULT,
         generate_paper_trading_feedback_report,
@@ -28,7 +34,10 @@ def test_paper_trading_feedback_missing_is_not_error(tmp_path: Path, monkeypatch
     assert Path(OUT_LAST_DEFAULT).exists()
 
 
-def test_paper_trading_feedback_ok_extracts_small_summary(tmp_path: Path, monkeypatch) -> None:
+def test_paper_trading_feedback_ok_extracts_small_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
 
     monkeypatch.chdir(tmp_path)
@@ -77,7 +86,10 @@ def test_paper_trading_feedback_ok_extracts_small_summary(tmp_path: Path, monkey
     assert "weekly_series" not in str(out)  # ensure we didn't copy the large series
 
 
-def test_paper_trading_feedback_partial_data_is_treated_as_ok(tmp_path: Path, monkeypatch) -> None:
+def test_paper_trading_feedback_partial_data_is_treated_as_ok(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
 
     monkeypatch.chdir(tmp_path)

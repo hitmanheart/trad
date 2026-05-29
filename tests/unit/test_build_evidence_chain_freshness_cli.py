@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _pytest.capture import CaptureFixture
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_evidence_chain_freshness.py")
     spec = importlib.util.spec_from_file_location("build_evidence_chain_freshness", path)
     assert spec is not None and spec.loader is not None
@@ -19,11 +24,20 @@ def _load_module():
     return module
 
 
-def test_build_evidence_chain_freshness_cli_defaults_and_output(capsys, monkeypatch) -> None:
+def test_build_evidence_chain_freshness_cli_defaults_and_output(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: list[tuple[str, str, str, bool]] = []
 
-    def _fake_generate(*, input_root=None, output_root=None, reports_root=None, write=False):
+    def _fake_generate(
+        *,
+        input_root: str | Path,
+        output_root: str | Path,
+        reports_root: str | Path,
+        write: bool = False,
+    ) -> dict[str, Any]:
         calls.append(
             (
                 Path(input_root).as_posix(),

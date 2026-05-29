@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
 
 from share.types import DataType
@@ -14,7 +16,7 @@ from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
 
 def test_snapshot_rel_paths_cover_d_stage_sector_moneyflow_types() -> None:
-    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core: Any = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     assert (
         core._get_snapshot_rel_path(
             data_type=DataType.MONEYFLOW_IND_THS, trade_date="20260312"

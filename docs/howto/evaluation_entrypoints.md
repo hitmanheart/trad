@@ -568,11 +568,10 @@
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查“brief 已新但 weekly 仍旧”时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为“更贴真钱的人话读板”参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
-  - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚改为 `eval_profitability_after_fee_20d_equivalent`：
-    - 语义：完整 eval 窗里，RL 交易结果的最终费后总收益，折算成“20 个交易日等效收益”；
-    - 人话：先看这位 trader 在完整评估窗里最终赚了多少钱，再统一换算成 20 个交易日大概赚多少，方便横向比较“到底会不会赚钱”；
-    - 当前默认来源：`challenger_compare_summary.profitability_after_fee` 结合 `curriculum_plan.long_cycle_window_days` 复利折算；
-    - 这是 RL model gate 的主收益门，不再让固定持仓窗口替代完整交易结果。
+  - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚优先改为 `rolling_20d_profitability_after_fee`：
+    - 语义：完整 eval 窗内，按 20 个交易日滚动计算的费后收益分布，优先读 `p50`，其次读 `mean`；
+    - 人话：先看这位 trader 在完整评估窗里“按 20 个交易日滚动后”到底赚不赚钱，再用中位数/均值做横向比较；
+    - 当前正式门禁只认 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；`eval_profitability_after_fee_20d_equivalent` 仅保留为兼容展示字段，不再进入门禁回退链。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为“邻域聚合窗口（approx / band windows）”：
     - `band_5d = 4-6d`
     - `band_10d = 8-12d`

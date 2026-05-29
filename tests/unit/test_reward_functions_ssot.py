@@ -1,4 +1,3 @@
-# mypy: ignore-errors
 """
 SSOT reward function unit tests
 
@@ -23,7 +22,7 @@ from zcore.evaluation.reward_functions import (
 )
 
 
-def test_sharpe_ratio_reward_uses_precomputed_metric():
+def test_sharpe_ratio_reward_uses_precomputed_metric() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"sharpe_ratio": 1.0},
@@ -36,7 +35,7 @@ def test_sharpe_ratio_reward_uses_precomputed_metric():
     assert abs(reward - (1.0 / (1.0 + math.exp(-1.0)))) < 1e-6
 
 
-def test_profit_factor_reward_normalization():
+def test_profit_factor_reward_normalization() -> None:
     # profit_factor = gross_profit / abs(gross_loss) = 4.125 -> capped at 1.0 after log normalization
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
@@ -48,7 +47,7 @@ def test_profit_factor_reward_normalization():
     assert reward == 1.0
 
 
-def test_profit_factor_reward_handles_no_losses():
+def test_profit_factor_reward_handles_no_losses() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"gross_profit": 1.0, "gross_loss": 0.0},
@@ -59,7 +58,7 @@ def test_profit_factor_reward_handles_no_losses():
     assert reward == 1.0
 
 
-def test_win_rate_reward_clamps_to_unit_interval():
+def test_win_rate_reward_clamps_to_unit_interval() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"win_rate": 1.2},
@@ -69,7 +68,7 @@ def test_win_rate_reward_clamps_to_unit_interval():
     assert WinRateReward().calculate(context) == 1.0
 
 
-def test_max_drawdown_penalty_rewards_small_drawdown():
+def test_max_drawdown_penalty_rewards_small_drawdown() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"max_drawdown": 0.05},
@@ -79,7 +78,7 @@ def test_max_drawdown_penalty_rewards_small_drawdown():
     assert MaxDrawdownPenalty(max_acceptable_drawdown=0.2).calculate(context) == 1.0
 
 
-def test_max_drawdown_penalty_penalizes_large_drawdown():
+def test_max_drawdown_penalty_penalizes_large_drawdown() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"max_drawdown": 0.4},
@@ -91,7 +90,7 @@ def test_max_drawdown_penalty_penalizes_large_drawdown():
 
 
 @pytest.mark.parametrize("volatility,target,expected", [(0.1, 0.15, 1.0), (0.3, 0.15, 0.5)])
-def test_volatility_penalty_reward(volatility, target, expected):
+def test_volatility_penalty_reward(volatility: float, target: float, expected: float) -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"volatility": volatility},
@@ -102,7 +101,7 @@ def test_volatility_penalty_reward(volatility, target, expected):
     assert abs(reward - expected) < 1e-6
 
 
-def test_risk_adjusted_return_reward_uses_returns_and_volatility():
+def test_risk_adjusted_return_reward_uses_returns_and_volatility() -> None:
     context = RewardCalculationContext(
         trader_type=TraderType.STABLE,
         performance_metrics={"returns": 0.1, "volatility": 0.2},

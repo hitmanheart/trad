@@ -3,6 +3,7 @@
 文件职责: 保护 ServiceBootstrap 组合根/占位符注册边界，避免真实实现被 None 占位符覆盖。
 """
 
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 from share.interfaces import IMarketEnvJudge
@@ -11,19 +12,19 @@ from zinfra.di.service_bootstrap import ServiceBootstrap
 
 
 class _FakeMarketEnvJudge:
-    def judge_market_state(self, **_kwargs):
+    def judge_market_state(self, **_kwargs: Any) -> None:
         return None
 
 
 def test_market_env_placeholder_does_not_override_existing_real_registration() -> None:
     """如果组合根已注册真实市场环境判断服务，ServiceBootstrap 占位符不得覆盖它。"""
-    container = Container()
+    container = cast(Any, Container)()
     service = _FakeMarketEnvJudge()
     container.register_instance(IMarketEnvJudge, service, allow_override=True)
 
     ServiceBootstrap(container)._register_market_env_services()
 
-    assert container.resolve(IMarketEnvJudge) is service
+    assert cast(Any, container.resolve(IMarketEnvJudge)) is service
 
 
 def test_register_all_services_invokes_market_env_composition_root() -> None:

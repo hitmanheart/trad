@@ -8,20 +8,27 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_held_action_replay_sandbox.py")
     spec = importlib.util.spec_from_file_location("build_held_action_replay_sandbox", path)
-    module = importlib.util.module_from_spec(spec)
     assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkeypatch) -> None:
-    module = _load_module()
-    captured_kwargs: dict[str, object] = {}
+def test_build_held_action_replay_sandbox_cli_defaults_and_output(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
+    captured_kwargs: dict[str, Any] = {}
 
     monkeypatch.setattr(
         module,
@@ -50,9 +57,9 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(capsys, monkey
     assert "sandbox_root runtime_data/held_action_replay_sandboxes/demo_trace" in captured
 
 
-def test_build_held_action_replay_sandbox_cli_can_enable_candidate_a(monkeypatch) -> None:
-    module = _load_module()
-    captured_kwargs: dict[str, object] = {}
+def test_build_held_action_replay_sandbox_cli_can_enable_candidate_a(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = cast(Any, _load_module())
+    captured_kwargs: dict[str, Any] = {}
 
     monkeypatch.setattr(
         module,

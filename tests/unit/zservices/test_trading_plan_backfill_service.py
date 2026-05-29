@@ -9,10 +9,17 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 
-def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monkeypatch) -> None:
+def test_backfill_missing_trader_plans_only_writes_missing_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import trading_plan_backfill_service as svc
 
     plan_root = tmp_path / "reports" / "trader_plans"
@@ -37,9 +44,9 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monke
         *,
         as_of_date: str,
         trader_types: list[str],
-        account_config,
+        account_config: Any,
         output_dir: str,
-        plan_inputs,
+        plan_inputs: Any,
         prefer_governed_output: bool,
     ) -> None:
         _ = (account_config, plan_inputs, prefer_governed_output)
@@ -75,7 +82,10 @@ def test_backfill_missing_trader_plans_only_writes_missing_files(tmp_path, monke
     assert json.loads(existing_path.read_text(encoding="utf-8")) == existing_payload
 
 
-def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(tmp_path, monkeypatch) -> None:
+def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import trading_plan_backfill_service as svc
 
     plan_root = tmp_path / "reports" / "trader_plans"
@@ -100,7 +110,7 @@ def test_backfill_missing_trader_plans_does_not_rewrite_existing_no_signals(tmp_
             _ = (start_date, end_date)
             return SimpleNamespace(trading_days=["2026-01-08"])
 
-    def _fake_generate_trading_plan_for_date(**kwargs) -> None:
+    def _fake_generate_trading_plan_for_date(**kwargs: Any) -> None:
         raise AssertionError(f"must not regenerate existing files: {kwargs}")
 
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _FakeCalendar())

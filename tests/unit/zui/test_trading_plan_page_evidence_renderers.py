@@ -6,21 +6,20 @@
 
 from __future__ import annotations
 
+import importlib
 import json
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 import zui.pages.structure_intent_display as structure_display
-import zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers as page
-from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
-    _build_h2_soft_gate_ui_readout,
-    _build_position_sizing_reason_sheet,
-    render_plan_evidence,
-)
+import zui.pages.trading_plan_page as page
 
 
 def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prompt() -> None:
-    out = _build_h2_soft_gate_ui_readout(
+    out = page._build_h2_soft_gate_ui_readout(
         {
             "held_action_same_direction_assist_gate": {
                 "soft_gate_readout": {
@@ -71,47 +70,50 @@ class _FakeStreamlit:
         self.writes: list[str] = []
         self.codes: list[str] = []
 
-    def expander(self, *_args, **_kwargs):
+    def expander(self, *_args: object, **_kwargs: object) -> AbstractContextManager[None]:
         return nullcontext()
 
-    def markdown(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def markdown(self, message: object, *_args: object, **_kwargs: object) -> None:
         self.markdowns.append(str(message))
 
-    def caption(self, message, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def caption(self, message: object, *_args: object, **_kwargs: object) -> None:
         self.captions.append(str(message))
 
-    def metric(self, label, value, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def metric(self, label: object, value: object, *_args: object, **_kwargs: object) -> None:
         self.metric_calls.append((str(label), str(value)))
 
-    def columns(self, count: int):  # noqa: ANN001
+    def columns(self, count: int) -> list[AbstractContextManager[None]]:
         return [nullcontext() for _ in range(count)]
 
-    def table(self, payload, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def table(self, payload: object, *_args: object, **_kwargs: object) -> None:
         self.tables.append(payload)
 
-    def dataframe(self, payload, *_args, **_kwargs) -> None:  # noqa: ANN001
+    def dataframe(self, payload: object, *_args: object, **_kwargs: object) -> None:
         self.dataframes.append(payload)
 
-    def write(self, message="", *_args, **_kwargs) -> None:  # noqa: ANN001
+    def write(self, message: object = "", *_args: object, **_kwargs: object) -> None:
         self.writes.append(str(message))
 
-    def code(self, message="", *_args, **_kwargs) -> None:  # noqa: ANN001
+    def code(self, message: object = "", *_args: object, **_kwargs: object) -> None:
         self.codes.append(str(message))
 
-    def checkbox(self, *_args, **_kwargs) -> bool:
+    def checkbox(self, *_args: object, **_kwargs: object) -> bool:
         return False
 
-    def success(self, *_args, **_kwargs) -> None:
+    def success(self, *_args: object, **_kwargs: object) -> None:
         return None
 
-    def error(self, *_args, **_kwargs) -> None:
+    def error(self, *_args: object, **_kwargs: object) -> None:
         return None
 
-    def info(self, *_args, **_kwargs) -> None:
+    def info(self, *_args: object, **_kwargs: object) -> None:
         return None
 
 
-def test_render_plan_evidence_shows_structure_intent_research_summary(tmp_path: Path, monkeypatch) -> None:
+def test_render_plan_evidence_shows_structure_intent_research_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     brief_path = tmp_path / "runtime_data" / "trading_plan_brief_last.json"
     brief_path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,10 +161,14 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(tmp_path: 
     )
 
     fake_st = _FakeStreamlit()
+    evidence_page = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers"
+    )
     monkeypatch.setattr(page, "st", fake_st, raising=True)
+    monkeypatch.setattr(evidence_page, "st", fake_st, raising=True)
     monkeypatch.setattr(structure_display, "st", fake_st, raising=True)
 
-    render_plan_evidence(
+    page.render_plan_evidence(
         full_plan={
             "_source": {"plan_path": "reports/trader_plans/2026-05-12/trading_plan_default.json"},
             "diagnostics": {"contract_validation": {"ok": True, "issues": []}},
@@ -182,7 +188,7 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(tmp_path: 
 
 
 def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> None:
-    out = _build_position_sizing_reason_sheet(
+    out = page._build_position_sizing_reason_sheet(
         {
             "trading_policy": {
                 "market_regime_position": {"bucket_4_state": "strong"},
@@ -203,7 +209,10 @@ def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> Non
         }
     )
 
-    downstream_rows = out.get("downstream_rows") if isinstance(out.get("downstream_rows"), list) else []
+    downstream_rows = cast(
+        list[dict[str, Any]],
+        out.get("downstream_rows") if isinstance(out.get("downstream_rows"), list) else [],
+    )
     trading_policy_row = next((row for row in downstream_rows if row.get("层") == "交易政策"), {})
     assert "v3.2续航摘要" in str(trading_policy_row.get("说明") or "")
     assert "slowdown_applied=1" in str(trading_policy_row.get("说明") or "")

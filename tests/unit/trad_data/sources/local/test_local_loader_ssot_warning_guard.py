@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+
+import pytest
 
 
-def test_local_loader_does_not_treat_ssot_file_as_legacy(tmp_path, caplog) -> None:
+def test_local_loader_does_not_treat_ssot_file_as_legacy(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     from trad_data.sources.local.local_loader import LocalLoader
 
     raw_root = tmp_path / "raw"

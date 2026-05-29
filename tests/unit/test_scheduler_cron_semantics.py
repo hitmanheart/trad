@@ -11,6 +11,7 @@ Background:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from apscheduler.triggers.cron import CronTrigger
@@ -21,7 +22,7 @@ def _next_fire_time(expr: str, base: datetime) -> datetime:
     trigger = CronTrigger.from_crontab(expr, timezone=tz)
     nxt = trigger.get_next_fire_time(None, base)
     assert nxt is not None
-    return nxt
+    return cast(datetime, nxt)
 
 
 def test_default_schedule_config_day_of_week_semantics() -> None:

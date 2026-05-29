@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import importlib
 from datetime import datetime as _real_datetime
+from typing import Any
+
+import pytest
 
 from share.types import DataType
 
 
-def test_global_versioned_macro_path_uses_yyyymmdd_macro_csv(monkeypatch) -> None:
+def test_global_versioned_macro_path_uses_yyyymmdd_macro_csv(monkeypatch: pytest.MonkeyPatch) -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
 
     class _FakeDatetime:
@@ -22,13 +25,13 @@ def test_global_versioned_macro_path_uses_yyyymmdd_macro_csv(monkeypatch) -> Non
 
     monkeypatch.setattr(mod, "datetime", _FakeDatetime)
 
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core: Any = object.__new__(mod.UnifiedDataDownloadCore)
     assert core._get_global_versioned_rel_path(data_type=DataType.MACRO) == "macro/20260120_macro.csv"
 
 
 def test_default_global_versioned_path_uses_subdir_and_data_type_value() -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core: Any = object.__new__(mod.UnifiedDataDownloadCore)
 
     out = core._get_default_global_versioned_rel_path(
         data_type=DataType.STOCK_BASIC,
@@ -38,7 +41,7 @@ def test_default_global_versioned_path_uses_subdir_and_data_type_value() -> None
     assert out == "stock/basic/stock_basic_20260120.csv"
 
 
-def test_resolve_storage_rel_path_uses_global_versioned_stock_basic_name(monkeypatch) -> None:
+def test_resolve_storage_rel_path_uses_global_versioned_stock_basic_name(monkeypatch: pytest.MonkeyPatch) -> None:
     mod = importlib.import_module("zservices.data.core.unified_download_core")
 
     class _FakeDatetime:
@@ -48,7 +51,7 @@ def test_resolve_storage_rel_path_uses_global_versioned_stock_basic_name(monkeyp
 
     monkeypatch.setattr(mod, "datetime", _FakeDatetime)
 
-    core = object.__new__(mod.UnifiedDataDownloadCore)
+    core: Any = object.__new__(mod.UnifiedDataDownloadCore)
     out = core._resolve_storage_rel_path(
         data_type=DataType.STOCK_BASIC,
         storage_mode="global_versioned",

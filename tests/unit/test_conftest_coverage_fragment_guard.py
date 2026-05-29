@@ -9,10 +9,13 @@ from __future__ import annotations
 import importlib.util
 import os
 import sqlite3
+import types
 from pathlib import Path
 
+import pytest
 
-def _load_repo_conftest_module(repo_root: Path):
+
+def _load_repo_conftest_module(repo_root: Path) -> types.ModuleType:
     spec = importlib.util.spec_from_file_location("repo_tests_conftest", repo_root / "tests" / "conftest.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -22,7 +25,7 @@ def _load_repo_conftest_module(repo_root: Path):
 
 def test_cleanup_invalid_coverage_fragments_removes_zero_byte_and_invalid_sqlite(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     module = _load_repo_conftest_module(repo_root)
@@ -52,7 +55,7 @@ def test_cleanup_invalid_coverage_fragments_removes_zero_byte_and_invalid_sqlite
 
 def test_cleanup_invalid_coverage_fragments_quarantines_invalid_main_coverage_file(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     module = _load_repo_conftest_module(repo_root)
@@ -74,7 +77,7 @@ def test_cleanup_invalid_coverage_fragments_quarantines_invalid_main_coverage_fi
 
 def test_cleanup_invalid_coverage_fragments_preserves_live_process_fragment(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     module = _load_repo_conftest_module(repo_root)
@@ -95,7 +98,7 @@ def test_cleanup_invalid_coverage_fragments_preserves_live_process_fragment(
 
 def test_cleanup_invalid_coverage_fragments_deletes_dead_process_fragment(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     module = _load_repo_conftest_module(repo_root)
@@ -116,7 +119,7 @@ def test_cleanup_invalid_coverage_fragments_deletes_dead_process_fragment(
 
 def test_cleanup_invalid_coverage_fragments_prunes_old_pytest_isolated_fragments(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo_root = Path(__file__).resolve().parents[2]
     module = _load_repo_conftest_module(repo_root)

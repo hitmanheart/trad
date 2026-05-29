@@ -37,6 +37,9 @@ from share.contracts.sector_moneyflow_feature_contracts import (
 )
 
 TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+_ROLLING_STANDARDIZATION_EXCEPTIONS = (TypeError, ValueError)
+_FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS = (TypeError, ValueError, KeyError)
+_FAST_VIEW_DATE_ARRAY_EXCEPTIONS = (TypeError, ValueError)
 
 
 def resolve_trading_env_schema_version(
@@ -427,7 +430,7 @@ def _build_window_feature_state(
             rolling_mean = frame.rolling(window=int(window_size), min_periods=1).mean()
             rolling_std = frame.rolling(window=int(window_size), min_periods=1).std(ddof=0)
             frame = (frame - rolling_mean) / (rolling_std + 1e-6)
-        except Exception:
+        except _ROLLING_STANDARDIZATION_EXCEPTIONS:
             pass
     idx = max(0, min(int(row_idx), int(len(frame.index)) - 1))
     row = np.asarray(frame.iloc[idx], dtype=float)
@@ -450,7 +453,7 @@ def _build_window_feature_state_matrix(
             rolling_mean = frame.rolling(window=int(window_size), min_periods=1).mean()
             rolling_std = frame.rolling(window=int(window_size), min_periods=1).std(ddof=0)
             frame = (frame - rolling_mean) / (rolling_std + 1e-6)
-        except Exception:
+        except _ROLLING_STANDARDIZATION_EXCEPTIONS:
             pass
     values = np.asarray(frame, dtype=np.float32)
     return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
@@ -493,7 +496,7 @@ def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> dict[str, Any]:
     try:
         if "close" in getattr(frame, "columns", []):
             close_values = np.asarray(frame["close"], dtype=np.float32).reshape(-1)
-    except Exception:
+    except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         close_values = None
     try:
         if "date" in getattr(frame, "columns", []):
@@ -504,27 +507,27 @@ def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> dict[str, Any]:
             (pd.Timestamp(item) if not pd.isna(item) else None)
             for item in list(raw_dates)
         ]
-    except Exception:
+    except _FAST_VIEW_DATE_ARRAY_EXCEPTIONS:
         date_values = None
     try:
         if "open" in getattr(frame, "columns", []):
             open_values = np.asarray(frame["open"], dtype=np.float32).reshape(-1)
-    except Exception:
+    except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         open_values = None
     try:
         if "high" in getattr(frame, "columns", []):
             high_values = np.asarray(frame["high"], dtype=np.float32).reshape(-1)
-    except Exception:
+    except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         high_values = None
     try:
         if "low" in getattr(frame, "columns", []):
             low_values = np.asarray(frame["low"], dtype=np.float32).reshape(-1)
-    except Exception:
+    except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         low_values = None
     try:
         if "volume" in getattr(frame, "columns", []):
             volume_values = np.asarray(frame["volume"], dtype=np.float32).reshape(-1)
-    except Exception:
+    except _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS:
         volume_values = None
     return {
         "open_values": open_values,

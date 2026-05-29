@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
     prune_stale_active_training_tasks,
@@ -7,7 +9,10 @@ from zservices.training.training_activity_runtime import (
 )
 
 
-def test_prune_stale_active_training_tasks_removes_finished_batch(tmp_path, monkeypatch) -> None:
+def test_prune_stale_active_training_tasks_removes_finished_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
     batch_dir.mkdir(parents=True, exist_ok=True)
@@ -34,7 +39,10 @@ def test_prune_stale_active_training_tasks_removes_finished_batch(tmp_path, monk
     assert list_active_training_tasks() == []
 
 
-def test_list_active_training_tasks_prunes_orphan_running_batch_without_lock(tmp_path, monkeypatch) -> None:
+def test_list_active_training_tasks_prunes_orphan_running_batch_without_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
     batch_dir.mkdir(parents=True, exist_ok=True)
@@ -60,7 +68,10 @@ def test_list_active_training_tasks_prunes_orphan_running_batch_without_lock(tmp
     assert '"tasks": {}' in path.read_text(encoding="utf-8")
 
 
-def test_list_active_training_tasks_prunes_orphan_running_high_budget_batch_without_lock(tmp_path, monkeypatch) -> None:
+def test_list_active_training_tasks_prunes_orphan_running_high_budget_batch_without_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     progress_path = tmp_path / "runtime_data" / "tmp" / "rl_high_budget_training_progress_last.json"
     progress_path.parent.mkdir(parents=True, exist_ok=True)

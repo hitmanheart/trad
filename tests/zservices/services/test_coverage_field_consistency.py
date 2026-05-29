@@ -15,12 +15,12 @@ from zservices.data.gap_analysis_service import GapAnalysisService
 class TestCoverageFieldConsistency:
     """Test coverage field format consistency"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Setup test environment"""
         self.service = GapAnalysisService()
         self.service.logger = Mock()
 
-    def test_field_format_consistency(self):
+    def test_field_format_consistency(self) -> None:
         """Test field format consistency: converted format should be correctly processed by parsing function"""
 
         # Mock AccurateSymbolCoverage returned data
@@ -96,7 +96,7 @@ class TestCoverageFieldConsistency:
         }
         assert covered_dates == expected_dates
 
-    def test_contract_compliance(self):
+    def test_contract_compliance(self) -> None:
         """Test contract compliance: ensure using contract-defined field names"""
 
         # Create minimal test data

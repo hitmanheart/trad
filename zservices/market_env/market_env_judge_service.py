@@ -4,6 +4,7 @@
 """
 
 import logging
+import pickle
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +41,26 @@ from zservices.market_env.model_feature_contract import (
 )
 
 logger = logging.getLogger(__name__)
+_RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+_RECOVERABLE_MODEL_PERSISTENCE_EXCEPTIONS = (
+    AttributeError,
+    EOFError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    pickle.PickleError,
+)
 
 
 @dataclass
@@ -185,7 +206,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             ana = SectorHeatAnalyzer()
             _ = lookback_period  # reserved (kept for signature compatibility)
             return ana.analyze_sector_heat(sector_daily_data, ts_code_to_name=mapping)
-        except Exception as e:
+        except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
             logger.error(f"analyze_sector_heat failed: {e}")
             return []
 
@@ -264,7 +285,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             self._is_model_loaded = True
             logger.info(f"模型已保存到: {model_path}")
             return True
-        except Exception as e:
+        except _RECOVERABLE_MODEL_PERSISTENCE_EXCEPTIONS as e:
             logger.error(f"模型保存失败: {e}")
             return False
 
@@ -312,7 +333,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             self._is_model_loaded = True
             logger.info(f"模型已从 {model_path} 加载")
             return True
-        except Exception as e:
+        except _RECOVERABLE_MODEL_PERSISTENCE_EXCEPTIONS as e:
             logger.error(f"模型加载失败: {e}")
             return False
 

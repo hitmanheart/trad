@@ -338,6 +338,36 @@ class TestMarketEnvJudgeService(BaseTestCase):
         assert ok is True
         assert self.service.config.model_version == "market_env_active_v20260412"
 
+    def test_judge_market_state_wraps_model_predict_failure(self):
+        with patch.object(self.service, "_is_model_loaded", True), patch.object(
+            self.service, "is_model_trained", return_value=True
+        ), patch.object(
+            self.service,
+            "extract_market_features",
+            return_value=MarketStateFeatures(rsi=50.0, macd=0.1, bollinger_position=0.0),
+        ), patch.object(
+            self.service,
+            "_predict_with_model",
+            side_effect=ValueError("predict boom"),
+        ):
+            with pytest.raises(RuntimeError, match="market_env_model_predict_failed"):
+                self.service.judge_market_state(index_data=self.index_data)
+
+    def test_judge_market_state_re_raises_wrapped_runtime_error(self):
+        with patch.object(self.service, "_is_model_loaded", True), patch.object(
+            self.service, "is_model_trained", return_value=True
+        ), patch.object(
+            self.service,
+            "extract_market_features",
+            return_value=MarketStateFeatures(rsi=50.0, macd=0.1, bollinger_position=0.0),
+        ), patch.object(
+            self.service,
+            "_predict_with_model",
+            side_effect=RuntimeError("wrapped failure"),
+        ):
+            with pytest.raises(RuntimeError, match="market_env_model_predict_failed"):
+                self.service.judge_market_state(index_data=self.index_data)
+
     def test_analyze_trend_uses_multiple_signals(self):
         direction, strength = self.service._analyze_trend(  # noqa: SLF001
             MarketStateFeatures(

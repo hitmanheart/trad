@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
+import pytest
+
 from zservices.preflight import redis_readout_cache_service as service
 
 
@@ -29,12 +33,12 @@ class _FakeRedisClient:
     def ttl(self, key: str) -> int:
         return self.ttl_by_key.get(key, -2 if key not in self.values else -1)
 
-    def scan_iter(self, match: str, count: int = 100):  # noqa: ANN201
+    def scan_iter(self, match: str, count: int = 100) -> Iterator[str]:
         prefix = match.removesuffix("*")
         return (key for key in sorted(self.values) if key.startswith(prefix))
 
 
-def test_readout_cache_get_and_set_json(monkeypatch) -> None:
+def test_readout_cache_get_and_set_json(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _FakeRedisClient()
 
     class _RedisModule:
@@ -51,7 +55,7 @@ def test_readout_cache_get_and_set_json(monkeypatch) -> None:
     assert service.readout_cache_get_json("k") is None
 
 
-def test_readout_cache_returns_miss_when_redis_unavailable(monkeypatch) -> None:
+def test_readout_cache_returns_miss_when_redis_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "redis", None)
 
     assert service.readout_cache_get_json("k") is None
@@ -59,7 +63,7 @@ def test_readout_cache_returns_miss_when_redis_unavailable(monkeypatch) -> None:
     assert service.readout_cache_delete("k") is False
 
 
-def test_probe_readout_cache_keys_reports_hits_and_ttl(monkeypatch) -> None:
+def test_probe_readout_cache_keys_reports_hits_and_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _FakeRedisClient()
     client.setex(service.CONTEXT_HUB_INDEX_READOUT_KEY, 30, '{"source":"mongo"}')
     client.setex(f"{service.CATALOG_UI_MODEL_KEY_PREFIX}:summary:abc", 120, '{"catalog":{"status":"active"}}')

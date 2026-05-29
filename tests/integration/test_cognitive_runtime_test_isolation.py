@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
+import pytest
 
 from zservices.market_env.model_feature_contract import get_market_env_model_feature_names
 from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
@@ -20,7 +22,7 @@ from zservices.preflight.trading_plan_briefing_service import generate_trading_p
 
 
 class _IdentityScaler:
-    def transform(self, values):  # noqa: ANN001
+    def transform(self, values: Any) -> Any:
         return values
 
 
@@ -30,12 +32,15 @@ _MARKET_ENV_PROBABILITY_JSON = (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_cognitive_services_write_only_to_runtime_data_test(tmp_path: Path, monkeypatch) -> None:
+def test_cognitive_services_write_only_to_runtime_data_test(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     feature_names = list(get_market_env_model_feature_names())

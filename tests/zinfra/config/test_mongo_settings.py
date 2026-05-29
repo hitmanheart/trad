@@ -1,21 +1,21 @@
 import pytest
 
 
-def test_mongo_uri_from_env_precedence(monkeypatch):
+def test_mongo_uri_from_env_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     from zinfra.config.mongo_settings import mongo_uri_from_env
 
     monkeypatch.setenv("TRAD_MONGO_URI", "mongodb://top:27017")
     assert mongo_uri_from_env() == "mongodb://top:27017"
 
 
-def test_mongo_db_name_from_env_precedence(monkeypatch):
+def test_mongo_db_name_from_env_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     from zinfra.config.mongo_settings import mongo_db_name_from_env
 
     monkeypatch.setenv("TRAD_MONGO_DB_NAME", "top_db")
     assert mongo_db_name_from_env() == "top_db"
 
 
-def test_legacy_mongo_env_is_fail_fast(monkeypatch):
+def test_legacy_mongo_env_is_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     from zinfra.config.mongo_settings import mongo_uri_from_env
 
     monkeypatch.setenv("MONGO_HOST", "mongo")
@@ -23,7 +23,7 @@ def test_legacy_mongo_env_is_fail_fast(monkeypatch):
         mongo_uri_from_env()
 
 
-def test_empty_mongo_uri_env_is_fail_fast(monkeypatch):
+def test_empty_mongo_uri_env_is_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     from zinfra.config.mongo_settings import mongo_uri_from_env
 
     monkeypatch.setenv("TRAD_MONGO_URI", "")
@@ -31,7 +31,7 @@ def test_empty_mongo_uri_env_is_fail_fast(monkeypatch):
         mongo_uri_from_env()
 
 
-def test_empty_mongo_db_name_env_is_fail_fast(monkeypatch):
+def test_empty_mongo_db_name_env_is_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:
     from zinfra.config.mongo_settings import mongo_db_name_from_env
 
     monkeypatch.setenv("TRAD_MONGO_DB_NAME", "")

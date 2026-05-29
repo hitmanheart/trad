@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.cloud_review_payload_service import (
     describe_cloud_review_scene,
@@ -18,12 +19,12 @@ from zservices.preflight.cloud_review_payload_service import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _effective_scores_bounded_transfer_review_payload() -> dict:
+def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
     return {
         "status": "ok",
         "field": "effective_scores",

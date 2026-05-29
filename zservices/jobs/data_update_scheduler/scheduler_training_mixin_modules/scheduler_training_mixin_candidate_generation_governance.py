@@ -14,6 +14,23 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+CANDIDATE_GENERATION_GOVERNANCE_SNAPSHOT_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+    AttributeError,
+)
+CANDIDATE_GENERATION_GOVERNANCE_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
     """每周 CandidateGeneration shadow 治理评估任务。
@@ -89,7 +106,7 @@ def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_i
             )
             with open(dated_path, "w", encoding="utf-8") as f:
                 json.dump(snapshot, f, ensure_ascii=False, indent=2)
-        except Exception as exc:  # pragma: no cover - 观测增强兜底
+        except CANDIDATE_GENERATION_GOVERNANCE_SNAPSHOT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
             task.metadata["candidate_generation_governance"]["snapshot_written"] = False
             task.metadata["candidate_generation_governance"]["snapshot_write_error"] = str(exc)
             logger.warning(
@@ -115,7 +132,7 @@ def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_i
         )
         return True
 
-    except Exception as exc:  # pragma: no cover
+    except CANDIDATE_GENERATION_GOVERNANCE_EXCEPTIONS as exc:  # pragma: no cover
         logger.error(
             "[%s] CandidateGeneration 治理评估任务失败: %s",
             trace_id,

@@ -690,7 +690,7 @@ def _select_stable_stocks(
 
         return selected_stocks
 
-    except Exception as e:
+    except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
         logger.error(f"选择稳健型股票时发生错误 [trace_id={trace_id}]: {e}")
         return []
 
@@ -777,7 +777,7 @@ def _select_trend_stocks(
 
         return selected_stocks
 
-    except Exception as e:
+    except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
         logger.error(f"选择趋势型股票时发生错误 [trace_id={trace_id}]: {e}")
         return []
 
@@ -853,6 +853,6 @@ def _select_opportunistic_stocks(
 
         return selected_stocks
 
-    except Exception as e:
+    except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
         logger.error(f"选择机会型股票时发生错误 [trace_id={trace_id}]: {e}")
         return []

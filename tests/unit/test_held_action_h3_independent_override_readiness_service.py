@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     build_h3_apply_candidate_dry_run_fixture_diff,
@@ -21,7 +22,7 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 

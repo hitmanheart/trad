@@ -22,6 +22,37 @@ _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS = 6
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_ANCHOR_DATE = "2026-05-12"
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS = 1_000_000
 _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS = 400_000
+RL_TRAINING_SCHEDULE_DATE_EXCEPTIONS = (ValueError,)
+RL_TRAINING_CLOUD_REVIEW_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+RL_TRAINING_JSON_READ_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
+RL_TRAINING_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+    json.JSONDecodeError,
+)
+TRAINING_SCHEDULE_RUNNER_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+    json.JSONDecodeError,
+)
 
 
 def _resolve_schedule_date(raw: Any) -> date:
@@ -29,7 +60,7 @@ def _resolve_schedule_date(raw: Any) -> date:
     if len(text) == 10:
         try:
             return date.fromisoformat(text)
-        except Exception:
+        except RL_TRAINING_SCHEDULE_DATE_EXCEPTIONS:
             pass
     return date.today()
 
@@ -100,7 +131,7 @@ def _maybe_run_training_post_eval_cloud_review(
             "generated": bool(training_post_eval),
             **(training_post_eval if isinstance(training_post_eval, dict) else {}),
         }
-    except Exception as exc:
+    except RL_TRAINING_CLOUD_REVIEW_EXCEPTIONS as exc:
         task.metadata["cloud_review_training_post_eval"] = {
             "generated": False,
             "error": str(exc),
@@ -196,7 +227,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
         if report_file.exists():
             try:
                 report_payload = _read_json_dict(report_file)
-            except Exception:
+            except RL_TRAINING_JSON_READ_EXCEPTIONS:
                 report_payload = {}
     execution = report_payload.get("execution") if isinstance(report_payload.get("execution"), dict) else {}
     execution_stdout = str(execution.get("stdout") or "").strip()
@@ -208,7 +239,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
         if batch_path.exists():
             try:
                 batch_payload = _read_json_dict(batch_path)
-            except Exception:
+            except RL_TRAINING_JSON_READ_EXCEPTIONS:
                 batch_payload = {}
     batch_id = str(batch_payload.get("batch_id") or execution_stdout_json.get("batch_id") or "")
     results_by_trader = (
@@ -333,7 +364,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
                 cfg = schedule_cfg.get(trader_type, {}) if schedule_cfg else {}
                 if isinstance(cfg, dict) and "window_days" in cfg:
                     window_days = cfg.get("window_days")
-            except Exception:  # pragma: no cover - 防御性兜底
+            except RL_TRAINING_JSON_READ_EXCEPTIONS:  # pragma: no cover - 防御性兜底
                 window_days = None
 
         # 组装额外 metadata, 将 trace_id/任务 ID 等透传给训练服务
@@ -466,7 +497,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
             )
         return ok
 
-    except Exception as e:  # pragma: no cover - 防御性兜底
+    except RL_TRAINING_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
         logger.error(f"[{trace_id}] RL 训练任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False
@@ -516,12 +547,12 @@ def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id:
         result_path = str(stdout_json.get("result_path") or "").strip()
         batch_payload = {}
         if result_path:
-            batch_path = Path(result_path)
-            if batch_path.exists():
-                try:
-                    batch_payload = json.loads(batch_path.read_text(encoding="utf-8"))
-                except Exception:
-                    batch_payload = {}
+                batch_path = Path(result_path)
+                if batch_path.exists():
+                    try:
+                        batch_payload = json.loads(batch_path.read_text(encoding="utf-8"))
+                    except RL_TRAINING_JSON_READ_EXCEPTIONS:
+                        batch_payload = {}
         if int(proc.returncode) != 0:
             msg = f"training_schedule_runner_failed:returncode={int(proc.returncode)}"
             task.metadata["training_schedule_runner"] = {
@@ -582,7 +613,7 @@ def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id:
         )
         logger.info("[%s] 训练计划执行器已完成统一批次 [completed=%s]", trace_id, len(completed_traders))
         return True
-    except Exception as e:  # pragma: no cover - 防御性兜底
+    except TRAINING_SCHEDULE_RUNNER_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
         logger.error(f"[{trace_id}] 训练计划执行器执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

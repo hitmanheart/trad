@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from zservices.market_env.market_breadth_service import (
     CONSUMERS_FORBIDDEN_S1,
@@ -16,14 +17,14 @@ from zservices.market_env.market_breadth_service import (
 )
 
 
-def _write_stock_daily(path, rows: list[tuple[str, float | str]]) -> None:
+def _write_stock_daily(path: Path, rows: list[tuple[str, float | str]]) -> None:
     lines = ["trade_date,symbol,pct_chg,close"]
     for symbol, pct_chg in rows:
         lines.append(f"2026-04-30,{symbol},{pct_chg},10.0")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def test_generate_market_breadth_daily_report_writes_facts_only_artifacts(tmp_path) -> None:
+def test_generate_market_breadth_daily_report_writes_facts_only_artifacts(tmp_path: Path) -> None:
     stock_dir = tmp_path / "stock_daily"
     stock_dir.mkdir()
     _write_stock_daily(stock_dir / "20260428_stock_daily.csv", [("000001.SZ", 1.0), ("000002.SZ", -1.0)])
@@ -64,7 +65,7 @@ def test_generate_market_breadth_daily_report_writes_facts_only_artifacts(tmp_pa
     assert len(list((output_root / "market_breadth_daily_history").glob("*_market_breadth_daily.json"))) == 1
 
 
-def test_generate_market_breadth_daily_report_builds_three_source_crosscheck(tmp_path) -> None:
+def test_generate_market_breadth_daily_report_builds_three_source_crosscheck(tmp_path: Path) -> None:
     stock_dir = tmp_path / "stock_daily"
     stock_dir.mkdir()
     _write_stock_daily(
@@ -120,7 +121,7 @@ def test_generate_market_breadth_daily_report_builds_three_source_crosscheck(tmp
     assert crosscheck["no_behavior_change"] is True
 
 
-def test_generate_market_breadth_daily_report_error_does_not_overwrite_latest(tmp_path) -> None:
+def test_generate_market_breadth_daily_report_error_does_not_overwrite_latest(tmp_path: Path) -> None:
     output_root = tmp_path / "runtime_data"
     output_root.mkdir()
     last_path = output_root / "market_breadth_daily_last.json"

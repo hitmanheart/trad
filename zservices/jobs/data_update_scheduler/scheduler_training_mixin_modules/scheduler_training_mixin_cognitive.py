@@ -18,6 +18,25 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     pass
 
+COGNITIVE_REPORT_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+COGNITIVE_CLOUD_REVIEW_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool:
     try:
@@ -35,7 +54,7 @@ def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: 
             "as_of_date": str(report.get("as_of_date") or ""),
         }
         return True
-    except Exception as exc:  # pragma: no cover
+    except COGNITIVE_REPORT_EXCEPTIONS as exc:  # pragma: no cover
         logger.warning("[%s] market_env_regime_similarity 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
         task.metadata["market_env_regime_similarity"] = {"generated": False, "error": str(exc)}
         return True
@@ -56,7 +75,7 @@ def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) ->
             "as_of_date": str(report.get("as_of_date") or ""),
         }
         return True
-    except Exception as exc:  # pragma: no cover
+    except COGNITIVE_REPORT_EXCEPTIONS as exc:  # pragma: no cover
         logger.warning("[%s] trading_plan_briefing 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
         task.metadata["trading_plan_briefing"] = {"generated": False, "error": str(exc)}
         return True
@@ -111,11 +130,11 @@ def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool
                 "active_profile": str(cloud_review.get("active_profile") or ""),
                 "model": str(cloud_review.get("model") or ""),
             }
-        except Exception as cloud_exc:  # pragma: no cover
+        except COGNITIVE_CLOUD_REVIEW_EXCEPTIONS as cloud_exc:  # pragma: no cover
             logger.warning("[%s] cloud_review_auto 生成失败（不阻断主链）: %s", trace_id, cloud_exc, exc_info=True)
             task.metadata["cloud_review"] = {"generated": False, "error": str(cloud_exc)}
         return True
-    except Exception as exc:  # pragma: no cover
+    except COGNITIVE_REPORT_EXCEPTIONS as exc:  # pragma: no cover
         logger.warning("[%s] review_case_pack 生成失败（不阻断主链）: %s", trace_id, exc, exc_info=True)
         task.metadata["review_case_pack"] = {"generated": False, "error": str(exc)}
         task.metadata["review_memory"] = {"generated": False, "error": str(exc)}

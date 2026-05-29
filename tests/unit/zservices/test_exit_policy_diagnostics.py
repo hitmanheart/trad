@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 
 def _write_calibration(path: Path) -> None:
@@ -95,7 +96,7 @@ def test_exit_policy_diagnostics_reads_calibration_and_bucketizes(tmp_path: Path
     assert isinstance(a, dict)
     assert a.get("bucket_id") == "[0.80,1.00]"
     assert a.get("n_samples_bucket") == 6
-    assert abs(float(a.get("expected_net_return_mean")) - 0.03) < 1e-12
+    assert abs(float(cast(float, a.get("expected_net_return_mean"))) - 0.03) < 1e-12
     assert a.get("action_is_shadow_only") is True
 
     b = per.get("BBB.SZ")

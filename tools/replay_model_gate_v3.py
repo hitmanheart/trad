@@ -241,9 +241,15 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
         "new_model_gate_reason": str(replayed.get("model_gate_reason") or ""),
         "new_model_gate_breakdown": {
             "hard_failures": list(_as_dict(replayed.get("model_gate_metric_breakdown")).get("hard_failures") or []),
+            "diagnostic_flags": list(
+                _as_dict(replayed.get("model_gate_metric_breakdown")).get("diagnostic_flags") or []
+            ),
             "thresholds": _as_dict(_as_dict(replayed.get("model_gate_metric_breakdown")).get("thresholds")),
             "max_drawdown_gate": _as_dict(
                 _as_dict(replayed.get("model_gate_metric_breakdown")).get("max_drawdown_gate")
+            ),
+            "interpretability": _as_dict(
+                _as_dict(replayed.get("model_gate_metric_breakdown")).get("interpretability_metrics")
             ),
         },
     }

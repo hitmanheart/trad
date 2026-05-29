@@ -19,6 +19,41 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+LGBM_WEEKLY_SHADOW_MANIFEST_UPDATE_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+LGBM_WEEKLY_PREPARE_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+LGBM_WEEKLY_TRAINING_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 def _list_stock_daily_snapshot_days(*, daily_dir: Path) -> list[str]:
     days: list[str] = []
@@ -64,7 +99,7 @@ def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
         finally:
             client.close()
         return dict(result)
-    except Exception as exc:  # pragma: no cover - best-effort
+    except LGBM_WEEKLY_ASSET_INDEX_RECONCILE_EXCEPTIONS as exc:  # pragma: no cover - best-effort
         return {
             "status": "skipped",
             "error": f"{type(exc).__name__}:{exc}",
@@ -117,7 +152,7 @@ def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id:
             prep_meta.get("missing_days") or 0,
         )
         return True
-    except Exception as exc:  # pragma: no cover - defensive
+    except LGBM_WEEKLY_PREPARE_TASK_EXCEPTIONS as exc:  # pragma: no cover - defensive
         logger.error("[%s] stock_behavior_weekly_prepare 执行失败: %s", trace_id, exc, exc_info=True)
         task.error_message = str(exc)
         return False
@@ -225,7 +260,7 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
                     )
                     result.update(dict(resolved_shadow_metadata))
                     train_meta.update(dict(resolved_shadow_metadata))
-                except Exception as exc:  # pragma: no cover - defensive
+                except LGBM_WEEKLY_SHADOW_MANIFEST_UPDATE_EXCEPTIONS as exc:  # pragma: no cover - defensive
                     style_fit_shadow_maintenance = {
                         **dict(style_fit_shadow_maintenance or {}),
                         "status": "supervised_shadow_manifest_update_failed",
@@ -294,7 +329,7 @@ def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> 
             train_meta["manifest_path"],
         )
         return True
-    except Exception as exc:  # pragma: no cover - defensive
+    except LGBM_WEEKLY_TRAINING_TASK_EXCEPTIONS as exc:  # pragma: no cover - defensive
         logger.error("[%s] LGBM 周训执行失败: %s", trace_id, exc, exc_info=True)
         task.error_message = str(exc)
         return False

@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import sys
 import types
+from typing import Any, cast
+
+import pytest
 
 from trad_data.sources.tushare.tushare_config import TushareConfig
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 from zservices.trading.calendar_service import TradingCalendarService
 
 
-def test_tushare_config_from_unified_config_reads_secret_provider(monkeypatch) -> None:
+def test_tushare_config_from_unified_config_reads_secret_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "token-from-env")
 
     cfg = TushareConfig.from_unified_config({"tushare": {}})
@@ -22,7 +25,7 @@ def test_tushare_config_from_unified_config_reads_secret_provider(monkeypatch) -
     assert cfg.token == "token-from-env"
 
 
-def test_tushare_config_from_unified_config_ignores_legacy_inline_config(monkeypatch) -> None:
+def test_tushare_config_from_unified_config_ignores_legacy_inline_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "token-from-env")
 
     cfg = TushareConfig.from_unified_config({"tushare": {"token": "token-from-config"}})
@@ -30,7 +33,9 @@ def test_tushare_config_from_unified_config_ignores_legacy_inline_config(monkeyp
     assert cfg.token == "token-from-env"
 
 
-def test_tushare_config_from_unified_config_without_env_does_not_reuse_legacy_inline_config(monkeypatch) -> None:
+def test_tushare_config_from_unified_config_without_env_does_not_reuse_legacy_inline_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("TUSHARE_TOKEN", raising=False)
 
     cfg = TushareConfig.from_unified_config({"tushare": {"token": "token-from-config"}})
@@ -38,13 +43,13 @@ def test_tushare_config_from_unified_config_without_env_does_not_reuse_legacy_in
     assert cfg.token == ""
 
 
-def test_tushare_download_handler_initializes_from_secret_provider(monkeypatch) -> None:
+def test_tushare_download_handler_initializes_from_secret_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "token-from-env")
 
     captured: dict[str, str] = {}
 
     class _FakeLoader:
-        def __init__(self, cfg) -> None:
+        def __init__(self, cfg: Any) -> None:
             captured["token"] = str(cfg.token)
 
     monkeypatch.setattr(
@@ -52,13 +57,13 @@ def test_tushare_download_handler_initializes_from_secret_provider(monkeypatch) 
         _FakeLoader,
     )
 
-    handler = TushareDownloadHandler()
+    handler = cast(Any, TushareDownloadHandler)()
 
     assert handler.tushare_loader is not None
     assert captured["token"] == "token-from-env"
 
 
-def test_trading_calendar_service_init_tushare_reads_secret_provider(monkeypatch) -> None:
+def test_trading_calendar_service_init_tushare_reads_secret_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "token-from-env")
 
     captured: dict[str, object] = {}
@@ -69,7 +74,7 @@ def test_trading_calendar_service_init_tushare_reads_secret_provider(monkeypatch
     )
     monkeypatch.setitem(sys.modules, "tushare", fake_tushare)
 
-    svc = TradingCalendarService()
+    svc = cast(Any, TradingCalendarService)()
     svc._init_tushare()
 
     assert captured["token"] == "token-from-env"

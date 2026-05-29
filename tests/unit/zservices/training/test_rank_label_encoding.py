@@ -44,7 +44,7 @@ def test_label_distribution_acc_tracks_quantiles_and_neutral_variance() -> None:
     cfg = SSOTRankerDatasetConfig(
         label_version="label_demo",
         label_family="raw_return_v1",
-        feature_cols=["return_5d"],
+        feature_cols=("return_5d",),
         start_yyyymmdd="20250101",
         end_yyyymmdd="20250331",
         train_month_start=202501,

@@ -5,13 +5,13 @@ import pytest
 
 
 @pytest.fixture
-def sample_data():
+def sample_data() -> pd.DataFrame:
     data = {"close": [100, 102, 101, 103, 105, 104], "volume": [1000, 1500, 1200, 1800, 2000, 1500]}
 
     return pd.DataFrame(data)
 
 
-def test_calculate_obv(sample_data):
+def test_calculate_obv(sample_data: pd.DataFrame) -> None:
     """Test the calculation of the OBV indicator."""
     from indicators.obv import OBV
 

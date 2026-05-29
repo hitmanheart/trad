@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/cache_governance_inventory.py")
     spec = importlib.util.spec_from_file_location("cache_governance_inventory", path)
     assert spec is not None and spec.loader is not None
@@ -19,12 +23,15 @@ def _load_module():
     return module
 
 
-def test_cache_governance_inventory_cli_prints_summary(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_cache_governance_inventory_cli_prints_summary(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     monkeypatch.setattr(
         module,
         "generate_cache_governance_inventory",
-        lambda **_kwargs: {
+        lambda **_kwargs: cast(dict[str, Any], {
             "source": "static_source_scan",
             "entry_count": 1,
             "mechanism_counts": {"process_lru_cache": 1},
@@ -67,7 +74,7 @@ def test_cache_governance_inventory_cli_prints_summary(capsys, monkeypatch) -> N
                     "recommendation": "保留局部缓存。",
                 }
             ],
-        },
+        }),
     )
 
     code = module.main(["--limit", "1"])

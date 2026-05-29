@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_held_action_same_direction_assist_apply_candidate_compare.py")
     spec = importlib.util.spec_from_file_location(
         "build_held_action_same_direction_assist_apply_candidate_compare",
@@ -23,13 +27,13 @@ def _load_module():
 
 
 def test_build_held_action_same_direction_assist_apply_candidate_compare_cli_defaults_and_output(
-    capsys,
-    monkeypatch,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_module()
-    calls: list[dict] = []
+    module = cast(Any, _load_module())
+    calls: list[dict[str, Any]] = []
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs)
         return {
             "system_review_status": "pending",
@@ -56,14 +60,14 @@ def test_build_held_action_same_direction_assist_apply_candidate_compare_cli_def
 
 
 def test_build_held_action_same_direction_assist_apply_candidate_compare_cli_can_build_minimal_evidence(
-    capsys,
-    monkeypatch,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_module()
-    evidence_calls: list[dict] = []
-    compare_calls: list[dict] = []
+    module = cast(Any, _load_module())
+    evidence_calls: list[dict[str, Any]] = []
+    compare_calls: list[dict[str, Any]] = []
 
-    def _fake_build_evidence(**kwargs):
+    def _fake_build_evidence(**kwargs: Any) -> dict[str, Any]:
         evidence_calls.append(kwargs)
         return {
             "artifacts": {
@@ -71,7 +75,7 @@ def test_build_held_action_same_direction_assist_apply_candidate_compare_cli_can
             }
         }
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         compare_calls.append(kwargs)
         return {
             "system_review_status": "passed",

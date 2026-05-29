@@ -21,6 +21,16 @@ from .task_defs import DataUpdateTaskType, TaskPriority
 
 logger = logging.getLogger(__name__)
 
+SCHEDULER_WORKFLOW_DATE_PARSE_EXCEPTIONS = (TypeError, ValueError)
+SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS = (
+    OSError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 class SchedulerWorkflowFactory:
     """Workflow owner for DataUpdateScheduler."""
@@ -281,7 +291,7 @@ class SchedulerWorkflowFactory:
             if isinstance(as_of_date, str) and len(as_of_date.strip()) == 10:
                 try:
                     as_of_day = datetime.date.fromisoformat(as_of_date.strip())
-                except Exception:
+                except SCHEDULER_WORKFLOW_DATE_PARSE_EXCEPTIONS:
                     as_of_day = datetime.date.today()
             else:
                 as_of_day = datetime.date.today()
@@ -345,7 +355,7 @@ class SchedulerWorkflowFactory:
                 weekday,
             )
             return int(created)
-        except Exception as exc:  # pragma: no cover
+        except SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS as exc:  # pragma: no cover
             logger.error("执行训练计划时发生错误: %s", exc, exc_info=True)
             return 0
 

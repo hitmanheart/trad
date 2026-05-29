@@ -9,8 +9,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 
-def test_manual_review_pending_items_include_stock_selector_quality_repair(tmp_path: Path, monkeypatch) -> None:
+
+def test_manual_review_pending_items_include_stock_selector_quality_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zui.services.manual_review_data_service import list_pending_manual_reviews
 
     monkeypatch.chdir(tmp_path)

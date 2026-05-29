@@ -7,23 +7,33 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 
 
 class _StubMeta:
-    def update_metadata(self, *args, **kwargs):  # noqa: ANN002, ANN003
+    def update_metadata(self, *args: Any, **kwargs: Any) -> None:
         return None
 
-    def save(self, *args, **kwargs):  # noqa: ANN002, ANN003
+    def save(self, *args: Any, **kwargs: Any) -> None:
         return None
 
 
 class _StubPeriodHandler:
-    def __init__(self, df: pd.DataFrame):
+    def __init__(self, df: pd.DataFrame) -> None:
         self._df = df
 
-    def download_period_snapshot(self, *, data_type, period: str, symbols: list[str] | None = None):  # noqa: ANN001
+    def download_period_snapshot(
+        self,
+        *,
+        data_type: object,
+        period: str,
+        symbols: list[str] | None = None,
+    ) -> pd.DataFrame:
+        _ = data_type
+        _ = period
+        _ = symbols
         return self._df
 
 
@@ -31,7 +41,7 @@ def test_download_period_snapshot_writes_quarterly_file_and_normalizes_schema(tm
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
-    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
     core.data_root = tmp_path
     core.metadata_manager = _StubMeta()
     core.tushare_handler = _StubPeriodHandler(

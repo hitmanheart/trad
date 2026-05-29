@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Any
 
 
-def _write(path, obj) -> None:  # noqa: ANN001
+def _write(path: Path, obj: dict[str, Any]) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_weekly_evidence_progress_counts_by_mode(tmp_path) -> None:
+def test_weekly_evidence_progress_counts_by_mode(tmp_path: Path) -> None:
     from zservices.preflight.weekly_evidence_progress_service import generate_weekly_evidence_progress_report
 
     # 1) Missing evidence_mode => treated as real_weekly
@@ -38,7 +40,8 @@ def test_weekly_evidence_progress_counts_by_mode(tmp_path) -> None:
     )
 
     rep = generate_weekly_evidence_progress_report(offline_eval_history_dir=tmp_path, write=False)
-    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    summary_raw = rep.get("summary")
+    summ: dict[str, Any] = summary_raw if isinstance(summary_raw, dict) else {}
 
     assert int(summ.get("unique_window_ends") or 0) == 3
     # 2026-02-28 => backfill only; 2026-03-01 => mixed (has real_weekly via missing evidence_mode + backfill); 2026-03-08 => replay_weekly

@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 import zinfra.base.unified_base_manager as ubm
 
@@ -27,11 +30,14 @@ class _OldSignatureConfigManager:
     def __init__(self) -> None:
         self.config = {"from_attr": True}
 
-    def get_config(self, key: str):  # noqa: ARG002
+    def get_config(self, key: str) -> dict[str, bool]:  # noqa: ARG002
         return self.config
 
 
-def test_config_manager_old_signature_records_evidence(tmp_path, monkeypatch):
+def test_config_manager_old_signature_records_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     ubm._CONFIG_MANAGER_COMPAT_COUNTERS.clear()
 

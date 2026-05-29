@@ -9,6 +9,7 @@
 
 
 import datetime
+import json
 import logging
 import os
 from pathlib import Path
@@ -23,6 +24,33 @@ from .task_defs import DataUpdateTaskType
 
 logger = logging.getLogger(__name__)
 
+SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS = (
+    ImportError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
+SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+SIGNAL_GENERATION_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+    json.JSONDecodeError,
+)
 
 
 
@@ -194,7 +222,6 @@ class DataUpdateSchedulerSelectionMixin:
         - 信号 CSV 必须来自 canonical 计划落盘事实（`reports/trader_plans/...`）。
         """
         try:
-            import json
             import os
 
             logger.info(f"[{trace_id}] 开始交易信号生成任务...")
@@ -224,7 +251,7 @@ class DataUpdateSchedulerSelectionMixin:
                             "effective_as_of_date": str(as_of_date),
                             "source": "trader_plan_export_task",
                         }
-            except Exception:
+            except SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS:
                 pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
@@ -243,7 +270,7 @@ class DataUpdateSchedulerSelectionMixin:
             try:
                 with open(default_plan_path, encoding="utf-8") as f:
                     default_plan = json.load(f)
-            except Exception as exc:
+            except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
                 msg = f"load trading_plan_default.json failed: {exc}"
                 logger.error(f"[{trace_id}] {msg}", exc_info=True)
                 task.error_message = "load_trading_plan_default_failed"
@@ -254,8 +281,8 @@ class DataUpdateSchedulerSelectionMixin:
                 return False
 
             try:
-                pass
-            except Exception as exc:  # pragma: no cover
+                import pandas  # noqa: F401
+            except SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS as exc:  # pragma: no cover
                 raise RuntimeError("pandas is required for signal export") from exc
 
             from zservices.trading.signal_generation_service import (
@@ -311,7 +338,7 @@ class DataUpdateSchedulerSelectionMixin:
                     try:
                         with open(plan_path, encoding="utf-8") as f:
                             per_plan = json.load(f)
-                    except Exception as exc:
+                    except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
                         logger.warning(
                             f"[{trace_id}] 加载 trader 计划失败，将跳过信号导出: {plan_path}: {exc}",
                             exc_info=True,
@@ -453,7 +480,7 @@ class DataUpdateSchedulerSelectionMixin:
                     if "cache_history" in gate_paths
                     else None,
                 }
-            except Exception as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
+            except SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
                 logger.warning(
                     f"[{trace_id}] 写入 trade_gate_post_signal 预览事实失败: {exc}",
                     exc_info=True,
@@ -469,7 +496,7 @@ class DataUpdateSchedulerSelectionMixin:
             )
             return True
 
-        except Exception as e:  # pragma: no cover
+        except SIGNAL_GENERATION_TASK_EXCEPTIONS as e:  # pragma: no cover
             logger.error(f"[{trace_id}] 交易信号生成任务执行失败: {e}", exc_info=True)
             task.error_message = str(e)
             return False

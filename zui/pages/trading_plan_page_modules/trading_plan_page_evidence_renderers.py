@@ -15,16 +15,6 @@ from typing import Any
 import streamlit as st
 
 from zui.pages.structure_intent_display import render_structure_intent_summary
-from zui.pages.trading_plan_page_modules.trading_plan_page_seat_state_readouts import (
-    _build_signal_held_snapshot_brief,
-    _build_single_trader_seat_state_action_readout,
-    _build_team_trader_held_add_summary_line,
-    _build_team_trader_held_reasoning_alert_summary_line,
-    _build_team_trader_held_reasoning_comparison_rows,
-    _build_team_trader_held_reasoning_comparison_summary_line,
-    _build_team_trader_seat_state_action_evidence_rows,
-    _build_team_trader_seat_state_action_rows,
-)
 
 __all__ = [
     "_build_signal_held_snapshot_brief",
@@ -116,6 +106,57 @@ _STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, dict[str, Any]] = {
         ],
     },
 }
+
+
+def _call_seat_state_readout(name: str, /, *args: Any, **kwargs: Any) -> Any:
+    from zui.pages import trading_plan_page as canonical
+
+    return getattr(canonical, name)(*args, **kwargs)
+
+
+def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
+    return _call_seat_state_readout("_build_signal_held_snapshot_brief", row)
+
+
+def _build_single_trader_seat_state_action_readout(
+    trader_name: str,
+    summary: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    return _call_seat_state_readout("_build_single_trader_seat_state_action_readout", trader_name, summary)
+
+
+def _build_team_trader_seat_state_action_rows(
+    window_by_trader: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    return _call_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
+
+
+def _build_team_trader_seat_state_action_evidence_rows(
+    action_rows: list[dict[str, Any]] | None,
+) -> list[dict[str, str]]:
+    return _call_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
+
+
+def _build_team_trader_held_reasoning_comparison_rows(
+    action_rows: list[dict[str, Any]] | None,
+) -> list[dict[str, str]]:
+    return _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
+
+
+def _build_team_trader_held_reasoning_comparison_summary_line(
+    rows: list[dict[str, Any]] | None,
+) -> str:
+    return _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
+
+
+def _build_team_trader_held_reasoning_alert_summary_line(
+    rows: list[dict[str, Any]] | None,
+) -> str:
+    return _call_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
+
+
+def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
+    return _call_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
 
 
 def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:

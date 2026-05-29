@@ -44,6 +44,71 @@ SELECTOR_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
     ImportError,
 )
+SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+)
+SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS = (
+    ImportError,
+    AttributeError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+SELECTOR_AUDIT_LOGGER_INIT_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+    OSError,
+)
+SELECTOR_CSV_READ_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    TypeError,
+    ValueError,
+)
+SELECTOR_SHARE_CAPITAL_MERGE_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    TypeError,
+    ValueError,
+    KeyError,
+)
+SELECTOR_TOPLEVEL_SELECTION_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+SELECTOR_LGBM_PAYLOAD_EXCEPTIONS = (
+    ImportError,
+    AttributeError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+)
+SELECTOR_LGBM_SCORING_EXCEPTIONS = (
+    ImportError,
+    AttributeError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+)
+SELECTOR_AUDIT_LOG_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+    OSError,
+)
 
 
 class StockSelector:
@@ -79,7 +144,7 @@ class StockSelector:
                 # TechnicalIndicatorCalculator.set_data_manager 期望 IDataManager；
                 # 这里允许上游传入 IUnifiedDataManager 等兼容实现，运行时由实现方兜底。
                 self.tech_calculator.set_data_manager(data_manager)
-            except Exception as exc:  # noqa: BLE001
+            except SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS as exc:
                 logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
         # 约束：strategies 层禁止反向依赖 zservices（避免双向依赖）。
         # MarketEnvJudge 必须通过主 DI（SSOT: zinfra.di.container.Container）提供；
@@ -92,7 +157,7 @@ class StockSelector:
                 mj = Container.get_instance().try_resolve(IMarketEnvJudge)
                 if mj is not None:
                     self.market_judge = mj
-            except Exception:
+            except SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS:
                 self.market_judge = None
         self.data_manager = data_manager
         self._as_of_date: str | None = None
@@ -111,7 +176,7 @@ class StockSelector:
         if AUDIT_AVAILABLE:
             try:
                 self.audit_logger = AuditLogger()
-            except Exception as e:
+            except SELECTOR_AUDIT_LOGGER_INIT_EXCEPTIONS as e:
                 logger.warning(f"审计日志初始化失败: {e}")
 
         # 股票池
@@ -390,12 +455,12 @@ class StockSelector:
         for _ymd, p in files:
             try:
                 df = pd.read_csv(p, usecols=["symbol", "close", "amount"])
-            except Exception:
+            except SELECTOR_CSV_READ_EXCEPTIONS:
                 try:
                     df = pd.read_csv(p)
                     keep = [c for c in ["symbol", "close", "amount"] if c in df.columns]
                     df = df.loc[:, keep]
-                except Exception:
+                except SELECTOR_CSV_READ_EXCEPTIONS:
                     continue
             if df is None or df.empty or "symbol" not in df.columns:
                 continue
@@ -478,7 +543,7 @@ class StockSelector:
                     sc["float_mv_billion"] = sc["float_mv_wan"] / 10000.0
                     sc = sc.loc[:, ["symbol", "float_mv_wan", "float_mv_billion"]]
                     feats = feats.merge(sc, on="symbol", how="left")
-                except Exception:
+                except SELECTOR_SHARE_CAPITAL_MERGE_EXCEPTIONS:
                     pass
 
         return feats
@@ -535,7 +600,7 @@ class StockSelector:
 
             return selections
 
-        except Exception as e:
+        except SELECTOR_TOPLEVEL_SELECTION_EXCEPTIONS as e:
             logger.error(f"选择股票时发生错误 [trace_id={trace_id}]: {e}")
             self.performance_stats["error_count"] += 1
             return []
@@ -667,7 +732,7 @@ class StockSelector:
             from .stock_selector_lgbm_ranker import load_lgbm_ranker_payload
 
             payload = load_lgbm_ranker_payload(config=dict(self.config or {}), trader_type=key)
-        except Exception:
+        except SELECTOR_LGBM_PAYLOAD_EXCEPTIONS:
             payload = None
 
         self._lgbm_ranker_model_cache[key] = payload if isinstance(payload, dict) else None
@@ -710,7 +775,7 @@ class StockSelector:
                 payload=payload,
                 trader_type=str(trader_type),
             )
-        except Exception as exc:  # noqa: BLE001
+        except SELECTOR_LGBM_SCORING_EXCEPTIONS as exc:
             logger.info(f"LGBMRanker 评分失败: {exc} [trace_id={trace_id}]")
             return None
 
@@ -839,7 +904,7 @@ class StockSelector:
 
         try:
             self.audit_logger.log_selection(audit_data)
-        except Exception as e:
+        except SELECTOR_AUDIT_LOG_EXCEPTIONS as e:
             logger.error(f"审计日志记录失败 [trace_id={trace_id}]: {e}")
 
     def _select_stable_stocks(

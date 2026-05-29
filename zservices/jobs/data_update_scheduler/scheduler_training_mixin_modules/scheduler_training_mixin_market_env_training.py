@@ -18,6 +18,25 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+MARKET_ENV_TRAINING_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]:
     try:
         from zservices.market_env.market_breadth_service import generate_market_breadth_daily_report
@@ -38,7 +57,7 @@ def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]
             "facts_only": True,
             "no_behavior_change": True,
         }
-    except Exception as exc:  # pragma: no cover
+    except MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS as exc:  # pragma: no cover
         return {
             "generated": False,
             "status": "error",
@@ -69,7 +88,7 @@ def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, An
             "facts_only": True,
             "no_behavior_change": True,
         }
-    except Exception as exc:  # pragma: no cover
+    except MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS as exc:  # pragma: no cover
         return {
             "generated": False,
             "status": "error",
@@ -245,7 +264,7 @@ def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str)
 
         return ok
 
-    except Exception as e:  # pragma: no cover - 防御性兜底
+    except MARKET_ENV_TRAINING_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
         logger.error(f"[{trace_id}] MarketEnv 训练任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

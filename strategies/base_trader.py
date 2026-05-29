@@ -21,6 +21,20 @@ from zinfra.exceptions import (
 )
 
 logger = logging.getLogger(__name__)
+_BASE_TRADER_INIT_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    TraderConfigError,
+)
+_BASE_TRADER_DECISION_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    RuntimeError,
+    TraderStatusError,
+)
 
 
 class TraderStatus(Enum):
@@ -76,7 +90,7 @@ class BaseTrader(ABC):
             }
             self.logger.info(f"Trader '{self.name}' created with status {self.status.name}.")
 
-        except Exception as e:
+        except _BASE_TRADER_INIT_EXCEPTIONS as e:
             raise TraderInitializationError(
                 f"Failed to initialize trader {self.__class__.__name__}: {e}",
             ) from e
@@ -189,7 +203,7 @@ class BaseTrader(ABC):
             self._handle_error(e)
             self._transition_to(TraderStatus.ERROR)
             return self.generate_empty_decision(str(e))
-        except Exception as e:
+        except _BASE_TRADER_DECISION_EXCEPTIONS as e:
             self._decision_stats["errors"] += 1
             self._handle_error(e)
             self._transition_to(TraderStatus.ERROR)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from typing import Any, cast
 from unittest.mock import patch
 
 from zui.components.data_management.data_operations import DataOperationsComponent
@@ -17,7 +18,7 @@ def test_data_operations_component_no_longer_renders_fake_action_tabs() -> None:
         patch("zui.components.data_management.data_operations.st.caption"),
         patch("zui.components.data_management.data_operations.st.tabs") as mock_tabs,
     ):
-        component._render_data_operations()
+        cast(Any, component)._render_data_operations()
 
     mock_tabs.assert_not_called()
 
@@ -27,7 +28,7 @@ def test_data_overview_component_hides_unimplemented_refresh_buttons() -> None:
 
     button_labels: list[str] = []
 
-    def _record_button(label: str, *args, **kwargs):  # noqa: ANN002, ANN003
+    def _record_button(label: str, *args: Any, **kwargs: Any) -> bool:
         button_labels.append(label)
         return False
 
@@ -42,7 +43,7 @@ def test_data_overview_component_hides_unimplemented_refresh_buttons() -> None:
         patch("zui.components.data_management.data_overview.get_catalog_ui_model"),
         patch.object(component, "get_service", return_value=None),
     ):
-        component._render_catalog_data_overview()
+        cast(Any, component)._render_catalog_data_overview()
 
     assert "🔄 增量刷新（未接入）" not in button_labels
     assert "🔄 全量刷新（未接入）" not in button_labels

@@ -18,6 +18,14 @@ from share.types.business_types import TraderType
 
 logger = logging.getLogger(__name__)
 
+REWARD_REGISTRY_CALCULATION_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 class RewardFunctionRegistry(IRewardFunctionRegistry):
     """奖励函数注册表实现"""
@@ -144,7 +152,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
 
                 results[function.get_name()] = result
 
-            except Exception as e:
+            except REWARD_REGISTRY_CALCULATION_EXCEPTIONS as e:
                 logger.error(f"Error calculating reward for {function.get_name()}: {e}")
                 # 创建错误结果
                 results[function.get_name()] = RewardResult(

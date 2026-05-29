@@ -15,11 +15,10 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from config.path_manager import get_path_manager
 from share.tasks.task_scheduler import BaseTaskScheduler
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 
-from .defaults import DEFAULT_HISTORY_DIR
+from .defaults import resolve_history_dir
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
 from .scheduler_config import DataUpdateSchedulerConfig
 from .scheduler_settings_service import is_daily_scheduler_enabled
@@ -34,6 +33,15 @@ logger = logging.getLogger(__name__)
 _FORMAL_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
 _STARTUP_PLAN_GAP_SCAN_TRADING_DAYS = 5
 _BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+_RECOVERABLE_READONLY_STARTUP_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 
@@ -60,7 +68,7 @@ class DataUpdateSchedulerCoreMixin:
 
             reset_day = _resolve_epoch_reset_day(_load_account_epoch())
             return str(reset_day).strip() if reset_day else None
-        except Exception:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS:
             return None
 
     def _collect_recent_formal_plan_gap_days_on_startup(
@@ -269,7 +277,7 @@ class DataUpdateSchedulerCoreMixin:
                 "as_of_date": latest_repaired_day,
                 "path": "runtime_data/trading_plan_brief_last.json",
             }
-        except Exception as exc:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["trading_plan_briefing"] = {"status": "error", "error": str(exc)}
 
         try:
@@ -283,7 +291,7 @@ class DataUpdateSchedulerCoreMixin:
                 "window_end": str(offline_eval.get("window_end") or latest_repaired_day),
                 "path": "runtime_data/trading_plan_offline_eval_last.json",
             }
-        except Exception as exc:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["trading_plan_offline_eval"] = {"status": "error", "error": str(exc)}
 
         try:
@@ -292,7 +300,7 @@ class DataUpdateSchedulerCoreMixin:
                 "status": str(promotion.get("status") or "ok"),
                 "path": "runtime_data/promotion_evidence_last.json",
             }
-        except Exception as exc:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["promotion_evidence"] = {"status": "error", "error": str(exc)}
 
         try:
@@ -304,7 +312,7 @@ class DataUpdateSchedulerCoreMixin:
                 "status": str(diagnostics.get("status") or "ok"),
                 "path": "runtime_data/profit_path_diagnostics_scene_last/official_offline_eval_latest.json",
             }
-        except Exception as exc:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["profit_path_diagnostics"] = {"status": "error", "error": str(exc)}
 
         out["status"] = "ok" if not out["failed_days"] else "partial_error"
@@ -360,17 +368,8 @@ class DataUpdateSchedulerCoreMixin:
         if self.config.queue_check_interval <= 0:
             raise ValueError("queue_check_interval must be greater than 0")
 
-        # 若使用默认 logical 历史目录，则通过 PathService 映射到统一缓存目录
-        history_dir = self.config.history_dir
-        try:
-            if history_dir == DEFAULT_HISTORY_DIR:
-                cache_root = get_path_manager().get_cache_dir("data")
-                history_path = cache_root / "data_update_history"
-            else:
-                history_path = Path(history_dir)
-        except Exception:
-            history_path = Path(history_dir)
-
+        # 统一复用 defaults 中的解析口径，避免 UI/scheduler 对 history_dir 理解分叉。
+        history_path = Path(resolve_history_dir(history_dir=self.config.history_dir))
         history_path.mkdir(parents=True, exist_ok=True)
         self.config.history_dir = str(history_path)
         self.max_concurrent_tasks = self.config.max_concurrent_tasks

@@ -30,6 +30,27 @@ from share.types.market_environment_types import (
 )
 
 logger = logging.getLogger(__name__)
+_RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+_RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS = (
+    AttributeError,
+    FloatingPointError,
+    ImportError,
+    IndexError,
+    KeyError,
+    OSError,
+    OverflowError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 class MarketEnvJudgeServiceHeavyMixin:
@@ -120,7 +141,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                     sector_daily_data = udm.load_sector_daily(start_date=trade_date, end_date=trade_date)
                     sector_index = sector_index if sector_index is not None else udm.load_sector_index()
                     sector_member = sector_member if sector_member is not None else udm.load_sector_member(date=trade_date)
-        except Exception as e:
+        except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
             logger.debug("sector ssot autoload skipped: %s", e)
 
         try:
@@ -162,7 +183,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                     prediction_result = self._predict_with_model(model_features)
                 else:
                     prediction_result = self._predict_with_model(features)
-            except Exception as ml_error:
+            except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as ml_error:
                 raise RuntimeError("market_env_model_predict_failed") from ml_error
 
             # 3. 构建输出契约
@@ -184,7 +205,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                 model_version=getattr(self.config, "model_version", None),
             )
 
-        except Exception as e:
+        except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as e:
             logger.error(f"市场状态判断失败: {e}")
             raise
 
@@ -279,7 +300,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                 timestamp=market_state_contract.timestamp or datetime.now(),
             )
 
-        except Exception as e:
+        except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
             logger.error(f"交易员适应性评分失败: {e}")
             # 返回默认结果
             return TraderAdaptationContract(
@@ -453,7 +474,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             if "trend_return" in features:
                 features["volatility"] = abs(features["trend_return"])
 
-        except Exception as e:
+        except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
             logger.warning(f"特征提取失败: {e}")
 
         return features

@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pandas as pd
 
 from zservices.providers.cyq_feature_provider import CyqFeatureProvider
@@ -48,10 +50,10 @@ def test_cyq_feature_provider_attaches_features_to_stock_df() -> None:
     assert "cyq_cost_50pct" in out.columns
     assert "cyq_cost_band_width" in out.columns
     assert "cyq_price_to_cost50" in out.columns
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "cyq_winner_rate"]) == 0.55
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "cyq_cost_50pct"]) == 10.2
-    assert float(out.loc[pd.Timestamp("2026-02-28"), "cyq_cost_band_width"]) == 2.2
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "cyq_price_to_cost50"]) == 0.03
+    assert float(cast(Any, out.loc[pd.Timestamp("2026-02-27"), "cyq_winner_rate"])) == 0.55
+    assert float(cast(Any, out.loc[pd.Timestamp("2026-02-28"), "cyq_cost_50pct"])) == 10.2
+    assert float(cast(Any, out.loc[pd.Timestamp("2026-02-28"), "cyq_cost_band_width"])) == 2.2
+    assert float(cast(Any, out.loc[pd.Timestamp("2026-02-27"), "cyq_price_to_cost50"])) == 0.03
 
 
 def test_cyq_feature_provider_get_stock_cyq_features() -> None:

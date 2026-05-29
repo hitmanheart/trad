@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.training import serving_model_snapshots as mod
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -47,7 +50,10 @@ def _write_candidate(runtime_dir: Path, *, artifact_id: str, updated_at: str, ru
     )
 
 
-def test_sync_rl_serving_model_snapshots_keeps_latest_two(tmp_path, monkeypatch) -> None:
+def test_sync_rl_serving_model_snapshots_keeps_latest_two(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     artifacts_dir = tmp_path / "artifacts"
     local_root = tmp_path / "runtime_data" / "model_snapshots" / "rl_trader"

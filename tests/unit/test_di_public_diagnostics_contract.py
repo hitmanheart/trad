@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from zinfra.di.container import Container, LifecycleScope
 from zinfra.di.service_bootstrap import ServiceBootstrap
 from zinfra.registry.service_registry import ServiceRegistry
@@ -20,7 +22,7 @@ class _DemoService:
 
 
 def test_service_bootstrap_registry_info_uses_public_diagnostics() -> None:
-    container = Container()
+    container = cast(Any, Container)()
     container.register(_DemoService, _DemoService, scope=LifecycleScope.SINGLETON)
 
     bootstrap = ServiceBootstrap(container)
@@ -31,11 +33,11 @@ def test_service_bootstrap_registry_info_uses_public_diagnostics() -> None:
 
 
 def test_service_registry_can_initialize_from_container_public_specs() -> None:
-    container = Container()
+    container = cast(Any, Container)()
     service = _DemoService()
     container.register_instance(_DemoService, service)
 
-    registry = ServiceRegistry()
+    registry = cast(Any, ServiceRegistry)()
     registry._container = container
     registry.initialize_services()
 

@@ -4,7 +4,7 @@ from share.types import DataType as GapDataType
 from zservices.data.gap_analysis_service import GapAnalysisService
 
 
-def test_metadata_cache_hit_after_refresh():
+def test_metadata_cache_hit_after_refresh() -> None:
     service = GapAnalysisService()
     symbols = ["000001"]
 

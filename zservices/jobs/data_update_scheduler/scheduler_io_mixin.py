@@ -17,6 +17,12 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+SCHEDULER_JSON_SAFE_ENUM_EXCEPTIONS = (
+    AttributeError,
+    TypeError,
+    ValueError,
+    RuntimeError,
+)
 
 
 
@@ -38,7 +44,7 @@ class DataUpdateSchedulerIOMixin:
         if hasattr(value, "value"):
             try:
                 return DataUpdateSchedulerIOMixin._json_safe(value.value)
-            except Exception:
+            except SCHEDULER_JSON_SAFE_ENUM_EXCEPTIONS:
                 return str(value)
         if isinstance(value, dict):
             return {str(k): DataUpdateSchedulerIOMixin._json_safe(v) for k, v in value.items()}

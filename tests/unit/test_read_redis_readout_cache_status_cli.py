@@ -9,9 +9,14 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _pytest.capture import CaptureFixture
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/read_redis_readout_cache_status.py")
     spec = importlib.util.spec_from_file_location("read_redis_readout_cache_status", path)
     assert spec is not None and spec.loader is not None
@@ -20,7 +25,7 @@ def _load_module():
     return module
 
 
-def _fake_report() -> dict:
+def _fake_report() -> dict[str, Any]:
     return {
         "status": "ok",
         "source": "redis_readout_cache_probe",
@@ -50,7 +55,10 @@ def _fake_report() -> dict:
     }
 
 
-def test_read_redis_readout_cache_status_cli_prints_summary(capsys, monkeypatch) -> None:
+def test_read_redis_readout_cache_status_cli_prints_summary(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     monkeypatch.setattr(module, "probe_readout_cache_keys", lambda **_kwargs: _fake_report())
 
@@ -63,7 +71,10 @@ def test_read_redis_readout_cache_status_cli_prints_summary(capsys, monkeypatch)
     assert "trad:readout_cache_v1:context_hub_index exists=True ttl=30 json_ok=True" in captured
 
 
-def test_read_redis_readout_cache_status_cli_json(capsys, monkeypatch) -> None:
+def test_read_redis_readout_cache_status_cli_json(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     monkeypatch.setattr(module, "probe_readout_cache_keys", lambda **_kwargs: _fake_report())
 

@@ -96,6 +96,26 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
 _EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
 _SERVING_BUNDLE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _SERVING_BUNDLE_CACHE_MAX_SIZE = 16
+_SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
+_READ_JSON_DICT_EXCEPTIONS = (
+    OSError,
+    UnicodeDecodeError,
+    json.JSONDecodeError,
+    TypeError,
+    ValueError,
+)
+_GROUP_COUNT_PARSE_EXCEPTIONS = (TypeError, ValueError)
+_SIGNATURE_VALUE_PARSE_EXCEPTIONS = (TypeError, ValueError)
+_RESEARCH_CANDIDATE_PURCHASE_LOTS_EXCEPTIONS = (TypeError, AttributeError)
+_RESEARCH_CANDIDATE_DATE_PARSE_EXCEPTIONS = (TypeError, ValueError, AttributeError)
+_RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
+    ImportError,
+    AttributeError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
@@ -103,7 +123,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         if value in {None, ""}:
             return float(default)
         return float(value)
-    except Exception:
+    except _SAFE_FLOAT_EXCEPTIONS:
         return float(default)
 
 
@@ -362,7 +382,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
             return {}
         payload = json.loads(path.read_text(encoding="utf-8"))
         return dict(payload) if isinstance(payload, dict) else {}
-    except Exception:
+    except _READ_JSON_DICT_EXCEPTIONS:
         return {}
 
 
@@ -452,7 +472,7 @@ def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_c
             try:
                 if int((group_counts or {}).get(group_count_key) or 0) > 0:
                     return True
-            except Exception:
+            except _GROUP_COUNT_PARSE_EXCEPTIONS:
                 pass
         return bool(profile.get(key))
 
@@ -480,7 +500,7 @@ def _normalize_signature_value(key: str, value: Any) -> Any:
     if key == "seat_symbol_count":
         try:
             return int(value)
-        except Exception:
+        except _SIGNATURE_VALUE_PARSE_EXCEPTIONS:
             return None
     text = str(value or "").strip()
     return text or None
@@ -843,19 +863,19 @@ def predict_trader_rl_target_rows(
         if research_candidate_a_enabled:
             try:
                 purchase_lots = list((position_row or {}).get("purchase_lots") or [])
-            except Exception:
+            except _RESEARCH_CANDIDATE_PURCHASE_LOTS_EXCEPTIONS:
                 purchase_lots = []
             held_days_estimate = 10**9
             from datetime import date as _date
 
             try:
                 as_of_dt = _date.fromisoformat(str(as_of_date))
-            except Exception:
+            except _RESEARCH_CANDIDATE_DATE_PARSE_EXCEPTIONS:
                 as_of_dt = None
             for lot in purchase_lots:
                 try:
                     buy_date = _date.fromisoformat(str((lot or {}).get("buy_date") or ""))
-                except Exception:
+                except _RESEARCH_CANDIDATE_DATE_PARSE_EXCEPTIONS:
                     continue
                 if as_of_dt is None:
                     continue
@@ -871,7 +891,7 @@ def predict_trader_rl_target_rows(
                 amount_ratio_10v10 = float(behavior.amount_ratio_10v10 or 0.0)
                 return_skew_20d = float(behavior.return_skew_20d or 0.0)
                 turnover_spike_freq_20d = float(behavior.turnover_spike_freq_20d or 0.0)
-            except Exception:
+            except _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS:
                 amount_ratio_10v10 = 0.0
                 return_skew_20d = 1.0
                 turnover_spike_freq_20d = 0.0

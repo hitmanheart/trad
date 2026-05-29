@@ -170,6 +170,9 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
     },
     "stable_reward_regression_v2": {
         "target_trader": "stable",
+        "algo_overrides": {
+            "gamma": 0.992,
+        },
         "reward_shaping_config": {
             "enabled": True,
             "pack_family": "stable_reward_regression",

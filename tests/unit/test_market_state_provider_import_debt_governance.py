@@ -4,12 +4,13 @@
 """
 
 import inspect
+from typing import Any, cast
 
 import pandas as pd
 
 
 class _DummyDataManager:
-    def get_stock_pool_data(self, symbols, start_date, end_date):
+    def get_stock_pool_data(self, symbols: list[str], start_date: str, end_date: str) -> pd.DataFrame:
         return pd.DataFrame(
             {
                 "symbol": symbols,
@@ -23,7 +24,7 @@ def test_market_data_provider_does_not_resolve_market_env_judge_from_global_di()
     """zinfra.persistence 不应主动从全局 DI 上探解析市场环境判断服务。"""
     from zinfra.persistence.market_data_provider import MarketDataProvider
 
-    provider = MarketDataProvider(data_manager=_DummyDataManager())
+    provider = cast(Any, MarketDataProvider)(data_manager=_DummyDataManager())
 
     assert provider.market_env_judge is None
     assert provider.get_all_data(["000001.SZ"], "2025-01-01", "2025-01-02").shape[0] == 1

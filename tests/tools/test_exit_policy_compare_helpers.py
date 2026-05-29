@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 import zservices.trading.exit_policy_offline_compare_service as tool
 
 
-def test_load_or_build_off_eval_report_reuses_cache(tmp_path, monkeypatch) -> None:
+def test_load_or_build_off_eval_report_reuses_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(tool.OFF_EVAL_CACHE_ROOT_ENV, raising=False)
     calls: list[dict[str, object]] = []
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, object]:
         calls.append(dict(kwargs))
         return {'results': {}, 'notes': ['source=fake']}
 
@@ -54,12 +57,12 @@ def test_load_or_build_off_eval_report_reuses_cache(tmp_path, monkeypatch) -> No
     assert any('off-branch cache' in str(x) for x in (obj.get('notes') or []))
 
 
-def test_load_or_build_off_eval_report_prefers_env_cache_root(tmp_path, monkeypatch) -> None:
+def test_load_or_build_off_eval_report_prefers_env_cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     override_root = tmp_path / "fast_off_eval_cache"
     monkeypatch.setenv(tool.OFF_EVAL_CACHE_ROOT_ENV, str(override_root))
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, object]:
         return {"results": {}, "notes": [f"plan_root={kwargs.get('plan_root')}"]}
 
     monkeypatch.setattr(tool, 'generate_trading_plan_offline_evaluation_report', _fake_report)

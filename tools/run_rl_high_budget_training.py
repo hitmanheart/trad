@@ -93,6 +93,30 @@ RECOVERABLE_HIGH_BUDGET_RUNTIME_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
+HIGH_BUDGET_PROCESS_BEST_EFFORT_EXCEPTIONS = (
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    subprocess.SubprocessError,
+)
+HIGH_BUDGET_SIGNAL_NAME_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    AttributeError,
+)
+HIGH_BUDGET_TOPLEVEL_EXCEPTIONS = (
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    ImportError,
+    json.JSONDecodeError,
+    subprocess.SubprocessError,
+)
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -2555,7 +2579,7 @@ def main() -> int:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=5.0)
-        except Exception:
+        except HIGH_BUDGET_PROCESS_BEST_EFFORT_EXCEPTIONS:
             pass
         finally:
             active_proc = None
@@ -2563,7 +2587,7 @@ def main() -> int:
     def _raise_interrupt_from_signal(signum: int, _frame: Any) -> None:
         try:
             signal_name = signal.Signals(signum).name
-        except Exception:
+        except HIGH_BUDGET_SIGNAL_NAME_EXCEPTIONS:
             signal_name = f"signal_{signum}"
         raise KeyboardInterrupt(f"received_{signal_name}")
 
@@ -3075,7 +3099,7 @@ def main() -> int:
             )
         )
         return 130
-    except Exception as exc:
+    except HIGH_BUDGET_TOPLEVEL_EXCEPTIONS as exc:
         _terminate_active_proc()
         _finalize_stale_high_budget_progress(
             bid=bid,

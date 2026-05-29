@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 
-def _write_json(p: Path, obj: dict) -> None:
+def _write_json(p: Path, obj: dict[str, Any]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -66,5 +67,6 @@ def test_trading_policy_chain_evidence_happy_path_records_consistency(
     rep = generate_trading_policy_chain_evidence_report(write=True)
     assert OUT_LAST.exists()
 
-    cons = rep.get("consistency") if isinstance(rep.get("consistency"), dict) else {}
+    consistency_raw = rep.get("consistency")
+    cons: dict[str, Any] = consistency_raw if isinstance(consistency_raw, dict) else {}
     assert cons.get("offline_eval_vs_tuning_window_end_equal") is True

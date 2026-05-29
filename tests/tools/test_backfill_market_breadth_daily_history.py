@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 
 def _write_calendar(path: Path) -> None:
@@ -26,14 +29,17 @@ def _write_calendar(path: Path) -> None:
     )
 
 
-def test_backfill_market_breadth_daily_history_reuses_daily_generator(tmp_path: Path, monkeypatch) -> None:
+def test_backfill_market_breadth_daily_history_reuses_daily_generator(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = importlib.import_module("tools.diagnostics.backfill_market_breadth_daily_history")
     calendar = tmp_path / "trading_calendar.csv"
     output_root = tmp_path / "runtime_data"
     _write_calendar(calendar)
     calls: list[str] = []
 
-    def _fake_generate_market_breadth_daily_report(**kwargs):
+    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
         as_of_date = str(kwargs["as_of_date"])
         calls.append(as_of_date)
         return {
@@ -63,7 +69,10 @@ def test_backfill_market_breadth_daily_history_reuses_daily_generator(tmp_path: 
     assert calls == ["2026-04-01", "2026-04-03"]
 
 
-def test_backfill_market_breadth_daily_history_skips_existing_day(tmp_path: Path, monkeypatch) -> None:
+def test_backfill_market_breadth_daily_history_skips_existing_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = importlib.import_module("tools.diagnostics.backfill_market_breadth_daily_history")
     calendar = tmp_path / "trading_calendar.csv"
     output_root = tmp_path / "runtime_data"
@@ -73,7 +82,7 @@ def test_backfill_market_breadth_daily_history_skips_existing_day(tmp_path: Path
     (hist_dir / "2026-04-01_demo_market_breadth_daily.json").write_text("{}", encoding="utf-8")
     calls: list[str] = []
 
-    def _fake_generate_market_breadth_daily_report(**kwargs):
+    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
         calls.append(str(kwargs["as_of_date"]))
         return {"status": "ready", "reason": "", "source_trade_date": kwargs["as_of_date"], "no_behavior_change": True, "artifacts": {}}
 

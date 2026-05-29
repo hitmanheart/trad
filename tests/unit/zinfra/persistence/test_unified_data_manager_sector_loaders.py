@@ -6,15 +6,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
+
 import pandas as pd
+import pytest
 
 
-def _write_csv(path, df: pd.DataFrame) -> None:
+def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, encoding="utf-8")
 
 
-def test_unified_data_manager_loads_ths_sector_snapshots(monkeypatch, tmp_path) -> None:
+def test_unified_data_manager_loads_ths_sector_snapshots(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     # Isolate SSOT root for this test (avoid reading real /app/trad_data).
     monkeypatch.delenv("TRAD_DATA_DIR", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)
@@ -23,7 +30,7 @@ def test_unified_data_manager_loads_ths_sector_snapshots(monkeypatch, tmp_path) 
     from config.path_manager import PathManager
     from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     raw_root = pm.get_data_dir("raw")
 
     # global_versioned snapshots

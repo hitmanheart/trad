@@ -11,6 +11,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from zinfra.base.audit import AuditAction, AuditLogger
 from zinfra.logging import log_config
 
@@ -41,7 +43,7 @@ def _reset_logging_state() -> None:
     log_config._default_log_config._configured_level_name = ""  # noqa: SLF001
 
 
-def test_get_logger_writes_into_formal_app_log(tmp_path: Path, monkeypatch) -> None:
+def test_get_logger_writes_into_formal_app_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     _reset_logging_state()
 
@@ -55,7 +57,10 @@ def test_get_logger_writes_into_formal_app_log(tmp_path: Path, monkeypatch) -> N
     assert "formal app logging works" in content
 
 
-def test_get_audit_logger_is_idempotent_and_writes_audit_log(tmp_path: Path, monkeypatch) -> None:
+def test_get_audit_logger_is_idempotent_and_writes_audit_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _reset_logging_state()
 
@@ -78,7 +83,10 @@ def test_get_audit_logger_is_idempotent_and_writes_audit_log(tmp_path: Path, mon
     assert "audit trail works" in content
 
 
-def test_configure_logging_does_not_duplicate_root_handlers(tmp_path: Path, monkeypatch) -> None:
+def test_configure_logging_does_not_duplicate_root_handlers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _reset_logging_state()
 
@@ -94,7 +102,10 @@ def test_configure_logging_does_not_duplicate_root_handlers(tmp_path: Path, monk
     assert managed_handler_names == ["app_file", "console"]
 
 
-def test_purge_log_artifacts_only_removes_expired_derived_logs(tmp_path: Path, monkeypatch) -> None:
+def test_purge_log_artifacts_only_removes_expired_derived_logs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _reset_logging_state()
 
@@ -127,7 +138,10 @@ def test_purge_log_artifacts_only_removes_expired_derived_logs(tmp_path: Path, m
     assert active_app_log.exists()
 
 
-def test_legacy_audit_logger_defaults_to_formal_audit_log(tmp_path: Path, monkeypatch) -> None:
+def test_legacy_audit_logger_defaults_to_formal_audit_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _reset_logging_state()
 

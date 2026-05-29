@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -32,8 +36,8 @@ class _Scheduler:
 
 
 def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_completed_tasks(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -85,7 +89,7 @@ def test_execute_trader_plan_export_prefers_explicit_snapshot_paths_over_complet
 
     captured: dict[str, object] = {}
 
-    def _fake_collect_plan_files(**kwargs):  # type: ignore[no-untyped-def]
+    def _fake_collect_plan_files(**kwargs: Any) -> list[str]:
         captured.update(kwargs)
         plan_dir = tmp_path / "reports" / "trader_plans" / "2026-05-08"
         plan_dir.mkdir(parents=True, exist_ok=True)

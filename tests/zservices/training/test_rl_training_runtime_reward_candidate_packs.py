@@ -122,13 +122,19 @@ def test_apply_reward_candidate_pack_overrides_for_stable_v2() -> None:
     meta = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "stable_reward_regression_v2",
+        "algo_overrides": {
+            "ent_coef": 0.0035,
+        },
     }
 
     out = _apply_reward_candidate_pack_overrides(meta=meta, trader_type="stable")
 
     assert out["status"] == "applied"
     assert out["pack_id"] == "stable_reward_regression_v2"
-    assert "algo_overrides" not in meta
+    algo = meta.get("algo_overrides")
+    assert isinstance(algo, dict)
+    assert algo["ent_coef"] == 0.0035
+    assert algo["gamma"] == 0.992
     reward_cfg = meta.get("reward_shaping_config")
     assert isinstance(reward_cfg, dict)
     assert reward_cfg["pack_id"] == "stable_reward_regression_v2"

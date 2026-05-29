@@ -10,11 +10,12 @@ import sys
 import types
 
 import pandas as pd
+import pytest
 
 from zservices.data.extensions.tushare_download_handler import TushareDownloadHandler
 
 
-def test_download_macro_normalizes_latest_month_snapshot(monkeypatch) -> None:
+def test_download_macro_normalizes_latest_month_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange: stub akshare.macro_china_cpi to avoid network and stabilize schema.
     fake_ak = types.SimpleNamespace(
         macro_china_cpi=lambda: pd.DataFrame(

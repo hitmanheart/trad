@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
 
 
-def test_download_status_manager_batch_summary(tmp_path) -> None:
+def test_download_status_manager_batch_summary(tmp_path: Path) -> None:
     db_path = tmp_path / "download_status.db"
     manager = DownloadStatusManager(db_path=str(db_path), retention_days=None)
 
@@ -34,7 +35,7 @@ def test_download_status_manager_batch_summary(tmp_path) -> None:
     assert recent["total_rows"] >= 3
 
 
-def test_download_status_manager_get_today_status_contains_failed_types(tmp_path) -> None:
+def test_download_status_manager_get_today_status_contains_failed_types(tmp_path: Path) -> None:
     db_path = tmp_path / "download_status.db"
     manager = DownloadStatusManager(db_path=str(db_path), retention_days=None)
 

@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
+import pytest
 
 
-def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -> None:
+def test_real_daily_backtest_uses_local_ssot_only(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # Force a temp trad_data root so this test is hermetic and does not touch repo data.
     trad_root = tmp_path / "trad_data_root"
     monkeypatch.setenv("TRAD_DATA_DIR", str(trad_root))
@@ -20,7 +22,7 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -
     # (DataLoaderFactory + remote providers), we should fail fast.
     import zinfra.persistence.data_loader_factory as dlf
 
-    def _boom():  # noqa: ANN001
+    def _boom() -> None:
         raise RuntimeError("DataLoaderFactory must not be used in local-SSOT backtest engine")
 
     monkeypatch.setattr(dlf, "get_data_loader_factory", _boom)
@@ -30,7 +32,7 @@ def test_real_daily_backtest_uses_local_ssot_only(monkeypatch, tmp_path: Path) -
     from share.contracts.evaluation_contracts import EvaluationConfig
     from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     raw = pm.get_data_dir("raw")
     symbol_dir = raw / "stock" / "stock_daily" / "symbol"
     symbol_dir.mkdir(parents=True, exist_ok=True)

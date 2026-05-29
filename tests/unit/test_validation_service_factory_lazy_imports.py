@@ -6,11 +6,13 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import zservices.validation.validation_service_factory as factory_mod
 
 
 def test_validation_factory_partially_loads_available_optional_rule_classes() -> None:
-    factory = factory_mod.ValidationServiceFactory()
+    factory = cast(Any, factory_mod.ValidationServiceFactory)()
 
     assert factory_mod.RequiredFieldsRule is not None
     assert factory_mod.DataTypeValidationRule is not None
@@ -25,7 +27,7 @@ def test_validation_factory_partially_loads_available_optional_rule_classes() ->
 
 
 def test_validation_factory_skips_abstract_optional_rule_residues() -> None:
-    factory = factory_mod.ValidationServiceFactory()
+    factory = cast(Any, factory_mod.ValidationServiceFactory)()
 
     business_missing = factory.optional_rule_classes_missing[
         "zinfra.persistence.validation_rules.business_validation_rules"
@@ -39,7 +41,7 @@ def test_validation_factory_skips_abstract_optional_rule_residues() -> None:
 
 
 def test_validation_factory_create_service_keeps_basic_rules_registered() -> None:
-    factory = factory_mod.ValidationServiceFactory()
+    factory = cast(Any, factory_mod.ValidationServiceFactory)()
     service = factory.create_default_service()
 
     health = service.health_check()

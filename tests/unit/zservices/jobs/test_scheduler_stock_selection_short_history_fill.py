@@ -10,13 +10,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 
 @dataclass
 class _DummySelectionResult:
     selected_symbols: list[str]
     scores: list[float]
-    diagnostics: dict
+    diagnostics: dict[str, Any]
     used_moe: bool = False
     trace_id: str = "dummy-trace"
 
@@ -31,7 +34,7 @@ def _write_symbol_daily(sym_dir: Path, symbol: str, first_day: str, last_day: st
     )
 
 
-def test_short_history_filter_fills_to_top_k(monkeypatch, tmp_path: Path) -> None:
+def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -39,7 +42,7 @@ def test_short_history_filter_fills_to_top_k(monkeypatch, tmp_path: Path) -> Non
         _run_selection_for_traders,
     )
 
-    pm = PathManager()
+    pm = cast(Any, PathManager)()
     raw = pm.get_data_dir("raw")
     sym_dir = raw / "stock" / "stock_daily" / "symbol"
     sym_dir.mkdir(parents=True, exist_ok=True)
@@ -56,10 +59,10 @@ def test_short_history_filter_fills_to_top_k(monkeypatch, tmp_path: Path) -> Non
     ranked = [short_bad[0], short_bad[1], *long_ok]
     scores = [5.0, 4.0, 3.0, 2.0, 1.0]
 
-    def _build_req(**kwargs):  # noqa: ANN001
+    def _build_req(**kwargs: Any) -> dict[str, Any]:
         return kwargs
 
-    def _run_selector(_selector, _req, _market_data):  # noqa: ANN001
+    def _run_selector(_selector: Any, _req: Any, _market_data: Any) -> _DummySelectionResult:
         return _DummySelectionResult(
             selected_symbols=ranked,
             scores=scores,

@@ -3,7 +3,9 @@ from __future__ import annotations
 import pytest
 
 
-def test_tradability_snapshot_gate_required_keys_defaults(monkeypatch) -> None:
+def test_tradability_snapshot_gate_required_keys_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Unconfigured -> default keys
     monkeypatch.setattr("config.unified_config_v2.get_config_value", lambda _p, _d=None: None)
 
@@ -16,7 +18,9 @@ def test_tradability_snapshot_gate_required_keys_defaults(monkeypatch) -> None:
     assert keys == {"stk_limit_snapshot", "suspend_snapshot"}
 
 
-def test_tradability_snapshot_gate_required_keys_can_be_overridden(monkeypatch) -> None:
+def test_tradability_snapshot_gate_required_keys_can_be_overridden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "config.unified_config_v2.get_config_value",
         lambda _p, _d=None: ["stk_limit_snapshot"],
@@ -31,7 +35,9 @@ def test_tradability_snapshot_gate_required_keys_can_be_overridden(monkeypatch) 
     assert keys == {"stk_limit_snapshot"}
 
 
-def test_tradability_snapshot_gate_required_keys_rejects_unknown_keys(monkeypatch) -> None:
+def test_tradability_snapshot_gate_required_keys_rejects_unknown_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "config.unified_config_v2.get_config_value",
         lambda _p, _d=None: ["unknown_key_123"],

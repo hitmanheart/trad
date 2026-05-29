@@ -16,6 +16,16 @@ logger = logging.getLogger(__name__)
 if TYPE_CHECKING:
     pass
 
+TRADING_POLICY_TUNING_BATCH_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
+
 
 def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool:
     try:
@@ -45,7 +55,7 @@ def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: s
         }
         logger.info('[%s] TradingPolicy tuning batch 完成: output=%s', trace_id, task.metadata['trading_policy_tuning_batch']['output_path'])
         return True
-    except Exception as exc:  # pragma: no cover
+    except TRADING_POLICY_TUNING_BATCH_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata['trading_policy_tuning_batch'] = {'generated': False, 'error': str(exc)}
         logger.error('[%s] TradingPolicy tuning batch 失败: %s', trace_id, exc, exc_info=True)
         return True

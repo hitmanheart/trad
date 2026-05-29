@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
     build_rl_step_d_candidate_lane_evidence,
@@ -21,7 +22,7 @@ from zservices.preflight.rl_step_c_system_review_service import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 

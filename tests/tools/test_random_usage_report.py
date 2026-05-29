@@ -13,19 +13,24 @@ from pathlib import Path
 
 
 def test_random_usage_report_generates_json(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    sample = repo / "zservices" / "trading" / "sample_random_usage.py"
+    sample.parent.mkdir(parents=True)
+    sample.write_text("import random\nvalue = random.random()\n", encoding="utf-8")
+
     out = tmp_path / "report.json"
     proc = subprocess.run(
         [
             sys.executable,
             "tools/checks/random_usage_report.py",
             "--repo-root",
-            ".",
+            str(repo),
             "--out",
             str(out),
             "--max-total-hits",
-            "2000",
+            "20",
             "--max-hits-per-file",
-            "50",
+            "10",
         ],
         check=True,
         capture_output=True,

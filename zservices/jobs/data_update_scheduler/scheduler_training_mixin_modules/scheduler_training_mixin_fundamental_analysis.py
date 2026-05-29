@@ -13,6 +13,14 @@ from ..state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+FUNDAMENTAL_ANALYSIS_TASK_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 if TYPE_CHECKING:
     pass
 
@@ -48,7 +56,7 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         )
         return True
 
-    except Exception as e:  # pragma: no cover
+    except FUNDAMENTAL_ANALYSIS_TASK_EXCEPTIONS as e:  # pragma: no cover
         logger.error(f"[{trace_id}] 基本面分析任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

@@ -5,13 +5,15 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 
 def test_unified_optimization_engine_metrics_are_facts_only() -> None:
     from zinfra.web_performance.optimization_engine.unified_optimization_engine import (
         UnifiedOptimizationEngine,
     )
 
-    engine = UnifiedOptimizationEngine()
+    engine = cast(Any, UnifiedOptimizationEngine)()
 
     metrics = engine._get_current_performance_metrics()
     assert metrics is not None

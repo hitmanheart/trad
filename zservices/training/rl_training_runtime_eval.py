@@ -38,6 +38,128 @@ def _mean_eval_metric(metrics_list: list[dict[str, Any]], key: str) -> float | N
     return float(np.mean(vals)) if vals else None
 
 
+def _quantile_eval_metric(metrics_list: list[dict[str, Any]], key: str, q: float) -> float | None:
+    vals = []
+    for m in metrics_list:
+        v = m.get(key)
+        if v is None:
+            continue
+        try:
+            vals.append(float(v))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if not vals:
+        return None
+    try:
+        return float(np.quantile(np.asarray(vals, dtype=float), float(q)))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _build_rolling_20d_profitability_after_fee_payload(
+    *,
+    metrics_list: list[dict[str, Any]],
+) -> dict[str, Any]:
+    net_returns: list[float] = []
+    for m in metrics_list:
+        daily_path = m.get("daily_profitability_after_fee_path")
+        if isinstance(daily_path, list):
+            path_vals: list[float] = []
+            for raw in daily_path:
+                try:
+                    value0 = float(raw)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if value0 <= -1.0:
+                    continue
+                path_vals.append(value0)
+            if len(path_vals) >= 20:
+                for idx in range(19, len(path_vals)):
+                    end_v = float(path_vals[idx])
+                    start_v = float(path_vals[idx - 19])
+                    gross = (1.0 + end_v) / max(1e-12, (1.0 + start_v))
+                    net_returns.append(float(gross - 1.0))
+                continue
+        payload = (
+            m.get("profitability_after_fee_estimate")
+            if isinstance(m.get("profitability_after_fee_estimate"), dict)
+            else {}
+        )
+        value = payload.get("realistic_with_min_commission") if isinstance(payload, dict) else None
+        try:
+            value0 = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if value0 <= -1.0:
+            continue
+        net_returns.append(value0)
+    if not net_returns:
+        return {
+            "window_days": 20,
+            "sample_count": 0,
+            "mean": None,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "source": "episode_metrics.daily_profitability_after_fee_path",
+            "status": "missing",
+        }
+    values = np.asarray(net_returns, dtype=float)
+    return {
+        "window_days": 20,
+        "sample_count": int(values.size),
+        "mean": float(np.mean(values)),
+        "p25": float(np.quantile(values, 0.25)),
+        "p50": float(np.quantile(values, 0.50)),
+        "p75": float(np.quantile(values, 0.75)),
+        "source": "episode_metrics.daily_profitability_after_fee_path",
+        "status": "ready",
+    }
+
+
+def _build_position_holding_days_payload(
+    *,
+    metrics_list: list[dict[str, Any]],
+) -> dict[str, Any]:
+    values: list[float] = []
+    for m in metrics_list:
+        for key in (
+            "avg_holding_period",
+            "avg_hold_days",
+            "position_holding_days_mean",
+        ):
+            raw = m.get(key)
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if value >= 0.0:
+                values.append(value)
+                break
+    if not values:
+        return {
+            "sample_count": 0,
+            "mean": None,
+            "p25": None,
+            "p50": None,
+            "p75": None,
+            "p95": None,
+            "source": "episode_metrics.avg_holding_period",
+            "status": "missing",
+        }
+    arr = np.asarray(values, dtype=float)
+    return {
+        "sample_count": int(arr.size),
+        "mean": float(np.mean(arr)),
+        "p25": float(np.quantile(arr, 0.25)),
+        "p50": float(np.quantile(arr, 0.50)),
+        "p75": float(np.quantile(arr, 0.75)),
+        "p95": float(np.quantile(arr, 0.95)),
+        "source": "episode_metrics.avg_holding_period",
+        "status": "ready",
+    }
+
+
 def _estimate_executed_trade_fees_rate_only(trades: list[dict[str, Any]]) -> float:
     assumptions = build_a_share_rate_only_fee_assumptions()
     fee_total = 0.0
@@ -1655,6 +1777,10 @@ def _build_eval_result_payload(
             "sell_take_profit_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_take_profit_realized_pnl_ratio_mean"),
             "sell_rebalance_realized_pnl_ratio_mean": _mean_eval_metric(metrics_list, "sell_rebalance_realized_pnl_ratio_mean"),
         },
+        "rolling_20d_profitability_after_fee": _build_rolling_20d_profitability_after_fee_payload(
+            metrics_list=metrics_list
+        ),
+        "position_holding_days": _build_position_holding_days_payload(metrics_list=metrics_list),
         "episode_metrics": list(metrics_list),
         "risk_response_diagnostics": dict(risk_response_diagnostics),
         "cost_diagnostics": dict(cost_diagnostics),

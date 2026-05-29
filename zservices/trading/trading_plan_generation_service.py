@@ -52,6 +52,16 @@ from zservices.trading.trading_plan_generation_shared import (
     _try_read_json_dict as _try_read_json_dict,
 )
 
+_RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 @dataclass(frozen=True)
 class TradingPlanGenerationConfig:
@@ -479,7 +489,7 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
             "h3_formal_apply_mode": str(h3_apply_mode),
         }
         return replace(cfg, **overrides)
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return cfg
 
 
@@ -730,7 +740,7 @@ def _build_trade_gate_fact(
             signals_summary=dict(signals_summary) if isinstance(signals_summary, dict) else None,
             plan_summary=dict(plan_summary) if isinstance(plan_summary, dict) else None,
         )
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return None
 
 
@@ -914,7 +924,7 @@ def _try_attach_sector_features_best_effort(
         )
         if enriched is not None and not getattr(enriched, "empty", True):
             return enriched
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return df
     return df
 
@@ -952,7 +962,7 @@ def _try_attach_cyq_features_best_effort(
         )
         if enriched is not None and not getattr(enriched, "empty", True):
             return enriched
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return df
     return df
 
@@ -979,7 +989,7 @@ def _try_load_local_ohlcv(
             end_date=str(end_date),
             with_indicators=False,
         )
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return None
     if df is None or getattr(df, "empty", True):
         return None
@@ -1374,7 +1384,7 @@ def _risk_thresholds_from_ssot() -> dict[str, Any]:
             "max_position_size": float(rm.max_position_size),
             "max_consecutive_losses": int(rm.max_consecutive_losses),
         }
-    except Exception:
+    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
         return {}
 
 

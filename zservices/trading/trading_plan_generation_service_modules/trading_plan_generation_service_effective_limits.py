@@ -17,6 +17,15 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
+_RECOVERABLE_POLICY_PARAM_EXCEPTIONS = (
+    AttributeError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
+
 
 def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
     """Best-effort: load paper-active TradingPolicy override (runtime-only SSOT).
@@ -97,7 +106,7 @@ def _compute_effective_generation_config_for_day(
             if isinstance(policy_diag, dict) and isinstance(policy_diag.get("market_env_behavior_gate"), dict)
             else {}
         )
-    except Exception as exc:
+    except _RECOVERABLE_POLICY_PARAM_EXCEPTIONS as exc:
         out["status"] = "partial_error"
         out["reason"] = f"policy_params_error:{exc}"
         target_cash_ratio = None

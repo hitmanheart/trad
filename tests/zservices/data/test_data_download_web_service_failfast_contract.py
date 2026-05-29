@@ -2,19 +2,20 @@ from __future__ import annotations
 
 import types
 from pathlib import Path
+from typing import Any, cast
 
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
 
 
-def test_get_download_history_returns_error_record_on_failure(monkeypatch) -> None:
+def test_get_download_history_returns_error_record_on_failure() -> None:
     # Avoid heavy init (facade/calendar); we only need status_manager for this contract.
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
 
-    def boom(*_args, **_kwargs):
+    def boom(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
         raise RuntimeError("boom")
 
-    svc.status_manager = types.SimpleNamespace(get_download_history=boom)
+    cast(Any, svc).status_manager = types.SimpleNamespace(get_download_history=boom)
 
     history = DataDownloadWebService.get_download_history(svc, days=7)
     assert isinstance(history, list)

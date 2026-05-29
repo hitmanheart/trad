@@ -11,13 +11,21 @@
 
 from __future__ import annotations
 
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from typing import Any, cast
+
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest, EvaluationResponse
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
 
 class _StubBacktestEngine:
-    def run_backtest(self, request_or_config, *, strategy_instance=None, market_data=None):
+    def run_backtest(
+        self,
+        request_or_config: Any,
+        *,
+        strategy_instance: Any = None,
+        market_data: Any = None,
+    ) -> dict[str, Any]:
         _ = (request_or_config, strategy_instance, market_data)
         return {
             "engine": "real_daily_backtest",
@@ -61,7 +69,7 @@ def test_unified_training_evaluator_merges_engine_facts_extras() -> None:
     req = EvaluationRequest(config=cfg, strategy_instance=None, market_data=None)
 
     ue = UnifiedTrainingEvaluator()
-    resp = ue.evaluate(req, model_or_engine=_StubBacktestEngine())
+    resp = cast(EvaluationResponse, ue.evaluate(req, model_or_engine=_StubBacktestEngine()))
     assert resp.is_success(), f"unexpected failure: {resp.result.error_message}"
 
     meta = resp.result.metadata

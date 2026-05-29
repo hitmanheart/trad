@@ -7,10 +7,9 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from typing import Any, cast
 
-from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
-    _build_trader_raw_plan_compare_view,
-)
+from zui.pages.trading_plan_page import _build_trader_raw_plan_compare_view
 
 
 def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> None:
@@ -42,8 +41,11 @@ def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> N
 
     assert full_plan == before
     assert view["available"] is True
-    raw_row = view["raw_layer"]["rows"][0]
+    raw_layer = view["raw_layer"]
+    rows = cast(list[dict[str, Any]], raw_layer["rows"])
+    raw_row = rows[0]
     assert raw_row["raw_target_position"] == 0.12
     assert raw_row["formal_target_position"] == 0.05
-    assert "raw_target_position" not in full_plan["signals"][0]
-    assert "formal_target_position" not in full_plan["signals"][0]
+    signals = cast(list[dict[str, Any]], full_plan["signals"])
+    assert "raw_target_position" not in signals[0]
+    assert "formal_target_position" not in signals[0]

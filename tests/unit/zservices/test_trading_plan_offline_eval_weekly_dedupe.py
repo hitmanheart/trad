@@ -7,10 +7,14 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 
-def _write_json(path: Path, obj: dict) -> None:
+def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -31,7 +35,10 @@ def _write_min_plan_day(plan_root: Path, day: str) -> None:
     )
 
 
-def test_should_generate_new_offline_eval_no_plan_days(tmp_path: Path, monkeypatch) -> None:
+def test_should_generate_new_offline_eval_no_plan_days(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         should_generate_new_offline_eval,
     )
@@ -45,7 +52,10 @@ def test_should_generate_new_offline_eval_no_plan_days(tmp_path: Path, monkeypat
     assert out["reason"] == "no_plan_days"
 
 
-def test_should_generate_new_offline_eval_skip_same_window_end(tmp_path: Path, monkeypatch) -> None:
+def test_should_generate_new_offline_eval_skip_same_window_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         OUT_LAST,
         should_generate_new_offline_eval,
@@ -61,7 +71,10 @@ def test_should_generate_new_offline_eval_skip_same_window_end(tmp_path: Path, m
     assert out["reason"] == "window_end_already_evaluated"
 
 
-def test_should_generate_new_offline_eval_generate_when_new_window_end(tmp_path: Path, monkeypatch) -> None:
+def test_should_generate_new_offline_eval_generate_when_new_window_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         OUT_LAST,
         should_generate_new_offline_eval,
@@ -78,7 +91,10 @@ def test_should_generate_new_offline_eval_generate_when_new_window_end(tmp_path:
     assert out["latest_plan_window_end"] == "2026-01-11"
 
 
-def test_should_generate_new_offline_eval_force_rerun(tmp_path: Path, monkeypatch) -> None:
+def test_should_generate_new_offline_eval_force_rerun(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         OUT_LAST,
         should_generate_new_offline_eval,
@@ -99,7 +115,7 @@ def test_should_generate_new_offline_eval_force_rerun(tmp_path: Path, monkeypatc
 
 def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missing_or_mismatched_metadata(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
 
@@ -135,7 +151,7 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
 
     out = svc._build_window_end_plan_input_consistency_snapshot(
         plan_root=tmp_path / "reports" / "trader_plans",
-        window_end_day=svc.date.fromisoformat("2026-01-10"),
+        window_end_day=date.fromisoformat("2026-01-10"),
         trader_types=["default"],
     )
 
@@ -148,16 +164,19 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
     assert "plan_metadata.stock_selection.stock_selector_version_id" in node["mismatch_fields"]
 
 
-def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(monkeypatch) -> None:
+def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from types import SimpleNamespace
 
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mixin,
-    )
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+
+    class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
+        pass
 
     called: dict[str, object] = {}
 
-    def _fake_backfill_missing_trader_plans(**kwargs):
+    def _fake_backfill_missing_trader_plans(**kwargs: object) -> SimpleNamespace:
         called.update(kwargs)
         return SimpleNamespace(
             considered_days=5,
@@ -173,15 +192,18 @@ def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(mo
         _fake_backfill_missing_trader_plans,
     )
 
-    task = SimpleNamespace(
-        metadata={
-            "plan_root": "reports/trader_plans",
-            "snapshot_root": "runtime_data/stock_selection_history",
-            "plan_backfill_horizon_trading_days": 60,
-            "plan_backfill_trader_types": ["default", "stable"],
-        }
+    task = cast(
+        Any,
+        SimpleNamespace(
+            metadata={
+                "plan_root": "reports/trader_plans",
+                "snapshot_root": "runtime_data/stock_selection_history",
+                "plan_backfill_horizon_trading_days": 60,
+                "plan_backfill_trader_types": ["default", "stable"],
+            }
+        ),
     )
-    diag = mixin._maybe_backfill_recent_trader_plans_for_offline_eval(
+    diag = _DummyScheduler()._maybe_backfill_recent_trader_plans_for_offline_eval(
         task=task,
         precheck={"latest_plan_window_end": "2026-04-03"},
     )
@@ -193,12 +215,15 @@ def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(mo
     assert called["trader_types"] == ["default", "stable"]
 
 
-def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(monkeypatch) -> None:
+def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from types import SimpleNamespace
 
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mixin,
-    )
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+
+    class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
+        pass
 
     monkeypatch.setattr(
         "zservices.preflight.profit_path_diagnostics_service.generate_profit_path_diagnostics",
@@ -237,8 +262,8 @@ def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(monkeypa
         },
     )
 
-    task = SimpleNamespace(metadata={})
-    summary = mixin._refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+    task = cast(Any, SimpleNamespace(metadata={}))
+    summary = _DummyScheduler()._refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
         task=task,
         trace_id="trace_demo",
         refresh_context="offline_eval_generated",

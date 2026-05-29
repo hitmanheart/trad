@@ -24,6 +24,14 @@ from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
+_RECOVERABLE_ROLLBACK_IO_EXCEPTIONS = (
+    AttributeError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    zipfile.BadZipFile,
+)
 
 
 class BackupType(Enum):
@@ -484,7 +492,7 @@ class RollbackManager:
             logger.info("文件恢复完成")
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"文件恢复失败: {e}")
             return False
 
@@ -504,7 +512,7 @@ class RollbackManager:
 
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"恢复文件到目录失败: {e}")
             return False
 
@@ -571,7 +579,7 @@ class RollbackManager:
             logger.info("备份验证通过")
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"备份验证失败: {e}")
             return False
 
@@ -603,7 +611,7 @@ class RollbackManager:
 
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"恢复文件验证失败: {e}")
             return False
 
@@ -650,7 +658,7 @@ class RollbackManager:
 
             logger.info("配置恢复完成")
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"配置恢复失败: {e}")
 
     def _get_current_dependencies(self) -> list[str]:
@@ -806,7 +814,7 @@ class RollbackManager:
 
                 logger.info(f"删除回滚点: {point_id}")
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error(f"删除回滚点失败 {point_id}: {e}")
 
     def list_rollback_points(self) -> list[dict[str, Any]]:

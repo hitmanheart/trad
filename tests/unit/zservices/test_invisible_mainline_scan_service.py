@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from zservices.preflight.invisible_mainline_scan_service import (
@@ -79,7 +80,9 @@ def test_invisible_mainline_scan_classifies_known_governance_lanes(tmp_path: Pat
 
     # Assert
     summary = report.get("summary") or {}
+    assert isinstance(summary, Mapping)
     by_class = summary.get("suspicious_by_classification") or {}
+    assert isinstance(by_class, Mapping)
     assert by_class["diagnostic_check_tool"] == 2
     assert by_class["production_aligned_replay"] == 2
     assert by_class["long_window_compare_sandbox"] == 2

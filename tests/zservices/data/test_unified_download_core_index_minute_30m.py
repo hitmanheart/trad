@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 
@@ -121,7 +122,7 @@ def test_download_index_minute_30m_uses_intraday_datetime_range(tmp_path: Path) 
         def __init__(self) -> None:
             self.calls: list[dict[str, str | None]] = []
 
-        def download(self, **kwargs):
+        def download(self, **kwargs: Any) -> pd.DataFrame:
             self.calls.append(kwargs)
             return pd.DataFrame(
                 [
@@ -135,7 +136,7 @@ def test_download_index_minute_30m_uses_intraday_datetime_range(tmp_path: Path) 
 
     core = _build_core(tmp_path)
     handler = _DummyHandler()
-    core.tushare_handler = handler
+    cast(Any, core).tushare_handler = handler
 
     result = core.download_data(
         DataType.INDEX_MINUTE_30M,

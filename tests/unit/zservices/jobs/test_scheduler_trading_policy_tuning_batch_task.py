@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -15,10 +19,10 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_scheduler_trading_policy_tuning_batch_task_writes_metadata(monkeypatch) -> None:
+def test_scheduler_trading_policy_tuning_batch_task_writes_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_policy_tuning_batch_service as svc
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, Any]:
         assert kwargs['window_ends_file'] == 'runtime_data/window_ends_position_sizing_last12.txt'
         return {'status': 'ok', 'generated_at': '2026-03-10T12:00:00+00:00', 'batch_id': 'abc123'}
 
@@ -33,7 +37,7 @@ def test_scheduler_trading_policy_tuning_batch_task_writes_metadata(monkeypatch)
 
     ok = _Host()._execute_trading_policy_tuning_batch(task, trace_id='t1')
     assert ok is True
-    meta = task.metadata.get('trading_policy_tuning_batch') or {}
+    meta = cast(dict[str, Any], task.metadata.get('trading_policy_tuning_batch') or {})
     assert meta.get('generated') is True
     assert meta.get('output_path') == 'runtime_data/trading_policy_tuning_batch_last.json'
     assert meta.get('batch_id') == 'abc123'

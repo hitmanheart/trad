@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_context_hub_manifest.py")
     spec = importlib.util.spec_from_file_location("build_context_hub_manifest", path)
     assert spec is not None and spec.loader is not None
@@ -19,11 +23,20 @@ def _load_module():
     return module
 
 
-def test_build_context_hub_manifest_cli_defaults_and_output(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_build_context_hub_manifest_cli_defaults_and_output(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
     calls: list[tuple[str, str, bool]] = []
 
-    def _fake_generate(*, input_root=None, output_root=None, write=False, **_kwargs):
+    def _fake_generate(
+        *,
+        input_root: Any = None,
+        output_root: Any = None,
+        write: bool = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
         calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), bool(write)))
         return {
             "status": "ok",
@@ -51,10 +64,13 @@ def test_build_context_hub_manifest_cli_defaults_and_output(capsys, monkeypatch)
     assert calls == [("runtime_data", "runtime_data/context_hub", True)]
 
 
-def test_build_context_hub_manifest_cli_returns_nonzero_when_required_missing(capsys, monkeypatch) -> None:
-    module = _load_module()
+def test_build_context_hub_manifest_cli_returns_nonzero_when_required_missing(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = cast(Any, _load_module())
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {
             "status": "missing_required_assets",
             "as_of_date": "",

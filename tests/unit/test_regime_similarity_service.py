@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
+import pytest
 
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2,
@@ -19,16 +21,19 @@ from zservices.market_env.regime_similarity_service import generate_market_env_r
 
 
 class _IdentityScaler:
-    def transform(self, values):  # noqa: ANN001
+    def transform(self, values: Any) -> Any:
         return values
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_root(tmp_path: Path, monkeypatch) -> None:
+def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     feature_names = list(get_market_env_model_feature_names(profile=MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V2))
     frame = pd.DataFrame(
@@ -89,7 +94,10 @@ def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_ro
     assert not (tmp_path / "runtime_data" / "market_env_regime_similarity_last.json").exists()
 
 
-def test_regime_similarity_report_fail_closed_when_feature_columns_missing(tmp_path: Path, monkeypatch) -> None:
+def test_regime_similarity_report_fail_closed_when_feature_columns_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     csv_path = tmp_path / "runtime_data" / "market_env_daily_facts" / "demo.csv"
     csv_path.parent.mkdir(parents=True, exist_ok=True)

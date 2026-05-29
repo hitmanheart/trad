@@ -23,6 +23,37 @@ SCORE_RETURN_BLEND_HORIZON_DAYS = 5
 SCORE_RETURN_BLEND_MIN_SAMPLES = 2000
 SCORE_RETURN_BLEND_BUCKET_COUNT = 10
 SCORE_RETURN_BLEND_FAIL_FAST_PREFIX = "score_return_blend_unavailable_for_complete_snapshot"
+STOCK_SELECTION_DATE_PARSE_EXCEPTIONS = (ValueError,)
+STOCK_SELECTION_PANDAS_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
+STOCK_SELECTION_DUCK_EMPTY_EXCEPTIONS = (AttributeError, TypeError, ValueError)
+STOCK_SELECTION_MARKET_DATA_LOAD_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+STOCK_SELECTION_TOP_K_PARSE_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+STOCK_SELECTION_SCORE_PARSE_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+STOCK_SELECTION_TASK_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
 
 
 def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
@@ -446,7 +477,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
         if len(t) >= 8 and t[:8].isdigit():
             try:
                 return int(t[:8])
-            except Exception:
+            except STOCK_SELECTION_DATE_PARSE_EXCEPTIONS:
                 return None
         return None
 
@@ -488,7 +519,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
     def _market_data_non_empty(market_data: Any) -> bool:
         try:
             import pandas as pd  # local import to avoid module import side-effects
-        except Exception:
+        except STOCK_SELECTION_PANDAS_IMPORT_EXCEPTIONS:
             pd = None  # type: ignore[assignment]
 
         if pd is not None and isinstance(market_data, pd.DataFrame):
@@ -502,7 +533,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
                     try:
                         if not bool(v.empty):
                             return True
-                    except Exception:
+                    except STOCK_SELECTION_DUCK_EMPTY_EXCEPTIONS:
                         continue
         return False
 
@@ -517,7 +548,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
         checked.append(cand)
         try:
             md = data_manager.load_equity_market_data(as_of_date=str(cand), universe=sample)
-        except Exception as exc:  # pragma: no cover
+        except STOCK_SELECTION_MARKET_DATA_LOAD_EXCEPTIONS as exc:  # pragma: no cover
             logger.warning("[%s] as_of_date=%s load_equity_market_data failed: %s", trace_id, cand, exc)
             continue
         if _market_data_non_empty(md):
@@ -574,7 +605,7 @@ def _resolve_top_k(
     if isinstance(max_by_trader, dict) and trader_type in max_by_trader:
         try:
             top_k = int(max_by_trader[trader_type])
-        except Exception:  # pragma: no cover
+        except STOCK_SELECTION_TOP_K_PARSE_EXCEPTIONS:  # pragma: no cover
             top_k = default_top_k
     return max(0, top_k)
 
@@ -904,7 +935,7 @@ def _try_run_candidate_generation(
             challenger_result=challenger_result,
             challenger_version_id=challenger_version_id,
         )
-    except Exception as exc:  # pragma: no cover - 观测增强兜底
+    except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
         logger.warning(
             "[%s] CandidateGeneration 失败，将回退到原有候选预收敛逻辑: %s",
             trace_id,
@@ -1369,7 +1400,7 @@ def _persist_stock_selection_snapshots(
                             continue
                         try:
                             score_by_symbol[sym] = float(row.get("score"))
-                        except Exception:
+                        except STOCK_SELECTION_SCORE_PARSE_EXCEPTIONS:
                             continue
                     payload["scores"] = [float(score_by_symbol.get(sym, 0.0)) for sym in selected_symbols]
                 elif all(isinstance(x, (int, float)) for x in scores_obj):
@@ -1554,7 +1585,7 @@ def _persist_stock_selection_snapshots(
                 "manifest_last": str(fullscope_artifacts.get("manifest_last") or ""),
             }
             task.metadata["structure_intent_refresh"] = structure_summary
-        except Exception as exc:  # pragma: no cover - defensive
+        except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
             task.metadata["structure_intent_refresh"] = {
                 "status": "structure_intent_refresh_failed",
                 "trigger_reason": "canonical_stock_selection_snapshot_persisted",
@@ -1581,7 +1612,7 @@ def _persist_stock_selection_snapshots(
             refresh_summary["trigger_reason"] = "canonical_stock_selection_snapshot_persisted"
             refresh_summary["selector_version_id"] = str(selector_version_id or refresh_summary.get("stock_selector_version_id") or "")
             task.metadata["style_fit_shadow_refresh"] = refresh_summary
-        except Exception as exc:  # pragma: no cover - defensive
+        except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
             task.metadata["style_fit_shadow_refresh"] = {
                 "status": "style_fit_shadow_refresh_failed",
                 "trigger_reason": "canonical_stock_selection_snapshot_persisted",
@@ -1685,7 +1716,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 task.metadata["stock_selector_config"]["manifest_path"] = str(
                     current_metadata.get("manifest_path") or ""
                 )
-        except Exception as exc:  # noqa: BLE001
+        except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
             logger.warning(
                 "[%s] 加载 StockSelector 配置版本失败，将继续使用基础配置: %s",
                 trace_id,
@@ -1814,7 +1845,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 as_of_date=as_of_date,
                 universe=market_data_universe,
             )
-        except Exception as exc:  # noqa: BLE001
+        except STOCK_SELECTION_MARKET_DATA_LOAD_EXCEPTIONS as exc:
             msg = f"加载统一行情数据失败: {exc}"
             logger.error(f"[{trace_id}] {msg}", exc_info=True)
             task.error_message = msg
@@ -1849,7 +1880,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             task.metadata["stock_selection_universe_exclusions"] = dict(excl_diag)
             tradable_symbols = set(str(s) for s in kept)
             task.metadata["stock_selection_candidate_universe_tradable"] = list(kept)
-        except Exception as exc:  # pragma: no cover - best effort; must not block selection
+        except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort; must not block selection
             task.metadata["stock_selection_universe_exclusions"] = {
                 "status": "error",
                 "as_of_date": str(as_of_date),
@@ -1964,7 +1995,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
                 logger=logger,
                 exc=exc,
             )
-        except Exception as exc:  # pragma: no cover - 观测增强兜底
+        except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
             _handle_stock_selection_snapshot_persist_error(
                 task=task,
                 trace_id=trace_id,
@@ -1974,7 +2005,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
 
         return True
 
-    except Exception as e:  # pragma: no cover
+    except STOCK_SELECTION_TASK_EXCEPTIONS as e:  # pragma: no cover
         logger.error(f"[{trace_id}] 智能选股任务执行失败: {e}", exc_info=True)
         task.error_message = str(e)
         return False

@@ -19,6 +19,15 @@ from .reward_registry import RewardFunctionRegistry
 
 logger = logging.getLogger(__name__)
 
+ENHANCED_REWARD_LEGACY_CALCULATION_EXCEPTIONS = (
+    TypeError,
+    ValueError,
+    KeyError,
+    IndexError,
+    AttributeError,
+    RuntimeError,
+)
+
 
 class EnhancedRewardMechanism:
     """增强版奖励机制
@@ -96,7 +105,7 @@ class EnhancedRewardMechanism:
             try:
                 reward = func(*args, **kwargs)
                 total_reward += self.weights[i] * reward
-            except Exception as e:
+            except ENHANCED_REWARD_LEGACY_CALCULATION_EXCEPTIONS as e:
                 logger.error(f"Error calculating legacy reward for {func.__name__}: {e}")
         return total_reward
 
@@ -136,7 +145,7 @@ class EnhancedRewardMechanism:
                     continue
 
                 total_reward += self.weights[i] * reward
-            except Exception as e:
+            except ENHANCED_REWARD_LEGACY_CALCULATION_EXCEPTIONS as e:
                 logger.error(f"Error calculating legacy total reward for {func.__name__}: {e}")
 
         return total_reward

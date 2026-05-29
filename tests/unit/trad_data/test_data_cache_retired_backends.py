@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from trad_data.data_cache import DataCache
 
 
-def test_data_cache_retired_backends_keep_compat_facade(tmp_path) -> None:
+def test_data_cache_retired_backends_keep_compat_facade(tmp_path: Path) -> None:
     cache = DataCache(cache_dir=str(tmp_path / "cache"))
 
     assert cache.memory_cache is None
@@ -34,7 +36,7 @@ def test_data_cache_retired_backends_keep_compat_facade(tmp_path) -> None:
     assert cache.exists("x") is False
 
 
-def test_data_cache_quality_report_uses_local_dict(tmp_path) -> None:
+def test_data_cache_quality_report_uses_local_dict(tmp_path: Path) -> None:
     class _Report:
         def to_dict(self) -> dict[str, str]:
             return {"data_type": "stock_price", "created_at": "2026-05-20T00:00:00"}

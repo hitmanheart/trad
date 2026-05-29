@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, cast
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/train_held_action_shadow_supervised.py")
     spec = importlib.util.spec_from_file_location("train_held_action_shadow_supervised", path)
     assert spec and spec.loader
@@ -19,8 +23,12 @@ def _load_module():
     return module
 
 
-def test_train_held_action_shadow_supervised_cli_defaults_and_output(capsys, monkeypatch, tmp_path) -> None:
-    module = _load_module()
+def test_train_held_action_shadow_supervised_cli_defaults_and_output(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    module = cast(Any, _load_module())
     monkeypatch.chdir(tmp_path)
 
     monkeypatch.setattr(module, "discover_default_reports_roots", lambda **kwargs: [Path("reports/trader_plans")])
@@ -45,6 +53,6 @@ def test_train_held_action_shadow_supervised_cli_defaults_and_output(capsys, mon
 
 
 def test_train_held_action_shadow_supervised_cli_defaults_to_four_traders() -> None:
-    module = _load_module()
+    module = cast(Any, _load_module())
     args = module._parse_args([])
     assert args.traders == "stable,trend,opportunistic,explorer"

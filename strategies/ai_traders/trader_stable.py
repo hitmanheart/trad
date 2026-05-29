@@ -23,6 +23,7 @@ from strategies.ai_traders.trader_stable_observation import (
 from strategies.risk.risk_manager import RiskManager
 
 logger = logging.getLogger(__name__)
+_STABLE_CLOSE_CAST_EXCEPTIONS = (TypeError, ValueError, KeyError)
 
 
 class StableTrader(TraderRuntimeBase):
@@ -71,7 +72,7 @@ class StableTrader(TraderRuntimeBase):
 
         try:
             close = ohlcv["close"].astype(float)
-        except Exception:
+        except _STABLE_CLOSE_CAST_EXCEPTIONS:
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "close_cast_failed"}
 
         if len(close) < 30:

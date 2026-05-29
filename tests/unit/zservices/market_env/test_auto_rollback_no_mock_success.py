@@ -7,8 +7,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, cast
 
-def test_auto_rollback_config_defaults_are_safe():
+import pytest
+
+
+def test_auto_rollback_config_defaults_are_safe() -> None:
     from zservices.market_env.auto_rollback import AutoRollbackConfig
 
     cfg = AutoRollbackConfig()
@@ -16,17 +21,17 @@ def test_auto_rollback_config_defaults_are_safe():
     assert cfg.enable_dry_run is False
 
 
-def test_auto_rollback_refuses_mock_version_switch(tmp_path, monkeypatch):
+def test_auto_rollback_refuses_mock_version_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     from zservices.market_env.auto_rollback import AutoRollbackConfig, MarketEnvAutoRollback
 
     class _DummyAccuracyMonitor:
-        def generate_accuracy_report(self):
+        def generate_accuracy_report(self) -> None:
             return None
 
     class _DummyModelRegistry:
-        def get_current_version(self, model_type: str):
+        def get_current_version(self, model_type: str) -> Any:
             _ = model_type
 
             class _V:
@@ -35,14 +40,14 @@ def test_auto_rollback_refuses_mock_version_switch(tmp_path, monkeypatch):
             return _V()
 
     class _DummyPerformanceMonitor:
-        def increment_counter(self, name: str, tags=None):
+        def increment_counter(self, name: str, tags: object = None) -> None:
             _ = name
             _ = tags
 
     svc = MarketEnvAutoRollback(
-        accuracy_monitor=_DummyAccuracyMonitor(),
-        model_registry=_DummyModelRegistry(),
-        performance_monitor=_DummyPerformanceMonitor(),
+        accuracy_monitor=cast(Any, _DummyAccuracyMonitor()),
+        model_registry=cast(Any, _DummyModelRegistry()),
+        performance_monitor=cast(Any, _DummyPerformanceMonitor()),
         config=AutoRollbackConfig(),
     )
 

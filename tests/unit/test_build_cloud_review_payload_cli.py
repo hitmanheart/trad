@@ -8,9 +8,14 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from _pytest.capture import CaptureFixture
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/build_cloud_review_payload.py")
     spec = importlib.util.spec_from_file_location("build_cloud_review_payload", path)
     assert spec is not None and spec.loader is not None
@@ -19,11 +24,21 @@ def _load_module():
     return module
 
 
-def test_build_cloud_review_payload_cli_defaults_and_output(capsys, monkeypatch) -> None:
+def test_build_cloud_review_payload_cli_defaults_and_output(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: list[tuple[str, str, str, bool]] = []
 
-    def _fake_generate(*, input_root=None, output_root=None, prompt_path=None, write=False, **_kwargs):
+    def _fake_generate(
+        *,
+        input_root: str | Path,
+        output_root: str | Path,
+        prompt_path: str | Path,
+        write: bool = False,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
         calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), Path(prompt_path).as_posix(), bool(write)))
         return {"status": "ok", "as_of_date": "2026-03-28"}
 
@@ -43,10 +58,13 @@ def test_build_cloud_review_payload_cli_defaults_and_output(capsys, monkeypatch)
     assert calls == [("runtime_data", "runtime_data/test", "config/prompts/cloud_review_reasoning_v1.json", True)]
 
 
-def test_build_cloud_review_payload_cli_returns_nonzero_when_required_inputs_missing(capsys, monkeypatch) -> None:
+def test_build_cloud_review_payload_cli_returns_nonzero_when_required_inputs_missing(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {
             "status": "missing_required_inputs",
             "as_of_date": "",
@@ -63,10 +81,13 @@ def test_build_cloud_review_payload_cli_returns_nonzero_when_required_inputs_mis
     assert "missing_required=['review_case_pack']" in captured
 
 
-def test_build_cloud_review_payload_cli_marks_non_formal_input_root_as_temp(capsys, monkeypatch) -> None:
+def test_build_cloud_review_payload_cli_marks_non_formal_input_root_as_temp(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
 
-    def _fake_generate(**_kwargs):
+    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
         return {"status": "ok", "as_of_date": "2026-03-28"}
 
     monkeypatch.setattr(module, "generate_cloud_review_payload", _fake_generate)
@@ -79,11 +100,23 @@ def test_build_cloud_review_payload_cli_marks_non_formal_input_root_as_temp(caps
     assert "不得冒充正式财富" in captured
 
 
-def test_build_cloud_review_payload_cli_accepts_scene_arguments(capsys, monkeypatch) -> None:
+def test_build_cloud_review_payload_cli_accepts_scene_arguments(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: list[dict[str, str | bool | None]] = []
 
-    def _fake_generate(*, input_root=None, output_root=None, prompt_path=None, write=False, review_scene=None, producer_task_type=None, **_kwargs):
+    def _fake_generate(
+        *,
+        input_root: str | Path,
+        output_root: str | Path,
+        prompt_path: str | Path,
+        write: bool = False,
+        review_scene: str | None = None,
+        producer_task_type: str | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
         calls.append(
             {
                 "input_root": Path(input_root).as_posix(),

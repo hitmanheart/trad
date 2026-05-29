@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from strategies.stock_selector import StockSelector
 
@@ -27,7 +28,9 @@ def _write_daily_basic_snapshot(base: Path, *, as_of_yyyymmdd: str, rows: list[d
     pd.DataFrame(rows).to_csv(p / f"{as_of_yyyymmdd}_fundamental.csv", index=False)
 
 
-def test_fundamental_filter_uses_local_daily_basic_contract(tmp_path, monkeypatch) -> None:
+def test_fundamental_filter_uses_local_daily_basic_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     _write_daily_basic_snapshot(
         tmp_path,

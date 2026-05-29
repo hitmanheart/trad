@@ -17,7 +17,10 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
     df.to_csv(path, index=False, encoding="utf-8")
 
 
-def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkeypatch) -> None:
+def test_generate_local_stock_daily_coverage_report_smoke(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.preflight import local_data_coverage_service as svc
 
     # SSOT: PathManager resolves data root from env (TRAD_DATA_DIR/TEST_DATA_DIR/DATA_DIR).
@@ -81,7 +84,10 @@ def test_generate_local_stock_daily_coverage_report_smoke(tmp_path: Path, monkey
     assert stats["missing_files"] == 0
 
 
-def test_ensure_local_stock_daily_window_writes_error_report_on_failure(tmp_path: Path, monkeypatch) -> None:
+def test_ensure_local_stock_daily_window_writes_error_report_on_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.preflight import local_data_coverage_service as svc
 
     # Keep runtime_data writes isolated (facts-only artifacts should not pollute repo runtime_data/).

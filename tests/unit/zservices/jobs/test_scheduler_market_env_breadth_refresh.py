@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
@@ -14,18 +18,18 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch) -> None:
+def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.market_env.daily_facts_runtime as daily_facts_runtime
     import zservices.market_env.market_breadth_service as market_breadth_service
     import zservices.sector.sector_resonance_daily_service as sector_resonance_daily_service
 
     calls: dict[str, object] = {}
 
-    def _fake_ensure_active_market_env_daily_facts_ready(**kwargs):
+    def _fake_ensure_active_market_env_daily_facts_ready(**kwargs: Any) -> dict[str, Any]:
         calls["daily_facts_kwargs"] = kwargs
         return {"success": True, "model_version_id": "daily_facts_test", "source": "unit_test"}
 
-    def _fake_generate_market_breadth_daily_report(**kwargs):
+    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
         calls["breadth_kwargs"] = kwargs
         return {
             "status": "ready",
@@ -40,7 +44,7 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch) -> 
             "no_behavior_change": True,
         }
 
-    def _fake_generate_sector_resonance_daily_report(**kwargs):
+    def _fake_generate_sector_resonance_daily_report(**kwargs: Any) -> dict[str, Any]:
         calls["sector_kwargs"] = kwargs
         return {
             "status": "ready",

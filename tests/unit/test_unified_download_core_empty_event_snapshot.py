@@ -7,15 +7,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 
 
 class _StubTushareHandler:
-    def __init__(self, df: pd.DataFrame | None):
+    def __init__(self, df: pd.DataFrame | None) -> None:
         self._df = df
 
-    def download(self, *, data_type, trade_date: str):  # noqa: ANN001
+    def download(self, *, data_type: object, trade_date: str) -> pd.DataFrame | None:
         return self._df
 
 
@@ -24,8 +25,9 @@ def test_download_date_snapshot_allows_empty_for_dragon_tiger_and_writes_header_
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
-    core.data_root = tmp_path
-    core.tushare_handler = _StubTushareHandler(pd.DataFrame())
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(pd.DataFrame())
 
     td = "2026-02-02"
     rel = core._get_snapshot_rel_path(data_type=DataType.DRAGON_TIGER_LIST, trade_date=td.replace("-", ""))
@@ -49,8 +51,9 @@ def test_download_date_snapshot_empty_required_snapshot_is_failed_and_does_not_l
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
-    core.data_root = tmp_path
-    core.tushare_handler = _StubTushareHandler(pd.DataFrame())
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.tushare_handler = _StubTushareHandler(pd.DataFrame())
 
     td = "2026-02-02"
     rel = core._get_snapshot_rel_path(data_type=DataType.FUND_DATA, trade_date=td.replace("-", ""))

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+from typing import Any, NoReturn, cast
 
-def test_trading_calendar_service_local_only_no_fallback(monkeypatch) -> None:
+import pytest
+
+
+def test_trading_calendar_service_local_only_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading.calendar_service import CalendarSource, TradingCalendarService
 
-    svc = TradingCalendarService()
+    svc = cast(Any, TradingCalendarService)()
 
     monkeypatch.setattr(svc, "_get_from_local_file", lambda *a, **k: None)
 
-    def _boom(*_a, **_k):  # noqa: ANN001
+    def _boom(*_a: Any, **_k: Any) -> NoReturn:
         raise AssertionError("unexpected fallback call")
 
     monkeypatch.setattr(svc, "_get_from_tushare", _boom)

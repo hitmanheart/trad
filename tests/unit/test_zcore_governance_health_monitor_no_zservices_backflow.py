@@ -3,13 +3,14 @@
 # 文件职责：防止 zcore 历史健康监控恢复对 zservices.governance 的反向依赖。
 
 from pathlib import Path
+from typing import Any, cast
 
 
 def test_zcore_health_monitor_uses_share_health_status() -> None:
     from share.types import ServiceHealthStatus
     from zcore.rules.governance import health_monitor
 
-    assert health_monitor.ServiceHealthStatus is ServiceHealthStatus
+    assert cast(Any, health_monitor).ServiceHealthStatus is ServiceHealthStatus
 
 
 def test_zcore_health_monitor_does_not_import_zservices_governance() -> None:

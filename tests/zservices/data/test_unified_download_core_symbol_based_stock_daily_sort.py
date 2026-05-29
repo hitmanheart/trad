@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -19,7 +20,7 @@ from share.types.business.data_types import DataType
 # UnifiedDataDownloadCore imports Tushare handlers transitively. In minimal local envs
 # (e.g. without `pip install -r requirements.txt`), tushare may be missing.
 try:
-    import tushare  # type: ignore[import-not-found]  # noqa: F401
+    import tushare  # noqa: F401
 except ImportError:  # pragma: no cover
     tushare = None
 
@@ -36,7 +37,7 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
     # Arrange: provider returns descending order and uses `date` column.
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path
-    core.metadata_manager = _DummyMetadataManager()
+    cast(Any, core).metadata_manager = _DummyMetadataManager()
     core.logger = logging.getLogger("test_unified_download_core_symbol_based_stock_daily_sort")
 
     df = pd.DataFrame(
@@ -65,12 +66,15 @@ def test_save_stock_daily_symbol_based_first_write_is_sorted_and_trade_date_firs
 
 
 @pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
-def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(tmp_path: Path, monkeypatch) -> None:
+def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path
-    core.metadata_manager = _DummyMetadataManager()
+    cast(Any, core).metadata_manager = _DummyMetadataManager()
     core.logger = logging.getLogger("test_unified_download_core_symbol_based_fallback")
 
     out_path = tmp_path / "stock/stock_daily/symbol/000001.SZ_stock_daily.csv"
@@ -79,7 +83,7 @@ def test_write_symbol_based_file_falls_back_to_overwrite_when_merge_fails(tmp_pa
         out_path, index=False, encoding="utf-8"
     )
 
-    def _boom(*, existing_df, new_df):  # noqa: ARG001
+    def _boom(*, existing_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:  # noqa: ARG001
         raise ValueError("merge boom")
 
     monkeypatch.setattr(core, "_merge_symbol_based_data", _boom)

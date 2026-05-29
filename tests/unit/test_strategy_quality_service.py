@@ -8,17 +8,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 import zservices.preflight.strategy_quality_service as svc
 from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_strategy_quality_report_summarizes_top_issue_codes(tmp_path: Path, monkeypatch) -> None:
+def test_strategy_quality_report_summarizes_top_issue_codes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -58,7 +64,10 @@ def test_strategy_quality_report_summarizes_top_issue_codes(tmp_path: Path, monk
     assert set(out["input_sources"].keys()) == {"review_case_pack_last", "review_case_pack_history_dir"}
 
 
-def test_strategy_quality_marks_research_candidate_issue_when_only_from_backfill(tmp_path: Path, monkeypatch) -> None:
+def test_strategy_quality_marks_research_candidate_issue_when_only_from_backfill(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -80,7 +89,10 @@ def test_strategy_quality_marks_research_candidate_issue_when_only_from_backfill
     assert out["top_issue_codes"][0]["evidence_mode"] == "diagnostic"
 
 
-def test_strategy_quality_missing_case_pack_still_writes_history_when_write_enabled(tmp_path: Path, monkeypatch) -> None:
+def test_strategy_quality_missing_case_pack_still_writes_history_when_write_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
 
@@ -92,7 +104,10 @@ def test_strategy_quality_missing_case_pack_still_writes_history_when_write_enab
     assert history_files
 
 
-def test_strategy_quality_reads_only_review_case_pack_inputs(tmp_path: Path, monkeypatch) -> None:
+def test_strategy_quality_reads_only_review_case_pack_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -109,7 +124,7 @@ def test_strategy_quality_reads_only_review_case_pack_inputs(tmp_path: Path, mon
     original = svc._try_read_json
     visited: list[str] = []
 
-    def _recording_try_read_json(path: Path):
+    def _recording_try_read_json(path: Path) -> dict[str, Any] | None:
         visited.append(Path(path).as_posix())
         return original(path)
 

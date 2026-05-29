@@ -3,7 +3,8 @@
 文件名：test_rl_reward_candidate_guard.py
 主要功能/职责：
 - 锁住 reward_candidate（奖励候选）实验的最小正式纪律：
-  - 真正执行时，必须走 `regression`，不能直接跑 `smoke/formal`
+  - 未批准的新 reward_candidate 真正执行时，必须走 `regression`，不能直接跑 `smoke/formal`
+  - 已批准并收口到正式默认训练入口的 pack，允许直接走 `formal`
   - `dry-run` 只做计划预览，允许放行
 """
 
@@ -11,15 +12,29 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Protocol, cast
 
 
-def _load_runner_module():
+class _RunnerModule(Protocol):
+    def _validate_selected_schedule_entries_for_mode(
+        self,
+        *,
+        sched: dict[str, dict[str, Any]],
+        traders: list[str],
+        mode: str,
+        dry_run: bool,
+        inner_child_run: bool = False,
+    ) -> None: ...
+
+
+def _load_runner_module() -> _RunnerModule:
     path = Path("tools/run_rl_training_from_schedule.py")
     spec = importlib.util.spec_from_file_location("run_rl_training_from_schedule_test_module", path)
     assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
+    module: ModuleType = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    return cast(_RunnerModule, module)
 
 
 def test_reward_candidate_requires_regression_mode_for_real_runs() -> None:
@@ -79,14 +94,22 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
             "optimization_lane": "reward_candidate",
             "optimization_pack_id": "stable_reward_regression_v2",
         },
+        "trend": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "trend_reward_regression_v1",
+        },
         "opportunistic": {
             "optimization_lane": "reward_candidate",
             "optimization_pack_id": "opportunistic_reward_regression_v2a1",
         },
+        "explorer": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "explorer_reward_regression_v1_1",
+        },
     }
     module._validate_selected_schedule_entries_for_mode(
         sched=sched,
-        traders=["stable", "opportunistic"],
+        traders=["stable", "trend", "opportunistic", "explorer"],
         mode="formal",
         dry_run=False,
     )
@@ -97,7 +120,7 @@ def test_non_formalized_reward_candidate_pack_still_requires_regression() -> Non
     sched = {
         "explorer": {
             "optimization_lane": "reward_candidate",
-            "optimization_pack_id": "explorer_reward_regression_v1_1",
+            "optimization_pack_id": "explorer_reward_regression_future_candidate",
         }
     }
     try:

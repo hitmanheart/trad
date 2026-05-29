@@ -6,19 +6,19 @@
 
 from __future__ import annotations
 
+import pytest
+
 from share.types import TaskStatus
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_cognitive import (
-    _execute_review_case_pack,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
-class _DummyScheduler:
+class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch) -> None:
+def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch: pytest.MonkeyPatch) -> None:
     task = DataUpdateTask(
         task_id="demo",
         task_type=DataUpdateTaskType.REVIEW_CASE_PACK,
@@ -44,7 +44,7 @@ def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch) -> None:
         lambda **kwargs: {"status": "ok", "active_profile": "pengui_openai_response", "model": "gpt-5.5"},
     )
 
-    ok = _execute_review_case_pack(_DummyScheduler(), task, "trace-1")
+    ok = _DummyScheduler()._execute_review_case_pack(task, "trace-1")
 
     assert ok is True
     assert task.metadata["review_case_pack"]["generated"] is True

@@ -14,6 +14,16 @@ from .state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+TRAINING_SKIPPED_ALERT_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+)
+
 if TYPE_CHECKING:
     from .scheduler_config import DataUpdateSchedulerConfig
 
@@ -79,7 +89,7 @@ class DataUpdateSchedulerTrainingMixin:
                     "error_message": str(error_message),
                 },
             )
-        except Exception:
+        except TRAINING_SKIPPED_ALERT_EXCEPTIONS:
             logger.debug("emit_training_skipped_alert_failed", exc_info=True)
 
     def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
@@ -112,6 +122,27 @@ class DataUpdateSchedulerTrainingMixin:
         )
 
         return _impl(self, task=task, trace_id=trace_id)
+
+    def _resolve_latest_stock_behavior_snapshot_window(
+        self,
+        *,
+        lookback_trading_days: int,
+    ) -> tuple[str, str, list[str]]:
+        """Thin wrapper for scheduler stock-behavior weekly prepare tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+            _resolve_latest_snapshot_window as _impl,
+        )
+
+        return _impl(lookback_trading_days=lookback_trading_days)
+
+    def _reconcile_trad_data_asset_index_best_effort(self) -> dict[str, object]:
+        """Thin wrapper for scheduler stock-behavior weekly prepare tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+            _reconcile_trad_data_asset_index_best_effort as _impl,
+        )
+
+        return _impl()
+
     def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_lgbm_weekly_training.py (avoid drift)."""
         from .scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
@@ -199,6 +230,33 @@ class DataUpdateSchedulerTrainingMixin:
         )
 
         return _impl(self, task=task, trace_id=trace_id)
+
+    def _maybe_backfill_recent_trader_plans_for_offline_eval(
+        self,
+        *,
+        task: DataUpdateTask,
+        precheck: dict[str, object] | None,
+    ) -> dict[str, object]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _maybe_backfill_recent_trader_plans_for_offline_eval as _impl,
+        )
+
+        return _impl(task=task, precheck=precheck)
+
+    def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+        self,
+        *,
+        task: DataUpdateTask,
+        trace_id: str,
+        refresh_context: str,
+    ) -> dict[str, object]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval as _impl,
+        )
+
+        return _impl(task=task, trace_id=trace_id, refresh_context=refresh_context)
 
     def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str) -> bool:
         """Thin wrapper: implementation moved to scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py (avoid drift)."""

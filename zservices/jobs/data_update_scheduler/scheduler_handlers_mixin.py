@@ -13,6 +13,24 @@ from .state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
 
+SCHEDULER_TRAD_DATA_ASSET_INDEX_REFRESH_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
+SCHEDULER_DATA_TYPE_PARSE_EXCEPTIONS = (ValueError,)
+SCHEDULER_WRITE_DOWNLOAD_ENV_PREPARE_EXCEPTIONS = (OSError,)
+SCHEDULER_TRACE_ID_EXCEPTIONS = (AttributeError, TypeError)
+SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS = (
+    OSError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    RuntimeError,
+)
 
 
 
@@ -84,7 +102,7 @@ class DataUpdateSchedulerHandlersMixin:
             finally:
                 client.close()
             refresh_meta = dict(refresh_result)
-        except Exception as exc:  # pragma: no cover - best-effort
+        except SCHEDULER_TRAD_DATA_ASSET_INDEX_REFRESH_EXCEPTIONS as exc:  # pragma: no cover - best-effort
             refresh_meta = {
                 "status": "skipped",
                 "trade_date": str(today).replace("-", ""),
@@ -140,7 +158,7 @@ class DataUpdateSchedulerHandlersMixin:
                         continue
                     try:
                         parsed.append(DataType(raw.strip()))
-                    except Exception as exc:
+                    except SCHEDULER_DATA_TYPE_PARSE_EXCEPTIONS as exc:
                         raise ValueError(f"unknown data type for {mode_label}: {raw!r}") from exc
                 return parsed or None
 
@@ -148,7 +166,7 @@ class DataUpdateSchedulerHandlersMixin:
                 raw_root = Path("trad_data") / "unified" / "raw"
                 try:
                     raw_root.mkdir(parents=True, exist_ok=True)
-                except Exception as exc:
+                except SCHEDULER_WRITE_DOWNLOAD_ENV_PREPARE_EXCEPTIONS as exc:
                     raise RuntimeError(
                         "data_download_write_requires_writable_scheduler_container:"
                         f"{raw_root.as_posix()} prepare failed: {exc}"
@@ -239,7 +257,7 @@ class DataUpdateSchedulerHandlersMixin:
                 trace_id = None
                 try:
                     trace_id = getattr(context, "metadata", {}).get("trace_id")
-                except Exception:
+                except SCHEDULER_TRACE_ID_EXCEPTIONS:
                     trace_id = None
 
                 result = svc.download_initial_data(years=years, data_types=selected_types)
@@ -280,7 +298,7 @@ class DataUpdateSchedulerHandlersMixin:
                 trace_id = None
                 try:
                     trace_id = getattr(context, "metadata", {}).get("trace_id")
-                except Exception:
+                except SCHEDULER_TRACE_ID_EXCEPTIONS:
                     trace_id = None
 
                 def _progress(current: int, total: int, current_date: str) -> None:
@@ -419,7 +437,7 @@ class DataUpdateSchedulerHandlersMixin:
                     prev_candidates = [d for d in trading_days if isinstance(d, str) and d < today]
                     prev_day = prev_candidates[-1] if prev_candidates else None
                     prev2_day = prev_candidates[-2] if len(prev_candidates) >= 2 else None
-                except Exception:
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS:
                     prev_day = None
                     prev2_day = None
                     prev_candidates = []
@@ -493,7 +511,7 @@ class DataUpdateSchedulerHandlersMixin:
                                 "reason": "two_consecutive_incomplete_trading_days",
                             }
                         )
-                except Exception as exc:  # pragma: no cover - best-effort fallback
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort fallback
                     auto_weekly.update({"attempted": True, "success": False, "error": str(exc)})
 
             task.metadata.setdefault("data_collection", {})
@@ -532,7 +550,7 @@ class DataUpdateSchedulerHandlersMixin:
                                 "success": bool(prev_ok),
                             }
                         )
-                except Exception as exc:  # pragma: no cover - depends on persistence state
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - depends on persistence state
                     prev_retry.update({"date": prev_day, "error": str(exc)})
 
             r = svc.download_single_day(
@@ -547,7 +565,7 @@ class DataUpdateSchedulerHandlersMixin:
             trace_id = None
             try:
                 trace_id = getattr(context, "metadata", {}).get("trace_id")
-            except Exception:
+            except SCHEDULER_TRACE_ID_EXCEPTIONS:
                 trace_id = None
             margin_retry = {
                 "scheduled": False,
@@ -610,7 +628,7 @@ class DataUpdateSchedulerHandlersMixin:
                     if enabled and isinstance(gap_diag, dict) and str(today) in set(gap_diag.get("still_missing_after") or []):
                         day_ok = False
                         raise RuntimeError(f"stock_daily snapshot still missing for today={today}")
-                except Exception as exc:
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
                     task.metadata["stock_daily_snapshot_gap_repair"] = {
                         "status": "failed",
                         "error": str(exc),
@@ -647,7 +665,7 @@ class DataUpdateSchedulerHandlersMixin:
                     if enabled and miss_keys:
                         day_ok = False
                         raise RuntimeError(f"required open-day snapshots still missing for today={today}: {sorted(list(miss_keys))}")
-                except Exception as exc:
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
                     task.metadata["required_open_day_snapshot_gap_repair"] = {
                         "status": "failed",
                         "error": str(exc),
@@ -687,7 +705,7 @@ class DataUpdateSchedulerHandlersMixin:
                             "error": getattr(q_res, "error_message", None),
                         }
                     )
-                except Exception as exc:  # pragma: no cover - best-effort
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best-effort
                     task.metadata.setdefault("quarterly_refresh", {})
                     task.metadata["quarterly_refresh"].update({"error": str(exc)})
             else:
@@ -724,7 +742,14 @@ class DataUpdateSchedulerHandlersMixin:
                     task=task,
                     today=str(today),
                 )
-        except Exception as e:  # pragma: no cover - depends on external services
+        except (
+            ImportError,
+            OSError,
+            TypeError,
+            ValueError,
+            AttributeError,
+            RuntimeError,
+        ) as e:  # pragma: no cover - depends on external services
             logger.error("STOCK_PRICE download failed: %s", e, exc_info=True)
             task.error_message = str(e)
             raise
@@ -753,7 +778,14 @@ class DataUpdateSchedulerHandlersMixin:
                     "record_count": meta.get("record_count"),
                 }
             )
-        except Exception as e:  # pragma: no cover - depends on external services
+        except (
+            ImportError,
+            OSError,
+            TypeError,
+            ValueError,
+            AttributeError,
+            RuntimeError,
+        ) as e:  # pragma: no cover - depends on external services
             logger.error("STOCK_BASIC refresh failed: %s", e, exc_info=True)
             task.error_message = str(e)
             raise
@@ -839,7 +871,14 @@ class DataUpdateSchedulerHandlersMixin:
                 result.get("version_date"),
                 result.get("time_range"),
             )
-        except Exception as e:  # pragma: no cover - 外部服务/环境相关错误统一兜底
+        except (
+            ImportError,
+            OSError,
+            TypeError,
+            ValueError,
+            AttributeError,
+            RuntimeError,
+        ) as e:  # pragma: no cover - 外部服务/环境相关错误统一兜底
             logger.error("交易日历更新任务执行失败: %s", e, exc_info=True)
             if not task.error_message:
                 task.error_message = str(e)

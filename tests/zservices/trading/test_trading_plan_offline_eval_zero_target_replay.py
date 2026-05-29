@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -11,7 +13,7 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
 
 
 def test_offline_eval_candidate_replay_keeps_zero_target_exit_semantics(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
@@ -25,7 +27,12 @@ def test_offline_eval_candidate_replay_keeps_zero_target_exit_semantics(
             self.signals_by_date = signals_by_date
             captured[self.name] = signals_by_date
 
-    def _fake_run_backtest_via_unified(*_a, config, strategy_instance, **_kw):  # noqa: ANN001
+    def _fake_run_backtest_via_unified(
+        *_a: object,
+        config: Any,
+        strategy_instance: object,
+        **_kw: object,
+    ) -> Any:
         from share.contracts.evaluation_contracts import EvaluationResult
         from share.contracts.unified_evaluator_schema import PerformanceMetrics
 

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from zservices.review.cloud_review_provider_config_service import (
     build_cloud_review_provider_config_summary,
     create_cloud_review_provider_profile,
@@ -19,7 +21,10 @@ from zservices.review.cloud_review_provider_config_service import (
 )
 
 
-def test_cloud_review_provider_config_roundtrip_and_masking(tmp_path: Path, monkeypatch) -> None:
+def test_cloud_review_provider_config_roundtrip_and_masking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     cfg_path = tmp_path / "runtime_data" / "system" / "cloud_review_provider_config.json"
     monkeypatch.setenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", "sk-test-12345678")
     saved = save_cloud_review_provider_config(
@@ -169,7 +174,10 @@ def test_delete_cloud_review_provider_profile_rejects_last_remaining_profile(tmp
         raise AssertionError("expected delete last profile to fail")
 
 
-def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it(tmp_path: Path, monkeypatch) -> None:
+def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", raising=False)
     cfg_path = tmp_path / "runtime_data" / "system" / "cloud_review_provider_config.json"
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
