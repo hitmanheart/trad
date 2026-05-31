@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    generate_distribution_r_track_isolated_training_runtime,
+)
 from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
@@ -172,3 +175,142 @@ def test_generate_distribution_r_track_isolated_training_spec_review_blocks_when
     assert "recommended_feature_pack_below_minimum" in preflight["blocking_reasons"]
     assert out["ready_for_training_run"] is False
     assert out["ready_for_runtime_profile"] is False
+
+
+def test_generate_distribution_r_track_isolated_training_spec_review_reads_runtime_and_writer_when_ready(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    as_of = "2026-05-30"
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_ablation_pre_review_last.json",
+        {
+            "as_of_date": as_of,
+            "schema_version": "distribution_r_track_isolated_ablation_pre_review_v1",
+            "review_summary": {
+                "review_status": "ready_for_isolated_ablation_design",
+                "ready_for_isolated_ablation_design": True,
+            },
+            "ready_for_training_run": False,
+        },
+    )
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_no_write_ablation_readout_last.json",
+        {
+            "as_of_date": as_of,
+            "schema_version": "distribution_r_track_no_write_ablation_readout_v1",
+            "candidate_contract": {
+                "contract_name": "distribution_risk_low_dim_v1_candidate",
+                "recommended_feature_names": [
+                    "distribution_risk_score",
+                    "confidence_score",
+                    "rolling_3d_distribution_risk_score_mean",
+                ],
+                "deferred_feature_names": ["dragon_tiger_sell_pressure_score"],
+                "source_fact_version": "distribution_risk_fact_v1",
+            },
+            "observation_proxy_metrics": {
+                "candidate_ready_count": 115,
+                "candidate_pack_coverage_mean": 0.99,
+            },
+            "verdict": {
+                "status": "worth_isolated_training_experiment",
+            },
+            "ready_for_training_run": False,
+            "ready_for_runtime_profile": False,
+        },
+    )
+
+    initial = generate_distribution_r_track_isolated_training_spec_review(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        as_of_date=as_of,
+        write=True,
+    )
+    assert (
+        initial["shadow_run_preflight_readiness"]["status"]
+        == "design_ready_pending_candidate_runtime"
+    )
+
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_observation_candidate_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "summary": {
+                "row_count_total": 4,
+                "high_or_critical_row_count": 2,
+                "feature_non_null_count": {
+                    "distribution_risk_score": 4,
+                    "confidence_score": 4,
+                    "rolling_3d_distribution_risk_score_mean": 4,
+                },
+            },
+            "feature_contract": {
+                "feature_names": [
+                    "distribution_risk_score",
+                    "confidence_score",
+                    "rolling_3d_distribution_risk_score_mean",
+                    "dragon_tiger_sell_pressure_score",
+                ]
+            },
+            "by_trader": {
+                "stable": {"row_count": 1, "feature_rows": [{"symbol": "AAA"}]},
+                "trend": {"row_count": 1, "feature_rows": [{"symbol": "BBB"}]},
+                "opportunistic": {"row_count": 1, "feature_rows": [{"symbol": "CCC"}]},
+                "explorer": {"row_count": 1, "feature_rows": [{"symbol": "DDD"}]},
+            },
+        },
+    )
+    generate_distribution_r_track_isolated_training_runtime(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        as_of_date=as_of,
+        write=True,
+    )
+
+    out = generate_distribution_r_track_isolated_training_spec_review(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        as_of_date=as_of,
+        write=False,
+    )
+
+    preflight = out["shadow_run_preflight_readiness"]
+    checks = {
+        row["check_id"]: row["passed"]
+        for row in preflight["checks"]
+        if isinstance(row, dict) and isinstance(row.get("check_id"), str)
+    }
+    assert preflight["status"] == "manual_isolated_run_approval_prereqs_ready"
+    assert preflight["design_prereqs_ready"] is True
+    assert preflight["design_ready_for_manual_isolated_run_approval"] is True
+    assert checks["candidate_observation_runtime_implemented"] is True
+    assert checks["isolated_writer_ready"] is True
+    candidate_impl = preflight["candidate_implementation_readiness"]
+    assert candidate_impl["candidate_implementation_ready"] is True
+    assert candidate_impl["blocking_reason"] == "manual_isolated_run_not_started"
+    assert "candidate_observation_builder_runtime" in candidate_impl["implemented_change_surfaces"]
+    assert "isolated_candidate_manifest_writer" in candidate_impl["implemented_change_surfaces"]
+    assert out["readiness"]["ready_for_training_run"] is False
+    assert out["recommended_next_step"].startswith("runtime / writer 已齐")
+    assert out["runtime_artifacts"]["observation_runtime_last"].endswith(
+        "distribution_r_track_observation_runtime_last.json"
+    )
+    assert out["runtime_artifacts"]["manifest_last"].endswith(
+        "distribution_r_track_isolated_training_manifest_last.json"
+    )
+    command_draft = preflight["manual_isolated_run_command_draft"]
+    assert command_draft["future_entrypoint_options"] == [
+        "tools/run_distribution_r_track_isolated_training.py"
+    ]
+    assert "--isolated-output-root runtime_data/tmp/rl_distribution_risk_isolated_training" in command_draft["required_future_flags"]

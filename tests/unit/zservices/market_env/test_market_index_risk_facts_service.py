@@ -186,11 +186,16 @@ def test_build_market_index_risk_facts_adds_index_minute_30m_readonly_facts(tmp_
     assert minute_read["ready_count"] == 4
     cyb = minute_read["index_facts"]["399006.SZ"]["session_facts"]
     assert cyb["status"] == "ready"
-    assert cyb["late_session_return_30m"] < 0.0
-    assert cyb["afternoon_return_30m"] < 0.0
-    assert cyb["intraday_max_drawdown_30m"] < 0.0
-    assert cyb["close_location_30m"] is not None
-    assert "index_minute_30m_read.session_facts.close_location_30m" in out["shadow_fact_fields"]
+    assert cyb["continuous_session_facts_status"] == "retired"
+    assert "late_session_return_30m" in cyb["retired_continuous_fields"]
+    assert "afternoon_return_30m" in cyb["retired_continuous_fields"]
+    assert "intraday_max_drawdown_30m" in cyb["retired_continuous_fields"]
+    assert "close_location_30m" in cyb["retired_continuous_fields"]
+    assert "late_session_return_30m" not in cyb
+    assert "afternoon_return_30m" not in cyb
+    assert "intraday_max_drawdown_30m" not in cyb
+    assert "close_location_30m" not in cyb
+    assert "index_minute_30m_read.session_facts.retired_continuous_fields" in out["shadow_fact_fields"]
     assert out["risk_floor_read"]["bucket"] == "normal"
     assert out["multi_index_read"]["bucket_4_state"] == "strong"
 

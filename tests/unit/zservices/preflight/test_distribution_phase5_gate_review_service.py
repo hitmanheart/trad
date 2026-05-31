@@ -13,6 +13,7 @@ from typing import Any
 from zservices.preflight.distribution_phase5_gate_review_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
+    build_distribution_phase5_gate_review_summary,
     generate_distribution_phase5_gate_review,
 )
 
@@ -116,6 +117,42 @@ def test_generate_distribution_phase5_gate_review_marks_missing_tracks_as_insuff
     assert out["track_reviews"]["s_track"]["promotion_view"] == "insufficient_evidence"
     assert out["track_reviews"]["r_track"]["promotion_view"] == "insufficient_evidence"
     assert out["track_reviews"]["d_track"]["promotion_view"] == "insufficient_evidence"
+
+
+def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tracks() -> None:
+    payload = {
+        "status": "ready",
+        "as_of_date": "2026-05-30",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "usage_boundary": "research_only",
+        "summary": {
+            "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
+            "decision_hint": "ready_for_track_specific_manual_review_only",
+            "positive_tracks": ["t_track", "r_track"],
+            "insufficient_tracks": ["d_track"],
+            "blocker_tracks": [],
+            "caution_tracks": ["s_track"],
+            "ready_for_manual_review_tracks": ["t_track", "r_track"],
+            "formal_promotion_allowed": False,
+        },
+        "track_reviews": {
+            "t_track": {"promotion_view": "long_window_positive_but_still_research_only", "summary_line": "T轨长窗转正。"},
+            "r_track": {
+                "promotion_view": "isolated_no_write_ablation_positive_readout",
+                "summary_line": "R轨可讨论进入下一步隔离设计。",
+            },
+        },
+    }
+
+    out = build_distribution_phase5_gate_review_summary(payload)
+
+    assert out["status"] == "ready"
+    assert out["decision_hint"] == "ready_for_track_specific_manual_review_only"
+    assert out["ready_for_manual_review_tracks"] == ["t_track", "r_track"]
+    assert out["track_review_summaries"][0]["track_id"] == "t_track"
+    assert out["track_review_summaries"][0]["promotion_view"] == "long_window_positive_but_still_research_only"
+    assert out["track_review_summaries"][2]["track_id"] == "r_track"
 
 
 def test_generate_distribution_phase5_gate_review_prefers_t_track_long_window_payload(tmp_path: Path) -> None:

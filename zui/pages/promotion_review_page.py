@@ -178,6 +178,21 @@ def _build_review_cognitive_summary(
         if isinstance(governance_summary.get("current_market_env_governance_summary"), dict)
         else {}
     )
+    governance_t_track_pre_review = (
+        governance_summary.get("distribution_t_track_formal_pre_review")
+        if isinstance(governance_summary.get("distribution_t_track_formal_pre_review"), dict)
+        else {}
+    )
+    governance_d_track_pre_review = (
+        governance_summary.get("distribution_d_track_formal_pre_review")
+        if isinstance(governance_summary.get("distribution_d_track_formal_pre_review"), dict)
+        else {}
+    )
+    governance_phase5_gate_review = (
+        governance_summary.get("distribution_phase5_gate_review")
+        if isinstance(governance_summary.get("distribution_phase5_gate_review"), dict)
+        else {}
+    )
     governance_market_env_metrics = (
         governance_market_env.get("metrics")
         if isinstance(governance_market_env.get("metrics"), dict)
@@ -247,6 +262,66 @@ def _build_review_cognitive_summary(
         "governance_market_env_turn_capture_rate_mean": governance_market_env_metrics.get("turn_capture_rate_mean"),
         "governance_market_env_calibrated_low_confidence_rate_mean": governance_market_env_metrics.get("calibrated_low_confidence_rate_mean"),
         "governance_market_env_confidence_overconfidence_rate_mean": governance_market_env_metrics.get("confidence_overconfidence_rate_mean"),
+        "governance_t_track_review_status": str(governance_t_track_pre_review.get("review_status") or ""),
+        "governance_t_track_recommended_usage_boundary": str(
+            governance_t_track_pre_review.get("recommended_usage_boundary") or ""
+        ),
+        "governance_t_track_formal_candidate_ready": bool(
+            governance_t_track_pre_review.get("formal_candidate_ready")
+        ),
+        "governance_t_track_manual_signoff_required": bool(
+            governance_t_track_pre_review.get("manual_signoff_required")
+        ),
+        "governance_t_track_summary_line": str(governance_t_track_pre_review.get("summary_line") or ""),
+        "governance_t_track_blocking_reasons": (
+            list(governance_t_track_pre_review.get("blocking_reasons") or [])
+            if isinstance(governance_t_track_pre_review.get("blocking_reasons"), list)
+            else []
+        ),
+        "governance_d_track_review_status": str(governance_d_track_pre_review.get("review_status") or ""),
+        "governance_d_track_recommended_usage_boundary": str(
+            governance_d_track_pre_review.get("recommended_usage_boundary") or ""
+        ),
+        "governance_d_track_ready_for_manual_formal_review": bool(
+            governance_d_track_pre_review.get("ready_for_manual_formal_review")
+        ),
+        "governance_d_track_manual_signoff_required": bool(
+            governance_d_track_pre_review.get("manual_signoff_required")
+        ),
+        "governance_d_track_summary_line": str(governance_d_track_pre_review.get("summary_line") or ""),
+        "governance_d_track_blocking_reasons": (
+            list(governance_d_track_pre_review.get("blocking_reasons") or [])
+            if isinstance(governance_d_track_pre_review.get("blocking_reasons"), list)
+            else []
+        ),
+        "governance_phase5_status": str(governance_phase5_gate_review.get("status") or ""),
+        "governance_phase5_decision_hint": str(governance_phase5_gate_review.get("decision_hint") or ""),
+        "governance_phase5_summary_line": str(governance_phase5_gate_review.get("summary_line") or ""),
+        "governance_phase5_positive_tracks": (
+            list(governance_phase5_gate_review.get("positive_tracks") or [])
+            if isinstance(governance_phase5_gate_review.get("positive_tracks"), list)
+            else []
+        ),
+        "governance_phase5_blocker_tracks": (
+            list(governance_phase5_gate_review.get("blocker_tracks") or [])
+            if isinstance(governance_phase5_gate_review.get("blocker_tracks"), list)
+            else []
+        ),
+        "governance_phase5_caution_tracks": (
+            list(governance_phase5_gate_review.get("caution_tracks") or [])
+            if isinstance(governance_phase5_gate_review.get("caution_tracks"), list)
+            else []
+        ),
+        "governance_phase5_ready_for_manual_review_tracks": (
+            list(governance_phase5_gate_review.get("ready_for_manual_review_tracks") or [])
+            if isinstance(governance_phase5_gate_review.get("ready_for_manual_review_tracks"), list)
+            else []
+        ),
+        "governance_phase5_track_review_summaries": (
+            list(governance_phase5_gate_review.get("track_review_summaries") or [])
+            if isinstance(governance_phase5_gate_review.get("track_review_summaries"), list)
+            else []
+        ),
         "review_case_pack_path": str(review_case_pack.get("_snapshot_path") or "") if isinstance(review_case_pack, dict) else "",
         "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
         "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
@@ -286,6 +361,13 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
     if not normalized:
         return ""
     return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
+
+
+def _join_track_ids(raw: Any) -> str:
+    if not isinstance(raw, list):
+        return ""
+    values = [str(item).strip() for item in raw if str(item).strip()]
+    return "、".join(values)
 
 
 def _humanize_rl_root_cause_code(code: str) -> str:
@@ -443,6 +525,47 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     if isinstance(overconfidence, (int, float)):
         governance_metric_bits.append(f"过度自信={float(overconfidence) * 100:.2f}%")
 
+    t_track_review_status = str(cognitive_summary.get("governance_t_track_review_status") or "").strip()
+    t_track_summary_line = str(cognitive_summary.get("governance_t_track_summary_line") or "").strip()
+    t_track_boundary = str(cognitive_summary.get("governance_t_track_recommended_usage_boundary") or "").strip()
+    t_track_blockers = [
+        str(item).strip()
+        for item in list(cognitive_summary.get("governance_t_track_blocking_reasons") or [])
+        if str(item).strip()
+    ]
+    d_track_review_status = str(cognitive_summary.get("governance_d_track_review_status") or "").strip()
+    d_track_summary_line = str(cognitive_summary.get("governance_d_track_summary_line") or "").strip()
+    d_track_boundary = str(cognitive_summary.get("governance_d_track_recommended_usage_boundary") or "").strip()
+    d_track_blockers = [
+        str(item).strip()
+        for item in list(cognitive_summary.get("governance_d_track_blocking_reasons") or [])
+        if str(item).strip()
+    ]
+    phase5_status = str(cognitive_summary.get("governance_phase5_status") or "").strip()
+    phase5_decision_hint = str(cognitive_summary.get("governance_phase5_decision_hint") or "").strip()
+    phase5_summary_line = str(cognitive_summary.get("governance_phase5_summary_line") or "").strip()
+    phase5_positive_tracks = _join_track_ids(cognitive_summary.get("governance_phase5_positive_tracks"))
+    phase5_blocker_tracks = _join_track_ids(cognitive_summary.get("governance_phase5_blocker_tracks"))
+    phase5_caution_tracks = _join_track_ids(cognitive_summary.get("governance_phase5_caution_tracks"))
+    phase5_ready_tracks = _join_track_ids(cognitive_summary.get("governance_phase5_ready_for_manual_review_tracks"))
+    phase5_track_lines = [
+        "  - "
+        + "｜".join(
+            [
+                str(item.get("track_id") or "").strip(),
+                f"promotion_view={str(item.get('promotion_view') or '-').strip()}",
+                str(item.get("summary_line") or "").strip(),
+            ]
+        ).strip("｜")
+        for item in list(cognitive_summary.get("governance_phase5_track_review_summaries") or [])
+        if isinstance(item, dict)
+        and (
+            str(item.get("track_id") or "").strip()
+            or str(item.get("promotion_view") or "").strip()
+            or str(item.get("summary_line") or "").strip()
+        )
+    ]
+
     blocks: dict[str, Any] = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
         "lane_priority_line": _build_cognitive_lane_priority_line(
@@ -509,6 +632,118 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         ).strip("；")
         if governance_market_env_pointer or governance_market_env_generated_at
         else "",
+        "distribution_phase5_header": "- Phase 5 分轨门槛摘要（只读）："
+        if (
+            phase5_status
+            or phase5_decision_hint
+            or phase5_summary_line
+            or phase5_positive_tracks
+            or phase5_blocker_tracks
+            or phase5_caution_tracks
+            or phase5_ready_tracks
+            or phase5_track_lines
+        )
+        else "",
+        "distribution_phase5_summary_line": "- Phase 5 当前结论："
+        + "；".join(
+            [
+                f"status={phase5_status}" if phase5_status else "",
+                f"decision_hint={phase5_decision_hint}" if phase5_decision_hint else "",
+                phase5_summary_line,
+            ]
+        ).strip("；")
+        if phase5_status or phase5_decision_hint or phase5_summary_line
+        else "",
+        "distribution_phase5_track_bucket_line": "- Phase 5 轨道分层："
+        + "；".join(
+            [
+                item
+                for item in [
+                    f"positive={phase5_positive_tracks}" if phase5_positive_tracks else "",
+                    f"blocker={phase5_blocker_tracks}" if phase5_blocker_tracks else "",
+                    f"caution={phase5_caution_tracks}" if phase5_caution_tracks else "",
+                    f"ready_for_manual_review={phase5_ready_tracks}" if phase5_ready_tracks else "",
+                ]
+                if item
+            ]
+        )
+        if phase5_positive_tracks or phase5_blocker_tracks or phase5_caution_tracks or phase5_ready_tracks
+        else "",
+        "distribution_phase5_track_lines": phase5_track_lines,
+        "distribution_track_review_header": "- 出货风险复核摘要（只读）："
+        if (
+            t_track_review_status
+            or t_track_summary_line
+            or d_track_review_status
+            or d_track_summary_line
+        )
+        else "",
+        "distribution_track_review_lines": [
+            line
+            for line in [
+                (
+                    "- T轨 formal pre-review："
+                    + "；".join(
+                        [
+                            f"status={t_track_review_status}" if t_track_review_status else "",
+                            f"recommended={t_track_boundary}" if t_track_boundary else "",
+                            "formal_candidate_ready=true"
+                            if bool(cognitive_summary.get("governance_t_track_formal_candidate_ready"))
+                            else "",
+                            "manual_signoff_required=true"
+                            if bool(cognitive_summary.get("governance_t_track_manual_signoff_required"))
+                            else "",
+                            t_track_summary_line,
+                            (
+                                "blocking_reasons=" + "、".join(t_track_blockers)
+                                if t_track_blockers
+                                else ""
+                            ),
+                        ]
+                    ).strip("；")
+                    if (
+                        t_track_review_status
+                        or t_track_summary_line
+                        or t_track_boundary
+                        or bool(cognitive_summary.get("governance_t_track_formal_candidate_ready"))
+                        or bool(cognitive_summary.get("governance_t_track_manual_signoff_required"))
+                        or t_track_blockers
+                    )
+                    else ""
+                ),
+                (
+                    "- D轨 formal pre-review："
+                    + "；".join(
+                        [
+                            f"status={d_track_review_status}" if d_track_review_status else "",
+                            f"recommended={d_track_boundary}" if d_track_boundary else "",
+                            "ready_for_manual_formal_review=true"
+                            if bool(cognitive_summary.get("governance_d_track_ready_for_manual_formal_review"))
+                            else "",
+                            "manual_signoff_required=true"
+                            if bool(cognitive_summary.get("governance_d_track_manual_signoff_required"))
+                            else "",
+                            d_track_summary_line,
+                            (
+                                "blocking_reasons=" + "、".join(d_track_blockers)
+                                if d_track_blockers
+                                else ""
+                            ),
+                        ]
+                    ).strip("；")
+                    if (
+                        d_track_review_status
+                        or d_track_summary_line
+                        or d_track_boundary
+                        or bool(cognitive_summary.get("governance_d_track_ready_for_manual_formal_review"))
+                        or bool(cognitive_summary.get("governance_d_track_manual_signoff_required"))
+                        or d_track_blockers
+                    )
+                    else ""
+                ),
+            ]
+            if str(line).strip()
+        ],
         "rl_attribution_header": "- RL 归因摘要（只读）："
         if rl_headline or rl_claim_boundary or rl_next_focus or rl_priority_lines or rl_trader_lines
         else "",
@@ -1097,6 +1332,19 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("governance_market_env_boundary_line") or ""))
             if str(display_blocks.get("governance_market_env_source_line") or "").strip():
                 st.caption(str(display_blocks.get("governance_market_env_source_line") or ""))
+            if str(display_blocks.get("distribution_phase5_header") or "").strip():
+                st.write(str(display_blocks.get("distribution_phase5_header") or ""))
+            if str(display_blocks.get("distribution_phase5_summary_line") or "").strip():
+                st.write(str(display_blocks.get("distribution_phase5_summary_line") or ""))
+            if str(display_blocks.get("distribution_phase5_track_bucket_line") or "").strip():
+                st.write(str(display_blocks.get("distribution_phase5_track_bucket_line") or ""))
+            for line in display_blocks.get("distribution_phase5_track_lines") or []:
+                if str(line).strip():
+                    st.write(str(line))
+            if str(display_blocks.get("distribution_track_review_header") or "").strip():
+                st.write(str(display_blocks.get("distribution_track_review_header") or ""))
+                for line in display_blocks.get("distribution_track_review_lines") or []:
+                    st.write(str(line))
             if str(display_blocks.get("rl_attribution_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_header") or ""))
             if str(display_blocks.get("rl_attribution_headline_line") or "").strip():

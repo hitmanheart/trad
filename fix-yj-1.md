@@ -1347,9 +1347,10 @@
     - `P0-M4.1` 当前已部分收口：
       - 当前代码事实已固定为：
         - 优先读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + history`
-        - 缺失时才回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+        - 仅当 `trade_date < 2026-05-15` 时，才允许回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+        - `2026-05-15` 及之后的窗口若缺 `fullscope`，当前固定显式落成缺失窗口，不再静默吃 legacy tmp
       - `distribution_risk_daily_snapshot` producer 已按上述优先级接线
-      - 彻底退役 legacy fallback 暂未做
+      - 当前仍保留 legacy fallback，但只用于 `fullscope` 自动刷新前的历史补窗
     - `P0-M4.1A` 已实施：
       - 已确认当前不存在可直接复用的独立 `L0` 防前视窗口 helper
       - 已抽取 `share/utils/asof_window_utils.py`
@@ -1699,6 +1700,16 @@
       - 不自动切 `default`
       - 不自动放行 `formal_active`
       - 不替代人工签出
+    - `2026-05-31` 已补最小正式复核承接链：
+      - `zservices/preflight/trading_plan_briefing_service.py`
+        - 已新增 `trading_plan_brief_last.json.distribution_t_track_formal_pre_review`
+        - 只读摘录 `review_status / recommended_usage_boundary / formal_candidate_ready / formal_active_ready / manual_signoff_required / blocking_reasons`
+      - `zservices/preflight/review_case_pack_service.py`
+        - 已新增 `review_case_pack_last.json.governance_summary.distribution_t_track_formal_pre_review`
+        - 已把 `distribution_t_track_formal_pre_review` 接入 `analysis_appendix_references`
+      - 当前作用：
+        - `T轨 formal pre-review` 不再只停留在研究页和交易计划页
+        - 正式复盘/复核读板也能看到同一张只读 pre-review 卡
   - `2026-05-31` 已补 `TRADER_PLAN_EXPORT` 执行端 `formal_active` 护栏：
     - `formal_active` 请求必须同时满足：
       - `distribution_t_track_formal_pre_review_last.review_status = ready_for_manual_formal_candidate_review`
@@ -1978,17 +1989,17 @@
 - `P0-M3` UI 时间读法纠偏：`已实施`
   - `P0-M3.1` `generated_at` 真实来源收口：`已实施`
   - `P0-M3.2` `0点后` 红字状态与禁冒充规则：`已实施（今日基础/最终/default 状态区 + 禁前一日冒充今日计划）`
-- `P0-M4` `distribution_risk_daily_snapshot` producer：`部分实施（P0-M4.2 / P0-M4.3 已实施；P0-M4.1 仍保留 fullscope 优先 + legacy fallback 边界）`
-  - `P0-M4.1` 唯一稳定来源补证：`部分实施（fullscope 优先 + legacy fallback 已收口）`
+- `P0-M4` `distribution_risk_daily_snapshot` producer：`部分实施（P0-M4.2 / P0-M4.3 已实施；P0-M4.1 已把 `2026-05-15` 及之后窗口收口到 fullscope 强优先，legacy fallback 只保留给早期历史补窗）`
+  - `P0-M4.1` 唯一稳定来源补证：`部分实施（fullscope 优先边界已强化；legacy fallback 仅保留 `2026-05-15` 前历史窗口）`
   - `P0-M4.1A` `share` 层公共防前视窗口 helper：`已实施`
   - `P0-M4.2` `distribution_risk_daily_snapshot producer`：`已实施`
 - `P0-M4.3` 四轨统一只读快照：`已实施（共享只读 loader 已落地，T/S/R/D 四轨与 Phase 5 汇总已复用）`
 - `P1-M1` 长期出货风险事实链：`部分实施（L0/L1/L2 最小 research-only 合成已落地；尚未做长窗校准、全市场扫描与正式接线）`
 - `P2-T1` `T轨` 盘前修订研究：`部分实施（research-only final_candidate + adjustment latest/history + 最小长窗代理评估 + history backfill runner 已落地）`
 - `P2-S1` `S轨` selector 研究：`部分实施（最小 research-only compare + soft downweight 对照 + 120窗 backfill 聚合 + Phase 5 soft downweight 优先读法 已落地）`
-- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + isolated training spec review 已落地；Phase 5 与 RL研究专项页已接入；下一步是若用户显式批准，再补 isolated runtime / writer）`
-- `P2-D1` `D轨` 下游研究：`部分实施（最小 research-only held/exit compare + backfill runner + Phase 5 长窗优先读法 + medium 持仓 reduce_hint/observe_only 解释层收口 + formal pre-review 已落地；已具备长窗正向 research-only 证据，但仍未进入正式执行链）`
-- `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；TRADER_PLAN_EXPORT 已补 formal_active pre-review + 人工签出护栏；09:00 research-only 自动调度已接线；formal_active 自动放行制度仍未实施）`
+- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；当前已从纸面阻断进入“具备首轮 stable+trend 隔离实验执行与结果承接骨架”的状态，但尚未实际跑首轮隔离训练）`
+- `P2-D1` `D轨` 下游研究：`部分实施（最小 research-only held/exit compare + backfill runner + Phase 5 长窗优先读法 + medium 持仓 reduce_hint/observe_only 解释层收口 + formal pre-review 已落地；brief / review_case_pack / RL研究专项 / 人工审核中心 pending 提示已接入；已具备长窗正向 research-only 证据，但仍未进入正式执行链）`
+- `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；formal_pre_review 已接入 trading_plan_brief / review_case_pack / 人工审核中心 pending 提示；TRADER_PLAN_EXPORT 已补 formal_active pre-review + 人工签出护栏；09:00 research-only 自动调度已接线；formal_active 自动放行制度仍未实施）`
   - `2026-05-31` 已继续落地：
     - `TRADER_PLAN_EXPORT` 已支持显式 metadata 开关触发 `T轨` 修订：
       - `distribution_t_track_adjustment_enabled=true`
@@ -2036,7 +2047,7 @@
 - `P4-M1` 双计划 UI 与近1年历史：`已实施（今日主视图 + 同日双计划对照 + 近1年历史对照已落地）`
 - `P4-M2` 交易计划页退役 RL 研究治理混杂展示：`已实施（首批 RL 研究块已迁出；仅保留复盘与影子提示）`
 - `P4-M3` RL研究专项页只读研究链口径收口：`已实施（独立页面 + 首批白名单 + 首批offline compare已落地）`
-- `P5-M1` 分轨门槛评估与晋级判断：`部分实施（最小 research-only 分轨门槛读板已落地；T轨/S轨/R轨/D轨 均已接入各自的长窗或厚证据优先读法）`
+- `P5-M1` 分轨门槛评估与晋级判断：`部分实施（最小 research-only 分轨门槛读板已落地；T轨/S轨/R轨/D轨 均已接入各自的长窗或厚证据优先读法；Phase 5 摘要已接入 review_case_pack / promotion_review / 人工审核中心 pending 提示，但仍不是正式晋级或自动放行体系）`
 
 ## 14. 下一步建议
 
@@ -2044,6 +2055,6 @@
 - 推荐顺序：
   - 先进入 `P3-M1` 的 `T轨` 正式化前复核，因为 `T轨` 已具备 `120` 窗正向 research-only 证据，且现在已有专门的 pre-review 只读产物可承接；
   - `P2-D1` 的解释层收口与 formal pre-review 已完成首版，后续只建议在人工正式复核时作为只读证据输入，不建议直接接 held / exit 执行链；
-  - `P2-R1` 当前已具备 no-write ablation 代理读板与 isolated training spec review，下一步更偏向“若用户显式批准，则补 isolated runtime / writer 并跑首轮 stable+trend 对照”，而不是继续只做 latest 覆盖率导出；
+  - `P2-R1` 当前已具备 no-write ablation 代理读板、isolated training spec review、isolated runtime / writer skeleton、手动 isolated training launcher 与 isolated training result readout；下一步更偏向“若用户继续显式批准，则在 scheduler_iofast 跑首轮 stable+trend 隔离对照并看结果读板”，而不是继续只做 latest 覆盖率导出；
   - `S轨` 已从单纯剔除扩展到 research-only soft downweight 对照，下一步更偏向复核长窗 soft downweight 的真实收益改善是否足以支持后续 formal_candidate 方案设计。
 - 仍不推荐直接改成“早上 `09:00` 全链首次生成正式计划”。

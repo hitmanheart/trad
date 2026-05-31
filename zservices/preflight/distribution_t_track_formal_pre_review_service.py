@@ -117,6 +117,67 @@ def _build_blockers(
     return blockers
 
 
+def build_distribution_t_track_formal_pre_review_summary(
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "as_of_date": "",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only",
+            "claim_boundary": "pre_review_only_manual_signoff_required",
+            "review_status": "missing",
+            "recommended_usage_boundary": "research_only",
+            "formal_candidate_ready": False,
+            "formal_active_ready": False,
+            "manual_signoff_required": True,
+            "summary_line": "缺少 T轨 formal pre-review 只读产物。",
+            "blocking_reasons": ["distribution_t_track_formal_pre_review_not_run"],
+            "candidate_preview_status": "missing",
+            "candidate_preview_adjustment_status": "",
+            "active_preview_status": "missing",
+            "active_preview_adjustment_status": "",
+        }
+
+    review_summary = payload.get("review_summary") if isinstance(payload.get("review_summary"), dict) else {}
+    readiness_checks = payload.get("readiness_checks") if isinstance(payload.get("readiness_checks"), dict) else {}
+    candidate_preview = (
+        readiness_checks.get("formal_candidate_preview")
+        if isinstance(readiness_checks.get("formal_candidate_preview"), dict)
+        else {}
+    )
+    active_preview = (
+        readiness_checks.get("formal_active_preview")
+        if isinstance(readiness_checks.get("formal_active_preview"), dict)
+        else {}
+    )
+    return {
+        "status": str(payload.get("status") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "research_only": bool(payload.get("research_only", True)),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        "usage_boundary": str(payload.get("usage_boundary") or "research_only"),
+        "claim_boundary": str(payload.get("claim_boundary") or "pre_review_only_manual_signoff_required"),
+        "review_status": str(review_summary.get("review_status") or ""),
+        "recommended_usage_boundary": str(review_summary.get("recommended_usage_boundary") or "research_only"),
+        "formal_candidate_ready": bool(review_summary.get("formal_candidate_ready", False)),
+        "formal_active_ready": bool(review_summary.get("formal_active_ready", False)),
+        "manual_signoff_required": bool(review_summary.get("manual_signoff_required", True)),
+        "summary_line": str(review_summary.get("summary_line") or ""),
+        "blocking_reasons": [
+            str(item)
+            for item in (review_summary.get("blocking_reasons") or [])
+            if str(item or "").strip()
+        ],
+        "candidate_preview_status": str(candidate_preview.get("status") or "missing"),
+        "candidate_preview_adjustment_status": str(candidate_preview.get("adjustment_status") or ""),
+        "active_preview_status": str(active_preview.get("status") or "missing"),
+        "active_preview_adjustment_status": str(active_preview.get("adjustment_status") or ""),
+    }
+
+
 def generate_distribution_t_track_formal_pre_review(
     *,
     as_of_date: str | None = None,
@@ -287,5 +348,6 @@ __all__ = [
     "DEFAULT_RUNTIME_ROOT",
     "PRODUCER_VERSION",
     "SCHEMA_VERSION",
+    "build_distribution_t_track_formal_pre_review_summary",
     "generate_distribution_t_track_formal_pre_review",
 ]

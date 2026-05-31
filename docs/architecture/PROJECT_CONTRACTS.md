@@ -217,6 +217,19 @@
     - 不允许自动切 `default`
     - 不允许替代正式人工签出
     - 不允许单独得出 `formal_active` 自动放行结论
+    - 固定只读承接消费者：
+      - `runtime_data/trading_plan_brief_last.json.distribution_t_track_formal_pre_review`
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_t_track_formal_pre_review`
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_t_track_formal_pre_review`
+      - `人工审核中心 pending item: distribution_t_track_formal_pre_review:{report_id}`
+    - 上述消费者只允许摘录：
+      - `review_status / recommended_usage_boundary / formal_candidate_ready / formal_active_ready`
+      - `manual_signoff_required / summary_line / blocking_reasons`
+      - `candidate_preview_status / active_preview_status`
+    - 不得把上述只读摘要解释成：
+      - `formal_active` 已自动放行
+      - `default` 已可自动切换
+      - 人工签出已可省略
     - 当前允许的最小正式受控入口：
       - `task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`
       - 当前 `zui/pages/trading_plan_page.py` 可作为该 request 的显式 UI 提交端
@@ -248,6 +261,59 @@
     - 不允许改正式 `observation / reward / action / label / serving`
     - 不允许改正式 `latest / history / manifest / incumbent registry`
     - 若当前还没有显式 candidate observation runtime / isolated writer / rollback trace 实现，必须输出阻断原因，且 `ready_for_training_run=false`
+  - 当且仅当 `distribution_r_track_isolated_training_spec_review.status=isolated_training_spec_ready` 且用户显式批准后，当前允许新增的最小 `R轨` research-only 隔离运行骨架仅限：
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_last.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_history/*.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_last.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_history/*.json`
+  - 该隔离运行骨架固定是 `research-only / isolated-runtime`：
+    - 只回答“候选 observation runtime 是否已可供人工显式发起隔离训练实验，以及 rollback trace 是否齐”
+    - 必须只复用 `distribution_r_track_observation_candidate + distribution_r_track_isolated_training_spec_review`
+    - 只允许写入 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
+    - 必须输出 `baseline_observation_schema_version / candidate_observation_schema_version_draft / candidate_feature_set_id_draft / recommended_feature_names / rollback_observation_schema_version / validation_scope_traders`
+    - 必须输出 `source_no_write_readout_path / source_spec_review_path / source_observation_candidate_path`
+    - 必须保留 `ready_for_runtime_profile=false / ready_for_training_run=false / ready_for_formal_promotion=false`
+    - 不允许注册 runtime profile
+    - 不允许启动训练
+    - 不允许写正式 candidate model、正式 `latest / history / manifest` 或 incumbent registry
+    - 不允许改正式 `observation / reward / action / label / serving`
+    - `candidate_implementation_ready=true` 只表示 research-only runtime/writer 骨架已齐，不代表训练已启动或允许正式切换
+  - 当且仅当 `distribution_r_track_isolated_training_spec_review.shadow_run_preflight_readiness.status=manual_isolated_run_approval_prereqs_ready` 且用户显式批准后，当前允许新增的最小 `R轨` research-only 手动隔离训练入口仅限：
+    - `tools/run_distribution_r_track_isolated_training.py`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_last.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_history/*.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_runs/<run_id>/manifest.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_history.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/rl_training_progress/*.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/run_receipts/*.json`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/models/*`
+    - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/metadata/*`
+  - 该手动隔离训练入口固定是 `research-only / manual-isolated-runner`：
+    - 只允许首轮 `stable + trend`
+    - 必须直接复用 `distribution_r_track_isolated_training_spec_review + run_scheduled_trader_rl_training_job`
+    - 必须强制 `runtime_dir=runtime_data/tmp/rl_distribution_risk_isolated_training`
+    - 必须强制 `registry_write_enabled=false`
+    - 必须强制 `disable_incumbent_resolution=true`
+    - 必须把模型 artifact root 与 run receipt root 都重定向到 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
+    - 必须把训练结果汇总写入 `distribution_r_track_isolated_training_run_last.json + history`
+    - 不允许写 `runtime_data/training_history.json`
+    - 不允许写 `runtime_data/tmp/rl_training_batch_last.json`
+    - 不允许写 `runtime_data/trader_rl_incumbent_registry.json`
+    - 不允许更新正式 serving snapshot
+    - 不允许改正式 `observation / reward / action / label / serving`
+  - 当前允许新增的最小 `R轨` research-only 隔离训练结果读板仅限：
+    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json`
+    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_history/*.json`
+  - 该结果读板固定是 `research-only / isolated-training-result-readout`：
+    - 只允许复用 `distribution_r_track_isolated_training_spec_review + distribution_r_track_isolated_training_run + training_runs/<run_id>/manifest.json`
+    - 只回答“首轮 stable+trend 隔离训练是否已完成、是否仍保持隔离边界、当前是否值得进入人工结果复核/扩圈讨论”
+    - 必须显式输出每个 trader 的 `manifest_path / history_path / quality_gate_passed / compare_quality_gate_passed / promotion_decision / registry_write_skip_reason / serving_model_snapshots`
+    - 必须显式输出隔离边界检查：`model_artifact_root / run_receipt_root / manifest_path / history_path` 是否都留在 `runtime_data/tmp/rl_distribution_risk_isolated_training/`
+    - `ready_for_manual_result_review=true` 只表示“结果已齐且隔离边界仍成立”，不代表正式 RL 放行
+    - `ready_for_expansion_discussion=true` 只表示“当前可人工讨论是否继续扩圈”，不代表正式 `observation` 采用或正式训练切换
+    - 当 `ready_for_manual_result_review=true` 时，允许进入 `人工审核中心 pending item: distribution_r_track_isolated_training_result:{report_id}`
+    - 不允许写正式 `training_history / latest / history / manifest / incumbent registry / serving snapshot`
+    - 不允许改正式 `observation / reward / action / label / serving`
   - 当前允许新增的最小 `D轨` 正式化前复核产物仅限：
     - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json`
     - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_history/*.json`
@@ -259,6 +325,38 @@
     - 不允许替代人工签出
     - 不允许单独得出正式执行放行结论
     - `ready_for_formal_execution` 必须固定为 `false`
+    - 固定只读承接消费者：
+      - `runtime_data/trading_plan_brief_last.json.distribution_d_track_formal_pre_review`
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_d_track_formal_pre_review`
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_d_track_formal_pre_review`
+      - `人工审核中心 pending item: distribution_d_track_formal_pre_review:{report_id}`
+    - 上述消费者只允许摘录：
+      - `review_status / ready_for_manual_formal_review / ready_for_formal_execution`
+      - `manual_signoff_required / recommended_usage_boundary / summary_line / blocking_reasons`
+      - `phase5_promotion_view / replayed_window_count / actionable_window_count / delta_future_return_5d_mean / medium_reduce_hint_dominant`
+    - 不得把上述只读摘要解释成：
+      - `held / exit` 已正式接线
+      - 正式减仓 / 退出已自动放行
+      - 人工签出已可省略
+  - 当前允许复用的最小 `Phase 5` 分轨门槛摘要承接仅限既有产物：
+    - `runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json`
+    - `runtime_data/research/distribution_phase5/distribution_phase5_gate_review_history/*.json`
+  - 该承接固定是 `research-only / gate-review`：
+    - 只回答“当前 `T/S/R/D` 哪些轨仍被阻断、哪些轨仅可继续收证、哪些轨已具备进入下一步人工研究复核的条件”
+    - 固定只读承接消费者：
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_phase5_gate_review`
+      - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_phase5_gate_review`
+      - `晋升审核页 promotion_review` 的只读复盘摘要
+      - `人工审核中心 pending item: distribution_phase5_track_manual_review:{track_id}:{report_id}`
+    - 上述消费者只允许摘录：
+      - `summary_line / decision_hint`
+      - `positive_tracks / blocker_tracks / caution_tracks / ready_for_manual_review_tracks`
+      - `track_reviews[*].promotion_view / summary_line`
+    - 不得把上述只读摘要解释成：
+      - 任一轨已正式放行
+      - 任一轨已自动进入正式 selector / RL / held/exit 消费者
+      - `ready_for_manual_review_tracks` 已等同人工签出完成
+      - `formal_promotion_allowed=false` 可以被页面或人工审核中心自行覆盖
 
 - 当前契约落点
   - 共享代码契约：
@@ -271,8 +369,16 @@
     - `zservices/preflight/distribution_t_track_plan_adjustment_service.py`
   - research-only `R轨` 隔离训练规格读板：
     - `zservices/preflight/distribution_r_track_isolated_training_spec_review_service.py`
+  - research-only `R轨` 隔离训练 runtime / writer：
+    - `zservices/preflight/distribution_r_track_isolated_training_runtime_service.py`
+  - research-only `R轨` 手动隔离训练入口：
+    - `tools/run_distribution_r_track_isolated_training.py`
+  - research-only `R轨` 隔离训练结果读板：
+    - `zservices/preflight/distribution_r_track_isolated_training_result_readout_service.py`
   - research-only `D轨` 正式化前复核：
     - `zservices/preflight/distribution_d_track_formal_pre_review_service.py`
+  - research-only `Phase 5` 分轨门槛摘要：
+    - `zservices/preflight/distribution_phase5_gate_review_service.py`
   - 版本锚点：
     - `DISTRIBUTION_RISK_FACT_SCHEMA_VERSION`
     - `DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION`
@@ -282,7 +388,8 @@
     - 回答“某日某票的结构派发风险原始快照是什么”
     - 当前固定来源优先级：
       - `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + history`
-      - 缺失时才回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+      - 仅当 `trade_date < 2026-05-15` 时，才允许回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+      - `2026-05-15` 及之后的窗口若缺 `fullscope`，必须显式落成缺失窗口，不得静默退回 legacy tmp
     - 允许 latest/history、只读展示、研究对照
     - 不允许直接替代正式 selector 特征计算、正式交易动作或 RL 正式输入
   - `distribution_risk_fact`
@@ -2974,8 +3081,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 人工审核 ack（facts-only；强流程门禁输入）
     - SSOT：`runtime_data/manual_review_ack.json`
     - append-only 审计：`runtime_data/manual_review_ack_history.jsonl`（全量）；`runtime_data/promotion_ack_history.jsonl`（promotion 兼容）
-    - 约束：ack 只记录“人已审核/已知悉”，不得触发任何自动切换/自动晋升/自动 enforce。
-    - item_id 契约（稳定）：`promotion_evidence:{report_id}` / `paper_auto_evolution:{window_end}`
+  - 约束：ack 只记录“人已审核/已知悉”，不得触发任何自动切换/自动晋升/自动 enforce。
+    - item_id 契约（稳定）：`promotion_evidence:{report_id}` / `paper_auto_evolution:{window_end}` / `distribution_t_track_formal_pre_review:{report_id}` / `distribution_d_track_formal_pre_review:{report_id}` / `distribution_r_track_isolated_training_result:{report_id}`
     - paper lane 例子：`paper_auto_evolution:{window_end}` 必须 ack 后才允许写入 `runtime_data/paper_active/trading_policy_config.json`。
   - 约束：任何 governed/enforce 的启用，必须能指向上述 SSOT 并可回放验证。
 

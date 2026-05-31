@@ -82,6 +82,61 @@ def _resolve_track_latest_or_history_payload(
     return None, None
 
 
+def build_distribution_phase5_gate_review_summary(
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "as_of_date": "",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only",
+            "claim_boundary": "phase5_gate_review_only",
+            "summary_line": "缺少 Phase 5 分轨门槛读板只读产物。",
+            "decision_hint": "missing_phase5_gate_review",
+            "positive_tracks": [],
+            "insufficient_tracks": [],
+            "blocker_tracks": [],
+            "caution_tracks": [],
+            "ready_for_manual_review_tracks": [],
+            "formal_promotion_allowed": False,
+            "track_review_summaries": [],
+        }
+
+    summary = payload.get("summary") if isinstance(payload.get("summary"), dict) else {}
+    reviews = payload.get("track_reviews") if isinstance(payload.get("track_reviews"), dict) else {}
+    track_review_summaries: list[dict[str, str]] = []
+    for track_id in ("t_track", "s_track", "r_track", "d_track"):
+        review = reviews.get(track_id) if isinstance(reviews.get(track_id), dict) else {}
+        track_review_summaries.append(
+            {
+                "track_id": track_id,
+                "promotion_view": str(review.get("promotion_view") or "insufficient_evidence"),
+                "summary_line": str(review.get("summary_line") or ""),
+            }
+        )
+    return {
+        "status": str(payload.get("status") or "missing"),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "research_only": bool(payload.get("research_only", True)),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        "usage_boundary": str(payload.get("usage_boundary") or "research_only"),
+        "claim_boundary": str(payload.get("claim_boundary") or "phase5_gate_review_only"),
+        "summary_line": str(summary.get("summary_line") or ""),
+        "decision_hint": str(summary.get("decision_hint") or ""),
+        "positive_tracks": [str(item) for item in (summary.get("positive_tracks") or []) if str(item).strip()],
+        "insufficient_tracks": [str(item) for item in (summary.get("insufficient_tracks") or []) if str(item).strip()],
+        "blocker_tracks": [str(item) for item in (summary.get("blocker_tracks") or []) if str(item).strip()],
+        "caution_tracks": [str(item) for item in (summary.get("caution_tracks") or []) if str(item).strip()],
+        "ready_for_manual_review_tracks": [
+            str(item) for item in (summary.get("ready_for_manual_review_tracks") or []) if str(item).strip()
+        ],
+        "formal_promotion_allowed": bool(summary.get("formal_promotion_allowed", False)),
+        "track_review_summaries": track_review_summaries,
+    }
+
+
 def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> dict[str, Any]:
     if not isinstance(payload, dict):
         return {
@@ -661,5 +716,6 @@ __all__ = [
     "DEFAULT_RUNTIME_ROOT",
     "PRODUCER_VERSION",
     "SCHEMA_VERSION",
+    "build_distribution_phase5_gate_review_summary",
     "generate_distribution_phase5_gate_review",
 ]

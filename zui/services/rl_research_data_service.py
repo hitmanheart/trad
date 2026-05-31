@@ -117,6 +117,16 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "purpose": "R轨隔离训练实验规格读板；只定义候选 observation 草案、隔离路径、验证口径和回退边界，不代表训练已启动。",
     },
     {
+        "key": "distribution_r_track_isolated_training_result_readout",
+        "label": "distribution R-track isolated training result readout",
+        "path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
+        "history": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_history",
+        "owner": "zservices/preflight/distribution_r_track_isolated_training_result_readout_service.py",
+        "boundary": "research_only/isolated_training_result_readout",
+        "main_metric_allowed": "yes",
+        "purpose": "R轨首轮隔离训练结果读板；只回答结果是否齐、隔离边界是否仍成立、当前是否值得进入人工结果复核或扩圈讨论，不代表正式 RL promote/cutover。",
+    },
+    {
         "key": "distribution_d_track_formal_pre_review",
         "label": "distribution D-track formal pre-review",
         "path": "runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json",
@@ -167,6 +177,20 @@ def _safe_list(value: Any) -> list[Any]:
 
 def _yes_no(value: Any) -> str:
     return "是" if bool(value) else "否"
+
+
+def _yes_no_unknown(value: Any) -> str:
+    if value is None:
+        return "-"
+    return "是" if bool(value) else "否"
+
+
+def _number_text(value: Any) -> str:
+    if value is None or value == "":
+        return "-"
+    if isinstance(value, float):
+        return f"{value:.4f}"
+    return str(value)
 
 
 def _status_text(payload: dict[str, Any] | None) -> str:
@@ -429,6 +453,78 @@ def _build_distribution_r_track_isolated_training_spec_cards(
     ]
 
 
+def _build_distribution_r_track_isolated_training_result_cards(
+    payloads: dict[str, dict[str, Any] | None],
+) -> list[dict[str, Any]]:
+    payload = _safe_dict(payloads.get("distribution_r_track_isolated_training_result_readout"))
+    if not payload:
+        return []
+    review_summary = _safe_dict(payload.get("review_summary"))
+    first_pass_summary = _safe_dict(payload.get("first_pass_result_summary"))
+    by_trader = _safe_dict(payload.get("by_trader"))
+    requested_traders = [
+        str(item)
+        for item in _safe_list(first_pass_summary.get("requested_traders"))
+        if str(item).strip()
+    ]
+    ordered_traders = list(requested_traders)
+    for trader in by_trader.keys():
+        trader_name = str(trader).strip()
+        if trader_name and trader_name not in ordered_traders:
+            ordered_traders.append(trader_name)
+
+    trader_rows: list[dict[str, str]] = []
+    for trader in ordered_traders:
+        card = _safe_dict(by_trader.get(trader))
+        metrics = _safe_dict(card.get("metrics"))
+        promotion_decision = _safe_dict(card.get("promotion_decision"))
+        serving_snapshots = _safe_dict(card.get("serving_model_snapshots"))
+        trader_rows.append(
+            {
+                "trader_type": str(trader),
+                "success": _yes_no(bool(card.get("success"))),
+                "manifest_status": str(card.get("manifest_status") or "missing"),
+                "isolation_boundary_preserved": _yes_no(bool(card.get("isolation_boundary_preserved"))),
+                "minimum_pass_conditions_met": _yes_no(bool(card.get("minimum_pass_conditions_met"))),
+                "quality_gate_passed": _yes_no_unknown(card.get("quality_gate_passed")),
+                "compare_quality_gate_passed": _yes_no_unknown(card.get("compare_quality_gate_passed")),
+                "promotion_decision": str(promotion_decision.get("decision") or "-"),
+                "registry_write_skip_reason": str(card.get("registry_write_skip_reason") or "-"),
+                "serving_snapshot_status": str(serving_snapshots.get("status") or "-"),
+                "profitability_after_fee": _number_text(metrics.get("profitability_after_fee")),
+                "risk_adjusted_return_mean": _number_text(metrics.get("risk_adjusted_return_mean")),
+                "max_drawdown_mean": _number_text(metrics.get("max_drawdown_mean")),
+                "turnover_cost_ratio": _number_text(metrics.get("turnover_cost_ratio")),
+            }
+        )
+
+    return [
+        {
+            "status": str(payload.get("status") or "missing"),
+            "review_status": str(review_summary.get("review_status") or "missing"),
+            "ready_for_manual_result_review": bool(review_summary.get("ready_for_manual_result_review")),
+            "ready_for_expansion_discussion": bool(review_summary.get("ready_for_expansion_discussion")),
+            "ready_for_formal_promotion": bool(review_summary.get("ready_for_formal_promotion")),
+            "formal_use_allowed": bool(payload.get("formal_use_allowed")),
+            "usage_boundary": str(payload.get("usage_boundary") or "-"),
+            "claim_boundary": str(payload.get("claim_boundary") or "-"),
+            "summary_line": str(review_summary.get("summary_line") or ""),
+            "blocking_reasons": _join_text_list(review_summary.get("blocking_reasons")),
+            "requested_traders": _join_text_list(first_pass_summary.get("requested_traders")),
+            "completed_traders": _join_text_list(first_pass_summary.get("completed_traders")),
+            "failed_traders": _join_text_list(first_pass_summary.get("failed_traders")),
+            "minimum_pass_traders": _join_text_list(first_pass_summary.get("minimum_pass_traders")),
+            "isolation_breach_traders": _join_text_list(first_pass_summary.get("isolation_breach_traders")),
+            "completed_trader_count": str(first_pass_summary.get("completed_trader_count") or 0),
+            "failed_trader_count": str(first_pass_summary.get("failed_trader_count") or 0),
+            "minimum_pass_trader_count": str(first_pass_summary.get("minimum_pass_trader_count") or 0),
+            "must_not_read_as": _join_text_list(payload.get("must_not_read_as")),
+            "next_actions": [str(item) for item in _safe_list(payload.get("next_actions")) if str(item).strip()],
+            "trader_rows": trader_rows,
+        }
+    ]
+
+
 def _build_distribution_d_track_formal_pre_review_cards(
     payloads: dict[str, dict[str, Any] | None],
 ) -> list[dict[str, Any]]:
@@ -490,6 +586,9 @@ def build_rl_research_view_model() -> dict[str, Any]:
         "distribution_r_track_pre_review_cards": _build_distribution_r_track_pre_review_cards(payloads),
         "distribution_r_track_no_write_ablation_cards": _build_distribution_r_track_no_write_ablation_cards(payloads),
         "distribution_r_track_isolated_training_spec_cards": _build_distribution_r_track_isolated_training_spec_cards(
+            payloads
+        ),
+        "distribution_r_track_isolated_training_result_cards": _build_distribution_r_track_isolated_training_result_cards(
             payloads
         ),
         "distribution_d_track_formal_pre_review_cards": _build_distribution_d_track_formal_pre_review_cards(payloads),

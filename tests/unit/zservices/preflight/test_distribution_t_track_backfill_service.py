@@ -61,7 +61,14 @@ def _write_calendar(root: Path) -> None:
 
 
 def _write_structure_intent_history(root: Path, trade_date: str, symbol: str, score: float) -> None:
-    path = root / "runtime_data" / "tmp" / "structure_intent_report_history" / f"{trade_date}__demo.json"
+    path = (
+        root
+        / "runtime_data"
+        / "tmp"
+        / "structure_intent_fullscope"
+        / "structure_intent_report_history"
+        / f"{trade_date}__demo.json"
+    )
     _write_json(
         path,
         {

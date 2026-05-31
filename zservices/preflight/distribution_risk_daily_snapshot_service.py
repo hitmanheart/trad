@@ -19,6 +19,7 @@ PRODUCER_VERSION = "distribution_risk_daily_snapshot_service_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 30
+FULLSCOPE_REQUIRED_FROM = "2026-05-15"
 
 
 def _utc_now_iso() -> str:
@@ -110,6 +111,13 @@ def _iter_report_candidates(root: Path) -> list[Path]:
     return paths
 
 
+def _source_mode_allowed_for_trade_date(*, source_mode: str, trade_date: str) -> bool:
+    normalized_trade_date = _normalize_iso_date(trade_date)
+    if source_mode != "structure_intent_legacy_tmp":
+        return True
+    return bool(normalized_trade_date) and normalized_trade_date < FULLSCOPE_REQUIRED_FROM
+
+
 def _extract_symbol_rows(window: dict[str, Any]) -> dict[str, dict[str, Any]]:
     symbol_map = window.get("symbol_readout_map")
     if isinstance(symbol_map, dict):
@@ -155,6 +163,11 @@ def _select_best_window(
                 if not trade_date:
                     continue
                 if target_date and trade_date != target_date:
+                    continue
+                if not _source_mode_allowed_for_trade_date(
+                    source_mode=str(source_mode),
+                    trade_date=trade_date,
+                ):
                     continue
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
@@ -235,6 +248,11 @@ def _select_best_windows(
                 trade_date = _normalize_iso_date(window.get("trade_date"))
                 if not trade_date or trade_date not in target_dates:
                     continue
+                if not _source_mode_allowed_for_trade_date(
+                    source_mode=str(source_mode),
+                    trade_date=trade_date,
+                ):
+                    continue
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
                     continue
@@ -307,6 +325,7 @@ def _build_snapshot_payload(
             "research_only": True,
             "formal_use_allowed": False,
             "usage_boundary": "research_only",
+            "source_selection_policy": f"prefer_fullscope_and_block_legacy_from_{FULLSCOPE_REQUIRED_FROM}",
             "source_report": {},
             "summary": {
                 "symbol_count": 0,
@@ -342,6 +361,7 @@ def _build_snapshot_payload(
         "research_only": True,
         "formal_use_allowed": False,
         "usage_boundary": "research_only",
+        "source_selection_policy": f"prefer_fullscope_and_block_legacy_from_{FULLSCOPE_REQUIRED_FROM}",
         "source_report": {
             "source_mode": str(selected.get("source_mode") or ""),
             "report_path": str(Path(selected.get("report_path"))).replace("\\", "/"),

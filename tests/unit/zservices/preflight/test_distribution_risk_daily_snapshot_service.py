@@ -84,7 +84,7 @@ def test_generate_distribution_risk_daily_snapshot_prefers_fullscope_source(tmp_
 def test_generate_distribution_risk_daily_snapshot_falls_back_to_legacy_tmp(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
-    _write_json(legacy_last, _report_payload(trade_date="2026-05-28", score=0.18))
+    _write_json(legacy_last, _report_payload(trade_date="2026-05-14", score=0.18))
 
     out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=False)
 
@@ -92,6 +92,21 @@ def test_generate_distribution_risk_daily_snapshot_falls_back_to_legacy_tmp(tmp_
     assert out["source_report"]["source_mode"] == "structure_intent_legacy_tmp"
     assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 18.0
     assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_level"] == "low"
+
+
+def test_generate_distribution_risk_daily_snapshot_blocks_legacy_tmp_after_fullscope_cutover(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
+    _write_json(legacy_last, _report_payload(trade_date="2026-05-28", score=0.18))
+
+    out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=False)
+
+    assert out["status"] == "missing_structure_intent_source_window"
+    assert out["as_of_date"] == ""
+    assert out["source_selection_policy"] == "prefer_fullscope_and_block_legacy_from_2026-05-15"
+    assert out["symbol_snapshot_map"] == {}
 
 
 def test_generate_distribution_risk_daily_snapshot_uses_history_for_requested_as_of_date(tmp_path: Path) -> None:

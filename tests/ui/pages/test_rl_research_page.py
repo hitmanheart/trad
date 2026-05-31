@@ -1,0 +1,204 @@
+"""
+文件路径：tests/ui/pages/test_rl_research_page.py
+文件名：test_rl_research_page.py
+文件职责：验证 RL研究专项页的只读研究边界展示与页面 render 缓存行为。
+"""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+
+def _mock_columns(count: int) -> list[MagicMock]:
+    return [MagicMock() for _ in range(int(count))]
+
+
+def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
+    from zui.pages.rl_research_page import RlResearchPage
+
+    view_model = {
+        "status": "ready",
+        "generated_at": "2026-05-31T08:00:00Z",
+        "case_meta": {
+            "as_of_date": "2026-05-30",
+            "source_lane": "research_only",
+            "facts_only": True,
+        },
+        "whitelist_rows": [{"key": "distribution_t_track_formal_pre_review", "scope": "research_only"}],
+        "formal_only_rows": [{"key": "formal_trading_plan", "scope": "formal_only"}],
+        "stable_env_shadow": {
+            "status": "ready",
+            "hint": "shadow_only",
+            "no_behavior_change": True,
+            "facts_only": True,
+            "formal_consumers_changed": False,
+            "usage_boundary": "shadow_only",
+        },
+        "step_c_next_apply_candidate": {
+            "field": "distribution_risk_fact",
+            "status": "pending_review",
+            "apply_path": "readonly_or_zero_behavior",
+            "apply_path_status": "research_only",
+            "headline": "当前只允许研究态观察。",
+            "path_human_read": "不能读作正式交易放行。",
+            "source_of_truth": "runtime_data/research/step_c_next_apply_candidate_last.json",
+        },
+        "step_c_review_rows": [{"field": "distribution_risk_fact", "status": "research_only"}],
+        "offline_compare_cards": [],
+        "distribution_phase5_cards": [],
+        "distribution_r_track_pre_review_cards": [
+            {
+                "status": "ready",
+                "review_status": "ready_for_isolated_ablation_design",
+                "ready_for_isolated_ablation_design": True,
+                "summary_line": "R轨已具备进入 isolated ablation 设计的只读条件。",
+                "blocking_reasons": "-",
+                "recommended_feature_pack": "distribution_risk_score、confidence_score",
+                "deferred_features": "dragon_tiger_sell_pressure_score",
+                "feature_rows_text": "distribution_risk_score:ready、confidence_score:ready",
+                "thresholds_text": "replayed_window_count=120、candidate_ready_count=24",
+                "next_actions": ["只允许继续做 isolated/no-write 研究设计。"],
+            }
+        ],
+        "distribution_r_track_no_write_ablation_cards": [],
+        "distribution_r_track_isolated_training_spec_cards": [],
+        "distribution_r_track_isolated_training_result_cards": [
+            {
+                "status": "ready_for_manual_result_review",
+                "review_status": "ready_for_manual_result_review",
+                "ready_for_manual_result_review": True,
+                "ready_for_expansion_discussion": False,
+                "ready_for_formal_promotion": False,
+                "formal_use_allowed": False,
+                "usage_boundary": "research_only/result_readout",
+                "claim_boundary": "isolated_training_result_readout_only",
+                "summary_line": "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，但暂不建议直接扩圈。",
+                "blocking_reasons": "-",
+                "requested_traders": "stable、trend",
+                "completed_traders": "stable、trend",
+                "failed_traders": "-",
+                "minimum_pass_traders": "stable",
+                "isolation_breach_traders": "-",
+                "completed_trader_count": "2",
+                "failed_trader_count": "0",
+                "minimum_pass_trader_count": "1",
+                "must_not_read_as": "formal_rl_promotion_decision、formal_rl_cutover",
+                "next_actions": ["当前只允许人工复核 stable+trend 隔离结果。"],
+                "trader_rows": [
+                    {
+                        "trader_type": "stable",
+                        "success": "是",
+                        "manifest_status": "completed",
+                        "isolation_boundary_preserved": "是",
+                        "minimum_pass_conditions_met": "是",
+                        "quality_gate_passed": "是",
+                        "compare_quality_gate_passed": "是",
+                        "promotion_decision": "keep_incumbent",
+                        "registry_write_skip_reason": "registry_write_disabled",
+                        "serving_snapshot_status": "skipped",
+                        "profitability_after_fee": "0.0180",
+                        "risk_adjusted_return_mean": "0.7200",
+                        "max_drawdown_mean": "-0.1000",
+                        "turnover_cost_ratio": "0.0042",
+                    }
+                ],
+            }
+        ],
+        "distribution_d_track_formal_pre_review_cards": [
+            {
+                "review_status": "ready_for_manual_formal_explanation_review",
+                "ready_for_manual_formal_review": True,
+                "manual_signoff_required": True,
+                "recommended_usage_boundary": "research_only_explanation_input",
+                "summary_line": "D轨已有解释层 research-only 证据。",
+                "blocking_reasons": "-",
+                "thresholds_text": "replayed_window_count>=120",
+                "latest_compare_text": "delta_future_return_5d_mean=-0.026",
+                "medium_hint_text": "reduce_hint_dominant=true",
+                "next_actions": ["仅作为人工正式复核输入，不接 held/exit 执行链"],
+            }
+        ],
+        "distribution_t_track_pre_review_cards": [
+            {
+                "review_status": "ready_for_manual_formal_candidate_review",
+                "recommended_usage_boundary": "formal_candidate",
+                "formal_candidate_ready": True,
+                "manual_signoff_required": True,
+                "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+                "formal_active_ready": False,
+                "candidate_preview_status": "ready",
+                "candidate_preview_adjustment_status": "final_generated_formal_candidate",
+                "candidate_preview_default_boundary": "default_kept_on_baseline",
+                "active_preview_status": "ready",
+                "active_preview_adjustment_status": "final_applied_formal",
+                "candidate_preview_fact_path": "runtime_data/research/distribution_risk_fact_last.json",
+                "candidate_preview_fact_snapshot_path": "",
+                "active_preview_fact_path": "runtime_data/research/distribution_risk_fact_last.json",
+                "active_preview_fact_snapshot_path": "",
+                "blocking_reasons": "-",
+                "thresholds_text": "window_count>=120",
+                "next_actions": ["保留人工签出，禁止自动 formal_active 放行"],
+            }
+        ],
+        "rl_input_boundary": {
+            "removed_now": ["rl_profitability_summary"],
+            "retained_now": ["step_c_shadow_summary"],
+        },
+    }
+
+    with (
+        patch("zui.pages.rl_research_page.build_rl_research_view_model", return_value=view_model),
+        patch("zui.pages.rl_research_page.st") as mock_st,
+    ):
+        mock_st.columns.side_effect = _mock_columns
+        page = RlResearchPage()
+        page.render_content()
+
+    warning_calls = [str(call.args[0]) for call in mock_st.warning.call_args_list if call.args]
+    markdown_calls = [str(call.args[0]) for call in mock_st.markdown.call_args_list if call.args]
+    write_calls = [str(call.args[0]) for call in mock_st.write.call_args_list if call.args]
+    caption_calls = [str(call.args[0]) for call in mock_st.caption.call_args_list if call.args]
+
+    assert any("只读展示" in text and "正式交易结论" in text for text in warning_calls)
+    assert any("D轨 formal pre-review（只读）" in text for text in markdown_calls)
+    assert any("R轨 isolated ablation pre-review（只读）" in text for text in markdown_calls)
+    assert any("R轨 isolated training result readout（只读）" in text for text in markdown_calls)
+    assert any("T轨 正式化前复核（只读）" in text for text in markdown_calls)
+    assert any("T轨已具备进入 formal_candidate 的人工复核条件" in text for text in write_calls)
+    assert any("R轨已具备进入 isolated ablation 设计的只读条件" in text for text in write_calls)
+    assert any("只允许继续做 isolated/no-write 研究设计" in text for text in write_calls)
+    assert any("R轨首轮 stable+trend 隔离训练已完成且保持隔离边界" in text for text in write_calls)
+    assert any("当前只允许人工复核 stable+trend 隔离结果" in text for text in write_calls)
+    assert any("仅作为人工正式复核输入，不接 held/exit 执行链" in text for text in write_calls)
+    assert any("must_not_read_as: formal_rl_promotion_decision、formal_rl_cutover" in text for text in caption_calls)
+    assert any("feature_rows: distribution_risk_score:ready、confidence_score:ready" in text for text in caption_calls)
+    assert any("window_count>=120" in text for text in caption_calls)
+
+
+def test_render_rl_research_page_reuses_cached_instance(monkeypatch) -> None:
+    from zui.pages import page_renders
+
+    class _FakeStreamlit:
+        def __init__(self) -> None:
+            self.session_state: dict[str, object] = {}
+
+    instances: list[object] = []
+    render_calls: list[str] = []
+
+    class _FakePage:
+        def __init__(self) -> None:
+            instances.append(self)
+
+        def render(self) -> None:
+            render_calls.append("render")
+
+    fake_st = _FakeStreamlit()
+    monkeypatch.setattr(page_renders, "st", fake_st)
+
+    with patch("zui.pages.rl_research_page.RlResearchPage", _FakePage):
+        page_renders.render_rl_research_page()
+        page_renders.render_rl_research_page()
+
+    assert len(instances) == 1
+    assert render_calls == ["render", "render"]
+    assert "page_instance_rl_research" in fake_st.session_state

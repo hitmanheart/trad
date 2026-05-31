@@ -23,7 +23,14 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _write_structure_intent_history(root: Path, trade_date: str, symbol_scores: dict[str, float]) -> None:
-    path = root / "runtime_data" / "tmp" / "structure_intent_report_history" / f"{trade_date}__demo.json"
+    path = (
+        root
+        / "runtime_data"
+        / "tmp"
+        / "structure_intent_fullscope"
+        / "structure_intent_report_history"
+        / f"{trade_date}__demo.json"
+    )
     symbol_map = {
         symbol: {
             "structure_scores": {"distribution_risk_score": score},

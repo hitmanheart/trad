@@ -179,6 +179,38 @@ class RlResearchPage(ZBasePage):
         else:
             st.info("当前没有接入研究页的 Phase 5 分轨门槛读板。")
 
+        st.markdown("### R轨 isolated ablation pre-review（只读）")
+        r_pre_review_cards = list(view.get("distribution_r_track_pre_review_cards") or [])
+        if r_pre_review_cards:
+            for card in r_pre_review_cards:
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    st.metric("review_status", str(card.get("review_status") or "-"))
+                with c2:
+                    st.metric(
+                        "ready_for_isolated_ablation_design",
+                        str(card.get("ready_for_isolated_ablation_design") or False).lower(),
+                    )
+                with c3:
+                    st.metric("status", str(card.get("status") or "-"))
+                if str(card.get("summary_line") or "").strip():
+                    st.write(f"- **摘要**：{str(card.get('summary_line') or '')}")
+                st.write(f"- **recommended_feature_pack**：{str(card.get('recommended_feature_pack') or '-')}")
+                st.write(f"- **deferred_features**：{str(card.get('deferred_features') or '-')}")
+                if str(card.get("blocking_reasons") or "-") != "-":
+                    st.write(f"- **blocking_reasons**：{str(card.get('blocking_reasons') or '-')}")
+                if str(card.get("feature_rows_text") or "-") != "-":
+                    st.caption(f"feature_rows: {str(card.get('feature_rows_text') or '')}")
+                if str(card.get("thresholds_text") or "-") != "-":
+                    st.caption(f"thresholds: {str(card.get('thresholds_text') or '')}")
+                next_actions = [str(item) for item in list(card.get("next_actions") or []) if str(item).strip()]
+                if next_actions:
+                    st.write("**下一步建议**")
+                    for item in next_actions:
+                        st.write(f"- {item}")
+        else:
+            st.info("当前没有接入研究页的 R轨 isolated ablation pre-review。")
+
         st.markdown("### R轨 no-write ablation 代理读板（只读）")
         r_no_write_cards = list(view.get("distribution_r_track_no_write_ablation_cards") or [])
         if r_no_write_cards:
@@ -260,6 +292,61 @@ class RlResearchPage(ZBasePage):
                     st.write(f"- **recommended_next_step**：{str(card.get('recommended_next_step') or '')}")
         else:
             st.info("当前没有接入研究页的 R轨 isolated training spec review。")
+
+        st.markdown("### R轨 isolated training result readout（只读）")
+        r_result_cards = list(view.get("distribution_r_track_isolated_training_result_cards") or [])
+        if r_result_cards:
+            for card in r_result_cards:
+                c1, c2, c3, c4 = st.columns(4)
+                with c1:
+                    st.metric("status", str(card.get("status") or "-"))
+                with c2:
+                    st.metric(
+                        "ready_for_manual_result_review",
+                        str(card.get("ready_for_manual_result_review") or False).lower(),
+                    )
+                with c3:
+                    st.metric(
+                        "ready_for_expansion_discussion",
+                        str(card.get("ready_for_expansion_discussion") or False).lower(),
+                    )
+                with c4:
+                    st.metric("formal_use_allowed", str(card.get("formal_use_allowed") or False).lower())
+                if str(card.get("summary_line") or "").strip():
+                    st.write(f"- **摘要**：{str(card.get('summary_line') or '')}")
+                st.write(
+                    f"- **usage_boundary**：`{str(card.get('usage_boundary') or '-')}`"
+                    f"｜**claim_boundary**：`{str(card.get('claim_boundary') or '-')}`"
+                    f"｜**review_status**：`{str(card.get('review_status') or '-')}`"
+                )
+                st.write(
+                    f"- **requested_traders**：{str(card.get('requested_traders') or '-')}"
+                    f"｜**completed_traders**：{str(card.get('completed_traders') or '-')}"
+                    f"｜**failed_traders**：{str(card.get('failed_traders') or '-')}"
+                )
+                st.write(
+                    f"- **minimum_pass_traders**：{str(card.get('minimum_pass_traders') or '-')}"
+                    f"｜**isolation_breach_traders**：{str(card.get('isolation_breach_traders') or '-')}"
+                )
+                st.caption(
+                    f"completed={str(card.get('completed_trader_count') or '0')}"
+                    f"｜failed={str(card.get('failed_trader_count') or '0')}"
+                    f"｜minimum_pass={str(card.get('minimum_pass_trader_count') or '0')}"
+                )
+                if str(card.get("blocking_reasons") or "-") != "-":
+                    st.write(f"- **blocking_reasons**：{str(card.get('blocking_reasons') or '-')}")
+                trader_rows = list(card.get("trader_rows") or [])
+                if trader_rows:
+                    st.dataframe(pd.DataFrame(trader_rows), use_container_width=True, hide_index=True)
+                if str(card.get("must_not_read_as") or "-") != "-":
+                    st.caption(f"must_not_read_as: {str(card.get('must_not_read_as') or '')}")
+                next_actions = [str(item) for item in list(card.get("next_actions") or []) if str(item).strip()]
+                if next_actions:
+                    st.write("**下一步建议**")
+                    for item in next_actions:
+                        st.write(f"- {item}")
+        else:
+            st.info("当前没有接入研究页的 R轨 isolated training result readout。")
 
         st.markdown("### D轨 formal pre-review（只读）")
         d_pre_review_cards = list(view.get("distribution_d_track_formal_pre_review_cards") or [])

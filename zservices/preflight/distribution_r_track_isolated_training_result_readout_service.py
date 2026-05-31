@@ -1,0 +1,403 @@
+"""
+文件路径：zservices/preflight/distribution_r_track_isolated_training_result_readout_service.py
+文件名：distribution_r_track_isolated_training_result_readout_service.py
+文件职责：
+- 为 `fix-yj-1 -> P2-R1` 生成 `R轨` research-only 隔离训练结果读板；
+- 读取 `distribution_r_track_isolated_training_spec_review + distribution_r_track_isolated_training_run` 与隔离 manifest，
+  只回答“首轮 stable+trend 隔离训练是否已完成、是否仍保持隔离边界、当前是否值得进入人工结果复核/扩圈讨论”；
+- 不改正式 RL observation/reward/action/label/serving，不写正式 latest/history/manifest/incumbent registry。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.distribution_risk_shared_loader import (
+    normalize_iso_date,
+    prune_history,
+    resolve_runtime_latest_or_history_payload,
+    safe_write_json,
+    try_read_json,
+    utc_now_iso,
+    utc_now_stamp,
+)
+
+SCHEMA_VERSION = "distribution_r_track_isolated_training_result_readout_v1"
+PRODUCER_VERSION = "distribution_r_track_isolated_training_result_readout_service_v1"
+DEFAULT_RUNTIME_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "research" / "distribution_r_track"
+DEFAULT_ISOLATED_OUTPUT_ROOT = Path("runtime_data") / "tmp" / "rl_distribution_risk_isolated_training"
+DEFAULT_HISTORY_KEEP = 30
+_EXPECTED_FIRST_PASS_TRADERS = ("stable", "trend")
+
+
+def _safe_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _coerce_float(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if parsed != parsed:
+        return None
+    return float(parsed)
+
+
+def _resolve_payload(
+    *,
+    input_root: Path,
+    stem: str,
+    as_of_date: str | None,
+) -> tuple[dict[str, Any], str]:
+    payload, path = resolve_runtime_latest_or_history_payload(
+        input_root=input_root,
+        stem=stem,
+        as_of_date=as_of_date,
+    )
+    return _safe_dict(payload), str(path or "")
+
+
+def _normalize_path(path: Any) -> str:
+    return str(path or "").strip().replace("\\", "/")
+
+
+def _path_under_root(path: Any, root: Path) -> bool:
+    normalized_path = _normalize_path(path)
+    normalized_root = _normalize_path(root.as_posix()).rstrip("/")
+    if not normalized_path or not normalized_root:
+        return False
+    return normalized_path == normalized_root or normalized_path.startswith(f"{normalized_root}/")
+
+
+def _extract_profitability_after_fee(eval_metrics: dict[str, Any]) -> float | None:
+    direct = _coerce_float(eval_metrics.get("profitability_after_fee"))
+    if direct is not None:
+        return direct
+    estimate = _safe_dict(eval_metrics.get("profitability_after_fee_estimate"))
+    return _coerce_float(estimate.get("realistic_with_min_commission"))
+
+
+def _extract_turnover_cost_ratio(eval_metrics: dict[str, Any]) -> float | None:
+    direct = _coerce_float(eval_metrics.get("turnover_cost_ratio"))
+    if direct is not None:
+        return direct
+    cost_diagnostics = _safe_dict(eval_metrics.get("cost_diagnostics"))
+    return _coerce_float(cost_diagnostics.get("turnover_cost_ratio"))
+
+
+def _build_isolation_checks(
+    *,
+    isolated_output_root: Path,
+    run_payload: dict[str, Any],
+    trader_node: dict[str, Any],
+    manifest_payload: dict[str, Any],
+) -> dict[str, Any]:
+    metadata = _safe_dict(manifest_payload.get("metadata"))
+    serving_model_snapshots = _safe_dict(metadata.get("serving_model_snapshots"))
+    return {
+        "report_history_under_isolated_root": _path_under_root(trader_node.get("history_path"), isolated_output_root),
+        "manifest_under_isolated_root": _path_under_root(trader_node.get("manifest_path"), isolated_output_root),
+        "model_artifact_root_under_isolated_root": _path_under_root(run_payload.get("model_artifact_root"), isolated_output_root),
+        "run_receipt_root_under_isolated_root": _path_under_root(run_payload.get("run_receipt_root"), isolated_output_root),
+        "registry_write_enabled_false": bool(
+            _safe_dict(run_payload.get("formal_boundary")).get("registry_write_enabled") is False
+        ),
+        "disable_incumbent_resolution_true": bool(
+            _safe_dict(run_payload.get("formal_boundary")).get("disable_incumbent_resolution") is True
+        ),
+        "registry_write_skipped": bool(metadata.get("registry_write_skipped") is True),
+        "registry_write_skip_reason_disabled": (
+            str(metadata.get("registry_write_skip_reason") or "") == "registry_write_disabled"
+        ),
+        "formal_incumbent_registry_not_written": not str(metadata.get("incumbent_registry_path") or "").strip(),
+        "serving_snapshot_skipped": str(serving_model_snapshots.get("status") or "") == "skipped",
+        "serving_snapshot_skip_reason_disabled": (
+            str(serving_model_snapshots.get("reason") or "") == "registry_write_disabled"
+        ),
+    }
+
+
+def _all_isolation_checks_passed(checks: dict[str, Any]) -> bool:
+    return all(bool(value) for value in checks.values())
+
+
+def _build_trader_result_card(
+    *,
+    trader_type: str,
+    isolated_output_root: Path,
+    run_payload: dict[str, Any],
+    trader_node: dict[str, Any],
+) -> dict[str, Any]:
+    manifest_path_raw = str(trader_node.get("manifest_path") or "").strip()
+    manifest = try_read_json(Path(manifest_path_raw)) if manifest_path_raw else None
+    manifest_payload = _safe_dict(manifest)
+    metadata = _safe_dict(manifest_payload.get("metadata"))
+    metrics = _safe_dict(manifest_payload.get("metrics"))
+    eval_metrics = _safe_dict(metrics.get("eval"))
+    quality_gate = _safe_dict(metrics.get("quality_gate"))
+    compare_metrics = _safe_dict(metrics.get("compare"))
+    compare_summary = _safe_dict(metadata.get("compare_summary")) or _safe_dict(compare_metrics.get("challenger_summary"))
+    promotion_decision = (
+        _safe_dict(metadata.get("promotion_decision"))
+        or _safe_dict(compare_metrics.get("promotion_decision"))
+        or _safe_dict(trader_node.get("promotion_decision"))
+    )
+    serving_model_snapshots = _safe_dict(metadata.get("serving_model_snapshots"))
+    isolation_checks = _build_isolation_checks(
+        isolated_output_root=isolated_output_root,
+        run_payload=run_payload,
+        trader_node=trader_node,
+        manifest_payload=manifest_payload,
+    )
+    compare_quality_gate_passed = (
+        bool(compare_summary.get("quality_gate_passed"))
+        if compare_summary.get("quality_gate_passed") is not None
+        else None
+    )
+    quality_gate_passed = (
+        bool(quality_gate.get("passed"))
+        if quality_gate.get("passed") is not None
+        else None
+    )
+    minimum_pass_conditions_met = bool(
+        trader_node.get("success")
+        and str(manifest_payload.get("status") or "") == "completed"
+        and _all_isolation_checks_passed(isolation_checks)
+        and compare_quality_gate_passed is True
+    )
+    return {
+        "trader_type": str(trader_type),
+        "success": bool(trader_node.get("success")),
+        "manifest_status": str(manifest_payload.get("status") or "missing_manifest"),
+        "run_id": str(trader_node.get("run_id") or ""),
+        "manifest_path": manifest_path_raw,
+        "history_path": str(trader_node.get("history_path") or ""),
+        "training_mode": str(metadata.get("training_mode") or trader_node.get("training_mode") or ""),
+        "quality_gate_passed": quality_gate_passed,
+        "compare_quality_gate_passed": compare_quality_gate_passed,
+        "promotion_decision": {
+            "decision": str(promotion_decision.get("decision") or ""),
+            "reason": str(promotion_decision.get("reason") or ""),
+            "promoted": (
+                bool(promotion_decision.get("promoted"))
+                if promotion_decision.get("promoted") is not None
+                else None
+            ),
+        },
+        "metrics": {
+            "profitability_after_fee": _extract_profitability_after_fee(eval_metrics),
+            "risk_adjusted_return_mean": _coerce_float(eval_metrics.get("risk_adjusted_return_mean")),
+            "max_drawdown_mean": _coerce_float(eval_metrics.get("max_drawdown_mean")),
+            "turnover_cost_ratio": _extract_turnover_cost_ratio(eval_metrics),
+            "compare_score": _coerce_float(metadata.get("compare_score")),
+        },
+        "registry_write_skip_reason": str(metadata.get("registry_write_skip_reason") or ""),
+        "serving_model_snapshots": {
+            "status": str(serving_model_snapshots.get("status") or ""),
+            "reason": str(serving_model_snapshots.get("reason") or ""),
+        },
+        "isolation_checks": isolation_checks,
+        "isolation_boundary_preserved": _all_isolation_checks_passed(isolation_checks),
+        "minimum_pass_conditions_met": minimum_pass_conditions_met,
+        "error": str(trader_node.get("error") or ""),
+    }
+
+
+def generate_distribution_r_track_isolated_training_result_readout(
+    *,
+    runtime_root: str | Path = DEFAULT_RUNTIME_ROOT,
+    output_root: str | Path = DEFAULT_OUTPUT_ROOT,
+    isolated_output_root: str | Path = DEFAULT_ISOLATED_OUTPUT_ROOT,
+    as_of_date: str | None = None,
+    write: bool = True,
+    history_keep: int = DEFAULT_HISTORY_KEEP,
+) -> dict[str, Any]:
+    runtime_root_path = Path(runtime_root)
+    output_root_path = Path(output_root)
+    isolated_output_root_path = Path(isolated_output_root)
+    out_last = output_root_path / "distribution_r_track_isolated_training_result_readout_last.json"
+    out_hist_dir = output_root_path / "distribution_r_track_isolated_training_result_readout_history"
+    target_date = normalize_iso_date(as_of_date)
+
+    spec_review_payload, spec_review_path = _resolve_payload(
+        input_root=runtime_root_path / "research" / "distribution_r_track",
+        stem="distribution_r_track_isolated_training_spec_review",
+        as_of_date=target_date,
+    )
+    run_payload, run_path = _resolve_payload(
+        input_root=isolated_output_root_path,
+        stem="distribution_r_track_isolated_training_run",
+        as_of_date=target_date,
+    )
+    preflight = _safe_dict(spec_review_payload.get("shadow_run_preflight_readiness"))
+    run_results = _safe_dict(run_payload.get("results_by_trader"))
+    requested_traders = [
+        str(item)
+        for item in _safe_list(run_payload.get("requested_traders"))
+        if str(item or "").strip()
+    ]
+    if not requested_traders:
+        requested_traders = list(_EXPECTED_FIRST_PASS_TRADERS)
+
+    by_trader: dict[str, Any] = {}
+    for trader in requested_traders:
+        by_trader[str(trader)] = _build_trader_result_card(
+            trader_type=str(trader),
+            isolated_output_root=isolated_output_root_path,
+            run_payload=run_payload,
+            trader_node=_safe_dict(run_results.get(str(trader))),
+        )
+
+    blocking_reasons: list[str] = []
+    if not spec_review_payload:
+        blocking_reasons.append("isolated_training_spec_review_missing")
+    elif str(preflight.get("status") or "") != "manual_isolated_run_approval_prereqs_ready":
+        blocking_reasons.append("isolated_training_spec_review_not_ready_for_manual_run")
+    if not run_payload:
+        blocking_reasons.append("isolated_training_run_missing")
+    if requested_traders != list(_EXPECTED_FIRST_PASS_TRADERS):
+        blocking_reasons.append("isolated_training_run_scope_mismatch")
+
+    completed_traders: list[str] = []
+    failed_traders: list[str] = []
+    minimum_pass_traders: list[str] = []
+    isolation_breach_traders: list[str] = []
+    for trader, card_raw in by_trader.items():
+        card = _safe_dict(card_raw)
+        if bool(card.get("success")) and str(card.get("manifest_status") or "") == "completed":
+            completed_traders.append(str(trader))
+        else:
+            failed_traders.append(str(trader))
+        if bool(card.get("minimum_pass_conditions_met")):
+            minimum_pass_traders.append(str(trader))
+        if not bool(card.get("isolation_boundary_preserved")):
+            isolation_breach_traders.append(str(trader))
+
+    if failed_traders and "isolated_training_run_missing" not in blocking_reasons:
+        blocking_reasons.append("isolated_training_run_incomplete_or_failed")
+    if isolation_breach_traders:
+        blocking_reasons.append("isolated_training_isolation_boundary_breached")
+
+    ready_for_manual_result_review = bool(
+        spec_review_payload
+        and run_payload
+        and not failed_traders
+        and not isolation_breach_traders
+        and requested_traders == list(_EXPECTED_FIRST_PASS_TRADERS)
+    )
+    ready_for_expansion_discussion = bool(
+        ready_for_manual_result_review
+        and sorted(minimum_pass_traders) == sorted(list(_EXPECTED_FIRST_PASS_TRADERS))
+    )
+
+    if not run_payload:
+        status = "waiting_isolated_training_run"
+        summary_line = "R轨结果读板已具备，但首轮 stable+trend 隔离训练尚未启动或尚未留下 run 报告。"
+    elif ready_for_expansion_discussion:
+        status = "ready_for_manual_expansion_discussion"
+        summary_line = "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，并讨论是否值得扩圈。"
+    elif ready_for_manual_result_review:
+        status = "ready_for_manual_result_review"
+        summary_line = "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，但暂不建议直接扩圈。"
+    else:
+        status = "isolated_training_run_blocked_or_incomplete"
+        summary_line = "R轨首轮隔离训练结果仍未形成可用读板：要么 run 不完整，要么隔离边界未能证明。"
+
+    effective_date = normalize_iso_date(
+        run_payload.get("as_of_date")
+        or spec_review_payload.get("as_of_date")
+        or target_date
+    )
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "producer_version": PRODUCER_VERSION,
+        "generated_at": utc_now_iso(),
+        "status": status,
+        "track_id": "r_track",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "usage_boundary": "research_only/result_readout",
+        "claim_boundary": "isolated_training_result_readout_only",
+        "as_of_date": effective_date,
+        "review_summary": {
+            "review_status": status,
+            "ready_for_manual_result_review": ready_for_manual_result_review,
+            "ready_for_expansion_discussion": ready_for_expansion_discussion,
+            "ready_for_formal_promotion": False,
+            "summary_line": summary_line,
+            "blocking_reasons": blocking_reasons,
+        },
+        "first_pass_result_summary": {
+            "requested_traders": list(requested_traders),
+            "completed_traders": completed_traders,
+            "failed_traders": failed_traders,
+            "minimum_pass_traders": minimum_pass_traders,
+            "isolation_breach_traders": isolation_breach_traders,
+            "completed_trader_count": int(len(completed_traders)),
+            "failed_trader_count": int(len(failed_traders)),
+            "minimum_pass_trader_count": int(len(minimum_pass_traders)),
+        },
+        "by_trader": by_trader,
+        "input_sources": {
+            "distribution_r_track_isolated_training_spec_review": spec_review_path,
+            "distribution_r_track_isolated_training_run": run_path,
+        },
+        "formal_consumers": [],
+        "ready_for_training_run": False,
+        "ready_for_runtime_profile": False,
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "formal_rl_promotion_decision",
+            "formal_rl_cutover",
+            "formal_incumbent_registry_write",
+            "formal_serving_snapshot_publish",
+            "formal_ablation_result",
+        ],
+        "next_actions": (
+            [
+                "若用户继续显式批准，先用手动隔离训练入口跑首轮 stable+trend，再刷新本读板。"
+            ]
+            if not run_payload
+            else (
+                [
+                    "当前只允许人工复核 stable+trend 隔离结果；不得把本读板直接解释成正式 RL 放行。",
+                    "若人工复核确认 stable+trend 没有明显负向方向，再讨论 opportunistic/explorer 扩圈；否则继续停留在 stable+trend 首轮研究。",
+                ]
+                if ready_for_manual_result_review
+                else [
+                    "先排查 failed trader 或 isolation boundary breach，再决定是否需要重跑首轮 stable+trend。",
+                    "在问题查清前，不要把本轮结果读成可扩圈或可正式接线。",
+                ]
+            )
+        ),
+        "artifacts": {},
+    }
+    if write:
+        payload["artifacts"] = {
+            "last_path": out_last.as_posix(),
+            "history_dir": out_hist_dir.as_posix(),
+        }
+        safe_write_json(out_last, payload)
+        safe_write_json(out_hist_dir / f"{effective_date or 'unknown'}__{utc_now_stamp()}.json", payload)
+        prune_history(out_hist_dir, int(history_keep))
+    return payload
+
+
+__all__ = [
+    "DEFAULT_HISTORY_KEEP",
+    "DEFAULT_ISOLATED_OUTPUT_ROOT",
+    "DEFAULT_OUTPUT_ROOT",
+    "DEFAULT_RUNTIME_ROOT",
+    "PRODUCER_VERSION",
+    "SCHEMA_VERSION",
+    "generate_distribution_r_track_isolated_training_result_readout",
+]

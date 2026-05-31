@@ -200,14 +200,6 @@ def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any
             "session_facts": session_facts,
         }
 
-    def _session_float(symbol: str, field: str) -> float | None:
-        return _safe_float(((session_rows.get(symbol) or {}).get("session_facts") or {}).get(field))
-
-    cyb_late = _session_float("399006.SZ", "late_session_return_30m")
-    hs300_late = _session_float("000300.SH", "late_session_return_30m")
-    cyb_vs_hs300_late_spread = (
-        float(cyb_late - hs300_late) if cyb_late is not None and hs300_late is not None else None
-    )
     ready_count = int(minute_read.get("ready_count") or 0)
     required_count = int(minute_read.get("required_count") or 0)
 
@@ -231,44 +223,29 @@ def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any
         },
         "latest_session_by_index": session_rows,
         "current_incremental_signals": {
-            "late_session_return_30m_by_index": {
-                symbol: _session_float(symbol, "late_session_return_30m")
-                for symbol in sorted(session_rows)
-            },
-            "cyb_vs_hs300_late_return_spread": cyb_vs_hs300_late_spread,
-            "intraday_max_drawdown_30m_by_index": {
-                symbol: _session_float(symbol, "intraday_max_drawdown_30m")
-                for symbol in sorted(session_rows)
-            },
-            "close_location_30m_by_index": {
-                symbol: _session_float(symbol, "close_location_30m")
-                for symbol in sorted(session_rows)
-            },
+            "status": "retired",
+            "retired_continuous_fields": [
+                "late_session_return_30m",
+                "afternoon_return_30m",
+                "intraday_max_drawdown_30m",
+                "close_location_30m",
+                "cyb_vs_hs300_late_return_spread",
+            ],
+            "reason": "local_history_review_found_low_confidence_or_noisy_continuous_30m_facts",
+            "allowed_future_shape": "sparse_high_confidence_binary_flags_with_coverage_and_precision_only",
         },
         "minimum_metric_definitions": [
             {
-                "metric_id": "late_session_return_30m_precision_recall",
-                "candidate_signal": "late_session_return_30m < threshold",
-                "target": "next_day_weak_or_high_drawdown_state",
+                "metric_id": "intraday_panic_flush_rebound_candidate_precision",
+                "candidate_signal": "sparse_extreme_panic_flush_flag",
+                "target": "broad_5d_rebound_ge_2pct",
                 "baseline": "daily_market_env_or_risk_facts_only",
             },
             {
-                "metric_id": "cyb_vs_hs300_late_return_spread_hit_rate",
-                "candidate_signal": "399006.SZ late_session_return_30m - 000300.SH late_session_return_30m < threshold",
-                "target": "growth_or_small_cap_risk_preference_weakened",
+                "metric_id": "intraday_panic_flush_rebound_fixed_threshold_stability",
+                "candidate_signal": "thresholds_frozen_on_2023_2024_and_evaluated_on_2025_2026",
+                "target": "precision_ge_0_60_with_minimum_10_hits",
                 "baseline": "daily_multi_index_read",
-            },
-            {
-                "metric_id": "intraday_max_drawdown_30m_next_day_drawdown_delta",
-                "candidate_signal": "intraday_max_drawdown_30m bucket",
-                "target": "next_day_max_drawdown",
-                "baseline": "daily_drawdown_and_volatility_facts",
-            },
-            {
-                "metric_id": "close_location_30m_low_close_risk_layering",
-                "candidate_signal": "close_location_30m low bucket",
-                "target": "next_day_risk_layer",
-                "baseline": "daily_close_return_only",
             },
         ],
         "formal_consumers": [],

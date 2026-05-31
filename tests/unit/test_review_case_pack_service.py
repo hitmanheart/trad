@@ -219,6 +219,107 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         },
     )
     _write_json(
+        tmp_path / "runtime_data" / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only",
+            "summary": {
+                "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
+                "decision_hint": "ready_for_track_specific_manual_review_only",
+                "positive_tracks": ["t_track", "r_track", "d_track"],
+                "insufficient_tracks": ["s_track"],
+                "blocker_tracks": [],
+                "caution_tracks": ["s_track"],
+                "ready_for_manual_review_tracks": ["t_track", "r_track"],
+                "formal_promotion_allowed": False,
+            },
+            "track_reviews": {
+                "t_track": {
+                    "promotion_view": "long_window_positive_but_still_research_only",
+                    "summary_line": "T轨已具备进入 formal_candidate 前的人工研究复核条件。",
+                },
+                "s_track": {
+                    "promotion_view": "positive_research_signal_but_sample_thin",
+                    "summary_line": "S轨方向偏正，但样本仍薄。",
+                },
+                "r_track": {
+                    "promotion_view": "isolated_no_write_ablation_positive_readout",
+                    "summary_line": "R轨可进入隔离设计前的人工研究复核。",
+                },
+                "d_track": {
+                    "promotion_view": "positive_research_signal_with_long_window_support",
+                    "summary_line": "D轨长窗证据已转正，但仍只允许研究复核。",
+                },
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only",
+            "claim_boundary": "pre_review_only_manual_signoff_required",
+            "review_summary": {
+                "review_status": "ready_for_manual_formal_candidate_review",
+                "recommended_usage_boundary": "formal_candidate",
+                "formal_candidate_ready": True,
+                "formal_active_ready": False,
+                "manual_signoff_required": True,
+                "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+                "blocking_reasons": [],
+            },
+            "readiness_checks": {
+                "formal_candidate_preview": {
+                    "status": "ready",
+                    "adjustment_status": "final_generated_research_only",
+                },
+                "formal_active_preview": {
+                    "status": "blocked",
+                    "adjustment_status": "baseline_only",
+                },
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "research" / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only/pre_review",
+            "claim_boundary": "formal_pre_review_only",
+            "review_summary": {
+                "review_status": "ready_for_manual_formal_explanation_review",
+                "ready_for_manual_formal_review": True,
+                "ready_for_formal_execution": False,
+                "manual_signoff_required": True,
+                "recommended_usage_boundary": "manual_formal_review_only",
+                "summary_line": "D轨已具备进入人工正式复核的只读条件。",
+                "blocking_reasons": [],
+            },
+            "readiness_checks": {
+                "phase5_d_track": {
+                    "promotion_view": "positive_research_signal_with_long_window_support",
+                },
+                "long_window_thresholds": {
+                    "replayed_window_count": 120,
+                    "actionable_window_count": 59,
+                    "delta_future_return_5d_mean": -0.0264,
+                },
+                "medium_hint_read": {
+                    "reduce_hint_dominant": True,
+                },
+            },
+        },
+    )
+    _write_json(
         tmp_path / "runtime_data" / "tmp" / "held_action_score_report_last.json",
         {
             "as_of_date": as_of,
@@ -597,6 +698,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "held_action_formal_candidate_evidence",
         "held_action_h3_independent_override_readiness",
         "held_quality_for_team_gate_shadow",
+        "distribution_phase5_gate_review",
+        "distribution_t_track_formal_pre_review",
+        "distribution_d_track_formal_pre_review",
         "score_return_calibration",
         "position_sizing_posterior",
     }
@@ -623,6 +727,21 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert appendix_meta["held_action_h3_independent_override_readiness"]["rl_feedback_policy"] == "forbid_direct_feedback"
     assert appendix_meta["held_quality_for_team_gate_shadow"]["owner_layer"] == "team_gate"
     assert appendix_meta["held_quality_for_team_gate_shadow"]["rl_feedback_policy"] == "forbid_direct_feedback"
+    assert appendix_meta["distribution_phase5_gate_review"]["owner_layer"] == "formal_evaluation"
+    assert appendix_meta["distribution_phase5_gate_review"]["owner_module"] == (
+        "zservices/preflight/distribution_phase5_gate_review_service.py"
+    )
+    assert appendix_meta["distribution_phase5_gate_review"]["rl_feedback_policy"] == "forbid_direct_feedback"
+    assert appendix_meta["distribution_t_track_formal_pre_review"]["owner_layer"] == "formal_evaluation"
+    assert appendix_meta["distribution_t_track_formal_pre_review"]["owner_module"] == (
+        "zservices/preflight/distribution_t_track_formal_pre_review_service.py"
+    )
+    assert appendix_meta["distribution_t_track_formal_pre_review"]["rl_feedback_policy"] == "forbid_direct_feedback"
+    assert appendix_meta["distribution_d_track_formal_pre_review"]["owner_layer"] == "formal_evaluation"
+    assert appendix_meta["distribution_d_track_formal_pre_review"]["owner_module"] == (
+        "zservices/preflight/distribution_d_track_formal_pre_review_service.py"
+    )
+    assert appendix_meta["distribution_d_track_formal_pre_review"]["rl_feedback_policy"] == "forbid_direct_feedback"
     current_market_env_governance = out["governance_summary"]["current_market_env_governance_summary"]
     assert current_market_env_governance["scope"] == "current_governance_fact"
     assert current_market_env_governance["feature_profile"] == "index_core_v5"
@@ -645,6 +764,27 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert repair_priority["status"] == "ready"
     assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
     assert repair_priority["priority_rows"][1]["trader_type"] == "explorer"
+    phase5_summary = out["governance_summary"]["distribution_phase5_gate_review"]
+    assert phase5_summary["status"] == "ready"
+    assert phase5_summary["decision_hint"] == "ready_for_track_specific_manual_review_only"
+    assert phase5_summary["ready_for_manual_review_tracks"] == ["t_track", "r_track"]
+    assert phase5_summary["track_review_summaries"][0]["track_id"] == "t_track"
+    t_track_pre_review = out["governance_summary"]["distribution_t_track_formal_pre_review"]
+    assert t_track_pre_review["review_status"] == "ready_for_manual_formal_candidate_review"
+    assert t_track_pre_review["recommended_usage_boundary"] == "formal_candidate"
+    assert t_track_pre_review["formal_candidate_ready"] is True
+    assert t_track_pre_review["formal_active_ready"] is False
+    assert t_track_pre_review["manual_signoff_required"] is True
+    assert t_track_pre_review["candidate_preview_status"] == "ready"
+    assert t_track_pre_review["active_preview_adjustment_status"] == "baseline_only"
+    d_track_pre_review = out["governance_summary"]["distribution_d_track_formal_pre_review"]
+    assert d_track_pre_review["review_status"] == "ready_for_manual_formal_explanation_review"
+    assert d_track_pre_review["ready_for_manual_formal_review"] is True
+    assert d_track_pre_review["ready_for_formal_execution"] is False
+    assert d_track_pre_review["manual_signoff_required"] is True
+    assert d_track_pre_review["phase5_promotion_view"] == "positive_research_signal_with_long_window_support"
+    assert d_track_pre_review["replayed_window_count"] == 120
+    assert d_track_pre_review["medium_reduce_hint_dominant"] is True
     layer1 = out["governance_summary"]["responsibility_layer_1_completion"]
     assert layer1["responsibility_layer"] == "layer_1_selector_upstream_candidate_quality"
     assert layer1["status"] == "complete_readonly_selector_responsibility_strict_money_split"
@@ -845,6 +985,15 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert str(out["input_sources"]["fix_jiaqiang_stage1_rootcause_last"]).endswith(
         "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json"
     )
+    assert str(out["input_sources"]["distribution_t_track_formal_pre_review_last"]).endswith(
+        "runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json"
+    )
+    assert str(out["input_sources"]["distribution_phase5_gate_review_last"]).endswith(
+        "runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json"
+    )
+    assert str(out["input_sources"]["distribution_d_track_formal_pre_review_last"]).endswith(
+        "runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json"
+    )
     assert str(out["input_sources"]["stock_selection_quality_last"]).endswith(
         "runtime_data/stock_selection_quality_last.json"
     )
@@ -995,6 +1144,9 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
         "held_action_formal_candidate_evidence",
         "held_action_h3_independent_override_readiness",
         "held_quality_for_team_gate_shadow",
+        "distribution_phase5_gate_review",
+        "distribution_t_track_formal_pre_review",
+        "distribution_d_track_formal_pre_review",
         "score_return_calibration",
         "position_sizing_posterior",
     ]

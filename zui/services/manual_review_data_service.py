@@ -21,6 +21,10 @@ from zservices.governance.manual_review_ack_service import (
     is_acknowledged as _is_acknowledged,
 )
 from zservices.governance.manual_review_item_ids import (
+    distribution_d_track_formal_pre_review_item_id,
+    distribution_phase5_track_manual_review_item_id,
+    distribution_r_track_isolated_training_result_item_id,
+    distribution_t_track_formal_pre_review_item_id,
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
     rl_step_c_bounded_transfer_item_id,
@@ -50,6 +54,23 @@ RL_STEP_C_EFFECTIVE_SCORES_SYSTEM_REVIEW_LAST = (
     RUNTIME_DIR / "tmp" / "rl_step_c_effective_scores_system_review_last.json"
 )
 
+# ---- Distribution risk tracks: research-only manual review prompts ----
+DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST = (
+    RUNTIME_DIR / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json"
+)
+DISTRIBUTION_D_TRACK_FORMAL_PRE_REVIEW_LAST = (
+    RUNTIME_DIR / "research" / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json"
+)
+DISTRIBUTION_PHASE5_GATE_REVIEW_LAST = (
+    RUNTIME_DIR / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json"
+)
+DISTRIBUTION_R_TRACK_ISOLATED_TRAINING_RESULT_READOUT_LAST = (
+    RUNTIME_DIR
+    / "research"
+    / "distribution_r_track"
+    / "distribution_r_track_isolated_training_result_readout_last.json"
+)
+
 # ---- Paper lane: TradingPolicy 自动进化（强流程：必须人工 ack 才可 apply） ----
 PAPER_AUTO_EVOLUTION_LAST = RUNTIME_DIR / "paper_active" / "paper_auto_evolution_last.json"
 
@@ -66,6 +87,12 @@ _TRADER_LABELS: dict[str, str] = {
     "opportunistic": "机会席位",
     "explorer": "探索席位",
 }
+_DISTRIBUTION_TRACK_LABELS: dict[str, str] = {
+    "t_track": "T轨",
+    "s_track": "S轨",
+    "r_track": "R轨",
+    "d_track": "D轨",
+}
 
 
 def _label_trader(trader: Any) -> str:
@@ -77,6 +104,11 @@ def _clean_string_list(raw: Any) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def _label_distribution_track(track_id: Any) -> str:
+    key = str(track_id or "").strip().lower()
+    return _DISTRIBUTION_TRACK_LABELS.get(key, key or "未知轨")
 
 
 @dataclass(frozen=True)
@@ -419,6 +451,159 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                         f"ack 仅表示 {ack_meaning}；"
                         f"不得误读为 {must_not_text}；"
                         "不得把本项 ack 解读成删除 effective_scores、改订单/仓位或放权 RL 主线。"
+                    ),
+                )
+            )
+
+    # 9) T轨 formal pre-review：已具备进入 formal_candidate 的人工复核条件
+    t_track_pre_review = _read_json(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST)
+    if isinstance(t_track_pre_review, dict) and t_track_pre_review:
+        review = (
+            t_track_pre_review.get("review_summary")
+            if isinstance(t_track_pre_review.get("review_summary"), dict)
+            else {}
+        )
+        if (
+            str(review.get("review_status") or "").strip()
+            == "ready_for_manual_formal_candidate_review"
+            and bool(review.get("formal_candidate_ready"))
+            and bool(review.get("manual_signoff_required"))
+        ):
+            updated = str(t_track_pre_review.get("generated_at") or "").strip() or _safe_mtime_iso(
+                DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST
+            )
+            items.append(
+                ManualReviewItem(
+                    item_id=distribution_t_track_formal_pre_review_item_id(t_track_pre_review),
+                    title="T轨 formal pre-review 待人工签出复核",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="trading_plan",
+                    summary=(
+                        str(review.get("summary_line") or "").strip()
+                        or "T轨已具备进入 formal_candidate 的人工复核条件。"
+                    ),
+                    detail_hint=str(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
+                    action_hint=(
+                        "建议：进入“交易计划”页查看 T轨 formal pre-review 摘要；"
+                        "当前只允许人工签出 formal_candidate，不允许把本提醒读成 formal_active 自动放行。"
+                    ),
+                )
+            )
+
+    # 10) D轨 formal pre-review：已具备进入人工正式复核的解释层条件
+    d_track_pre_review = _read_json(DISTRIBUTION_D_TRACK_FORMAL_PRE_REVIEW_LAST)
+    if isinstance(d_track_pre_review, dict) and d_track_pre_review:
+        review = (
+            d_track_pre_review.get("review_summary")
+            if isinstance(d_track_pre_review.get("review_summary"), dict)
+            else {}
+        )
+        if bool(review.get("ready_for_manual_formal_review")) and bool(review.get("manual_signoff_required")):
+            updated = str(d_track_pre_review.get("generated_at") or "").strip() or _safe_mtime_iso(
+                DISTRIBUTION_D_TRACK_FORMAL_PRE_REVIEW_LAST
+            )
+            items.append(
+                ManualReviewItem(
+                    item_id=distribution_d_track_formal_pre_review_item_id(d_track_pre_review),
+                    title="D轨 formal pre-review 待人工解释复核",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="rl_research",
+                    summary=(
+                        str(review.get("summary_line") or "").strip()
+                        or "D轨已具备进入人工正式复核的只读条件。"
+                    ),
+                    detail_hint=str(DISTRIBUTION_D_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
+                    action_hint=(
+                        "建议：进入“RL研究专项”页查看 D轨 formal pre-review；"
+                        "当前只允许把它作为人工解释层复核输入，不允许直接接 held/exit 正式执行链。"
+                    ),
+                )
+            )
+
+    # 11) R轨 isolated training result readout：首轮隔离训练结果待人工复核
+    r_track_result = _read_json(DISTRIBUTION_R_TRACK_ISOLATED_TRAINING_RESULT_READOUT_LAST)
+    if isinstance(r_track_result, dict) and r_track_result:
+        review = (
+            r_track_result.get("review_summary")
+            if isinstance(r_track_result.get("review_summary"), dict)
+            else {}
+        )
+        if bool(review.get("ready_for_manual_result_review")):
+            updated = str(r_track_result.get("generated_at") or "").strip() or _safe_mtime_iso(
+                DISTRIBUTION_R_TRACK_ISOLATED_TRAINING_RESULT_READOUT_LAST
+            )
+            ready_for_expansion = bool(review.get("ready_for_expansion_discussion"))
+            items.append(
+                ManualReviewItem(
+                    item_id=distribution_r_track_isolated_training_result_item_id(r_track_result),
+                    title="R轨 isolated training result 待人工复核",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="rl_research",
+                    summary=(
+                        str(review.get("summary_line") or "").strip()
+                        or "R轨首轮 isolated training result 已具备人工复核条件。"
+                    ),
+                    detail_hint=str(DISTRIBUTION_R_TRACK_ISOLATED_TRAINING_RESULT_READOUT_LAST).replace(
+                        "\\", "/"
+                    ),
+                    action_hint=(
+                        "建议：进入“RL研究专项”页查看 stable/trend 隔离结果与隔离边界；"
+                        + (
+                            "当前可以讨论是否扩圈，但仍不得读成正式 RL promotion/cutover。"
+                            if ready_for_expansion
+                            else "当前只允许人工结果复核，不得读成正式 RL promotion/cutover。"
+                        )
+                    ),
+                )
+            )
+
+    # 12) Phase 5 分轨门槛：已具备下一步人工研究复核条件的轨
+    phase5_gate_review = _read_json(DISTRIBUTION_PHASE5_GATE_REVIEW_LAST)
+    if isinstance(phase5_gate_review, dict) and phase5_gate_review:
+        summary = (
+            phase5_gate_review.get("summary")
+            if isinstance(phase5_gate_review.get("summary"), dict)
+            else {}
+        )
+        track_reviews = (
+            phase5_gate_review.get("track_reviews")
+            if isinstance(phase5_gate_review.get("track_reviews"), dict)
+            else {}
+        )
+        ready_tracks = _clean_string_list(summary.get("ready_for_manual_review_tracks"))
+        for track_id in ready_tracks:
+            track_review = track_reviews.get(track_id) if isinstance(track_reviews.get(track_id), dict) else {}
+            track_label = _label_distribution_track(track_id)
+            updated = str(phase5_gate_review.get("generated_at") or "").strip() or _safe_mtime_iso(
+                DISTRIBUTION_PHASE5_GATE_REVIEW_LAST
+            )
+            summary_line = str(track_review.get("summary_line") or "").strip() or str(summary.get("summary_line") or "").strip()
+            promotion_view = str(track_review.get("promotion_view") or "").strip()
+            items.append(
+                ManualReviewItem(
+                    item_id=distribution_phase5_track_manual_review_item_id(
+                        payload=phase5_gate_review,
+                        track_id=track_id,
+                    ),
+                    title=f"Phase 5：{track_label} 待人工研究复核",
+                    status="pending",
+                    severity="warning",
+                    updated_at_utc=updated,
+                    page_key="promotion_review",
+                    summary=(
+                        f"{summary_line or f'{track_label} 已具备进入下一步人工研究复核的条件。'}"
+                        + (f"（promotion_view={promotion_view}）" if promotion_view else "")
+                    ),
+                    detail_hint=str(DISTRIBUTION_PHASE5_GATE_REVIEW_LAST).replace("\\", "/"),
+                    action_hint=(
+                        "建议：进入“晋升审核”页查看 Phase 5 分轨门槛摘要；"
+                        "当前只允许人工判断是否进入下一步研究复核，不允许把本提醒读成正式晋级、正式放行或自动接线。"
                     ),
                 )
             )

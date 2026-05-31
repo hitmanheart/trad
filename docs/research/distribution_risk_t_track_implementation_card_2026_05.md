@@ -139,6 +139,7 @@
     - 只回答“当前是否具备进入 `formal_candidate` 的人工复核条件”
     - 不自动切 `default`
     - 不替代人工签出
+    - 已接入人工审核中心 pending 提示，避免只在交易计划页里才能看到待签出状态
   - `2026-05-31` 已补 `TRADER_PLAN_EXPORT` 执行端 `formal_active` 护栏：
     - 请求 `formal_active` 时必须同时满足：
       - `distribution_t_track_formal_pre_review_last.review_status = ready_for_manual_formal_candidate_review`

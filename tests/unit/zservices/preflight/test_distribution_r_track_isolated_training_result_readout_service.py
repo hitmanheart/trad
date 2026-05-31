@@ -1,0 +1,191 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_distribution_r_track_isolated_training_result_readout_service.py
+文件名：test_distribution_r_track_isolated_training_result_readout_service.py
+文件职责：验证 `P2-R1` isolated training result readout 会只读汇总首轮隔离训练结果，并继续守住 formal boundary。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.distribution_r_track_isolated_training_result_readout_service import (
+    PRODUCER_VERSION,
+    SCHEMA_VERSION,
+    generate_distribution_r_track_isolated_training_result_readout,
+)
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _completed_manifest(*, trader: str, isolated_root: Path, quality_gate_passed: bool) -> dict[str, Any]:
+    return {
+        "status": "completed",
+        "metadata": {
+            "training_mode": "scratch",
+            "compare_score": 0.12,
+            "compare_summary": {
+                "quality_gate_passed": quality_gate_passed,
+                "status": "ready",
+            },
+            "promotion_decision": {
+                "decision": "keep_incumbent",
+                "reason": "" if quality_gate_passed else "challenger_quality_gate_failed",
+                "promoted": False,
+            },
+            "registry_write_skipped": True,
+            "registry_write_skip_reason": "registry_write_disabled",
+            "registry_write_gate": {"allowed": False, "reason": "registry_write_disabled"},
+            "serving_model_snapshots": {
+                "status": "skipped",
+                "reason": "registry_write_disabled",
+                "trader_type": trader,
+            },
+            "bootstrap_incumbent_registry_path": (
+                isolated_root / "trader_rl_bootstrap_incumbent_registry.json"
+            ).as_posix(),
+        },
+        "metrics": {
+            "eval": {
+                "profitability_after_fee": 0.018 if quality_gate_passed else 0.001,
+                "risk_adjusted_return_mean": 0.72 if quality_gate_passed else 0.45,
+                "max_drawdown_mean": -0.10 if quality_gate_passed else -0.18,
+                "turnover_cost_ratio": 0.0042 if quality_gate_passed else 0.0061,
+            },
+            "quality_gate": {
+                "passed": quality_gate_passed,
+                "reasons": [] if quality_gate_passed else ["profitability_after_fee_below_gate"],
+            },
+            "compare": {
+                "challenger_summary": {
+                    "quality_gate_passed": quality_gate_passed,
+                },
+                "promotion_decision": {
+                    "decision": "keep_incumbent",
+                    "reason": "" if quality_gate_passed else "challenger_quality_gate_failed",
+                    "promoted": False,
+                },
+            },
+        },
+    }
+
+
+def test_generate_distribution_r_track_isolated_training_result_readout_waits_for_run(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_spec_review_last.json",
+        {
+            "status": "isolated_training_spec_ready",
+            "shadow_run_preflight_readiness": {
+                "status": "manual_isolated_run_approval_prereqs_ready",
+            },
+        },
+    )
+
+    out = generate_distribution_r_track_isolated_training_result_readout(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        isolated_output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        as_of_date="2026-05-30",
+        write=False,
+    )
+
+    assert out["schema_version"] == SCHEMA_VERSION
+    assert out["producer_version"] == PRODUCER_VERSION
+    assert out["status"] == "waiting_isolated_training_run"
+    assert out["review_summary"]["ready_for_manual_result_review"] is False
+    assert "isolated_training_run_missing" in out["review_summary"]["blocking_reasons"]
+    assert out["first_pass_result_summary"]["requested_traders"] == ["stable", "trend"]
+
+
+def test_generate_distribution_r_track_isolated_training_result_readout_reads_completed_isolated_run(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_spec_review_last.json",
+        {
+            "status": "isolated_training_spec_ready",
+            "shadow_run_preflight_readiness": {
+                "status": "manual_isolated_run_approval_prereqs_ready",
+            },
+        },
+    )
+
+    results_by_trader: dict[str, Any] = {}
+    for trader in ("stable", "trend"):
+        manifest_path = isolated_root / "training_runs" / f"rl_{trader}_demo" / "manifest.json"
+        history_path = isolated_root / "training_history.json"
+        _write_json(
+            manifest_path,
+            _completed_manifest(trader=trader, isolated_root=isolated_root, quality_gate_passed=True),
+        )
+        results_by_trader[trader] = {
+            "success": True,
+            "run_id": f"rl_{trader}_demo",
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+        }
+
+    _write_json(
+        isolated_root / "distribution_r_track_isolated_training_run_last.json",
+        {
+            "status": "completed",
+            "as_of_date": "2026-05-30",
+            "requested_traders": ["stable", "trend"],
+            "isolated_output_root": isolated_root.as_posix(),
+            "model_artifact_root": (isolated_root / "model_artifacts").as_posix(),
+            "run_receipt_root": (isolated_root / "tmp" / "run_receipts").as_posix(),
+            "formal_boundary": {
+                "registry_write_enabled": False,
+                "disable_incumbent_resolution": True,
+                "formal_training_history_written": False,
+                "formal_training_batch_written": False,
+                "formal_incumbent_registry_written": False,
+                "formal_serving_snapshot_written": False,
+            },
+            "results_by_trader": results_by_trader,
+        },
+    )
+
+    out = generate_distribution_r_track_isolated_training_result_readout(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        isolated_output_root=isolated_root,
+        as_of_date="2026-05-30",
+        write=True,
+    )
+
+    assert out["status"] == "ready_for_manual_expansion_discussion"
+    review = out["review_summary"]
+    assert review["ready_for_manual_result_review"] is True
+    assert review["ready_for_expansion_discussion"] is True
+    summary = out["first_pass_result_summary"]
+    assert summary["completed_traders"] == ["stable", "trend"]
+    assert summary["failed_trader_count"] == 0
+    stable = out["by_trader"]["stable"]
+    assert stable["isolation_boundary_preserved"] is True
+    assert stable["quality_gate_passed"] is True
+    assert stable["compare_quality_gate_passed"] is True
+    assert stable["metrics"]["profitability_after_fee"] == 0.018
+    assert stable["registry_write_skip_reason"] == "registry_write_disabled"
+    assert stable["serving_model_snapshots"]["status"] == "skipped"
+    assert (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    ).exists()

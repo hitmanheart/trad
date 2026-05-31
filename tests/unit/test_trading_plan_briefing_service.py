@@ -810,6 +810,69 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only",
+            "claim_boundary": "pre_review_only_manual_signoff_required",
+            "review_summary": {
+                "review_status": "ready_for_manual_formal_candidate_review",
+                "recommended_usage_boundary": "formal_candidate",
+                "formal_candidate_ready": True,
+                "formal_active_ready": False,
+                "manual_signoff_required": True,
+                "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+                "blocking_reasons": [],
+            },
+            "readiness_checks": {
+                "formal_candidate_preview": {
+                    "status": "ready",
+                    "adjustment_status": "final_generated_research_only",
+                },
+                "formal_active_preview": {
+                    "status": "blocked",
+                    "adjustment_status": "baseline_only",
+                },
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "test" / "research" / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
+        {
+            "status": "ready",
+            "as_of_date": as_of,
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only/pre_review",
+            "claim_boundary": "formal_pre_review_only",
+            "review_summary": {
+                "review_status": "ready_for_manual_formal_explanation_review",
+                "ready_for_manual_formal_review": True,
+                "ready_for_formal_execution": False,
+                "manual_signoff_required": True,
+                "recommended_usage_boundary": "manual_formal_review_only",
+                "summary_line": "D轨已具备进入人工正式复核的只读条件。",
+                "blocking_reasons": [],
+            },
+            "readiness_checks": {
+                "phase5_d_track": {
+                    "promotion_view": "positive_research_signal_with_long_window_support",
+                },
+                "long_window_thresholds": {
+                    "replayed_window_count": 120,
+                    "actionable_window_count": 59,
+                    "delta_future_return_5d_mean": -0.0264,
+                },
+                "medium_hint_read": {
+                    "reduce_hint_dominant": True,
+                },
+            },
+        },
+    )
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=True)
 
@@ -880,6 +943,29 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert "orders" in theme_structure["forbidden_uses"]
     assert str(out["input_sources"]["theme_structure_research_readout"]).endswith(
         "runtime_data/tmp/theme_structure_research_readout_last.json"
+    )
+    t_track_pre_review = out["distribution_t_track_formal_pre_review"]
+    assert t_track_pre_review["review_status"] == "ready_for_manual_formal_candidate_review"
+    assert t_track_pre_review["recommended_usage_boundary"] == "formal_candidate"
+    assert t_track_pre_review["formal_candidate_ready"] is True
+    assert t_track_pre_review["formal_active_ready"] is False
+    assert t_track_pre_review["manual_signoff_required"] is True
+    assert t_track_pre_review["candidate_preview_status"] == "ready"
+    assert t_track_pre_review["active_preview_adjustment_status"] == "baseline_only"
+    assert str(out["input_sources"]["distribution_t_track_formal_pre_review"]).endswith(
+        "runtime_data/test/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json"
+    )
+    d_track_pre_review = out["distribution_d_track_formal_pre_review"]
+    assert d_track_pre_review["review_status"] == "ready_for_manual_formal_explanation_review"
+    assert d_track_pre_review["ready_for_manual_formal_review"] is True
+    assert d_track_pre_review["ready_for_formal_execution"] is False
+    assert d_track_pre_review["manual_signoff_required"] is True
+    assert d_track_pre_review["phase5_promotion_view"] == "positive_research_signal_with_long_window_support"
+    assert d_track_pre_review["replayed_window_count"] == 120
+    assert d_track_pre_review["actionable_window_count"] == 59
+    assert d_track_pre_review["medium_reduce_hint_dominant"] is True
+    assert str(out["input_sources"]["distribution_d_track_formal_pre_review"]).endswith(
+        "runtime_data/test/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json"
     )
     repair_priority = out["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"

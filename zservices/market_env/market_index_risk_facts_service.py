@@ -256,12 +256,6 @@ def _minute_30m_latest_session_before_asof(
     return [row for row in before if str(row.get("date") or "") == latest_date]
 
 
-def _return_from_rows(first_close: float | None, last_close: float | None) -> float | None:
-    if first_close is None or last_close is None or first_close <= 0.0:
-        return None
-    return float(last_close / first_close - 1.0)
-
-
 def _minute_30m_session_facts(
     rows: list[dict[str, Any]],
     *,
@@ -277,48 +271,21 @@ def _minute_30m_session_facts(
             "no_behavior_change": True,
         }
 
-    first_close = _safe_float(session[0].get("close"))
-    last_close = _safe_float(session[-1].get("close"))
-    highs = [_safe_float(row.get("high")) for row in session]
-    lows = [_safe_float(row.get("low")) for row in session]
-    valid_highs = [float(value) for value in highs if value is not None and value > 0.0]
-    valid_lows = [float(value) for value in lows if value is not None and value > 0.0]
-    session_high = max(valid_highs) if valid_highs else None
-    session_low = min(valid_lows) if valid_lows else None
-
-    late_rows = session[-2:] if len(session) >= 2 else session
-    afternoon_rows = session[len(session) // 2 :]
-    late_session_return = _return_from_rows(
-        _safe_float(late_rows[0].get("close")) if late_rows else None,
-        _safe_float(late_rows[-1].get("close")) if late_rows else None,
-    )
-    afternoon_return = _return_from_rows(
-        _safe_float(afternoon_rows[0].get("close")) if afternoon_rows else None,
-        _safe_float(afternoon_rows[-1].get("close")) if afternoon_rows else None,
-    )
-    intraday_max_drawdown = None
-    if session_high is not None and session_low is not None and session_high > 0.0:
-        intraday_max_drawdown = float(session_low / session_high - 1.0)
-
-    close_location = None
-    if (
-        last_close is not None
-        and session_high is not None
-        and session_low is not None
-        and session_high > session_low
-    ):
-        close_location = float((last_close - session_low) / (session_high - session_low))
-
     return {
         "status": "ready",
         "session_date": str(session[-1].get("date") or ""),
         "latest_trade_time": str(session[-1].get("trade_time") or ""),
         "bar_count": len(session),
-        "session_return_30m": _return_from_rows(first_close, last_close),
-        "late_session_return_30m": late_session_return,
-        "afternoon_return_30m": afternoon_return,
-        "intraday_max_drawdown_30m": intraday_max_drawdown,
-        "close_location_30m": close_location,
+        "continuous_session_facts_status": "retired",
+        "retired_continuous_fields": [
+            "session_return_30m",
+            "late_session_return_30m",
+            "afternoon_return_30m",
+            "intraday_max_drawdown_30m",
+            "close_location_30m",
+        ],
+        "retirement_reason": "local_history_review_found_low_confidence_or_noisy_continuous_30m_facts",
+        "allowed_future_shape": "sparse_high_confidence_binary_flags_with_coverage_and_precision_only",
         "facts_only": True,
         "no_behavior_change": True,
     }
@@ -606,10 +573,8 @@ def build_market_index_risk_facts(
             "volatility.volatility_60d",
             "amount.amount_percentile_20d",
             "amount.amount_percentile_60d",
-            "index_minute_30m_read.session_facts.late_session_return_30m",
-            "index_minute_30m_read.session_facts.afternoon_return_30m",
-            "index_minute_30m_read.session_facts.intraday_max_drawdown_30m",
-            "index_minute_30m_read.session_facts.close_location_30m",
+            "index_minute_30m_read.session_facts.continuous_session_facts_status",
+            "index_minute_30m_read.session_facts.retired_continuous_fields",
         ],
         "claim_boundary": (
             "facts-only 市场价格事实；第一阶段不写 latest/history/manifest，不接调度，"

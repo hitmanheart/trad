@@ -68,7 +68,55 @@
      - 不改正式 `observation / reward / action / label / serving`
      - 不改正式 `latest / history / manifest / incumbent registry`
 8. 下一步重点应放在：
-   - 只有当 `isolated_training_spec_review.status=isolated_training_spec_ready` 且用户显式批准时，才补 isolated runtime / writer
+   - `2026-05-31` 已补 isolated runtime / writer 最小 research-only 骨架：
+     - `zservices/preflight/distribution_r_track_isolated_training_runtime_service.py`
+   - `2026-05-31` 已补手动隔离训练 launcher：
+     - `tools/run_distribution_r_track_isolated_training.py`
+   - `2026-05-31` 已补隔离训练结果读板：
+     - `zservices/preflight/distribution_r_track_isolated_training_result_readout_service.py`
+     - 已接入 `RL研究专项` 只读白名单与页面展示
+   - 当前 runtime / writer 只允许写：
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_last.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_observation_runtime_history/*.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_last.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_manifest_history/*.json`
+   - 当前手动隔离训练 launcher 只允许写：
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_last.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/distribution_r_track_isolated_training_run_history/*.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_runs/<run_id>/manifest.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/training_history.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/rl_training_progress/*.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/tmp/run_receipts/*.json`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/models/*`
+     - `runtime_data/tmp/rl_distribution_risk_isolated_training/model_artifacts/metadata/*`
+   - 当前隔离训练结果读板只允许写：
+     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json`
+     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_history/*.json`
+   - 当 `ready_for_manual_result_review=true` 时，已接入人工审核中心 pending 提示，避免只在 `RL研究专项` 页面里人工盯结果
+   - runtime / writer 最小字段必须包含：
+     - `baseline_observation_schema_version`
+     - `candidate_observation_schema_version_draft`
+     - `candidate_feature_set_id_draft`
+     - `recommended_feature_names`
+     - `rollback_observation_schema_version`
+     - `validation_scope_traders`
+     - `source_no_write_readout_path`
+     - `source_spec_review_path`
+     - `source_observation_candidate_path`
+   - 即使 runtime / writer 已落地，也只代表 research-only 隔离运行骨架已齐；
+     - `ready_for_runtime_profile=false`
+     - `ready_for_training_run=false`
+     - `ready_for_formal_promotion=false`
+   - 手动隔离训练 launcher 固定边界：
+     - 只允许首轮 `stable + trend`
+     - 固定 `registry_write_enabled=false`
+     - 固定 `disable_incumbent_resolution=true`
+     - 固定把模型 artifact 与 run receipt 都锁进隔离根
+     - 不允许写正式 `training_history / rl_training_batch_last / incumbent registry / serving snapshot`
+   - 隔离训练结果读板固定边界：
+     - 只回答“结果是否齐、隔离边界是否仍成立、当前是否值得进入人工结果复核/扩圈讨论”
+     - 不得读成正式 RL promotion / cutover
+   - 下一步若用户继续显式批准，才允许用 `scheduler_iofast` 跑首轮 `stable + trend` 隔离对照；跑完应直接刷新 `isolated_training_result_readout`
    - 不直接改正式 `observation / reward / action / label / serving`
    - 先验证隔离训练对照价值，再决定是否补第二轮事实特征或进入版本化 RL observation 候选设计。
 

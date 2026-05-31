@@ -311,6 +311,79 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
         tmp_path
         / "runtime_data"
         / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json",
+        {
+            "status": "ready_for_manual_result_review",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only/result_readout",
+            "claim_boundary": "isolated_training_result_readout_only",
+            "review_summary": {
+                "review_status": "ready_for_manual_result_review",
+                "ready_for_manual_result_review": True,
+                "ready_for_expansion_discussion": False,
+                "ready_for_formal_promotion": False,
+                "summary_line": "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，但暂不建议直接扩圈。",
+                "blocking_reasons": [],
+            },
+            "first_pass_result_summary": {
+                "requested_traders": ["stable", "trend"],
+                "completed_traders": ["stable", "trend"],
+                "failed_traders": [],
+                "minimum_pass_traders": ["stable"],
+                "isolation_breach_traders": [],
+                "completed_trader_count": 2,
+                "failed_trader_count": 0,
+                "minimum_pass_trader_count": 1,
+            },
+            "by_trader": {
+                "stable": {
+                    "success": True,
+                    "manifest_status": "completed",
+                    "isolation_boundary_preserved": True,
+                    "minimum_pass_conditions_met": True,
+                    "quality_gate_passed": True,
+                    "compare_quality_gate_passed": True,
+                    "promotion_decision": {"decision": "keep_incumbent"},
+                    "registry_write_skip_reason": "registry_write_disabled",
+                    "serving_model_snapshots": {"status": "skipped"},
+                    "metrics": {
+                        "profitability_after_fee": 0.018,
+                        "risk_adjusted_return_mean": 0.72,
+                        "max_drawdown_mean": -0.10,
+                        "turnover_cost_ratio": 0.0042,
+                    },
+                },
+                "trend": {
+                    "success": True,
+                    "manifest_status": "completed",
+                    "isolation_boundary_preserved": True,
+                    "minimum_pass_conditions_met": False,
+                    "quality_gate_passed": True,
+                    "compare_quality_gate_passed": False,
+                    "promotion_decision": {"decision": "keep_incumbent"},
+                    "registry_write_skip_reason": "registry_write_disabled",
+                    "serving_model_snapshots": {"status": "skipped"},
+                    "metrics": {
+                        "profitability_after_fee": 0.005,
+                        "risk_adjusted_return_mean": 0.41,
+                        "max_drawdown_mean": -0.14,
+                        "turnover_cost_ratio": 0.0061,
+                    },
+                },
+            },
+            "must_not_read_as": ["formal_rl_promotion_decision", "formal_rl_cutover"],
+            "next_actions": [
+                "当前只允许人工复核 stable+trend 隔离结果；不得把本读板直接解释成正式 RL 放行。",
+                "若人工复核确认 stable+trend 没有明显负向方向，再讨论 opportunistic/explorer 扩圈；否则继续停留在 stable+trend 首轮研究。",
+            ],
+        },
+    )
+    _write_json(
+        tmp_path
+        / "runtime_data"
+        / "research"
         / "distribution_d_track"
         / "distribution_d_track_formal_pre_review_last.json",
         {
@@ -352,7 +425,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert out["rl_input_boundary"]["retained_now"] == ["held_keep", "held_reduce"]
 
     whitelist_rows = out["whitelist_rows"]
-    assert len(whitelist_rows) == 11
+    assert len(whitelist_rows) == 12
     assert whitelist_rows[0]["来源"] == "review_case_pack"
     assert whitelist_rows[0]["边界"] == "research_only"
     assert whitelist_rows[0]["Owner"] == "zservices/preflight/review_case_pack_service.py"
@@ -369,8 +442,10 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert whitelist_rows[8]["边界"] == "research_only/no_write_ablation"
     assert whitelist_rows[9]["来源"] == "distribution R-track isolated training spec review"
     assert whitelist_rows[9]["边界"] == "research_only/spec_review"
-    assert whitelist_rows[10]["来源"] == "distribution D-track formal pre-review"
-    assert whitelist_rows[10]["边界"] == "research_only/pre_review"
+    assert whitelist_rows[10]["来源"] == "distribution R-track isolated training result readout"
+    assert whitelist_rows[10]["边界"] == "research_only/isolated_training_result_readout"
+    assert whitelist_rows[11]["来源"] == "distribution D-track formal pre-review"
+    assert whitelist_rows[11]["边界"] == "research_only/pre_review"
 
     review_rows = out["step_c_review_rows"]
     assert [row["字段"] for row in review_rows] == [
@@ -439,6 +514,23 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert r_spec_cards[0]["first_pass_traders"] == "stable、trend"
     assert r_spec_cards[0]["expansion_traders"] == "opportunistic、explorer"
     assert r_spec_cards[0]["candidate_implementation_ready"] is False
+    r_result_cards = out["distribution_r_track_isolated_training_result_cards"]
+    assert len(r_result_cards) == 1
+    assert r_result_cards[0]["status"] == "ready_for_manual_result_review"
+    assert r_result_cards[0]["ready_for_manual_result_review"] is True
+    assert r_result_cards[0]["ready_for_expansion_discussion"] is False
+    assert r_result_cards[0]["formal_use_allowed"] is False
+    assert r_result_cards[0]["requested_traders"] == "stable、trend"
+    assert r_result_cards[0]["minimum_pass_traders"] == "stable"
+    assert r_result_cards[0]["must_not_read_as"] == "formal_rl_promotion_decision、formal_rl_cutover"
+    trader_rows = r_result_cards[0]["trader_rows"]
+    assert len(trader_rows) == 2
+    assert trader_rows[0]["trader_type"] == "stable"
+    assert trader_rows[0]["quality_gate_passed"] == "是"
+    assert trader_rows[0]["profitability_after_fee"] == "0.0180"
+    assert trader_rows[1]["trader_type"] == "trend"
+    assert trader_rows[1]["compare_quality_gate_passed"] == "否"
+    assert trader_rows[1]["minimum_pass_conditions_met"] == "否"
     d_pre_review_cards = out["distribution_d_track_formal_pre_review_cards"]
     assert len(d_pre_review_cards) == 1
     assert d_pre_review_cards[0]["review_status"] == "ready_for_manual_formal_explanation_review"

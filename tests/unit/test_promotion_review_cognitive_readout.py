@@ -57,7 +57,44 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
                         "calibrated_low_confidence_rate_mean": 0.19,
                         "confidence_overconfidence_rate_mean": 0.02,
                     },
-                }
+                },
+                "distribution_t_track_formal_pre_review": {
+                    "review_status": "ready_for_manual_formal_candidate_review",
+                    "recommended_usage_boundary": "formal_candidate",
+                    "formal_candidate_ready": True,
+                    "manual_signoff_required": True,
+                    "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+                    "blocking_reasons": [],
+                },
+                "distribution_d_track_formal_pre_review": {
+                    "review_status": "ready_for_manual_formal_explanation_review",
+                    "recommended_usage_boundary": "manual_formal_review_only",
+                    "ready_for_manual_formal_review": True,
+                    "manual_signoff_required": True,
+                    "summary_line": "D轨已具备进入人工正式复核的只读条件。",
+                    "blocking_reasons": [],
+                },
+                "distribution_phase5_gate_review": {
+                    "status": "ready",
+                    "decision_hint": "ready_for_track_specific_manual_review_only",
+                    "summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
+                    "positive_tracks": ["t_track", "r_track"],
+                    "blocker_tracks": [],
+                    "caution_tracks": ["s_track"],
+                    "ready_for_manual_review_tracks": ["t_track", "r_track"],
+                    "track_review_summaries": [
+                        {
+                            "track_id": "t_track",
+                            "promotion_view": "long_window_positive_but_still_research_only",
+                            "summary_line": "T轨已具备进入 formal_candidate 前的人工研究复核条件。",
+                        },
+                        {
+                            "track_id": "r_track",
+                            "promotion_view": "isolated_no_write_ablation_positive_readout",
+                            "summary_line": "R轨可进入隔离设计前的人工研究复核。",
+                        },
+                    ],
+                },
             },
         },
     )
@@ -154,6 +191,12 @@ def test_promotion_review_loaders_prefer_matching_history_by_window_end(
     assert out["governance_market_env_model_feature_count"] == 16
     assert out["governance_market_env_model_version_id"] == "market_env_demo_v5"
     assert out["governance_market_env_semantic_agreement_rate_mean"] == 0.31
+    assert out["governance_t_track_review_status"] == "ready_for_manual_formal_candidate_review"
+    assert out["governance_t_track_recommended_usage_boundary"] == "formal_candidate"
+    assert out["governance_d_track_review_status"] == "ready_for_manual_formal_explanation_review"
+    assert out["governance_d_track_recommended_usage_boundary"] == "manual_formal_review_only"
+    assert out["governance_phase5_decision_hint"] == "ready_for_track_specific_manual_review_only"
+    assert out["governance_phase5_ready_for_manual_review_tracks"] == ["t_track", "r_track"]
     assert "review_case_pack_history" in str(out["review_case_pack_path"])
     assert "review_memory_history" in str(out["review_memory_path"])
     assert "strategy_quality_history" in str(out["strategy_quality_path"])
@@ -215,6 +258,37 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
             "governance_market_env_turn_capture_rate_mean": 0.22,
             "governance_market_env_calibrated_low_confidence_rate_mean": 0.19,
             "governance_market_env_confidence_overconfidence_rate_mean": 0.02,
+            "governance_t_track_review_status": "ready_for_manual_formal_candidate_review",
+            "governance_t_track_recommended_usage_boundary": "formal_candidate",
+            "governance_t_track_formal_candidate_ready": True,
+            "governance_t_track_manual_signoff_required": True,
+            "governance_t_track_summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+            "governance_t_track_blocking_reasons": [],
+            "governance_d_track_review_status": "ready_for_manual_formal_explanation_review",
+            "governance_d_track_recommended_usage_boundary": "manual_formal_review_only",
+            "governance_d_track_ready_for_manual_formal_review": True,
+            "governance_d_track_manual_signoff_required": True,
+            "governance_d_track_summary_line": "D轨已具备进入人工正式复核的只读条件。",
+            "governance_d_track_blocking_reasons": [],
+            "governance_phase5_status": "ready",
+            "governance_phase5_decision_hint": "ready_for_track_specific_manual_review_only",
+            "governance_phase5_summary_line": "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。",
+            "governance_phase5_positive_tracks": ["t_track", "r_track"],
+            "governance_phase5_blocker_tracks": [],
+            "governance_phase5_caution_tracks": ["s_track"],
+            "governance_phase5_ready_for_manual_review_tracks": ["t_track", "r_track"],
+            "governance_phase5_track_review_summaries": [
+                {
+                    "track_id": "t_track",
+                    "promotion_view": "long_window_positive_but_still_research_only",
+                    "summary_line": "T轨已具备进入 formal_candidate 前的人工研究复核条件。",
+                },
+                {
+                    "track_id": "r_track",
+                    "promotion_view": "isolated_no_write_ablation_positive_readout",
+                    "summary_line": "R轨可进入隔离设计前的人工研究复核。",
+                },
+            ],
         }
     )
 
@@ -234,6 +308,23 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["governance_market_env_metric_line"] == "- 当前治理关键指标：语义一致率=31.00%；转折捕获=22.00%；校准后低置信度=19.00%；过度自信=2.00%"
     assert display["governance_market_env_boundary_line"] == "- 边界说明：只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。"
     assert display["governance_market_env_source_line"] == "- 数据来源：pointer=runtime_data/market_env_daily_facts_last.json；generated_at=2026-03-07T10:00:00+00:00"
+    assert display["distribution_phase5_header"] == "- Phase 5 分轨门槛摘要（只读）："
+    assert display["distribution_phase5_summary_line"] == (
+        "- Phase 5 当前结论：status=ready；decision_hint=ready_for_track_specific_manual_review_only；"
+        "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。"
+    )
+    assert display["distribution_phase5_track_bucket_line"] == (
+        "- Phase 5 轨道分层：positive=t_track、r_track；caution=s_track；ready_for_manual_review=t_track、r_track"
+    )
+    assert display["distribution_phase5_track_lines"] == [
+        "  - t_track｜promotion_view=long_window_positive_but_still_research_only｜T轨已具备进入 formal_candidate 前的人工研究复核条件。",
+        "  - r_track｜promotion_view=isolated_no_write_ablation_positive_readout｜R轨可进入隔离设计前的人工研究复核。",
+    ]
+    assert display["distribution_track_review_header"] == "- 出货风险复核摘要（只读）："
+    assert display["distribution_track_review_lines"] == [
+        "- T轨 formal pre-review：status=ready_for_manual_formal_candidate_review；recommended=formal_candidate；formal_candidate_ready=true；manual_signoff_required=true；T轨已具备进入 formal_candidate 的人工复核条件。",
+        "- D轨 formal pre-review：status=ready_for_manual_formal_explanation_review；recommended=manual_formal_review_only；ready_for_manual_formal_review=true；manual_signoff_required=true；D轨已具备进入人工正式复核的只读条件。",
+    ]
     assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
     assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert display["rl_attribution_claim_boundary_line"] == "  - 结论边界：该摘要只用于帮助定位 RL 当前最值得优先看的问题层，不替代正式 offline_eval / promotion_evidence 结论。"
@@ -294,6 +385,12 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert display["governance_market_env_metric_line"] == ""
     assert display["governance_market_env_boundary_line"] == ""
     assert display["governance_market_env_source_line"] == ""
+    assert display["distribution_phase5_header"] == ""
+    assert display["distribution_phase5_summary_line"] == ""
+    assert display["distribution_phase5_track_bucket_line"] == ""
+    assert display["distribution_phase5_track_lines"] == []
+    assert display["distribution_track_review_header"] == ""
+    assert display["distribution_track_review_lines"] == []
     assert display["rl_attribution_header"] == ""
     assert display["rl_attribution_headline_line"] == ""
     assert display["rl_attribution_claim_boundary_line"] == ""

@@ -15,6 +15,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.distribution_d_track_formal_pre_review_service import (
+    build_distribution_d_track_formal_pre_review_summary,
+)
+from zservices.preflight.distribution_phase5_gate_review_service import (
+    build_distribution_phase5_gate_review_summary,
+)
+from zservices.preflight.distribution_t_track_formal_pre_review_service import (
+    build_distribution_t_track_formal_pre_review_summary,
+)
 from zservices.preflight.formal_evidence_summary_service import (
     build_held_action_h3_stage_completion_summary,
     build_held_action_same_direction_assist_apply_candidate_compare_summary,
@@ -196,6 +205,36 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
         "usage_boundary": "只读研究证据，不得直接替代 Team Gate 正式权重、正式持仓裁决、下单指令或 RL 训练标签。",
         "owner_layer": "team_gate",
         "owner_module": "zservices/preflight/held_quality_for_team_gate_shadow_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
+    },
+    {
+        "key": "distribution_phase5_gate_review",
+        "relative_path": "research/distribution_phase5/distribution_phase5_gate_review_last.json",
+        "category": "training_explainer",
+        "summary": "Phase 5 分轨门槛读板；用于回答 T/S/R/D 当前哪些轨仍在 research-only、哪些轨具备下一步人工研究复核条件。",
+        "usage_boundary": "只读 gate-review，不得直接替代正式晋级、正式放行或自动接线决定。",
+        "owner_layer": "formal_evaluation",
+        "owner_module": "zservices/preflight/distribution_phase5_gate_review_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
+    },
+    {
+        "key": "distribution_t_track_formal_pre_review",
+        "relative_path": "research/distribution_t_track/distribution_t_track_formal_pre_review_last.json",
+        "category": "training_explainer",
+        "summary": "T轨正式化前复核卡；用于判断当前是否具备进入 formal_candidate 的人工复核条件。",
+        "usage_boundary": "只读 pre-review，不得直接替代正式人工签出、default 切换或 formal_active 放行结论。",
+        "owner_layer": "formal_evaluation",
+        "owner_module": "zservices/preflight/distribution_t_track_formal_pre_review_service.py",
+        "rl_feedback_policy": "forbid_direct_feedback",
+    },
+    {
+        "key": "distribution_d_track_formal_pre_review",
+        "relative_path": "research/distribution_d_track/distribution_d_track_formal_pre_review_last.json",
+        "category": "training_explainer",
+        "summary": "D轨正式化前复核卡；用于判断当前是否已具备进入人工正式复核的只读条件。",
+        "usage_boundary": "只读 pre-review，不得直接替代正式 held/exit 签出、减仓执行或退出放行结论。",
+        "owner_layer": "formal_evaluation",
+        "owner_module": "zservices/preflight/distribution_d_track_formal_pre_review_service.py",
         "rl_feedback_policy": "forbid_direct_feedback",
     },
     {
@@ -879,6 +918,18 @@ def generate_review_case_pack_report(
         else {}
     )
     analysis_appendix_references, analysis_appendix_missing = _build_analysis_appendix_references(preferred_root=out_root)
+    distribution_t_track_formal_pre_review = _try_read_runtime_json(
+        relative_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
+        preferred_root=out_root,
+    )
+    distribution_phase5_gate_review = _try_read_runtime_json(
+        relative_path=Path("research") / "distribution_phase5" / "distribution_phase5_gate_review_last.json",
+        preferred_root=out_root,
+    )
+    distribution_d_track_formal_pre_review = _try_read_runtime_json(
+        relative_path=Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
+        preferred_root=out_root,
+    )
     held_action_score_report = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_score_report_last.json",
         preferred_root=out_root,
@@ -1076,6 +1127,36 @@ def generate_review_case_pack_report(
                 if isinstance(rootcause_report, dict)
                 else None
             ),
+            "distribution_t_track_formal_pre_review_last": (
+                (
+                    Path("runtime_data")
+                    / "research"
+                    / "distribution_t_track"
+                    / "distribution_t_track_formal_pre_review_last.json"
+                ).as_posix()
+                if isinstance(distribution_t_track_formal_pre_review, dict)
+                else None
+            ),
+            "distribution_phase5_gate_review_last": (
+                (
+                    Path("runtime_data")
+                    / "research"
+                    / "distribution_phase5"
+                    / "distribution_phase5_gate_review_last.json"
+                ).as_posix()
+                if isinstance(distribution_phase5_gate_review, dict)
+                else None
+            ),
+            "distribution_d_track_formal_pre_review_last": (
+                (
+                    Path("runtime_data")
+                    / "research"
+                    / "distribution_d_track"
+                    / "distribution_d_track_formal_pre_review_last.json"
+                ).as_posix()
+                if isinstance(distribution_d_track_formal_pre_review, dict)
+                else None
+            ),
             "held_action_formal_candidate_evidence_last": (
                 (Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if isinstance(held_action_formal_candidate_evidence, dict)
@@ -1147,6 +1228,15 @@ def generate_review_case_pack_report(
             "weekly_action_items": weekly_results.get("action_items") if isinstance(weekly_results.get("action_items"), list) else [],
             "trader_style_snapshot": weekly_results.get("trader_style_snapshot") if isinstance(weekly_results.get("trader_style_snapshot"), dict) else {},
             "upstream_selection_repair_priority_summary": upstream_selection_repair_priority_summary,
+            "distribution_phase5_gate_review": build_distribution_phase5_gate_review_summary(
+                distribution_phase5_gate_review
+            ),
+            "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
+                distribution_t_track_formal_pre_review
+            ),
+            "distribution_d_track_formal_pre_review": build_distribution_d_track_formal_pre_review_summary(
+                distribution_d_track_formal_pre_review
+            ),
             "held_action_same_direction_assist": held_action_same_direction_assist,
             "held_action_same_direction_assist_gate": held_action_same_direction_assist_gate,
             "held_action_same_direction_assist_apply_candidate_compare": held_action_same_direction_assist_apply_candidate_compare_summary,

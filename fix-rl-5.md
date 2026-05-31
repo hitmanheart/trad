@@ -70,7 +70,7 @@
   - 不是个股 alpha 特征
   - 不是板块事实
   - 不是 reward / label
-- 推荐优先走“低维聚合事实”路线，不推荐直接把原始 30 分钟序列喂给 RL。
+- 推荐优先走“高置信稀疏事实”路线，不推荐直接把原始 30 分钟序列或普通连续聚合值喂给 RL。
 
 ## 2. 当前项目事实
 
@@ -85,14 +85,19 @@
   - `399006.SZ`
 - 当前关键只读字段来源：
   - `zservices/market_env/market_index_risk_facts_service.py`
-- 当前已产出的 30 分钟日内事实包括：
+- 当前已退役的 30 分钟连续日内事实包括：
   - `session_return_30m`
   - `late_session_return_30m`
   - `afternoon_return_30m`
   - `intraday_max_drawdown_30m`
   - `close_location_30m`
-- 当前验证层还衍生了：
+- 当前验证层曾衍生、现已退役：
   - `cyb_vs_hs300_late_return_spread`
+- 退役原因：
+  - 基于本地历史数据 `2023-05-23` 至 `2026-05-21` 的只读统计，这些连续值对次日风险、5 日继续回撤的 precision 不足或样本稳定性不足；
+  - `late_session_return_30m / afternoon_return_30m / close_location_30m` 与当日行情结构高度重叠，容易让后续研究采矿；
+  - `intraday_max_drawdown_30m` 单独作为连续值不够稳定，只允许未来在极端阈值下形成稀疏 binary flag；
+  - 因此不再计算、存储或展示这些连续值，只保留数据完整性状态与退役说明。
 
 ### 2.2 当前 RL observation 现状
 
@@ -147,7 +152,7 @@
 - 不把 research-only 结论包装成正式赚钱结论。
 - 不为了“看起来完整”新增长期无消费者字段。
 
-## 5. 为什么优先低维事实，不直接喂原始 30 分钟序列
+## 5. 为什么优先高置信稀疏事实，不直接喂原始 30 分钟序列或普通连续值
 
 - 当前项目是收盘后日级决策，不是盘中高频决策。
 - 直接喂原始 30 分钟序列的主要问题：
@@ -156,37 +161,41 @@
   - 更容易过拟合局部行情形态；
   - observation freeze 风险更高；
   - 训练、serving、manifest、回滚复杂度明显上升。
-- 低维聚合事实更适合当前项目，因为它：
+- 高置信稀疏事实更适合当前项目，因为它：
   - 与日级决策粒度一致；
   - 便于解释；
   - 便于离线消融；
   - 便于 fail-fast 回滚；
   - 更符合现有 `market_env raw facts` 的输入哲学。
+- 普通连续聚合值当前不适合继续保留，因为它：
+  - 历史 precision 不足，不能证明是高置信输入；
+  - 覆盖更高但噪音也更高，不符合“宁可少抓，也要准确”的目标；
+  - 容易在 RL 或研究里被反复调阈值采矿；
+  - 会增加 observation 维度、schema 维护和误接入风险。
 
 ## 6. 候选特征范围
 
 ### 6.1 第一批最小候选特征
 
-- 推荐第一批只看以下低维字段：
-  - `index_30m_facts_late_session_return`
-  - `index_30m_facts_afternoon_return`
-  - `index_30m_facts_intraday_max_drawdown`
-  - `index_30m_facts_close_location`
-  - `index_30m_facts_cyb_vs_hs300_late_return_spread`
-- 对应原始来源字段：
-  - `late_session_return_30m`
-  - `afternoon_return_30m`
-  - `intraday_max_drawdown_30m`
-  - `close_location_30m`
-  - `cyb_vs_hs300_late_return_spread`
+- 推荐第一批只保留一个候选方向：
+  - `index_30m_facts_intraday_panic_flush_rebound_candidate_flag`
+- 含义：
+  - 创业板 / 中证1000 出现极端日内恐慌下杀后，未来 5 日 broad 指数修复概率明显高于平时。
+- 允许输出形态：
+  - `flag`：是否触发；
+  - `confidence`：基于冻结阈值回测得到的命中率口径；
+  - `coverage`：历史触发覆盖率；
+  - `sample_count`：触发样本数；
+  - `threshold_version`：阈值版本。
+- 不允许输出形态：
+  - 连续的尾盘收益、午后收益、日内回撤、收盘位置；
+  - 手工调参后的多阈值打分；
+  - 买入、仓位、订单或 Team Gate 暗示字段。
 
 ### 6.2 第二层滚动聚合候选
 
-- 只有第一批方向不反对时，才允许继续评估以下滚动汇总：
-  - `index_30m_facts_recent_3d_late_session_weak_count`
-  - `index_30m_facts_recent_3d_low_close_count`
-  - `index_30m_facts_recent_5d_intraday_drawdown_pressure_mean`
-  - `index_30m_facts_recent_5d_cyb_vs_hs300_late_spread_mean`
+- 当前不开放第二层滚动聚合候选。
+- 只有 `index_30m_facts_intraday_panic_flush_rebound_candidate_flag` 通过固定阈值跨期验证后，才允许重新讨论是否需要滚动统计。
 
 ### 6.3 当前不推荐纳入
 
@@ -194,6 +203,37 @@
 - 不推荐纳入个股级 30 分钟特征。
 - 不推荐纳入人工状态码。
 - 不推荐纳入未来函数衍生统计。
+- 不推荐纳入 `late_session_return_30m / afternoon_return_30m / close_location_30m` 连续值。
+- 不推荐纳入普通阈值下的 `intraday_max_drawdown_30m` 连续值。
+- 不推荐纳入 `cyb_vs_hs300_late_return_spread` 连续值。
+
+### 6.4 本地历史验证结论
+
+- 数据来源：
+  - `trad_data/unified/raw/index/minute_30m`
+  - `trad_data/unified/raw/index/daily`
+- 覆盖范围：
+  - `2023-05-23` 至 `2026-05-21`
+  - 样本约 720 个交易日
+  - 4 个指数每日 9 根 30 分钟 bar
+- 普通连续事实结论：
+  - 尾盘弱、午后弱、低收盘位置对次日风险 precision 不够高；
+  - 连续日内回撤单独使用不稳定；
+  - 普通连续事实不满足高置信、低噪音要求，因此退役。
+- 极端恐慌修复候选结论：
+  - 全样本极端恐慌规则对 `broad_5d_rebound_ge_2pct` 有较高 precision，但覆盖率约 `2%-3%`，recall 低；
+  - 用 `2023-2024` 冻结阈值、`2025-2026` 样本外复核时，测试期触发次数只有 `2-3` 次，不足以证明稳定；
+  - 当前只能保留为待验证方向，不得实现为正式或 research-only 稳定导出字段。
+- 固定阈值复核摘要：
+  - `panic_flush_cyb_q03_csi1000_q05`：全样本 `7/12`，precision `0.583`，低于 `0.60`；
+  - `panic_flush_mean_q03`：全样本 `10/15`，precision `0.667`，但训练期 `7/12`，precision `0.583`；
+  - `small_spread_q02_csi1000_dd_q10`：全样本 `7/9`，precision `0.778`，但样本数低于最小 `10`。
+- 停止条件：
+  - precision 低于 `0.60` 不喂；
+  - 触发样本少于 `10` 不喂；
+  - 样本外触发少于 `10` 不宣称稳定；
+  - 若只解释当天行情，不进入 RL；
+  - 若需要反复调阈值才有效，视为采矿，停止推进。
 
 ## 7. 数据分类与命名建议
 

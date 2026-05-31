@@ -58,7 +58,8 @@
   - 已新增 `zservices/preflight/distribution_risk_daily_snapshot_service.py`；
   - 当前 source 优先级固定为：
     - `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + history`
-    - 缺失时才回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+    - 仅当 `trade_date < 2026-05-15` 时，才允许回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+    - `2026-05-15` 及之后的窗口若缺 `fullscope`，当前固定 fail-closed 为缺失窗口，不再静默吃 legacy latest/history
   - 已落 latest + history：
     - `runtime_data/distribution_risk_daily_snapshot_last.json`
     - `runtime_data/distribution_risk_daily_snapshot_history/*.json`

@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    read_distribution_r_track_isolated_runtime_readiness,
+)
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
     prune_history,
@@ -83,6 +86,7 @@ def _build_preflight_readiness(
     candidate_observation_schema_version_draft: str,
     candidate_feature_set_id_draft: str,
     recommended_feature_names: list[str],
+    runtime_state: dict[str, Any],
 ) -> dict[str, Any]:
     verdict = _safe_dict(no_write_payload.get("verdict"))
     pre_review_summary = _safe_dict(pre_review_payload.get("review_summary"))
@@ -99,8 +103,8 @@ def _build_preflight_readiness(
         and bool(no_write_payload.get("ready_for_runtime_profile") is False)
         and bool(pre_review_payload.get("ready_for_training_run") is False)
     )
-    candidate_runtime_ready = False
-    isolated_writer_ready = False
+    candidate_runtime_ready = bool(runtime_state.get("candidate_runtime_ready") is True)
+    isolated_writer_ready = bool(runtime_state.get("isolated_writer_ready") is True)
     design_prereqs_ready = (
         verdict_ready
         and pre_review_ready
@@ -109,6 +113,8 @@ def _build_preflight_readiness(
         and scope_defined
         and formal_boundary_preserved
     )
+    implementation_readiness = _safe_dict(runtime_state.get("candidate_implementation_readiness"))
+    implementation_ready = bool(implementation_readiness.get("candidate_implementation_ready") is True)
 
     checks = [
         {
@@ -151,12 +157,22 @@ def _build_preflight_readiness(
         {
             "check_id": "candidate_observation_runtime_implemented",
             "passed": candidate_runtime_ready,
-            "detail": "candidate_observation_runtime_missing",
+            "detail": str(
+                _safe_dict(runtime_state.get("runtime_artifact_read")).get("status")
+                or "candidate_observation_runtime_missing"
+            ),
+            "artifact_path": str(
+                _safe_dict(runtime_state.get("paths")).get("observation_runtime_last") or ""
+            ),
         },
         {
             "check_id": "isolated_writer_ready",
             "passed": isolated_writer_ready,
-            "detail": "isolated_candidate_manifest_writer_missing",
+            "detail": str(
+                _safe_dict(runtime_state.get("manifest_artifact_read")).get("status")
+                or "isolated_candidate_manifest_writer_missing"
+            ),
+            "artifact_path": str(_safe_dict(runtime_state.get("paths")).get("manifest_last") or ""),
         },
         {
             "check_id": "training_still_blocked",
@@ -178,9 +194,13 @@ def _build_preflight_readiness(
         blocking_reasons.append("isolated_candidate_manifest_writer_not_implemented")
 
     status = (
-        "design_ready_pending_candidate_runtime"
-        if design_prereqs_ready
-        else "blocked_before_isolated_training_spec"
+        "manual_isolated_run_approval_prereqs_ready"
+        if (design_prereqs_ready and implementation_ready)
+        else (
+            "design_ready_pending_candidate_runtime"
+            if design_prereqs_ready
+            else "blocked_before_isolated_training_spec"
+        )
     )
     return {
         "review_version": "distribution_r_track_isolated_training_run_preflight_readiness_v1",
@@ -188,41 +208,51 @@ def _build_preflight_readiness(
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "design_prereqs_ready": bool(design_prereqs_ready),
-        "design_ready_for_manual_isolated_run_approval": bool(design_prereqs_ready),
+        "design_ready_for_manual_isolated_run_approval": bool(design_prereqs_ready and implementation_ready),
         "ready_for_training_run": False,
         "ready_for_candidate_artifact_write": False,
         "ready_for_formal_promotion": False,
         "checks": checks,
         "candidate_implementation_readiness": {
-            "candidate_id": "distribution_risk_low_dim_v1_candidate",
-            "candidate_implementation_ready": False,
+            "candidate_id": str(
+                implementation_readiness.get("candidate_id") or "distribution_risk_low_dim_v1_candidate"
+            ),
+            "candidate_implementation_ready": bool(implementation_ready),
             "candidate_observation_schema_version_draft": candidate_observation_schema_version_draft,
             "candidate_feature_set_id_draft": candidate_feature_set_id_draft,
-            "implementation_kind": "research_only_observation_candidate_plus_isolated_training_lane",
+            "implementation_kind": str(
+                implementation_readiness.get("implementation_kind")
+                or "research_only_observation_candidate_plus_isolated_training_lane"
+            ),
             "implemented_change_surfaces": [
-                "research_only_observation_candidate_export",
-                "isolated_ablation_pre_review",
-                "no_write_ablation_readout",
-                "isolated_training_spec_review",
+                str(item)
+                for item in _safe_list(implementation_readiness.get("implemented_change_surfaces"))
+                if str(item or "").strip()
             ],
             "missing_change_surfaces": [
-                "candidate_observation_builder_runtime",
-                "candidate_feature_count_contract_trace",
-                "isolated_candidate_manifest_writer",
-                "isolated_training_result_readout",
+                str(item)
+                for item in _safe_list(implementation_readiness.get("missing_change_surfaces"))
+                if str(item or "").strip()
             ],
-            "blocking_reason": "explicit_candidate_observation_runtime_not_implemented",
+            "blocking_reason": str(
+                implementation_readiness.get("blocking_reason")
+                or "explicit_candidate_observation_runtime_not_implemented"
+            ),
         },
+        "runtime_artifact_read": _safe_dict(runtime_state.get("runtime_artifact_read")),
+        "manifest_artifact_read": _safe_dict(runtime_state.get("manifest_artifact_read")),
         "manual_isolated_run_command_draft": {
             "container": "scheduler_iofast",
-            "status": "blocked_until_candidate_runtime_exists",
+            "status": (
+                "manual_explicit_approval_required"
+                if implementation_ready
+                else "blocked_until_candidate_runtime_exists"
+            ),
             "future_entrypoint_options": [
-                "tools/run_rl_high_budget_training.py",
-                "tools/run_rl_training_from_schedule.py",
+                "tools/run_distribution_r_track_isolated_training.py",
             ],
             "required_future_flags": [
                 f"--trader-types {','.join(_DEFAULT_FIRST_PASS_TRADERS)}",
-                f"--observation-schema-version {candidate_observation_schema_version_draft}",
                 "--as-of-date <selection_window_end>",
                 "--isolated-output-root runtime_data/tmp/rl_distribution_risk_isolated_training",
             ],
@@ -297,12 +327,18 @@ def generate_distribution_r_track_isolated_training_spec_review(
     feature_pack_ready = len(recommended_feature_names) >= _MIN_RECOMMENDED_FEATURE_COUNT
     design_ready = no_write_ready and pre_review_ready and feature_pack_ready
     status = "isolated_training_spec_ready" if design_ready else "isolated_training_spec_blocked"
+    runtime_state = read_distribution_r_track_isolated_runtime_readiness(
+        runtime_root=runtime_root_path,
+        output_root=runtime_root_path / "tmp" / "rl_distribution_risk_isolated_training",
+        as_of_date=target_date,
+    )
     preflight = _build_preflight_readiness(
         no_write_payload=no_write_payload,
         pre_review_payload=pre_review_payload,
         candidate_observation_schema_version_draft=candidate_observation_schema_version_draft,
         candidate_feature_set_id_draft=candidate_feature_set_id_draft,
         recommended_feature_names=recommended_feature_names,
+        runtime_state=runtime_state,
     )
 
     effective_date = normalize_iso_date(
@@ -407,7 +443,18 @@ def generate_distribution_r_track_isolated_training_spec_review(
                 "runtime_data/tmp/rl_distribution_risk_isolated_training/"
                 "distribution_r_track_isolated_training_manifest_last.json"
             ),
-            "candidate_history_dir_draft": "runtime_data/tmp/rl_distribution_risk_isolated_training/history/",
+            "candidate_history_dir_draft": (
+                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
+                "distribution_r_track_isolated_training_manifest_history/"
+            ),
+            "candidate_observation_runtime_last_path_draft": (
+                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
+                "distribution_r_track_observation_runtime_last.json"
+            ),
+            "candidate_observation_runtime_history_dir_draft": (
+                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
+                "distribution_r_track_observation_runtime_history/"
+            ),
             "candidate_model_dir_draft": (
                 "runtime_data/tmp/rl_distribution_risk_isolated_training/models/{run_id}/"
             ),
@@ -455,11 +502,27 @@ def generate_distribution_r_track_isolated_training_spec_review(
             "ready_for_candidate_artifact_write": False,
             "ready_for_formal_promotion": False,
             "blocking_reason": (
-                "candidate_runtime_missing_even_though_spec_ready"
-                if design_ready
-                else "no_write_or_pre_review_prereqs_not_ready"
+                str(_safe_dict(preflight.get("candidate_implementation_readiness")).get("blocking_reason") or "")
+                if (design_ready and bool(preflight.get("design_ready_for_manual_isolated_run_approval")))
+                else (
+                    "candidate_runtime_missing_even_though_spec_ready"
+                    if design_ready
+                    else "no_write_or_pre_review_prereqs_not_ready"
+                )
             ),
         },
+        "runtime_artifacts": {
+            "observation_runtime_last": str(_safe_dict(runtime_state.get("paths")).get("observation_runtime_last") or ""),
+            "manifest_last": str(_safe_dict(runtime_state.get("paths")).get("manifest_last") or ""),
+        },
+        "recommended_next_step": (
+            "runtime / writer 已齐；下一步若用户继续显式批准，才可在 scheduler_iofast 内跑 stable+trend 首轮隔离对照。"
+            if bool(_safe_dict(preflight.get("candidate_implementation_readiness")).get("candidate_implementation_ready") is True)
+            else (
+                "若继续推进，下一步才是显式实现 candidate observation runtime 与 isolated writer；"
+                "本 spec review 不启动训练。"
+            )
+        ),
         "input_observations": {
             "candidate_ready_count": int(observation_proxy_metrics.get("candidate_ready_count") or 0),
             "candidate_pack_coverage_mean": _coerce_float(
@@ -467,10 +530,6 @@ def generate_distribution_r_track_isolated_training_spec_review(
             ),
             "review_summary": str(review_summary.get("review_status") or ""),
         },
-        "recommended_next_step": (
-            "若继续推进，下一步才是显式实现 candidate observation runtime 与 isolated writer；"
-            "本 spec review 不启动训练。"
-        ),
         "ready_for_formal_promotion": False,
         "ready_for_training_run": False,
         "ready_for_runtime_profile": False,

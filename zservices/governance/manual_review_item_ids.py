@@ -63,6 +63,27 @@ def rl_step_c_bounded_transfer_item_id(payload: dict[str, Any]) -> str:
     return f"rl_step_c_bounded_transfer:{field}:{_report_id_from_payload(payload)}"
 
 
+def distribution_t_track_formal_pre_review_item_id(payload: dict[str, Any]) -> str:
+    """T-track formal pre-review manual signoff item."""
+    return f"distribution_t_track_formal_pre_review:{_report_id_from_payload(payload)}"
+
+
+def distribution_d_track_formal_pre_review_item_id(payload: dict[str, Any]) -> str:
+    """D-track formal pre-review explanation review item."""
+    return f"distribution_d_track_formal_pre_review:{_report_id_from_payload(payload)}"
+
+
+def distribution_phase5_track_manual_review_item_id(*, payload: dict[str, Any], track_id: str) -> str:
+    """Phase 5 track-level manual review item."""
+    normalized_track = str(track_id or "").strip() or "unknown"
+    return f"distribution_phase5_track_manual_review:{normalized_track}:{_report_id_from_payload(payload)}"
+
+
+def distribution_r_track_isolated_training_result_item_id(payload: dict[str, Any]) -> str:
+    """R-track isolated training result readout review item."""
+    return f"distribution_r_track_isolated_training_result:{_report_id_from_payload(payload)}"
+
+
 __all__ = [
     "promotion_evidence_item_id",
     "stock_selector_auto_promotion_item_id",
@@ -70,4 +91,8 @@ __all__ = [
     "paper_auto_evolution_item_id",
     "paper_risk_management_promotion_item_id",
     "rl_step_c_bounded_transfer_item_id",
+    "distribution_t_track_formal_pre_review_item_id",
+    "distribution_d_track_formal_pre_review_item_id",
+    "distribution_phase5_track_manual_review_item_id",
+    "distribution_r_track_isolated_training_result_item_id",
 ]

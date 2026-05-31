@@ -60,6 +60,64 @@ def _resolve_payload(
     return _safe_dict(payload), str(path or "")
 
 
+def build_distribution_d_track_formal_pre_review_summary(
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "status": "missing",
+            "as_of_date": "",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only/pre_review",
+            "claim_boundary": "formal_pre_review_only",
+            "review_status": "missing",
+            "ready_for_manual_formal_review": False,
+            "ready_for_formal_execution": False,
+            "manual_signoff_required": True,
+            "recommended_usage_boundary": "research_only",
+            "summary_line": "缺少 D轨 formal pre-review 只读产物。",
+            "blocking_reasons": ["distribution_d_track_formal_pre_review_not_run"],
+            "phase5_promotion_view": "missing",
+            "replayed_window_count": 0,
+            "actionable_window_count": 0,
+            "delta_future_return_5d_mean": None,
+            "medium_reduce_hint_dominant": False,
+        }
+
+    review_summary = _safe_dict(payload.get("review_summary"))
+    readiness_checks = _safe_dict(payload.get("readiness_checks"))
+    phase5_d_track = _safe_dict(readiness_checks.get("phase5_d_track"))
+    long_window_thresholds = _safe_dict(readiness_checks.get("long_window_thresholds"))
+    medium_hint_read = _safe_dict(readiness_checks.get("medium_hint_read"))
+    return {
+        "status": str(payload.get("status") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "research_only": bool(payload.get("research_only", True)),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        "usage_boundary": str(payload.get("usage_boundary") or "research_only/pre_review"),
+        "claim_boundary": str(payload.get("claim_boundary") or "formal_pre_review_only"),
+        "review_status": str(review_summary.get("review_status") or ""),
+        "ready_for_manual_formal_review": bool(review_summary.get("ready_for_manual_formal_review", False)),
+        "ready_for_formal_execution": bool(review_summary.get("ready_for_formal_execution", False)),
+        "manual_signoff_required": bool(review_summary.get("manual_signoff_required", True)),
+        "recommended_usage_boundary": str(review_summary.get("recommended_usage_boundary") or "research_only"),
+        "summary_line": str(review_summary.get("summary_line") or ""),
+        "blocking_reasons": [
+            str(item)
+            for item in payload.get("review_summary", {}).get("blocking_reasons", [])
+            if str(item or "").strip()
+        ]
+        if isinstance(payload.get("review_summary"), dict)
+        else [],
+        "phase5_promotion_view": str(phase5_d_track.get("promotion_view") or "missing"),
+        "replayed_window_count": int(long_window_thresholds.get("replayed_window_count") or 0),
+        "actionable_window_count": int(long_window_thresholds.get("actionable_window_count") or 0),
+        "delta_future_return_5d_mean": _coerce_float(long_window_thresholds.get("delta_future_return_5d_mean")),
+        "medium_reduce_hint_dominant": bool(medium_hint_read.get("reduce_hint_dominant")),
+    }
+
+
 def generate_distribution_d_track_formal_pre_review(
     *,
     runtime_root: str | Path = DEFAULT_RUNTIME_ROOT,
@@ -238,5 +296,6 @@ __all__ = [
     "DEFAULT_RUNTIME_ROOT",
     "PRODUCER_VERSION",
     "SCHEMA_VERSION",
+    "build_distribution_d_track_formal_pre_review_summary",
     "generate_distribution_d_track_formal_pre_review",
 ]

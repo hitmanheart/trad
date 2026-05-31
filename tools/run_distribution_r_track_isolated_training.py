@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_distribution_r_track_isolated_training.py
+文件名：run_distribution_r_track_isolated_training.py
+文件职责：提供 `fix-yj-1 -> P2-R1` 的手动 research-only 隔离训练入口，
+只允许在 `runtime_data/tmp/rl_distribution_risk_isolated_training/` 下运行首轮 `stable + trend` 对照，
+不写正式 registry / serving / training_history / rl_training_batch 产物。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import zservices.training.rl_training_runtime as rl_training_runtime_module
+from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
+from zinfra.utils.run_receipts import best_effort_write_run_receipt
+from zservices.preflight.distribution_r_track_isolated_training_result_readout_service import (
+    generate_distribution_r_track_isolated_training_result_readout,
+)
+from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    generate_distribution_r_track_isolated_training_spec_review,
+)
+
+run_scheduled_trader_rl_training_job = rl_training_runtime_module.run_scheduled_trader_rl_training_job
+
+SCHEMA_VERSION = "distribution_r_track_isolated_training_run_v1"
+PRODUCER_VERSION = "run_distribution_r_track_isolated_training_v1"
+DEFAULT_RUNTIME_ROOT = Path("runtime_data")
+DEFAULT_OUTPUT_ROOT = DEFAULT_RUNTIME_ROOT / "tmp" / "rl_distribution_risk_isolated_training"
+DEFAULT_FIRST_PASS_TRADERS = ("stable", "trend")
+_HISTORY_KEEP = 30
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _safe_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="手动运行一次 R轨 research-only 隔离训练。")
+    parser.add_argument("--as-of-date", default="", help="训练窗口结束日，YYYY-MM-DD。")
+    parser.add_argument(
+        "--runtime-root",
+        default="runtime_data",
+        help="runtime 根目录（默认：runtime_data）。",
+    )
+    parser.add_argument(
+        "--isolated-output-root",
+        default="runtime_data/tmp/rl_distribution_risk_isolated_training",
+        help="隔离输出根目录（默认：runtime_data/tmp/rl_distribution_risk_isolated_training）。",
+    )
+    parser.add_argument(
+        "--trader-types",
+        default="stable,trend",
+        help="首轮只允许 stable,trend；逗号分隔。",
+    )
+    parser.add_argument("--device", default="cpu", help="训练设备（默认：cpu）。")
+    parser.add_argument("--seed", type=int, default=42, help="随机种子（默认：42）。")
+    parser.add_argument("--window-days", type=int, default=365, help="训练窗口天数（默认：365）。")
+    parser.add_argument("--stage1-timesteps", type=int, default=0, help="覆盖 spec draft 的 stage1 步数。")
+    parser.add_argument("--stage2-timesteps", type=int, default=0, help="覆盖 spec draft 的 stage2 步数。")
+    parser.add_argument("--eval-episodes", type=int, default=0, help="覆盖 spec draft 的评估局数。")
+    parser.add_argument("--dry-run", action="store_true", help="只打印本次计划，不实际启动训练。")
+    return parser
+
+
+def _parse_traders(raw: str) -> list[str]:
+    traders: list[str] = []
+    seen: set[str] = set()
+    for item in str(raw or "").split(","):
+        trader = str(item or "").strip()
+        if not trader or trader in seen:
+            continue
+        seen.add(trader)
+        traders.append(trader)
+    return traders
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def _write_json_with_last(*, history_dir: Path, stem: str, payload: dict[str, Any], last_path: Path) -> Path:
+    history_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    history_path = history_dir / f"{ts}__{stem}.json"
+    _write_json(history_path, payload)
+    _write_json(last_path, payload)
+    entries = sorted(history_dir.glob("*.json"))
+    overflow = max(0, len(entries) - _HISTORY_KEEP)
+    for old in entries[:overflow]:
+        old.unlink(missing_ok=True)
+    return history_path
+
+
+@contextmanager
+def _isolated_model_store(model_base_dir: Path) -> Iterator[Path]:
+    previous_model_base_dir = os.environ.get("MODEL_BASE_DIR")
+    previous_instances = dict(ModelPersistenceFactory._instances)
+    os.environ["MODEL_BASE_DIR"] = str(model_base_dir)
+    ModelPersistenceFactory._instances = {}
+    try:
+        yield model_base_dir
+    finally:
+        if previous_model_base_dir is None:
+            os.environ.pop("MODEL_BASE_DIR", None)
+        else:
+            os.environ["MODEL_BASE_DIR"] = previous_model_base_dir
+        ModelPersistenceFactory._instances = previous_instances
+
+
+@contextmanager
+def _patched_rl_runtime_receipts(receipt_root: Path) -> Iterator[Path]:
+    original = rl_training_runtime_module.best_effort_write_run_receipt
+
+    def _write_receipt(**kwargs: Any) -> str | None:
+        kwargs.setdefault("root_dir", str(receipt_root))
+        return best_effort_write_run_receipt(**kwargs)
+
+    rl_training_runtime_module.best_effort_write_run_receipt = _write_receipt
+    try:
+        yield receipt_root
+    finally:
+        rl_training_runtime_module.best_effort_write_run_receipt = original
+
+
+def _build_preflight_block_payload(
+    *,
+    spec_review: dict[str, Any],
+    requested_traders: list[str],
+) -> dict[str, Any]:
+    preflight = _safe_dict(spec_review.get("shadow_run_preflight_readiness"))
+    return {
+        "status": "blocked_preflight",
+        "requested_traders": list(requested_traders),
+        "spec_review_status": str(spec_review.get("status") or ""),
+        "preflight_status": str(preflight.get("status") or ""),
+        "blocking_reasons": [
+            str(item)
+            for item in _safe_list(preflight.get("blocking_reasons"))
+            if str(item or "").strip()
+        ],
+    }
+
+
+def _resolve_budget(
+    *,
+    spec_review: dict[str, Any],
+    args: argparse.Namespace,
+) -> dict[str, int]:
+    spec = _safe_dict(spec_review.get("isolated_training_spec"))
+    budget_draft = _safe_dict(spec.get("training_budget_draft"))
+    stage1 = int(args.stage1_timesteps or budget_draft.get("stage1_timesteps") or 0)
+    stage2 = int(args.stage2_timesteps or budget_draft.get("stage2_timesteps") or 0)
+    eval_episodes = int(args.eval_episodes or budget_draft.get("eval_episodes") or 0)
+    if stage1 <= 0 or stage2 <= 0 or eval_episodes <= 0:
+        raise ValueError("isolated_training_budget_missing_or_invalid")
+    return {
+        "stage1_timesteps": stage1,
+        "stage2_timesteps": stage2,
+        "eval_episodes": eval_episodes,
+    }
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+        if not raw:
+            return {}
+        payload = json.loads(raw)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _extract_manifest_enrichment(manifest_path: str) -> dict[str, Any]:
+    manifest = _read_json(Path(str(manifest_path or "")))
+    metadata = _safe_dict(manifest.get("metadata"))
+    metrics = _safe_dict(manifest.get("metrics"))
+    compare_metrics = _safe_dict(metrics.get("compare"))
+    return {
+        "manifest_status": str(manifest.get("status") or ""),
+        "quality_gate": _safe_dict(metrics.get("quality_gate")),
+        "compare_summary": _safe_dict(metadata.get("compare_summary")) or _safe_dict(compare_metrics.get("challenger_summary")),
+        "promotion_decision": _safe_dict(metadata.get("promotion_decision")) or _safe_dict(compare_metrics.get("promotion_decision")),
+        "serving_model_snapshots": _safe_dict(metadata.get("serving_model_snapshots")),
+        "registry_write_skip_reason": str(metadata.get("registry_write_skip_reason") or ""),
+        "registry_write_gate": _safe_dict(metadata.get("registry_write_gate")),
+        "metrics": _safe_dict(metrics.get("eval")),
+        "training_mode": str(metadata.get("training_mode") or ""),
+    }
+
+
+def _ensure_spec_review_snapshot(
+    *,
+    runtime_root: Path,
+    spec_review: dict[str, Any],
+) -> Path:
+    artifacts = _safe_dict(spec_review.get("artifacts"))
+    explicit_last_path = str(artifacts.get("last_path") or "").strip()
+    last_path = (
+        Path(explicit_last_path)
+        if explicit_last_path
+        else runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_spec_review_last.json"
+    )
+    _write_json(last_path, spec_review)
+    return last_path
+
+
+def _build_run_metadata(
+    *,
+    args: argparse.Namespace,
+    run_id: str,
+    trader_type: str,
+    isolated_output_root: Path,
+    candidate_observation_schema_version: str,
+    candidate_feature_set_id: str,
+    spec_review: dict[str, Any],
+    budget: dict[str, int],
+    run_receipt_root: Path,
+) -> dict[str, Any]:
+    return {
+        "trace_id": f"manual_distribution_r_track_isolated_training_{run_id}",
+        "as_of_date": str(args.as_of_date or "").strip(),
+        "device": str(args.device),
+        "seed": int(args.seed),
+        "window_days": int(args.window_days),
+        "stage1_timesteps": int(budget["stage1_timesteps"]),
+        "stage2_timesteps": int(budget["stage2_timesteps"]),
+        "eval_episodes": int(budget["eval_episodes"]),
+        "mode": "formal",
+        "schedule_mode": "formal",
+        "runtime_dir": str(isolated_output_root.as_posix()),
+        "observation_schema_version": str(candidate_observation_schema_version),
+        "observation_profile": str(candidate_observation_schema_version),
+        "registry_write_enabled": False,
+        "disable_incumbent_resolution": True,
+        "disable_incumbent_continue": True,
+        "request_source": "tool.run_distribution_r_track_isolated_training",
+        "request_purpose": "distribution_r_track_isolated_research_only",
+        "distribution_r_track_isolated_training": True,
+        "distribution_r_track_isolated_run_id": str(run_id),
+        "distribution_r_track_candidate_feature_set_id": str(candidate_feature_set_id),
+        "distribution_r_track_isolated_receipt_root": str(run_receipt_root.as_posix()),
+        "distribution_r_track_input_spec_review_status": str(spec_review.get("status") or ""),
+        "distribution_r_track_first_pass_only": True,
+        "trader_type_scope": str(trader_type),
+    }
+
+
+def _build_stdout_summary(
+    *,
+    payload: dict[str, Any],
+) -> list[str]:
+    lines = [
+        "distribution_r_track_isolated_training ok",
+        f"status {str(payload.get('status') or '')}",
+        f"run_id {str(payload.get('run_id') or '')}",
+        f"as_of_date {str(payload.get('as_of_date') or '')}",
+        f"isolated_output_root {str(payload.get('isolated_output_root') or '')}",
+        f"model_artifact_root {str(payload.get('model_artifact_root') or '')}",
+        f"run_receipt_root {str(payload.get('run_receipt_root') or '')}",
+        f"result_readout_path {str(payload.get('result_readout_path') or '')}",
+        f"trader_types {','.join(str(x) for x in _safe_list(payload.get('requested_traders')))}",
+    ]
+    results_by_trader = _safe_dict(payload.get("results_by_trader"))
+    for trader in payload.get("requested_traders") or []:
+        node = _safe_dict(results_by_trader.get(str(trader)))
+        lines.append(
+            f"trader {trader} success={bool(node.get('success'))} "
+            f"manifest={str(node.get('manifest_path') or '')}"
+        )
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    requested_traders = _parse_traders(args.trader_types)
+    if not requested_traders:
+        print("distribution_r_track_isolated_training error")
+        print("missing_trader_types")
+        return 4
+    invalid_traders = [tt for tt in requested_traders if tt not in DEFAULT_FIRST_PASS_TRADERS]
+    if invalid_traders:
+        print("distribution_r_track_isolated_training error")
+        print(f"first_pass_only_supports_stable_trend:{','.join(invalid_traders)}")
+        return 4
+    if not str(args.as_of_date or "").strip():
+        print("distribution_r_track_isolated_training error")
+        print("as_of_date_required")
+        return 4
+
+    runtime_root = Path(str(args.runtime_root))
+    isolated_output_root = Path(str(args.isolated_output_root))
+    spec_review_output_root = runtime_root / "research" / "distribution_r_track"
+    spec_review = generate_distribution_r_track_isolated_training_spec_review(
+        runtime_root=runtime_root,
+        output_root=spec_review_output_root,
+        as_of_date=str(args.as_of_date or "").strip() or None,
+        write=True,
+    )
+    spec_review_last_path = _ensure_spec_review_snapshot(
+        runtime_root=runtime_root,
+        spec_review=spec_review,
+    )
+    preflight = _safe_dict(spec_review.get("shadow_run_preflight_readiness"))
+    if str(preflight.get("status") or "") != "manual_isolated_run_approval_prereqs_ready":
+        blocked = _build_preflight_block_payload(
+            spec_review=spec_review,
+            requested_traders=requested_traders,
+        )
+        print("distribution_r_track_isolated_training blocked")
+        print(json.dumps(blocked, ensure_ascii=False))
+        return 4
+
+    spec = _safe_dict(spec_review.get("isolated_training_spec"))
+    compare_scope = _safe_dict(spec.get("compare_scope"))
+    first_pass_traders = [
+        str(item)
+        for item in _safe_list(compare_scope.get("first_pass_traders"))
+        if str(item or "").strip()
+    ]
+    if requested_traders != first_pass_traders:
+        print("distribution_r_track_isolated_training error")
+        print("requested_traders_must_match_first_pass_scope")
+        return 4
+
+    candidate_versions = _safe_dict(spec.get("candidate_versions"))
+    candidate_observation_schema_version = str(
+        candidate_versions.get("candidate_observation_schema_version_draft") or ""
+    ).strip()
+    candidate_feature_set_id = str(candidate_versions.get("candidate_feature_set_id_draft") or "").strip()
+    if not candidate_observation_schema_version or not candidate_feature_set_id:
+        print("distribution_r_track_isolated_training error")
+        print("candidate_version_contract_missing")
+        return 4
+
+    try:
+        budget = _resolve_budget(spec_review=spec_review, args=args)
+    except ValueError as exc:
+        print("distribution_r_track_isolated_training error")
+        print(str(exc))
+        return 4
+
+    run_id = f"distribution_r_track_isolated_{uuid.uuid4().hex[:12]}"
+    model_artifact_root = isolated_output_root / "model_artifacts"
+    run_receipt_root = isolated_output_root / "tmp" / "run_receipts"
+    payload: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "producer_version": PRODUCER_VERSION,
+        "run_id": run_id,
+        "status": "dry_run_planned" if bool(args.dry_run) else "running",
+        "facts_only": True,
+        "as_of_date": str(args.as_of_date or "").strip(),
+        "requested_traders": list(requested_traders),
+        "isolated_output_root": str(isolated_output_root.as_posix()),
+        "model_artifact_root": str(model_artifact_root.as_posix()),
+        "run_receipt_root": str(run_receipt_root.as_posix()),
+        "candidate_observation_schema_version_draft": candidate_observation_schema_version,
+        "candidate_feature_set_id_draft": candidate_feature_set_id,
+        "training_budget": dict(budget),
+        "formal_boundary": {
+            "registry_write_enabled": False,
+            "disable_incumbent_resolution": True,
+            "formal_training_history_written": False,
+            "formal_training_batch_written": False,
+            "formal_incumbent_registry_written": False,
+            "formal_serving_snapshot_written": False,
+        },
+        "input_artifacts": {
+            "spec_review_last": str(spec_review_last_path.as_posix()),
+            "observation_runtime_last": str(_safe_dict(spec_review.get("runtime_artifacts")).get("observation_runtime_last") or ""),
+            "manifest_last": str(_safe_dict(spec_review.get("runtime_artifacts")).get("manifest_last") or ""),
+        },
+        "results_by_trader": {},
+        "started_at_utc": _utc_now_iso(),
+    }
+
+    if bool(args.dry_run):
+        print("distribution_r_track_isolated_training dry_run")
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+
+    best_effort_write_run_receipt(
+        tool="run_distribution_r_track_isolated_training",
+        kind="distribution_r_track_isolated_training",
+        stage="start",
+        receipt_id=run_id,
+        payload=payload,
+        root_dir=str(run_receipt_root),
+    )
+
+    with _isolated_model_store(model_artifact_root), _patched_rl_runtime_receipts(run_receipt_root):
+        all_success = True
+        for trader in requested_traders:
+            try:
+                result = run_scheduled_trader_rl_training_job(
+                    trader_type=str(trader),
+                    window_days=int(args.window_days),
+                    trigger_source="manual_distribution_r_track_isolated_training",
+                    extra_metadata=_build_run_metadata(
+                        args=args,
+                        run_id=run_id,
+                        trader_type=str(trader),
+                        isolated_output_root=isolated_output_root,
+                        candidate_observation_schema_version=candidate_observation_schema_version,
+                        candidate_feature_set_id=candidate_feature_set_id,
+                        spec_review=spec_review,
+                        budget=budget,
+                        run_receipt_root=run_receipt_root,
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001
+                result = {
+                    "success": False,
+                    "error": str(exc),
+                    "trader_type": str(trader),
+                }
+            enrichment = _extract_manifest_enrichment(str(_safe_dict(result).get("manifest_path") or ""))
+            node = {
+                "success": bool(_safe_dict(result).get("success")),
+                "run_id": str(_safe_dict(result).get("run_id") or ""),
+                "manifest_path": str(_safe_dict(result).get("manifest_path") or ""),
+                "history_path": str(_safe_dict(result).get("history_path") or ""),
+                "manifest_status": str(enrichment.get("manifest_status") or ""),
+                "training_mode": str(enrichment.get("training_mode") or _safe_dict(result).get("training_mode") or ""),
+                "compare_baseline_run_id": str(_safe_dict(result).get("compare_baseline_run_id") or ""),
+                "promotion_decision": _safe_dict(enrichment.get("promotion_decision")) or _safe_dict(_safe_dict(result).get("promotion_decision")),
+                "evidence_gate": _safe_dict(_safe_dict(result).get("evidence_gate")),
+                "quality_gate": _safe_dict(enrichment.get("quality_gate")) or _safe_dict(_safe_dict(result).get("quality_gate")),
+                "compare_summary": _safe_dict(enrichment.get("compare_summary")),
+                "serving_model_snapshots": _safe_dict(enrichment.get("serving_model_snapshots")),
+                "registry_write_skip_reason": str(enrichment.get("registry_write_skip_reason") or ""),
+                "registry_write_gate": _safe_dict(enrichment.get("registry_write_gate")),
+                "metrics": _safe_dict(enrichment.get("metrics")),
+                "error": str(_safe_dict(result).get("error") or ""),
+            }
+            payload["results_by_trader"][str(trader)] = node
+            if not node["success"]:
+                all_success = False
+
+    payload["finished_at_utc"] = _utc_now_iso()
+    payload["status"] = "completed" if all_success else "partially_failed"
+    last_path = isolated_output_root / "distribution_r_track_isolated_training_run_last.json"
+    history_dir = isolated_output_root / "distribution_r_track_isolated_training_run_history"
+    history_path = _write_json_with_last(
+        history_dir=history_dir,
+        stem="distribution_r_track_isolated_training_run",
+        payload=payload,
+        last_path=last_path,
+    )
+    payload["history_path"] = str(history_path.as_posix())
+    _write_json(last_path, payload)
+    result_readout = generate_distribution_r_track_isolated_training_result_readout(
+        runtime_root=runtime_root,
+        output_root=spec_review_output_root,
+        isolated_output_root=isolated_output_root,
+        as_of_date=str(args.as_of_date or "").strip() or None,
+        write=True,
+    )
+    payload["result_readout_path"] = str(_safe_dict(result_readout.get("artifacts")).get("last_path") or "")
+    _write_json(last_path, payload)
+    best_effort_write_run_receipt(
+        tool="run_distribution_r_track_isolated_training",
+        kind="distribution_r_track_isolated_training",
+        stage="finish" if all_success else "exception",
+        receipt_id=run_id,
+        payload=payload,
+        root_dir=str(run_receipt_root),
+    )
+    for line in _build_stdout_summary(payload=payload):
+        print(line)
+    return 0 if all_success else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

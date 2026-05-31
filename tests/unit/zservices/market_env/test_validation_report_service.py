@@ -228,8 +228,11 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert (minute_validation.get("sample_gate") or {}).get("ready_for_incremental_power_conclusion") is False
     assert "market_env_model_feature" in (minute_validation.get("must_not_read_as") or [])
     current_signals = minute_validation.get("current_incremental_signals") or {}
-    assert "late_session_return_30m_by_index" in current_signals
-    assert "cyb_vs_hs300_late_return_spread" in current_signals
+    assert current_signals.get("status") == "retired"
+    assert "late_session_return_30m" in (current_signals.get("retired_continuous_fields") or [])
+    assert "cyb_vs_hs300_late_return_spread" in (current_signals.get("retired_continuous_fields") or [])
+    assert "late_session_return_30m_by_index" not in current_signals
+    assert "cyb_vs_hs300_late_return_spread" not in current_signals
     assert isinstance(minute_validation.get("minimum_metric_definitions"), list)
     metric_ids = {
         str(item.get("metric_id") or "")
@@ -237,10 +240,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         if isinstance(item, dict)
     }
     assert {
-        "late_session_return_30m_precision_recall",
-        "cyb_vs_hs300_late_return_spread_hit_rate",
-        "intraday_max_drawdown_30m_next_day_drawdown_delta",
-        "close_location_30m_low_close_risk_layering",
+        "intraday_panic_flush_rebound_candidate_precision",
+        "intraday_panic_flush_rebound_fixed_threshold_stability",
     } <= metric_ids
     assert out.get("artifacts")
     assert (tmp_path / "runtime_data" / "market_env_validation_last.json").exists()

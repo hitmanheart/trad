@@ -68,6 +68,14 @@
      - 不自动生成正式减仓/退出
      - 不替代人工签出
      - 不得单独得出正式执行放行结论
+   - `2026-05-31` 已继续接入：
+     - `runtime_data/trading_plan_brief_last.json.distribution_d_track_formal_pre_review`
+     - `runtime_data/review/review_case_pack_last.json.governance_summary.distribution_d_track_formal_pre_review`
+     - `runtime_data/review/review_case_pack_last.json.governance_summary.analysis_appendix_references[*].key=distribution_d_track_formal_pre_review`
+     - 人工审核中心 pending 提示
+   - 当前作用：
+     - `D轨 formal pre-review` 不再只停留在 `RL研究专项`
+     - 正式复盘 / 简报链也能看到同一张只读 pre-review 卡
 
 ## 0. 文档关系
 
