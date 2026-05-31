@@ -30,7 +30,7 @@ REWARD_REGISTRY_CALCULATION_EXCEPTIONS = (
 class RewardFunctionRegistry(IRewardFunctionRegistry):
     """奖励函数注册表实现"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._functions: dict[str, IRewardFunction] = {}
         self._configs: dict[str, RewardFunctionConfig] = {}
         self._trader_type_index: dict[TraderType, set[str]] = defaultdict(set)

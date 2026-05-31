@@ -9,6 +9,10 @@ Verify interface compatibility between strategy selector components:
 5. Dynamic rebalancing contracts
 """
 
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,7 +24,13 @@ from strategies.strategy_evaluator_selector import StrategySelector
 class StrategyConfig:
     """Mock strategy config for testing"""
 
-    def __init__(self, strategy_type, risk_tolerance, allocation_method, rebalance_frequency):
+    def __init__(
+        self,
+        strategy_type: str,
+        risk_tolerance: float,
+        allocation_method: str,
+        rebalance_frequency: str,
+    ) -> None:
         self.strategy_type = strategy_type
         self.risk_tolerance = risk_tolerance
         self.allocation_method = allocation_method
@@ -30,7 +40,13 @@ class StrategyConfig:
 class SelectionResult:
     """Mock selection result for testing"""
 
-    def __init__(self, selected_strategies, allocation_weights, confidence_scores, selection_time):
+    def __init__(
+        self,
+        selected_strategies: list[str],
+        allocation_weights: list[float],
+        confidence_scores: list[float],
+        selection_time: float,
+    ) -> None:
         self.selected_strategies = selected_strategies
         self.allocation_weights = allocation_weights
         self.confidence_scores = confidence_scores
@@ -40,7 +56,7 @@ class SelectionResult:
 class TestStrategySelectorContracts:
     """Strategy selector contract tests"""
 
-    def test_strategy_config_contract(self):
+    def test_strategy_config_contract(self) -> None:
         """Test strategy config contract"""
         config = StrategyConfig(
             strategy_type="momentum",
@@ -59,7 +75,7 @@ class TestStrategySelectorContracts:
         for attr in required_attrs:
             assert hasattr(config, attr), f"StrategyConfig missing required attribute: {attr}"
 
-    def test_selection_result_contract(self):
+    def test_selection_result_contract(self) -> None:
         """Test selection result contract"""
         result = SelectionResult(
             selected_strategies=["momentum", "mean_reversion"],
@@ -73,7 +89,7 @@ class TestStrategySelectorContracts:
         assert hasattr(result, "allocation_weights"), "Missing allocation_weights attribute"
         assert hasattr(result, "confidence_scores"), "Missing confidence_scores attribute"
 
-    def test_performance_evaluation_contract(self):
+    def test_performance_evaluation_contract(self) -> None:
         """Test performance evaluation contract"""
         selector = StrategySelector()
 
@@ -98,12 +114,14 @@ class TestStrategySelectorContracts:
         for metric in expected_metrics:
             assert metric in evaluation, f"Missing metric in evaluation: {metric}"
 
-    def test_risk_assessment_contract(self):
+    def test_risk_assessment_contract(self) -> None:
         """Test risk assessment contract"""
         selector = StrategySelector()
 
         # Mock portfolio data
-        portfolio_returns = pd.Series(np.random.randn(252) * 0.01)  # One year of daily returns
+        portfolio_returns: pd.Series[Any] = pd.Series(
+            np.random.randn(252) * 0.01
+        )  # One year of daily returns
 
         # Test risk assessment
         risk_assessment = selector.assess_risk(portfolio_returns)
@@ -115,7 +133,7 @@ class TestStrategySelectorContracts:
         for field in expected_fields:
             assert field in risk_assessment, f"Missing field in risk assessment: {field}"
 
-    def test_allocation_optimization_contract(self):
+    def test_allocation_optimization_contract(self) -> None:
         """Test allocation optimization contract"""
         selector = StrategySelector()
 
@@ -144,7 +162,7 @@ class TestStrategySelectorContracts:
 
         assert abs(total_weight - 1.0) < 1e-6, "Allocation weights should sum to 1"
 
-    def test_dynamic_rebalancing_contract(self):
+    def test_dynamic_rebalancing_contract(self) -> None:
         """Test dynamic rebalancing contract"""
         selector = StrategySelector()
 
@@ -166,7 +184,7 @@ class TestStrategySelectorContracts:
         for field in expected_fields:
             assert field in rebalance_decision, f"Missing field in rebalance decision: {field}"
 
-    def test_strategy_ranking_contract(self):
+    def test_strategy_ranking_contract(self) -> None:
         """Test strategy ranking contract"""
         selector = StrategySelector()
 
@@ -191,7 +209,7 @@ class TestStrategySelectorContracts:
             assert "score" in rank_item, "Rank item missing score field"
             assert "rank" in rank_item, "Rank item missing rank field"
 
-    def test_correlation_analysis_contract(self):
+    def test_correlation_analysis_contract(self) -> None:
         """Test correlation analysis contract"""
         selector = StrategySelector()
 
@@ -215,7 +233,7 @@ class TestStrategySelectorContracts:
         for field in expected_fields:
             assert field in correlation_analysis, f"Missing field in correlation analysis: {field}"
 
-    def test_market_regime_detection_contract(self):
+    def test_market_regime_detection_contract(self) -> None:
         """Test market regime detection contract"""
         selector = StrategySelector()
 
@@ -244,7 +262,7 @@ class TestStrategySelectorContracts:
         for field in expected_fields:
             assert field in regime_detection, f"Missing field in regime detection: {field}"
 
-    def test_data_validation_contract(self):
+    def test_data_validation_contract(self) -> None:
         """Test data validation contract"""
         selector = StrategySelector()
 
@@ -269,7 +287,7 @@ class TestStrategySelectorContracts:
 
         assert not selector.validate_data(invalid_data), "Invalid data should fail validation"
 
-    def test_create_strategy_selector_contract(self):
+    def test_create_strategy_selector_contract(self) -> None:
         """Test create_strategy_selector type checking"""
         from strategies.strategy_selector_factory import create_strategy_selector
 

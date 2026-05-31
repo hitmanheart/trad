@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -11,7 +13,13 @@ from zservices.trading.candidate_generation_governance_service import (
 )
 
 
-def _write_registry(base_dir, *, env_tag: str, current_version_id: str, challenger_version_id: str):
+def _write_registry(
+    base_dir: Path,
+    *,
+    env_tag: str,
+    current_version_id: str,
+    challenger_version_id: str,
+) -> Path:
     safe = (env_tag or "global").replace("/", "_")
     path = base_dir / f"candidate_generation_registry__{safe}.json"
     payload = {
@@ -23,8 +31,12 @@ def _write_registry(base_dir, *, env_tag: str, current_version_id: str, challeng
 
 
 def _write_history_snapshot(
-    base_dir, *, d: date, suffix: str, symbols_by_trader: dict[str, list[str]]
-):
+    base_dir: Path,
+    *,
+    d: date,
+    suffix: str,
+    symbols_by_trader: dict[str, list[str]],
+) -> Path:
     history_dir = base_dir / "candidate_history"
     history_dir.mkdir(parents=True, exist_ok=True)
     path = history_dir / f"{d.isoformat()}_candidate_symbols_by_trader__{suffix}.json"
@@ -33,7 +45,7 @@ def _write_history_snapshot(
     return path
 
 
-def test_governance_decision_is_explicit_and_non_promoting_by_default(tmp_path):
+def test_governance_decision_is_explicit_and_non_promoting_by_default(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     _write_registry(
@@ -69,13 +81,15 @@ def test_governance_decision_is_explicit_and_non_promoting_by_default(tmp_path):
     assert decision.action in {"HOLD", "DRY_RUN_HOLD", "NOOP"}
     assert decision.current_version_id == "v_cur"
     assert decision.challenger_version_id == "v_ch"
-    assert isinstance(decision.metrics, dict)
-    assert "sample_count" in decision.metrics
-    assert isinstance(decision.evidence, dict)
-    assert "note" in decision.evidence
+    metrics: Any = decision.metrics
+    evidence: Any = decision.evidence
+    assert isinstance(metrics, dict)
+    assert "sample_count" in metrics
+    assert isinstance(evidence, dict)
+    assert "note" in evidence
 
 
-def test_governance_can_force_promote(tmp_path):
+def test_governance_can_force_promote(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     _write_registry(
@@ -105,7 +119,7 @@ def test_governance_can_force_promote(tmp_path):
     assert (reg.get_challenger("global") or {}).get("version_id") == "v_cur"
 
 
-def test_governance_rejects_invalid_as_of_date(tmp_path):
+def test_governance_rejects_invalid_as_of_date(tmp_path: Path) -> None:
     reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
     reg.ensure_bootstrap_defaults(env_tag="global")
     _write_registry(

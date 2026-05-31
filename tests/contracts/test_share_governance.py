@@ -17,7 +17,7 @@ from share.governance import (
 class TestServiceHealthStatusContract:
     """ServiceHealthStatus枚举的契约测试"""
 
-    def test_health_status_values(self):
+    def test_health_status_values(self) -> None:
         """测试健康状态枚举"""
         # 验证必需的健康状态存在
         assert hasattr(ServiceHealthStatus, "HEALTHY")
@@ -33,12 +33,12 @@ class TestServiceHealthStatusContract:
 class TestServiceGovernanceBaseContract:
     """ServiceGovernanceBase基类的契约测试"""
 
-    def test_base_class_structure(self):
+    def test_base_class_structure(self) -> None:
         """测试基类结构"""
 
         # 创建测试服务
         class TestService(ServiceGovernanceBase):
-            def __init__(self, service_name: str = "test_service"):
+            def __init__(self, service_name: str = "test_service") -> None:
                 super().__init__(service_name)
 
         service = TestService()
@@ -58,11 +58,11 @@ class TestServiceGovernanceBaseContract:
         assert callable(service.set_health_status)
         assert callable(service.get_service_info)
 
-    def test_health_status_management(self):
+    def test_health_status_management(self) -> None:
         """测试健康状态管理"""
 
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("health_test_service")
 
         service = TestService()
@@ -78,11 +78,11 @@ class TestServiceGovernanceBaseContract:
         service.set_health_status(ServiceHealthStatus.UNHEALTHY)
         assert service.get_health_status() == ServiceHealthStatus.UNHEALTHY
 
-    def test_service_info(self):
+    def test_service_info(self) -> None:
         """测试服务信息获取"""
 
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("info_test_service")
 
         service = TestService()
@@ -102,7 +102,7 @@ class TestServiceGovernanceBaseContract:
 class TestServiceRegistryContract:
     """ServiceRegistry类的契约测试"""
 
-    def test_registry_basic_methods(self):
+    def test_registry_basic_methods(self) -> None:
         """测试注册表基本方法"""
         registry = ServiceRegistry()
 
@@ -120,13 +120,13 @@ class TestServiceRegistryContract:
             assert hasattr(registry, method)
             assert callable(getattr(registry, method))
 
-    def test_service_registration(self):
+    def test_service_registration(self) -> None:
         """测试服务注册功能"""
         registry = ServiceRegistry()
 
         # 创建测试服务
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("registration_test")
 
         service = TestService()
@@ -142,12 +142,12 @@ class TestServiceRegistryContract:
         services = registry.list_services()
         assert "test_service" in services
 
-    def test_service_unregistration(self):
+    def test_service_unregistration(self) -> None:
         """测试服务注销功能"""
         registry = ServiceRegistry()
 
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("unregistration_test")
 
         service = TestService()
@@ -160,12 +160,12 @@ class TestServiceRegistryContract:
         with pytest.raises(KeyError):  # 应该抛出服务未找到异常
             registry.get_service("test_service")
 
-    def test_health_check(self):
+    def test_health_check(self) -> None:
         """测试健康检查功能"""
         registry = ServiceRegistry()
 
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("health_check_test")
 
         service = TestService()
@@ -179,7 +179,7 @@ class TestServiceRegistryContract:
 class TestServiceGovernanceFactoryContract:
     """ServiceGovernanceFactory类的契约测试"""
 
-    def test_factory_basic_methods(self):
+    def test_factory_basic_methods(self) -> None:
         """测试工厂基本方法"""
         factory = ServiceGovernanceFactory()
 
@@ -196,13 +196,13 @@ class TestServiceGovernanceFactoryContract:
             assert hasattr(factory, method)
             assert callable(getattr(factory, method))
 
-    def test_service_creation(self):
+    def test_service_creation(self) -> None:
         """测试服务创建功能"""
         factory = ServiceGovernanceFactory()
 
         # 定义测试服务类
         class TestService(ServiceGovernanceBase):
-            def __init__(self, name: str = "created_service"):
+            def __init__(self, name: str = "created_service") -> None:
                 super().__init__(name)
 
         # 测试服务创建
@@ -213,7 +213,7 @@ class TestServiceGovernanceFactoryContract:
         assert isinstance(service, ServiceGovernanceBase)
         assert service.service_name == "test_created_service"
 
-    def test_factory_registry_integration(self):
+    def test_factory_registry_integration(self) -> None:
         """测试工厂与注册表集成"""
         factory = ServiceGovernanceFactory()
 
@@ -223,7 +223,7 @@ class TestServiceGovernanceFactoryContract:
 
         # 测试通过工厂注册服务
         class TestService(ServiceGovernanceBase):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__("factory_integration_test")
 
         service = TestService()
@@ -241,13 +241,13 @@ class TestServiceGovernanceFactoryContract:
 class TestGlobalFactoryContract:
     """全局工厂函数的契约测试"""
 
-    def test_global_factory_functions(self):
+    def test_global_factory_functions(self) -> None:
         """测试全局工厂函数"""
         # 验证函数存在且可调用
         assert callable(get_global_factory)
         assert callable(reset_global_factory)
 
-    def test_global_factory_singleton(self):
+    def test_global_factory_singleton(self) -> None:
         """测试全局工厂单例模式"""
         # 重置全局工厂
         reset_global_factory()
@@ -260,7 +260,7 @@ class TestGlobalFactoryContract:
         assert factory1 is factory2
         assert isinstance(factory1, ServiceGovernanceFactory)
 
-    def test_global_factory_reset(self):
+    def test_global_factory_reset(self) -> None:
         """测试全局工厂重置"""
         # 获取初始工厂
         factory1 = get_global_factory()
@@ -279,7 +279,7 @@ class TestGlobalFactoryContract:
 class TestBackwardCompatibilityGovernance:
     """服务治理向后兼容性测试"""
 
-    def test_import_compatibility(self):
+    def test_import_compatibility(self) -> None:
         """测试导入兼容性"""
         # 验证所有必需的类和函数都可以从share.governance导入
         from share.governance import (
@@ -299,7 +299,7 @@ class TestBackwardCompatibilityGovernance:
         assert get_global_factory is not None
         assert reset_global_factory is not None
 
-    def test_interface_stability(self):
+    def test_interface_stability(self) -> None:
         """测试接口稳定性"""
         # 测试ServiceGovernanceFactory接口稳定性
         factory = ServiceGovernanceFactory()

@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES
-from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
+from share.utils.asof_window_utils import slice_history_df_until_as_of
 
 STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
 STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
@@ -85,6 +85,14 @@ MARKET_HEAT_STRUCTURE_ENERGY_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
 )
 
 
+def _normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
+    # 惰性导入，避免 `share.contracts -> feature_builders -> supervised_features`
+    # 在直 import research service 时形成循环导入。
+    from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
+
+    return normalise_ohlcv_df(df)
+
+
 def build_stock_selection_features_v2(
     *,
     ohlcv_df: pd.DataFrame,
@@ -95,19 +103,11 @@ def build_stock_selection_features_v2(
     atr_window: int = 20,
 ) -> dict[str, float] | None:
     """v2 特征：在 v1(4个特征)基础上扩展一些常见、低风险的量价/波动特征。"""
-    df = normalise_ohlcv_df(ohlcv_df)
+    df = _normalise_ohlcv_df(ohlcv_df)
     if df.empty:
         return None
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-
-    hist = df.iloc[: pos0 + 1].copy()
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     if hist.empty:
         return None
 
@@ -323,17 +323,10 @@ def build_stock_selection_features_v4(
 
 
 def _extract_hist_until_as_of(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> pd.DataFrame | None:
-    df = normalise_ohlcv_df(ohlcv_df)
+    df = _normalise_ohlcv_df(ohlcv_df)
     if df.empty:
         return None
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-    hist = df.iloc[: pos0 + 1].copy()
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     return hist if not hist.empty else None
 
 

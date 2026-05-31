@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zui.pages.trading_plan_page import (
     _build_trading_plan_experience_display,
@@ -15,14 +18,14 @@ from zui.pages.trading_plan_page import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     as_of_date = "2026-03-03"
@@ -64,6 +67,44 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
     assert out["review_memory_summary"] == {}
     assert "review_memory_history" in str(out["_source"]["review_memory_path"])
     assert "strategy_quality_history" in str(out["_source"]["strategy_quality_path"])
+
+
+def test_build_view_plan_from_raw_plan_uses_plan_metadata_generated_at(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    out = _build_view_plan_from_raw_plan(
+        as_of_date="2026-03-03",
+        raw_plan={
+            "plan_metadata": {"generated_at": "2026-03-03T17:30:00+08:00"},
+            "trading_plan": {"orders": []},
+            "diagnostics": {"market_env": {"status": "failed"}},
+        },
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+    )
+
+    assert out["generated_at"] == "2026-03-03T17:30:00+08:00"
+
+
+def test_build_view_plan_from_raw_plan_marks_missing_generated_at_explicitly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    out = _build_view_plan_from_raw_plan(
+        as_of_date="2026-03-03",
+        raw_plan={
+            "plan_metadata": {},
+            "trading_plan": {"orders": []},
+            "diagnostics": {"market_env": {"status": "failed"}},
+        },
+        plan_path="reports/trader_plans/2026-03-03/trading_plan_default.json",
+    )
+
+    assert out["generated_at"] == "生成时间缺失"
 
 
 def test_build_trading_plan_experience_display_locks_user_facing_copy() -> None:
@@ -129,7 +170,7 @@ def test_build_trading_plan_experience_display_keeps_empty_state_clean() -> None
 
 def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_history_missing(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     as_of_date = "2026-03-03"

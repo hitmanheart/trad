@@ -30,6 +30,14 @@ def test_page_factory_exposes_rl_training_workspace_in_selection_model_category(
     assert pages["rl_training_workspace"]["category"] == "选股与模型"
 
 
+def test_page_factory_exposes_rl_research_in_selection_model_category() -> None:
+    factory = _factory()
+    pages = factory.get_available_pages()
+
+    assert pages["rl_research"]["title"] == "RL研究专项"
+    assert pages["rl_research"]["category"] == "选股与模型"
+
+
 def test_page_factory_exposes_stock_selection_info_under_selection_model_category() -> None:
     factory = _factory()
     pages = factory.get_available_pages()
@@ -45,6 +53,7 @@ def test_page_factory_exposes_stock_selection_info_under_selection_model_categor
         "stock_selection_info",
         "stock_selection_quality",
         "rl_training_workspace",
+        "rl_research",
         "evolution_monitoring",
         "backtest_training",
     ]

@@ -46,7 +46,7 @@
     - `Team Gate apply` 仍只在不增加明显换手/费用/频繁换票的前提下继续加强。
     - `signal_homogeneity` 只在 latest 样本够厚时才看，否则优先回看最近 informative 样本。
   - UI 正式页面口径：
-    - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / high_budget / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
+    - `RL训练总览`：正式 RL 主看板；只聚合 `incumbent / training_history / manual_training / offline_eval / promotion_evidence / rl_attribution / training_post_eval cloud review`，不在 UI 内重算第二套训练结论
     - `选股信息`：正式选股主链读板页；只展示 `Universe 最近事实 / 最近选股快照 / 当前 StockSelector 正式版本与 effective_config`，不再把这两块塞回 `系统概览`
     - `诊断`：Web 新的正式诊断分组；把 `ICIR选股质量 / 赚钱诊断 / 云端归因 / 生产对齐回放` 放在一起，减少“赚钱证据、解释证据、回放入口”散在多个分组里的认知成本
     - `ICIR选股质量`：正式选股质量证据页；现在位于 `诊断` 分组，专门回答“候选排序本身有没有信息含量”
@@ -62,7 +62,7 @@
   - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
   - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式计划”，不再让诊断实验顺手改钱包余额。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
-  - RL 高预算 / shadow reset / 角色契约统一治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+  - RL 训练治理（含手工正式训练兼容外壳 / shadow reset / 角色契约统一治理）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
   - LGBM 正式训练入口：`tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
   - LGBM 主线归档：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`
@@ -71,7 +71,7 @@
     - 正式命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/diagnostics/build_rl_plateau_diagnostics.py"`
     - 输出位置：`runtime_data/rl_plateau_diagnostics_last.json` 与 `runtime_data/rl_plateau_diagnostics_history/`
     - 用途：只读判断四个 trader 最近是否“卡在旧冠军附近”，以及主要卡在门槛、自举续训还是质量门禁。
-    - 污染风险：无。该脚本只读已有 `training_history / training_runs / rl_training_batch_last / rl_high_budget_training_last`，不写 `registry/current/serving`，不触发训练，不改正式冠军链。
+    - 污染风险：无。该脚本只读已有 `training_history / training_runs / rl_training_batch_last / rl_high_budget_training_last`，不写 `registry/current/serving`，不触发训练，不改正式冠军链。`rl_high_budget_training_last` 当前只作为兼容文件名存在，不代表第二条正式训练主链。
   - 归档追溯入口（只在需要历史来路时看）：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`、`docs/architecture/RL_ENV_AND_PROBE_ARCHIVE.md`、`docs/architecture/RL_DIAGNOSTICS_AND_TRADER_ARCHIVE.md`、`docs/architecture/COGNITIVE_LAYER_ENTRY_ARCHIVE.md`
   - 共享层边界说明：`share/README-share-layer.md`
   - 共享契约治理口径：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.1 share/contracts 当前正式治理口径（2026-04-10，强约束）`
@@ -179,7 +179,7 @@
   - 当前 RL 角色契约、训练治理与去同质化设计（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 当前长期目标结构（必须记住，不代表今天立刻改生产默认）：监督学习更负责找机会 / 风格适配 / 动作评分；Bayes/Kelly 更负责可信度 / 调仓证据 / 仓位缩放；Team Gate 更负责团队调权；RL 逐步收口到 trader 内局部动态决策。
     - 人话：以后不要再默认“所有不好解释的事情都让 RL 去学”，而是先看它到底属于上游选股、中游证据治理、团队调权，还是 RL 自己的局部动作。
-    - 当前 RL 核心训练加速、`shadow reset` 与高预算训练边界（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
+    - 当前 RL 核心训练加速、`shadow reset` 与手工正式训练兼容外壳边界（重要）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
     - 项目备份与关键模型打包（重要）：`docs/howto/project_backup_key_models.md`
   - 市场/板块环境、LGBM/RL 相关归档与 backlog 统一看上面的“归档追溯入口”；这里仅保留当前正式主线与运行入口
   - 当前团队席位管理器边界（只保留正式口径）
@@ -979,25 +979,25 @@
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
-    - 高预算训练最新汇总：`runtime_data/tmp/rl_high_budget_training_last.json`
+    - 手工正式训练兼容汇总（兼容文件名）：`runtime_data/tmp/rl_high_budget_training_last.json`
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`。
     - 周期性正式训练入口是 `tools/run_rl_training_from_schedule.py`，以 `config/training_schedule.json` 为准；当前默认并发改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。人话：正式 RL 周训默认按 4 个 trader 一起跑，但只建议放在快照读更快、适合长任务的训练容器里。
-    - 人工高预算训练入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法；当前默认并发同样改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。人话：高预算长训也默认 4 个 trader 一起跑，不建议随手换到别的容器。
+    - 手工正式训练兼容入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法；当前默认并发同样改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。兼容脚本和 `rl_high_budget_training_last.json` 仍沿用旧名字，但业务语义已经收口为“手工正式训练兼容外壳”，不代表第二条正式训练主链。人话：需要大训练量时可以用这层兼容壳，但底层还是同一套正式训练内核。
     - `tools/run_rl_shadow_reset_diagnostic.py` 只用于诊断 `shadow_reset_candidate`，不得写正式 incumbent registry，也不得直接替换真钱主线冠军；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族，reset 参数只允许由该诊断工具临时生成。
     - `vector_env_*` 只属于 RL learn 阶段显式实验参数；正式 `config/training_schedule.json` 不再保留这组默认关闭开关，缺省由 runtime 解析为关闭，实验/诊断必须通过临时 schedule 或测试 metadata 显式注入。
   - 当前训练读法：
     - 默认不是每次从零训练；优先基于同 trader 的兼容 incumbent 续训，无兼容冠军才显式 `scratch`。
-    - `stable` 只要存在兼容冠军，常规周训与高预算主线都不得静默切到 `shadow_reset_candidate`。
+    - `stable` 只要存在兼容冠军，常规周训与手工正式训练兼容外壳都不得静默切到 `shadow_reset_candidate`。
     - `opportunistic` 正式训练、续训和冠军链统一按 `PPO-only` 理解；旧算法对照入口不得从历史脚本里恢复。
-    - `baseline` 才是正式默认训练状态；`algo_tune / reward_candidate` 只表示研究身份，没有 `offline_eval + promotion_evidence` 正式晋升证据前不得替换默认训练配置。
+    - 当前正式默认训练入口仍只有一条，但 `stable / trend / opportunistic / explorer` 已允许读取批准后的 `reward_candidate` pack 作为正式默认配方；未批准的 `reward_candidate` 才继续只算研究身份。人话：不是所有 `reward_candidate` 都不能进正式，只有那 4 个已批准 pack 可以直接走正式默认训练。
   - 训练进度与读板：
     - 运行中看 `runtime_data/tmp/active_training_tasks.json`；`runtime_data/tmp/rl_training_progress/<run_id>.json` 只是可重建进度快照，不能单独证明后台还在训练。
     - 批量结论用 `tools/show_rl_training_batch_summary.py`；交接回执用 `tools/write_rl_training_handoff.py`。
     - 新窗口固定读法：先看训练批量结论，再看 `offline_eval / promotion_evidence / homogeneity / learning_fields_shadow`，禁止把训练指标直接当正式赚钱证据。
   - Reward 回归纪律：
-    - 若训练计划显式标记 `optimization_lane=reward_candidate`，真实执行必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止用普通 `formal/smoke` 把新 reward 点子跑成默认训练。
+    - 若训练计划显式标记 `optimization_lane=reward_candidate`，且 `optimization_pack_id` 不在已批准正式 pack 白名单（`stable_reward_regression_v2 / trend_reward_regression_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_1`）内，真实执行必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止用普通 `formal/smoke` 把新的 reward 点子跑成默认训练。
     - 当前已正式并入 baseline 的 `log_return_net_fee` 与 `risk_pressure_reward_scale<=0.30` 不再按 reward_candidate 分流。
     - 只有当正式证据持续显示“短亏长赚被压制 / 大亏控制不足”或学法侧新增价值变弱时，才建议把 reward 候选提前；已放弃或不优先的候选登记看 `docs/architecture/RL_MAINLINE_GUIDE.md`。
   - Manifest 关键字段：
@@ -1016,7 +1016,7 @@
     - `trad_data.data_cache.DataCache` 仅保留历史 KV 门面兼容，已退役 `cacheout / redis_cache / mongo_cache` 未声明三层后端；不要通过补装这些包恢复旧链路。Redis 试点入口为 `zservices/preflight/redis_readout_cache_service.py`，当前只缓存系统概览里的 `context_hub`、`trad_data_asset_index` 只读摘要，以及数据管理页的 Catalog UI 摘要模型；均为短 TTL、可丢弃、失败自动回退 Mongo / 文件 / CatalogService SSOT。
     - Redis 试点只读诊断入口：`tools/diagnostics/read_redis_readout_cache_status.py`。该工具只读取试点 key 的 hit/miss、TTL 与 JSON 可解析状态，用于开发验收页面是否真的使用 Redis；不写 Redis，不作为正式业务读板。
     - 长跑优先使用 `scheduler_iofast`；它主要加速 `/app/trad_data/unified` 快照读取，不代表 `/app/cache / runtime_data / logs` 全部自动变快。
-    - 当前 RL 正式训练与高预算训练的默认并发口径都是 `4 trader`，推荐命令都应显式写成 `docker compose exec -T scheduler_iofast sh -lc "cd /app && <rl command>"`。人话：以后 RL 长任务默认按 4 并发理解，也默认放在 `scheduler_iofast` 跑，避免有人在别的容器里误跑导致资源画像不一致。
+    - 当前 RL 正式训练与手工正式训练兼容外壳的默认并发口径都是 `4 trader`，推荐命令都应显式写成 `docker compose exec -T scheduler_iofast sh -lc "cd /app && <rl command>"`。人话：以后 RL 长任务默认按 4 并发理解，也默认放在 `scheduler_iofast` 跑，避免有人在别的容器里误跑导致资源画像不一致。
     - 容器边界别混：`scheduler` 继续负责正式下载和日常调度写盘；`scheduler_iofast` 负责 RL 训练这类长任务。人话：不要为了省事把正式下载也挪到 `scheduler_iofast`，也不要把 RL 长训塞回普通 `scheduler`。
     - `RL_TRAINING_PREPARED_CACHE_ROOT` 当前推荐指向 `/tmp/rl_training_prepared`；prepared cache 只缓存 OHLCV 解析/窗口切片等可再生中间物，不缓存模型、不改采样、不改 observation 契约。
     - 缓存 key 必须绑定源文件签名和窗口参数；参数或源文件变化必须失效，禁止偷吃旧数据。
@@ -1026,7 +1026,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_high_budget_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。
+  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_high_budget_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。其中 `rl_high_budget_training_last.json` 只是手工正式训练兼容外壳的汇总指针；`training_history.json` 在本轮 `current baseline reset` 后只保留当前冠军链所需记录，不再承担“全历史越多越好”的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
   - 最小 smoke 只验通路，只写 `runtime_data`，默认 `enable_fundamental=false`；需要更稳定的冒烟或长跑时，优先走 `scheduler_iofast` 和 `/tmp/rl_training_prepared`，其中 prepared cache 只缓存可再生中间物，不改训练语义。
 
@@ -1045,7 +1045,7 @@
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
 - mypy（迁移期弱门禁）
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
-  - 当前根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此该命令不能视为全仓 strict 类型质量证明；治理计划见 `fix-mypy-1.md`。
+  - 当前根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此该命令不能视为全仓 strict 类型质量证明；后续收敛以 `mypy.ini` 的局部严格白名单与 `disable_error_code` 列表为准。
 - pytest（全量）
   - `docker compose exec -T app sh -lc "cd /app && pytest -q"`
   - 人话：这是唯一正式默认验收口径，保留 `pytest.ini` 里的 timeout / coverage / branch 统计。

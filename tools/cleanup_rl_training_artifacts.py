@@ -16,6 +16,8 @@
 - progress / run_receipts 先只做 dry-run 分类，不在本脚本 apply 阶段删除。
 - 普通训练回执窄复核：可用 --review-ordinary-run-receipts 单独列出普通 RL start/finish 候选，
   不混入 exception / reward_regression / batch receipt。
+- 可选保留档位：`--retention-profile current_baseline_reset` 仅从当前冠军/当前批次起步，
+  不再因为 training_history / docs / high_budget 额外保护旧链。
 - 防脑裂：始终写出一份清理回执到 runtime_data/tmp/（包含保留/删除清单）。
 
 注意：
@@ -113,11 +115,32 @@ def _extract_training_run_id_from_reference(raw: str) -> str:
 def _load_incumbent_run_ids(*, registry_path: Path) -> set[str]:
     obj = _read_json(registry_path) or {}
     run_ids: set[str] = set()
-    for raw in _walk_strings(obj):
-        run_id = _extract_training_run_id_from_reference(raw)
-        if run_id:
-            run_ids.add(run_id)
+    incumbents = obj.get("incumbents") if isinstance(obj.get("incumbents"), dict) else {}
+    for node in incumbents.values():
+        if not isinstance(node, dict):
+            continue
+        # 只保护当前 incumbent 节点自身的正式锚点；不把 promotion_decision 里的
+        # 历史 incumbent/challenger 说明串继续扩成“当前必须保留”的 run。
+        for key in ("manifest_path", "artifact_id", "rl_manifest_path"):
+            run_id = _extract_training_run_id_from_reference(node.get(key))
+            if run_id:
+                run_ids.add(run_id)
     return run_ids
+
+
+def _resolve_retention_profile(profile: str) -> dict[str, bool]:
+    normalized = str(profile or "").strip().lower() or "conservative"
+    if normalized == "current_baseline_reset":
+        return {
+            "keep_training_history_refs": False,
+            "keep_manual_compat_tmp_refs": False,
+            "keep_docs_pinned_tmp_refs": False,
+        }
+    return {
+        "keep_training_history_refs": True,
+        "keep_manual_compat_tmp_refs": True,
+        "keep_docs_pinned_tmp_refs": True,
+    }
 
 
 def _load_training_history_run_ids(*, history_path: Path) -> set[str]:
@@ -387,6 +410,13 @@ def main() -> int:
     ap.add_argument("--keep-days", type=int, default=7)
     ap.add_argument("--keep-last-formal", type=int, default=3)
     ap.add_argument("--keep-last-smoke", type=int, default=3)
+    ap.add_argument(
+        "--retention-profile",
+        type=str,
+        choices=("conservative", "current_baseline_reset"),
+        default="conservative",
+        help="conservative=保守保留历史链；current_baseline_reset=只从当前冠军/当前批次起步，不再因 training_history/docs/high_budget 额外保留旧链",
+    )
     ap.add_argument("--apply", action="store_true", help="实际执行删除（默认 dry-run）")
     ap.add_argument("--only-run-dirs", action="store_true", help="apply 时只删除 run 目录，不删除 tmp/homogeneity/handoff 文件")
     ap.add_argument(
@@ -398,6 +428,7 @@ def main() -> int:
 
     runtime_dir = Path(args.runtime_dir)
     project_root = runtime_dir.parent
+    retention_profile = _resolve_retention_profile(str(args.retention_profile))
     tmp_dir = runtime_dir / "tmp"
     runs_dir = runtime_dir / "training_runs"
     batch_dir = tmp_dir / "rl_training_batch"
@@ -425,13 +456,21 @@ def main() -> int:
         paths=_load_active_task_tmp_paths(active_tasks_path=active_tasks_path, runtime_dir=runtime_dir),
         runtime_dir=runtime_dir,
     )
-    manual_compat_tmp_paths = _expand_tmp_paths_from_protected_files(
-        paths=_load_manual_compat_tmp_paths(tmp_dir=tmp_dir, runtime_dir=runtime_dir),
-        runtime_dir=runtime_dir,
+    manual_compat_tmp_paths = (
+        _expand_tmp_paths_from_protected_files(
+            paths=_load_manual_compat_tmp_paths(tmp_dir=tmp_dir, runtime_dir=runtime_dir),
+            runtime_dir=runtime_dir,
+        )
+        if retention_profile["keep_manual_compat_tmp_refs"]
+        else set()
     )
-    docs_pinned_tmp_paths = _expand_tmp_paths_from_protected_files(
-        paths=_load_docs_pinned_tmp_paths(project_root=project_root, runtime_dir=runtime_dir),
-        runtime_dir=runtime_dir,
+    docs_pinned_tmp_paths = (
+        _expand_tmp_paths_from_protected_files(
+            paths=_load_docs_pinned_tmp_paths(project_root=project_root, runtime_dir=runtime_dir),
+            runtime_dir=runtime_dir,
+        )
+        if retention_profile["keep_docs_pinned_tmp_refs"]
+        else set()
     )
     stable_pointer_tmp_paths = _expand_tmp_paths_from_protected_files(
         paths={batch_last_path, homogeneity_last_path, handoff_last_path},
@@ -463,7 +502,8 @@ def main() -> int:
     incumbent_run_ids = _load_incumbent_run_ids(registry_path=incumbent_registry_path)
     keep_run_ids.update(incumbent_run_ids)
     training_history_run_ids = _load_training_history_run_ids(history_path=training_history_path)
-    keep_run_ids.update(training_history_run_ids)
+    if retention_profile["keep_training_history_refs"]:
+        keep_run_ids.update(training_history_run_ids)
 
     # Keep tmp evidence tied to retained run_ids so champion/history evidence
     # remains explainable even when the batch file itself is old.
@@ -596,6 +636,10 @@ def main() -> int:
             "keep_days": int(args.keep_days),
             "keep_last_formal": int(args.keep_last_formal),
             "keep_last_smoke": int(args.keep_last_smoke),
+            "retention_profile": str(args.retention_profile),
+            "keep_training_history_refs": bool(retention_profile["keep_training_history_refs"]),
+            "keep_manual_compat_tmp_refs": bool(retention_profile["keep_manual_compat_tmp_refs"]),
+            "keep_docs_pinned_tmp_refs": bool(retention_profile["keep_docs_pinned_tmp_refs"]),
             "review_ordinary_run_receipts": bool(args.review_ordinary_run_receipts),
         },
         "paths": {

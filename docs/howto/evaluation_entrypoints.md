@@ -571,7 +571,7 @@
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚优先改为 `rolling_20d_profitability_after_fee`：
     - 语义：完整 eval 窗内，按 20 个交易日滚动计算的费后收益分布，优先读 `p50`，其次读 `mean`；
     - 人话：先看这位 trader 在完整评估窗里“按 20 个交易日滚动后”到底赚不赚钱，再用中位数/均值做横向比较；
-    - 当前正式门禁只认 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；`eval_profitability_after_fee_20d_equivalent` 仅保留为兼容展示字段，不再进入门禁回退链。
+    - 当前正式门禁只认 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；`eval_profitability_after_fee_20d_equivalent` 已退役，不再进入门禁、摘要或 UI 主链。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式辅助窗口口径改为“邻域聚合窗口（approx / band windows）”：
     - `band_5d = 4-6d`
     - `band_10d = 8-12d`
@@ -585,13 +585,13 @@
       - `window_5d / window_10d / window_20d / window_60d`
       - 以及 band 计算所需的成员窗口，如 `window_4d / 6d`、`window_18d / 19d / 21d / 22d`
       - 这些字段继续保留为诊断事实，不再直接冒充正式 RL model gate 的现行辅助窗口口径。
-  - `fixed_window_profitability_after_fee_20d` 继续保留，但只作为 legacy 兼容字段：
+  - `fixed_window_profitability_after_fee_20d` 已退出现行写链，只保留为旧产物兼容痕迹：
     - 语义：旧版“固定 20 日窗口收益”代理值；
-    - 当前主要用于兼容旧 manifest / history / 读板消费者；
+    - 历史 manifest / history / replay 里可能仍能看到，但当前 compare / promotion / UI 主链不再新写出；
     - 当前正式 UI、摘要和文档口径应优先读：
-      - `eval_profitability_after_fee_20d_equivalent`
+      - `rolling_20d_profitability_after_fee_p50 / mean`
       - `approx_window_profitability_after_fee_20d`
-    - 它不再承担 RL model gate 主收益或现行辅助窗口说明职责。
+    - 它不再承担 RL model gate 主收益、现行辅助窗口说明、`model_gate_metric_breakdown` 默认解释层、RL 训练总览读板或 compare summary 输出职责。
   - `avg_monthly_return_20d` 已退役：
     - 不再作为训练 compare/model gate 或 UI 摘要的现行字段名；
     - 如需表达 `offline_eval` 历史 20 交易日窗口均值，应使用更明确的人话名，避免与 RL 模型主收益混淆。
@@ -601,8 +601,10 @@
     - `cross_seed_consistency`（跨 seed 稳定性）
   - 当前首个落点：
     - `tools/run_rl_high_budget_training.py` 产出的 `traders.<trader>.evaluation_p1`
+    - 同一份 `traders.<trader>` 摘要里，正式主裁决默认读 `model_gate_*`；`release_gate_* / legacy_compare_*` 仅保留在兼容子块 `legacy_release_gate`，避免把历史 compare 口径误当成当前冠军替换结论
     - `tools/show_rl_training_batch_summary.py` 的 `evalp1.<trader>` 行
     - `tools/rl_evaluation_p1_facts.py` 仅保留为 `research-only helper`（人话：训练解释辅助），不是正式赚钱结论默认入口，也不替代 `offline_eval / promotion_evidence / profit_path_diagnostics`
+    - 当前补充说明：`run_rl_high_budget_training.py` 只是手工正式训练兼容外壳；相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于“是否生效/为何降级/为何分批”的可读证据）：
     - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：cap；默认 enforce 生效；如需先观测可设为 shadow）
@@ -675,10 +677,14 @@
 - 产物：
   - 模型：由 `ModelArtifactStore` 落盘（SSOT）
   - 正式冠军：`runtime_data/trader_rl_incumbent_registry.json`
-  - 训练历史：`runtime_data/training_history.json`（审计追溯；非加载 SSOT）
+  - 训练历史：`runtime_data/training_history.json`（审计追溯；非加载 SSOT；`current baseline reset` 后默认只保留当前冠军链所需记录与最近必要运行记录）
+  - `R轨` 隔离训练规格读板（research-only）：`runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`（+ history）
+  - `D轨` 正式化前复核读板（research-only）：`runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json`（+ history）
 - 口径边界：
   - 必须带 `quality_gate` 元数据；不通过也要留痕（训练记录不能丢）
   - 当前正式冠军选择口径：优先读 `trader_rl_incumbent_registry.json`，缺失时才允许从历史 artifact 兜底挑兼容冠军；不再按“最新模型”理解正式加载口径
+  - `distribution_r_track_isolated_training_spec_review_last.json` 只回答“未来若显式批准 `R轨` 隔离训练实验，应如何定义候选 observation、隔离写路径、验证指标和 rollback”；不得读成训练已启动、candidate manifest 已写、runtime profile 已注册或正式 observation 已切换
+  - `distribution_d_track_formal_pre_review_last.json` 只回答“当前 `D轨` 长窗证据是否已具备进入人工正式复核的条件”；不得读成正式减仓/退出策略已接线、正式执行已放行或 held 动作已被自动覆盖
   - 当前常规正式训练模式：`scratch / self_bootstrap_continue`
   - 当前正式训练安排：`config/training_schedule.json` 允许按 trader 写 `formal_repeat_runs / smoke_repeat_runs / repeat_seed_stride`
     - runner 编排外壳：`tools/run_rl_training_from_schedule.py`

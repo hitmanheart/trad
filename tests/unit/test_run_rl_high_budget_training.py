@@ -17,6 +17,7 @@ from tools.run_rl_high_budget_training import (
     _build_registry_write_gate_summary_line,
     _build_same_pool_paired_diagnostic_schedule,
     _build_search_reuse_diagnostics,
+    _build_trader_report,
     _build_training_vs_live_metric_summary,
     _collect_local_index_daily_coverage,
     _collect_market_env_cache_targets,
@@ -422,6 +423,84 @@ def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
     assert out["selected_traders"] == ["stable"]
     assert out["by_trader"]["stable"]["run_id"] == "screen_run_b"
     assert out["by_trader"]["stable"]["seed"] == 43
+
+
+def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp_path: Path) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "training_mode": "formal",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+
+    out = _build_trader_report(
+        trader="stable",
+        batch_node={
+            "status": "done",
+            "result": {
+                "run_id": "run_stable",
+                "artifact_id": "artifact_stable",
+                "manifest_path": str(manifest_path),
+                "promotion_decision": {
+                    "promoted": True,
+                    "reason": "model_gate_passed",
+                    "decision": "promote",
+                    "model_gate_passed": True,
+                    "model_gate_reason": "model_gate_passed",
+                    "challenger_compare_score": 77.5,
+                    "compare_score_delta": 6.2,
+                    "legacy_compare_promoted": False,
+                    "legacy_compare_reason": "legacy_compare_only",
+                    "release_gate_passed": False,
+                    "release_gate_hard_passed": False,
+                    "release_gate_decision_reason": "legacy_gate_failed",
+                    "release_gate_total_score": 59.0,
+                    "release_gate_score_delta": -2.0,
+                    "challenger_compare_summary": {
+                        "quality_gate_passed": True,
+                        "evidence_gate_passed": True,
+                    },
+                },
+                "metrics": {
+                    "quality_gate": {"passed": True},
+                    "eval": {
+                        "profitability_after_fee_estimate": {
+                            "realistic_with_min_commission": 0.01
+                        }
+                    },
+                },
+                "evidence_gate": {"passed": True},
+            },
+        },
+        registry_before={},
+        registry_after={},
+        bootstrap_registry_before={},
+        bootstrap_registry_after={},
+    )
+
+    assert out["model_gate_passed"] is True
+    assert out["model_gate_reason"] == "model_gate_passed"
+    assert out["model_gate_score"] == 77.5
+    assert out["model_gate_score_delta"] == 6.2
+    assert out["compare_score"] == 77.5
+    assert "legacy_compare_promoted" not in out
+    assert "legacy_compare_reason" not in out
+    assert "release_gate_passed" not in out
+    assert "release_gate_total_score" not in out
+    assert out["legacy_release_gate"]["legacy_compare_promoted"] is False
+    assert out["legacy_release_gate"]["legacy_compare_reason"] == "legacy_compare_only"
+    assert out["legacy_release_gate"]["release_gate_passed"] is False
+    assert out["legacy_release_gate"]["release_gate_total_score"] == 59.0
 
 
 def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> None:

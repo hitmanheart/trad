@@ -950,21 +950,9 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
             st.caption(str(sheet.get("rl_signal_summary_line") or ""))
         st.table(sheet.get("rl_signal_rows"))
     portfolio_context_guard = sheet.get("portfolio_context_guard") if isinstance(sheet.get("portfolio_context_guard"), dict) else {}
-    if portfolio_context_guard:
-        st.markdown("**RL 输入边界护栏**")
-        if portfolio_context_guard.get("summary_line"):
-            st.caption(str(portfolio_context_guard.get("summary_line") or ""))
-        if portfolio_context_guard.get("note"):
-            st.caption(str(portfolio_context_guard.get("note") or ""))
-        st.table(portfolio_context_guard.get("rows") or [])
     step_c_shadow_readout = sheet.get("step_c_shadow_readout") if isinstance(sheet.get("step_c_shadow_readout"), dict) else {}
-    if step_c_shadow_readout:
-        st.markdown("**Step C 局部 shadow 验收**")
-        if step_c_shadow_readout.get("summary_line"):
-            st.caption(str(step_c_shadow_readout.get("summary_line") or ""))
-        if step_c_shadow_readout.get("note"):
-            st.caption(str(step_c_shadow_readout.get("note") or ""))
-        st.table(step_c_shadow_readout.get("rows") or [])
+    if portfolio_context_guard or step_c_shadow_readout:
+        st.caption("RL 输入边界 / Step C 局部 shadow 已迁往 `RL研究专项`，不再混在仓位原因解释里。")
     if sheet.get("per_symbol_rows"):
         st.markdown("**单票缩放过程（最多 12 只）**")
         st.table(sheet.get("per_symbol_rows"))
@@ -2635,34 +2623,6 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             summary_line = str(seat_state_readout.get("summary_line") or "").strip()
             if summary_line:
                 st.caption("快照口径：" + summary_line)
-
-
-        phase25_readout = _build_phase25_verify_readout(diagnostics)
-        if isinstance(phase25_readout, dict) and phase25_readout:
-            st.markdown("**学习/赚钱验收摘要（人话）**")
-            st.write(str(phase25_readout.get("headline") or ""))
-            summary_line = str(phase25_readout.get("summary_line") or "").strip()
-            if summary_line:
-                st.caption("验收摘要：" + summary_line)
-            claim_boundary = str(phase25_readout.get("claim_boundary") or "").strip()
-            if claim_boundary:
-                st.caption("当前边界：" + claim_boundary)
-            rows = phase25_readout.get("rows") if isinstance(phase25_readout.get("rows"), list) else []
-            if rows:
-                st.table(
-                    [
-                        {
-                            "trader": str(r.get("trader") or ""),
-                            "赚钱验证": str(r.get("headline") or ""),
-                            "补充说明": str(r.get("note") or ""),
-                        }
-                        for r in rows
-                        if isinstance(r, dict)
-                    ]
-                )
-            next_focus = str(phase25_readout.get("next_focus") or "").strip()
-            if next_focus:
-                st.caption("下一步：" + next_focus)
         sh = diagnostics.get("signal_homogeneity")
         if isinstance(sh, dict) and sh:
             st.markdown("**同质化指标（越高越像“大家都在做同一件事”）**")

@@ -69,6 +69,10 @@ def test_default_schedule_config_day_of_week_semantics() -> None:
         2026, 1, 17, 4, 30, 0, tzinfo=tz
     )
 
+    assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['distribution_t_track_pre_open_adjustment'], base_fri) == datetime(
+        2026, 1, 19, 9, 0, 0, tzinfo=tz
+    )
+
     assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['periodic_scratch_challenger'], base_fri) == datetime(
         2026, 1, 20, 1, 30, 0, tzinfo=tz
     )

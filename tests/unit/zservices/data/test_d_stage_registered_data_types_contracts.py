@@ -84,3 +84,41 @@ def test_normalize_snapshot_df_keeps_cyq_perf_priority_columns() -> None:
     ]
     assert out.iloc[0]["trade_date"] == "2026-03-11"
     assert float(out.iloc[0]["other_metric"]) == 7.0
+
+
+def test_normalize_snapshot_df_index_daily_uses_shared_ohlcv_trade_date_contract() -> None:
+    df = pd.DataFrame(
+        [
+            {
+                "trade_date": "20260312",
+                "ts_code": "000300.SH",
+                "open": 1.0,
+                "high": 2.0,
+                "low": 0.5,
+                "close": 1.5,
+                "pct_chg": 0.3,
+                "vol": 100.0,
+                "amount": 1000.0,
+                "ignored": "x",
+            }
+        ]
+    )
+    out = UnifiedDataDownloadCore._normalize_snapshot_df(
+        data_type=DataType.INDEX_DAILY,
+        df=df,
+        trade_date_yyyymmdd="20260312",
+    )
+    assert list(out.columns) == [
+        "trade_date",
+        "symbol",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pct_chg",
+        "volume",
+        "amount",
+    ]
+    assert out.iloc[0]["trade_date"] == "2026-03-12"
+    assert out.iloc[0]["symbol"] == "000300.SH"
+    assert float(out.iloc[0]["volume"]) == 100.0

@@ -15,7 +15,7 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 class TestPerformanceMetricsContract:
     """PerformanceMetrics契约测试"""
 
-    def test_field_completeness_40_fields(self):
+    def test_field_completeness_40_fields(self) -> None:
         """测试44字段完整性"""
         metrics = PerformanceMetrics()
 
@@ -73,7 +73,7 @@ class TestPerformanceMetricsContract:
         assert len(actual_fields) == 44, f"字段数量错误: 实际{len(actual_fields)}, 期望44"
         assert set(actual_fields) == set(expected_fields)
 
-    def test_field_types_consistency(self):
+    def test_field_types_consistency(self) -> None:
         """测试字段类型一致性"""
         metrics = PerformanceMetrics()
 
@@ -139,7 +139,7 @@ class TestPerformanceMetricsContract:
                 f"字段{field}应为int类型，实际为{type(value)}"
             )
 
-    def test_default_values(self):
+    def test_default_values(self) -> None:
         """测试默认值设置"""
         metrics = PerformanceMetrics()
 
@@ -149,7 +149,7 @@ class TestPerformanceMetricsContract:
                 value = getattr(metrics, attr_name)
                 assert value is not None or value == 0.0, f"字段{attr_name}缺少默认值"
 
-    def test_field_value_ranges(self):
+    def test_field_value_ranges(self) -> None:
         """测试字段值范围合理性"""
         # 创建具有合理值的指标实例
         metrics = PerformanceMetrics(
@@ -178,7 +178,7 @@ class TestPerformanceMetricsContract:
         assert metrics.winning_trades >= 0, "盈利交易数应为非负"
         assert metrics.losing_trades >= 0, "亏损交易数应为非负"
 
-    def test_to_dict_method(self):
+    def test_to_dict_method(self) -> None:
         """测试to_dict方法功能"""
         metrics = PerformanceMetrics(total_return=0.15, sharpe_ratio=1.2, max_drawdown=0.08)
 
@@ -195,7 +195,7 @@ class TestPerformanceMetricsContract:
         assert result_dict["sharpe_ratio"] == 1.2
         assert result_dict["max_drawdown"] == 0.08
 
-    def test_field_initialization_with_kwargs(self):
+    def test_field_initialization_with_kwargs(self) -> None:
         """测试通过关键字参数初始化字段"""
         metrics = PerformanceMetrics(
             total_return=0.25, volatility=0.18, sharpe_ratio=1.8, win_rate=0.72, total_trades=150
@@ -207,7 +207,7 @@ class TestPerformanceMetricsContract:
         assert metrics.win_rate == 0.72
         assert metrics.total_trades == 150
 
-    def test_field_groups_logical_consistency(self):
+    def test_field_groups_logical_consistency(self) -> None:
         """测试字段组逻辑一致性"""
         metrics = PerformanceMetrics(
             total_return=0.20,
@@ -242,7 +242,7 @@ class TestPerformanceMetricsContract:
         )
         assert abs(metrics.win_rate - calculated_win_rate) < 0.01, "胜率计算应一致"
 
-    def test_rl_specific_fields(self):
+    def test_rl_specific_fields(self) -> None:
         """测试RL专用字段"""
         metrics = PerformanceMetrics(
             mean_reward=15.5, std_reward=8.2, policy_entropy=0.85, value_loss=0.12, policy_loss=0.08
@@ -261,7 +261,7 @@ class TestPerformanceMetricsContract:
         assert metrics.value_loss >= 0, "价值损失应为非负"
         assert metrics.policy_loss >= 0, "策略损失应为非负"
 
-    def test_overall_fitness_calculation(self):
+    def test_overall_fitness_calculation(self) -> None:
         """测试整体适应度计算"""
         metrics = PerformanceMetrics(
             total_return=0.20,
@@ -275,7 +275,7 @@ class TestPerformanceMetricsContract:
         assert isinstance(metrics.overall_fitness, float)
         assert 0.0 <= metrics.overall_fitness <= 1.0, "整体适应度应在0-1之间"
 
-    def test_edge_cases_and_special_values(self):
+    def test_edge_cases_and_special_values(self) -> None:
         """测试边界情况和特殊值"""
         # 测试零值情况
         metrics_zero = PerformanceMetrics(
@@ -293,7 +293,7 @@ class TestPerformanceMetricsContract:
         assert metrics_negative.sharpe_ratio == -0.8
         assert metrics_negative.alpha == -0.05
 
-    def test_contract_backward_compatibility(self):
+    def test_contract_backward_compatibility(self) -> None:
         """测试契约向后兼容性"""
         # 验证旧版本代码仍能正常工作
         metrics = PerformanceMetrics()
@@ -315,7 +315,7 @@ class TestPerformanceMetricsContract:
 class TestPerformanceMetricsIntegration:
     """PerformanceMetrics集成测试"""
 
-    def test_integration_with_evaluators(self):
+    def test_integration_with_evaluators(self) -> None:
         """测试与评估器的集成"""
         # 模拟评估器创建指标的场景
         portfolio_values = [10000, 10150, 10080, 10220, 10180]
@@ -342,7 +342,7 @@ class TestPerformanceMetricsIntegration:
         assert isinstance(metrics.sharpe_ratio, float)
         assert metrics.total_trades == metrics.winning_trades + metrics.losing_trades
 
-    def test_serialization_deserialization(self):
+    def test_serialization_deserialization(self) -> None:
         """测试序列化和反序列化"""
         import json
 

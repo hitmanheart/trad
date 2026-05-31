@@ -7,14 +7,17 @@
 from __future__ import annotations
 
 import importlib
+from typing import Any
+
+import pytest
 
 
-def test_train_market_env_shadow_dry_run_cli_passes_isolated_options(monkeypatch) -> None:
+def test_train_market_env_shadow_dry_run_cli_passes_isolated_options(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.train_market_env_shadow_dry_run")
 
     captured: dict[str, object] = {}
 
-    def _fake_run_market_env_shadow_training_dry_run(**kwargs):
+    def _fake_run_market_env_shadow_training_dry_run(**kwargs: Any) -> dict[str, object]:
         captured.update(kwargs)
         return {
             "success": True,
@@ -72,12 +75,12 @@ def test_train_market_env_shadow_dry_run_cli_passes_isolated_options(monkeypatch
     assert meta["candidate_boundary_repeat"] == 2
 
 
-def test_train_market_env_shadow_dry_run_cli_accepts_rsi_slimming_profile(monkeypatch) -> None:
+def test_train_market_env_shadow_dry_run_cli_accepts_rsi_slimming_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     module = importlib.import_module("tools.diagnostics.train_market_env_shadow_dry_run")
 
     captured: dict[str, object] = {}
 
-    def _fake_run_market_env_shadow_training_dry_run(**kwargs):
+    def _fake_run_market_env_shadow_training_dry_run(**kwargs: Any) -> dict[str, object]:
         captured.update(kwargs)
         return {
             "success": True,

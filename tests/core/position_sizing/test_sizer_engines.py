@@ -13,7 +13,14 @@ from zservices.events import SignalEvent
 
 
 class TestPositionSizers(unittest.TestCase):
-    def setUp(self):
+    start_date: datetime
+    initial_capital: float
+    event_queue: queue.Queue[object]
+    market_data_df: pd.DataFrame
+    market_data: MarketData
+    portfolio: Portfolio
+
+    def setUp(self) -> None:
         self.start_date = datetime(2020, 1, 1)
 
         self.initial_capital = 100000.0
@@ -56,29 +63,31 @@ class TestPositionSizers(unittest.TestCase):
             strategy_tag="test_strategy",
         )
 
-    def test_fixed_position_sizer(self):
+    def test_fixed_position_sizer(self) -> None:
         fixed_sizer = FixedPositionSizer(fixed_quantity=10)
-
-        self.portfolio.position_sizer = fixed_sizer
 
         signal_event = SignalEvent(
             strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0,
         )
 
-        sized_order = self.portfolio.position_sizer.size_order(
+        sized_order = fixed_sizer.size_order(
             self.portfolio, signal_event, self.market_data,
         )
 
         self.assertIsNotNone(sized_order)
+        assert sized_order is not None
 
         self.assertEqual(sized_order.quantity, 10)
 
         self.assertEqual(sized_order.symbol, "AAPL")
 
-    def test_risk_parity_position_sizer_volatility(self):
+    def test_risk_parity_position_sizer_volatility(self) -> None:
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
 
-        hist = self.market_data.get_history_for_symbol("AAPL", self.market_data.end_date, 10)
+        end_date = self.market_data.end_date
+        assert end_date is not None
+        hist = self.market_data.get_history_for_symbol("AAPL", end_date, 10)
+        assert hist is not None
 
         volatility = risk_parity_sizer._calculate_volatility(hist)
 
@@ -88,11 +97,13 @@ class TestPositionSizers(unittest.TestCase):
 
         self.assertGreater(volatility, 0)
 
-    def test_risk_parity_position_sizer_weights(self):
+    def test_risk_parity_position_sizer_weights(self) -> None:
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
 
+        end_date = self.market_data.end_date
+        assert end_date is not None
         weights = risk_parity_sizer._risk_parity_weights(
-            self.market_data, self.market_data.end_date,
+            self.market_data, end_date,
         )
 
         self.assertIsInstance(weights, np.ndarray)
@@ -101,10 +112,8 @@ class TestPositionSizers(unittest.TestCase):
 
         self.assertAlmostEqual(np.sum(weights), 1.0, places=5)
 
-    def test_risk_parity_position_sizer_sizing(self):
+    def test_risk_parity_position_sizer_sizing(self) -> None:
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
-
-        self.portfolio.position_sizer = risk_parity_sizer
 
         signal_event = SignalEvent(
             strategy_tag="test_strategy", symbol="AAPL", signal_type="LONG", strength=1.0,
@@ -112,11 +121,12 @@ class TestPositionSizers(unittest.TestCase):
 
         self.portfolio.market_data = self.market_data
 
-        sized_order = self.portfolio.position_sizer.size_order(
+        sized_order = risk_parity_sizer.size_order(
             self.portfolio, signal_event, self.market_data,
         )
 
         self.assertIsNotNone(sized_order)
+        assert sized_order is not None
 
         self.assertGreaterEqual(sized_order.quantity, 0)
 

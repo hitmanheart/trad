@@ -171,6 +171,34 @@ def _collect_recommendation_inputs(
     return unknown_count, metadata_unavailable_types, high_gap_types
 
 
+def _build_multi_type_download_summary(
+    *,
+    total_gaps: int,
+    total_estimated_time: float,
+    total_estimated_volume: int,
+    stock_symbols_count: int,
+    index_symbols_count: int,
+    data_types_count: int,
+) -> dict[str, Any]:
+    return {
+        "total_gaps": total_gaps,
+        "total_estimated_time_minutes": total_estimated_time,
+        "total_estimated_volume_mb": total_estimated_volume,
+        "needs_download": total_gaps > 0,
+        "stock_symbols_count": stock_symbols_count,
+        "index_symbols_count": index_symbols_count,
+        "data_types_count": data_types_count,
+    }
+
+
+def _build_multi_type_download_gate_summary(*, gate_counts: dict[str, int]) -> dict[str, int]:
+    return {
+        "pass_count": gate_counts["pass"],
+        "warn_count": gate_counts["warn"],
+        "block_count": gate_counts["block"],
+    }
+
+
 class DataOperationServiceOrchestrationMixin:
     logger: logging.Logger = logger
 
@@ -500,20 +528,17 @@ class DataOperationServiceOrchestrationMixin:
             result = {
                 "success": True,
                 "analysis_results": analysis_results,
-                "summary": {
-                    "total_gaps": total_gaps,
-                    "total_estimated_time_minutes": total_estimated_time,
-                    "total_estimated_volume_mb": total_estimated_volume,
-                    "needs_download": total_gaps > 0,
-                    "stock_symbols_count": len(stock_symbols),
-                    "index_symbols_count": len(index_symbols),
-                    "data_types_count": len(data_types),
-                },
-                "gate_summary": {
-                    "pass_count": gate_counts["pass"],
-                    "warn_count": gate_counts["warn"],
-                    "block_count": gate_counts["block"],
-                },
+                "summary": _build_multi_type_download_summary(
+                    total_gaps=total_gaps,
+                    total_estimated_time=total_estimated_time,
+                    total_estimated_volume=total_estimated_volume,
+                    stock_symbols_count=len(stock_symbols),
+                    index_symbols_count=len(index_symbols),
+                    data_types_count=len(data_types),
+                ),
+                "gate_summary": _build_multi_type_download_gate_summary(
+                    gate_counts=gate_counts
+                ),
                 # ✅ Phase 2.2: 添加智能建议
                 "recommendations": self._generate_recommendations(
                     analysis_results=analysis_results,

@@ -1,0 +1,151 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_distribution_risk_daily_snapshot_service.py
+文件名：test_distribution_risk_daily_snapshot_service.py
+文件职责：验证 `distribution_risk_daily_snapshot` 的 research-only 抽取、source 优先级与历史回放语义。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.distribution_risk_daily_snapshot_service import (
+    PRODUCER_VERSION,
+    SCHEMA_VERSION,
+    generate_distribution_risk_daily_snapshot,
+    generate_distribution_risk_daily_snapshot_batch,
+)
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _report_payload(*, trade_date: str, score: float, symbol: str = "000001.SZ", generated_at: str = "2026-05-30T08:00:00Z") -> dict[str, Any]:
+    return {
+        "generated_at": generated_at,
+        "run_id": f"demo_{trade_date}",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "results": {
+            "windows": [
+                {
+                    "trade_date": trade_date,
+                    "symbol_readout_map": {
+                        symbol: {
+                            "trade_date": trade_date,
+                            "structure_label": "distribution_risk_warning",
+                            "risk_flags": ["distribution_risk_warning"],
+                            "context_tags": ["watch_list"],
+                            "label_confidence": 0.81,
+                            "score_confidence": 0.73,
+                            "rule_support_count": 3,
+                            "rule_conflict_count": 0,
+                            "row_status": "ready",
+                            "coverage_ratio": 1.0,
+                            "missing_required_features": [],
+                            "freshness_days": 0,
+                            "structure_scores": {
+                                "distribution_risk_score": score,
+                                "pullback_quality": 0.32,
+                            },
+                        }
+                    },
+                }
+            ]
+        },
+    }
+
+
+def test_generate_distribution_risk_daily_snapshot_prefers_fullscope_source(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    fullscope_last = runtime_root / "tmp" / "structure_intent_fullscope" / "structure_intent_report_last.json"
+    legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
+    _write_json(fullscope_last, _report_payload(trade_date="2026-05-29", score=0.69, generated_at="2026-05-30T08:00:00Z"))
+    _write_json(legacy_last, _report_payload(trade_date="2026-05-29", score=0.12, generated_at="2026-05-30T08:30:00Z"))
+
+    out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=True)
+
+    assert out["schema_version"] == SCHEMA_VERSION
+    assert out["producer_version"] == PRODUCER_VERSION
+    assert out["status"] == "ready"
+    assert out["as_of_date"] == "2026-05-29"
+    assert out["source_report"]["source_mode"] == "structure_intent_fullscope"
+    row = out["symbol_snapshot_map"]["000001.SZ"]
+    assert row["structure_distribution_risk_score"] == 69.0
+    assert row["structure_distribution_risk_level"] == "high"
+    assert row["producer_version"] == PRODUCER_VERSION
+    assert (runtime_root / "distribution_risk_daily_snapshot_last.json").exists()
+    assert any((runtime_root / "distribution_risk_daily_snapshot_history").glob("*.json"))
+
+
+def test_generate_distribution_risk_daily_snapshot_falls_back_to_legacy_tmp(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
+    _write_json(legacy_last, _report_payload(trade_date="2026-05-28", score=0.18))
+
+    out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=False)
+
+    assert out["status"] == "ready"
+    assert out["source_report"]["source_mode"] == "structure_intent_legacy_tmp"
+    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 18.0
+    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_level"] == "low"
+
+
+def test_generate_distribution_risk_daily_snapshot_uses_history_for_requested_as_of_date(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    fullscope_root = runtime_root / "tmp" / "structure_intent_fullscope"
+    _write_json(
+        fullscope_root / "structure_intent_report_last.json",
+        _report_payload(trade_date="2026-05-30", score=0.21, generated_at="2026-05-30T09:00:00Z"),
+    )
+    _write_json(
+        fullscope_root / "structure_intent_report_history" / "2026-05-29__demo.json",
+        _report_payload(trade_date="2026-05-29", score=0.77, generated_at="2026-05-29T09:00:00Z"),
+    )
+
+    out = generate_distribution_risk_daily_snapshot(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        as_of_date="2026-05-29",
+        write=False,
+    )
+
+    assert out["as_of_date"] == "2026-05-29"
+    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
+    assert out["symbol_snapshot_map"]["000001.SZ"]["diagnostics"]["raw_structure_distribution_risk_score"] == 0.77
+
+
+def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_from_one_scan(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    fullscope_root = runtime_root / "tmp" / "structure_intent_fullscope"
+    _write_json(
+        fullscope_root / "structure_intent_report_history" / "2026-05-30__demo.json",
+        {
+            "generated_at": "2026-05-30T09:00:00Z",
+            "run_id": "demo_batch",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "results": {
+                "windows": [
+                    _report_payload(trade_date="2026-05-28", score=0.77)["results"]["windows"][0],
+                    _report_payload(trade_date="2026-05-29", score=0.21)["results"]["windows"][0],
+                ]
+            },
+        },
+    )
+
+    out = generate_distribution_risk_daily_snapshot_batch(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        as_of_dates=["2026-05-28", "2026-05-29"],
+        write=True,
+    )
+
+    assert out["status"] == "ready"
+    assert out["generated_dates"] == ["2026-05-28", "2026-05-29"]
+    assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
+    assert out["payloads_by_date"]["2026-05-29"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 21.0
+    assert (runtime_root / "distribution_risk_daily_snapshot_last.json").exists()

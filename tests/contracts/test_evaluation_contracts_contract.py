@@ -21,10 +21,10 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 class TestEvaluationResultContractFields:
     """EvaluationResult 字段契约测试"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """测试数据准备 - 使用统一工厂"""
         # 创建现实的性能指标数据
-        self.performance_metrics = PerformanceMetrics(
+        self.performance_metrics: PerformanceMetrics = PerformanceMetrics(
             total_return=0.15,
             annualized_return=0.12,
             max_drawdown=-0.08,
@@ -49,7 +49,7 @@ class TestEvaluationResultContractFields:
             innovation_index=0.62,
         )
 
-        self.evaluation_result = EvaluationResult(
+        self.evaluation_result: EvaluationResult = EvaluationResult(
             evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.TRAINING,
             success=True,
@@ -61,38 +61,40 @@ class TestEvaluationResultContractFields:
             overall_fitness=0.72,
         )
 
-    def test_flat_field_access_contract(self):
+    def test_flat_field_access_contract(self) -> None:
         """测试扁平化字段访问契约 - 直接通过 performance_metrics 访问"""
         result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 验证通过performance_metrics直接访问字段
-        assert result.performance_metrics.total_return == 0.15
-        assert result.performance_metrics.sharpe_ratio == 1.2
-        assert result.performance_metrics.max_drawdown == -0.08
-        assert result.performance_metrics.win_rate == 0.55
+        assert metrics.total_return == 0.15
+        assert metrics.sharpe_ratio == 1.2
+        assert metrics.max_drawdown == -0.08
+        assert metrics.win_rate == 0.55
         assert result.overall_fitness == 0.72
 
         # 验证数据类型
-        assert isinstance(result.performance_metrics.total_return, float)
-        assert isinstance(result.performance_metrics.sharpe_ratio, float)
-        assert isinstance(result.performance_metrics.max_drawdown, float)
-        assert isinstance(result.performance_metrics.win_rate, float)
+        assert isinstance(metrics.total_return, float)
+        assert isinstance(metrics.sharpe_ratio, float)
+        assert isinstance(metrics.max_drawdown, float)
+        assert isinstance(metrics.win_rate, float)
         assert isinstance(result.overall_fitness, float)
 
-    def test_trader_fitness_access_contract(self):
+    def test_trader_fitness_access_contract(self) -> None:
         """测试 trader_fitness 数据访问模式 - 使用统一 PerformanceMetrics"""
         result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 业务系统通过performance_metrics访问所需数据
         trader_fitness = {
             "fitness": result.overall_fitness,
-            "total_return": result.performance_metrics.total_return,
-            "sharpe_ratio": result.performance_metrics.sharpe_ratio,
-            "max_drawdown": result.performance_metrics.max_drawdown,
-            "win_rate": result.performance_metrics.win_rate,
-            "calmar_ratio": result.performance_metrics.calmar_ratio,
-            "profit_factor": result.performance_metrics.profit_factor,
-            "total_trades": result.performance_metrics.total_trades,
+            "total_return": metrics.total_return,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "max_drawdown": metrics.max_drawdown,
+            "win_rate": metrics.win_rate,
+            "calmar_ratio": metrics.calmar_ratio,
+            "profit_factor": metrics.profit_factor,
+            "total_trades": metrics.total_trades,
         }
 
         # 验证组装的trader_fitness结构
@@ -109,23 +111,23 @@ class TestEvaluationResultContractFields:
         assert isinstance(trader_fitness, dict)
         assert all(isinstance(v, (int, float)) for v in trader_fitness.values())
 
-    def test_general_performance_access_contract(self):
+    def test_general_performance_access_contract(self) -> None:
         """测试 general_performance 数据访问模式 - 使用统一 PerformanceMetrics"""
-        result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 业务系统通过performance_metrics访问通用性能数据
         general_performance = {
-            "total_return": result.performance_metrics.total_return,
-            "annualized_return": result.performance_metrics.annualized_return,
-            "max_drawdown": result.performance_metrics.max_drawdown,
-            "volatility": result.performance_metrics.volatility,
-            "sharpe_ratio": result.performance_metrics.sharpe_ratio,
-            "calmar_ratio": result.performance_metrics.calmar_ratio,
-            "win_rate": result.performance_metrics.win_rate,
-            "profit_factor": result.performance_metrics.profit_factor,
-            "total_trades": result.performance_metrics.total_trades,
-            "winning_trades": result.performance_metrics.winning_trades,
-            "losing_trades": result.performance_metrics.losing_trades,
+            "total_return": metrics.total_return,
+            "annualized_return": metrics.annualized_return,
+            "max_drawdown": metrics.max_drawdown,
+            "volatility": metrics.volatility,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "calmar_ratio": metrics.calmar_ratio,
+            "win_rate": metrics.win_rate,
+            "profit_factor": metrics.profit_factor,
+            "total_trades": metrics.total_trades,
+            "winning_trades": metrics.winning_trades,
+            "losing_trades": metrics.losing_trades,
         }
 
         # 验证组装的general_performance结构
@@ -145,20 +147,20 @@ class TestEvaluationResultContractFields:
         assert isinstance(general_performance, dict)
         assert all(isinstance(v, (int, float)) for v in general_performance.values())
 
-    def test_contextual_performance_access_contract(self):
+    def test_contextual_performance_access_contract(self) -> None:
         """测试 contextual_performance 数据访问模式 - 使用统一 PerformanceMetrics"""
-        result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 业务系统通过performance_metrics访问上下文性能数据
         contextual_performance = {
-            "alpha": result.performance_metrics.alpha,
-            "beta": result.performance_metrics.beta,
-            "volatility_adaptation": result.performance_metrics.volatility_adaptation,
-            "trend_adaptation": result.performance_metrics.trend_adaptation,
-            "trade_efficiency": result.performance_metrics.trade_efficiency,
-            "position_efficiency": result.performance_metrics.position_efficiency,
-            "consistency_score": result.performance_metrics.consistency_score,
-            "stability_score": result.performance_metrics.stability_score,
+            "alpha": metrics.alpha,
+            "beta": metrics.beta,
+            "volatility_adaptation": metrics.volatility_adaptation,
+            "trend_adaptation": metrics.trend_adaptation,
+            "trade_efficiency": metrics.trade_efficiency,
+            "position_efficiency": metrics.position_efficiency,
+            "consistency_score": metrics.consistency_score,
+            "stability_score": metrics.stability_score,
         }
 
         # 验证组装的contextual_performance结构
@@ -175,18 +177,19 @@ class TestEvaluationResultContractFields:
         assert isinstance(contextual_performance, dict)
         assert all(isinstance(v, float) for v in contextual_performance.values())
 
-    def test_evolution_monitor_data_access_pattern(self):
+    def test_evolution_monitor_data_access_pattern(self) -> None:
         """测试EvolutionMonitor的数据访问模式 - 直接访问performance_metrics"""
         result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # EvolutionMonitor期望的数据访问模式（重构后）
         evolution_data = {
             "fitness": result.overall_fitness,
-            "total_return": result.performance_metrics.total_return,
-            "sharpe_ratio": result.performance_metrics.sharpe_ratio,
-            "max_drawdown": result.performance_metrics.max_drawdown,
-            "novelty_score": result.performance_metrics.novelty_score,
-            "diversity_score": result.performance_metrics.diversity_score,
+            "total_return": metrics.total_return,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "max_drawdown": metrics.max_drawdown,
+            "novelty_score": metrics.novelty_score,
+            "diversity_score": metrics.diversity_score,
         }
 
         # 验证数据完整性
@@ -197,20 +200,21 @@ class TestEvaluationResultContractFields:
         assert evolution_data["novelty_score"] == 0.6
         assert evolution_data["diversity_score"] == 0.7
 
-    def test_strategy_selector_data_access_pattern(self):
+    def test_strategy_selector_data_access_pattern(self) -> None:
         """测试StrategySelector的数据访问模式 - 直接访问performance_metrics"""
         result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # StrategySelector期望的数据访问模式（重构后）
         selection_criteria = {
             "fitness": result.overall_fitness,
-            "sharpe_ratio": result.performance_metrics.sharpe_ratio,
-            "total_return": result.performance_metrics.total_return,
-            "max_drawdown": result.performance_metrics.max_drawdown,
-            "win_rate": result.performance_metrics.win_rate,
-            "total_trades": result.performance_metrics.total_trades,
-            "alpha": result.performance_metrics.alpha,
-            "beta": result.performance_metrics.beta,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "total_return": metrics.total_return,
+            "max_drawdown": metrics.max_drawdown,
+            "win_rate": metrics.win_rate,
+            "total_trades": metrics.total_trades,
+            "alpha": metrics.alpha,
+            "beta": metrics.beta,
         }
 
         # 验证选择标准数据完整性
@@ -223,39 +227,40 @@ class TestEvaluationResultContractFields:
         assert selection_criteria["alpha"] == 0.03
         assert selection_criteria["beta"] == 1.1
 
-    def test_contract_fields_present(self):
+    def test_contract_fields_present(self) -> None:
         """测试契约字段存在性 - 验证关键数据可被稳定访问"""
         result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 验证新结构能提供原始结构的所有关键数据
-        assert result.performance_metrics.total_return == 0.15
-        assert result.performance_metrics.sharpe_ratio == 1.2
-        assert result.performance_metrics.max_drawdown == -0.08
-        assert result.performance_metrics.win_rate == 0.55
+        assert metrics.total_return == 0.15
+        assert metrics.sharpe_ratio == 1.2
+        assert metrics.max_drawdown == -0.08
+        assert metrics.win_rate == 0.55
         assert result.overall_fitness == 0.72
 
         # 验证新颖性指标现在通过performance_metrics访问
-        assert result.performance_metrics.novelty_score == 0.6
-        assert result.performance_metrics.diversity_score == 0.7
+        assert metrics.novelty_score == 0.6
+        assert metrics.diversity_score == 0.7
 
         # 验证数据结构完整性
         assert hasattr(result, "performance_metrics")
         assert hasattr(result, "overall_fitness")
 
-    def test_data_consistency_across_access_patterns(self):
+    def test_data_consistency_across_access_patterns(self) -> None:
         """测试不同访问模式下的数据一致性 - 验证直接访问与组装结构的一致性"""
-        result = self.evaluation_result
+        metrics = self.performance_metrics
 
         # 直接访问performance_metrics
-        direct_sharpe = result.performance_metrics.sharpe_ratio
-        direct_return = result.performance_metrics.total_return
-        direct_drawdown = result.performance_metrics.max_drawdown
+        direct_sharpe = metrics.sharpe_ratio
+        direct_return = metrics.total_return
+        direct_drawdown = metrics.max_drawdown
 
         # 手动组装trader_fitness结构
         trader_fitness = {
-            "total_return": result.performance_metrics.total_return,
-            "sharpe_ratio": result.performance_metrics.sharpe_ratio,
-            "max_drawdown": result.performance_metrics.max_drawdown,
+            "total_return": metrics.total_return,
+            "sharpe_ratio": metrics.sharpe_ratio,
+            "max_drawdown": metrics.max_drawdown,
         }
 
         # 验证数据一致性
@@ -268,7 +273,7 @@ class TestEvaluationResultContractFields:
         assert abs(direct_return - 0.15) < 1e-10
         assert abs(direct_drawdown - (-0.08)) < 1e-10
 
-    def test_edge_cases_and_default_values(self):
+    def test_edge_cases_and_default_values(self) -> None:
         """测试边界情况和默认值处理 - 验证新结构的健壮性"""
         # 创建包含边界值的性能指标
         edge_performance_metrics = PerformanceMetrics(
@@ -307,9 +312,9 @@ class TestEvaluationResultContractFields:
         )
 
         # 验证边界值处理
-        assert edge_result.performance_metrics.total_return == 0.0
-        assert edge_result.performance_metrics.sharpe_ratio == 0.0
-        assert edge_result.performance_metrics.total_trades == 0
+        assert edge_performance_metrics.total_return == 0.0
+        assert edge_performance_metrics.sharpe_ratio == 0.0
+        assert edge_performance_metrics.total_trades == 0
         assert edge_result.overall_fitness == 0.0
 
 

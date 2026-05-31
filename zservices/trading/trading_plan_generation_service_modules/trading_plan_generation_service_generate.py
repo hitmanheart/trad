@@ -16,6 +16,8 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
 from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_BASELINE_PLAN_FILE,
+    FORMAL_DEFAULT_PLAN_FILE,
     _attach_contract_validation,
     _attach_snapshot_universe_exclusions_to_plan_diagnostics,
     _baseline_plan_path_for,
@@ -3051,6 +3053,11 @@ def generate_trading_plan_for_date(
         canonical_path = _plan_path_for(output_dir, label)
         baseline_backup_path = _baseline_plan_path_for(output_dir, tr_type)
         governed_path = _governed_plan_path_for(output_dir, tr_type)
+        formal_baseline_path = (
+            str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE)
+            if Path(str(canonical_path)).name == FORMAL_DEFAULT_PLAN_FILE
+            else ""
+        )
 
         cap: float = 1.0
         if governance is not None:
@@ -3434,9 +3441,15 @@ def generate_trading_plan_for_date(
             # Preserve baseline as evidence artifact, but make canonical output governed.
             with open(baseline_backup_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)
+            if formal_baseline_path:
+                with open(formal_baseline_path, "w", encoding="utf-8") as f:
+                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
         else:
+            if formal_baseline_path:
+                with open(formal_baseline_path, "w", encoding="utf-8") as f:
+                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)
 

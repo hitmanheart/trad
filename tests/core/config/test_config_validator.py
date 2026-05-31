@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -42,7 +43,7 @@ def test_validate_config_structure_valid() -> None:
         {"cache": {}},
     ],
 )
-def test_validate_config_structure_invalid(invalid_cfg) -> None:
+def test_validate_config_structure_invalid(invalid_cfg: object) -> None:
     assert validate_config_structure(invalid_cfg) is False
 
 
@@ -54,7 +55,7 @@ def test_validate_config_structure_invalid(invalid_cfg) -> None:
         {"type": "file", "path": "/tmp/cache"},
     ],
 )
-def test_validate_cache_config_valid(cfg: dict) -> None:
+def test_validate_cache_config_valid(cfg: dict[str, Any]) -> None:
     assert validate_cache_config(cfg) is True
 
 
@@ -67,7 +68,7 @@ def test_validate_cache_config_valid(cfg: dict) -> None:
         {"type": "memory", "size": -1},
     ],
 )
-def test_validate_cache_config_invalid(cfg: dict) -> None:
+def test_validate_cache_config_invalid(cfg: dict[str, Any]) -> None:
     with pytest.raises(AssertionError):
         validate_cache_config(cfg)
 
@@ -80,7 +81,7 @@ def test_validate_cache_config_invalid(cfg: dict) -> None:
         {"batch_size": 200, "timeout": 10, "retry_count": 3},
     ],
 )
-def test_validate_data_config_valid(cfg: dict) -> None:
+def test_validate_data_config_valid(cfg: dict[str, Any]) -> None:
     assert validate_data_config(cfg) is True
 
 
@@ -93,7 +94,7 @@ def test_validate_data_config_valid(cfg: dict) -> None:
         {"batch_size": 100, "timeout": -1},
     ],
 )
-def test_validate_data_config_invalid(cfg: dict) -> None:
+def test_validate_data_config_invalid(cfg: dict[str, Any]) -> None:
     with pytest.raises(AssertionError):
         validate_data_config(cfg)
 
@@ -106,7 +107,7 @@ def test_validate_data_config_invalid(cfg: dict) -> None:
         {"enabled": True, "port": 8080, "workers": 4},
     ],
 )
-def test_validate_services_config_valid(cfg: dict) -> None:
+def test_validate_services_config_valid(cfg: dict[str, Any]) -> None:
     assert validate_services_config(cfg) is True
 
 
@@ -120,7 +121,7 @@ def test_validate_services_config_valid(cfg: dict) -> None:
         {"enabled": True, "port": 70000},
     ],
 )
-def test_validate_services_config_invalid(cfg: dict) -> None:
+def test_validate_services_config_invalid(cfg: dict[str, Any]) -> None:
     with pytest.raises(AssertionError):
         validate_services_config(cfg)
 

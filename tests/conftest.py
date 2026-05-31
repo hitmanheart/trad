@@ -40,11 +40,15 @@ def _is_valid_coverage_sqlite(path: Path, *, require_schema: bool) -> bool:
         with sqlite3.connect(path) as conn:
             if require_schema:
                 row = conn.execute("SELECT version FROM coverage_schema LIMIT 1").fetchone()
-                return row is not None
-            row = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('file', 'coverage_schema')"
-            ).fetchone()
-            return row is not None
+                if row is None:
+                    return False
+                required_tables = {"coverage_schema", "file", "tracer"}
+            else:
+                required_tables = {"coverage_schema", "file", "tracer"}
+
+            rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            present_tables = {str(name) for (name,) in rows}
+            return required_tables.issubset(present_tables)
     except (OSError, sqlite3.Error):
         return False
 

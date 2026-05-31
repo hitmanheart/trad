@@ -101,6 +101,209 @@ def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
     return False if raw is None else bool(raw)
 
 
+def _resolve_distribution_t_track_adjustment_enabled(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("distribution_t_track_adjustment_enabled")
+    return False if raw is None else bool(raw)
+
+
+def _resolve_distribution_t_track_usage_boundary(metadata: dict[str, Any]) -> str:
+    raw = str(metadata.get("distribution_t_track_usage_boundary") or "research_only").strip().lower()
+    if raw in {"research_only", "formal_candidate", "formal_active"}:
+        return raw
+    return "research_only"
+
+
+def _resolve_distribution_t_track_refresh_brief(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("distribution_t_track_refresh_trading_plan_brief")
+    return False if raw is None else bool(raw)
+
+
+def _resolve_distribution_t_track_refresh_signals(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("distribution_t_track_refresh_daily_signals")
+    return False if raw is None else bool(raw)
+
+
+def _resolve_distribution_t_track_formal_active_signoff(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("distribution_t_track_formal_active_manual_signoff_approved")
+    return False if raw is None else bool(raw)
+
+
+def _resolve_distribution_t_track_effective_usage_boundary(
+    *,
+    requested_usage_boundary: str,
+    runtime_dir: Any,
+    metadata: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    if requested_usage_boundary != "formal_active":
+        return requested_usage_boundary, {
+            "requested_usage_boundary": requested_usage_boundary,
+            "effective_usage_boundary": requested_usage_boundary,
+            "formal_active_signoff_required": False,
+            "formal_active_allowed": requested_usage_boundary != "formal_active",
+        }
+
+    pre_review_path = runtime_dir / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json"
+    pre_review_payload: dict[str, Any] = {}
+    try:
+        if pre_review_path.exists():
+            loaded = json.loads(pre_review_path.read_text(encoding="utf-8"))
+            pre_review_payload = loaded if isinstance(loaded, dict) else {}
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        pre_review_payload = {}
+
+    review_summary = (
+        pre_review_payload.get("review_summary")
+        if isinstance(pre_review_payload.get("review_summary"), dict)
+        else {}
+    )
+    signoff_approved = _resolve_distribution_t_track_formal_active_signoff(metadata)
+    pre_review_ready = (
+        str(review_summary.get("review_status") or "") == "ready_for_manual_formal_candidate_review"
+        and str(review_summary.get("recommended_usage_boundary") or "") == "formal_candidate"
+        and bool(review_summary.get("formal_candidate_ready"))
+    )
+    allowed = bool(signoff_approved and pre_review_ready)
+    effective = "formal_active" if allowed else "formal_candidate"
+    blockers: list[str] = []
+    if not signoff_approved:
+        blockers.append("formal_active_manual_signoff_missing")
+    if not pre_review_ready:
+        blockers.append("formal_pre_review_not_ready")
+    return effective, {
+        "requested_usage_boundary": requested_usage_boundary,
+        "effective_usage_boundary": effective,
+        "formal_active_signoff_required": True,
+        "formal_active_allowed": allowed,
+        "formal_active_blocking_reasons": blockers,
+        "formal_pre_review_path": pre_review_path.as_posix(),
+        "formal_pre_review_status": str(review_summary.get("review_status") or ""),
+    }
+
+
+def _refresh_distribution_t_track_adjustment_after_plan_export(
+    scheduler: Any,
+    *,
+    task: DataUpdateTask,
+    trace_id: str,
+    as_of_date: str,
+) -> None:
+    if not _resolve_distribution_t_track_adjustment_enabled(task.metadata):
+        return
+
+    trigger_reason = "trader_plan_export_plan_files_persisted"
+    requested_usage_boundary = _resolve_distribution_t_track_usage_boundary(task.metadata)
+    refresh_brief = _resolve_distribution_t_track_refresh_brief(task.metadata)
+    refresh_signals = _resolve_distribution_t_track_refresh_signals(task.metadata)
+    signal_output_root = str(task.metadata.get("distribution_t_track_signal_output_root") or "runtime_data/daily_signals")
+
+    try:
+        from zservices.preflight.distribution_t_track_plan_adjustment_service import (
+            generate_distribution_t_track_plan_adjustment,
+        )
+        from zservices.preflight.trading_plan_briefing_service import (
+            generate_trading_plan_briefing_report,
+        )
+
+        runtime_dir = get_runtime_dir(scheduler.config.history_dir)
+        plan_root = str(task.metadata.get("plan_output_root") or "reports/trader_plans")
+        usage_boundary, boundary_guard = _resolve_distribution_t_track_effective_usage_boundary(
+            requested_usage_boundary=requested_usage_boundary,
+            runtime_dir=runtime_dir,
+            metadata=task.metadata,
+        )
+        payload = generate_distribution_t_track_plan_adjustment(
+            as_of_date=str(as_of_date),
+            runtime_root=runtime_dir.as_posix(),
+            plan_root=plan_root,
+            repo_root=".",
+            usage_boundary=usage_boundary,
+            write=True,
+        )
+        adjustment = (
+            payload.get("distribution_plan_adjustment")
+            if isinstance(payload.get("distribution_plan_adjustment"), dict)
+            else {}
+        )
+        refresh_meta: dict[str, Any] = {
+            "status": str(payload.get("status") or ""),
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "enabled": True,
+            "requested_usage_boundary": requested_usage_boundary,
+            "usage_boundary": usage_boundary,
+            "boundary_guard": boundary_guard,
+            "refresh_trading_plan_brief": refresh_brief,
+            "refresh_daily_signals": refresh_signals,
+            "adjustment_status": str(adjustment.get("adjustment_status") or ""),
+            "baseline_plan_path": str(adjustment.get("baseline_plan_path") or ""),
+            "final_plan_path": str(adjustment.get("final_plan_path") or ""),
+            "default_plan_path_after_apply": str(adjustment.get("default_plan_path_after_apply") or ""),
+            "adjusted_symbol_count": int(len(list(adjustment.get("adjusted_symbols") or []))),
+            "blocked_symbol_count": int(len(list(adjustment.get("blocked_symbols") or []))),
+        }
+        if refresh_brief:
+            brief = generate_trading_plan_briefing_report(
+                as_of_date=str(as_of_date),
+                write=True,
+                plan_root=plan_root,
+                output_root=runtime_dir.as_posix(),
+            )
+            refresh_meta["trading_plan_brief_refresh"] = {
+                "status": str(brief.get("status") or ""),
+                "output_path": (runtime_dir / "trading_plan_brief_last.json").as_posix(),
+            }
+        if refresh_signals:
+            signal_task = DataUpdateTask(
+                task_id=f"{task.task_id}_distribution_t_track_signal",
+                task_type=DataUpdateTaskType.SIGNAL_GENERATION,
+                priority=task.priority,
+                metadata={
+                    "workflow_id": str(task.metadata.get("workflow_id") or ""),
+                    "as_of_date": str(as_of_date),
+                    "plan_output_root": plan_root,
+                    "output_path": signal_output_root,
+                    "primary_trader_type": "default",
+                    "request_id": str(task.metadata.get("request_id") or ""),
+                    "request_source": str(task.metadata.get("request_source") or ""),
+                },
+            )
+            signal_ok = bool(scheduler._execute_signal_generation(signal_task, f"{trace_id}_distribution_t_track_signal"))
+            signal_meta = signal_task.metadata.get("signal_generation")
+            refresh_meta["daily_signals_refresh"] = {
+                "ok": signal_ok,
+                "status": (
+                    str(signal_meta.get("status") or "")
+                    if isinstance(signal_meta, dict)
+                    else ""
+                ),
+                "output_path": (
+                    str(signal_meta.get("output_path") or "")
+                    if isinstance(signal_meta, dict)
+                    else ""
+                ),
+                "reason": (
+                    str(signal_meta.get("reason") or "")
+                    if isinstance(signal_meta, dict)
+                    else ""
+                ),
+            }
+        task.metadata["distribution_t_track_adjustment_refresh"] = refresh_meta
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
+        task.metadata["distribution_t_track_adjustment_refresh"] = {
+            "status": "distribution_t_track_adjustment_refresh_failed",
+            "trigger_reason": trigger_reason,
+            "producer_task_type": "trader_plan_export",
+            "producer_trace_id": str(trace_id or ""),
+            "enabled": True,
+            "requested_usage_boundary": requested_usage_boundary,
+            "usage_boundary": requested_usage_boundary,
+            "refresh_trading_plan_brief": refresh_brief,
+            "refresh_daily_signals": refresh_signals,
+            "error": str(exc),
+        }
+
+
 def _refresh_held_action_score_shadow_after_plan_export(
     scheduler: Any,
     *,
@@ -1337,6 +1540,12 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                 if p not in plan_files:
                     plan_files.append(p)
 
+        _refresh_distribution_t_track_adjustment_after_plan_export(
+            scheduler,
+            task=task,
+            trace_id=trace_id,
+            as_of_date=str(as_of_date),
+        )
         _refresh_held_action_score_shadow_after_plan_export(
             scheduler,
             task=task,

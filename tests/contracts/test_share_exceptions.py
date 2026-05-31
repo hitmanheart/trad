@@ -24,7 +24,7 @@ from share.exceptions import (
 class TestExceptionTypesContract:
     """异常类型契约测试"""
 
-    def test_base_error_interface(self):
+    def test_base_error_interface(self) -> None:
         """测试BaseError基础接口"""
         error = BaseError("测试错误")
 
@@ -46,7 +46,7 @@ class TestExceptionTypesContract:
         assert "context" in error_dict
         assert "timestamp" in error_dict
 
-    def test_data_error_inheritance(self):
+    def test_data_error_inheritance(self) -> None:
         """测试DataError继承关系"""
         error = DataError("数据错误测试")
 
@@ -57,7 +57,7 @@ class TestExceptionTypesContract:
         # 字符串表示
         assert "数据错误测试" in str(error)
 
-    def test_service_error_inheritance(self):
+    def test_service_error_inheritance(self) -> None:
         """测试ServiceError继承关系"""
         error = ServiceError("服务错误测试", service_name="test_service")
 
@@ -72,7 +72,7 @@ class TestExceptionTypesContract:
         error_dict = error.to_dict()
         assert error_dict["context"]["service_name"] == "test_service"
 
-    def test_exception_with_context(self):
+    def test_exception_with_context(self) -> None:
         """测试异常上下文信息"""
         context = {"key": "value", "number": 123}
         error = BaseError("测试错误", context=context)
@@ -81,7 +81,7 @@ class TestExceptionTypesContract:
         assert error_dict["context"]["key"] == "value"
         assert error_dict["context"]["number"] == 123
 
-    def test_strategy_error_hierarchy(self):
+    def test_strategy_error_hierarchy(self) -> None:
         """测试策略异常层次结构"""
         # 基础策略错误
         base_error = StrategyError("策略错误", strategy_name="test_strategy")
@@ -106,7 +106,7 @@ class TestExceptionTypesContract:
 class TestErrorResponseContract:
     """错误响应契约测试"""
 
-    def test_error_response_structure(self):
+    def test_error_response_structure(self) -> None:
         """测试ErrorResponse结构"""
         response = ErrorResponse(
             error_code="TEST_001",
@@ -126,7 +126,7 @@ class TestErrorResponseContract:
         assert hasattr(response, "to_dict")
         assert callable(response.to_dict)
 
-    def test_error_response_serialization(self):
+    def test_error_response_serialization(self) -> None:
         """测试ErrorResponse序列化"""
         response = ErrorResponse(
             error_code="TEST_001",
@@ -154,7 +154,7 @@ class TestErrorResponseContract:
 class TestErrorResponseBuilderContract:
     """错误响应构建器契约测试"""
 
-    def test_builder_basic_methods(self):
+    def test_builder_basic_methods(self) -> None:
         """测试构建器基础方法"""
         # 系统错误
         assert hasattr(ErrorResponseBuilder, "system_error")
@@ -172,7 +172,7 @@ class TestErrorResponseBuilderContract:
         assert hasattr(ErrorResponseBuilder, "from_exception")
         assert callable(ErrorResponseBuilder.from_exception)
 
-    def test_builder_system_error(self):
+    def test_builder_system_error(self) -> None:
         """测试系统错误构建"""
         response = ErrorResponseBuilder.system_error(
             error_code="SYS_TEST_001", message="系统测试错误"
@@ -183,7 +183,7 @@ class TestErrorResponseBuilderContract:
         assert response.message == "系统测试错误"
         assert response.category == ErrorCategory.SYSTEM
 
-    def test_builder_business_error(self):
+    def test_builder_business_error(self) -> None:
         """测试业务错误构建"""
         response = ErrorResponseBuilder.business_error(
             error_code="BIZ_TEST_001", message="业务测试错误"
@@ -198,27 +198,27 @@ class TestErrorResponseBuilderContract:
 class TestConvertExceptionContract:
     """异常转换契约测试"""
 
-    def test_convert_data_error(self):
+    def test_convert_data_error(self) -> None:
         """测试数据错误转换"""
         original_error = DataError("数据处理失败")
         converted = convert_exception(original_error)
 
         # 应该转换为TradingSystemError
         assert isinstance(converted, TradingSystemError)
-        assert converted is not original_error
+        assert id(converted) != id(original_error)
         assert "数据处理失败" in str(converted)
 
-    def test_convert_service_error(self):
+    def test_convert_service_error(self) -> None:
         """测试服务错误转换"""
         original_error = ServiceError("服务调用失败", service_name="test_service")
         converted = convert_exception(original_error)
 
         # 应该转换为TradingSystemError
         assert isinstance(converted, TradingSystemError)
-        assert converted is not original_error
+        assert id(converted) != id(original_error)
         assert "服务调用失败" in str(converted)
 
-    def test_convert_generic_exception(self):
+    def test_convert_generic_exception(self) -> None:
         """测试通用异常转换"""
         original_error = ValueError("无效参数")
         converted = convert_exception(original_error, error_code="CONVERT_TEST")
@@ -231,7 +231,7 @@ class TestConvertExceptionContract:
 class TestErrorTypesContract:
     """错误类型契约测试"""
 
-    def test_error_category_enum(self):
+    def test_error_category_enum(self) -> None:
         """测试错误分类枚举"""
         # 验证关键分类存在
         assert hasattr(ErrorCategory, "SYSTEM")
@@ -243,7 +243,7 @@ class TestErrorTypesContract:
         assert ErrorCategory.BUSINESS.value == "BUSINESS"
         assert ErrorCategory.VALIDATION.value == "VALIDATION"
 
-    def test_error_severity_enum(self):
+    def test_error_severity_enum(self) -> None:
         """测试错误严重性枚举"""
         # 验证关键严重性存在
         assert hasattr(ErrorSeverity, "LOW")
@@ -251,7 +251,7 @@ class TestErrorTypesContract:
         assert hasattr(ErrorSeverity, "HIGH")
         assert hasattr(ErrorSeverity, "CRITICAL")
 
-    def test_error_mapping_functions(self):
+    def test_error_mapping_functions(self) -> None:
         """测试错误映射函数"""
         # 分类映射
         from share.types.error_types import ERROR_CATEGORY_MAPPING
@@ -267,7 +267,7 @@ class TestErrorTypesContract:
 class TestBackwardCompatibility:
     """向后兼容性测试"""
 
-    def test_interface_stability(self):
+    def test_interface_stability(self) -> None:
         """测试接口稳定性"""
         # 关键异常类型必须存在
         required_exceptions = [

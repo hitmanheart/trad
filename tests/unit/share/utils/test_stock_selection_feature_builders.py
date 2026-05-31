@@ -45,6 +45,21 @@ def _mk_df() -> pd.DataFrame:
     return df
 
 
+def _mk_business_day_df() -> pd.DataFrame:
+    idx = pd.bdate_range("2024-12-02", periods=90)
+    df = pd.DataFrame(
+        {
+            "open": [10.0 + i * 0.1 for i in range(len(idx))],
+            "high": [10.2 + i * 0.1 for i in range(len(idx))],
+            "low": [9.8 + i * 0.1 for i in range(len(idx))],
+            "close": [10.0 + i * 0.1 for i in range(len(idx))],
+            "volume": [1000.0 + i * 5.0 for i in range(len(idx))],
+        },
+        index=idx,
+    )
+    return df
+
+
 def test_build_stock_selection_features_v2_returns_none_on_missing_required_fields() -> None:
     df = _mk_df().drop(columns=["volume"])
     out = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-02-15")
@@ -68,6 +83,23 @@ def test_build_stock_selection_features_v2_happy_path_has_expected_keys() -> Non
     # ATR is optional; if present, must be finite
     if "atr_20d" in out:
         assert float(out["atr_20d"]) == out["atr_20d"]
+
+
+def test_build_stock_selection_features_v2_non_trade_day_uses_last_available_history_only() -> None:
+    df = _mk_business_day_df()
+
+    friday = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-03-21")
+    weekend = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-03-22")
+    monday = build_stock_selection_features_v2(ohlcv_df=df, as_of_date="2025-03-24")
+
+    assert isinstance(friday, dict)
+    assert isinstance(weekend, dict)
+    assert isinstance(monday, dict)
+    assert weekend["avg_amount_60d"] == friday["avg_amount_60d"]
+    assert weekend["return_5d"] == friday["return_5d"]
+    assert weekend["return_20d"] == friday["return_20d"]
+    assert weekend["avg_amount_60d"] != monday["avg_amount_60d"]
+    assert weekend["return_5d"] != monday["return_5d"]
 
 
 def test_build_stock_selection_features_v3_has_expected_keys_and_allows_missing_optional_sources() -> None:

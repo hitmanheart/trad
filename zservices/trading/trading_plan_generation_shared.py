@@ -15,6 +15,11 @@ from typing import Any
 
 from config import unified_config_v2 as unified_config
 
+FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
+FORMAL_FINAL_PLAN_FILE = "trading_plan_final.json"
+FORMAL_BASELINE_PLAN_FILE = "trading_plan_baseline.json"
+FORMAL_GOVERNED_DEFAULT_PLAN_FILE = "trading_plan_governed_default.json"
+
 
 def _resolve_cost_model(cfg: Any) -> tuple[float, float, str]:
     """
@@ -70,13 +75,12 @@ def _date_minus_days(date_str: str, *, days: int) -> str:
 
 
 def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    name = f"trading_plan_{trader_type}.json" if trader_type else "trading_plan_default.json"
+    name = f"trading_plan_{trader_type}.json" if trader_type else FORMAL_DEFAULT_PLAN_FILE
     return os.path.join(output_dir, name)
 
 
 def _baseline_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    label = trader_type if trader_type else "default"
-    return os.path.join(output_dir, f"trading_plan_baseline_{label}.json")
+    return os.path.join(output_dir, _legacy_baseline_plan_file_name_for(trader_type))
 
 
 def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
@@ -88,6 +92,74 @@ def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None)
     """Trader held_add experiment artifact path: minimal compare plan (facts-only)."""
     label = trader_type if trader_type else "default"
     return os.path.join(output_dir, f"trading_plan_held_add_experiment_{label}.json")
+
+
+def _legacy_baseline_plan_file_name_for(trader_type: str | None) -> str:
+    label = trader_type if trader_type else "default"
+    return f"trading_plan_baseline_{label}.json"
+
+
+def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
+    name = Path(str(file_name or "")).name
+    if name == FORMAL_DEFAULT_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "default",
+            "sort_priority": 0,
+            "display_label": f"{name}｜default｜当前正式计划",
+            "compat_mode": "formal_current",
+        }
+    if name == FORMAL_FINAL_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "final",
+            "sort_priority": 1,
+            "display_label": f"{name}｜final｜盘前修订结果",
+            "compat_mode": "formal_candidate_or_applied",
+        }
+    if name == FORMAL_BASELINE_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "baseline",
+            "sort_priority": 2,
+            "display_label": f"{name}｜baseline｜前夜基础计划",
+            "compat_mode": "formal_baseline",
+        }
+    if name == FORMAL_GOVERNED_DEFAULT_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "governed_default_shadow",
+            "sort_priority": 3,
+            "display_label": f"{name}｜governed default｜只读对照",
+            "compat_mode": "readonly_shadow",
+        }
+    if name.startswith("trading_plan_baseline_") and name.endswith(".json"):
+        trader_label = name[len("trading_plan_baseline_") : -len(".json")]
+        trader_suffix = trader_label if trader_label else "unknown"
+        return {
+            "file_name": name,
+            "role": "legacy_baseline_backup",
+            "sort_priority": 4,
+            "display_label": f"{name}｜legacy baseline｜{trader_suffix}",
+            "compat_mode": "legacy_backup",
+        }
+    if name.startswith("trading_plan_") and name.endswith(".json"):
+        trader_label = name[len("trading_plan_") : -len(".json")]
+        trader_suffix = trader_label if trader_label else "unknown"
+        return {
+            "file_name": name,
+            "role": "per_trader_plan",
+            "sort_priority": 5,
+            "display_label": f"{name}｜per-trader｜{trader_suffix}",
+            "compat_mode": "formal_trader_detail",
+        }
+    return {
+        "file_name": name,
+        "role": "unknown",
+        "sort_priority": 99,
+        "display_label": name or "unknown",
+        "compat_mode": "unknown",
+    }
 
 
 def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:

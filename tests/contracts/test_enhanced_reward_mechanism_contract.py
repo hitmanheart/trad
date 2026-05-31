@@ -3,9 +3,13 @@
 验证EnhancedRewardMechanism的接口签名、字段完整性和错误码约定。确保与契约定义的一致性，防止接口破坏性变更。
 """
 
+from collections.abc import Sequence
+from typing import cast
+
 import pytest
 
 from share.contracts.reward_function_contracts import (
+    IRewardFunction,
     RewardFunctionConfig,
     RewardFunctionType,
 )
@@ -18,12 +22,12 @@ class TestEnhancedRewardMechanismContract:
     """EnhancedRewardMechanism契约测试。"""
 
     @pytest.fixture
-    def mechanism(self):
+    def mechanism(self) -> EnhancedRewardMechanism:
         """创建EnhancedRewardMechanism实例"""
         return EnhancedRewardMechanism()
 
     @pytest.fixture
-    def sample_reward_function(self):
+    def sample_reward_function(self) -> SharpeRatioReward:
         """创建示例奖励函数"""
         config = RewardFunctionConfig(
             name="test_sharpe",
@@ -33,7 +37,10 @@ class TestEnhancedRewardMechanismContract:
         )
         return SharpeRatioReward(config)
 
-    def test_enhanced_reward_mechanism_interface_exists(self, mechanism):
+    def test_enhanced_reward_mechanism_interface_exists(
+        self,
+        mechanism: EnhancedRewardMechanism,
+    ) -> None:
         """测试EnhancedRewardMechanism接口存在"""
         # 验证核心方法存在
         assert hasattr(mechanism, "add_reward_function")
@@ -44,10 +51,10 @@ class TestEnhancedRewardMechanismContract:
         assert hasattr(mechanism, "register_reward_function")
         assert hasattr(mechanism, "set_market_environment")
 
-    def test_add_reward_function_signature(self, mechanism):
+    def test_add_reward_function_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试add_reward_function方法签名"""
 
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         # 测试基本调用
@@ -59,7 +66,11 @@ class TestEnhancedRewardMechanismContract:
         assert len(mechanism.reward_functions) == 2
         assert mechanism.weights[-1] == 0.5
 
-    def test_register_reward_function_signature(self, mechanism, sample_reward_function):
+    def test_register_reward_function_signature(
+        self,
+        mechanism: EnhancedRewardMechanism,
+        sample_reward_function: SharpeRatioReward,
+    ) -> None:
         """测试register_reward_function方法签名"""
         # 测试基本调用
         mechanism.register_reward_function(sample_reward_function)
@@ -69,10 +80,10 @@ class TestEnhancedRewardMechanismContract:
         registered_functions = mechanism.registry.list_functions()
         assert sample_reward_function.get_name() in registered_functions
 
-    def test_calculate_reward_signature(self, mechanism):
+    def test_calculate_reward_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试calculate_reward方法签名"""
 
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         mechanism.add_reward_function(dummy_func, weight=1.0)
@@ -84,10 +95,10 @@ class TestEnhancedRewardMechanismContract:
         result2 = mechanism.calculate_reward(data=[0.01, 0.02])
         assert isinstance(result2, (int, float))
 
-    def test_calculate_total_reward_signature(self, mechanism):
+    def test_calculate_total_reward_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试calculate_total_reward方法签名"""
 
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         mechanism.add_reward_function(dummy_func, weight=1.0)
@@ -97,10 +108,10 @@ class TestEnhancedRewardMechanismContract:
         result = mechanism.calculate_total_reward(metrics)
         assert isinstance(result, (int, float))
 
-    def test_get_reward_breakdown_signature(self, mechanism):
+    def test_get_reward_breakdown_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试get_reward_breakdown方法签名"""
 
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         mechanism.add_reward_function(dummy_func, weight=1.0)
@@ -114,7 +125,7 @@ class TestEnhancedRewardMechanismContract:
         # 验证分解结构包含必要字段
         assert any(key in breakdown for key in ["legacy_system", "new_system"])
 
-    def test_enable_new_system_signature(self, mechanism):
+    def test_enable_new_system_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试enable_new_system方法签名"""
         # 测试默认参数调用
         mechanism.enable_new_system()
@@ -127,7 +138,7 @@ class TestEnhancedRewardMechanismContract:
         assert mechanism2._use_new_system is True
         assert mechanism2.trader_type == TraderType.TREND
 
-    def test_set_market_environment_signature(self, mechanism):
+    def test_set_market_environment_signature(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试set_market_environment方法签名"""
         environment = {
             "trend_strength": 0.7,
@@ -139,11 +150,11 @@ class TestEnhancedRewardMechanismContract:
         mechanism.set_market_environment(environment)
         assert mechanism.market_environment == environment
 
-    def test_error_handling_contracts(self, mechanism):
+    def test_error_handling_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试错误处理契约"""
 
         # 测试无效权重
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         with pytest.raises(ValueError, match="Weight must be non-negative"):
@@ -151,14 +162,14 @@ class TestEnhancedRewardMechanismContract:
 
         # 测试无效奖励函数注册
         try:
-            mechanism.register_reward_function(None)
+            mechanism.register_reward_function(cast(IRewardFunction, None))
             # 如果没有抛出异常，检查是否有合理的处理
             raise AssertionError("Should have raised an exception for None input")
         except (ValueError, TypeError, AttributeError):
             # 抛出异常是期望的行为
             assert True
 
-    def test_hybrid_mode_contracts(self, mechanism):
+    def test_hybrid_mode_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试混合模式契约"""
         # 测试启用混合模式
         mechanism.enable_hybrid_mode(legacy_weight=0.3, new_system_weight=0.7)
@@ -169,7 +180,7 @@ class TestEnhancedRewardMechanismContract:
         with pytest.raises(ValueError, match="must sum to 1.0"):
             mechanism.enable_hybrid_mode(legacy_weight=0.3, new_system_weight=0.5)
 
-    def test_configuration_contracts(self, mechanism):
+    def test_configuration_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试配置获取契约"""
         config = mechanism.get_configuration()
 
@@ -186,24 +197,24 @@ class TestEnhancedRewardMechanismContract:
         assert "legacy_weight" in hybrid_config
         assert "new_system_weight" in hybrid_config
 
-    def test_thread_safety_contracts(self, mechanism):
+    def test_thread_safety_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试线程安全契约"""
         import threading
 
-        def dummy_func(data):
+        def dummy_func(data: object) -> float:
             return 1.0
 
         mechanism.add_reward_function(dummy_func, weight=1.0)
 
-        results = []
+        results: list[float] = []
 
-        def calculate_reward_thread():
+        def calculate_reward_thread() -> None:
             metrics = {"returns": [0.01, 0.02]}
             result = mechanism.calculate_total_reward(metrics)
             results.append(result)
 
         # 创建多个线程同时计算
-        threads = []
+        threads: list[threading.Thread] = []
         for _ in range(5):
             thread = threading.Thread(target=calculate_reward_thread)
             threads.append(thread)
@@ -218,11 +229,11 @@ class TestEnhancedRewardMechanismContract:
 
         assert len(results) == 5
 
-    def test_backward_compatibility_contracts(self, mechanism):
+    def test_backward_compatibility_contracts(self, mechanism: EnhancedRewardMechanism) -> None:
         """测试向后兼容性契约"""
 
         # 测试传统接口仍然可用
-        def legacy_func(data):
+        def legacy_func(data: Sequence[float]) -> float:
             return sum(data) if data else 0.0
 
         # 添加传统函数
@@ -237,7 +248,11 @@ class TestEnhancedRewardMechanismContract:
         total_reward = mechanism.calculate_total_reward(metrics)
         assert isinstance(total_reward, (int, float))
 
-    def test_new_system_integration_contracts(self, mechanism, sample_reward_function):
+    def test_new_system_integration_contracts(
+        self,
+        mechanism: EnhancedRewardMechanism,
+        sample_reward_function: SharpeRatioReward,
+    ) -> None:
         """测试新系统集成契约"""
         # 启用新系统
         mechanism.enable_new_system()

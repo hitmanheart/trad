@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight.evidence_chain_freshness_service import generate_evidence_chain_freshness_report
 
@@ -17,8 +20,9 @@ def _write_json(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _asset_by_key(report: dict, key: str) -> dict:
-    assets = report.get("assets") if isinstance(report.get("assets"), list) else []
+def _asset_by_key(report: dict[str, Any], key: str) -> dict[str, Any]:
+    raw_assets = report.get("assets")
+    assets = raw_assets if isinstance(raw_assets, list) else []
     for item in assets:
         if isinstance(item, dict) and item.get("key") == key:
             return item
@@ -75,7 +79,10 @@ def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -
     assert report["summary"]["next_refresh_action"]["action"] == "no_action"
 
 
-def test_default_write_goes_to_runtime_data_test_without_formal_latest(tmp_path: Path, monkeypatch) -> None:
+def test_default_write_goes_to_runtime_data_test_without_formal_latest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _write_plan(tmp_path, "2026-04-23")
     _write_required_evidence(tmp_path, "2026-04-23")

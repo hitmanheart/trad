@@ -19,7 +19,7 @@ from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 class TestMarketEnvironmentEnumContract:
     """MarketEnvironment enum contract tests"""
 
-    def test_enum_values_consistency(self):
+    def test_enum_values_consistency(self) -> None:
         """Test enum values consistency"""
         # 目标态：Share 层 MarketEnvironment 是 SSOT。
         # 不强约束枚举总数（允许扩展），但必须包含核心环境且值稳定。
@@ -39,7 +39,7 @@ class TestMarketEnvironmentEnumContract:
         values = [env.value for env in MarketEnvironment]
         assert len(set(values)) == len(values)
 
-    def test_enum_names_consistency(self):
+    def test_enum_names_consistency(self) -> None:
         """Test enum names consistency"""
         expected_names = {"BULL_MARKET", "BEAR_MARKET", "HIGH_VOLATILITY", "LOW_VOLATILITY"}
         actual_names = {env.name for env in MarketEnvironment}
@@ -47,7 +47,7 @@ class TestMarketEnvironmentEnumContract:
         # 必须覆盖核心环境；其他扩展环境允许存在
         assert expected_names.issubset(actual_names)
 
-    def test_enum_completeness(self):
+    def test_enum_completeness(self) -> None:
         """Test enum completeness"""
         # Verify each enum value is a string
         for env in MarketEnvironment:
@@ -57,17 +57,17 @@ class TestMarketEnvironmentEnumContract:
 class TestMarketEnvJudgeContract(BaseTestCase):
     """MarketEnvJudgeService contract tests (canonical)"""
 
-    def setup_method(self, method=None) -> None:
+    def setup_method(self, method: object | None = None) -> None:
         """Setup before tests"""
         super().setup_method(method)
         self.judge = MarketEnvJudgeService()
 
-    def test_class_exists_and_importable(self):
+    def test_class_exists_and_importable(self) -> None:
         """Test class existence and importability"""
         assert MarketEnvJudgeService is not None
         assert inspect.isclass(MarketEnvJudgeService)
 
-    def test_initialization_contract(self):
+    def test_initialization_contract(self) -> None:
         """Test initialization contract"""
         # Test default initialization
         judge = MarketEnvJudgeService()
@@ -77,7 +77,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert hasattr(judge, "partition_data_by_environment")
         assert hasattr(judge, "get_environment_features")
 
-    def test_identify_market_environment_signature(self):
+    def test_identify_market_environment_signature(self) -> None:
         """Test identify_market_environment method signature"""
         method = MarketEnvJudgeService.identify_market_environment
         sig = inspect.signature(method)
@@ -92,7 +92,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         window_param = sig.parameters["window"]
         assert window_param.default == 20
 
-    def test_identify_market_environment_input_output_contract(self):
+    def test_identify_market_environment_input_output_contract(self) -> None:
         """Test identify_market_environment input/output contract"""
         # Create test data
         test_data = pd.DataFrame(
@@ -112,7 +112,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
             f"identify_market_environment should return MarketEnvironment type, actual {type(result)}"
         )
 
-    def test_partition_data_by_environment_signature(self):
+    def test_partition_data_by_environment_signature(self) -> None:
         """Test partition_data_by_environment method signature"""
         method = MarketEnvJudgeService.partition_data_by_environment
         sig = inspect.signature(method)
@@ -122,7 +122,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert "self" in params
         assert "data" in params
 
-    def test_partition_data_by_environment_input_output_contract(self):
+    def test_partition_data_by_environment_input_output_contract(self) -> None:
         """Test partition_data_by_environment input/output contract"""
         # Create test data
         test_data = pd.DataFrame(
@@ -154,7 +154,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
                 f"Partition dict values should be pd.DataFrame type, actual {type(value)}"
             )
 
-    def test_get_environment_features_signature(self):
+    def test_get_environment_features_signature(self) -> None:
         """Test get_environment_features method signature"""
         method = MarketEnvJudgeService.get_environment_features
         sig = inspect.signature(method)
@@ -164,7 +164,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert "self" in params
         assert "data" in params
 
-    def test_get_environment_features_input_output_contract(self):
+    def test_get_environment_features_input_output_contract(self) -> None:
         """Test get_environment_features input/output contract"""
         # Create test data
         test_data = pd.DataFrame(
@@ -191,7 +191,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
                 f"Feature value should be numeric type, actual {type(value)}"
             )
 
-    def test_validate_environment_partition_signature(self):
+    def test_validate_environment_partition_signature(self) -> None:
         """Test validate_environment_partition method signature"""
         method = MarketEnvJudgeService.validate_environment_partition
         sig = inspect.signature(method)
@@ -201,7 +201,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert "self" in params
         assert "partitions" in params
 
-    def test_get_trader_environment_score_signature(self):
+    def test_get_trader_environment_score_signature(self) -> None:
         """Test get_trader_environment_score method signature"""
         method = MarketEnvJudgeService.get_trader_environment_score
         sig = inspect.signature(method)
@@ -213,7 +213,7 @@ class TestMarketEnvJudgeContract(BaseTestCase):
         assert "environment" in params
         assert "timestamp" in params
 
-    def test_get_trader_environment_score_input_output_contract(self):
+    def test_get_trader_environment_score_input_output_contract(self) -> None:
         """Test get_trader_environment_score input/output contract"""
         for trader_type in MarketEnvTraderStyle:
             for environment in (

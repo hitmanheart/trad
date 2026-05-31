@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -587,7 +590,10 @@ def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp
     assert len(list(history_dir.glob("*.json"))) == 5
 
 
-def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_and_plan_fallbacks(tmp_path: Path, monkeypatch) -> None:
+def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_and_plan_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     input_root = tmp_path / "runtime_data"
     replay_root = input_root / "production_aligned_replay_generated_plans" / "demo_fp"
@@ -714,7 +720,7 @@ def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_
 
 def test_generate_profit_path_diagnostics_replay_scene_keeps_projection_rows_without_seat_snapshot(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     input_root = tmp_path / "runtime_data"
@@ -789,7 +795,7 @@ def test_generate_profit_path_diagnostics_replay_scene_keeps_projection_rows_wit
 
 def test_generate_profit_path_diagnostics_replay_scene_reads_nested_trader_rl_projection_from_per_trader_plan(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     input_root = tmp_path / "runtime_data"

@@ -10,23 +10,23 @@ from ..base.base_test_case import BaseTestCase
 class TestUnifiedDataManagerContract(BaseTestCase):
     """UnifiedDataManager 契约测试"""
 
-    def setup_method(self, method=None):
+    def setup_method(self, method: object | None = None) -> None:
         """测试方法设置"""
         super().setup_method(method)
-        self.manager = None
+        self.manager: UnifiedDataManager | None = None
 
-    def teardown_method(self, method=None):
+    def teardown_method(self, method: object | None = None) -> None:
         """测试方法清理"""
         if self.manager:
             del self.manager
         super().teardown_method(method)
 
-    def test_class_exists(self):
+    def test_class_exists(self) -> None:
         """测试类存在性"""
         assert UnifiedDataManager is not None
         assert hasattr(UnifiedDataManager, "__init__")
 
-    def test_initialization_contract(self):
+    def test_initialization_contract(self) -> None:
         """测试初始化契约"""
         # 测试默认初始化
         manager = UnifiedDataManager()
@@ -40,7 +40,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         assert manager_with_config is not None
         assert manager_with_config.config is not None
 
-    def test_data_loader_injection_contract(self):
+    def test_data_loader_injection_contract(self) -> None:
         """测试数据加载器注入契约"""
         manager = UnifiedDataManager()
 
@@ -50,7 +50,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         # 验证可以获取数据加载器（可能为None，取决于实现）
         # 不强求非None，因为在某些情况下可能为None
 
-    def test_configuration_contract(self):
+    def test_configuration_contract(self) -> None:
         """测试配置管理契约"""
         manager = UnifiedDataManager()
 
@@ -61,7 +61,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         # 验证配置管理器属性（可能为None）
         assert hasattr(manager, "config_manager")
 
-    def test_service_governance_contract(self):
+    def test_service_governance_contract(self) -> None:
         """测试服务治理契约"""
         manager = UnifiedDataManager()
 
@@ -72,7 +72,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         # 验证初始化状态
         assert hasattr(manager, "_initialized")
 
-    def test_data_access_methods_contract(self):
+    def test_data_access_methods_contract(self) -> None:
         """测试数据访问方法契约"""
         manager = UnifiedDataManager()
 
@@ -90,7 +90,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
             method = getattr(manager, method_name)
             assert callable(method), f"方法 {method_name} 不可调用"
 
-    def test_error_handling_contract(self):
+    def test_error_handling_contract(self) -> None:
         """测试错误处理契约"""
         # 测试无效配置处理
         try:
@@ -101,7 +101,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
             # 如果抛出异常，这也是可接受的行为
             pass
 
-    def test_thread_safety_contract(self):
+    def test_thread_safety_contract(self) -> None:
         """测试线程安全契约"""
         manager = UnifiedDataManager()
 
@@ -114,14 +114,14 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         config2 = manager.config
         assert config1 is config2
 
-    def test_factory_integration_contract(self):
+    def test_factory_integration_contract(self) -> None:
         """测试与数据加载器工厂集成契约"""
         UnifiedDataManager()
 
         # 验证可以获取数据加载器
         # 不强求特定类，因为可能有多种实现
 
-    def test_backward_compatibility_contract(self):
+    def test_backward_compatibility_contract(self) -> None:
         """测试向后兼容性契约"""
         # 测试旧式配置管理器参数
         try:
@@ -131,7 +131,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
             # 如果不支持，这也是可接受的
             pass
 
-    def test_lifecycle_contract(self):
+    def test_lifecycle_contract(self) -> None:
         """测试生命周期契约"""
         manager = UnifiedDataManager()
 
@@ -146,13 +146,13 @@ class TestUnifiedDataManagerContract(BaseTestCase):
 class TestUnifiedDataManagerIntegration:
     """UnifiedDataManager 集成测试"""
 
-    def test_module_import(self):
+    def test_module_import(self) -> None:
         """测试模块导入"""
         from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
         assert UnifiedDataManager is not None
 
-    def test_basic_functionality(self):
+    def test_basic_functionality(self) -> None:
         """测试基本功能"""
         manager = UnifiedDataManager()
 
@@ -161,7 +161,7 @@ class TestUnifiedDataManagerIntegration:
         assert hasattr(manager, "logger")
         assert hasattr(manager, "data_loader")
 
-    def test_method_availability(self):
+    def test_method_availability(self) -> None:
         """测试方法可用性"""
         manager = UnifiedDataManager()
 
@@ -179,7 +179,7 @@ class TestUnifiedDataManagerIntegration:
 class TestUnifiedDataManagerPerformance:
     """UnifiedDataManager 性能测试"""
 
-    def test_initialization_performance(self):
+    def test_initialization_performance(self) -> None:
         """测试初始化性能"""
         import time
 
@@ -194,7 +194,7 @@ class TestUnifiedDataManagerPerformance:
         # 初始化应该在合理时间内完成（例如1秒）
         assert initialization_time < 1.0, f"初始化时间过长: {initialization_time:.3f}s"
 
-    def test_method_access_performance(self):
+    def test_method_access_performance(self) -> None:
         """测试方法访问性能"""
         import time
 

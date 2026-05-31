@@ -5,6 +5,7 @@ IEvaluator接口契约测试
 
 import inspect
 import threading
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -16,13 +17,13 @@ from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEval
 class TestIEvaluatorContract:
     """IEvaluator接口契约测试"""
 
-    def test_abstract_methods_contract(self):
+    def test_abstract_methods_contract(self) -> None:
         """验证IEvaluator抽象方法契约"""
         # 验证IEvaluator是抽象基类
         assert inspect.isabstract(IEvaluator)
 
         # 获取抽象方法
-        abstract_methods = getattr(IEvaluator, "__abstractmethods__", set())
+        abstract_methods = cast(frozenset[str], getattr(IEvaluator, "__abstractmethods__", set()))
         expected_methods = {"evaluate"}
 
         # 验证必需的抽象方法存在
@@ -30,7 +31,7 @@ class TestIEvaluatorContract:
             f"缺少必需的抽象方法: {expected_methods - abstract_methods}"
         )
 
-    def test_method_signatures_contract(self):
+    def test_method_signatures_contract(self) -> None:
         """验证方法签名契约"""
         # 获取抽象方法签名
         evaluate_sig = inspect.signature(IEvaluator.evaluate)
@@ -40,7 +41,7 @@ class TestIEvaluatorContract:
         assert "self" in evaluate_params, "evaluate方法必须有self参数"
         assert len(evaluate_params) >= 2, "evaluate方法应该有至少一个额外参数"
 
-    def test_return_type_annotations_contract(self):
+    def test_return_type_annotations_contract(self) -> None:
         """验证返回类型注解契约"""
         # 检查方法是否有返回类型注解
         _ = inspect.signature(IEvaluator.evaluate)  # evaluate_sig
@@ -52,7 +53,7 @@ class TestIEvaluatorContract:
 class TestConcurrentEvaluation:
     """并发评估测试"""
 
-    def test_thread_safety_contract(self):
+    def test_thread_safety_contract(self) -> None:
         """验证评估器线程安全契约"""
         # 创建一个模拟的评估器实现
         mock_evaluator = Mock(spec=IEvaluator)
@@ -60,17 +61,17 @@ class TestConcurrentEvaluation:
         mock_evaluator.get_evaluator_type.return_value = "mock_evaluator"
 
         # 用于收集结果
-        results = []
+        results: list[dict[str, Any]] = []
         lock = threading.Lock()
 
-        def evaluate_worker():
+        def evaluate_worker() -> None:
             """评估工作线程"""
             result = mock_evaluator.evaluate({"test": "data"})
             with lock:
                 results.append(result)
 
         # 创建并启动多个线程
-        threads = []
+        threads: list[threading.Thread] = []
         for _ in range(3):
             thread = threading.Thread(target=evaluate_worker)
             threads.append(thread)
@@ -94,7 +95,7 @@ class TestUnifiedTrainingEvaluator:
     """统一训练评估器测试套件"""
 
     @pytest.fixture
-    def sample_reward_config(self):
+    def sample_reward_config(self) -> dict[str, Any]:
         """创建示例奖励机制配置"""
         return {
             "base_reward_weight": 0.4,
@@ -104,7 +105,7 @@ class TestUnifiedTrainingEvaluator:
             "consistency_bonus": 0.05,
         }
 
-    def test_unified_evaluator_creation(self, sample_reward_config):
+    def test_unified_evaluator_creation(self, sample_reward_config: dict[str, Any]) -> None:
         """测试统一评估器创建"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
@@ -112,7 +113,10 @@ class TestUnifiedTrainingEvaluator:
         assert hasattr(evaluator, "evaluate")
         assert hasattr(evaluator, "get_supported_modes")
 
-    def test_unified_evaluator_interface_compatibility(self, sample_reward_config):
+    def test_unified_evaluator_interface_compatibility(
+        self,
+        sample_reward_config: dict[str, Any],
+    ) -> None:
         """测试统一评估器接口兼容性"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
@@ -126,14 +130,20 @@ class TestUnifiedTrainingEvaluator:
         assert isinstance(supported_modes, list)
         assert len(supported_modes) > 0
 
-    def test_unified_evaluator_type_contract(self, sample_reward_config):
+    def test_unified_evaluator_type_contract(
+        self,
+        sample_reward_config: dict[str, Any],
+    ) -> None:
         """验证统一评估器类型契约"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
         # 验证评估器具有get_evaluator_type方法
         assert hasattr(evaluator, "get_evaluator_type")
 
-    def test_unified_evaluator_config_validation(self, sample_reward_config):
+    def test_unified_evaluator_config_validation(
+        self,
+        sample_reward_config: dict[str, Any],
+    ) -> None:
         """测试统一评估器配置验证"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
@@ -143,7 +153,10 @@ class TestUnifiedTrainingEvaluator:
         # 验证配置验证不会抛出异常
         evaluator.validate_config({})
 
-    def test_unified_evaluator_reward_config_integration(self, sample_reward_config):
+    def test_unified_evaluator_reward_config_integration(
+        self,
+        sample_reward_config: dict[str, Any],
+    ) -> None:
         """测试统一评估器奖励配置集成"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
@@ -163,15 +176,18 @@ class TestUnifiedTrainingEvaluator:
             assert isinstance(evaluator.reward_config[field], (int, float))
             assert 0 <= evaluator.reward_config[field] <= 1
 
-    def test_unified_evaluator_thread_safety(self, sample_reward_config):
+    def test_unified_evaluator_thread_safety(
+        self,
+        sample_reward_config: dict[str, Any],
+    ) -> None:
         """测试统一评估器线程安全性"""
         evaluator = UnifiedTrainingEvaluator(reward_config=sample_reward_config)
 
         # 用于收集结果
-        results = []
+        results: list[str] = []
         lock = threading.Lock()
 
-        def evaluate_worker():
+        def evaluate_worker() -> None:
             """评估工作线程"""
             # 验证方法存在
             assert hasattr(evaluator, "evaluate")
@@ -180,7 +196,7 @@ class TestUnifiedTrainingEvaluator:
                 results.append("called")
 
         # 创建并启动多个线程
-        threads = []
+        threads: list[threading.Thread] = []
         for _ in range(3):
             thread = threading.Thread(target=evaluate_worker)
             threads.append(thread)

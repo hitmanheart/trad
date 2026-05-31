@@ -163,7 +163,7 @@ class BaostockLoader(BaseDataLoader):
                     return input_symbol + ".SH"
                 return input_symbol + ".SZ"
 
-            df["symbol"] = convert_to_full_symbol(symbol)
+            df["symbol"] = pd.Series([convert_to_full_symbol(symbol)] * len(df), dtype=object)
 
             # 验证数据格式 - 现在应该通过，因为包含必需的date字段且为datetime类型
             if not StandardDataFormat.validate_standard_schema(df, "stock"):

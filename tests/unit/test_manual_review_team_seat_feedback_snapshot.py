@@ -8,15 +8,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zui.services.manual_review_data_service import list_optional_review_snapshots
 
 
-def test_manual_review_optional_snapshots_include_team_seat_feedback(tmp_path: Path, monkeypatch) -> None:
+def test_manual_review_optional_snapshots_include_team_seat_feedback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "generated_at": "2026-03-08T15:00:00Z",
         "window_end": "2026-03-07",
         "inputs": {
@@ -70,11 +76,14 @@ def test_manual_review_optional_snapshots_include_team_seat_feedback(tmp_path: P
     assert "C2对照=" not in item.summary
     assert "held_add" not in item.summary
 
-def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline_text(tmp_path: Path, monkeypatch) -> None:
+def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "generated_at": "2026-03-08T15:00:00Z",
         "window_end": "2026-03-07",
         "inputs": {
@@ -120,7 +129,10 @@ def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline
     assert "跑赢基准=1/4" in item.summary
     assert "当前跑赢席位=探索席位" in item.summary
 
-def test_manual_review_pending_items_use_short_reason_summary(tmp_path: Path, monkeypatch) -> None:
+def test_manual_review_pending_items_use_short_reason_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zui.services.manual_review_data_service import list_pending_manual_reviews
 
     monkeypatch.chdir(tmp_path)
@@ -145,7 +157,10 @@ def test_manual_review_pending_items_use_short_reason_summary(tmp_path: Path, mo
     assert market_env.summary == "原因=risk_gate_failed"
 
 
-def test_manual_review_optional_snapshots_use_short_summary_for_governance_and_receipts(tmp_path: Path, monkeypatch) -> None:
+def test_manual_review_optional_snapshots_use_short_summary_for_governance_and_receipts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     (runtime_dir / "paper_active").mkdir(parents=True, exist_ok=True)

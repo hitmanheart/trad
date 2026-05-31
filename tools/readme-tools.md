@@ -133,7 +133,7 @@
     - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
-    - 用途：高预算 RL 手工训练兼容外壳（退役迁移中）
+    - 用途：手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
     - 当前默认口径：
         - `stage1_timesteps=1000000`
         - `stage2_timesteps=400000`
@@ -142,6 +142,7 @@
         - 默认 `disable_shadow_reset=true`
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
+    - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为“手工正式训练兼容外壳”，不代表第二条正式训练主链
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 推荐容器：`scheduler_iofast`

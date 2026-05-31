@@ -26,6 +26,11 @@ def _mk_df(*, opens: list[float], highs: list[float] | None = None, lows: list[f
     return df
 
 
+def _mk_business_day_df(*, opens: list[float]) -> pd.DataFrame:
+    idx = pd.bdate_range("2025-01-06", periods=len(opens))
+    return pd.DataFrame({"open": opens, "close": opens}, index=idx)
+
+
 def test_stable_uptrend() -> None:
     # return=3%, max_dd=0.5% => label=6.0
     df = _mk_df(opens=[100.0, 100.0, 103.0], highs=[100.0, 103.0, 103.0], lows=[100.0, 102.485, 102.485])
@@ -131,3 +136,38 @@ def test_horizon_20_uses_correct_window() -> None:
     assert y is not None
     # return = 10% => 0.1 / 0.005 = 20
     assert abs(float(y) - 20.0) < 1e-6
+
+
+def test_open_to_open_label_non_trade_day_uses_last_available_trade_day() -> None:
+    df = _mk_business_day_df(opens=[100.0, 101.0, 102.0, 103.0, 104.0, 110.0, 111.0, 112.0, 113.0])
+
+    friday = build_open_to_open_return_label(
+        ohlcv_df=df,
+        as_of_date="2025-01-10",
+        entry_delay_days=1,
+        horizon_days=2,
+        commission=0.0,
+        slippage=0.0,
+    )
+    weekend = build_open_to_open_return_label(
+        ohlcv_df=df,
+        as_of_date="2025-01-11",
+        entry_delay_days=1,
+        horizon_days=2,
+        commission=0.0,
+        slippage=0.0,
+    )
+    monday = build_open_to_open_return_label(
+        ohlcv_df=df,
+        as_of_date="2025-01-13",
+        entry_delay_days=1,
+        horizon_days=2,
+        commission=0.0,
+        slippage=0.0,
+    )
+
+    assert friday is not None
+    assert weekend is not None
+    assert monday is not None
+    assert weekend == friday
+    assert weekend != monday

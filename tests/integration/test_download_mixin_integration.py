@@ -6,6 +6,7 @@ Test integration between DownloadMixin and DataManagementPage
 """
 
 import unittest
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from zui.pages.data_management_page import DataManagementPage
@@ -14,12 +15,14 @@ from zui.pages.data_management_page import DataManagementPage
 class TestDownloadMixinIntegration(unittest.TestCase):
     """DownloadMixin integration test class"""
 
-    def setUp(self):
+    page: DataManagementPage
+
+    def setUp(self) -> None:
         """Test setup"""
         with patch("streamlit.session_state", {}):
             self.page = DataManagementPage()
 
-    def test_data_management_page_inherits_download_mixin(self):
+    def test_data_management_page_inherits_download_mixin(self) -> None:
         """Test DataManagementPage correctly inherits DownloadMixin"""
         # Verify inheritance relationship
         from zui.mixins import DownloadMixin
@@ -32,7 +35,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
         self.assertTrue(hasattr(self.page, "_refresh_download_caches"))
         self.assertTrue(hasattr(self.page, "_prepare_download"))
 
-    def test_start_news_download_uses_mixin_validation(self):
+    def test_start_news_download_uses_mixin_validation(self) -> None:
         """Test news download uses mixin validation logic"""
         # Without setting adapter, should fail through mixin validation
         with patch("streamlit.error") as mock_error:
@@ -41,7 +44,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             # Verify error message is generated through mixin
             mock_error.assert_called_with("Data download adapter not initialized")
 
-    def test_download_unified_data_uses_mixin_validation(self):
+    def test_download_unified_data_uses_mixin_validation(self) -> None:
         """Test unified data download uses mixin validation logic"""
         # Without setting adapter, should fail through mixin validation
         with patch("streamlit.error") as mock_error:
@@ -50,7 +53,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             # Verify error message is generated through mixin
             mock_error.assert_called_with("Data download adapter not initialized")
 
-    def test_download_fund_data_uses_mixin_validation(self):
+    def test_download_fund_data_uses_mixin_validation(self) -> None:
         """Test fund data download uses mixin validation logic"""
         # Without setting adapter, should fail through mixin validation
         with patch("streamlit.error") as mock_error:
@@ -59,7 +62,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             # Verify error message is generated through mixin
             mock_error.assert_called_with("Data download adapter not initialized")
 
-    def test_is_download_task_running_uses_mixin_logic(self):
+    def test_is_download_task_running_uses_mixin_logic(self) -> None:
         """Test task status check uses mixin logic"""
         with patch.object(self.page, "_is_any_download_running", return_value=True) as mock_method:
             result = self.page._is_download_task_running()
@@ -67,10 +70,10 @@ class TestDownloadMixinIntegration(unittest.TestCase):
             self.assertTrue(result)
             mock_method.assert_called_once()
 
-    def test_refresh_all_caches_uses_mixin_logic(self):
+    def test_refresh_all_caches_uses_mixin_logic(self) -> None:
         """Test cache refresh uses mixin logic"""
         # Mock mixin refresh results
-        mock_refresh_results = {"success_count": 2, "error_count": 0, "errors": []}
+        mock_refresh_results: dict[str, Any] = {"success_count": 2, "error_count": 0, "errors": []}
 
         with patch.object(self.page, "_refresh_download_caches", return_value=mock_refresh_results):
             with patch("streamlit.progress"):
@@ -82,7 +85,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
                     success_call_args = mock_success.call_args[0][0]
                     self.assertIn("Successfully refreshed 2/", success_call_args)
 
-    def test_download_methods_integration_with_valid_adapter(self):
+    def test_download_methods_integration_with_valid_adapter(self) -> None:
         """Test download methods integration with valid adapter"""
         # Set valid adapter
         mock_adapter = MagicMock()

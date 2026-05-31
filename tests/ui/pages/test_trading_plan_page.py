@@ -6,7 +6,14 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from zui.pages.trading_plan_page import TradingPlanPage, _build_opening_overview_readout
+from zui.pages.trading_plan_page import (
+    TradingPlanPage,
+    _build_distribution_plan_adjustment_readout,
+    _build_distribution_t_track_formal_pre_review_readout,
+    _build_opening_overview_readout,
+    _build_same_day_workflow_plan_compare_readout,
+    _build_today_workflow_plan_status,
+)
 
 
 class _FakeSessionState(dict):
@@ -234,13 +241,675 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
                         payload = kwargs.get("payload") or {}
                         assert (payload.get("plan_generation") or {}).get("mode") == "generate_if_missing"
                         assert payload.get("as_of_date_mode") == "latest_snapshot"
+                        assert "distribution_t_track_adjustment_enabled" not in payload
 
                         mock_render_plan.assert_called_once()
 
 
+def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    snapshot_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selection_history"
+        / "2026-01-07_stock_selection_by_trader.json"
+    )
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text("{}", encoding="utf-8")
+
+    out = plan_root / "2026-01-07"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
+                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
+                "signals": [],
+                "diagnostics": {"test": True},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        mock_st.session_state = _FakeSessionState(
+            distribution_t_track_adjustment_enabled_ui=True,
+            distribution_t_track_usage_boundary_ui="formal_candidate",
+            distribution_t_track_refresh_trading_plan_brief_ui=True,
+            distribution_t_track_refresh_daily_signals_ui=False,
+        )
+        mock_st.spinner.return_value = nullcontext()
+        mock_st.error.return_value = None
+        mock_st.success.return_value = None
+        mock_st.caption.return_value = None
+        mock_st.markdown.return_value = None
+        mock_st.subheader.return_value = None
+        mock_st.info.return_value = None
+        mock_st.write.return_value = None
+
+        with patch(
+            "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
+            return_value={"_snapshot_path": str(snapshot_path.as_posix())},
+        ):
+            with patch(
+                "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+                return_value={"request_id": "rid_test"},
+            ) as mock_submit:
+                with patch(
+                    "zservices.jobs.data_update_scheduler.task_request_inbox.try_read_task_request_receipt",
+                    return_value={
+                        "status": "accepted",
+                        "resolved": {"plan_generation": {"mode": "generate_if_missing"}},
+                    },
+                ):
+                    page = TradingPlanPage()
+                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+
+                    with patch.object(page, "_render_plan") as mock_render_plan:
+                        page._generate_and_display_plan(
+                            plan_date=date(2026, 1, 7),
+                            portfolio={
+                                "total_value": 100000.0,
+                                "available_cash": 100000.0,
+                                "position_value": 0.0,
+                                "current_position_ratio": 0.0,
+                                "positions": {},
+                            },
+                        )
+
+                        payload = (mock_submit.call_args.kwargs.get("payload") or {})
+                        assert payload.get("distribution_t_track_adjustment_enabled") is True
+                        assert payload.get("distribution_t_track_usage_boundary") == "formal_candidate"
+                        assert payload.get("distribution_t_track_refresh_trading_plan_brief") is True
+                        assert payload.get("distribution_t_track_refresh_daily_signals") is False
+                        mock_render_plan.assert_called_once()
+
+
+def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_active_signoff(
+    tmp_path: Path,
+) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    snapshot_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selection_history"
+        / "2026-01-07_stock_selection_by_trader.json"
+    )
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text("{}", encoding="utf-8")
+
+    out = plan_root / "2026-01-07"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
+                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
+                "signals": [],
+                "diagnostics": {"test": True},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        mock_st.session_state = _FakeSessionState(
+            distribution_t_track_adjustment_enabled_ui=True,
+            distribution_t_track_usage_boundary_ui="formal_active",
+            distribution_t_track_formal_active_manual_signoff_approved_ui=True,
+            distribution_t_track_refresh_trading_plan_brief_ui=False,
+            distribution_t_track_refresh_daily_signals_ui=False,
+        )
+        mock_st.spinner.return_value = nullcontext()
+        mock_st.error.return_value = None
+        mock_st.success.return_value = None
+        mock_st.caption.return_value = None
+        mock_st.markdown.return_value = None
+        mock_st.subheader.return_value = None
+        mock_st.info.return_value = None
+        mock_st.write.return_value = None
+
+        with patch(
+            "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
+            return_value={"_snapshot_path": str(snapshot_path.as_posix())},
+        ):
+            with patch(
+                "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
+                return_value={"request_id": "rid_test"},
+            ) as mock_submit:
+                with patch(
+                    "zservices.jobs.data_update_scheduler.task_request_inbox.try_read_task_request_receipt",
+                    return_value={
+                        "status": "accepted",
+                        "resolved": {"plan_generation": {"mode": "generate_if_missing"}},
+                    },
+                ):
+                    page = TradingPlanPage()
+                    page._workflow_plan_root = lambda: plan_root  # type: ignore[method-assign]
+
+                    with patch.object(page, "_render_plan") as mock_render_plan:
+                        page._generate_and_display_plan(
+                            plan_date=date(2026, 1, 7),
+                            portfolio={
+                                "total_value": 100000.0,
+                                "available_cash": 100000.0,
+                                "position_value": 0.0,
+                                "current_position_ratio": 0.0,
+                                "positions": {},
+                            },
+                        )
+
+                        payload = (mock_submit.call_args.kwargs.get("payload") or {})
+                        assert payload.get("distribution_t_track_adjustment_enabled") is True
+                        assert payload.get("distribution_t_track_usage_boundary") == "formal_active"
+                        assert payload.get("distribution_t_track_formal_active_manual_signoff_approved") is True
+                        mock_render_plan.assert_called_once()
+
+
+def test_trading_plan_page_workflow_history_index_prioritizes_default_final_baseline(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    plan_root.mkdir(parents=True, exist_ok=True)
+    for file_name in [
+        "trading_plan_stable.json",
+        "trading_plan_baseline_stable.json",
+        "trading_plan_governed_default.json",
+        "trading_plan_final.json",
+        "trading_plan_default.json",
+        "trading_plan_baseline.json",
+    ]:
+        (plan_root / file_name).write_text("{}", encoding="utf-8")
+
+    page = TradingPlanPage()
+    page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]
+
+    out = page._load_workflow_plans_index()
+    rows = [row for row in out if row.get("date") == "2026-05-30"]
+
+    assert [row.get("file_name") for row in rows[:6]] == [
+        "trading_plan_default.json",
+        "trading_plan_final.json",
+        "trading_plan_baseline.json",
+        "trading_plan_governed_default.json",
+        "trading_plan_baseline_stable.json",
+        "trading_plan_stable.json",
+    ]
+    assert "当前正式计划" in str(rows[0].get("display_label") or "")
+    assert "盘前修订结果" in str(rows[1].get("display_label") or "")
+    assert "前夜基础计划" in str(rows[2].get("display_label") or "")
+
+
+def test_trading_plan_page_pending_research_sections_use_readonly_label_and_redirect_rl() -> None:
+    page = TradingPlanPage()
+
+    with patch("zui.pages.trading_plan_page.st") as mock_st:
+        mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        mock_st.expander.return_value = nullcontext()
+        mock_st.caption.return_value = None
+        mock_st.markdown.return_value = None
+        mock_st.metric.return_value = None
+        mock_st.write.return_value = None
+        page._render_pending_research_sections(
+            full_plan={
+                "active_experience_warnings": [
+                    {"summary": "提醒", "scope": "team", "source_lane": "real", "hit_count": 1}
+                ]
+            },
+            stable_env_shadow={},
+        )
+
+    mock_st.expander.assert_called_once()
+    assert mock_st.expander.call_args.args[0] == "复盘与影子提示（只读）"
+    assert any("RL研究专项" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+
+
+def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_path: Path) -> None:
+    yesterday_dir = tmp_path / "reports" / "trader_plans" / "2026-05-29"
+    yesterday_dir.mkdir(parents=True, exist_ok=True)
+    (yesterday_dir / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    status = _build_today_workflow_plan_status(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        today=date(2026, 5, 30),
+    )
+
+    assert status["date"] == "2026-05-30"
+    assert status["today_dir_exists"] is False
+    assert status["baseline_exists"] is False
+    assert status["final_exists"] is False
+    assert status["default_exists"] is False
+    assert status["current_formal_plan_role"] == "missing"
+    assert status["baseline_status_text"] == "今日基础计划未生成"
+    assert status["final_status_text"] == "今日最终计划未生成"
+
+
+def test_build_today_workflow_plan_status_treats_default_only_as_baseline_generated(tmp_path: Path) -> None:
+    today_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    today_dir.mkdir(parents=True, exist_ok=True)
+    (today_dir / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    status = _build_today_workflow_plan_status(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        today=date(2026, 5, 30),
+    )
+
+    assert status["baseline_exists"] is True
+    assert status["baseline_source_role"] == "default_alias"
+    assert status["baseline_generated_at"] == "2026-05-30T17:30:00+08:00"
+    assert status["final_exists"] is False
+    assert status["default_exists"] is True
+    assert status["current_formal_plan_role"] == "default"
+
+
+def test_build_today_workflow_plan_status_detects_default_still_pointing_to_baseline(tmp_path: Path) -> None:
+    today_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    today_dir.mkdir(parents=True, exist_ok=True)
+    baseline_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
+        "signals": [{"symbol": "600000.SH", "target_position": 0.2}],
+    }
+    final_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [],
+    }
+    raw_baseline = json.dumps(baseline_payload, ensure_ascii=False)
+    (today_dir / "trading_plan_baseline.json").write_text(raw_baseline, encoding="utf-8")
+    (today_dir / "trading_plan_default.json").write_text(raw_baseline, encoding="utf-8")
+    (today_dir / "trading_plan_final.json").write_text(
+        json.dumps(final_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    status = _build_today_workflow_plan_status(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        today=date(2026, 5, 30),
+    )
+
+    assert status["baseline_exists"] is True
+    assert status["final_exists"] is True
+    assert status["default_exists"] is True
+    assert status["current_formal_plan_role"] == "baseline"
+
+
+def test_build_distribution_plan_adjustment_readout_handles_missing_payload() -> None:
+    out = _build_distribution_plan_adjustment_readout(plan_date="2026-05-30", payload=None)
+
+    assert out["available"] is False
+    assert out["status_label"] == "未生成"
+
+
+def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> None:
+    payload = {
+        "as_of_date": "2026-05-30",
+        "generated_at": "2026-05-30T09:01:00+08:00",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "_snapshot_path": "runtime_data/distribution_plan_adjustment_history/2026-05-30__demo.json",
+        "plan_paths": {
+            "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+            "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+            "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+            "default_plan_file_path": "reports/trader_plans/2026-05-30/trading_plan_default.json",
+        },
+        "distribution_plan_adjustment": {
+            "adjustment_status": "final_generated_research_only",
+            "generated_at": "2026-05-30T09:01:00+08:00",
+            "adjusted_symbols": ["688347.SH", "002407.SZ"],
+            "blocked_symbols": ["002407.SZ"],
+            "reason_summary": ["dragon_tiger_ready", "blocked_new_buy:1", "reduced_held:1"],
+            "diff_summary": {
+                "blocked_buy_rows": [
+                    {"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}
+                ],
+                "reduced_held_rows": [
+                    {"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}
+                ],
+                "removed_order_symbols": ["002407.SZ"],
+            },
+        },
+    }
+
+    out = _build_distribution_plan_adjustment_readout(plan_date="2026-05-30", payload=payload)
+
+    assert out["available"] is True
+    assert out["status"] == "final_generated_research_only"
+    assert out["status_label"] == "已生成 research-only 最终计划"
+    assert out["adjusted_count"] == 2
+    assert out["blocked_count"] == 1
+    assert out["reduced_held_count"] == 1
+    assert out["removed_order_count"] == 1
+    assert out["final_plan_path"].endswith("trading_plan_final.json")
+    assert out["default_plan_file_path"].endswith("trading_plan_default.json")
+    assert out["snapshot_path"].endswith("2026-05-30__demo.json")
+
+
+def test_build_distribution_plan_adjustment_readout_exposes_formal_candidate_boundary() -> None:
+    payload = {
+        "as_of_date": "2026-05-30",
+        "generated_at": "2026-05-30T09:01:00+08:00",
+        "research_only": False,
+        "formal_use_allowed": False,
+        "usage_boundary": "formal_candidate",
+        "distribution_plan_adjustment": {
+            "adjustment_status": "final_generated_research_only",
+            "usage_boundary": "formal_candidate",
+            "generated_at": "2026-05-30T09:01:00+08:00",
+            "adjusted_symbols": ["688347.SH"],
+            "blocked_symbols": [],
+            "reason_summary": ["dragon_tiger_data_ready"],
+            "diff_summary": {},
+        },
+    }
+
+    out = _build_distribution_plan_adjustment_readout(plan_date="2026-05-30", payload=payload)
+
+    assert out["available"] is True
+    assert out["usage_boundary"] == "formal_candidate"
+    assert out["formal_use_allowed"] is False
+    assert out["status_label"] == "已生成 formal-candidate 最终计划"
+
+
+def test_build_distribution_t_track_formal_pre_review_readout_extracts_summary() -> None:
+    payload = {
+        "as_of_date": "2026-05-30",
+        "generated_at": "2026-05-30T08:55:00+08:00",
+        "_snapshot_path": (
+            "runtime_data/research/distribution_t_track/"
+            "distribution_t_track_formal_pre_review_history/2026-05-30__demo.json"
+        ),
+        "review_summary": {
+            "review_status": "ready_for_manual_formal_candidate_review",
+            "recommended_usage_boundary": "formal_candidate",
+            "formal_candidate_ready": True,
+            "formal_active_ready": False,
+            "manual_signoff_required": True,
+            "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+            "blocking_reasons": [],
+        },
+        "readiness_checks": {
+            "formal_candidate_preview": {
+                "status": "ready",
+                "adjustment_status": "final_generated_research_only",
+            },
+            "formal_active_preview": {
+                "status": "blocked",
+                "adjustment_status": "baseline_only",
+            },
+        },
+    }
+
+    out = _build_distribution_t_track_formal_pre_review_readout(plan_date="2026-05-30", payload=payload)
+
+    assert out["available"] is True
+    assert out["review_status"] == "ready_for_manual_formal_candidate_review"
+    assert out["recommended_usage_boundary"] == "formal_candidate"
+    assert out["formal_candidate_ready"] is True
+    assert out["formal_active_ready"] is False
+    assert out["manual_signoff_required"] is True
+    assert out["candidate_preview_status"] == "ready"
+    assert out["active_preview_adjustment_status"] == "baseline_only"
+    assert out["snapshot_path"].endswith("2026-05-30__demo.json")
+
+
+def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbol_diffs(
+    tmp_path: Path,
+) -> None:
+    date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    date_dir.mkdir(parents=True, exist_ok=True)
+    baseline_payload = {
+        "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+        "signals": [
+            {"symbol": "002407.SZ", "target_position": 0.3},
+            {"symbol": "688347.SH", "target_position": 0.5},
+        ],
+        "trading_plan": {
+            "orders": [{"symbol": "002407.SZ"}, {"symbol": "688347.SH"}],
+            "total_value": 80000.0,
+        },
+    }
+    final_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [
+            {"symbol": "002407.SZ", "target_position": 0.0},
+            {"symbol": "688347.SH", "target_position": 0.425},
+            {"symbol": "300308.SZ", "target_position": 0.2},
+        ],
+        "trading_plan": {
+            "orders": [{"symbol": "688347.SH"}, {"symbol": "300308.SZ"}],
+            "total_value": 62500.0,
+        },
+    }
+    default_payload = {
+        "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+        "signals": baseline_payload["signals"],
+        "trading_plan": baseline_payload["trading_plan"],
+    }
+    (date_dir / "trading_plan_baseline.json").write_text(
+        json.dumps(baseline_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (date_dir / "trading_plan_final.json").write_text(
+        json.dumps(final_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (date_dir / "trading_plan_default.json").write_text(
+        json.dumps(default_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    adjustment_payload = {
+        "distribution_plan_adjustment": {
+            "diff_summary": {
+                "blocked_buy_rows": [
+                    {"symbol": "002407.SZ", "before_target_position": 0.3, "after_target_position": 0.0}
+                ],
+                "reduced_held_rows": [
+                    {"symbol": "688347.SH", "before_target_position": 0.5, "after_target_position": 0.425}
+                ],
+                "removed_order_symbols": ["002407.SZ"],
+            }
+        }
+    }
+
+    out = _build_same_day_workflow_plan_compare_readout(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        plan_date="2026-05-30",
+        adjustment_payload=adjustment_payload,
+    )
+
+    assert out["available"] is True
+    plan_rows = out["plan_rows"]
+    assert [row["role"] for row in plan_rows[:3]] == ["default", "final", "baseline"]
+    assert plan_rows[0]["signal_count"] == 2
+    assert plan_rows[1]["signal_count"] == 3
+
+    diff_rows = out["diff_rows"]
+    keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in diff_rows}
+    assert ("阻断新买", "002407.SZ") in keyed
+    assert ("下调持仓", "688347.SH") in keyed
+    assert ("移除订单", "002407.SZ") in keyed
+    assert ("新增候选", "300308.SZ") in keyed
+
+
+def test_build_same_day_workflow_plan_compare_readout_uses_default_as_legacy_baseline_alias(
+    tmp_path: Path,
+) -> None:
+    date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    date_dir.mkdir(parents=True, exist_ok=True)
+    default_payload = {
+        "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+        "signals": [{"symbol": "002407.SZ", "target_position": 0.3}],
+        "trading_plan": {"orders": [{"symbol": "002407.SZ"}], "total_value": 30000.0},
+    }
+    final_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
+        "trading_plan": {"orders": [], "total_value": 0.0},
+    }
+    (date_dir / "trading_plan_default.json").write_text(
+        json.dumps(default_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (date_dir / "trading_plan_final.json").write_text(
+        json.dumps(final_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    out = _build_same_day_workflow_plan_compare_readout(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        plan_date="2026-05-30",
+        adjustment_payload=None,
+    )
+
+    assert out["available"] is True
+    assert out["baseline_exists"] is True
+    assert out["baseline_source_role"] == "default_alias"
+    keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
+    assert ("降到0", "002407.SZ") in keyed
+
+
+def test_build_same_day_workflow_plan_compare_readout_does_not_treat_default_equal_final_as_baseline(
+    tmp_path: Path,
+) -> None:
+    date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    date_dir.mkdir(parents=True, exist_ok=True)
+    final_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
+        "trading_plan": {"orders": [], "total_value": 0.0},
+    }
+    raw_final = json.dumps(final_payload, ensure_ascii=False)
+    (date_dir / "trading_plan_default.json").write_text(raw_final, encoding="utf-8")
+    (date_dir / "trading_plan_final.json").write_text(raw_final, encoding="utf-8")
+
+    out = _build_same_day_workflow_plan_compare_readout(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        plan_date="2026-05-30",
+        adjustment_payload=None,
+    )
+
+    assert out["available"] is True
+    assert out["baseline_exists"] is False
+    assert out["baseline_source_role"] == "default_points_to_final"
+    assert out["diff_rows"] == []
+
+
+def test_trading_plan_page_new_plan_tab_renders_today_workflow_status() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_latest_stock_selection_snapshot", return_value={}),
+        patch.object(page, "_render_today_workflow_plan_status") as mock_status,
+        patch.object(page, "_render_latest_stock_selection_summary"),
+        patch.object(page, "_render_trade_gate_pre_execution_summary"),
+        patch.object(page, "_render_market_overview_panel"),
+        patch.object(page, "_render_portfolio_input", return_value={}),
+    ):
+        mock_st.expander.return_value = nullcontext()
+        mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
+        mock_st.date_input.return_value = date(2026, 5, 30)
+        mock_st.button.return_value = False
+        mock_st.session_state = _FakeSessionState()
+        page._render_new_plan_tab()
+
+    mock_status.assert_called_once()
+
+
+def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_formal_boundary() -> None:
+    page = TradingPlanPage()
+    pre_review_payload = {
+        "as_of_date": "2026-05-30",
+        "review_summary": {
+            "review_status": "ready_for_manual_formal_candidate_review",
+            "recommended_usage_boundary": "formal_candidate",
+            "formal_candidate_ready": True,
+            "formal_active_ready": False,
+            "manual_signoff_required": True,
+            "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+            "blocking_reasons": [],
+        },
+        "readiness_checks": {
+            "formal_candidate_preview": {"status": "ready", "adjustment_status": "final_generated_research_only"},
+            "formal_active_preview": {"status": "blocked", "adjustment_status": "baseline_only"},
+        },
+        "_snapshot_path": "runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json",
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_latest_stock_selection_snapshot", return_value={}),
+        patch("zui.pages.trading_plan_page._load_distribution_t_track_formal_pre_review_snapshot", return_value=pre_review_payload) as mock_pre_review,
+        patch.object(page, "_render_today_workflow_plan_status"),
+        patch.object(page, "_render_latest_stock_selection_summary"),
+        patch.object(page, "_render_trade_gate_pre_execution_summary"),
+        patch.object(page, "_render_market_overview_panel"),
+        patch.object(page, "_render_portfolio_input", return_value={}),
+    ):
+        mock_st.expander.return_value = nullcontext()
+        mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
+        mock_st.date_input.return_value = date(2026, 5, 30)
+        mock_st.button.return_value = False
+        mock_st.checkbox.side_effect = [True, False, False]
+        mock_st.selectbox.return_value = "formal_candidate"
+        mock_st.session_state = _FakeSessionState(
+            distribution_t_track_adjustment_enabled_ui=True,
+            distribution_t_track_usage_boundary_ui="formal_candidate",
+            distribution_t_track_refresh_trading_plan_brief_ui=False,
+            distribution_t_track_refresh_daily_signals_ui=False,
+        )
+        page._render_new_plan_tab()
+
+    mock_pre_review.assert_called_once_with(as_of_date="2026-05-30")
+    metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
+    assert ("推荐边界", "formal_candidate") in metric_calls
+    assert ("formal_candidate_ready", "true") in metric_calls
+
+
+def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_path: Path) -> None:
+    old_dir = tmp_path / "reports" / "trader_plans" / "2024-05-01"
+    recent_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    old_dir.mkdir(parents=True, exist_ok=True)
+    recent_dir.mkdir(parents=True, exist_ok=True)
+    (old_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+    (recent_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+
+    page = TradingPlanPage()
+    page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]
+    page._workflow_history_cutoff_date = lambda: date(2025, 5, 30)  # type: ignore[method-assign]
+
+    out = page._load_workflow_plans_index()
+    dates = {str(row.get("date") or "") for row in out}
+
+    assert "2026-05-30" in dates
+    assert "2024-05-01" not in dates
+
+
 def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     full_plan = {
-        "market_env": {"environment": "震荡市", "volatility": "中等", "trend": "震荡"},
+        "market_env": {
+            "status": "success",
+            "environment": "震荡（无明显趋势）",
+            "volatility": "中等",
+            "trend": "横盘/无明显趋势",
+        },
         "diagnostics": {
             "generation_limits": {"derived": {"target_gross_exposure_effective": 0.8}},
             "position_budget": {"total_exposure_after": 0.65, "remaining_unallocated": 0.15},
@@ -293,7 +962,9 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
         },
     )
 
-    assert out["market"]["environment"] == "震荡市"
+    assert out["market"]["environment"] == "震荡（无明显趋势）"
+    assert out["market"]["volatility"] == "中等"
+    assert out["market"]["trend"] == "横盘/无明显趋势"
     assert out["market"]["breadth_signal"] == "YELLOW"
     assert out["market"]["breadth"] == "52.0%"
     assert out["market"]["directions"] == "up/flat/up"
@@ -308,7 +979,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert out["sector_env"]["claim_boundary"] == "research_only_member_snapshot_proxy"
     assert out["sector_env"]["sector_heat_resonance_score"] == "0.65"
     assert out["sector_env"]["sector_resonance_read_as"] == "continuous_fact_only"
-    assert out["sector_env"]["legacy_state_fields_display"] == "diagnostic_only"
+    assert out["sector_env"]["legacy_state_fields_display"] == "retired"
     assert "sector_heat_resonance_level_code" not in (out["sector_env"] or {})
     assert "sector_heat_trend_phase_code" not in (out["sector_env"] or {})
 
@@ -330,12 +1001,16 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
         patch("zui.pages.trading_plan_page._load_stable_env_shadow_summary_for_display", return_value={}),
         patch("zui.pages.trading_plan_page._load_sector_env_validation_for_display", return_value={}),
         patch.object(page, "_render_opening_overview") as mock_overview,
+        patch.object(page, "_render_distribution_plan_adjustment_summary") as mock_adjustment,
+        patch.object(page, "_render_pending_research_sections") as mock_pending_research,
         patch.object(page, "_render_plan_detail_sections") as mock_detail,
     ):
         mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
         page._render_plan(full_plan)
 
     mock_overview.assert_called_once()
+    mock_adjustment.assert_called_once_with(plan_date="2026-05-05")
+    mock_pending_research.assert_called_once()
     mock_detail.assert_called_once_with(full_plan)
 
 
@@ -368,6 +1043,23 @@ def test_trading_plan_page_detail_sections_only_render_selected_panel() -> None:
 
     mock_position.assert_called_once_with(plan)
     mock_evidence.assert_not_called()
+
+
+def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() -> None:
+    page = TradingPlanPage()
+    plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
+
+    with (
+        patch("zui.pages.trading_plan_page.st.radio", return_value="evidence"),
+        patch("zui.pages.trading_plan_page.st.caption") as mock_caption,
+        patch.object(page, "_render_plan_evidence") as mock_evidence,
+        patch.object(page, "_render_position_sizing_reason_sheet") as mock_position,
+    ):
+        page._render_plan_detail_sections(plan)
+
+    assert mock_caption.called
+    mock_evidence.assert_called_once_with(plan)
+    mock_position.assert_not_called()
 
 
 def test_trading_plan_page_history_tab_only_renders_selected_section() -> None:

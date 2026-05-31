@@ -1,25 +1,31 @@
-def test_gap_analysis_service():
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+
+def test_gap_analysis_service() -> None:
     """Test gap analysis service"""
     print("Gap analysis service import successful")
 
     assert True  # Test passed
 
 
-def test_unified_data_status_service():
+def test_unified_data_status_service() -> None:
     """Test unified data status service"""
     print("Unified data status service import successful")
 
     assert True  # Test passed
 
 
-def test_data_service_adapter():
+def test_data_service_adapter() -> None:
     """Test data service adapter"""
     print("Data service adapter import successful")
 
     assert True  # Test passed
 
 
-def test_service_integration():
+def test_service_integration() -> None:
     """Test service integration"""
     # Test basic imports - avoid circular import issues
     from zservices.data.gap_analysis_service import GapAnalysisService
@@ -28,7 +34,7 @@ def test_service_integration():
     print("Core service classes imported correctly")
 
     # Test service instantiation
-    stock_service = StockBasicInfoService()
+    stock_service = cast(Any, StockBasicInfoService)()
     gap_service = GapAnalysisService()
 
     print("Service instantiation successful")
@@ -38,10 +44,8 @@ def test_service_integration():
     assert True  # Test passed
 
 
-def test_import_paths():
+def test_import_paths() -> None:
     """Test import path fixes"""
-    import os
-
     # Check import statements in some key files
     test_files = [
         "zservices/services/stock_basic_info_service.py",
@@ -51,9 +55,9 @@ def test_import_paths():
     ]
 
     for file_path in test_files:
-        if os.path.exists(file_path):
-            with open(file_path, encoding="utf-8") as f:
-                content = f.read()
+        path = Path(file_path)
+        if path.exists():
+            content = path.read_text(encoding="utf-8")
 
             # Check if there are still unfixed from zservices. imports
             if "from zservices." in content and "from zservices.services." not in content:

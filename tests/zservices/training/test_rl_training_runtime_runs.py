@@ -2682,9 +2682,7 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
     assert float(((windows.get("window_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.12)
     bands = summary.get("trader_window_band_eval_summaries") if isinstance(summary.get("trader_window_band_eval_summaries"), dict) else {}
     assert float(((bands.get("band_20d") or {}).get("profitability_after_fee")) or 0.0) == pytest.approx(0.15)
-    assert int(summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0) == 730
-    assert isinstance(summary.get("eval_profitability_after_fee_20d_equivalent"), float)
-    assert float(summary.get("fixed_window_profitability_after_fee_20d") or 0.0) == pytest.approx(0.12)
+    assert "fixed_window_profitability_after_fee_20d" not in summary
     assert float(summary.get("approx_window_profitability_after_fee_20d") or 0.0) == pytest.approx(0.15)
 
 

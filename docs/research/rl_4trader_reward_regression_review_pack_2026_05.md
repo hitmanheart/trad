@@ -1,6 +1,6 @@
 # 文件路径：docs/research/rl_4trader_reward_regression_review_pack_2026_05.md
 # 文件名：rl_4trader_reward_regression_review_pack_2026_05.md
-# 文件职责：作为 `fix-celue-1 -> fix-jiaqiang-2` 当前 RL reward / 参数统一推进的 4 trader 评审总入口，统一串起目标窗口、实施卡、正式状态、统一实施顺序与统一重训前提。
+# 文件职责：作为 `docs/archive/fix-celue-1-archive.md -> docs/archive/fix-jiaqiang-2-archive.md` 保留的 RL reward / 参数统一评审总包，串起目标窗口、实施卡、正式状态与统一重训记录。
 
 # 4 Trader Reward Regression 统一评审包（2026-05）
 
@@ -22,13 +22,17 @@
    - `stable` 先冻结，不开新参数卡；
    - `trend / explorer` 当前也先不继续堆 reward 变体；
    - 下一步优先收清参数实际生效口径，再统一进入 `1000K+400K` 正式训练。
+7. `2026-05-30` 基于 `current baseline reset` 的只读复核新增一条当前事实：
+   - `stable / opportunistic` 这两条线，若拿 `runtime_data/tmp/rl_training_batch_last.json` 里的同一份 `challenger / old incumbent` 摘要，按当前代码的 `rl_model_gate_v2` 重放，都会通过现行 `RL-only model gate`；
+   - 且这两条线当前 registry 已经指向最新 `2026-05-30` run；
+   - 因此当前主问题已经不是“它们为什么没晋级”，而是“是否还值得继续做风格对齐型 reward / 参数微调”。
 
 ## 1. 文档关系
 
 - 总入口：
-  - `fix-celue-1.md`
+  - `docs/archive/fix-celue-1-archive.md`
 - 当前 lane：
-  - `fix-jiaqiang-2`
+  - `docs/archive/fix-jiaqiang-2-archive.md`
 - 契约母文档：
   - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
 - 模型门 / advisory 子文档：
@@ -88,10 +92,15 @@
 
 ## 3. 当前统一目标窗口
 
+> 注：本节最早写于 `2026-05-26`，当时还是“短窗优先”的中间判断。  
+> 当前正式口径已收口到 [RL_TRAINING_GOVERNANCE.md](G:/gp/trad/docs/architecture/RL_TRAINING_GOVERNANCE.md) 与 [PROJECT_CONTRACTS.md](G:/gp/trad/docs/architecture/PROJECT_CONTRACTS.md)：  
+> `stable = 20d > 10d > 5d`、`trend = 20d ~= 10d > 5d`、`opportunistic = 10d > 5d > 20d`、`explorer = 20d > 10d > 5d`。  
+> 下表保留为历史研究记录，不再作为当前实施口径。
+
 | trader | 统一跨年目标窗口 | 当前 RL-only run 偏差 | 当前读法 |
 |---|---|---:|---|
-| `stable` | `5d > 10d > 20d`，`60d` 只做利润保留参考 | `4.395d` | 已接近 `5d` 主窗，但仍偏短 |
-| `trend` | `5d >= 10d > 20d`，`60d` 做趋势续航参考 | `5.015d` | 已基本贴合 `5d` 主窗 |
+| `stable` | `20d > 10d > 5d`，`60d` 只做利润保留参考 | `4.395d` | 与当前正式主窗仍明显偏短 |
+| `trend` | `20d ~= 10d > 5d`，`60d` 做趋势续航参考 | `5.015d` | 与当前正式主窗仍偏短 |
 | `opportunistic` | `10d > 5d > 20d` | `6.765d` | 仍偏短于 `10d` 主机会窗，但已明显长于 `5d` |
 | `explorer` | `20d > 10d > 5d`，`60d` 做修复续航参考 | `4.314d` | 仍需看是否继续向 `20d` 修复窗靠拢 |
 
@@ -155,6 +164,12 @@
   - 已完成统一正式重训，但 `4 trader` 均未晋级
   - 当前未完成的是训练后根因拆分，而不是“再补一轮统一接线/统一重训”
   - `trend / explorer` 的实施卡文字仍有早期“待升格候选”残留，需按代码现状理解
+- `stable / opportunistic`
+  - 截至 `2026-05-30`，这两条线不再属于“还没过现行 RL-only model gate”的状态；
+  - 当前剩下的只是风格贴合度问题：
+    - `stable`：目标窗口代理已回到更像 `20d > 10d > 5d`，但真实持有均值仍约 `4.45d`
+    - `opportunistic`：真实赚钱路径已更强，但 `10d / 5d / 20d` 代理窗口仍弱于旧冠军
+  - 因此后续若继续动它们，目标应明确写成“风格对齐微调”，而不是“补晋级修复卡”。
 
 ## 7. 统一评审到底评什么
 
@@ -610,6 +625,17 @@
   - `RL formal training early-stop` 退役已实施完成，训练过程污染已从正式主链移除
   - 当前转入按 trader 做训练后只读根因拆分
   - 最后再决定是修 `reward / 参数`，还是修 `model gate` 的回撤判据
+
+- `2026-05-30` 的最新收口建议：
+  - `stable`
+    - 暂不新开 reward / 参数卡
+    - 原因：当前真实费后收益、`rolling_20d p50 / mean`、以及 `20d` 目标窗口代理都已较旧冠军更强；主要残留只是“真实持有仍偏短”
+  - `opportunistic`
+    - 暂不把“10d 主窗没学强”再表述成晋级阻塞
+    - 当前更准确的读法是：真实交易赚钱能力已提升并能过现行 `RL-only model gate`，但风格代理窗口仍未同步变强；是否继续调 reward，取决于后续是否把“更像 `10d` 机会腿”视为高优先级目标
+  - 因此当前下一步应优先转向：
+    - 对 `stable / opportunistic` 只保留风格一致性跟踪
+    - 不再把它们列为“必须先补根因卡才能继续”的阻塞项
 
 - 若后续要进一步提高成功率：
   - 仍优先用本地数据和只读分析补证据

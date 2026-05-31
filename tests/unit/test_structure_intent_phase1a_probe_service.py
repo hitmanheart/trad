@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight.structure_intent_phase1a_probe_service import (
     _acceptance_read,
@@ -19,7 +23,7 @@ from zservices.preflight.structure_intent_phase1a_probe_service import (
 )
 
 
-def _write_stock_daily_window(root, *, anchor: date, symbols: list[str]) -> list[str]:
+def _write_stock_daily_window(root: Path, *, anchor: date, symbols: list[str]) -> list[str]:
     root.mkdir(parents=True, exist_ok=True)
     days = [anchor - timedelta(days=60 - idx) for idx in range(66)]
     out: list[str] = []
@@ -47,8 +51,8 @@ def _window(
     breakdown_ret: float,
     unknown_n: int,
     unknown_ret: float,
-) -> dict:
-    def item(n: int, ret: float) -> dict:
+) -> dict[str, Any]:
+    def item(n: int, ret: float) -> dict[str, Any]:
         return {
             "row_count": n,
             "forward": {
@@ -72,7 +76,7 @@ def _window(
     }
 
 
-def test_structure_intent_stock_daily_symbol_scope_expands_beyond_snapshot_candidates(tmp_path) -> None:
+def test_structure_intent_stock_daily_symbol_scope_expands_beyond_snapshot_candidates(tmp_path: Path) -> None:
     anchor = date(2026, 1, 22)
     stock_daily_root = tmp_path / "stock_daily"
     daily_days = _write_stock_daily_window(
@@ -299,7 +303,10 @@ def test_structure_symbol_readout_map_keeps_full_candidate_rows_without_future_p
     assert "future" not in out["600001.SH"]
 
 
-def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(monkeypatch, tmp_path) -> None:
+def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     dummy_snapshot = tmp_path / "dummy_snapshot.json"
     monkeypatch.setattr(
         "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",
@@ -375,7 +382,10 @@ def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(monkey
     assert report["write_scope"]["status"] == "tmp_only"
 
 
-def test_generate_structure_intent_window_uses_stock_behavior_dataframe_as_ready(monkeypatch, tmp_path) -> None:
+def test_generate_structure_intent_window_uses_stock_behavior_dataframe_as_ready(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     dummy_snapshot = tmp_path / "dummy_snapshot.json"
     monkeypatch.setattr(
         "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",

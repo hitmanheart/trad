@@ -6,20 +6,22 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
 class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
-    def _should_skip_training_failure(self, error_message: str):
+    def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]:
         return False, ""
 
-    def _emit_training_skipped_alert(self, **kwargs):
+    def _emit_training_skipped_alert(self, **kwargs: object) -> None:
         raise AssertionError("unexpected skip alert")
 
 
-def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
+def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, object]] = []
 
     def _fake_run(
@@ -47,7 +49,7 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
         _fake_run,
     )
 
-    task = SimpleNamespace(
+    task = DataUpdateTask(
         metadata={
             "trader_type": "stable",
             "window_days": 180,
@@ -58,24 +60,27 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch) -> None:
             "seed": 7,
         },
         task_id="task_repeat_1",
+        task_type=DataUpdateTaskType.RL_TRAINING,
         error_message="",
     )
 
     ok = _DummyScheduler()._execute_rl_training_task(task, "trace-repeat-1")
 
     assert ok is True
-    assert [int(item.get("seed") or 0) for item in calls] == [7, 9]
+    seeds = [seed if isinstance(seed := item.get("seed"), int) else 0 for item in calls]
+    assert seeds == [7, 9]
     assert str(calls[0].get("repeat_selection_mode") or "") == "new_pool"
     assert str(calls[1].get("repeat_selection_mode") or "") == "same_pool"
     assert str(calls[1].get("selection_reuse_run_id") or "") == "rl_stable_sched_1"
-    assert len(task.metadata.get("rl_training_repeats") or []) == 2
-    repeat_summary = (
-        task.metadata.get("rl_training_repeat_summary")
-        if isinstance(task.metadata.get("rl_training_repeat_summary"), dict)
-        else {}
-    )
+    repeats = task.metadata.get("rl_training_repeats")
+    assert isinstance(repeats, list)
+    assert len(repeats) == 2
+    repeat_summary = task.metadata.get("rl_training_repeat_summary")
+    assert isinstance(repeat_summary, dict)
     assert int(repeat_summary.get("repeat_runs_planned") or 0) == 2
     assert int(repeat_summary.get("repeat_runs_completed") or 0) == 2
     assert str(repeat_summary.get("latest_repeat_selection_mode") or "") == "same_pool"
     assert int(repeat_summary.get("best_repeat_index") or 0) >= 1
-    assert str((task.metadata.get("rl_training") or {}).get("run_id") or "") == "rl_stable_sched_1"
+    rl_training = task.metadata.get("rl_training")
+    assert isinstance(rl_training, dict)
+    assert str(rl_training.get("run_id") or "") == "rl_stable_sched_1"

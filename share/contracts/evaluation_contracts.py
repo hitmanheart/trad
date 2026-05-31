@@ -409,3 +409,17 @@ class EnhancedIndividualConfig:
             network_arch=data.get("network_arch", {}),
             hyperparams=hyperparams,
         )
+
+
+__all__ = [
+    "EnhancedIndividualConfig",
+    "EvaluationConfig",
+    "EvaluationMode",
+    "EvaluationRequest",
+    "EvaluationResponse",
+    "EvaluationResult",
+    "EvaluatorType",
+    "MetricType",
+    "NoveltyMetrics",
+    "RLEvaluationConfig",
+]

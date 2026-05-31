@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Reward registry tests."""
 
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
 import pytest
 
 from share.contracts.reward_function_contracts import (
@@ -18,7 +22,7 @@ from zcore.evaluation.reward_registry import (
 class MockRewardFunction(IRewardFunction):
     """Mock reward function for testing."""
 
-    def __init__(self, name: str, func):
+    def __init__(self, name: str, func: Callable[[Sequence[float]], float]) -> None:
         self._name = name
         self._func = func
 
@@ -34,19 +38,23 @@ class MockRewardFunction(IRewardFunction):
 
     def calculate(self, context: RewardCalculationContext) -> float:
         # Extract returns from historical data for backward compatibility
-        returns = context.historical_data.get("returns", [])
+        historical_data = context.historical_data
+        assert historical_data is not None
+        raw_returns = historical_data.get("returns", [])
+        assert isinstance(raw_returns, list)
+        returns = [float(value) for value in raw_returns]
         return self._func(returns)
 
 
 class TestRewardRegistryBasic:
     """Test basic reward registry functionality."""
 
-    def test_register_and_get_function(self):
+    def test_register_and_get_function(self) -> None:
         """Test register and get reward function."""
         registry = RewardRegistry()
 
         # Create a test reward function
-        def test_reward(returns):
+        def test_reward(returns: Sequence[float]) -> float:
             return sum(returns) / len(returns) if returns else 0.0
 
         mock_func = MockRewardFunction("test_reward", test_reward)
@@ -67,6 +75,7 @@ class TestRewardRegistryBasic:
 
         # Verify function retrieval
         assert retrieved_func is mock_func
+        assert retrieved_func is not None
 
         # Test function execution through context
         test_data = [0.01, -0.02, 0.03]
@@ -80,7 +89,7 @@ class TestRewardRegistryBasic:
         expected = sum(test_data) / len(test_data)
         assert result == expected
 
-    def test_get_nonexistent_function(self):
+    def test_get_nonexistent_function(self) -> None:
         """Test get nonexistent function."""
         registry = RewardRegistry()
 
@@ -88,7 +97,7 @@ class TestRewardRegistryBasic:
         retrieved_func = registry.get_function("nonexistent")
         assert retrieved_func is None
 
-    def test_list_empty_registry(self):
+    def test_list_empty_registry(self) -> None:
         """Test list functions in empty registry."""
         registry = RewardRegistry()
 
@@ -96,15 +105,15 @@ class TestRewardRegistryBasic:
         functions = registry.list_functions()
         assert functions == []
 
-    def test_list_functions(self):
+    def test_list_functions(self) -> None:
         """Test list registered functions."""
         registry = RewardRegistry()
 
         # Create test functions
-        def func1(returns):
+        def func1(returns: Sequence[float]) -> float:
             return 1.0
 
-        def func2(returns):
+        def func2(returns: Sequence[float]) -> float:
             return 2.0
 
         mock_func1 = MockRewardFunction("func1", func1)
@@ -138,12 +147,12 @@ class TestRewardRegistryBasic:
         assert "func1" in functions
         assert "func2" in functions
 
-    def test_clear_registry(self):
+    def test_clear_registry(self) -> None:
         """Test clear registry."""
         registry = RewardRegistry()
 
         # Register a function
-        def test_func(returns):
+        def test_func(returns: Sequence[float]) -> float:
             return 1.0
 
         mock_func = MockRewardFunction("test_func", test_func)

@@ -17,6 +17,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from share.tasks.task_scheduler import BaseTaskScheduler
 from zservices.governance.service_orchestrator import ServiceOrchestrator
+from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
 
 from .defaults import resolve_history_dir
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
@@ -44,6 +45,14 @@ _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS = (
 )
 
 
+def _build_distribution_t_track_pre_open_plan_dir(*, as_of_date: str) -> Path:
+    return Path("reports") / "trader_plans" / str(as_of_date)
+
+
+def _build_distribution_t_track_pre_open_snapshot_path(*, as_of_date: str) -> Path:
+    return Path("runtime_data") / "stock_selection_history" / f"{str(as_of_date)}_stock_selection_by_trader.json"
+
+
 
 
 class DataUpdateSchedulerCoreMixin:
@@ -54,7 +63,7 @@ class DataUpdateSchedulerCoreMixin:
     @staticmethod
     def _startup_gap_plan_paths(*, as_of_date: str) -> list[Path]:
         plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
-        return [plan_dir / "trading_plan_default.json"] + [
+        return [plan_dir / FORMAL_DEFAULT_PLAN_FILE] + [
             plan_dir / f"trading_plan_{trader_type}.json" for trader_type in _FORMAL_TRADER_TYPES
         ]
 
@@ -602,6 +611,40 @@ class DataUpdateSchedulerCoreMixin:
                 logger.info("weekly_env_training_workflow 已接管 training_schedule_runner 定时入口，跳过独立 cron")
                 return
             self._create_training_schedule_tasks()
+            return
+
+        if job_id == "distribution_t_track_pre_open_adjustment":
+            as_of_date = date.today().isoformat()
+            plan_dir = _build_distribution_t_track_pre_open_plan_dir(as_of_date=as_of_date)
+            default_plan_path = plan_dir / FORMAL_DEFAULT_PLAN_FILE
+            if not default_plan_path.exists():
+                logger.info(
+                    "跳过 T轨 09:00 盘前修订: 当日 default 计划不存在 [as_of_date=%s, path=%s]",
+                    as_of_date,
+                    default_plan_path.as_posix(),
+                )
+                return
+            snapshot_path = _build_distribution_t_track_pre_open_snapshot_path(as_of_date=as_of_date)
+            metadata: dict[str, Any] = {
+                "schedule_job_id": str(job_id),
+                "schedule_source": "default_schedule_config",
+                "as_of_date": as_of_date,
+                "plan_output_root": "reports/trader_plans",
+                "plan_generation": {"mode": "read_only"},
+                "distribution_t_track_adjustment_enabled": True,
+                "distribution_t_track_usage_boundary": "research_only",
+                "distribution_t_track_refresh_trading_plan_brief": False,
+                "distribution_t_track_refresh_daily_signals": False,
+            }
+            if snapshot_path.exists():
+                metadata["stock_selection_snapshot_paths"] = {
+                    "runtime_history": snapshot_path.as_posix(),
+                }
+            self.create_task(
+                DataUpdateTaskType.TRADER_PLAN_EXPORT,
+                priority=TaskPriority.LOW,
+                metadata=metadata,
+            )
             return
 
         if job_id == "sector_env_training":

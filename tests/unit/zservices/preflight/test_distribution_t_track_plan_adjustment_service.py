@@ -1,0 +1,469 @@
+"""
+文件路径：tests/unit/zservices/preflight/test_distribution_t_track_plan_adjustment_service.py
+文件名：test_distribution_t_track_plan_adjustment_service.py
+文件职责：验证 `P2-T1` research-only 盘前修订的 fail-closed、baseline/default 边界与最小 target_position 调整语义。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from zservices.preflight.distribution_t_track_plan_adjustment_service import (
+    PRODUCER_VERSION,
+    SCHEMA_VERSION,
+    generate_distribution_t_track_plan_adjustment,
+)
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _baseline_plan() -> dict[str, Any]:
+    return {
+        "plan_metadata": {
+            "as_of_date": "2026-05-30",
+            "trader_type": "default",
+            "generated_at": "2026-05-29T17:30:00+08:00",
+            "generator_id": "demo:baseline",
+            "plan_type": "official",
+        },
+        "trading_plan": {
+            "orders": [
+                {
+                    "symbol": "002407.SZ",
+                    "action": "buy",
+                    "action_type": "buy",
+                    "quantity": 100,
+                    "price": 20.0,
+                    "value": 2000.0,
+                    "owner_trader": "trend",
+                    "seat_id": "trend",
+                    "policy_scope": "seat",
+                },
+                {
+                    "symbol": "300001.SZ",
+                    "action": "buy",
+                    "action_type": "buy",
+                    "quantity": 100,
+                    "price": 10.0,
+                    "value": 1000.0,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "policy_scope": "seat",
+                },
+            ],
+            "status": "success",
+            "total_value": 3000.0,
+            "source": "signal_converter",
+        },
+        "signals": [
+            {
+                "symbol": "688347.SH",
+                "target_position": 0.5,
+                "current_position": 0.5,
+                "delta_target_position": 0.0,
+                "local_intended_target_position_before_position_sizing": 0.5,
+                "reasoning": "baseline held",
+                "has_position": True,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+                "seat_action_mode": "held_keep",
+                "current_symbol_position": {
+                    "symbol": "688347.SH",
+                    "owner_trader": "trend",
+                    "seat_id": "trend",
+                    "shares_total": 100.0,
+                    "sellable_shares": 100.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 50.0,
+                    "has_position": True,
+                },
+            },
+            {
+                "symbol": "002407.SZ",
+                "target_position": 0.3,
+                "current_position": 0.0,
+                "delta_target_position": 0.3,
+                "local_intended_target_position_before_position_sizing": 0.3,
+                "reasoning": "baseline candidate",
+                "has_position": False,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+                "seat_action_mode": "active_buy",
+            },
+            {
+                "symbol": "300001.SZ",
+                "target_position": 0.2,
+                "current_position": 0.0,
+                "delta_target_position": 0.2,
+                "local_intended_target_position_before_position_sizing": 0.2,
+                "reasoning": "baseline candidate 2",
+                "has_position": False,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "seat_action_mode": "active_buy",
+            },
+        ],
+        "diagnostics": {},
+    }
+
+
+def _baseline_plan_no_signals() -> dict[str, Any]:
+    payload = _baseline_plan()
+    payload["signals"] = []
+    payload["trading_plan"] = {
+        "orders": [],
+        "status": "no_signals",
+        "total_value": 0.0,
+        "source": "signal_converter",
+    }
+    return payload
+
+
+def _fact_payload() -> dict[str, Any]:
+    return {
+        "schema_version": "distribution_risk_fact_report_v1",
+        "producer_version": "distribution_risk_fact_service_v1",
+        "generated_at": "2026-05-30T00:30:00Z",
+        "status": "ready",
+        "as_of_date": "2026-05-29",
+        "research_only": True,
+        "formal_use_allowed": False,
+        "usage_boundary": "research_only",
+        "fact_map": {
+            "688347.SH": {
+                "schema_version": "distribution_risk_fact_v1",
+                "as_of_date": "2026-05-29",
+                "ts_code": "688347.SH",
+                "risk_score": 78.0,
+                "risk_level": "high",
+                "confidence_score": 0.8,
+                "confidence_level": "high",
+                "structure_distribution_risk_score": 78.0,
+                "dragon_tiger_sell_pressure_score": None,
+                "market_confirmation_score": None,
+                "hit_reasons": ["structure_distribution_risk_high"],
+                "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
+                "data_freshness": 0,
+                "usage_boundary": "research_only",
+                "metadata": {},
+            },
+            "002407.SZ": {
+                "schema_version": "distribution_risk_fact_v1",
+                "as_of_date": "2026-05-29",
+                "ts_code": "002407.SZ",
+                "risk_score": 92.0,
+                "risk_level": "critical",
+                "confidence_score": 0.9,
+                "confidence_level": "high",
+                "structure_distribution_risk_score": 92.0,
+                "dragon_tiger_sell_pressure_score": None,
+                "market_confirmation_score": None,
+                "hit_reasons": ["structure_distribution_risk_critical"],
+                "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
+                "data_freshness": 0,
+                "usage_boundary": "research_only",
+                "metadata": {},
+            },
+        },
+    }
+
+
+def _write_calendar(repo_root: Path) -> None:
+    _write_text(
+        repo_root / "trad_data" / "unified" / "trading_calendar.csv",
+        "cal_date,is_open\n20260529,1\n20260530,1\n",
+    )
+
+
+def _write_dragon_tiger_snapshot(repo_root: Path, *, trade_date: str = "20260529", rows: str = "") -> None:
+    header = "trade_date,ts_code,name,close,pct_change,turnover_rate,amount,l_sell,l_buy,l_amount,net_amount,net_rate,amount_rate,float_values,reason\n"
+    _write_text(
+        repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / f"{trade_date}_dragon_tiger.csv",
+        header + rows,
+    )
+
+
+def test_generate_distribution_t_track_plan_adjustment_fail_closed_when_dragon_tiger_not_ready(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        write=True,
+    )
+
+    assert out["schema_version"] == SCHEMA_VERSION
+    assert out["producer_version"] == PRODUCER_VERSION
+    assert out["status"] == "failed_closed_to_baseline"
+    assert out["distribution_plan_adjustment"]["adjustment_status"] == "failed_closed_to_baseline"
+    assert out["distribution_plan_adjustment"]["final_plan_path"] == ""
+    assert out["distribution_plan_adjustment"]["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    assert not (plan_root / "2026-05-30" / "trading_plan_final.json").exists()
+    assert (runtime_root / "distribution_plan_adjustment_last.json").exists()
+
+
+def test_generate_distribution_t_track_plan_adjustment_generates_research_final_and_keeps_default_on_baseline(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(
+        repo_root,
+        rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
+    )
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        write=True,
+    )
+
+    assert out["status"] == "ready"
+    adjustment = out["distribution_plan_adjustment"]
+    assert adjustment["adjustment_status"] == "final_generated_research_only"
+    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    assert adjustment["final_plan_path"].endswith("trading_plan_final.json")
+    fact_snapshot_path = str(((out.get("input_artifacts") or {}) if isinstance(out.get("input_artifacts"), dict) else {}).get("distribution_risk_fact_snapshot") or "")
+    assert "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__" in fact_snapshot_path
+    assert "002407.SZ" in adjustment["blocked_symbols"]
+    assert "688347.SH" in adjustment["adjusted_symbols"]
+    assert (plan_root / "2026-05-30" / "trading_plan_baseline.json").exists()
+    assert Path(fact_snapshot_path).exists()
+    frozen_fact = json.loads(Path(fact_snapshot_path).read_text(encoding="utf-8"))
+    assert frozen_fact["fact_map"]["002407.SZ"]["risk_level"] == "critical"
+    assert adjustment["metadata"]["distribution_risk_fact_snapshot_path"] == fact_snapshot_path
+    final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
+    final_signals = {row["symbol"]: row for row in final_payload["signals"]}
+    assert final_signals["688347.SH"]["target_position"] == 0.425
+    assert final_signals["002407.SZ"]["target_position"] == 0.0
+    final_orders = final_payload["trading_plan"]["orders"]
+    assert [row["symbol"] for row in final_orders] == ["300001.SZ"]
+
+
+def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_watch_list(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(repo_root)
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        watch_list_symbols=["002407.SZ"],
+        write=True,
+    )
+
+    adjustment = out["distribution_plan_adjustment"]
+    assert adjustment["blocked_symbols"] == ["002407.SZ"]
+    assert adjustment["adjusted_symbols"] == ["002407.SZ"]
+    final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
+    final_signals = {row["symbol"]: row for row in final_payload["signals"]}
+    assert final_signals["688347.SH"]["target_position"] == 0.5
+    assert final_signals["002407.SZ"]["target_position"] == 0.0
+
+
+def test_generate_distribution_t_track_plan_adjustment_no_signals_day_stays_baseline_only(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(repo_root)
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan_no_signals())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        write=True,
+    )
+
+    assert out["status"] == "baseline_only"
+    assert out["distribution_plan_adjustment"]["adjustment_status"] == "baseline_only"
+    assert out["distribution_plan_adjustment"]["final_plan_path"] == ""
+
+
+def test_generate_distribution_t_track_plan_adjustment_emits_no_adjustment_diagnostics(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(repo_root)
+    fact_payload = _fact_payload()
+    fact_payload["fact_map"]["688347.SH"]["risk_level"] = "low"
+    fact_payload["fact_map"]["688347.SH"]["risk_score"] = 20.0
+    fact_payload["fact_map"]["002407.SZ"]["risk_level"] = "medium"
+    fact_payload["fact_map"]["002407.SZ"]["risk_score"] = 40.0
+    _write_json(runtime_root / "distribution_risk_fact_last.json", fact_payload)
+    baseline = _baseline_plan()
+    baseline["signals"][0]["target_position"] = 0.3
+    baseline["signals"][1]["target_position"] = 0.0
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", baseline)
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        write=False,
+    )
+
+    diag = (((out["distribution_plan_adjustment"]).get("diff_summary") or {}).get("no_adjustment_diagnostics") or {})
+    assert out["status"] == "baseline_only"
+    assert int(diag.get("positive_target_signal_count") or 0) == 1
+    assert int(diag.get("positive_target_medium_count") or 0) == 0
+    assert int(diag.get("zero_target_medium_or_higher_count") or 0) == 1
+    assert "no_positive_target_with_medium_or_higher_risk" in list(diag.get("reason_codes") or [])
+    assert "medium_or_higher_risk_only_on_zero_target_signals" in list(diag.get("reason_codes") or [])
+
+
+def test_generate_distribution_t_track_plan_adjustment_accepts_compact_dragon_tiger_trade_date(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(
+        repo_root,
+        rows="20260529,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
+    )
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        write=False,
+    )
+
+    assert out["status"] == "ready"
+    assert out["dragon_tiger_readiness"]["ready"] is True
+    assert out["dragon_tiger_readiness"]["file_max_trade_date"] == "2026-05-29"
+
+
+def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate_boundary(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(
+        repo_root,
+        rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
+    )
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        usage_boundary="formal_candidate",
+        write=True,
+    )
+
+    assert out["research_only"] is False
+    assert out["formal_use_allowed"] is False
+    assert out["usage_boundary"] == "formal_candidate"
+    adjustment = out["distribution_plan_adjustment"]
+    assert adjustment["usage_boundary"] == "formal_candidate"
+    assert adjustment["adjustment_status"] == "final_generated_research_only"
+    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_baseline.json")
+    default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
+    assert default_payload["signals"][1]["target_position"] == 0.3
+
+
+def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_fact_history_path(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(
+        repo_root,
+        rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
+    )
+    explicit_fact = _fact_payload()
+    latest_fact = _fact_payload()
+    latest_fact["fact_map"] = {}
+    explicit_fact_path = runtime_root / "distribution_risk_fact_history" / "2026-05-29__older.json"
+    _write_json(explicit_fact_path, explicit_fact)
+    _write_json(runtime_root / "distribution_risk_fact_last.json", latest_fact)
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        distribution_risk_fact_path=explicit_fact_path,
+        write=False,
+    )
+
+    adjustment = out["distribution_plan_adjustment"]
+    assert out["status"] == "ready"
+    assert out["input_sources"]["distribution_risk_fact"] == explicit_fact_path.as_posix()
+    assert adjustment["metadata"]["distribution_risk_fact_path"] == explicit_fact_path.as_posix()
+    assert "002407.SZ" in adjustment["blocked_symbols"]
+
+
+def test_generate_distribution_t_track_plan_adjustment_formal_active_switches_default_to_final(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_calendar(repo_root)
+    _write_dragon_tiger_snapshot(
+        repo_root,
+        rows="2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n",
+    )
+    _write_json(runtime_root / "distribution_risk_fact_last.json", _fact_payload())
+    _write_json(plan_root / "2026-05-30" / "trading_plan_default.json", _baseline_plan())
+
+    out = generate_distribution_t_track_plan_adjustment(
+        as_of_date="2026-05-30",
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=repo_root,
+        usage_boundary="formal_active",
+        write=True,
+    )
+
+    assert out["research_only"] is False
+    assert out["formal_use_allowed"] is True
+    assert out["usage_boundary"] == "formal_active"
+    adjustment = out["distribution_plan_adjustment"]
+    assert adjustment["usage_boundary"] == "formal_active"
+    assert adjustment["adjustment_status"] == "final_applied_formal"
+    assert adjustment["default_plan_path_after_apply"].endswith("trading_plan_final.json")
+    final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
+    default_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_default.json").read_text(encoding="utf-8"))
+    assert final_payload == default_payload
+    final_signals = {row["symbol"]: row for row in default_payload["signals"]}
+    assert final_signals["688347.SH"]["target_position"] == 0.425
+    assert final_signals["002407.SZ"]["target_position"] == 0.0

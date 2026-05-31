@@ -30,7 +30,7 @@ from aicommit.ai_commit_generator import AICommitGenerator
 class TestAICommitIntegration(BaseTestCase):
     """AICommitGenerator integration test"""
 
-    def setup_method(self, method=None) -> None:
+    def setup_method(self, method: object | None = None) -> None:
         """pytest style setup"""
         super().setup_method(method)
         self.logger = get_logger(__name__)
@@ -39,13 +39,13 @@ class TestAICommitIntegration(BaseTestCase):
     # Core scenario tests
     # ------------------------------------------------------------------ #
 
-    def test_init_default_config(self):
+    def test_init_default_config(self) -> None:
         """01. Initialize successfully with default configuration"""
         ai_commit = AICommitGenerator()
         assert ai_commit is not None
         self.logger.debug("AICommitGenerator initialized successfully")
 
-    def test_generate_commit_message_no_staged_changes(self):
+    def test_generate_commit_message_no_staged_changes(self) -> None:
         """02. Raise NoStagedChangeError when workspace is clean"""
         ai_commit = AICommitGenerator()
 
@@ -55,7 +55,7 @@ class TestAICommitIntegration(BaseTestCase):
             # Current implementation returns None, if changed to raise exception in future, change to pytest.raises
             assert msg is None
 
-    def test_generate_commit_message_with_staged_changes(self):
+    def test_generate_commit_message_with_staged_changes(self) -> None:
         """03. Return non-empty commit message when there are staged changes"""
         ai_commit = AICommitGenerator()
 
@@ -66,7 +66,7 @@ class TestAICommitIntegration(BaseTestCase):
             # Allow None (LLM failure) or non-empty str, but should not raise exception
             assert isinstance(msg, (str, type(None)))
 
-    def test_python_native_commit_interface_available(self):
+    def test_python_native_commit_interface_available(self) -> None:
         """04. Python-native commit interface callable (no actual commit)"""
         ai_commit = AICommitGenerator()
 
@@ -78,7 +78,7 @@ class TestAICommitIntegration(BaseTestCase):
     # Exception paths
     # ------------------------------------------------------------------ #
 
-    def test_generate_commit_message_on_git_error(self):
+    def test_generate_commit_message_on_git_error(self) -> None:
         """05. Log exception but not crash when Git command fails"""
         ai_commit = AICommitGenerator()
 

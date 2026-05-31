@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zui.pages.promotion_review_page import (
     _build_review_cognitive_display_blocks,
@@ -20,12 +23,15 @@ from zui.pages.promotion_review_page import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_promotion_review_loaders_prefer_matching_history_by_window_end(tmp_path: Path, monkeypatch) -> None:
+def test_promotion_review_loaders_prefer_matching_history_by_window_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-07"
     review_root = tmp_path / "runtime_data" / "review"
@@ -299,7 +305,10 @@ def test_build_review_cognitive_summary_and_display_keep_empty_state_clean() -> 
     assert display["source_caption"] == ""
 
 
-def test_promotion_review_loaders_fall_back_to_latest_when_history_missing(tmp_path: Path, monkeypatch) -> None:
+def test_promotion_review_loaders_fall_back_to_latest_when_history_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "review"
     _write_json(
@@ -352,6 +361,10 @@ def test_promotion_review_loaders_fall_back_to_latest_when_history_missing(tmp_p
     quality = _load_strategy_quality_snapshot(as_of_date="2026-03-07")
     cloud = _load_cloud_review_snapshot(as_of_date="2026-03-07")
 
+    assert case_pack is not None
+    assert memory is not None
+    assert quality is not None
+    assert cloud is not None
     assert str(case_pack.get("_snapshot_path") or "").endswith("review_case_pack_last.json")
     assert str(memory.get("_snapshot_path") or "").endswith("review_memory_last.json")
     assert str(quality.get("_snapshot_path") or "").endswith("strategy_quality_last.json")

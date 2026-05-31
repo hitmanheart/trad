@@ -8,16 +8,136 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from zservices.preflight.distribution_t_track_plan_adjustment_service import (
+    generate_distribution_t_track_plan_adjustment,
+)
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _effective_scores_bounded_transfer_review_payload() -> dict:
+def _write_distribution_adjustment_calendar(repo_root: Path) -> None:
+    path = repo_root / "trad_data" / "unified" / "trading_calendar.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("cal_date,is_open\n20260529,1\n20260530,1\n", encoding="utf-8")
+
+
+def _write_distribution_adjustment_dragon_tiger(repo_root: Path) -> None:
+    path = repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / "20260529_dragon_tiger.csv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        (
+            "trade_date,ts_code,name,close,pct_change,turnover_rate,amount,l_sell,l_buy,l_amount,"
+            "net_amount,net_rate,amount_rate,float_values,reason\n"
+            "2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n"
+        ),
+        encoding="utf-8",
+    )
+
+
+def _write_distribution_adjustment_fact(runtime_root: Path) -> None:
+    _write_json(
+        runtime_root / "distribution_risk_fact_last.json",
+        {
+            "status": "ready",
+            "fact_map": {
+                "688347.SH": {
+                    "schema_version": "distribution_risk_fact_v1",
+                    "as_of_date": "2026-05-29",
+                    "ts_code": "688347.SH",
+                    "risk_score": 78.0,
+                    "risk_level": "high",
+                    "confidence_score": 0.8,
+                    "confidence_level": "high",
+                    "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
+                    "usage_boundary": "research_only",
+                },
+                "002407.SZ": {
+                    "schema_version": "distribution_risk_fact_v1",
+                    "as_of_date": "2026-05-29",
+                    "ts_code": "002407.SZ",
+                    "risk_score": 92.0,
+                    "risk_level": "critical",
+                    "confidence_score": 0.9,
+                    "confidence_level": "high",
+                    "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
+                    "usage_boundary": "research_only",
+                },
+            },
+        },
+    )
+
+
+def _write_distribution_adjustment_default_plan(plan_dir: Path) -> None:
+    _write_json(
+        plan_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {
+                "as_of_date": "2026-05-30",
+                "trader_type": "default",
+                "generated_at": "2026-05-29T17:30:00+08:00",
+                "generator_id": "demo:baseline",
+                "plan_type": "official",
+            },
+            "trading_plan": {
+                "orders": [
+                    {
+                        "symbol": "002407.SZ",
+                        "action": "buy",
+                        "action_type": "buy",
+                        "quantity": 100,
+                        "price": 20.0,
+                        "value": 2000.0,
+                    },
+                    {
+                        "symbol": "300001.SZ",
+                        "action": "buy",
+                        "action_type": "buy",
+                        "quantity": 100,
+                        "price": 10.0,
+                        "value": 1000.0,
+                    },
+                ],
+                "status": "success",
+                "total_value": 3000.0,
+            },
+            "signals": [
+                {
+                    "symbol": "688347.SH",
+                    "target_position": 0.5,
+                    "current_position": 0.5,
+                    "delta_target_position": 0.0,
+                    "has_position": True,
+                    "current_symbol_position": {"shares_total": 100.0, "has_position": True},
+                },
+                {
+                    "symbol": "002407.SZ",
+                    "target_position": 0.3,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.3,
+                    "has_position": False,
+                },
+                {
+                    "symbol": "300001.SZ",
+                    "target_position": 0.2,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.2,
+                    "has_position": False,
+                },
+            ],
+            "diagnostics": {},
+        },
+    )
+
+
+def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
     return {
         "status": "ok",
         "field": "effective_scores",
@@ -74,7 +194,10 @@ def _effective_scores_bounded_transfer_review_payload() -> dict:
     }
 
 
-def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     _write_json(
@@ -1080,7 +1203,10 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(tmp_pat
     assert not (tmp_path / "runtime_data" / "trading_plan_brief_last.json").exists()
 
 
-def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date(tmp_path: Path, monkeypatch) -> None:
+def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     _write_json(
@@ -1195,7 +1321,10 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     assert out["theme_structure_brief"]["status"] == "missing"
 
 
-def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(tmp_path: Path, monkeypatch) -> None:
+def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     _write_json(
@@ -1247,3 +1376,42 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
     assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")
     assert out["structure_intent_research_summary"]["status"] == "missing"
     assert out["theme_structure_brief"]["status"] == "missing"
+
+
+def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    as_of = "2026-05-30"
+    plan_root = tmp_path / "reports" / "trader_plans"
+    runtime_root = tmp_path / "runtime_data"
+
+    _write_distribution_adjustment_calendar(tmp_path)
+    _write_distribution_adjustment_dragon_tiger(tmp_path)
+    _write_distribution_adjustment_fact(runtime_root)
+    _write_distribution_adjustment_default_plan(plan_root / as_of)
+
+    adjusted = generate_distribution_t_track_plan_adjustment(
+        as_of_date=as_of,
+        runtime_root=runtime_root,
+        plan_root=plan_root,
+        repo_root=tmp_path,
+        usage_boundary="formal_active",
+        write=True,
+    )
+    assert adjusted["distribution_plan_adjustment"]["adjustment_status"] == "final_applied_formal"
+
+    out = generate_trading_plan_briefing_report(
+        as_of_date=as_of,
+        write=False,
+        plan_root=plan_root,
+        output_root=runtime_root / "test",
+    )
+
+    assert out["status"] == "ok"
+    assert str(out["input_sources"]["trading_plan_default"]).endswith(
+        "reports/trader_plans/2026-05-30/trading_plan_default.json"
+    )
+    assert out["orders_summary"]["order_count"] == 1
+    assert out["orders_summary"]["symbols_preview"] == ["300001.SZ"]

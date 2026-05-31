@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -6,7 +9,7 @@ import pytest
 class _FakeDownloadFacade:
     """Test stub to avoid network/external dependencies in the formal pytest runtime."""
 
-    def download_stock_data(self, *args, **kwargs):
+    def download_stock_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
         _ = args
         dry_run = bool(kwargs.get("dry_run", False))
         return {
@@ -17,7 +20,7 @@ class _FakeDownloadFacade:
             "total_gaps": 0,
         }
 
-    def download_fund_data(self, *args, **kwargs):
+    def download_fund_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
         _ = args
         dry_run = bool(kwargs.get("dry_run", False))
         return {
@@ -28,7 +31,7 @@ class _FakeDownloadFacade:
             "total_gaps": 0,
         }
 
-    def download_index_data(self, *args, **kwargs):
+    def download_index_data(self, *args: object, **kwargs: Any) -> dict[str, object]:
         _ = args
         dry_run = bool(kwargs.get("dry_run", False))
         return {
@@ -40,14 +43,14 @@ class _FakeDownloadFacade:
         }
 
 
-def test_unified_download_dry_run_returns_expected_keys():
+def test_unified_download_dry_run_returns_expected_keys() -> None:
     # 依赖容器内已就绪，若最低环境缺失则跳过
     pytest.importorskip("pymongo")
     pytest.importorskip("redis")
 
     from zservices.data.data_operation_service import DataOperationService
 
-    service = DataOperationService()
+    service = cast(Any, DataOperationService)()
     with patch(
         "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
     ):
@@ -65,14 +68,14 @@ def test_unified_download_dry_run_returns_expected_keys():
     assert isinstance(result.get("index_analysis"), dict)
 
 
-def test_unified_download_execute_gap_only_fields_present():
+def test_unified_download_execute_gap_only_fields_present() -> None:
     # 依赖容器内已就绪，若最低环境缺失则跳过
     pytest.importorskip("pymongo")
     pytest.importorskip("redis")
 
     from zservices.data.data_operation_service import DataOperationService
 
-    service = DataOperationService()
+    service = cast(Any, DataOperationService)()
     with patch(
         "zservices.data.download_facade.DataDownloadFacade", return_value=_FakeDownloadFacade()
     ):

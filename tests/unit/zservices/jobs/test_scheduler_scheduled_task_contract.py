@@ -58,3 +58,78 @@ def test_create_scheduled_task_keeps_default_and_custom_metadata_for_special_job
     assert task.metadata["use_full_market"] is False
     assert task.metadata["description"] == "周评审一键治理产物生成（facts-only, monitoring-only）"
     assert task.metadata["schedule_job_id"] == "weekly_governance_review"
+
+
+def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_readonly_export(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
+
+    class _FakeDate(core_mixin.date):
+        @classmethod
+        def today(cls):  # type: ignore[override]
+            return cls(2026, 1, 19)
+
+    monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    monkeypatch.setattr(core_mixin, "date", _FakeDate)
+    monkeypatch.chdir(tmp_path)
+
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-01-19"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+
+    snapshot_path = (
+        tmp_path
+        / "runtime_data"
+        / "stock_selection_history"
+        / "2026-01-19_stock_selection_by_trader.json"
+    )
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text("{}", encoding="utf-8")
+
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+
+    scheduler._create_scheduled_task("distribution_t_track_pre_open_adjustment")
+
+    queue = cast(Any, scheduler).task_queues[TaskPriority.LOW]
+    assert len(queue) == 1
+    task = queue[0]
+    assert task.task_type.value == "trader_plan_export"
+    assert task.metadata["schedule_job_id"] == "distribution_t_track_pre_open_adjustment"
+    assert task.metadata["as_of_date"] == "2026-01-19"
+    assert task.metadata["distribution_t_track_adjustment_enabled"] is True
+    assert task.metadata["distribution_t_track_usage_boundary"] == "research_only"
+    assert task.metadata["plan_generation"]["mode"] == "read_only"
+    assert task.metadata["distribution_t_track_refresh_trading_plan_brief"] is False
+    assert task.metadata["distribution_t_track_refresh_daily_signals"] is False
+    assert task.metadata["stock_selection_snapshot_paths"]["runtime_history"].endswith(
+        "2026-01-19_stock_selection_by_trader.json"
+    )
+
+
+def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_skips_when_default_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
+
+    class _FakeDate(core_mixin.date):
+        @classmethod
+        def today(cls):  # type: ignore[override]
+            return cls(2026, 1, 19)
+
+    monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    monkeypatch.setattr(core_mixin, "date", _FakeDate)
+    monkeypatch.chdir(tmp_path)
+
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+
+    scheduler._create_scheduled_task("distribution_t_track_pre_open_adjustment")
+
+    queue = cast(Any, scheduler).task_queues[TaskPriority.LOW]
+    assert len(queue) == 0

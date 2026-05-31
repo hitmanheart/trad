@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest, EvaluationResponse
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
@@ -26,7 +26,13 @@ class _NoopStrategy:
 
 
 class _MinimalEngine:
-    def run_backtest(self, request, *, strategy_instance=None, market_data=None):  # noqa: ANN001
+    def run_backtest(
+        self,
+        request: object,
+        *,
+        strategy_instance: object | None = None,
+        market_data: object | None = None,
+    ) -> dict[str, object]:
         _ = (request, strategy_instance, market_data)
         # Intentionally omit: start_date/end_date/universe/daily_returns/order_history/config_snapshot
         return {
@@ -60,6 +66,7 @@ def test_engine_facts_fallback_keys_present_when_raw_missing_fields() -> None:
 
     ue = UnifiedTrainingEvaluator()
     resp = ue.evaluate(req, model_or_engine=_MinimalEngine())
+    assert isinstance(resp, EvaluationResponse)
     assert resp.is_success()
 
     meta = resp.result.metadata

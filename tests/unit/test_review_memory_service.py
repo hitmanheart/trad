@@ -8,17 +8,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 import zservices.preflight.review_memory_service as svc
 from zservices.preflight.review_memory_service import generate_review_memory_report
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_review_memory_report_aggregates_case_pack_history(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_report_aggregates_case_pack_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -70,7 +76,10 @@ def test_review_memory_report_aggregates_case_pack_history(tmp_path: Path, monke
     assert set(out["input_sources"].keys()) == {"review_case_pack_last", "review_case_pack_history_dir"}
 
 
-def test_review_memory_marks_replay_only_patterns_as_research_candidate(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_marks_replay_only_patterns_as_research_candidate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -102,7 +111,10 @@ def test_review_memory_marks_replay_only_patterns_as_research_candidate(tmp_path
     assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
 
 
-def test_review_memory_tracks_paper_and_real_validation_levels(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_tracks_paper_and_real_validation_levels(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -144,7 +156,10 @@ def test_review_memory_tracks_paper_and_real_validation_levels(tmp_path: Path, m
     assert rows["trade_gate_blocked"]["promotion_status"] == "real_validated"
 
 
-def test_review_memory_absorbs_held_action_issue_via_review_case_pack(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_absorbs_held_action_issue_via_review_case_pack(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -170,7 +185,10 @@ def test_review_memory_absorbs_held_action_issue_via_review_case_pack(tmp_path: 
     assert row["evidence_mode"] == "formal_candidate"
 
 
-def test_review_memory_missing_case_pack_still_writes_history_when_write_enabled(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_missing_case_pack_still_writes_history_when_write_enabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
 
@@ -182,7 +200,10 @@ def test_review_memory_missing_case_pack_still_writes_history_when_write_enabled
     assert history_files
 
 
-def test_review_memory_reads_only_review_case_pack_inputs(tmp_path: Path, monkeypatch) -> None:
+def test_review_memory_reads_only_review_case_pack_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     review_root = tmp_path / "runtime_data" / "test" / "review"
     _write_json(
@@ -200,7 +221,7 @@ def test_review_memory_reads_only_review_case_pack_inputs(tmp_path: Path, monkey
     original = svc._try_read_json
     visited: list[str] = []
 
-    def _recording_try_read_json(path: Path):
+    def _recording_try_read_json(path: Path) -> dict[str, Any] | None:
         visited.append(Path(path).as_posix())
         return original(path)
 

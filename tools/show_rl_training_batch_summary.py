@@ -4,7 +4,7 @@
 文件名：show_rl_training_batch_summary.py
 文件职责：
 - 读取 `runtime_data/tmp/rl_training_batch_last.json`（或指定 batch 文件），用“人话一行/表格”汇总 4-trader RL batch 的关键结论：
-  - 是否完成、run_id、证据门禁（evidence_gate）、核心收益指标、固定20交易日收益解释、成交情况、真实费用对照（cost_diagnostics）
+  - 是否完成、run_id、证据门禁（evidence_gate）、核心收益指标、近似20日窗口收益解释、成交情况、真实费用对照（cost_diagnostics）
   - 同质化摘要（homogeneity：action_rates_cosine）
 
 设计约束：
@@ -644,33 +644,20 @@ def main() -> int:
         compare_summary = _as_dict(promotion.get("challenger_compare_summary"))
         meta = _load_result_manifest_metadata(result_node)
         monthly = _load_monthly_return_summary_for_trader(trader=tt)
-        model_eq20 = _fmt_float(compare_summary.get("eval_profitability_after_fee_20d_equivalent"), 6)
-        model_eq20_base = _fmt_int(compare_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0)
-        model_eq20_source = str(compare_summary.get("eval_profitability_after_fee_20d_equivalent_source") or "").strip() or "-"
-        model_fixed20 = _fmt_float(
-            compare_summary.get("approx_window_profitability_after_fee_20d")
-            if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
-            else compare_summary.get("fixed_window_profitability_after_fee_20d"),
-            6,
-        )
+        model_fixed20 = _fmt_float(compare_summary.get("approx_window_profitability_after_fee_20d"), 6)
         model_fixed20_window = (
             f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
             f"{_fmt_int(compare_summary.get('approx_window_profitability_after_fee_20d_window_max_days') or 22)}"
         )
         model_fixed20_window_human = f"{model_fixed20_window}d(~20d)"
         model_fixed20_source = str(
-            compare_summary.get("approx_window_profitability_after_fee_20d_source")
-            or compare_summary.get("fixed_window_profitability_after_fee_20d_source")
-            or ""
+            compare_summary.get("approx_window_profitability_after_fee_20d_source") or ""
         ).strip() or "-"
         if not meta:
             if monthly or compare_summary:
                 print(
                     "model20."
                     f"{tt} "
-                    f"eq20={model_eq20} "
-                    f"base={model_eq20_base} "
-                    f"source={model_eq20_source} "
                     f"approx20={model_fixed20} "
                     f"approx_window={model_fixed20_window_human} "
                     f"approx_source={model_fixed20_source}"
@@ -718,9 +705,6 @@ def main() -> int:
         print(
             "model20."
             f"{tt} "
-            f"eq20={model_eq20} "
-            f"base={model_eq20_base} "
-            f"source={model_eq20_source} "
             f"approx20={model_fixed20} "
             f"approx_window={model_fixed20_window_human} "
             f"approx_source={model_fixed20_source}"

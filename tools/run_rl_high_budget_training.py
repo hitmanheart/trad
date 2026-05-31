@@ -179,6 +179,30 @@ def _build_registry_write_gate_summary_line(
     return None
 
 
+def _build_legacy_release_gate_summary(promotion_decision: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "legacy_compare_promoted": (
+            bool(promotion_decision.get("legacy_compare_promoted"))
+            if promotion_decision.get("legacy_compare_promoted") is not None
+            else None
+        ),
+        "legacy_compare_reason": str(promotion_decision.get("legacy_compare_reason") or ""),
+        "release_gate_passed": (
+            bool(promotion_decision.get("release_gate_passed"))
+            if promotion_decision.get("release_gate_passed") is not None
+            else None
+        ),
+        "release_gate_hard_passed": (
+            bool(promotion_decision.get("release_gate_hard_passed"))
+            if promotion_decision.get("release_gate_hard_passed") is not None
+            else None
+        ),
+        "release_gate_decision_reason": str(promotion_decision.get("release_gate_decision_reason") or ""),
+        "release_gate_total_score": _coerce_float(promotion_decision.get("release_gate_total_score")),
+        "release_gate_score_delta": _coerce_float(promotion_decision.get("release_gate_score_delta")),
+    }
+
+
 def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     profitability_after_fee = (
         evalm.get("profitability_after_fee_estimate")
@@ -1682,6 +1706,7 @@ def _build_trader_report(
         result_node=result,
         manifest_meta=manifest_meta,
     )
+    legacy_release_gate = _build_legacy_release_gate_summary(promotion_decision)
     return {
         "status": status or "-",
         "run_id": str(result.get("run_id") or ""),
@@ -1696,25 +1721,20 @@ def _build_trader_report(
         "promotion_reason": str(promotion_decision.get("reason") or ""),
         "decision": str(promotion_decision.get("decision") or ""),
         "compare_score": _coerce_float(promotion_decision.get("challenger_compare_score")),
-        "legacy_compare_promoted": (
-            bool(promotion_decision.get("legacy_compare_promoted"))
-            if promotion_decision.get("legacy_compare_promoted") is not None
+        "model_gate_passed": (
+            bool(promotion_decision.get("model_gate_passed"))
+            if promotion_decision.get("model_gate_passed") is not None
             else None
         ),
-        "legacy_compare_reason": str(promotion_decision.get("legacy_compare_reason") or ""),
-        "release_gate_passed": (
-            bool(promotion_decision.get("release_gate_passed"))
-            if promotion_decision.get("release_gate_passed") is not None
-            else None
+        "model_gate_reason": str(
+            promotion_decision.get("model_gate_reason")
+            or promotion_decision.get("reason")
+            or ""
         ),
-        "release_gate_hard_passed": (
-            bool(promotion_decision.get("release_gate_hard_passed"))
-            if promotion_decision.get("release_gate_hard_passed") is not None
-            else None
-        ),
-        "release_gate_decision_reason": str(promotion_decision.get("release_gate_decision_reason") or ""),
-        "release_gate_total_score": _coerce_float(promotion_decision.get("release_gate_total_score")),
-        "release_gate_score_delta": _coerce_float(promotion_decision.get("release_gate_score_delta")),
+        "model_gate_decision": str(promotion_decision.get("decision") or ""),
+        "model_gate_score": _coerce_float(promotion_decision.get("challenger_compare_score")),
+        "model_gate_score_delta": _coerce_float(promotion_decision.get("compare_score_delta")),
+        "legacy_release_gate": legacy_release_gate,
         "incumbent_artifact_id_before_run": str(manifest_meta.get("incumbent_artifact_id_before_run") or ""),
         "registry_incumbent_artifact_id_before_run": registry_before_artifact,
         "registry_incumbent_artifact_id_after_run": registry_after_artifact,

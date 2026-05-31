@@ -117,6 +117,49 @@ def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monk
     assert receipt.get('created_task_ids') == ['task_1']
 
 
+def test_task_request_inbox_trader_plan_export_passes_distribution_t_track_controls(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+
+    _ = submit_task_request(
+        request_type="trader_plan_export",
+        payload={
+            "as_of_date_mode": "explicit",
+            "as_of_date": "2026-05-30",
+            "stock_selection_snapshot_path": "runtime_data/stock_selection_history/2026-05-30_stock_selection_by_trader.json",
+            "plan_generation": {"mode": "force_regenerate"},
+            "distribution_t_track_adjustment_enabled": True,
+            "distribution_t_track_usage_boundary": "formal_candidate",
+            "distribution_t_track_formal_active_manual_signoff_approved": True,
+            "refresh_trading_plan_brief": True,
+            "refresh_daily_signals": True,
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    _, _, md = scheduler.created[0]
+    assert md.get("distribution_t_track_adjustment_enabled") is True
+    assert md.get("distribution_t_track_usage_boundary") == "formal_candidate"
+    assert md.get("distribution_t_track_formal_active_manual_signoff_approved") is True
+    assert md.get("distribution_t_track_refresh_trading_plan_brief") is True
+    assert md.get("distribution_t_track_refresh_daily_signals") is True
+
+
 def test_task_request_inbox_dedupes_recent_payload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

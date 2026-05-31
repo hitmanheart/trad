@@ -77,6 +77,19 @@ def render_rl_training_page() -> None:
     page.render()
 
 
+def render_rl_research_page() -> None:
+    """渲染 RL 研究专项页面"""
+    from zui.pages.rl_research_page import RlResearchPage
+
+    cache_key = "page_instance_rl_research"
+    if cache_key not in st.session_state:
+        logger.info("初始化 RL研究专项 页面实例")
+        st.session_state[cache_key] = RlResearchPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_system_overview() -> None:
     """渲染系统概览页面"""
     from zui.pages.system_overview_page import SystemOverviewPage

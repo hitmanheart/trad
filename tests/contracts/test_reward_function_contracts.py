@@ -4,6 +4,8 @@
 验证奖励函数抽象层的接口签名、字段完整性和错误码约定。确保所有实现类都符合契约规范。
 """
 
+from typing import cast
+
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
     RewardCalculationContext,
@@ -29,7 +31,7 @@ from zcore.evaluation import (
 class TestRewardFunctionContracts:
     """奖励函数契约测试"""
 
-    def test_ireward_function_interface_exists(self):
+    def test_ireward_function_interface_exists(self) -> None:
         """测试IRewardFunction接口存在"""
         # 验证接口方法存在
         assert hasattr(IRewardFunction, "calculate")
@@ -38,7 +40,7 @@ class TestRewardFunctionContracts:
         assert hasattr(IRewardFunction, "is_applicable")
         assert hasattr(IRewardFunction, "validate_context")
 
-    def test_base_reward_function_implements_interface(self):
+    def test_base_reward_function_implements_interface(self) -> None:
         """测试BaseRewardFunction实现了IRewardFunction接口"""
         # BaseRewardFunction是抽象类，不能直接实例化
         # 我们测试具体实现类是否实现了接口
@@ -66,7 +68,7 @@ class TestRewardFunctionContracts:
         assert callable(sharpe_reward.is_applicable)
         assert callable(sharpe_reward.validate_context)
 
-    def test_reward_calculation_context_fields(self):
+    def test_reward_calculation_context_fields(self) -> None:
         """测试RewardCalculationContext字段完整性"""
         context = RewardCalculationContext(
             trader_type=TraderType.STABLE,
@@ -93,7 +95,7 @@ class TestRewardFunctionContracts:
         assert isinstance(context.historical_data, dict)
         assert isinstance(context.metadata, dict)
 
-    def test_reward_result_fields(self):
+    def test_reward_result_fields(self) -> None:
         """测试RewardResult字段完整性"""
         result = RewardResult(
             value=0.85,
@@ -119,7 +121,7 @@ class TestRewardFunctionContracts:
         assert result.value == 0.85
         assert result.function_name == "sharpe_ratio"
 
-    def test_reward_function_config_validation(self):
+    def test_reward_function_config_validation(self) -> None:
         """测试RewardFunctionConfig配置验证"""
         # 测试有效配置
         valid_config = RewardFunctionConfig(
@@ -132,6 +134,7 @@ class TestRewardFunctionContracts:
         assert valid_config.name == "sharpe_ratio"
         assert valid_config.function_type == RewardFunctionType.SHARPE_RATIO
         assert valid_config.weight == 0.5
+        assert valid_config.parameters is not None
         assert valid_config.parameters["risk_free_rate"] == 0.02
 
         # 测试权重边界
@@ -140,7 +143,7 @@ class TestRewardFunctionContracts:
         )
         assert config_zero_weight.weight == 0.0
 
-    def test_concrete_reward_functions_implement_interface(self):
+    def test_concrete_reward_functions_implement_interface(self) -> None:
         """测试具体奖励函数实现接口"""
         # 创建测试上下文
         context = RewardCalculationContext(
@@ -182,7 +185,7 @@ class TestRewardFunctionContracts:
             result = func.calculate(context)
             assert isinstance(result, float)
 
-    def test_registry_interface_compliance(self):
+    def test_registry_interface_compliance(self) -> None:
         """测试注册表接口合规性"""
         registry = RewardFunctionRegistry()
 
@@ -212,7 +215,7 @@ class TestRewardFunctionContracts:
         functions = registry.list_functions()
         assert "sharpe_ratio" in functions
 
-    def test_trader_type_specific_reward_contract(self):
+    def test_trader_type_specific_reward_contract(self) -> None:
         """测试交易者类型特定奖励函数契约"""
         # 创建交易者类型特定奖励函数
         trader_specific_reward = TraderTypeSpecificReward(TraderType.STABLE)
@@ -253,11 +256,11 @@ class TestRewardFunctionContracts:
             assert isinstance(result, float)
             assert 0.0 <= result <= 1.0
 
-    def test_error_handling_contracts(self):
+    def test_error_handling_contracts(self) -> None:
         """测试错误处理契约"""
         # 测试无效上下文处理 - None trader_type
         invalid_context = RewardCalculationContext(
-            trader_type=None,  # None类型会导致验证失败
+            trader_type=cast(TraderType, None),  # None类型会导致验证失败
             performance_metrics={},
             historical_data={},
             metadata={},
@@ -286,7 +289,7 @@ class TestRewardFunctionContracts:
             # 预期的异常，测试通过
             pass
 
-    def test_factory_contract_compliance(self):
+    def test_factory_contract_compliance(self) -> None:
         """测试工厂类契约合规性"""
         factory = RewardFunctionFactory()
 

@@ -1,4 +1,11 @@
+from __future__ import annotations
+
+import subprocess
 import threading
+from pathlib import Path
+from typing import cast
+
+import pytest
 
 from tools import rl_formal_batch_runner as mod
 from tools.rl_formal_batch_runner import (
@@ -47,7 +54,7 @@ def test_ensure_allow_diagnostic_schedule_flag_appends_once() -> None:
     assert out2.count("--allow-diagnostic-schedule") == 1
 
 
-def test_list_residual_training_processes_reads_proc_cmdline(tmp_path) -> None:
+def test_list_residual_training_processes_reads_proc_cmdline(tmp_path: Path) -> None:
     proc_root = tmp_path / "proc"
     pid_dir = proc_root / "1234"
     pid_dir.mkdir(parents=True)
@@ -68,7 +75,7 @@ def test_list_residual_training_processes_reads_proc_cmdline(tmp_path) -> None:
     ]
 
 
-def test_list_residual_training_processes_can_ignore_current_pid(tmp_path) -> None:
+def test_list_residual_training_processes_can_ignore_current_pid(tmp_path: Path) -> None:
     proc_root = tmp_path / "proc"
     pid_dir = proc_root / "1234"
     pid_dir.mkdir(parents=True)
@@ -82,7 +89,7 @@ def test_list_residual_training_processes_can_ignore_current_pid(tmp_path) -> No
 
 
 def test_run_trader_batches_drains_parallel_children_without_pipe_head_of_line_block(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release_first = threading.Event()
 
@@ -91,20 +98,26 @@ def test_run_trader_batches_drains_parallel_children_without_pipe_head_of_line_b
             self.trader = trader
             self.returncode = 0
 
-        def communicate(self):
+        def communicate(self) -> tuple[str, str]:
             if self.trader == "stable":
                 assert release_first.wait(timeout=1.0), "stable child should be released by trend child output drain"
                 return ("stable-stdout", "")
             release_first.set()
             return ("trend-stdout", "")
 
-    def _fake_popen(command, stdout=None, stderr=None, text=None):  # noqa: ANN001
+    def _fake_popen(
+        command: list[str],
+        stdout: object = None,
+        stderr: object = None,
+        text: object = None,
+    ) -> _FakeProc:
+        _ = (stdout, stderr, text)
         trader = command[command.index("--trader-types") + 1]
         return _FakeProc(trader)
 
-    monkeypatch.setattr(mod, "ensure_clean_training_room", lambda **kwargs: [])
-    monkeypatch.setattr(mod, "list_residual_training_processes", lambda **kwargs: [])
-    monkeypatch.setattr(mod.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(mod, "ensure_clean_training_room", lambda **kwargs: [])  # noqa: ANN003
+    monkeypatch.setattr(mod, "list_residual_training_processes", lambda **kwargs: [])  # noqa: ANN003
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
 
     result_box: dict[str, object] = {}
     failure_box: list[BaseException] = []
@@ -134,6 +147,6 @@ def test_run_trader_batches_drains_parallel_children_without_pipe_head_of_line_b
     assert not failure_box
     result = result_box["value"]
     assert isinstance(result, dict)
-    results_by_trader = result["results_by_trader"]
+    results_by_trader = cast(dict[str, dict[str, str]], result["results_by_trader"])
     assert results_by_trader["stable"]["stdout"] == "stable-stdout"
     assert results_by_trader["trend"]["stdout"] == "trend-stdout"

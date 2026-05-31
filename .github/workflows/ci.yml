@@ -44,7 +44,7 @@ jobs:
           docker compose exec -T app sh -lc "ruff check --select E,F,B,I,UP ."
 
       # Migration gate: mypy.ini currently keeps ignore_errors=True while the repo is being typed.
-      # This step verifies command/config health, not full strict type safety. See fix-mypy-1.md.
+      # This step verifies command/config health, not full strict type safety.
       - name: Type check (mypy migration gate)
         run: |
           docker compose exec -T app sh -lc "mypy --strict ."

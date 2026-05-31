@@ -678,6 +678,20 @@ def process_task_request_inbox(
 
                 gate_version_id = str(payload.get("gate_version_id") or "gate_v1_preview")
                 prefer_governed_output = bool(payload.get("prefer_governed_output", False))
+                distribution_t_track_adjustment_enabled = bool(
+                    payload.get("distribution_t_track_adjustment_enabled", False)
+                )
+                distribution_t_track_usage_boundary = str(
+                    payload.get("distribution_t_track_usage_boundary") or "research_only"
+                ).strip()
+                if distribution_t_track_usage_boundary not in {"research_only", "formal_candidate", "formal_active"}:
+                    distribution_t_track_usage_boundary = "research_only"
+                refresh_trading_plan_brief = bool(
+                    payload.get("distribution_t_track_refresh_trading_plan_brief", payload.get("refresh_trading_plan_brief", False))
+                )
+                refresh_daily_signals = bool(
+                    payload.get("distribution_t_track_refresh_daily_signals", payload.get("refresh_daily_signals", False))
+                )
 
                 md2: dict[str, Any] = {
                     "as_of_date": as_of_date,
@@ -689,6 +703,14 @@ def process_task_request_inbox(
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }
+                if distribution_t_track_adjustment_enabled:
+                    md2["distribution_t_track_adjustment_enabled"] = True
+                    md2["distribution_t_track_usage_boundary"] = distribution_t_track_usage_boundary
+                    md2["distribution_t_track_refresh_trading_plan_brief"] = refresh_trading_plan_brief
+                    md2["distribution_t_track_refresh_daily_signals"] = refresh_daily_signals
+                    md2["distribution_t_track_formal_active_manual_signoff_approved"] = bool(
+                        payload.get("distribution_t_track_formal_active_manual_signoff_approved", False)
+                    )
 
                 if snapshot_path:
                     md2["stock_selection_snapshot_paths"] = {"runtime_history": snapshot_path}
@@ -697,6 +719,14 @@ def process_task_request_inbox(
                 resolved["as_of_date"] = as_of_date
                 resolved["plan_generation_mode"] = plan_mode
                 resolved["trader_types"] = list(trader_types_norm)
+                if distribution_t_track_adjustment_enabled:
+                    resolved["distribution_t_track_adjustment_enabled"] = True
+                    resolved["distribution_t_track_usage_boundary"] = distribution_t_track_usage_boundary
+                    resolved["distribution_t_track_refresh_trading_plan_brief"] = refresh_trading_plan_brief
+                    resolved["distribution_t_track_refresh_daily_signals"] = refresh_daily_signals
+                    resolved["distribution_t_track_formal_active_manual_signoff_approved"] = bool(
+                        payload.get("distribution_t_track_formal_active_manual_signoff_approved", False)
+                    )
 
                 # Idempotency: if a plan already exists and the request does not ask for
                 # force regeneration, do not create a duplicate scheduler task.

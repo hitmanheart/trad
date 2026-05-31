@@ -27,6 +27,8 @@ def test_replay_manifest_reports_old_vs_new_gate_reason_change(tmp_path: Path) -
         "status": "ready",
         "quality_gate_passed": True,
         "evidence_gate_passed": True,
+        "rolling_20d_profitability_after_fee_p50": 0.11,
+        "rolling_20d_profitability_after_fee": {"mean": 0.12},
         "profitability_after_fee": 0.28,
         "recent_profitability_after_fee": 0.05,
         "risk_adjusted_return_mean": 0.95,
@@ -64,6 +66,8 @@ def test_replay_manifest_reports_old_vs_new_gate_reason_change(tmp_path: Path) -
         "status": "ready",
         "quality_gate_passed": True,
         "evidence_gate_passed": True,
+        "rolling_20d_profitability_after_fee_p50": 0.17,
+        "rolling_20d_profitability_after_fee": {"mean": 0.18},
         "profitability_after_fee": 0.48,
         "recent_profitability_after_fee": 0.08,
         "risk_adjusted_return_mean": 1.30,
@@ -195,11 +199,11 @@ def test_replay_manifest_reports_old_vs_new_gate_reason_change(tmp_path: Path) -
     assert row["trader_type"] == "stable"
     assert row["cycle_id"] == "demo_cycle"
     assert row["old"]["model_gate_passed"] is False
-    assert row["new"]["model_gate_passed"] is False
-    assert row["new"]["promoted"] is False
-    assert row["new"]["reason"] == "model_gate_score_below_threshold"
-    assert row["flip_summary"]["model_gate_passed_flipped"] is False
-    assert row["flip_summary"]["promoted_flipped"] is False
+    assert row["new"]["model_gate_passed"] is True
+    assert row["new"]["promoted"] is True
+    assert row["new"]["reason"] == "model_gate_passed"
+    assert row["flip_summary"]["model_gate_passed_flipped"] is True
+    assert row["flip_summary"]["promoted_flipped"] is True
     assert row["flip_summary"]["reason_changed"] is True
     assert row["new"]["model_gate_score_delta"] is not None
 
@@ -339,6 +343,8 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
                     "status": "ready",
                     "quality_gate_passed": True,
                     "evidence_gate_passed": True,
+                    "rolling_20d_profitability_after_fee_p50": 0.13,
+                    "rolling_20d_profitability_after_fee": {"mean": 0.14},
                     "profitability_after_fee": 0.40,
                     "recent_profitability_after_fee": 0.03,
                     "risk_adjusted_return_mean": 0.90,
@@ -376,6 +382,8 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
         "status": "ready",
         "quality_gate_passed": True,
         "evidence_gate_passed": True,
+        "rolling_20d_profitability_after_fee_p50": 0.10,
+        "rolling_20d_profitability_after_fee": {"mean": 0.11},
         "profitability_after_fee": 0.30,
         "recent_profitability_after_fee": 0.02,
         "risk_adjusted_return_mean": 0.82,
@@ -387,8 +395,6 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
             "window_20d": {"profitability_after_fee": 0.12},
             "window_60d": {"profitability_after_fee": 0.15},
         },
-        "eval_profitability_after_fee_20d_equivalent": 0.007,
-        "eval_profitability_after_fee_20d_equivalent_base_trading_days": 730,
     }
     _write_json(
         challenger_manifest_path,
@@ -455,10 +461,6 @@ def test_replay_manifest_hydrates_incumbent_summary_from_manifest_path(tmp_path:
     row = replay_tool.replay_manifest(challenger_manifest_path)
 
     hard_failures = list((row.get("new_model_gate_breakdown") or {}).get("hard_failures") or [])
-    assert "incumbent_eval_profitability_after_fee_20d_equivalent_missing" not in hard_failures
     assert "incumbent_primary_window_missing" not in hard_failures
     interpret = ((row.get("new_model_gate_breakdown") or {}).get("interpretability") or {})
-    assert float(interpret.get("incumbent_fixed_window_profitability_after_fee_20d") or 0.0) == 0.15
-    assert str(interpret.get("incumbent_fixed_window_profitability_after_fee_20d_source") or "") == (
-        "approx_window_profitability_after_fee_20d"
-    )
+    assert "incumbent_fixed_window_profitability_after_fee_20d" not in interpret

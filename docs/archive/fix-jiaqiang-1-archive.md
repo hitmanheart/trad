@@ -1,6 +1,12 @@
-# 文件路径：fix-jiaqiang-1.md
-# 文件名：fix-jiaqiang-1.md
-# 文件职责：定义“保留完整交易主链，持续削弱 downstream 过度压制”的 downstream 实施子方案，作为 `fix-celue-1.md` 第三阶段的执行入口。
+# 文件路径：docs/archive/fix-jiaqiang-1-archive.md
+# 文件名：fix-jiaqiang-1-archive.md
+# 文件职责：归档保存 downstream 实施子方案与历史 compare/实施记录，保留第三阶段曾经的收口证据，不再作为当前开发入口。
+
+> 归档说明（2026-05-30）
+>
+> - 本文档已从仓库根目录迁入 `docs/archive/`。
+> - 本文档只保留 downstream 历史方案、compare 记录与阶段结论，不再作为当前开发入口。
+> - 文中出现的“当前入口 / 当前推荐 / 下一步建议”等表述，默认按写入当时的历史快照理解。
 
 # fix-jiaqiang-1 downstream 实施子方案
 
@@ -31,6 +37,12 @@
   - 自动加仓 / 买入加速
   - TradingPolicy 市场事实 shadow 正式接线
   - 市场 4 档直接拆成 4 套正式参数
+
+当前入口与历史区说明：
+
+- **当前真正入口**：`0~11`、`14 工作项状态总表`、`15 当前测试与后续修订建议`
+- **历史实施记录区**：`12~13`，保留阶段性实施卡、compare 过程与方案审计，用于追溯“为什么冻结 / 为什么不 promote”
+- 当前若只想判断“还该不该继续做 downstream”，先看 `14 工作项状态总表`
 
 ## 0. 优先级与冲突处理
 
@@ -366,7 +378,13 @@
   - `docs/research/position_management_mainline_status_2026_05_16.md`
   - `docs/research/raw_vs_formal_research_account_2024_2026.md`
 
-## 12. 下一步建议
+## 12. 历史实施记录入口（历史记录 / 非当前入口）
+
+说明：
+
+- `12A ~ 12D` 主要保留当时的实施卡、比较过程与冻结理由；
+- 这些内容对后续开发有参考价值，但**当前不再作为默认执行入口**；
+- 当前执行判断以 `14 工作项状态总表` 为准。
 
 - 后续若继续推进，默认按本文档执行。
 - 若未来再开新分支，必须先回答：
@@ -1357,7 +1375,7 @@
 - 当前一句话收口：
   - **`12D` 已完成高性价比复核；现阶段不建议推进正式实现，先冻结。**
 
-## 13. 基于当前本地数据与 runtime 产物的方案审计
+## 13. 基于当前本地数据与 runtime 产物的方案审计（历史记录 / 非当前入口）
 
 ### 13.1 本轮审计依据
 
@@ -1414,23 +1432,23 @@
 
 | 工作项 | 状态 | 当前判断 | 备注 / 证据来源 |
 |---|---|---|---|
-| 保持正式 `PositionSizing + TradingPolicy` 主链稳定 | 进行中 | 当前主线已收口，但仍需继续按正式评估验证 | `position_management_mainline_status_2026_05_16` |
+| 保持正式 `PositionSizing + TradingPolicy` 主链稳定 | 完成 | 当前 downstream 主线已完成收口；后续只保留正式评估观察，不再作为继续扩卡的理由 | `position_management_mainline_status_2026_05_16` |
 | `PositionSizing 30/20/15 + split-only 4-state` 正式边界收口 | 完成 | 当前正式边界已明确，不继续扩成 4 套正式行为参数 | README / `PROJECT_CONTRACTS` |
 | `TradingPolicy` 账户级预算层三抓手顺序收口 | 完成 | 当前固定按 `idle_cash_deployment -> exposure_entry_score_curve_by_risk -> target_cash_ratio / max_daily_turnover_buy` 推进 | 本文档第 5 节 |
 | 单变量正式 compare / rollback 纪律 | 完成 | 已写入方案，后续正式改动必须遵守 | 本文档第 6 节 |
 | `v3.2 strong-only take-profit slowdown` 正式保留 | 完成 | 已正式接线，当前方向仍支持保留 | README / `PROJECT_CONTRACTS` / `test_trading_policy_service.py` |
-| `v3.2` 正式复核读板与摘要 | 进行中 | 已补最小 diagnostics 摘要，但还需继续积累运行证据 | `TradingPlan diagnostics` 展示已补 |
+| `v3.2` 正式复核读板与摘要 | 完成 | 已补最小 diagnostics 摘要，当前读板与正式语义已对齐；后续只保留运行观察 | `TradingPlan diagnostics` 展示已补 |
 | `normal-only held continuation` 正式接线 | 冻结 | 当前证据不足，不再作为近期正式主线 | `raw_vs_formal_research_account_2024_2026` |
 | `v3.1` 买入加速 / 自动加仓 | 冻结 | 已被历史研究否定，不继续推进正式接线 | `position_management_mainline_status_2026_05_16` |
 | TradingPolicy 市场事实 shadow 正式接线 | 冻结 | v1/v2/v3 当前都不具备正式接线条件 | README / `PROJECT_CONTRACTS` / 相关测试 |
 | 市场 4 档直接拆 4 套正式参数 | 冻结 | 当前无必要性证据，且 compare 窗口差异为 0 | `position_sizing_mode_offline_compare_last.json` |
 | `idle_cash_deployment` 是否过保守 | 完成 | 已完成本地分层归因、参数落地、Docker 单测、隔离 `account_snapshot_root` 支持、account snapshot / replay fingerprint 两处根因修复、正式参数回退、正式账本 pre-reset 污染治理，以及基于隔离 research account 的两轮 `60/60` compare。最终收口结论是：`current` 参数虽然降低闲置现金、提高仓位，但 `20d/60d` 收益与 sharpe 不优于 baseline；进一步收窄的 `candidate-b` 又没有带来任何实际行为变化。因此第一张实施卡已完成，但不 promote 当前参数，也不再继续在 `12A` 内反复微调 | 本文 `12A.8A / 12A.8B` + `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_current_accountroot_fpfix_20260521.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_baseline_bcmp_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_idle_cash_candidate_b_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_0950b9782f31_trading_plan_offline_eval.json` / `2026-05-14_4ce5264925fa_trading_plan_offline_eval.json` / `2026-05-14_be14492a9684_trading_plan_offline_eval.json` / `2026-05-14_97a4dd91bbc6_trading_plan_offline_eval.json` |
-| `exposure_entry_score_curve_by_risk` 是否收得过早 | 进行中 | 已完成只读归因与第一轮保守候选 `candidate-a` 的 `60/60` 长窗 compare。当前可信结论是：`medium 0.6->0.8` 的 `0.90 -> 0.88` 确实改到了 policy 中间层，但没有穿透到最终订单、目标仓位或 `offline_eval` 结果，因此第一轮候选不成立。后续若继续，必须重新做只读归因后再决定是否切到 `low 0.8->0.9` 或转第三抓手 | 本文 `12B` + `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_baseline_a_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_candidate_a_20260522.json` + `runtime_data/trading_plan_offline_eval_history/2026-05-14_ded3f5270d36_trading_plan_offline_eval.json` / `2026-05-14_d614a4c292bc_trading_plan_offline_eval.json` |
+| `exposure_entry_score_curve_by_risk` 是否收得过早 | 冻结 | 已完成只读归因与第一轮保守候选 `candidate-a` 的 `60/60` 长窗 compare。当前可信结论是：候选虽改到 policy 中间层，但没有穿透到最终订单、目标仓位或 `offline_eval` 结果，因此收益 / 复杂度比不足，不再作为近期主线推进 | 本文 `12B` + `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_baseline_a_20260522.json` / `runtime_data/production_aligned_replay_last__research_policy_exposure_curve_candidate_a_20260522.json` |
 | `target_cash_ratio / max_daily_turnover_buy` 是否压掉合理部署 | 完成 | 已完成 `target_cash_ratio` vs `deployment_fraction` 的职责归因、`deployment_fraction 0.55 / 0.6 / 0.65` 的分轮只读 replay，以及近端 `20d` baseline 的 symbol 级职责拆解。当前稳定结论是：`target_cash_ratio` 不是近端主绑定；`deployment_fraction` 虽能多买，但当前正式窗口收益与 sharpe 仍不如 baseline，因此不再作为第三阶段正式 promote 方向。该题到此收口，后续 residual 统一转交 `seat budget + lot-size + order allocation` 职责卡，不再继续在账户级预算层内扩卡 | 本文 `12C / 12C.1 / 12C.2 / 12C.3 / 12C.4 / 12C.5` + 新增 `12D` + `runtime_data/production_aligned_replay_last__research_stage3_deployfrac_base20_20260522.json` / `runtime_data/production_aligned_replay_last__research_stage3_deployfrac06_20d_20260522.json` / `runtime_data/production_aligned_replay_last__research_stage3_deployfrac055_20d_20260522.json` |
 | `seat budget + lot-size + order allocation` residual 职责卡 | 冻结 | 已完成只读职责拆解与高性价比复核。当前 `21` 个交易日窗口里，共抓到 `15` 个“有正目标仓位但最终未买成”的样本，其中 `8` 个是“目标仓位本来也不到一手”，`7` 个是“不到一手且一手本身又偏贵”，`same-seat` 竞争主样本为 `0`。进一步把账户资金假设放大到约 `30` 万后，也只有 `3/15` 个样本会自然转为可下单，说明这条线大部分不是低成本可追回收益，而是高复杂度的正式语义问题。因此当前更适合冻结正式实现，不把它作为下一张正式卡推进 | 本文 `12D / 12D.6` |
-| `max_position_size` research compare 结果归因与是否值得重开 | 未实施 | 当前 `0.20` 窗口结果较优，但仍属 research-only | `max_position_size_offline_compare_last.json` |
-| 用 `offline_eval history` 固定月度等价收益读法 | 进行中 | 方案已定义口径，但还未沉淀成固定复核工作流 | 本文档第 6 节 |
-| `raw vs formal` 按强/正常/弱环境继续分层审计 downstream 压缩点 | 进行中 | 已有跨年研究基础，但后续仍可继续补强 | `raw_vs_formal_research_account_2024_2026` |
+| `max_position_size` research compare 结果归因与是否值得重开 | 冻结 | 当前 `0.20` 窗口结果较优，但仍属 research-only，且不属于当前 downstream 正式主线的高性价比动作 | `max_position_size_offline_compare_last.json` |
+| 用 `offline_eval history` 固定月度等价收益读法 | 冻结 | 方案口径已定义，但当前更偏读板解释层，业务收益有限，不再作为近期正式主线推进 | 本文档第 6 节 |
+| `raw vs formal` 按强/正常/弱环境继续分层审计 downstream 压缩点 | 冻结 | 已有跨年研究基础，继续补强的解释价值大于直接收益，不再作为近期正式主线推进 | `raw_vs_formal_research_account_2024_2026` |
 | 结构字段继续服务 LGBM v11.1 与只读续航分析 | 完成 | 当前边界清晰，已有正式/只读消费者 | README / `PROJECT_CONTRACTS` |
 | energy profile 字段继续服务 trader-specific LGBM | 完成 | 当前边界清晰，已有正式消费者 | README / `PROJECT_CONTRACTS` |
 

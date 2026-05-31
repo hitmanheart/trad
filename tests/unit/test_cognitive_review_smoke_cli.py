@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
 
 
-def _load_module():
+def _load_module() -> ModuleType:
     path = Path("tools/diagnostics/cognitive_review_smoke.py")
     spec = importlib.util.spec_from_file_location("cognitive_review_smoke", path)
     assert spec is not None and spec.loader is not None
@@ -19,34 +23,77 @@ def _load_module():
     return module
 
 
-def test_cognitive_review_smoke_defaults_to_runtime_data_test_and_calls_chain(capsys, monkeypatch) -> None:
+def _path_text(value: str | Path | None) -> str:
+    assert value is not None
+    return Path(value).as_posix()
+
+
+def test_cognitive_review_smoke_defaults_to_runtime_data_test_and_calls_chain(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: list[tuple[str, str | None, str]] = []
 
-    def _fake_regime(*, as_of_date=None, write=False, output_root=None, **_kwargs):
+    def _fake_regime(
+        *,
+        as_of_date: str | None = None,
+        write: bool = False,
+        output_root: str | Path | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, object]:
         assert write is True
-        calls.append(("regime", as_of_date, Path(output_root).as_posix()))
+        calls.append(("regime", as_of_date, _path_text(output_root)))
         return {"status": "ok", "as_of_date": as_of_date or "2026-03-03"}
 
-    def _fake_case_pack(*, as_of_date=None, write=False, plan_root=None, output_root=None, source_lane=None, **_kwargs):
+    def _fake_case_pack(
+        *,
+        as_of_date: str | None = None,
+        write: bool = False,
+        plan_root: str | Path | None = None,
+        output_root: str | Path | None = None,
+        source_lane: str | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, object]:
+        _ = plan_root
         assert write is True
         assert source_lane == "real"
-        calls.append(("case_pack", as_of_date, Path(output_root).as_posix()))
+        calls.append(("case_pack", as_of_date, _path_text(output_root)))
         return {"status": "ok", "case_meta": {"as_of_date": as_of_date or "2026-03-03"}}
 
-    def _fake_review_memory(*, as_of_date=None, write=False, output_root=None, **_kwargs):
+    def _fake_review_memory(
+        *,
+        as_of_date: str | None = None,
+        write: bool = False,
+        output_root: str | Path | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, object]:
         assert write is True
-        calls.append(("review_memory", as_of_date, Path(output_root).as_posix()))
+        calls.append(("review_memory", as_of_date, _path_text(output_root)))
         return {"status": "ok", "as_of_date": as_of_date or "2026-03-03"}
 
-    def _fake_strategy_quality(*, as_of_date=None, write=False, output_root=None, **_kwargs):
+    def _fake_strategy_quality(
+        *,
+        as_of_date: str | None = None,
+        write: bool = False,
+        output_root: str | Path | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, object]:
         assert write is True
-        calls.append(("strategy_quality", as_of_date, Path(output_root).as_posix()))
+        calls.append(("strategy_quality", as_of_date, _path_text(output_root)))
         return {"status": "ok", "as_of_date": as_of_date or "2026-03-03"}
 
-    def _fake_brief(*, as_of_date=None, write=False, plan_root=None, output_root=None, **_kwargs):
+    def _fake_brief(
+        *,
+        as_of_date: str | None = None,
+        write: bool = False,
+        plan_root: str | Path | None = None,
+        output_root: str | Path | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, object]:
+        _ = plan_root
         assert write is True
-        calls.append(("brief", as_of_date, Path(output_root).as_posix()))
+        calls.append(("brief", as_of_date, _path_text(output_root)))
         return {"status": "ok", "as_of_date": as_of_date or "2026-03-03"}
 
     monkeypatch.setattr(module, "generate_market_env_regime_similarity_report", _fake_regime)
@@ -72,27 +119,30 @@ def test_cognitive_review_smoke_defaults_to_runtime_data_test_and_calls_chain(ca
     ]
 
 
-def test_cognitive_review_smoke_supports_replay_lane_for_research_candidate(capsys, monkeypatch) -> None:
+def test_cognitive_review_smoke_supports_replay_lane_for_research_candidate(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     received: dict[str, str] = {}
 
-    def _fake_regime(**_kwargs):
+    def _fake_regime(**_kwargs: Any) -> dict[str, object]:
         return {"status": "ok", "as_of_date": "2026-03-03"}
 
-    def _fake_case_pack(*, source_lane=None, **_kwargs):
+    def _fake_case_pack(*, source_lane: str | None = None, **_kwargs: Any) -> dict[str, object]:
         received["source_lane"] = str(source_lane)
         return {
             "status": "ok",
             "case_meta": {"as_of_date": "2026-03-03", "source_lane": str(source_lane)},
         }
 
-    def _fake_review_memory(**_kwargs):
+    def _fake_review_memory(**_kwargs: Any) -> dict[str, object]:
         return {"status": "ok", "as_of_date": "2026-03-03"}
 
-    def _fake_strategy_quality(**_kwargs):
+    def _fake_strategy_quality(**_kwargs: Any) -> dict[str, object]:
         return {"status": "ok", "as_of_date": "2026-03-03"}
 
-    def _fake_brief(**_kwargs):
+    def _fake_brief(**_kwargs: Any) -> dict[str, object]:
         return {"status": "ok", "as_of_date": "2026-03-03"}
 
     monkeypatch.setattr(module, "generate_market_env_regime_similarity_report", _fake_regime)

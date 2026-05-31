@@ -10,8 +10,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import ModuleType
+from typing import Any, Protocol, cast
 
 import pytest
+
+
+class _PandasHandle(Protocol):
+    def read_csv(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
+def _loader_pandas(module: ModuleType) -> _PandasHandle:
+    return cast(_PandasHandle, module.__dict__["pd"])
 
 
 def _write_text(p: Path, text: str) -> None:
@@ -39,13 +49,14 @@ def test_tradability_snapshot_loaders_cached(monkeypatch: pytest.MonkeyPatch, tm
 
     # Count pd.read_csv calls to confirm caching works.
     calls: dict[str, int] = {"n": 0}
-    orig_read_csv = l.pd.read_csv
+    loader_pd = _loader_pandas(l)
+    orig_read_csv = loader_pd.read_csv
 
-    def _counting_read_csv(*args, **kwargs):
+    def _counting_read_csv(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
         return orig_read_csv(*args, **kwargs)
 
-    monkeypatch.setattr(l.pd, "read_csv", _counting_read_csv)
+    monkeypatch.setattr(loader_pd, "read_csv", _counting_read_csv)
 
     out1 = l.load_stk_limit_snapshot(trade_date)
     out2 = l.load_stk_limit_snapshot(trade_date)
@@ -73,13 +84,14 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
     trade_date = "20260102"
 
     calls: dict[str, int] = {"n": 0}
-    orig_read_csv = l.pd.read_csv
+    loader_pd = _loader_pandas(l)
+    orig_read_csv = loader_pd.read_csv
 
-    def _counting_read_csv(*args, **kwargs):
+    def _counting_read_csv(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
         return orig_read_csv(*args, **kwargs)
 
-    monkeypatch.setattr(l.pd, "read_csv", _counting_read_csv)
+    monkeypatch.setattr(loader_pd, "read_csv", _counting_read_csv)
 
     # raw_root A
     root_a = tmp_path / "A"
@@ -113,7 +125,7 @@ def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.M
         def __init__(self) -> None:
             type(self).created += 1
 
-        def run_backtest(self, *args, **kwargs):
+        def run_backtest(self, *args: object, **kwargs: object) -> dict[str, object]:
             return {"engine": "real_daily_backtest", "config_snapshot": {}}
 
     monkeypatch.setattr(be, "BacktestEngine", _CountingBacktestEngine)

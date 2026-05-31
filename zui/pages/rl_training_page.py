@@ -30,13 +30,18 @@ class RlTrainingPage(ZBasePage):
 
     def render_content(self) -> None:
         st.info(
-            "先看正式冠军和最近训练，再看主结果/近期适应/近似窗口解释与正式赚钱证据；"
+            "先看正式冠军和最近训练里的滚动20日真钱能力，再看近似窗口解释与正式赚钱证据；"
             "RL归因、云端复盘只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
         st.write(f"- **状态**：`{str(view.get('status') or '')}`")
         st.write(f"- **正式冠军注册表**：`{str(view.get('incumbent_registry_path') or '')}`")
         st.write(f"- **注册表更新时间**：`{str(view.get('incumbent_registry_updated_at') or '-')}`")
+        st.caption(
+            "读法：`滚动20日真钱能力P50` 更像普通一个月通常能赚多少；"
+            "`滚动20日真钱能力均值` 更像长期平均赚钱能力；"
+            "`实际持仓中位数/均值` 用来看训练行为和 trader 风格是否贴近。"
+        )
 
         incumbent_rows = list(view.get("incumbent_rows") or [])
         st.markdown("### 当前正式冠军（生产主链正在使用）")
@@ -54,8 +59,9 @@ class RlTrainingPage(ZBasePage):
 
         st.markdown("### 训练结果窗口（主结果 / 近期适应 / 近似窗口解释）")
         st.write(
-            "主结果看整段正式评估期的真实训练表现；"
-            "近似窗口解释不再卡死单点20日，而是看邻域聚合窗口，例如近似20日=18-22日邻域平均。"
+            "主结果先看滚动20日真钱能力；"
+            "近似窗口解释不再卡死单点20日，而是看邻域聚合窗口，例如近似20日=18-22日邻域平均；"
+            "当前页面不再展示已退役的20交易日等效收益。"
         )
         training_window_rows = list(view.get("training_window_rows") or [])
         if training_window_rows:
@@ -65,33 +71,32 @@ class RlTrainingPage(ZBasePage):
 
         st.markdown("### 手工正式训练 / 当前运行中训练")
         manual_training = view.get("manual_training") if isinstance(view.get("manual_training"), dict) else {}
-        high_budget = manual_training or (view.get("high_budget") if isinstance(view.get("high_budget"), dict) else {})
         hb1, hb2, hb3, hb4 = st.columns(4)
         with hb1:
-            st.metric("手工训练状态", str(high_budget.get("status") or "missing"))
+            st.metric("手工训练状态", str(manual_training.get("status") or "missing"))
         with hb2:
-            st.metric("进度", str(high_budget.get("progress_pct") or "-"))
+            st.metric("进度", str(manual_training.get("progress_pct") or "-"))
         with hb3:
-            st.metric("ETA", str(high_budget.get("eta") or "-"))
+            st.metric("ETA", str(manual_training.get("eta") or "-"))
         with hb4:
-            st.metric("晋升交易员数", len(list(high_budget.get("promoted_traders") or [])))
-        report_exists = bool(high_budget.get("report_exists"))
+            st.metric("晋升交易员数", len(list(manual_training.get("promoted_traders") or [])))
+        report_exists = bool(manual_training.get("report_exists"))
         st.write(
-            f"- **训练批次/兼容报告路径**：`{str(high_budget.get('report_path') or '')}`"
+            f"- **训练批次报告路径**：`{str(manual_training.get('report_path') or '')}`"
             + ("（已存在）" if report_exists else "（当前未发现真实文件）")
         )
-        st.write(f"- **开始时间**：`{str(high_budget.get('started_at') or '-')}`")
-        st.write(f"- **结束时间**：`{str(high_budget.get('finished_at') or '-')}`")
+        st.write(f"- **开始时间**：`{str(manual_training.get('started_at') or '-')}`")
+        st.write(f"- **结束时间**：`{str(manual_training.get('finished_at') or '-')}`")
         st.write(
-            f"- **完成交易员**：`{','.join(str(item) for item in list(high_budget.get('completed_traders') or [])) or '-'}`"
+            f"- **完成交易员**：`{','.join(str(item) for item in list(manual_training.get('completed_traders') or [])) or '-'}`"
         )
         st.write(
-            f"- **过质量门**：`{','.join(str(item) for item in list(high_budget.get('quality_gate_passed_traders') or [])) or '-'}`"
+            f"- **过质量门**：`{','.join(str(item) for item in list(manual_training.get('quality_gate_passed_traders') or [])) or '-'}`"
         )
         st.write(
-            f"- **最近晋升**：`{','.join(str(item) for item in list(high_budget.get('promoted_traders') or [])) or '-'}`"
+            f"- **最近晋升**：`{','.join(str(item) for item in list(manual_training.get('promoted_traders') or [])) or '-'}`"
         )
-        st.write(f"- **换手成本比均值**：`{str(high_budget.get('turnover_cost_ratio_mean') or '-')}`")
+        st.write(f"- **换手成本比均值**：`{str(manual_training.get('turnover_cost_ratio_mean') or '-')}`")
 
         active_training_rows = list(view.get("active_training_rows") or [])
         if active_training_rows:

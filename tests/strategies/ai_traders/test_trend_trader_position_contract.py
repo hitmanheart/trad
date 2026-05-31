@@ -6,13 +6,15 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pandas as pd
 
 from strategies.ai_traders.trader_trend import TrendTrader
 
 
 def _make_rows(close_values: list[float]) -> pd.DataFrame:
-    rows = []
+    rows: list[dict[str, object]] = []
     for idx, price in enumerate(close_values):
         rows.append(
             {
@@ -27,7 +29,7 @@ def _make_rows(close_values: list[float]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def _trend_context() -> dict:
+def _trend_context() -> dict[str, Any]:
     return {
         "seat_state_snapshot": {
             "seats": {

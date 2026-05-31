@@ -5,20 +5,33 @@ DownloadMixin unit tests
 Test various functions of the DownloadMixin class
 """
 
+from __future__ import annotations
+
+import logging
 import unittest
 from unittest.mock import MagicMock, patch
 
 from zui.mixins import DownloadMixin
 
 
+class _TestDownloadMixin(DownloadMixin):
+    data_adapter: MagicMock | None
+    _download_logger: logging.Logger
+
+    def __init__(self) -> None:
+        self._download_logger = logging.getLogger(__name__)
+
+
 class TestDownloadMixin(unittest.TestCase):
     """DownloadMixin test class"""
 
-    def setUp(self):
-        """Test setup"""
-        self.mixin = DownloadMixin()
+    mixin: _TestDownloadMixin
 
-    def test_validate_download_adapter_success(self):
+    def setUp(self) -> None:
+        """Test setup"""
+        self.mixin = _TestDownloadMixin()
+
+    def test_validate_download_adapter_success(self) -> None:
         """Test adapter validation success scenario"""
         # Set valid adapter
         self.mixin.data_adapter = MagicMock()
@@ -29,7 +42,7 @@ class TestDownloadMixin(unittest.TestCase):
         self.assertTrue(result.can_proceed)
         self.assertEqual(result.message, "Adapter validation passed")
 
-    def test_validate_download_adapter_no_adapter(self):
+    def test_validate_download_adapter_no_adapter(self) -> None:
         """Test scenario when adapter does not exist"""
         # Do not set adapter
         result = self.mixin._validate_download_adapter()
@@ -38,7 +51,7 @@ class TestDownloadMixin(unittest.TestCase):
         self.assertFalse(result.can_proceed)
         self.assertEqual(result.message, "Data download adapter not initialized")
 
-    def test_validate_download_adapter_none_adapter(self):
+    def test_validate_download_adapter_none_adapter(self) -> None:
         """Test scenario when adapter is None"""
         # Set adapter to None
         self.mixin.data_adapter = None
@@ -49,11 +62,12 @@ class TestDownloadMixin(unittest.TestCase):
         self.assertFalse(result.can_proceed)
         self.assertEqual(result.message, "Data download adapter not initialized")
 
-    def test_validate_download_adapter_exception(self):
+    def test_validate_download_adapter_exception(self) -> None:
         """Test adapter validation exception scenario"""
         # Set adapter that throws exception
-        self.mixin.data_adapter = MagicMock()
-        self.mixin.data_adapter.is_ready.side_effect = Exception("Test exception")
+        adapter = MagicMock()
+        adapter.is_ready.side_effect = RuntimeError("Test exception")
+        self.mixin.data_adapter = adapter
 
         result = self.mixin._validate_download_adapter()
 
@@ -61,7 +75,7 @@ class TestDownloadMixin(unittest.TestCase):
         self.assertFalse(result.can_proceed)
         self.assertIn("Adapter validation exception", result.message)
 
-    def test_is_any_download_running_true(self):
+    def test_is_any_download_running_true(self) -> None:
         """Test scenario when download tasks are running"""
         with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
             mock_result = MagicMock()
@@ -73,7 +87,7 @@ class TestDownloadMixin(unittest.TestCase):
 
             self.assertTrue(result)
 
-    def test_is_any_download_running_false(self):
+    def test_is_any_download_running_false(self) -> None:
         """Test scenario when no download tasks are running"""
         with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
             mock_result = MagicMock()
@@ -85,16 +99,16 @@ class TestDownloadMixin(unittest.TestCase):
 
             self.assertFalse(result)
 
-    def test_is_any_download_running_exception(self):
+    def test_is_any_download_running_exception(self) -> None:
         """Test scenario when checking download status throws exception"""
         with patch("zui.mixins.download_mixin.unified_status_query_service") as mock_service:
-            mock_service.query_system_status.side_effect = Exception("Test exception")
+            mock_service.query_system_status.side_effect = RuntimeError("Test exception")
 
             result = self.mixin._is_any_download_running()
 
             self.assertFalse(result)
 
-    def test_refresh_download_caches_success(self):
+    def test_refresh_download_caches_success(self) -> None:
         """Test successful download cache refresh scenario"""
         with (
             patch("zui.mixins.download_mixin.unified_data_status_service") as mock_data_service,
@@ -109,14 +123,14 @@ class TestDownloadMixin(unittest.TestCase):
             self.assertEqual(len(results), 2)
             self.assertTrue(all(results))
 
-    def test_refresh_download_caches_partial_failure(self):
+    def test_refresh_download_caches_partial_failure(self) -> None:
         """Test download cache refresh with partial failure scenario"""
         with (
             patch("zui.mixins.download_mixin.unified_data_status_service") as mock_data_service,
             patch("zui.mixins.download_mixin.unified_status_query_service") as mock_query_service,
         ):
             # Simulate first service failure, second success
-            mock_data_service.clear_cache.side_effect = Exception(
+            mock_data_service.clear_cache.side_effect = RuntimeError(
                 "Data service exception"
             )
             mock_query_service.invalidate_cache.return_value = None
@@ -127,7 +141,7 @@ class TestDownloadMixin(unittest.TestCase):
             self.assertFalse(results[0])  # First failed
             self.assertTrue(results[1])  # Second succeeded
 
-    def test_prepare_download_success(self):
+    def test_prepare_download_success(self) -> None:
         """Test successful download preparation scenario"""
         # Set valid adapter
         self.mixin.data_adapter = MagicMock()
@@ -139,7 +153,7 @@ class TestDownloadMixin(unittest.TestCase):
             self.assertTrue(result.can_proceed)
             self.assertEqual(result.message, "Test download ready")
 
-    def test_prepare_download_adapter_failure(self):
+    def test_prepare_download_adapter_failure(self) -> None:
         """Test download preparation with adapter validation failure"""
         # Do not set adapter
         result = self.mixin._prepare_download("Test download")
@@ -147,7 +161,7 @@ class TestDownloadMixin(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertFalse(result.can_proceed)
 
-    def test_prepare_download_task_running(self):
+    def test_prepare_download_task_running(self) -> None:
         """Test download preparation when tasks are running"""
         # Set valid adapter
         self.mixin.data_adapter = MagicMock()

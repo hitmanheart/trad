@@ -10,7 +10,7 @@
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
 - 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
-- 训练结果窗口读法：主结果看整段正式评估期，近期适应用来看最近市场，`20交易日收益` 只作为固定解释口径，方便横向比较，不替代主评估结论。
+- 训练结果窗口读法：主结果看整段正式评估期，近期适应用来看最近市场，近似 `20` 交易日窗口收益只作为解释口径，方便横向比较，不替代主评估结论。
 - 本页用于判断“最近 RL 是否更强、问题更像在哪层”，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `RL_MAINLINE_GUIDE.md` 的关系（当前必须记住）
@@ -67,6 +67,7 @@
 
 - 最近 per-trader 训练事实
   - `runtime_data/training_history.json`
+  - 当前说明：`current baseline reset` 后这里默认只保留当前冠军链与最近必要运行记录，服务于读板、审计追溯与最近诊断，不再默认承担“保留越多越好”的全历史索引角色。
 
 - 最近训练批次摘要
   - `runtime_data/tmp/rl_training_batch_last.json`
@@ -100,7 +101,7 @@
   - 默认 repeat：`formal_repeat_runs=1`
   - 默认行为：`disable_incumbent_continue=true`
   - 当前课程默认值：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
-  - 人话：默认从 0 起训，集中预算冲更强 challenger；高预算脚本仍可用，但正在退出“默认主入口”角色。
+  - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_high_budget_training.py` 与 `rl_high_budget_training_last.json` 仍沿用旧名字，但现在只是手工正式训练兼容外壳和兼容汇总，不代表第二条正式训练主链。
 
 - 周期性 scratch challenger
   - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`

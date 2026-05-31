@@ -2,6 +2,7 @@
 """Visualization manager unit tests"""
 
 import unittest
+from typing import Any
 
 from tests.base.base_test_case import BaseTestCase
 
@@ -9,7 +10,9 @@ from tests.base.base_test_case import BaseTestCase
 class TestVisualizationManager(BaseTestCase):
     """Visualization manager tests"""
 
-    def setUp(self):
+    mock_config: dict[str, dict[str, object]]
+
+    def setUp(self) -> None:
         """Test setup"""
         super().setUp()
         self.mock_config = {
@@ -18,7 +21,7 @@ class TestVisualizationManager(BaseTestCase):
             "health_check": {"enabled": True, "check_interval": 30},
         }
 
-    def test_manager_initialization(self):
+    def test_manager_initialization(self) -> None:
         """Test manager initialization"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
@@ -35,7 +38,7 @@ class TestVisualizationManager(BaseTestCase):
         except ImportError as e:
             self.skipTest(f"Cannot import VisualizationManager: {e}")
 
-    def test_manager_service_management(self):
+    def test_manager_service_management(self) -> None:
         """Test manager service management functionality"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
@@ -53,7 +56,7 @@ class TestVisualizationManager(BaseTestCase):
         except ImportError as e:
             self.skipTest(f"Cannot import VisualizationManager: {e}")
 
-    def test_manager_health_check(self):
+    def test_manager_health_check(self) -> None:
         """Test manager health check"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
@@ -69,7 +72,7 @@ class TestVisualizationManager(BaseTestCase):
         except ImportError as e:
             self.skipTest(f"Cannot import VisualizationManager: {e}")
 
-    def test_manager_error_handling(self):
+    def test_manager_error_handling(self) -> None:
         """Test manager error handling"""
         try:
             from zservices.visualization.visualization_manager import VisualizationManager
@@ -84,7 +87,7 @@ class TestVisualizationManager(BaseTestCase):
 
         # Expected possible configuration errors, but should not cause complete initialization failure
 
-    def test_merge_config_with_default(self):
+    def test_merge_config_with_default(self) -> None:
         """部分配置应自动补全默认字段"""
         from zservices.visualization.visualization_manager import VisualizationManager
 
@@ -98,12 +101,12 @@ class TestVisualizationManager(BaseTestCase):
         self.assertIn("cache_management", cfg)
         self.assertFalse(cfg["service_config"]["auto_initialize"])
 
-    def test_config_manager_fallback(self):
+    def test_config_manager_fallback(self) -> None:
         """config_manager 异常时应回退默认配置"""
         from zservices.visualization.visualization_manager import VisualizationManager
 
         class BoomConfig:
-            def get_config(self, *_args, **_kwargs):
+            def get_config(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
                 raise RuntimeError("boom")
 
         manager = VisualizationManager(config_manager=BoomConfig())

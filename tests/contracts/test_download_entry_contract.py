@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """下载入口契约测试"""
 
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -13,14 +14,14 @@ from zui.components.download_entry import DownloadEntry
 class TestDownloadEntryContract(BaseTestCase):
     """下载入口契约测试类"""
 
-    def setup_method(self, method=None):
+    def setup_method(self, method: Any | None = None) -> None:
         """测试前设置"""
         super().setup_method(method)
         # 清理session_state
         if hasattr(st, "session_state"):
             st.session_state.clear()
 
-    def teardown_method(self, method=None):
+    def teardown_method(self, method: Any | None = None) -> None:
         """测试后清理"""
         super().teardown_method(method)
         # 清理session_state
@@ -28,7 +29,7 @@ class TestDownloadEntryContract(BaseTestCase):
             st.session_state.clear()
 
     @patch("streamlit.button")
-    def test_render_download_button_contract_compliance(self, mock_button):
+    def test_render_download_button_contract_compliance(self, mock_button: Any) -> None:
         """测试render_download_button方法契约合规性"""
         mock_button.return_value = True
         mock_callback = MagicMock()
@@ -52,7 +53,7 @@ class TestDownloadEntryContract(BaseTestCase):
         # 验证streamlit按钮被调用
         mock_button.assert_called_once()
 
-    def test_initialize_progress_state_contract_compliance(self):
+    def test_initialize_progress_state_contract_compliance(self) -> None:
         """测试initialize_progress_state方法契约合规性"""
         progress_key = "test_progress"
         data_name = "测试数据"
@@ -102,11 +103,15 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("zui.components.download_entry.audit_logger")
     @patch("zui.components.download_entry.generate_trace_id")
     def test_start_background_download_contract_compliance(
-        self, mock_trace_id, mock_audit_logger, mock_submit_task
-    ):
+        self,
+        mock_trace_id: Any,
+        mock_audit_logger: Any,
+        mock_submit_task: Any,
+    ) -> None:
         """测试start_background_download方法契约合规性"""
         mock_trace_id.return_value = "test_trace_id"
         mock_download_func = MagicMock(return_value=True)
+        _ = mock_audit_logger
         mock_future = MagicMock()
         mock_submit_task.return_value = mock_future
 
@@ -133,10 +138,14 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("zinfra.base.audit.audit_logger.log")
     @patch("zinfra.base.audit.generate_trace_id")
     def test_start_threaded_download_contract_compliance(
-        self, mock_trace_id, mock_audit_log, mock_thread
-    ):
+        self,
+        mock_trace_id: Any,
+        mock_audit_log: Any,
+        mock_thread: Any,
+    ) -> None:
         """测试start_threaded_download方法契约合规性"""
         mock_trace_id.return_value = "test_trace_id"
+        _ = mock_audit_log
         mock_download_func = MagicMock(return_value=True)
         mock_thread_instance = MagicMock()
         mock_thread.return_value = mock_thread_instance
@@ -164,8 +173,11 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("streamlit.info")
     @patch("streamlit.button")
     def test_render_download_confirmation_contract_compliance(
-        self, mock_button, mock_info, mock_markdown
-    ):
+        self,
+        mock_button: Any,
+        mock_info: Any,
+        mock_markdown: Any,
+    ) -> None:
         """测试render_download_confirmation方法契约合规性"""
         mock_button.return_value = True
 
@@ -185,7 +197,7 @@ class TestDownloadEntryContract(BaseTestCase):
         mock_info.assert_called_once()
         mock_button.assert_called_once()
 
-    def test_update_download_history_contract_compliance(self):
+    def test_update_download_history_contract_compliance(self) -> None:
         """测试update_download_history方法契约合规性"""
         history_key = "test_history"
         record = {"source": "测试", "count": 100, "status": "成功"}
@@ -207,7 +219,7 @@ class TestDownloadEntryContract(BaseTestCase):
         self.assertIn("count", added_record)
         self.assertIn("status", added_record)
 
-    def test_check_download_timeout_contract_compliance(self):
+    def test_check_download_timeout_contract_compliance(self) -> None:
         """测试check_download_timeout方法契约合规性"""
         progress_key = "test_progress"
 
@@ -224,7 +236,7 @@ class TestDownloadEntryContract(BaseTestCase):
         self.assertIsInstance(result, bool)
         self.assertFalse(result)
 
-    def test_handle_download_retry_contract_compliance(self):
+    def test_handle_download_retry_contract_compliance(self) -> None:
         """测试handle_download_retry方法契约合规性"""
         progress_key = "test_progress"
         mock_download_func = MagicMock(return_value=True)
@@ -247,57 +259,57 @@ class TestDownloadEntryContract(BaseTestCase):
         # 验证下载函数被调用
         mock_download_func.assert_called_once()
 
-    def test_progress_key_not_empty_validation(self):
+    def test_progress_key_not_empty_validation(self) -> None:
         """测试progress_key不能为空的验证"""
         with self.assertRaises((ValueError, TypeError)):
             DownloadEntry.initialize_progress_state("", "测试数据")
 
-    def test_return_type_compliance(self):
+    def test_return_type_compliance(self) -> None:
         """测试所有方法的返回类型合规性"""
         # render_download_button 返回 bool
         with patch("streamlit.button", return_value=False):
-            result = DownloadEntry.render_download_button(button_text="测试", button_key="test")
-            self.assertIsInstance(result, bool)
+            button_result = DownloadEntry.render_download_button(button_text="测试", button_key="test")
+            self.assertIsInstance(button_result, bool)
 
         # initialize_progress_state 返回 dict
-        result = DownloadEntry.initialize_progress_state("test_key", "测试数据")
-        self.assertIsInstance(result, dict)
+        state_result = DownloadEntry.initialize_progress_state("test_key", "测试数据")
+        self.assertIsInstance(state_result, dict)
 
         # start_background_download 返回 None
         with patch("zui.components.download_entry.submit_background_task"):
-            result = DownloadEntry.start_background_download(
+            background_result = DownloadEntry.start_background_download(
                 task_name="test", download_func=lambda: None, progress_key="test"
             )
-            self.assertIsNone(result)
+            self.assertIsNone(background_result)
 
         # start_threaded_download 返回 Thread
         with patch("threading.Thread") as mock_thread:
             mock_thread_instance = Mock()
             mock_thread.return_value = mock_thread_instance
-            result = DownloadEntry.start_threaded_download(
+            thread_result = DownloadEntry.start_threaded_download(
                 download_func=lambda: None, progress_key="test"
             )
-            self.assertEqual(result, mock_thread_instance)
+            self.assertEqual(thread_result, mock_thread_instance)
 
         # render_download_confirmation 返回 bool
         with patch("streamlit.button", return_value=True):
-            result = DownloadEntry.render_download_confirmation(
+            confirmation_result = DownloadEntry.render_download_confirmation(
                 title="测试", download_items=[], button_key="test"
             )
-            self.assertIsInstance(result, bool)
+            self.assertIsInstance(confirmation_result, bool)
 
         # update_download_history 返回 None
-        result = DownloadEntry.update_download_history("test_key", {})
-        self.assertIsNone(result)
+        history_result = DownloadEntry.update_download_history("test_key", {})
+        self.assertIsNone(history_result)
 
         # check_download_timeout 返回 bool
-        result = DownloadEntry.check_download_timeout("test_key", 300)
-        self.assertIsInstance(result, bool)
+        timeout_result = DownloadEntry.check_download_timeout("test_key", 300)
+        self.assertIsInstance(timeout_result, bool)
 
         # handle_download_retry 返回 bool
         with patch("time.sleep"):  # 避免实际等待
-            result = DownloadEntry.handle_download_retry("test_key", lambda: True, "测试数据")
-            self.assertIsInstance(result, bool)
+            retry_result = DownloadEntry.handle_download_retry("test_key", lambda: True, "测试数据")
+            self.assertIsInstance(retry_result, bool)
 
 
 if __name__ == "__main__":

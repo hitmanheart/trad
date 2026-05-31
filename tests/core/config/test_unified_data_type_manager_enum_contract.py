@@ -7,7 +7,7 @@ Purpose:
 - Keep this as a stable contract test; naming avoids migration-era wording.
 """
 
-from unittest.mock import Mock
+from typing import Any, cast
 
 import pytest
 
@@ -15,104 +15,92 @@ from share.types import DataType
 from zinfra.config.unified_data_type_manager import unified_data_type_manager
 
 
+def _normalize_type(input_type: object) -> DataType | None:
+    manager = cast(Any, unified_data_type_manager)
+    return cast(DataType | None, manager.normalize_type(input_type))
+
+
+def _enum_stub(enum_name: str, *, class_name: str = "DataTypeEnum") -> object:
+    return type(class_name, (), {"name": enum_name})()
+
+
 class TestUnifiedDataTypeManagerEnumContract:
     """Contract: normalize infra DataTypeEnum to share.types.DataType"""
 
-    def test_normalize_infra_data_type_enum_stock(self):
+    def test_normalize_infra_data_type_enum_stock(self) -> None:
         """Test recognizing infra.int_data.DataTypeEnum.STOCK"""
-        # Mock DataTypeEnum.STOCK
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'STOCK'
+        mock_enum = _enum_stub("STOCK")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result == DataType.STOCK
 
-    def test_normalize_infra_data_type_enum_fund(self):
+    def test_normalize_infra_data_type_enum_fund(self) -> None:
         """Test recognizing infra.int_data.DataTypeEnum.FUND"""
-        # Mock DataTypeEnum.FUND
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'FUND'
+        mock_enum = _enum_stub("FUND")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result == DataType.FUND_DATA
 
-    def test_normalize_infra_data_type_enum_index(self):
+    def test_normalize_infra_data_type_enum_index(self) -> None:
         """Test recognizing infra.int_data.DataTypeEnum.INDEX"""
-        # Mock DataTypeEnum.INDEX
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'INDEX'
+        mock_enum = _enum_stub("INDEX")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result == DataType.INDEX_DAILY
 
-    def test_normalize_infra_data_type_enum_news(self):
+    def test_normalize_infra_data_type_enum_news(self) -> None:
         """Test recognizing infra.int_data.DataTypeEnum.NEWS"""
-        # Mock DataTypeEnum.NEWS
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'NEWS'
+        mock_enum = _enum_stub("NEWS")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result == DataType.NEWS
 
-    def test_normalize_infra_data_type_enum_financial(self):
+    def test_normalize_infra_data_type_enum_financial(self) -> None:
         """Test recognizing infra.int_data.DataTypeEnum.FINANCIAL"""
-        # Mock DataTypeEnum.FINANCIAL
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'FINANCIAL'
+        mock_enum = _enum_stub("FINANCIAL")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result == DataType.STOCK_FUNDAMENTAL
 
-    def test_normalize_infra_data_type_enum_unknown(self):
+    def test_normalize_infra_data_type_enum_unknown(self) -> None:
         """Test unknown infra.int_data.DataTypeEnum value"""
-        # Mock unknown DataTypeEnum
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'DataTypeEnum'
-        mock_enum.name = 'UNKNOWN_TYPE'
+        mock_enum = _enum_stub("UNKNOWN_TYPE")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result is None
 
-    def test_normalize_non_data_type_enum_class(self):
+    def test_normalize_non_data_type_enum_class(self) -> None:
         """Test objects that are not DataTypeEnum class"""
-        # Mock enum from other class
-        mock_enum = Mock()
-        mock_enum.__class__.__name__ = 'OtherEnum'
-        mock_enum.name = 'STOCK'
+        mock_enum = _enum_stub("STOCK", class_name="OtherEnum")
 
-        result = unified_data_type_manager.normalize_type(mock_enum)
+        result = _normalize_type(mock_enum)
 
         assert result is None
 
-    def test_normalize_string_input(self):
+    def test_normalize_string_input(self) -> None:
         """String input normalization contract"""
         # Test string input
-        assert unified_data_type_manager.normalize_type("stock") == DataType.STOCK
-        assert unified_data_type_manager.normalize_type("fund") == DataType.FUND_DATA
-        assert unified_data_type_manager.normalize_type("index") == DataType.INDEX_DAILY
+        assert _normalize_type("stock") == DataType.STOCK
+        assert _normalize_type("fund") == DataType.FUND_DATA
+        assert _normalize_type("index") == DataType.INDEX_DAILY
 
-    def test_normalize_data_type_input(self):
+    def test_normalize_data_type_input(self) -> None:
         """DataType input normalization contract"""
         # Test DataType enum input
-        assert unified_data_type_manager.normalize_type(DataType.STOCK) == DataType.STOCK
-        assert unified_data_type_manager.normalize_type(DataType.FUND_DATA) == DataType.FUND_DATA
-        assert unified_data_type_manager.normalize_type(DataType.INDEX_DAILY) == DataType.INDEX_DAILY
+        assert _normalize_type(DataType.STOCK) == DataType.STOCK
+        assert _normalize_type(DataType.FUND_DATA) == DataType.FUND_DATA
+        assert _normalize_type(DataType.INDEX_DAILY) == DataType.INDEX_DAILY
 
 
 class TestDataTypeEnumIntegration:
     """Integration test: using real DataTypeEnum"""
 
-    def test_real_data_type_enum_integration(self):
+    def test_real_data_type_enum_integration(self) -> None:
         """Test integration with real DataTypeEnum"""
         pytest.skip("DataTypeEnum has been removed; legacy enum inputs are covered by mock class-name contract tests.")

@@ -60,3 +60,27 @@ def test_resolve_storage_rel_path_uses_global_versioned_stock_basic_name(monkeyp
     )
 
     assert out == "stock/basic/stock_basic_20260120.csv"
+
+
+def test_resolve_storage_rel_path_reuses_global_versioned_helper_for_macro(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = importlib.import_module("zservices.data.core.unified_download_core")
+
+    class _FakeDatetime:
+        @staticmethod
+        def now() -> _real_datetime:  # pragma: no cover
+            return _real_datetime(2026, 1, 20)
+
+    monkeypatch.setattr(mod, "datetime", _FakeDatetime)
+
+    core: Any = object.__new__(mod.UnifiedDataDownloadCore)
+    out = core._resolve_storage_rel_path(
+        data_type=DataType.MACRO,
+        storage_mode="global_versioned",
+        symbol="macro",
+        trade_date=None,
+    )
+
+    assert out == core._get_global_versioned_rel_path(data_type=DataType.MACRO)
+    assert out == "macro/20260120_macro.csv"

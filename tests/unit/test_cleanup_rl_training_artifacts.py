@@ -1,7 +1,8 @@
 """
 文件路径：tests/unit/test_cleanup_rl_training_artifacts.py
 文件名：test_cleanup_rl_training_artifacts.py
-文件职责：验证 RL 训练产物清理脚本不会把当前 incumbent registry 引用的 run 标成删除候选。
+文件职责：验证 RL 训练产物清理脚本不会把当前 incumbent registry 引用的 run 标成删除候选，
+且不会把 registry 内的历史 promotion_decision 说明串误当成当前锚点。
 """
 
 from __future__ import annotations
@@ -11,15 +12,21 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 from tools import cleanup_rl_training_artifacts as tool
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def test_cleanup_dry_run_keeps_incumbent_registry_run(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_cleanup_dry_run_keeps_only_current_incumbent_registry_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runs_dir = runtime_dir / "training_runs"
     incumbent_run = runs_dir / "rl_stable_current_incumbent"
@@ -80,18 +87,143 @@ def test_cleanup_dry_run_keeps_incumbent_registry_run(tmp_path: Path, monkeypatc
     receipt = json.loads(Path(stdout["receipt_path"]).read_text(encoding="utf-8"))
 
     assert "rl_stable_current_incumbent" in receipt["keep"]["run_ids_from_incumbent_registry"]
-    assert "rl_stable_20260426_072704_288" in receipt["keep"]["run_ids_from_incumbent_registry"]
+    assert "rl_stable_20260426_072704_288" not in receipt["keep"]["run_ids_from_incumbent_registry"]
     assert "rl_trend_20260419_034146_1044" in receipt["keep"]["run_ids_from_training_history"]
     assert str(incumbent_run.as_posix()) in receipt["keep"]["run_dirs"]
-    assert str(previous_incumbent_run.as_posix()) in receipt["keep"]["run_dirs"]
+    assert str(previous_incumbent_run.as_posix()) in receipt["delete"]["run_dirs"]
     assert str(history_run.as_posix()) in receipt["keep"]["run_dirs"]
     assert str(incumbent_run.as_posix()) not in receipt["delete"]["run_dirs"]
-    assert str(previous_incumbent_run.as_posix()) not in receipt["delete"]["run_dirs"]
     assert str(history_run.as_posix()) not in receipt["delete"]["run_dirs"]
     assert str(stale_run.as_posix()) in receipt["delete"]["run_dirs"]
 
 
-def test_cleanup_apply_only_run_dirs_leaves_tmp_files(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_cleanup_current_baseline_reset_ignores_history_docs_and_manual_compat_refs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runs_dir = runtime_dir / "training_runs"
+    incumbent_run = runs_dir / "rl_stable_current_incumbent"
+    history_run = runs_dir / "rl_trend_history_anchor"
+    docs_run = runs_dir / "rl_explorer_docs_anchor"
+    manual_run = runs_dir / "rl_opportunistic_manual_anchor"
+    stale_run = runs_dir / "rl_stable_stale_unreferenced"
+
+    for run_dir in (incumbent_run, history_run, docs_run, manual_run, stale_run):
+        run_dir.mkdir(parents=True)
+        (run_dir / "manifest.json").write_text("{}", encoding="utf-8")
+        os.utime(run_dir, (1000, 1000))
+
+    _write_json(
+        runtime_dir / "trader_rl_incumbent_registry.json",
+        {
+            "schema_version": 1,
+            "incumbents": {
+                "stable": {
+                    "artifact_id": "trader_rl_stable_current",
+                    "manifest_path": "/app/runtime_data/training_runs/rl_stable_current_incumbent/manifest.json",
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_dir / "training_history.json",
+        {
+            "items": [
+                {
+                    "run_id": "rl_trend_history_anchor",
+                    "manifest_path": "/app/runtime_data/training_runs/rl_trend_history_anchor/manifest.json",
+                }
+            ]
+        },
+    )
+    _write_json(
+        runtime_dir / "tmp" / "rl_high_budget_training_last.json",
+        {
+            "inner_batch_result_path": "runtime_data/tmp/rl_training_batch/manual_anchor.json",
+            "manifest_path": "/app/runtime_data/training_runs/rl_opportunistic_manual_anchor/manifest.json",
+        },
+    )
+    _write_json(
+        runtime_dir / "tmp" / "rl_training_batch" / "manual_anchor.json",
+        {
+            "mode": "formal",
+            "results_by_trader_type": {
+                "opportunistic": {
+                    "result": {"run_id": "rl_opportunistic_manual_anchor"}
+                }
+            },
+        },
+    )
+    docs = tmp_path / "docs" / "howto" / "rl_tmp_refs.md"
+    docs.parent.mkdir(parents=True, exist_ok=True)
+    docs.write_text(
+        "\n".join(
+            [
+                "`runtime_data/tmp/rl_training_batch/docs_anchor.json`",
+                "/app/runtime_data/training_runs/rl_explorer_docs_anchor/manifest.json",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    _write_json(
+        runtime_dir / "tmp" / "rl_training_batch" / "docs_anchor.json",
+        {
+            "mode": "formal",
+            "results_by_trader_type": {
+                "explorer": {
+                    "result": {"run_id": "rl_explorer_docs_anchor"}
+                }
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "cleanup_rl_training_artifacts.py",
+            "--runtime-dir",
+            str(runtime_dir),
+            "--keep-days",
+            "0",
+            "--keep-last-formal",
+            "0",
+            "--keep-last-smoke",
+            "0",
+            "--retention-profile",
+            "current_baseline_reset",
+        ],
+    )
+
+    assert tool.main() == 0
+    stdout = json.loads(capsys.readouterr().out)
+    receipt = json.loads(Path(stdout["receipt_path"]).read_text(encoding="utf-8"))
+
+    assert receipt["rules"]["retention_profile"] == "current_baseline_reset"
+    assert receipt["rules"]["keep_training_history_refs"] is False
+    assert receipt["rules"]["keep_manual_compat_tmp_refs"] is False
+    assert receipt["rules"]["keep_docs_pinned_tmp_refs"] is False
+
+    assert receipt["keep"]["run_ids_from_incumbent_registry"] == ["rl_stable_current_incumbent"]
+    assert "rl_trend_history_anchor" in receipt["keep"]["run_ids_from_training_history"]
+
+    assert str(incumbent_run.as_posix()) in receipt["keep"]["run_dirs"]
+    assert str(history_run.as_posix()) in receipt["delete"]["run_dirs"]
+    assert str(docs_run.as_posix()) in receipt["delete"]["run_dirs"]
+    assert str(manual_run.as_posix()) in receipt["delete"]["run_dirs"]
+    assert str(stale_run.as_posix()) in receipt["delete"]["run_dirs"]
+
+    assert receipt["keep"]["batch_files_from_docs"] == []
+    assert receipt["keep"]["batch_files_from_manual_compat"] == []
+
+
+def test_cleanup_apply_only_run_dirs_leaves_tmp_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     stale_run = runtime_dir / "training_runs" / "rl_stable_stale_unreferenced"
     stale_run.mkdir(parents=True)
@@ -133,8 +265,8 @@ def test_cleanup_apply_only_run_dirs_leaves_tmp_files(tmp_path: Path, monkeypatc
 
 def test_cleanup_dry_run_keeps_tmp_files_referenced_by_active_high_budget_and_docs(
     tmp_path: Path,
-    monkeypatch,
-    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     batch_dir = runtime_dir / "tmp" / "rl_training_batch"
@@ -242,8 +374,8 @@ def test_cleanup_dry_run_keeps_tmp_files_referenced_by_active_high_budget_and_do
 
 def test_cleanup_dry_run_reviews_progress_and_run_receipts_without_apply_deletion(
     tmp_path: Path,
-    monkeypatch,
-    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     progress_dir = runtime_dir / "tmp" / "rl_training_progress"
@@ -311,8 +443,8 @@ def test_cleanup_dry_run_reviews_progress_and_run_receipts_without_apply_deletio
 
 def test_cleanup_keeps_tmp_and_review_evidence_for_retained_run_ids(
     tmp_path: Path,
-    monkeypatch,
-    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     batch_dir = runtime_dir / "tmp" / "rl_training_batch"
@@ -454,8 +586,8 @@ def test_cleanup_keeps_tmp_and_review_evidence_for_retained_run_ids(
 
 def test_cleanup_reviews_only_ordinary_rl_run_receipt_candidates(
     tmp_path: Path,
-    monkeypatch,
-    capsys,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     receipts_dir = runtime_dir / "tmp" / "run_receipts"

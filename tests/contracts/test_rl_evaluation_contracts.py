@@ -9,6 +9,10 @@ Verify interface compatibility between RL evaluation components:
 5. Result aggregation contracts
 """
 
+from __future__ import annotations
+
+from typing import Any, TypedDict
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -21,8 +25,20 @@ from share.contracts.evaluation_contracts import (
 # Mock RLEvaluationEngine for testing purposes
 
 
+class EpisodeData(TypedDict, total=False):
+    actions: list[int]
+    rewards: list[float]
+    states: list[list[int]]
+
+
 class RLEvaluationResult:
-    def __init__(self, success, metrics, episode_returns, evaluation_time):
+    def __init__(
+        self,
+        success: bool,
+        metrics: dict[str, float],
+        episode_returns: list[float],
+        evaluation_time: float,
+    ) -> None:
         self.success = success
         self.metrics = metrics
         self.episode_returns = episode_returns
@@ -30,12 +46,12 @@ class RLEvaluationResult:
 
 
 class RLEvaluationEngine:
-    def calculate_sharpe_ratio(self, returns):
+    def calculate_sharpe_ratio(self, returns: pd.Series[Any]) -> float:
         import numpy as np
 
         return float(np.mean(returns) / (np.std(returns) + 1e-8))
 
-    def calculate_max_drawdown(self, returns):
+    def calculate_max_drawdown(self, returns: pd.Series[Any]) -> float:
         import numpy as np
 
         cumulative = np.cumsum(returns)
@@ -43,31 +59,35 @@ class RLEvaluationEngine:
         drawdown = cumulative - running_max
         return float(np.min(drawdown))
 
-    def calculate_var(self, returns, confidence_level=0.95):
+    def calculate_var(self, returns: pd.Series[Any], confidence_level: float = 0.95) -> float:
         import numpy as np
 
         return float(np.percentile(returns, (1 - confidence_level) * 100))
 
-    def calculate_cvar(self, returns, confidence_level=0.95):
+    def calculate_cvar(self, returns: pd.Series[Any], confidence_level: float = 0.95) -> float:
         import numpy as np
 
         var = self.calculate_var(returns, confidence_level)
         return float(np.mean(returns[returns <= var]))
 
-    def analyze_performance(self, portfolio_data):
+    def analyze_performance(self, portfolio_data: pd.DataFrame) -> dict[str, float]:
         return {"total_return": 0.1, "volatility": 0.15, "sharpe_ratio": 0.67, "max_drawdown": -0.2}
 
-    def compare_to_benchmark(self, portfolio_returns, benchmark_returns):
+    def compare_to_benchmark(
+        self,
+        portfolio_returns: pd.Series[Any],
+        benchmark_returns: pd.Series[Any],
+    ) -> dict[str, float]:
         return {"alpha": 0.05, "beta": 0.8, "information_ratio": 0.5, "tracking_error": 0.1}
 
-    def evaluate_episode(self, episode_data):
+    def evaluate_episode(self, episode_data: EpisodeData) -> dict[str, object]:
         return {
             "total_reward": sum(episode_data.get("rewards", [])),
             "episode_length": len(episode_data.get("actions", [])),
             "action_distribution": {},
         }
 
-    def evaluate_batch(self, episodes_data):
+    def evaluate_batch(self, episodes_data: list[EpisodeData]) -> dict[str, object]:
         rewards = [sum(ep.get("rewards", [])) for ep in episodes_data]
         return {
             "mean_reward": sum(rewards) / len(rewards),
@@ -76,7 +96,7 @@ class RLEvaluationEngine:
             "episode_stats": {},
         }
 
-    def validate_data(self, data):
+    def validate_data(self, data: object) -> bool:
         import pandas as pd
 
         if not isinstance(data, pd.DataFrame):
@@ -93,7 +113,7 @@ class RLEvaluationEngine:
 class TestRLEvaluationEngineContracts:
     """RL evaluation engine contract tests"""
 
-    def test_evaluation_config_contract(self):
+    def test_evaluation_config_contract(self) -> None:
         """Test evaluation config contract"""
         from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType
 
@@ -113,7 +133,7 @@ class TestRLEvaluationEngineContracts:
         assert config.reward_threshold is None
         assert config.return_episode_rewards is True
 
-    def test_evaluation_result_contract(self):
+    def test_evaluation_result_contract(self) -> None:
         """Test evaluation result contract"""
         result = RLEvaluationResult(
             success=True,
@@ -127,7 +147,7 @@ class TestRLEvaluationEngineContracts:
         assert hasattr(result, "metrics"), "Missing metrics attribute"
         assert hasattr(result, "episode_returns"), "Missing episode_returns attribute"
 
-    def test_metrics_calculation_contract(self):
+    def test_metrics_calculation_contract(self) -> None:
         """Test metrics calculation contract"""
         engine = RLEvaluationEngine()
 
@@ -143,7 +163,7 @@ class TestRLEvaluationEngineContracts:
         assert isinstance(drawdown, (int, float)), "Max drawdown should be numeric"
         assert drawdown <= 0, "Max drawdown should be negative or zero"
 
-    def test_performance_analysis_contract(self):
+    def test_performance_analysis_contract(self) -> None:
         """Test performance analysis contract"""
         engine = RLEvaluationEngine()
 
@@ -166,7 +186,7 @@ class TestRLEvaluationEngineContracts:
         for metric in expected_metrics:
             assert metric in analysis, f"Missing metric in analysis: {metric}"
 
-    def test_benchmark_comparison_contract(self):
+    def test_benchmark_comparison_contract(self) -> None:
         """Test benchmark comparison contract"""
         engine = RLEvaluationEngine()
 
@@ -184,7 +204,7 @@ class TestRLEvaluationEngineContracts:
         for field in expected_fields:
             assert field in comparison, f"Missing field in benchmark comparison: {field}"
 
-    def test_risk_metrics_contract(self):
+    def test_risk_metrics_contract(self) -> None:
         """Test risk metrics contract"""
         engine = RLEvaluationEngine()
 
@@ -201,12 +221,12 @@ class TestRLEvaluationEngineContracts:
         assert isinstance(cvar_95, (int, float)), "CVaR should be numeric"
         assert cvar_95 <= var_95, "CVaR should be less than or equal to VaR"
 
-    def test_episode_evaluation_contract(self):
+    def test_episode_evaluation_contract(self) -> None:
         """Test episode evaluation contract"""
         engine = RLEvaluationEngine()
 
         # Mock episode data
-        episode_data = {
+        episode_data: EpisodeData = {
             "actions": [0, 1, 0, 1, 2],
             "rewards": [0.1, -0.05, 0.2, 0.15, -0.1],
             "states": [[1, 2, 3], [2, 3, 4], [3, 4, 5], [4, 5, 6], [5, 6, 7]],
@@ -222,12 +242,12 @@ class TestRLEvaluationEngineContracts:
         for field in expected_fields:
             assert field in episode_result, f"Missing field in episode result: {field}"
 
-    def test_batch_evaluation_contract(self):
+    def test_batch_evaluation_contract(self) -> None:
         """Test batch evaluation contract"""
         engine = RLEvaluationEngine()
 
         # Mock multiple episodes data
-        episodes_data = [
+        episodes_data: list[EpisodeData] = [
             {"rewards": [0.1, 0.2, -0.1], "actions": [0, 1, 2]},
             {"rewards": [0.05, 0.15, 0.1], "actions": [1, 0, 1]},
             {"rewards": [-0.05, 0.25, 0.05], "actions": [2, 1, 0]},
@@ -243,7 +263,7 @@ class TestRLEvaluationEngineContracts:
         for field in expected_fields:
             assert field in batch_result, f"Missing field in batch result: {field}"
 
-    def test_data_validation_contract(self):
+    def test_data_validation_contract(self) -> None:
         """Test data validation contract"""
         engine = RLEvaluationEngine()
 
@@ -268,7 +288,7 @@ class TestRLEvaluationEngineContracts:
 
         assert not engine.validate_data(invalid_data), "Invalid data should fail validation"
 
-    def test_field_completeness_contract(self):
+    def test_field_completeness_contract(self) -> None:
         """Test field completeness (111 directory standard)"""
         config = EnhancedIndividualConfig()
 

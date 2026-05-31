@@ -4,6 +4,7 @@
 """
 
 import sys
+from typing import Any, cast
 
 sys.path.insert(0, "/app")
 
@@ -11,11 +12,11 @@ from zinfra.base.audit import generate_trace_id
 from zservices.data.data_operation_service import DataOperationService
 
 
-def test_ui_button():
+def test_ui_button() -> None:
     """测试UI按钮点击功能"""
 
     # 创建DataOperationService实例
-    data_service = DataOperationService(manager_name="test_data_operation")
+    data_service = cast(Any, DataOperationService)(manager_name="test_data_operation")
 
     # 测试UI按钮点击：获取近3年股票、基金、指数数据
     print("=== 测试UI按钮点击：获取近3年数据 ===")

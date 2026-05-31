@@ -39,6 +39,7 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
+from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
 
 SCHEMA_VERSION = "review_case_pack_v1"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
@@ -618,7 +619,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and (p / "trading_plan_default.json").exists()
+                if p.is_dir() and (p / FORMAL_DEFAULT_PLAN_FILE).exists()
             ]
         )
         if plan_root.exists()

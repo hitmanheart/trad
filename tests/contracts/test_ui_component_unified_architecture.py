@@ -8,6 +8,8 @@
 - 依赖注入支持
 """
 
+from typing import TypeAlias
+
 import pytest
 
 from share.interfaces.i_ui_component import IUIComponent
@@ -17,6 +19,13 @@ from zui.components.catalog_data_status_display import CatalogDataStatusDisplay
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent
 from zui.components.data_management.data_statistics import DataStatisticsComponent
+
+ComponentClass: TypeAlias = (
+    type[DataOperationsComponent]
+    | type[DataOverviewComponent]
+    | type[DataStatisticsComponent]
+    | type[CatalogDataStatusDisplay]
+)
 
 
 class TestUIComponentUnifiedArchitecture:
@@ -40,11 +49,11 @@ class TestUIComponentUnifiedArchitecture:
             page_name="test_page", user_id="test_user", session_data={"test_key": "test_value"}
         )
 
-    def test_base_ui_component_implements_interface(self):
+    def test_base_ui_component_implements_interface(self) -> None:
         """测试BaseUIComponent实现了IUIComponent接口"""
         assert issubclass(BaseUIComponent, IUIComponent)
 
-    def test_component_metadata_creation(self, sample_metadata):
+    def test_component_metadata_creation(self, sample_metadata: ComponentMetadata) -> None:
         """测试组件元数据创建"""
         assert sample_metadata.name == "test_component"
         assert sample_metadata.display_name == "测试组件"
@@ -53,7 +62,7 @@ class TestUIComponentUnifiedArchitecture:
         assert sample_metadata.dependencies == []
         assert sample_metadata.status == ComponentStatus.INACTIVE
 
-    def test_render_context_creation(self, sample_context):
+    def test_render_context_creation(self, sample_context: RenderContext) -> None:
         """测试渲染上下文创建"""
         assert sample_context.page_name == "test_page"
         assert sample_context.user_id == "test_user"
@@ -68,7 +77,7 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_implement_interface(self, component_class):
+    def test_components_implement_interface(self, component_class: ComponentClass) -> None:
         """测试所有组件都实现了IUIComponent接口"""
         assert issubclass(component_class, IUIComponent)
 
@@ -95,7 +104,7 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_metadata_consistency(self, component_class):
+    def test_components_metadata_consistency(self, component_class: ComponentClass) -> None:
         """测试组件元数据一致性"""
         component = component_class()
         metadata = component.metadata
@@ -120,7 +129,11 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_render_contract(self, component_class, sample_context):
+    def test_components_render_contract(
+        self,
+        component_class: ComponentClass,
+        sample_context: RenderContext,
+    ) -> None:
         """测试组件渲染契约"""
         component = component_class()
 
@@ -146,7 +159,7 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_dependency_validation(self, component_class):
+    def test_components_dependency_validation(self, component_class: ComponentClass) -> None:
         """测试组件依赖验证"""
         component = component_class()
 
@@ -163,7 +176,7 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_service_injection(self, component_class):
+    def test_components_service_injection(self, component_class: ComponentClass) -> None:
         """测试组件服务注入"""
         component = component_class()
 
@@ -186,7 +199,7 @@ class TestUIComponentUnifiedArchitecture:
             CatalogDataStatusDisplay,
         ],
     )
-    def test_components_activation_contract(self, component_class):
+    def test_components_activation_contract(self, component_class: ComponentClass) -> None:
         """测试组件激活契约"""
         component = component_class()
 
@@ -206,7 +219,7 @@ class TestUIComponentUnifiedArchitecture:
         component.deactivate()
         assert component.status == ComponentStatus.INACTIVE
 
-    def test_backward_compatibility(self):
+    def test_backward_compatibility(self) -> None:
         """测试向后兼容性"""
         # 测试旧版本构造函数调用方式仍然有效
         component = DataOperationsComponent()

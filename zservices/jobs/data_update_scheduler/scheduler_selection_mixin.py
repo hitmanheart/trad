@@ -15,6 +15,8 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
+
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
     DEFAULT_SIGNAL_OUTPUT_DIR,
@@ -255,9 +257,9 @@ class DataUpdateSchedulerSelectionMixin:
                 pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
-            default_plan_path = os.path.join(plan_dir, "trading_plan_default.json")
+            default_plan_path = os.path.join(plan_dir, FORMAL_DEFAULT_PLAN_FILE)
             if not os.path.exists(default_plan_path):
-                msg = f"missing trading_plan_default.json: {default_plan_path}"
+                msg = f"missing {FORMAL_DEFAULT_PLAN_FILE}: {default_plan_path}"
                 logger.error(f"[{trace_id}] {msg}")
                 task.error_message = "missing_trading_plan_default"
                 task.metadata["signal_generation"] = {
@@ -271,7 +273,7 @@ class DataUpdateSchedulerSelectionMixin:
                 with open(default_plan_path, encoding="utf-8") as f:
                     default_plan = json.load(f)
             except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
-                msg = f"load trading_plan_default.json failed: {exc}"
+                msg = f"load {FORMAL_DEFAULT_PLAN_FILE} failed: {exc}"
                 logger.error(f"[{trace_id}] {msg}", exc_info=True)
                 task.error_message = "load_trading_plan_default_failed"
                 task.metadata["signal_generation"] = {
@@ -325,7 +327,7 @@ class DataUpdateSchedulerSelectionMixin:
                 for name in sorted(os.listdir(plan_dir)):
                     if not (name.startswith("trading_plan_") and name.endswith(".json")):
                         continue
-                    if name == "trading_plan_default.json":
+                    if name == FORMAL_DEFAULT_PLAN_FILE:
                         continue
                     if name.startswith("trading_plan_baseline_") or name.startswith(
                         "trading_plan_governed_"

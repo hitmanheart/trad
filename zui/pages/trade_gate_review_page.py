@@ -18,6 +18,7 @@ from typing import Any
 
 import streamlit as st
 
+from zservices.trading.trading_plan_generation_shared import _legacy_baseline_plan_file_name_for
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 
@@ -56,7 +57,7 @@ def _plan_file_name_for(trader_type: str) -> str:
 
 
 def _baseline_plan_file_name_for(trader_type: str) -> str:
-    return f"trading_plan_baseline_{trader_type}.json"
+    return _legacy_baseline_plan_file_name_for(trader_type)
 
 
 class TradeGateReviewPage(ZBasePage):
@@ -119,9 +120,13 @@ class TradeGateReviewPage(ZBasePage):
             cols = st.columns(3)
             cols[0].metric("canonical存在", "是" if canonical_path.exists() else "否")
             cols[1].metric("canonical是否governed", "是" if governed_flag is True else "否/未知")
-            cols[2].metric("baseline备份存在", "是" if baseline_path.exists() else "否")
+            cols[2].metric("legacy baseline备份存在", "是" if baseline_path.exists() else "否")
             if generator_id:
                 st.caption(f"generator_id: {generator_id}")
+            st.caption(
+                "当前本页 baseline 对照仍读取旧命名 legacy baseline 备份；"
+                "fix-yj-1 的 baseline/final/default 三文件正式语义后续在交易计划页统一展示。"
+            )
 
             c1, c2 = st.columns(2)
             with c1:

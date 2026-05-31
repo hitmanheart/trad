@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 
 
@@ -83,12 +82,13 @@ def _build_view_plan_from_raw_plan(
     _load_strategy_quality_snapshot = svc._load_strategy_quality_snapshot
 
     diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
+    plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
+    generated_at = str(plan_metadata.get("generated_at") or "").strip() or "生成时间缺失"
     review_memory = _load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = _load_strategy_quality_snapshot(as_of_date=str(as_of_date))
     return {
         "date": str(as_of_date),
-        # UI 展示用时间戳（不代表 SSOT 字段）；真实生成元信息在 _source.plan_metadata。
-        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "generated_at": generated_at,
         "market_env": _market_env_display_from_diagnostics(diagnostics),
         "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),
         "local_market_data_preflight": _local_market_data_preflight_display_from_diagnostics(diagnostics),
@@ -109,7 +109,7 @@ def _build_view_plan_from_raw_plan(
         "strategy_quality": strategy_quality if isinstance(strategy_quality, dict) else {},
         "_source": {
             "plan_path": str(plan_path or ""),
-            "plan_metadata": raw_plan.get("plan_metadata") or {},
+            "plan_metadata": plan_metadata,
             "review_memory_path": str(review_memory.get("_snapshot_path") or "") if isinstance(review_memory, dict) else "",
             "strategy_quality_path": str(strategy_quality.get("_snapshot_path") or "") if isinstance(strategy_quality, dict) else "",
         },

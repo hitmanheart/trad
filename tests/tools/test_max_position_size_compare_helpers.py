@@ -17,16 +17,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
+
+import pytest
 
 import zservices.trading.max_position_size_offline_compare_service as tool
 
 
-def test_load_or_build_offline_eval_report_reuses_cache(tmp_path, monkeypatch) -> None:
+def test_load_or_build_offline_eval_report_reuses_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(tool.OFF_EVAL_CACHE_ROOT_ENV, raising=False)
     calls: list[dict[str, object]] = []
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, object]:
         calls.append(dict(kwargs))
         return {"results": {}, "notes": ["source=fake"]}
 
@@ -66,15 +69,20 @@ def test_load_or_build_offline_eval_report_reuses_cache(tmp_path, monkeypatch) -
     )
     assert cache_path.exists()
     obj = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert any("off-eval cache" in str(x) for x in (obj.get("notes") or []))
+    assert isinstance(obj, dict)
+    notes = cast(list[object], obj.get("notes") or [])
+    assert any("off-eval cache" in str(note) for note in notes)
 
 
-def test_load_or_build_offline_eval_report_separates_position_size_cache(tmp_path, monkeypatch) -> None:
+def test_load_or_build_offline_eval_report_separates_position_size_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(tool.OFF_EVAL_CACHE_ROOT_ENV, raising=False)
     calls: list[dict[str, object]] = []
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, object]:
         calls.append(dict(kwargs))
         return {"results": {}, "notes": [f"plan_root={kwargs.get('plan_root')}"]}
 
@@ -123,12 +131,15 @@ def test_load_or_build_offline_eval_report_separates_position_size_cache(tmp_pat
     assert path_a != path_b
 
 
-def test_load_or_build_offline_eval_report_prefers_env_cache_root(tmp_path, monkeypatch) -> None:
+def test_load_or_build_offline_eval_report_prefers_env_cache_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     override_root = tmp_path / "fast_off_eval_cache"
     monkeypatch.setenv(tool.OFF_EVAL_CACHE_ROOT_ENV, str(override_root))
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: Any) -> dict[str, object]:
         return {"results": {}, "notes": [f"plan_root={kwargs.get('plan_root')}"]}
 
     monkeypatch.setattr(tool, "generate_trading_plan_offline_evaluation_report", _fake_report)

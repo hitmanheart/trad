@@ -6,7 +6,7 @@
 import logging
 from datetime import datetime
 from threading import Lock
-from typing import Any
+from typing import Any, TypeVar
 
 from share.interfaces import IUnifiedServiceFactory
 
@@ -23,6 +23,8 @@ SERVICE_HEALTH_CHECK_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+TService = TypeVar("TService", bound="ServiceGovernanceBase")
+
 
 class ServiceGovernanceBase:
     """服务治理基类
@@ -30,7 +32,7 @@ class ServiceGovernanceBase:
     所有服务都应该继承此基类，以获得统一的治理能力。
     """
 
-    def __init__(self, service_name: str, config_manager=None):
+    def __init__(self, service_name: str, config_manager: Any | None = None) -> None:
         self.service_name = service_name
         # 如果没有传入 config_manager，则创建默认的 UnifiedConfigManager
         if config_manager is None:
@@ -111,7 +113,7 @@ class ServiceGovernanceBase:
 class ServiceRegistry:
     """服务注册表"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._services: dict[str, ServiceGovernanceBase] = {}
         self._service_configs: dict[str, dict[str, Any]] = {}
         self._lock = Lock()
@@ -225,7 +227,7 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
     提供统一的服务创建、注册和管理机制。
     """
 
-    def __init__(self, config_manager=None):
+    def __init__(self, config_manager: Any | None = None) -> None:
         self.config_manager = config_manager
         self.registry = ServiceRegistry()
         self.logger = logging.getLogger("ServiceGovernanceFactory")
@@ -296,6 +298,27 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
     def get_registry(self) -> ServiceRegistry:
         """获取注册表（契约方法）。"""
         return self.registry
+
+    def get_service_instance(
+        self,
+        service_class: type[TService],
+        service_name: str,
+        service_config: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> TService:
+        """获取服务实例；不存在时按统一工厂契约创建并注册。"""
+        existing = self.get_service(service_name)
+        if isinstance(existing, service_class):
+            return existing
+
+        service = self.create_service(service_class, service_name, service_config, **kwargs)
+        if not isinstance(service, service_class):
+            raise TypeError(f"Created service does not match {service_class!r}: {service!r}")
+        return service
+
+    def list_services(self) -> list[str]:
+        """列出已注册服务名称（统一工厂契约方法）。"""
+        return self.registry.list_services()
 
     def health_check_all(self) -> dict[str, dict[str, Any]]:
         """检查所有服务健康状态（契约方法）。"""

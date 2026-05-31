@@ -18,7 +18,7 @@ from share.contracts.symbol_service_contracts import (
 class TestSymbolServiceContracts:
     """契约测试：验证接口定义的完整性和一致性"""
 
-    def test_symbol_type_enum_completeness(self):
+    def test_symbol_type_enum_completeness(self) -> None:
         """测试SymbolType枚举完整性"""
         # 验证枚举值存在
         assert hasattr(SymbolType, "STOCK")
@@ -30,7 +30,7 @@ class TestSymbolServiceContracts:
         assert SymbolType.INDEX.value == "index"
         assert SymbolType.ALL.value == "all"
 
-    def test_symbol_service_config_fields(self):
+    def test_symbol_service_config_fields(self) -> None:
         """测试SymbolServiceConfig数据类字段"""
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
@@ -48,7 +48,7 @@ class TestSymbolServiceContracts:
         assert config.filter_st_stocks is True
         assert config.config_manager is None
 
-    def test_symbol_result_fields(self):
+    def test_symbol_result_fields(self) -> None:
         """测试SymbolResult数据类字段"""
         # 创建测试实例
         result = SymbolResult(
@@ -73,7 +73,7 @@ class TestSymbolServiceContracts:
         assert result.source == "test_source"
         assert result.cached is False
 
-    def test_unified_symbol_service_interface_methods(self):
+    def test_unified_symbol_service_interface_methods(self) -> None:
         """测试 IUnifiedSymbolService 接口方法签名"""
         # 验证抽象方法存在
         assert hasattr(IUnifiedSymbolService, "get_stock_symbols")
@@ -87,7 +87,7 @@ class TestSymbolServiceContracts:
 
         assert issubclass(IUnifiedSymbolService, ABC)
 
-    def test_symbol_result_consistency(self):
+    def test_symbol_result_consistency(self) -> None:
         """测试 SymbolResult 数据一致性约定"""
         # 测试符号数量与列表长度一致
         symbols = ["000001", "000002", "000003"]
@@ -101,7 +101,7 @@ class TestSymbolServiceContracts:
 
         assert len(result.symbols) == result.total_count
 
-    def test_config_default_values(self):
+    def test_config_default_values(self) -> None:
         """测试配置默认值"""
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
@@ -113,7 +113,7 @@ class TestSymbolServiceContracts:
         assert config.filter_st_stocks is False
         assert config.config_manager is not None
 
-    def test_error_handling_contracts(self):
+    def test_error_handling_contracts(self) -> None:
         """测试错误处理约定"""
         # 测试空结果的标准格式
         empty_result = SymbolResult(

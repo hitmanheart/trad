@@ -9,27 +9,34 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from typing import Any
 
 
 class _LoggerStub:
-    def info(self, *args, **kwargs) -> None:
+    def info(self, *args: object, **kwargs: object) -> None:
         return None
 
 
-def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path) -> None:
+def _as_dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Path) -> None:
     from zservices.jobs.data_update_scheduler import scheduler_trader_plan_export as m
 
     calls: list[dict[str, object]] = []
 
     def _fake_generate_trading_plan_for_date(
         *,
-        as_of_date,
-        trader_types,
-        account_config,
-        output_dir,
-        plan_inputs,
-        prefer_governed_output,
+        as_of_date: str,
+        trader_types: list[str] | None,
+        account_config: dict[str, Any],
+        output_dir: str | None,
+        plan_inputs: dict[str, Any],
+        prefer_governed_output: bool,
     ) -> None:
+        _ = (account_config, output_dir, prefer_governed_output)
         calls.append(
             {
                 "as_of_date": as_of_date,
@@ -80,19 +87,13 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path) -> 
 
     assert calls[0]["trader_types"] is None
     assert calls[1]["trader_types"] == ["trend"]
-    trend_plan_inputs = calls[1]["plan_inputs"] if isinstance(calls[1]["plan_inputs"], dict) else {}
-    default_payload = trend_plan_inputs.get("default") if isinstance(trend_plan_inputs.get("default"), dict) else {}
-    portfolio_context = (
-        default_payload.get("portfolio_context")
-        if isinstance(default_payload.get("portfolio_context"), dict)
-        else {}
-    )
-    snapshot = (
-        portfolio_context.get("seat_state_snapshot")
-        if isinstance(portfolio_context.get("seat_state_snapshot"), dict)
-        else {}
-    )
+    trend_plan_inputs = _as_dict(calls[1].get("plan_inputs"))
+    default_payload = _as_dict(trend_plan_inputs.get("default"))
+    portfolio_context = _as_dict(default_payload.get("portfolio_context"))
+    snapshot = _as_dict(portfolio_context.get("seat_state_snapshot"))
     assert snapshot.get("as_of_date") == "2026-01-30"
-    assert float((((snapshot.get("seats") or {}).get("trend") or {}).get("approved_buying_power")) or 0.0) == 12000.0
+    seats = _as_dict(snapshot.get("seats"))
+    trend_seat = _as_dict(seats.get("trend"))
+    assert float(trend_seat.get("approved_buying_power") or 0.0) == 12000.0
     assert str(tmp_path / "trading_plan_default.json") in plan_files
     assert str(tmp_path / "trading_plan_trend.json") in plan_files

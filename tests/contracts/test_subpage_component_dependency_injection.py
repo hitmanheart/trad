@@ -1,16 +1,15 @@
-# mypy: ignore-errors
 """
 SubPageComponent 依赖注入契约测试
 
 验证所有SubPageComponent 子类的依赖注入机制是否正确工作，确保服务注册、获取和依赖验证功能的一致性。
 """
 
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
-from share.contracts.ui_components import RenderContext
-from share.types.ui_types import ComponentMetadata
+from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent
 from zui.components.data_management.data_statistics import DataStatisticsComponent
@@ -19,7 +18,7 @@ from zui.components.data_management.data_statistics import DataStatisticsCompone
 class TestSubPageComponentDependencyInjection:
     """SubPageComponent 依赖注入契约测试"""
 
-    def create_mock_render_context(self, services: dict | None = None) -> RenderContext:
+    def create_mock_render_context(self, services: dict[str, Any] | None = None) -> RenderContext:
         """创建模拟RenderContext"""
         if services is None:
             services = {}

@@ -19,7 +19,7 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 class TestEvaluationConfig:
     """评估配置测试"""
 
-    def test_config_creation(self):
+    def test_config_creation(self) -> None:
         """测试配置创建"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.SSOT,
@@ -41,7 +41,7 @@ class TestEvaluationConfig:
         assert isinstance(config.evaluator_specific_config, dict)
         assert isinstance(config.metadata, dict)
 
-    def test_config_with_custom_values(self):
+    def test_config_with_custom_values(self) -> None:
         """测试带自定义值的配置"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.BACKTEST,
@@ -60,7 +60,7 @@ class TestEvaluationConfig:
         assert config.evaluator_specific_config["custom_param"] == "value"
         assert config.metadata["source"] == "test"
 
-    def test_enum_validation(self):
+    def test_enum_validation(self) -> None:
         """测试枚举值验证"""
         # 有效的枚举值
         config = EvaluationConfig(
@@ -78,7 +78,7 @@ class TestEvaluationConfig:
 class TestEvaluationResult:
     """评估结果测试"""
 
-    def test_default_initialization(self):
+    def test_default_initialization(self) -> None:
         """测试默认初始化"""
         result = EvaluationResult(
             evaluator_type=EvaluatorType.SSOT, evaluation_mode=EvaluationMode.TRAINING
@@ -96,7 +96,7 @@ class TestEvaluationResult:
         assert result.warnings == []
         assert result.metadata == {}
 
-    def test_nested_metrics_initialization(self):
+    def test_nested_metrics_initialization(self) -> None:
         """测试嵌套指标初始化"""
         result = EvaluationResult(
             evaluator_type=EvaluatorType.BACKTEST,
@@ -121,7 +121,7 @@ class TestEvaluationResult:
 class TestEvaluationRequest:
     """评估请求测试"""
 
-    def test_datetime_serialization(self):
+    def test_datetime_serialization(self) -> None:
         """测试日期时间序列化"""
         config = EvaluationConfig(
             evaluator_type=EvaluatorType.UNIFIED,
@@ -145,7 +145,7 @@ class TestEvaluationRequest:
 class TestEvaluationResponse:
     """评估响应测试"""
 
-    def test_basic_initialization(self):
+    def test_basic_initialization(self) -> None:
         """测试基础初始化"""
         result = EvaluationResult(
             evaluator_type=EvaluatorType.BACKTEST,
@@ -164,7 +164,7 @@ class TestEvaluationResponse:
         assert response.processing_time == 0.0
         assert response.status == "completed"
 
-    def test_success_detection(self):
+    def test_success_detection(self) -> None:
         """测试成功检测"""
         # 成功的结果
         success_result = EvaluationResult(
@@ -202,7 +202,7 @@ class TestEvaluationResponse:
 class TestContractConsistency:
     """契约一致性测试"""
 
-    def test_evaluator_type_consistency(self):
+    def test_evaluator_type_consistency(self) -> None:
         """测试评估器类型一致性"""
         # 验证所有评估器类型都有对应的字符串值
         expected_types = {
@@ -217,7 +217,7 @@ class TestContractConsistency:
             f"评估器类型不匹配: 期望 {expected_types}, 实际 {actual_types}"
         )
 
-    def test_evaluation_mode_consistency(self):
+    def test_evaluation_mode_consistency(self) -> None:
         """测试评估模式一致性"""
         # 验证所有评估模式都有对应的字符串值
         expected_modes = {
@@ -240,7 +240,7 @@ class TestContractConsistency:
             f"评估模式不匹配: 期望 {expected_modes}, 实际 {actual_modes}"
         )
 
-    def test_metrics_field_consistency(self):
+    def test_metrics_field_consistency(self) -> None:
         """测试指标字段一致性"""
         # 创建完整的评估结果但不存储到变量中，因为我们只需要检查字段
         _ = EvaluationResult(

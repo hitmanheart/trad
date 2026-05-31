@@ -7,18 +7,78 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight import style_fit_shadow_report_service
 from zservices.preflight.style_fit_shadow_report_service import generate_style_fit_shadow_report
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_history(tmp_path: Path, monkeypatch) -> None:
+def _supervised_model_loader(
+    *,
+    models: dict[str, object],
+    manifest_path: str,
+) -> Callable[..., dict[str, Any]]:
+    def _loader(**_kwargs: object) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "manifest_path": manifest_path,
+            "models": models,
+            "errors": {},
+        }
+
+    return _loader
+
+
+def _score_by_symbol_loader(score_by_symbol: dict[str, float]) -> Callable[..., dict[str, Any]]:
+    def _loader(**kwargs: object) -> dict[str, Any]:
+        score = score_by_symbol[str(kwargs["symbol"])]
+        return {
+            "score": score,
+            "raw_score": score,
+            "raw_percentile": score,
+            "score_calibration_mode": "empirical_quantile_v1",
+            "score_source": "supervised_shadow_model",
+            "model_path": f"models/style_fit_shadow_supervised/{kwargs['trader_type']}.pkl",
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        }
+
+    return _loader
+
+
+def _constant_supervised_score_loader(
+    *,
+    score: float,
+    raw_score: float,
+    raw_percentile: float,
+    model_path: str,
+) -> Callable[..., dict[str, Any]]:
+    def _loader(**_kwargs: object) -> dict[str, Any]:
+        return {
+            "score": score,
+            "raw_score": raw_score,
+            "raw_percentile": raw_percentile,
+            "score_calibration_mode": "empirical_quantile_v1",
+            "score_source": "supervised_shadow_model",
+            "model_path": model_path,
+            "label_version": "style_fit_shadow_label_trader_aligned_v1",
+        }
+
+    return _loader
+
+
+def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = input_root
 
@@ -32,25 +92,15 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
     monkeypatch.setattr(
         style_fit_shadow_report_service,
         "_load_supervised_shadow_models",
-        lambda *, input_root, registry_meta: {
-            "status": "ok",
-            "manifest_path": "runtime_data/style_fit_shadow_supervised/selector_v20260416.json",
-            "models": {"stable": object(), "trend": object(), "opportunistic": object(), "explorer": object()},
-            "errors": {},
-        },
+        _supervised_model_loader(
+            models={"stable": object(), "trend": object(), "opportunistic": object(), "explorer": object()},
+            manifest_path="runtime_data/style_fit_shadow_supervised/selector_v20260416.json",
+        ),
     )
     monkeypatch.setattr(
         style_fit_shadow_report_service,
         "_predict_supervised_style_fit_score",
-        lambda **kwargs: {
-            "score": score_by_symbol[str(kwargs["symbol"])],
-            "raw_score": score_by_symbol[str(kwargs["symbol"])],
-            "raw_percentile": score_by_symbol[str(kwargs["symbol"])],
-            "score_calibration_mode": "empirical_quantile_v1",
-            "score_source": "supervised_shadow_model",
-            "model_path": f"models/style_fit_shadow_supervised/{kwargs['trader_type']}.pkl",
-            "label_version": "style_fit_shadow_label_trader_aligned_v1",
-        },
+        _score_by_symbol_loader(score_by_symbol),
     )
 
     _write_json(
@@ -420,7 +470,10 @@ def test_generate_style_fit_shadow_report_auto_binds_matching_supervised_shadow_
     assert out["summary"]["style_fit_source_mode"] == "supervised"
 
 
-def test_generate_style_fit_shadow_report_prefers_supervised_model_scores(tmp_path: Path, monkeypatch) -> None:
+def test_generate_style_fit_shadow_report_prefers_supervised_model_scores(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     input_root = tmp_path / "runtime_data"
     output_root = input_root
 
@@ -467,25 +520,20 @@ def test_generate_style_fit_shadow_report_prefers_supervised_model_scores(tmp_pa
     monkeypatch.setattr(
         style_fit_shadow_report_service,
         "_load_supervised_shadow_models",
-        lambda *, input_root, registry_meta: {
-            "status": "ok",
-            "manifest_path": "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json",
-            "models": {"opportunistic": object()},
-            "errors": {},
-        },
+        _supervised_model_loader(
+            models={"opportunistic": object()},
+            manifest_path="runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json",
+        ),
     )
     monkeypatch.setattr(
         style_fit_shadow_report_service,
         "_predict_supervised_style_fit_score",
-        lambda **kwargs: {
-            "score": 0.81,
-            "raw_score": 0.07,
-            "raw_percentile": 0.81,
-            "score_calibration_mode": "empirical_quantile_v1",
-            "score_source": "supervised_shadow_model",
-            "model_path": "models/style_fit_shadow_supervised/opportunistic.pkl",
-            "label_version": "style_fit_shadow_label_trader_aligned_v1",
-        },
+        _constant_supervised_score_loader(
+            score=0.81,
+            raw_score=0.07,
+            raw_percentile=0.81,
+            model_path="models/style_fit_shadow_supervised/opportunistic.pkl",
+        ),
     )
 
     out = generate_style_fit_shadow_report(input_root=input_root, output_root=output_root, write=False)

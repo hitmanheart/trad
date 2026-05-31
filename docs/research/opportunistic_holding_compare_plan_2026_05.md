@@ -1,6 +1,6 @@
 # 文件路径：docs/research/opportunistic_holding_compare_plan_2026_05.md
 # 文件名：opportunistic_holding_compare_plan_2026_05.md
-# 文件职责：梳理 opportunistic 当前正式持有/止盈链路，与 fix-celue-1 的历史结论做差异对照，并定义最小 compare 方案。
+# 文件职责：梳理 opportunistic 当前正式持有/止盈链路，与 `docs/archive/fix-celue-1-archive.md` 的历史结论做差异对照，并定义最小 compare 方案。
 
 # opportunistic 正式持有/止盈最小 compare 方案
 
@@ -12,7 +12,7 @@
    - `TradingPolicy`
    - `ExitPolicy`
    - `order builder`
-3. `fix-celue-1.md` 的早期历史结论曾写成：opportunistic 更像 `5-10` 天短打；但这条表述后续已被补充只读统计收紧。
+3. `docs/archive/fix-celue-1-archive.md` 的早期历史结论曾写成：opportunistic 更像 `5-10` 天短打；但这条表述后续已被补充只读统计收紧。
 4. 当前正式系统却主要用统一账户层止盈/止损与卖出预算约束管理 opportunistic，天然更偏“统一治理”，不是“机会席位单独快进快出”。
 5. 因此第一轮不该直接改 trader 类，也不该同时混改 RL、TradingPolicy、ExitPolicy。最小 compare 应先只动 **TradingPolicy 的 opportunistic 卖出节奏解释层 / 候选层**，验证“哪些票真的适合更快兑现”，而不是先假设“统一短持有更优”。
 
@@ -21,7 +21,7 @@
 不是泛泛地问“opportunistic 怎么加强”，而是具体问：
 
 - 当前正式 opportunistic 的持有/止盈是谁决定的；
-- 它为什么和 `fix-celue-1.md` 早期“`5-10` 天短打”表述不一致；
+- 它为什么和 `docs/archive/fix-celue-1-archive.md` 早期“`5-10` 天短打”表述不一致；
 - 下一步最小 compare 应该落在哪一层。
 
 ## 2. 反脑裂调研结论
@@ -120,7 +120,7 @@ RL 信号出来后，至少还会过两层：
 
 ## 4. 与 fix-celue-1 的关键冲突
 
-`fix-celue-1.md` 的早期历史只读结论曾写成：
+`docs/archive/fix-celue-1-archive.md` 的早期历史只读结论曾写成：
 
 - opportunistic 最适合：
   - `hold_5`
@@ -351,7 +351,7 @@ candidate 只做一条候选：
 当前不建议：
 
 - 直接改 `config/system/trading_policy_config.json`
-- 直接写回 `fix-celue-1.md` 为正式规则
+- 直接写回归档总文档 `docs/archive/fix-celue-1-archive.md` 冒充正式规则
 - 直接把 opportunistic 改成新的正式卖出语义
 
 ### 9.1 当前最推荐的最小落地入口

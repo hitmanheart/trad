@@ -7,14 +7,39 @@
 from __future__ import annotations
 
 import json
+import ssl
+import urllib.request
+from collections.abc import Callable
 from pathlib import Path
+from types import TracebackType
+from typing import Any
+
+import pytest
 
 import zservices.review.cloud_review_auto_service as auto_mod
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _payload_loader(payload: dict[str, Any]) -> Callable[..., dict[str, Any]]:
+    def _loader(**_kwargs: object) -> dict[str, Any]:
+        return payload
+
+    return _loader
+
+
+def _post_response_loader(
+    payload: dict[str, Any],
+    raw: str = "{}",
+    status_code: int = 200,
+) -> Callable[..., tuple[int, dict[str, Any], str]]:
+    def _loader(**_kwargs: object) -> tuple[int, dict[str, Any], str]:
+        return status_code, payload, raw
+
+    return _loader
 
 
 def test_build_openai_responses_url_accepts_root_or_v1_base_url() -> None:
@@ -23,35 +48,48 @@ def test_build_openai_responses_url_accepts_root_or_v1_base_url() -> None:
     assert auto_mod._build_openai_responses_url("https://api.example.com/v1/") == "https://api.example.com/v1/responses"
 
 
-def test_post_openai_responses_ignores_environment_proxy(monkeypatch) -> None:
+def test_post_openai_responses_ignores_environment_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
 
     class _FakeResponse:
         status = 200
 
-        def __enter__(self):
+        def __enter__(self) -> _FakeResponse:
             return self
 
-        def __exit__(self, exc_type, exc, tb) -> None:
+        def __exit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            tb: TracebackType | None,
+        ) -> None:
             return None
 
         def read(self) -> bytes:
             return b'{"output":[]}'
 
     class _FakeOpener:
-        def open(self, req, timeout):
+        def open(self, req: urllib.request.Request, timeout: int) -> _FakeResponse:
             captured["url"] = req.full_url
             captured["timeout"] = timeout
             return _FakeResponse()
 
-    def _fake_proxy_handler(proxies=None):
+    def _fake_proxy_handler(proxies: dict[str, str] | None = None) -> object:
         captured["proxies"] = proxies
         return object()
 
+    def _fake_https_handler(context: ssl.SSLContext | None = None) -> object:
+        captured["context"] = context
+        return object()
+
+    def _fake_build_opener(*handlers: object) -> _FakeOpener:
+        captured["handler_count"] = len(handlers)
+        return _FakeOpener()
+
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
-    monkeypatch.setattr(auto_mod.urllib.request, "ProxyHandler", _fake_proxy_handler)
-    monkeypatch.setattr(auto_mod.urllib.request, "HTTPSHandler", lambda context=None: object())
-    monkeypatch.setattr(auto_mod.urllib.request, "build_opener", lambda *handlers: _FakeOpener())
+    monkeypatch.setattr(urllib.request, "ProxyHandler", _fake_proxy_handler)
+    monkeypatch.setattr(urllib.request, "HTTPSHandler", _fake_https_handler)
+    monkeypatch.setattr(urllib.request, "build_opener", _fake_build_opener)
 
     status_code, payload, raw = auto_mod._post_openai_responses(
         base_url="https://api.example.com/v1",
@@ -68,7 +106,10 @@ def test_post_openai_responses_ignores_environment_proxy(monkeypatch) -> None:
     assert captured["proxies"] == {}
 
 
-def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Path, monkeypatch) -> None:
+def test_run_cloud_review_auto_writes_formal_last_and_trims_history(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
     monkeypatch.setenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", "sk-test")
@@ -109,7 +150,7 @@ def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Pa
     monkeypatch.setattr(
         auto_mod,
         "generate_cloud_review_payload",
-        lambda **kwargs: {
+        _payload_loader({
             "status": "ok",
             "as_of_date": "2026-04-03",
             "review_scene": "governance_case",
@@ -121,13 +162,12 @@ def test_run_cloud_review_auto_writes_formal_last_and_trims_history(tmp_path: Pa
             "producer_task_type": "review_case_pack",
             "prompt_bundle": {"system_prompt": "sys", "user_prompt": "usr"},
             "review_request": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         auto_mod,
         "_post_openai_responses",
-        lambda **kwargs: (
-            200,
+        _post_response_loader(
             {
                 "output": [
                     {
@@ -210,7 +250,10 @@ def test_run_cloud_review_auto_fail_closed_when_auto_send_disabled(tmp_path: Pat
     assert not (runtime_root / "review" / "cloud_review_last.json").exists()
 
 
-def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path, monkeypatch) -> None:
+def test_run_cloud_review_auto_accepts_realistic_model_json_shape(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
     monkeypatch.setenv("CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY", "sk-test")
@@ -238,18 +281,17 @@ def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path
     monkeypatch.setattr(
         auto_mod,
         "generate_cloud_review_payload",
-        lambda **kwargs: {
+        _payload_loader({
             "status": "ok",
             "as_of_date": "2026-04-03",
             "prompt_bundle": {"system_prompt": "sys", "user_prompt": "usr"},
             "review_request": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         auto_mod,
         "_post_openai_responses",
-        lambda **kwargs: (
-            200,
+        _post_response_loader(
             {
                 "output": [
                     {
@@ -291,7 +333,10 @@ def test_run_cloud_review_auto_accepts_realistic_model_json_shape(tmp_path: Path
     assert (runtime_root / "review" / "cloud_review_last.json").exists()
 
 
-def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(tmp_path: Path, monkeypatch) -> None:
+def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     cfg_path = runtime_root / "system" / "cloud_review_provider_config.json"
     _write_json(
@@ -318,18 +363,17 @@ def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(tmp_
     monkeypatch.setattr(
         auto_mod,
         "generate_cloud_review_payload",
-        lambda **kwargs: {
+        _payload_loader({
             "status": "ok",
             "as_of_date": "2026-04-03",
             "prompt_bundle": {"system_prompt": "sys", "user_prompt": "usr"},
             "review_request": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         auto_mod,
         "_post_openai_responses",
-        lambda **kwargs: (
-            200,
+        _post_response_loader(
             {
                 "output": [
                     {
@@ -367,16 +411,19 @@ def test_run_cloud_review_auto_accepts_legacy_inline_api_key_for_transition(tmp_
     assert result["status"] == "ok"
 
 
-def test_run_cloud_review_auto_if_source_fresh_skips_duplicate_signature(tmp_path: Path, monkeypatch) -> None:
+def test_run_cloud_review_auto_if_source_fresh_skips_duplicate_signature(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     calls: list[dict[str, str | None]] = []
 
-    def _fake_run(**kwargs):
+    def _fake_run(**kwargs: object) -> dict[str, object]:
         calls.append(
             {
-                "review_scene": kwargs.get("review_scene"),
-                "producer_task_type": kwargs.get("producer_task_type"),
-                "as_of_date": kwargs.get("as_of_date"),
+                "review_scene": str(kwargs.get("review_scene") or ""),
+                "producer_task_type": str(kwargs.get("producer_task_type") or ""),
+                "as_of_date": str(kwargs.get("as_of_date") or ""),
             }
         )
         return {
@@ -412,17 +459,20 @@ def test_run_cloud_review_auto_if_source_fresh_skips_duplicate_signature(tmp_pat
     assert receipt_path.exists()
 
 
-def test_run_cloud_review_auto_if_source_fresh_does_not_persist_receipt_when_auto_send_disabled(tmp_path: Path, monkeypatch) -> None:
+def test_run_cloud_review_auto_if_source_fresh_does_not_persist_receipt_when_auto_send_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
 
     monkeypatch.setattr(
         auto_mod,
         "run_cloud_review_auto",
-        lambda **kwargs: {
+        _payload_loader({
             "status": "auto_send_disabled",
-            "review_scene": kwargs.get("review_scene"),
-            "as_of_date": kwargs.get("as_of_date"),
-        },
+            "review_scene": "training_post_eval",
+            "as_of_date": "2026-04-04",
+        }),
     )
 
     result = auto_mod.run_cloud_review_auto_if_source_fresh(

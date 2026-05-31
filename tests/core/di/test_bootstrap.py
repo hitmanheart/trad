@@ -2,7 +2,7 @@
 
 Test bootstrap module functionality, including container initialization and configuration."""
 
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from zinfra.di.bootstrap import bootstrap_container, get_container, reset_container
 from zinfra.di.container import Container
@@ -11,17 +11,17 @@ from zinfra.di.container import Container
 class TestBootstrap:
     """Bootstrap module tests"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Test setup"""
         # Reset global state
         reset_container()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Test cleanup"""
         # Reset global state
         reset_container()
 
-    def test_get_container(self):
+    def test_get_container(self) -> None:
         """Test get container"""
         # First time get container
         container1 = get_container()
@@ -35,7 +35,7 @@ class TestBootstrap:
         # Verify it's the same instance (singleton)
         assert container1 is container2
 
-    def test_reset_container(self):
+    def test_reset_container(self) -> None:
         """Test reset container"""
         # Get original container
         original_container = get_container()
@@ -49,7 +49,7 @@ class TestBootstrap:
         # Verify it's a different instance
         assert original_container is not new_container
 
-    def test_bootstrap_container(self):
+    def test_bootstrap_container(self) -> None:
         """Test bootstrap container initialization"""
         # Reset container
         reset_container()
@@ -63,7 +63,7 @@ class TestBootstrap:
         # Verify it's the same instance as get_container returns
         assert container is get_container()
 
-    def test_initialize_services(self):
+    def test_initialize_services(self) -> None:
         """Test initialize services"""
         from zinfra.di.bootstrap import initialize_services
 
@@ -73,13 +73,13 @@ class TestBootstrap:
         # Verify return type
         assert isinstance(container, Container)
 
-    def test_get_initialized_container_when_not_initialized(self):
+    def test_get_initialized_container_when_not_initialized(self) -> None:
         """Test get initialized container (when not initialized)"""
         # Reset container
         reset_container()
 
         with patch("zinfra.di.bootstrap.initialize_services") as mock_initialize:
-            mock_container = Mock(spec=Container)
+            mock_container = Container.get_instance()
             mock_initialize.return_value = mock_container
 
             from zinfra.di.bootstrap import get_initialized_container
@@ -93,13 +93,13 @@ class TestBootstrap:
             # Verify return value
             assert container == mock_container
 
-    def test_get_initialized_container_when_already_initialized(self):
+    def test_get_initialized_container_when_already_initialized(self) -> None:
         """Test get initialized container (when already initialized)"""
         with patch("zinfra.di.bootstrap.initialize_services") as mock_initialize:
             from zinfra.di.bootstrap import _container_cache, get_initialized_container
 
             # Set cache
-            mock_container = Mock(spec=Container)
+            mock_container = Container.get_instance()
             _container_cache["initialized"] = mock_container
 
             # Get initialized container
@@ -111,7 +111,7 @@ class TestBootstrap:
             # Verify return value
             assert container == mock_container
 
-    def test_register_data_catalog_services(self):
+    def test_register_data_catalog_services(self) -> None:
         """Test register data catalog services"""
         from zinfra.di.bootstrap import register_data_catalog_services
 
@@ -120,7 +120,8 @@ class TestBootstrap:
 
         # Note: This test doesn't actually verify much because current implementation is empty
         # But it ensures the function can be called without errors
-    def test_container_cache_behavior(self):
+
+    def test_container_cache_behavior(self) -> None:
         """Test container cache behavior"""
         from zinfra.di.bootstrap import _container_cache
 

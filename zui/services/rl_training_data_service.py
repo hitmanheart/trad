@@ -63,6 +63,15 @@ def _format_float(value: Any, digits: int = 4) -> str:
         return "-"
 
 
+def _format_days(value: Any, digits: int = 2) -> str:
+    try:
+        if value is None:
+            return "-"
+        return f"{float(value):.{digits}f}天"
+    except (TypeError, ValueError, OverflowError):
+        return "-"
+
+
 def _format_approx_window_label(min_days: Any, max_days: Any) -> str:
     try:
         min_v = int(min_days)
@@ -142,7 +151,13 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                     "状态": "缺失",
                     "观察版本": "-",
                     "收益均值": "-",
-                    "20交易日收益": "-",
+                    "滚动20日真钱能力P50": "-",
+                    "滚动20日真钱能力均值": "-",
+                    "滚动20日样本数": "-",
+                    "实际持仓中位数": "-",
+                    "实际持仓均值": "-",
+                    "近似20日窗口收益": "-",
+                    "近似窗口说明": _format_approx_window_label(18, 22),
                     "最大回撤均值": "-",
                     "compare_score": "-",
                     "最近更新": "-",
@@ -157,12 +172,24 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
-                "20交易日等效收益": _format_pct(summary.get("eval_profitability_after_fee_20d_equivalent")),
-                "近似20日窗口收益": _format_pct(
-                    summary.get("approx_window_profitability_after_fee_20d")
-                    if summary.get("approx_window_profitability_after_fee_20d") is not None
-                    else summary.get("fixed_window_profitability_after_fee_20d")
+                "滚动20日真钱能力P50": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力均值": _format_pct(summary.get("rolling_20d_profitability_after_fee_mean")),
+                "滚动20日样本数": (
+                    int((summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
+                    if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
+                    else "-"
                 ),
+                "实际持仓中位数": _format_days(
+                    (summary.get("position_holding_days") or {}).get("p50")
+                    if isinstance(summary.get("position_holding_days"), dict)
+                    else None
+                ),
+                "实际持仓均值": _format_days(
+                    (summary.get("position_holding_days") or {}).get("mean")
+                    if isinstance(summary.get("position_holding_days"), dict)
+                    else None
+                ),
+                "近似20日窗口收益": _format_pct(summary.get("approx_window_profitability_after_fee_20d")),
                 "近似窗口说明": _format_approx_window_label(18, 22),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
                 "compare_score": _format_float(node.get("compare_score"), digits=4),
@@ -188,12 +215,19 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
                 "run_id": str((node or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
-                "20交易日等效收益": _format_pct(compare_summary.get("eval_profitability_after_fee_20d_equivalent")),
-                "近似20日窗口收益": _format_pct(
-                    compare_summary.get("approx_window_profitability_after_fee_20d")
-                    if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
-                    else compare_summary.get("fixed_window_profitability_after_fee_20d")
+                "滚动20日真钱能力P50": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力均值": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
+                "实际持仓中位数": _format_days(
+                    (compare_summary.get("position_holding_days") or {}).get("p50")
+                    if isinstance(compare_summary.get("position_holding_days"), dict)
+                    else None
                 ),
+                "实际持仓均值": _format_days(
+                    (compare_summary.get("position_holding_days") or {}).get("mean")
+                    if isinstance(compare_summary.get("position_holding_days"), dict)
+                    else None
+                ),
+                "近似20日窗口收益": _format_pct(compare_summary.get("approx_window_profitability_after_fee_20d")),
                 "近似窗口说明": _format_approx_window_label(
                     compare_summary.get("approx_window_profitability_after_fee_20d_window_min_days") or 18,
                     compare_summary.get("approx_window_profitability_after_fee_20d_window_max_days") or 22,
@@ -209,30 +243,52 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
     metrics = entry.get("metrics") if isinstance(entry.get("metrics"), dict) else {}
     compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
     if isinstance(compare.get("challenger_summary"), dict):
-        return dict(compare.get("challenger_summary") or {})
+        summary = dict(compare.get("challenger_summary") or {})
+        evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
+        rolling = (
+            evalm.get("rolling_20d_profitability_after_fee")
+            if isinstance(evalm.get("rolling_20d_profitability_after_fee"), dict)
+            else {}
+        )
+        if "rolling_20d_profitability_after_fee" not in summary and isinstance(rolling, dict) and rolling:
+            summary["rolling_20d_profitability_after_fee"] = dict(rolling)
+        if summary.get("rolling_20d_profitability_after_fee_mean") is None and isinstance(rolling.get("mean"), (int, float)):
+            summary["rolling_20d_profitability_after_fee_mean"] = float(rolling.get("mean"))
+        if summary.get("rolling_20d_profitability_after_fee_p50") is None and isinstance(rolling.get("p50"), (int, float)):
+            summary["rolling_20d_profitability_after_fee_p50"] = float(rolling.get("p50"))
+        if not str(summary.get("rolling_20d_profitability_after_fee_source") or "").strip() and isinstance(rolling, dict):
+            summary["rolling_20d_profitability_after_fee_source"] = str(rolling.get("source") or "")
+        holding = evalm.get("position_holding_days") if isinstance(evalm.get("position_holding_days"), dict) else {}
+        if "position_holding_days" not in summary and isinstance(holding, dict) and holding:
+            summary["position_holding_days"] = dict(holding)
+        return summary
     evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
     profitability_after_fee = (
         evalm.get("profitability_after_fee_estimate")
         if isinstance(evalm.get("profitability_after_fee_estimate"), dict)
         else {}
     )
+    rolling = (
+        evalm.get("rolling_20d_profitability_after_fee")
+        if isinstance(evalm.get("rolling_20d_profitability_after_fee"), dict)
+        else {}
+    )
+    holding = evalm.get("position_holding_days") if isinstance(evalm.get("position_holding_days"), dict) else {}
     return {
         "profitability_mean": evalm.get("profitability_mean"),
         "profitability_after_fee": profitability_after_fee.get("realistic_with_min_commission"),
         "recent_profitability_mean": None,
         "recent_profitability_after_fee": None,
-        "eval_profitability_after_fee_20d_equivalent": None,
-        "eval_profitability_after_fee_20d_equivalent_source": "",
-        "eval_profitability_after_fee_20d_equivalent_target_trading_days": 20,
-        "eval_profitability_after_fee_20d_equivalent_base_trading_days": None,
-        # 现行读板优先展示近似20日窗口；fixed_window_* 只保留兼容旧compare摘要。
+        "rolling_20d_profitability_after_fee": dict(rolling) if isinstance(rolling, dict) else {},
+        "rolling_20d_profitability_after_fee_mean": rolling.get("mean") if isinstance(rolling.get("mean"), (int, float)) else None,
+        "rolling_20d_profitability_after_fee_p50": rolling.get("p50") if isinstance(rolling.get("p50"), (int, float)) else None,
+        "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or "") if isinstance(rolling, dict) else "",
+        "position_holding_days": dict(holding) if isinstance(holding, dict) else {},
+        # 现行读板优先展示近似20日窗口；fixed_window_* 不再进入默认 UI 聚合层。
         "approx_window_profitability_after_fee_20d": None,
         "approx_window_profitability_after_fee_20d_source": "",
         "approx_window_profitability_after_fee_20d_window_min_days": 18,
         "approx_window_profitability_after_fee_20d_window_max_days": 22,
-        "fixed_window_profitability_after_fee_20d": None,
-        "fixed_window_profitability_after_fee_20d_source": "",
-        "fixed_window_profitability_after_fee_20d_window_days": 20,
     }
 
 
@@ -282,16 +338,24 @@ def _build_training_window_rows(
                 "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
-                "当前模型20交易日等效收益": _format_pct(compare_summary.get("eval_profitability_after_fee_20d_equivalent")),
-                "等效收益基准窗口": int(
-                    compare_summary.get("eval_profitability_after_fee_20d_equivalent_base_trading_days") or 0
-                )
-                or "-",
-                "近似20日窗口收益": _format_pct(
-                    compare_summary.get("approx_window_profitability_after_fee_20d")
-                    if compare_summary.get("approx_window_profitability_after_fee_20d") is not None
-                    else compare_summary.get("fixed_window_profitability_after_fee_20d")
+                "滚动20日真钱能力P50": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力均值": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
+                "滚动20日样本数": (
+                    int((compare_summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
+                    if isinstance(compare_summary.get("rolling_20d_profitability_after_fee"), dict)
+                    else "-"
                 ),
+                "实际持仓中位数": _format_days(
+                    (compare_summary.get("position_holding_days") or {}).get("p50")
+                    if isinstance(compare_summary.get("position_holding_days"), dict)
+                    else None
+                ),
+                "实际持仓均值": _format_days(
+                    (compare_summary.get("position_holding_days") or {}).get("mean")
+                    if isinstance(compare_summary.get("position_holding_days"), dict)
+                    else None
+                ),
+                "近似20日窗口收益": _format_pct(compare_summary.get("approx_window_profitability_after_fee_20d")),
                 "近似窗口范围": (
                     f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
                     f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_max_days') or 22)}"
@@ -529,7 +593,6 @@ def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_d
         "latest_training_rows": _build_latest_training_rows(latest_training_entries),
         "training_window_rows": _build_training_window_rows(latest_training_entries, offline_eval_payload),
         "active_training_rows": _build_active_training_rows([item for item in active_training_tasks if isinstance(item, dict)]),
-        "high_budget": dict(manual_training_summary),
         "manual_training": dict(manual_training_summary),
         "offline_eval_rows": _build_offline_eval_rows(offline_eval_payload),
         "offline_eval_path": str((runtime_root_path / "trading_plan_offline_eval_last.json").as_posix()),

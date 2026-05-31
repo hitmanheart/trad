@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
 
@@ -28,6 +31,21 @@ def _walk_keys(payload: Any) -> list[str]:
         for item in payload:
             keys.extend(_walk_keys(item))
     return keys
+
+
+def _payload_loader(payload: dict[str, Any]) -> Callable[..., dict[str, Any]]:
+    def _loader(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        return payload
+
+    return _loader
+
+
+def _none_loader(*_args: object, **_kwargs: object) -> None:
+    return None
+
+
+def _object_loader(*_args: object, **_kwargs: object) -> object:
+    return object()
 
 
 def test_generate_held_action_score_report_reads_held_snapshots_and_writes_history(tmp_path: Path) -> None:
@@ -184,7 +202,10 @@ def test_generate_held_action_score_report_marks_missing_inputs(tmp_path: Path) 
     assert out["per_trader"]["stable"]["status"] == "missing_held_action_inputs"
 
 
-def test_generate_held_action_score_report_uses_supervised_shadow_when_available(tmp_path: Path, monkeypatch) -> None:
+def test_generate_held_action_score_report_uses_supervised_shadow_when_available(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     output_root = tmp_path / "runtime_data"
     plan_dir = reports_root / "2026-04-18"
@@ -211,18 +232,18 @@ def test_generate_held_action_score_report_uses_supervised_shadow_when_available
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_held_action_shadow_training_metadata",
-        lambda *_args, **_kwargs: {
+        _payload_loader({
             "held_action_source_mode": "supervised_shadow",
             "held_action_shadow_version_id": "supervised_shadow::held_demo",
             "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
             "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "held_action_shadow_trained_at": "2026-04-20T11:00:00+08:00",
             "held_action_shadow_status": "supervised_shadow_trained",
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_supervised_shadow_models",
-        lambda **_kwargs: {
+        _payload_loader({
             "status": "ok",
             "manifest_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "models": {"trend": {"pipeline": object()}},
@@ -238,11 +259,11 @@ def test_generate_held_action_score_report_uses_supervised_shadow_when_available
                 "opportunistic": "insufficient_samples",
                 "explorer": "pending_training",
             },
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._predict_supervised_held_action_score",
-        lambda **_kwargs: {
+        _payload_loader({
             "score": 0.71,
             "raw_score": 0.44,
             "raw_percentile": 0.71,
@@ -252,7 +273,7 @@ def test_generate_held_action_score_report_uses_supervised_shadow_when_available
             "model_path": "models/held_action_shadow_supervised/trend__demo.pkl",
             "label_version": "held_action_shadow_label_hold_quality_v3",
             "label_spec": {"label_horizons": {"returns": [3, 5, 10, 20], "risks": [3, 5, 10, 20]}},
-        },
+        }),
     )
 
     out = generate_held_action_score_report(
@@ -342,7 +363,10 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
     assert out["summary"]["formal_action_semantics_summary"]["strong_semantics_count"] == 1
 
 
-def test_generate_held_action_score_report_keeps_four_traders_under_one_supervised_framework(tmp_path: Path, monkeypatch) -> None:
+def test_generate_held_action_score_report_keeps_four_traders_under_one_supervised_framework(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     output_root = tmp_path / "runtime_data"
     plan_dir = reports_root / "2026-04-18"
@@ -367,18 +391,18 @@ def test_generate_held_action_score_report_keeps_four_traders_under_one_supervis
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_held_action_shadow_training_metadata",
-        lambda *_args, **_kwargs: {
+        _payload_loader({
             "held_action_source_mode": "supervised_shadow",
             "held_action_shadow_version_id": "supervised_shadow::held_demo",
             "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
             "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "held_action_shadow_trained_at": "2026-04-20T11:00:00+08:00",
             "held_action_shadow_status": "supervised_shadow_trained",
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_supervised_shadow_models",
-        lambda **_kwargs: {
+        _payload_loader({
             "status": "ok",
             "manifest_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "models": {},
@@ -393,11 +417,11 @@ def test_generate_held_action_score_report_keeps_four_traders_under_one_supervis
                 "stable": "insufficient_samples",
                 "opportunistic": "insufficient_samples",
             },
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._predict_supervised_held_action_score",
-        lambda **_kwargs: None,
+        _none_loader,
     )
 
     out = generate_held_action_score_report(
@@ -420,9 +444,12 @@ def test_generate_held_action_score_report_keeps_four_traders_under_one_supervis
     assert stable_action["formal_candidate_mode"] == "same_direction_only"
 
 
-def test_generate_held_action_score_report_tolerates_none_supervised_features(tmp_path: Path, monkeypatch) -> None:
+def test_generate_held_action_score_report_tolerates_none_supervised_features(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class _DummyPipeline:
-        def predict(self, X):  # noqa: N803
+        def predict(self, X: object) -> list[float]:  # noqa: N803
             return [0.42]
 
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -447,18 +474,18 @@ def test_generate_held_action_score_report_tolerates_none_supervised_features(tm
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_held_action_shadow_training_metadata",
-        lambda *_args, **_kwargs: {
+        _payload_loader({
             "held_action_source_mode": "supervised_shadow",
             "held_action_shadow_version_id": "supervised_shadow::held_demo",
             "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
             "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "held_action_shadow_trained_at": "2026-04-20T11:00:00+08:00",
             "held_action_shadow_status": "supervised_shadow_trained",
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_supervised_shadow_models",
-        lambda **_kwargs: {
+        _payload_loader({
             "status": "ok",
             "manifest_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "models": {
@@ -478,15 +505,15 @@ def test_generate_held_action_score_report_tolerates_none_supervised_features(tm
             "errors": {},
             "model_readiness_by_trader": {"trend": "trained"},
             "fallback_reason_by_trader": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service.load_ohlcv_df_for_shadow",
-        lambda **_kwargs: object(),
+        _object_loader,
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service.build_held_action_feature_row",
-        lambda **_kwargs: {"feat_a": None, "feat_b": 0.35},
+        _payload_loader({"feat_a": None, "feat_b": 0.35}),
     )
 
     out = generate_held_action_score_report(
@@ -503,7 +530,10 @@ def test_generate_held_action_score_report_tolerates_none_supervised_features(tm
     assert trend_action["score_0_1"] >= 0.0
 
 
-def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_conflict(tmp_path: Path, monkeypatch) -> None:
+def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_conflict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     output_root = tmp_path / "runtime_data"
     plan_dir = reports_root / "2026-04-18"
@@ -534,29 +564,29 @@ def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_con
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_held_action_shadow_training_metadata",
-        lambda *_args, **_kwargs: {
+        _payload_loader({
             "held_action_source_mode": "supervised_shadow",
             "held_action_shadow_version_id": "supervised_shadow::held_demo",
             "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
             "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "held_action_shadow_trained_at": "2026-04-20T11:00:00+08:00",
             "held_action_shadow_status": "supervised_shadow_trained",
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_supervised_shadow_models",
-        lambda **_kwargs: {
+        _payload_loader({
             "status": "ok",
             "manifest_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "models": {"trend": {"pipeline": object()}},
             "errors": {},
             "model_readiness_by_trader": {"trend": "trained"},
             "fallback_reason_by_trader": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._predict_supervised_held_action_score",
-        lambda **_kwargs: {
+        _payload_loader({
             "score": 0.94,
             "raw_score": 0.79,
             "raw_percentile": 0.94,
@@ -566,7 +596,7 @@ def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_con
             "model_path": "models/held_action_shadow_supervised/trend__demo.pkl",
             "label_version": "held_action_shadow_label_hold_quality_v3",
             "label_spec": {"label_horizons": {"returns": [3, 5, 10, 20], "risks": [3, 5, 10, 20]}},
-        },
+        }),
     )
 
     out = generate_held_action_score_report(
@@ -596,7 +626,10 @@ def test_generate_held_action_score_report_marks_strong_formal_exit_semantic_con
     assert out["summary"]["formal_action_semantics_summary"]["bridge_applied_count"] == 1
 
 
-def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_reduce(tmp_path: Path, monkeypatch) -> None:
+def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_reduce(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     output_root = tmp_path / "runtime_data"
     plan_dir = reports_root / "2026-04-18"
@@ -626,29 +659,29 @@ def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_red
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_held_action_shadow_training_metadata",
-        lambda *_args, **_kwargs: {
+        _payload_loader({
             "held_action_source_mode": "supervised_shadow",
             "held_action_shadow_version_id": "supervised_shadow::held_demo",
             "held_action_shadow_label_version": "held_action_shadow_label_hold_quality_v3",
             "held_action_shadow_artifact_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "held_action_shadow_trained_at": "2026-04-20T11:00:00+08:00",
             "held_action_shadow_status": "supervised_shadow_trained",
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._load_supervised_shadow_models",
-        lambda **_kwargs: {
+        _payload_loader({
             "status": "ok",
             "manifest_path": "runtime_data/held_action_shadow_supervised/demo.json",
             "models": {"explorer": {"pipeline": object()}},
             "errors": {},
             "model_readiness_by_trader": {"explorer": "trained"},
             "fallback_reason_by_trader": {},
-        },
+        }),
     )
     monkeypatch.setattr(
         "zservices.preflight.held_action_score_report_service._predict_supervised_held_action_score",
-        lambda **_kwargs: {
+        _payload_loader({
             "score": 0.77,
             "raw_score": 0.61,
             "raw_percentile": 0.77,
@@ -658,7 +691,7 @@ def test_generate_held_action_score_report_bridges_explorer_strong_reduce_to_red
             "model_path": "models/held_action_shadow_supervised/explorer__demo.pkl",
             "label_version": "held_action_shadow_label_hold_quality_v3",
             "label_spec": {"label_horizons": {"returns": [3, 5, 10], "risks": [5, 10, 20]}},
-        },
+        }),
     )
 
     out = generate_held_action_score_report(

@@ -201,41 +201,6 @@ def _build_post_eval_gate_and_compare_payloads(
             trader_window_band_eval_summaries[str(key)]["max_window_days"] = int(payload.get("max_window_days") or 0)
             trader_window_band_eval_summaries[str(key)]["member_window_days"] = list(payload.get("member_window_days") or [])
     challenger_compare_summary["trader_window_band_eval_summaries"] = dict(trader_window_band_eval_summaries)
-    full_eval_window_trading_days = int((curriculum_plan or {}).get("long_cycle_window_days") or 0)
-    eval_profitability_after_fee_20d_equivalent = _compute_equivalent_return_for_trading_days(
-        total_return=challenger_compare_summary.get("profitability_after_fee"),
-        full_window_trading_days=int(full_eval_window_trading_days),
-        target_trading_days=20,
-    )
-    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent"] = eval_profitability_after_fee_20d_equivalent
-    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_source"] = (
-        "profitability_after_fee_compounded_to_20_trading_days"
-        if isinstance(eval_profitability_after_fee_20d_equivalent, (int, float))
-        else ""
-    )
-    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_target_trading_days"] = 20
-    challenger_compare_summary["eval_profitability_after_fee_20d_equivalent_base_trading_days"] = int(
-        full_eval_window_trading_days
-    )
-    window_20d_summary = (
-        trader_window_eval_summaries.get("window_20d")
-        if isinstance(trader_window_eval_summaries.get("window_20d"), dict)
-        else {}
-    )
-    fixed_window_profitability_after_fee_20d, fixed_window_profitability_after_fee_20d_source = (
-        _resolve_window_profitability_proxy(
-            window_20d_summary,
-            window_key="window_20d",
-        )
-    )
-    fixed_window_profitability_after_fee_20d_window_days = int(window_20d_summary.get("window_days") or 20) if window_20d_summary else 20
-    challenger_compare_summary["fixed_window_profitability_after_fee_20d"] = fixed_window_profitability_after_fee_20d
-    challenger_compare_summary["fixed_window_profitability_after_fee_20d_source"] = (
-        str(fixed_window_profitability_after_fee_20d_source)
-    )
-    challenger_compare_summary["fixed_window_profitability_after_fee_20d_window_days"] = (
-        int(fixed_window_profitability_after_fee_20d_window_days)
-    )
     band_20d_summary = (
         trader_window_band_eval_summaries.get("band_20d")
         if isinstance(trader_window_band_eval_summaries.get("band_20d"), dict)

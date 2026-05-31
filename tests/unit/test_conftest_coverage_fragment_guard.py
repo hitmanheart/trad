@@ -23,6 +23,15 @@ def _load_repo_conftest_module(repo_root: Path) -> types.ModuleType:
     return module
 
 
+def _create_min_valid_coverage_sqlite(path: Path) -> None:
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE coverage_schema (version integer)")
+        conn.execute("INSERT INTO coverage_schema(version) VALUES (7)")
+        conn.execute("CREATE TABLE file (id integer primary key, path text)")
+        conn.execute("CREATE TABLE tracer (file_id integer primary key, tracer text)")
+        conn.commit()
+
+
 def test_cleanup_invalid_coverage_fragments_removes_zero_byte_and_invalid_sqlite(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -41,9 +50,7 @@ def test_cleanup_invalid_coverage_fragments_removes_zero_byte_and_invalid_sqlite
     broken_sqlite.write_text("not a sqlite db", encoding="utf-8")
 
     valid_sqlite = coverage_dir / ".coverage.demo-valid"
-    with sqlite3.connect(valid_sqlite) as conn:
-        conn.execute("CREATE TABLE file (id integer primary key, path text)")
-        conn.commit()
+    _create_min_valid_coverage_sqlite(valid_sqlite)
 
     monkeypatch.setattr(module, "PROJECT_ROOT", fake_root)
     module._cleanup_invalid_coverage_fragments()
@@ -51,6 +58,31 @@ def test_cleanup_invalid_coverage_fragments_removes_zero_byte_and_invalid_sqlite
     assert not zero_file.exists()
     assert not broken_sqlite.exists()
     assert valid_sqlite.exists()
+
+
+def test_cleanup_invalid_coverage_fragments_removes_fragment_missing_tracer_table(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    module = _load_repo_conftest_module(repo_root)
+
+    fake_root = tmp_path / "repo"
+    coverage_dir = fake_root / "reports" / "coverage"
+    coverage_dir.mkdir(parents=True, exist_ok=True)
+
+    missing_tracer = coverage_dir / ".coverage.pytest.host.pid10001.badtracer"
+    with sqlite3.connect(missing_tracer) as conn:
+        conn.execute("CREATE TABLE coverage_schema (version integer)")
+        conn.execute("INSERT INTO coverage_schema(version) VALUES (7)")
+        conn.execute("CREATE TABLE file (id integer primary key, path text)")
+        conn.commit()
+
+    monkeypatch.setattr(module, "PROJECT_ROOT", fake_root)
+    monkeypatch.setattr(module, "_is_process_alive", lambda pid: False)
+    module._cleanup_invalid_coverage_fragments()
+
+    assert not missing_tracer.exists()
 
 
 def test_cleanup_invalid_coverage_fragments_quarantines_invalid_main_coverage_file(
@@ -131,9 +163,7 @@ def test_cleanup_invalid_coverage_fragments_prunes_old_pytest_isolated_fragments
     files = []
     for idx in range(5):
         path = coverage_dir / f".coverage.pytest.host.pid{1000 + idx}.abc{idx}"
-        with sqlite3.connect(path) as conn:
-            conn.execute("CREATE TABLE file (id integer primary key, path text)")
-            conn.commit()
+        _create_min_valid_coverage_sqlite(path)
         os.utime(path, (1000 + idx, 1000 + idx))
         files.append(path)
 

@@ -19,6 +19,10 @@ from __future__ import annotations
 
 from share.types.training_types import TrainingMode
 
+from .distribution_risk_contracts import (
+    DistributionPlanAdjustment,
+    DistributionRiskFact,
+)
 from .evaluation_contracts import (
     EnhancedIndividualConfig,
     EvaluationConfig,
@@ -43,6 +47,8 @@ from .market_env_contracts import (
     get_market_env_probe_feature_names,
 )
 from .model_version_contracts import (
+    DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION,
+    DISTRIBUTION_RISK_FACT_SCHEMA_VERSION,
     HELD_ACTION_RL_ALLOWED_RESEARCH_MODE,
     HELD_ACTION_RL_DIRECT_SOURCE_KEYS,
     HELD_ACTION_RL_FEEDBACK_POLICY_ID,
@@ -135,10 +141,14 @@ __all__ = [
     "D1_MARKET_ENV_RAW_MARKET_FEATURE_NAMES",
     "IndexDataContract",
     "MarketEnvJudgeOutputContract",
+    "DistributionRiskFact",
+    "DistributionPlanAdjustment",
     "MARKET_ENV_PROBABILITY_LABEL_ORDER",
     "MARKET_ENV_PROBE_FEATURE_NAMES",
     "build_market_env_probability_observation_features",
     "get_market_env_probe_feature_names",
+    "DISTRIBUTION_RISK_FACT_SCHEMA_VERSION",
+    "DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION",
     "STOCK_SELECTION_LGBM_DESIGN_VERSION",
     "STOCK_SELECTION_LGBM_FEATURE_SET_VERSION",
     "STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION",

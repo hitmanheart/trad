@@ -44,3 +44,16 @@ def test_review_case_pack_resolve_as_of_date_skips_empty_latest_dir(tmp_path: Pa
     out = resolve_case_as_of_date(plan_root=plan_root, as_of_date=None)
 
     assert out == "2026-04-17"
+
+
+def test_formal_plan_day_resolution_skips_day_with_only_baseline_and_final(tmp_path: Path) -> None:
+    plan_root = tmp_path / "reports" / "trader_plans"
+    (plan_root / "2026-04-17").mkdir(parents=True)
+    (plan_root / "2026-04-17" / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+    latest_dir = plan_root / "2026-04-20"
+    latest_dir.mkdir(parents=True)
+    (latest_dir / "trading_plan_baseline.json").write_text("{}", encoding="utf-8")
+    (latest_dir / "trading_plan_final.json").write_text("{}", encoding="utf-8")
+
+    assert resolve_brief_as_of_date(plan_root=plan_root, as_of_date=None) == "2026-04-17"
+    assert resolve_case_as_of_date(plan_root=plan_root, as_of_date=None) == "2026-04-17"

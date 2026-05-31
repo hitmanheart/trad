@@ -1,12 +1,12 @@
 # 文件路径：docs/research/rl_model_gate_contract_plan_2026_05.md
 # 文件名：rl_model_gate_contract_plan_2026_05.md
-# 文件职责：承接 `fix-celue-1 -> fix-jiaqiang-2 4.3.8` 的唯一子文档，用于沉淀 `RL` 模型门 / business advisory 的三年只读拆解、`4 trader` 统一契约、最小实施卡与实施收口记录。
+# 文件职责：承接 `docs/archive/fix-celue-1-archive.md -> docs/archive/fix-jiaqiang-2-archive.md 4.3.8` 的归档专题子文档，用于沉淀 `RL` 模型门 / business advisory 的三年只读拆解、`4 trader` 统一契约与实施收口记录。
 
 # RL 模型门与 Business Advisory 统一治理设计与实施记录（2026-05）
 
 ## 结论小结（北京时间 2026-05-26 23:02）
 
-1. 本文不是新的正式主线，而是 `fix-celue-1` 当前临时插入项的**唯一专题子文档**。
+1. 本文不是新的正式主线，而是归档总方案 `docs/archive/fix-celue-1-archive.md` 之下保留的**历史专题子文档**。
 2. 当前最重要的结构性问题不是训练量，而是：
    - `trader` 风格一套；
    - `reward / 训练参数` 一套；
@@ -39,18 +39,22 @@
    - 正式 `promotion_decision.reason` 已切到 `model_gate_passed / model_gate_reason` 口径，不再继续把 `unified_release_gate_passed` 误当成正式主裁决；
    - `win_rate_delta`、`turnover_cost_delta` 已从 `model_gate` 的硬失败集合退为 `diagnostic_flags`，保留提示，但不再覆盖“收益更强且值不值成立”的正式晋级判断；
    - `release_gate_passed / release_gate_metric_breakdown` 继续只做历史兼容留痕，不再代表正式 `current` 替换结论。
+9. `2026-05-30` 新增只读复核结论：
+   - 基于 `runtime_data/tmp/rl_training_batch_last.json` 中保留的 `challenger_compare_summary / incumbent_compare_summary`，按当前代码重放 `rl_model_gate_v2`，`stable / opportunistic` 都会通过现行 `RL-only model gate`；
+   - 这说明前面不少“为什么它们没过门”的讨论，当前已经部分失效，不能再把旧 batch 里的历史判定口径直接当成现状；
+   - 当前更需要盯的是“风格目标与真实持有行为是否一致”，而不是继续追旧的晋级失败原因。
 
 ## 0. 文档关系
 
 - 总入口：
-  - `fix-celue-1.md`
+  - `docs/archive/fix-celue-1-archive.md`
 - 所属 lane：
-  - `fix-jiaqiang-2.md -> 4.3.8`
+  - `docs/archive/fix-jiaqiang-2-archive.md -> 4.3.8`
 - 正式治理母文档：
   - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
 - 当前约束：
   - 本文负责设计、只读拆解、实施卡与实施后收口记录；
-  - 后续若再改正式治理文档或代码，必须先在本文和 `fix-celue-1` 总帐收口，再进入实现。
+  - 后续若再改正式治理文档或代码，必须先在本文和归档总帐 `docs/archive/fix-celue-1-archive.md` 中对照历史决策，再进入实现。
 
 ## 1. 当前问题定义
 
@@ -678,8 +682,8 @@
 4. `stable / trend / explorer`
    - 当前更高置信的不是“真实持有 run 精确分布”；
    - 而是 oracle-first 与 reward 设计都持续支持：
-     - `stable` 更像 `5d > 10d > 20d`
-     - `trend` 更像 `5d ~= 10d > 20d`，并保留 `60d` 趋势续航参考
+     - `stable` 这一段属于早期中间判断；当前正式口径已改为 `20d > 10d > 5d`
+     - `trend` 这一段属于早期中间判断；当前正式口径已改为 `20d ~= 10d > 5d`，并保留 `60d` 趋势续航参考
      - `explorer` 更像修复确认后的 `20d / 60d`
 
 #### E2. 推荐的正式两层门
@@ -1430,20 +1434,25 @@
    - 正式主收益锚调整为：
      - `rolling_20d_profitability_after_fee_p50`
      - `rolling_20d_profitability_after_fee.mean`
-     - `eval_profitability_after_fee_20d_equivalent` 仅保留为兼容展示，不再参与正式门禁回退
+     - `eval_profitability_after_fee_20d_equivalent` 已退役；现行实现不再新写出，也不再参与正式门禁/摘要/UI 主链
    - 正式辅助窗口口径调整为“邻域聚合窗口（approx / band windows）”：
      - `band_5d = 4-6d`
      - `band_10d = 8-12d`
      - `band_20d = 18-22d`
      - `band_60d = 55-65d`
    - 其中 `band_10d / band_60d` 仅做辅助参考，不再作为缺窗硬拦截；在正式 `v2 model_gate_profile` 中，它们也不再承担拦门分值，只保留解释和诊断展示。
-   - `fixed_window_profitability_after_fee_20d` 下调为 legacy 兼容解释
+   - `fixed_window_profitability_after_fee_20d` 已退出现行写链；当前只作为旧 history/replay 可能出现的历史字段，不再进入 `model_gate_metric_breakdown`、compare summary 或训练结果默认解释层
    - 人话：
      - 现在主门只看“完整 eval 窗里这位 trader 的 rolling 20d 费后收益中位数/均值”，不再回退到 20 个交易日等效收益；
      - 这样看的是完整交易序列里的真实赚钱能力，不是只盯某个固定持仓窗口；
      - 近似 `5/10/20/60` 日窗口现在会按邻域聚合窗口来读，不再机械卡单点；
-     - 固定 20 日窗口收益继续保留，但只作为旧字段兼容，不再替代主收益门或现行辅助窗口口径；
-     - `avg_monthly_return_20d` 这个名字已经退役，不再作为现行实现口径。
+     - 固定 20 日窗口收益现在只算历史兼容痕迹，不再替代主收益门，也不再作为现行辅助窗口口径写回新产物；
+   - `avg_monthly_return_20d` 这个名字已经退役，不再作为现行实现口径。
+7. 2026-05-30 收口补充
+   - 正式 `model_gate` 已继续收口到“真钱能力优先”：
+     - `rolling_20d_profitability_after_fee_p50 / mean` 作为正式主收益门；
+     - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门；
+     - `stable` 的风格辅助口径同步改回更接近 `20d > 10d > 5d`，不再把 `5d` 当成正式主赚钱风格。
 
 5. 验证状态
    - Docker / `app`：
@@ -2319,7 +2328,7 @@
 1. [docs/architecture/PROJECT_CONTRACTS.md](/G:/gp/trad/docs/architecture/PROJECT_CONTRACTS.md)
 2. [docs/architecture/RL_TRAINING_GOVERNANCE.md](/G:/gp/trad/docs/architecture/RL_TRAINING_GOVERNANCE.md)
 3. [docs/architecture/RL_MAINLINE_GUIDE.md](/G:/gp/trad/docs/architecture/RL_MAINLINE_GUIDE.md)
-4. [fix-celue-1.md](/G:/gp/trad/fix-celue-1.md) 的 `0.6.1` 总主帐
+4. [fix-celue-1-archive.md](/G:/gp/trad/docs/archive/fix-celue-1-archive.md) 的 `0.6.1` 历史总主帐
 
 同步原则固定为：
 

@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _effective_scores_bounded_transfer_review_payload() -> dict:
+def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
     return {
         "status": "ok",
         "field": "effective_scores",
@@ -74,7 +77,10 @@ def _effective_scores_bounded_transfer_review_payload() -> dict:
     }
 
 
-def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkeypatch) -> None:
+def test_review_case_pack_report_aggregates_existing_ssot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
     _write_json(
@@ -948,7 +954,10 @@ def test_review_case_pack_report_aggregates_existing_ssot(tmp_path: Path, monkey
     assert (tmp_path / "runtime_data" / "test" / "review" / "review_case_pack_last.json").exists()
 
 
-def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path: Path, monkeypatch) -> None:
+def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-04"
     _write_json(
@@ -991,7 +1000,10 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(tmp_path
     ]
 
 
-def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_conviction(tmp_path: Path, monkeypatch) -> None:
+def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_conviction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-04-10"
     _write_json(

@@ -87,3 +87,42 @@ def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[st
         history_dir_name="strategy_quality_history",
         as_of_date=as_of_date,
     )
+
+
+def _load_runtime_artifact_snapshot(
+    *,
+    file_name: str,
+    history_dir_name: str,
+    as_of_date: str | None = None,
+) -> dict[str, Any] | None:
+    runtime_root = Path("runtime_data")
+    if as_of_date:
+        hist_dir = runtime_root / history_dir_name
+        candidates = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
+        if candidates:
+            latest = candidates[-1]
+            obj = _try_read_json_dict(latest)
+            if obj is not None:
+                obj["_snapshot_path"] = str(latest.as_posix())
+                return obj
+    path = runtime_root / file_name
+    obj = _try_read_json_dict(path)
+    if obj is not None:
+        obj["_snapshot_path"] = str(path.as_posix())
+    return obj
+
+
+def _load_distribution_plan_adjustment_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_runtime_artifact_snapshot(
+        file_name="distribution_plan_adjustment_last.json",
+        history_dir_name="distribution_plan_adjustment_history",
+        as_of_date=as_of_date,
+    )
+
+
+def _load_distribution_t_track_formal_pre_review_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+    return _load_runtime_artifact_snapshot(
+        file_name="research/distribution_t_track/distribution_t_track_formal_pre_review_last.json",
+        history_dir_name="research/distribution_t_track/distribution_t_track_formal_pre_review_history",
+        as_of_date=as_of_date,
+    )

@@ -5,8 +5,9 @@ import importlib
 import os
 import random
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -32,7 +33,7 @@ def _get_entry_from_env() -> str:
     return os.getenv("E2E_PIPELINE_ENTRY", "").strip()
 
 
-def _import_callable(dotted: str):
+def _import_callable(dotted: str) -> Callable[..., dict[str, Any]]:
     """
     Dynamically import callable in format 'pkg.mod:func'.
     """
@@ -42,7 +43,7 @@ def _import_callable(dotted: str):
     mod = importlib.import_module(mod_name)
     fn = getattr(mod, func_name, None)
     assert callable(fn), f"Entry function is not callable: {dotted}"
-    return fn
+    return cast(Callable[..., dict[str, Any]], fn)
 
 
 @pytest.mark.e2e

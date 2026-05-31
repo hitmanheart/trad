@@ -22,7 +22,7 @@ from share.types.business_types import TraderType
 class TestEvolutionMonitoringContracts:
     """进化监控契约测试"""
 
-    def test_evolution_visualization_type_enum(self):
+    def test_evolution_visualization_type_enum(self) -> None:
         """测试进化可视化类型枚举"""
         # 验证枚举值存在        assert hasattr(EvolutionVisualizationType, 'FITNESS_TREND')
         assert hasattr(EvolutionVisualizationType, "GENERATION_COMPARISON")
@@ -40,7 +40,7 @@ class TestEvolutionMonitoringContracts:
         )
         assert isinstance(EvolutionVisualizationType.DIVERSITY_TRACKING, EvolutionVisualizationType)
 
-    def test_evolution_time_range_enum(self):
+    def test_evolution_time_range_enum(self) -> None:
         """测试进化时间范围枚举"""
         # 验证枚举值存在        assert hasattr(EvolutionTimeRange, 'LAST_10_GENERATIONS')
         assert hasattr(EvolutionTimeRange, "LAST_50_GENERATIONS")
@@ -54,7 +54,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(EvolutionTimeRange.ALL_GENERATIONS, EvolutionTimeRange)
         assert isinstance(EvolutionTimeRange.CUSTOM_RANGE, EvolutionTimeRange)
 
-    def test_evolution_generation_record_structure(self):
+    def test_evolution_generation_record_structure(self) -> None:
         """测试进化代数记录数据结构"""
         # 创建测试数据
         record = EvolutionGenerationRecord(
@@ -105,7 +105,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(record.novelty_score, float)
         assert isinstance(record.timestamp, datetime)
 
-    def test_evolution_tribe_kpi_structure(self):
+    def test_evolution_tribe_kpi_structure(self) -> None:
         """测试进化部落KPI数据结构"""
         # 创建测试数据
         kpi = EvolutionTribeKPI(
@@ -139,7 +139,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(kpi.improvement_rate, float)
         assert isinstance(kpi.stability_score, float)
 
-    def test_evolution_summary_stats_structure(self):
+    def test_evolution_summary_stats_structure(self) -> None:
         """测试进化汇总统计数据结构"""
         # 创建测试数据
         stats = EvolutionSummaryStats(
@@ -170,7 +170,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(stats.diversity_index, float)
         assert isinstance(stats.last_update, datetime)
 
-    def test_evolution_visualization_request_structure(self):
+    def test_evolution_visualization_request_structure(self) -> None:
         """测试进化可视化请求数据结构"""
         # 创建测试数据
         request = EvolutionVisualizationRequest(
@@ -214,7 +214,7 @@ class TestEvolutionMonitoringContracts:
         assert request_minimal.end_generation is None
         assert request_minimal.metrics_filter is None
 
-    def test_evolution_visualization_response_structure(self):
+    def test_evolution_visualization_response_structure(self) -> None:
         """测试进化可视化响应数据结构"""
         # 创建测试数据
         summary_stats = EvolutionSummaryStats(
@@ -252,7 +252,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(response.generation_count, int)
         assert isinstance(response.data_quality_score, float)
 
-    def test_contract_field_constraints(self):
+    def test_contract_field_constraints(self) -> None:
         """测试契约字段约束"""
         # 测试正常创建
         record = EvolutionGenerationRecord(
@@ -273,7 +273,7 @@ class TestEvolutionMonitoringContracts:
         assert record.generation == 1
         assert record.fitness == 0.5
 
-    def test_contract_serialization_compatibility(self):
+    def test_contract_serialization_compatibility(self) -> None:
         """测试契约序列化兼容性"""
         # 创建完整的数据结构
         record = EvolutionGenerationRecord(

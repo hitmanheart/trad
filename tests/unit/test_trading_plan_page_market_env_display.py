@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from zui.pages.trading_plan_page import (
     _build_sector_env_status_readout,
     _load_market_breadth_crosscheck_for_display,
@@ -49,7 +51,10 @@ def test_market_env_display_missing_is_unknown() -> None:
     assert out.get("environment") == "未知"
 
 
-def test_market_breadth_display_prefers_brief_then_falls_back_to_latest(tmp_path: Path, monkeypatch) -> None:
+def test_market_breadth_display_prefers_brief_then_falls_back_to_latest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     brief_path = tmp_path / "runtime_data" / "trading_plan_brief_last.json"
     brief_path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,7 +109,10 @@ def test_market_breadth_display_prefers_brief_then_falls_back_to_latest(tmp_path
     assert fallback["source_path"] == "runtime_data/market_breadth_daily_last.json"
 
 
-def test_stable_env_shadow_display_prefers_brief_then_weekly(tmp_path: Path, monkeypatch) -> None:
+def test_stable_env_shadow_display_prefers_brief_then_weekly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     brief_path = tmp_path / "runtime_data" / "trading_plan_brief_last.json"
     brief_path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +158,10 @@ def test_stable_env_shadow_display_prefers_brief_then_weekly(tmp_path: Path, mon
     assert fallback["source_path"] == "runtime_data/weekly_governance_review_last.json"
 
 
-def test_sector_env_validation_display_reads_research_boundary(tmp_path: Path, monkeypatch) -> None:
+def test_sector_env_validation_display_reads_research_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "runtime_data" / "sector_env_validation_last.json"
     path.parent.mkdir(parents=True, exist_ok=True)

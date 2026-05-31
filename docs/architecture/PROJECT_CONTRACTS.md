@@ -196,6 +196,133 @@
   - 禁止把一次性研究目录、临时文档或手工通道包装成长期流程；若需要保留，只能先进入 `docs/tech_debt_governance.md` 的候选观察。
   - 禁止修改 `DESIGN.md` 或 `AGENTS.md` 来承载项目特定治理细节；除非用户另行逐条审核并明确同意。
 
+0.0E1 出货风险 research-only / formal-candidate 契约边界（2026-05-30，2026-05-31 更新，强约束）
+
+- 当前正式语义
+  - `distribution_risk_fact` 当前仍只允许作为 `fix-yj-1` 的 research-only 共享契约。
+  - `distribution_plan_adjustment` 当前允许 3 档边界语义：
+    - `research_only`：只做 diff / history / UI 对照
+    - `formal_candidate`：允许生成候选正式语义，但 `default` 仍保持 `baseline`
+    - `formal_active`：仅在明确签出后，才允许 `default = final`
+  - `distribution_risk_daily_snapshot` 是 `P0-M4.2` 的 research-only 上游快照，只负责把 `structure_intent` 同源 `distribution_risk_score` 抽成逐票逐日 SSOT 前置快照。
+  - 这两份契约的目标是先统一 `T/S/R/D` 四轨字段名、latest/history 语义和 `NULL` 解释，避免各轨各写一套。
+  - 在 `T轨` 正式签出前，`distribution_risk_fact` 不得直接改变正式交易计划、订单、仓位、scheduler 主循环、RL observation/reward/action/label/serving、模型 latest/history/manifest。
+  - `distribution_plan_adjustment` 即使已支持 `formal_candidate / formal_active` 代码语义，也不得被未签出的调度入口自动调用；当前若无显式签出，默认仍按 `research_only` 理解。
+  - 当前允许新增的最小正式化前复核产物仅限：
+    - `runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json`
+    - `runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_history/*.json`
+  - 该产物固定是 `research-only / pre-review`：
+    - 只回答“当前 `T轨` 是否已具备进入 `formal_candidate` 的人工复核条件”
+    - 允许只读模拟 `formal_candidate / formal_active` 两档边界
+    - 不允许自动切 `default`
+    - 不允许替代正式人工签出
+    - 不允许单独得出 `formal_active` 自动放行结论
+    - 当前允许的最小正式受控入口：
+      - `task_request_inbox -> trader_plan_export request -> TRADER_PLAN_EXPORT handler`
+      - 当前 `zui/pages/trading_plan_page.py` 可作为该 request 的显式 UI 提交端
+    - 仅当 task metadata 显式带上以下开关时，才允许触发 `distribution_plan_adjustment`：
+      - `distribution_t_track_adjustment_enabled=true`
+      - `distribution_t_track_usage_boundary=research_only | formal_candidate | formal_active`
+      - 可选：
+        - `distribution_t_track_refresh_trading_plan_brief=true|false`
+        - `distribution_t_track_refresh_daily_signals=true|false`
+    - 默认关闭；不得因为 `TRADER_PLAN_EXPORT` 正常执行就隐式跑 `T轨` 修订。
+    - 该入口复用既有 `TRADER_PLAN_EXPORT` 主链，不新增第二套正式计划导出任务类型。
+    - 当前允许的最小自动 research-only 入口：
+      - `schedule_job_id=distribution_t_track_pre_open_adjustment`
+      - 固定 `09:00 mon-fri`
+      - 固定只在当日 `trading_plan_default.json` 已存在时才创建 `TRADER_PLAN_EXPORT`
+      - 固定 `plan_generation.mode=read_only`
+      - 固定 `distribution_t_track_usage_boundary=research_only`
+      - 固定不自动刷新 `trading_plan_brief / daily_signals`
+    - 该自动入口只负责补 `research-only` 修订留痕；不得自动升级为 `formal_candidate / formal_active`。
+  - 当前允许新增的最小 `R轨` 隔离训练实验规格承接产物仅限：
+    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`
+    - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_history/*.json`
+  - 该产物固定是 `research-only / spec-review`：
+    - 只回答“如果下一步要开 `R轨` 隔离训练实验，首轮 trader 范围、候选 observation 草案、产物隔离、验证指标和 rollback 边界是什么”
+    - 只允许复用 `distribution_r_track_isolated_ablation_pre_review` 与 `distribution_r_track_no_write_ablation_readout` 的只读结论
+    - 不允许启动训练
+    - 不允许写 candidate artifact
+    - 不允许注册 runtime profile
+    - 不允许改正式 `observation / reward / action / label / serving`
+    - 不允许改正式 `latest / history / manifest / incumbent registry`
+    - 若当前还没有显式 candidate observation runtime / isolated writer / rollback trace 实现，必须输出阻断原因，且 `ready_for_training_run=false`
+  - 当前允许新增的最小 `D轨` 正式化前复核产物仅限：
+    - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json`
+    - `runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_history/*.json`
+  - 该产物固定是 `research-only / pre-review`：
+    - 只回答“当前 `D轨` 长窗 research-only 证据，是否已具备进入人工正式复核的条件”
+    - 只允许复用 `distribution_d_track_exit_compare + distribution_d_track_backfill + distribution_phase5_gate_review`
+    - 只允许把 `D轨` 解释层证据包装成未来 formal review 输入，不允许直接接正式 held / exit 执行链
+    - 不允许自动生成正式减仓、退出、清仓、订单或仓位动作
+    - 不允许替代人工签出
+    - 不允许单独得出正式执行放行结论
+    - `ready_for_formal_execution` 必须固定为 `false`
+
+- 当前契约落点
+  - 共享代码契约：
+    - `share/contracts/distribution_risk_contracts.py`
+  - research-only 上游快照：
+    - `zservices/preflight/distribution_risk_daily_snapshot_service.py`
+  - research-only 事实 producer：
+    - `zservices/preflight/distribution_risk_fact_service.py`
+  - research-only `T轨` 盘前修订：
+    - `zservices/preflight/distribution_t_track_plan_adjustment_service.py`
+  - research-only `R轨` 隔离训练规格读板：
+    - `zservices/preflight/distribution_r_track_isolated_training_spec_review_service.py`
+  - research-only `D轨` 正式化前复核：
+    - `zservices/preflight/distribution_d_track_formal_pre_review_service.py`
+  - 版本锚点：
+    - `DISTRIBUTION_RISK_FACT_SCHEMA_VERSION`
+    - `DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION`
+
+- 当前固定边界
+  - `distribution_risk_daily_snapshot`
+    - 回答“某日某票的结构派发风险原始快照是什么”
+    - 当前固定来源优先级：
+      - `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + history`
+      - 缺失时才回退 `runtime_data/tmp/structure_intent_report_last.json + history`
+    - 允许 latest/history、只读展示、研究对照
+    - 不允许直接替代正式 selector 特征计算、正式交易动作或 RL 正式输入
+  - `distribution_risk_fact`
+    - 回答“某日某票的出货风险事实是什么”
+    - `P1-M1` 当前最小实现只允许生成 structure-only facts，watch_list 优先显式入参，缺省回退“候选池 + 当前持仓”聚合
+    - 允许 latest/history、只读展示、研究对照
+    - 不允许直接替代 selector 内部特征、RL 正式输入、或正式交易动作
+  - `distribution_plan_adjustment`
+    - 回答“某次盘前修订引用了哪份 baseline/final/default 与哪些风险摘要”
+    - 当前固定支持 3 档边界：
+      - `research_only`
+        - 只允许 research-only 留痕，不允许冒充正式计划主链结果
+      - `formal_candidate`
+        - 允许生成 formal-candidate `final`
+        - `default` 仍保持 `baseline`
+        - 只允许 UI / diff / 历史 / 人工评审读取
+      - `formal_active`
+        - 仅在明确签出后，允许 `default = final`
+        - 失败或无调整时必须 fail-closed 到 `baseline`
+    - `T轨` 第一版研究实现只允许：
+      - 读取 `baseline/default` 既有计划；
+      - 生成 research-only `final_candidate`；
+      - 写 `distribution_plan_adjustment_last/history`；
+      - 对每次 adjustment 同步冻结一份实际使用的 `distribution_risk_fact` 副本，供历史人工复核与手动重放使用；
+      - `default_plan_path_after_apply` 继续指向 baseline
+    - `T轨` 第一版研究实现不允许：
+      - 改正式 `daily_signals` 消费路径；
+      - 改 scheduler 主循环；
+      - `09:00` 重跑正式全链；
+      - 直接把 research-only `final_candidate` 覆盖成正式 `default`
+    - 龙虎榜到齐的第一版最小硬条件固定为：
+      - 前一交易日 `trad_data/unified/raw/dragon_tiger/YYYYMMDD_dragon_tiger.csv` 已存在且非 0 字节
+      - 若文件是 header-only 空快照，也视为“空榜已显式完成”，允许 research-only 继续
+      - `cache.json` 同步状态当前只作诊断摘要，不作为第一版 research-only 硬阻断，避免把现有 metadata 欠账误读成业务失败
+
+- 禁止事项
+  - 禁止把 `risk_score=NULL` 解释成低风险。
+  - 禁止把 `research_only` 或 `formal_candidate` adjustment 结果直接写成正式 `default`。
+  - 禁止四轨绕过共享契约，各自发明第二套同义字段名。
+
 0.0F PositionSizing 正式单票仓位 overlay 口径（2026-05-12，强约束）
 
 - 当前正式语义
@@ -2492,12 +2619,13 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `V1` 当前正式口径：
             - 已按 `4 trader` 独立 `model_gate_profile` 做分层
           - `V2` 当前正式口径：
-            - `model_gate` 主门只消费按 trader 风格映射后的 `5d / 10d / 20d / 60d` 窗口收益、回撤、胜率、RAR、成本
+            - `model_gate` 主收益门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50 / mean`
+            - `5d / 10d / 20d / 60d` 只保留为 trader 风格辅助解释，不再承担赚钱硬门
             - `120d recent market window` 只保留在 `business_advisory`，不再硬阻断 `current` 替换
             - `730d long horizon` 继续保留为训练窗口 / manifest metadata reference，不再进入正式 `model_gate`，也不再作为训练页主表字段
             - 但仍只允许使用现有稳定管线字段：
-              - 长周期 fee 后收益
-              - `current_market_window_days=120` 的 recent fee 后收益
+              - `rolling_20d_profitability_after_fee_p50`
+              - `rolling_20d_profitability_after_fee.mean`
               - 最大回撤
               - 胜率
               - 风险调整收益
@@ -2551,7 +2679,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - 当前正式 baseline 不允许暴露“可切换滑点开关”作为训练入口参数；`slippage_model` 在 contract 中继续固定为 `none`，如需研究滑点，只能先扩展契约并走 `reward_candidate/regression` 证据链。人话：正式训练先只对齐你已知的真实手续费，不允许谁顺手又多开一层滑点，把训练结果搞乱。
           - 自 `2026-04-11` 起，baseline 训练条目的默认换手惩罚阶梯固定为：`stable=0.00050 / trend=0.00035 / opportunistic=0.00018 / explorer=0.00009`；`invalid_action_penalty` 继续统一固定 `0.001`。允许后续基于正式证据再调，但不得绕开 `config/training_schedule.json` 静默分叉第二套默认值。人话：正式训练谁更怕乱交易、谁能保留更多探索空间，都必须写在同一张表里，不能悄悄各跑各的。
           - 若未来新增 reward 候选，必须同步补 4 件事：`PROJECT_CONTRACTS.md` 长期边界、阶段实施文档状态、training runtime 留痕、Docker 正式回归验证；缺任一项都视为未正式接入。
-          - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.30` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但这条“风险响应弱引导”已经是正式默认配置，不再拆第二训练口径。
+          - 若某个训练条目显式标记为 `optimization_lane=reward_candidate`，且 `optimization_pack_id` 不在已批准正式 pack 白名单（`stable_reward_regression_v2 / trend_reward_regression_v1 / opportunistic_reward_regression_v2a1 / explorer_reward_regression_v1_1`）内，真实执行时必须走 `tools/run_rl_training_from_schedule.py --mode regression`；禁止直接用 `smoke/formal` 把新的 reward 变更当普通训练跑掉。`dry-run` 只做计划预览，可例外。例外说明：当前已经正式纳入 baseline 的 `risk_pressure_reward_scale<=0.30` 不再按 reward_candidate 分流。人话：新的奖励点子还是要先过证据链，但那 4 个已批准 pack 已经算正式默认训练入口，不再强制走 regression。
           - 若某类 reward 候选已被明确判定为“设计边界不允许”或“现阶段不再优先”，必须继续写回当前 reward 登记表（当前为 `docs/architecture/RL_MAINLINE_GUIDE.md`），避免后面换人后重复踩坑。人话：不是聊过就算记住，必须落到可查表的位置。
           - 若要把 reward 候选抬成项目更高优先级，必须先满足两层条件：
             - 前置稳定条件全部满足：正式默认主链稳定、`algo_tune` 已冻结/降级、`reward_candidate` 的 regression 纪律已接好。

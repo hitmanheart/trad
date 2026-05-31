@@ -11,11 +11,11 @@ from zcore.rules.governance.tribe_manager import TribeManager
 class TestTribeManagerContract:
     """TribeManager 契约测试"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """测试前设置"""
         self.tribe_manager = TribeManager()
 
-    def test_tribe_manager_initialization(self):
+    def test_tribe_manager_initialization(self) -> None:
         """测试部落管理器初始化"""
         assert isinstance(self.tribe_manager, TribeManager)
         assert hasattr(self.tribe_manager, "_tribes")
@@ -23,7 +23,7 @@ class TestTribeManagerContract:
         assert hasattr(self.tribe_manager, "_tribe_performance")
         assert hasattr(self.tribe_manager, "_tribe_strategies")
 
-    def test_create_environment_tribe(self):
+    def test_create_environment_tribe(self) -> None:
         """测试创建环境特定部落"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
@@ -35,7 +35,7 @@ class TestTribeManagerContract:
         assert (trader_type, environment) in self.tribe_manager._environment_tribes
         assert self.tribe_manager._environment_tribes[(trader_type, environment)] == tribe_id
 
-    def test_get_environment_performance(self):
+    def test_get_environment_performance(self) -> None:
         """测试获取环境性能数据"""
         trader_type = TraderType.TREND
 
@@ -55,7 +55,7 @@ class TestTribeManagerContract:
         assert isinstance(performance, dict)
         assert MarketEnvironment.BULL_MARKET in performance
 
-    def test_register_tribe_strategy(self):
+    def test_register_tribe_strategy(self) -> None:
         """测试注册部落策略"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
@@ -70,7 +70,7 @@ class TestTribeManagerContract:
         assert tribe_id in self.tribe_manager._tribe_strategies
         assert strategy in self.tribe_manager._tribe_strategies[tribe_id]
 
-    def test_update_tribe_performance(self):
+    def test_update_tribe_performance(self) -> None:
         """测试更新部落性能"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
@@ -91,7 +91,7 @@ class TestTribeManagerContract:
         assert performance["returns"] == returns
         assert performance["metrics"] == metrics
 
-    def test_get_tribe_info(self):
+    def test_get_tribe_info(self) -> None:
         """测试获取部落信息"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
@@ -107,7 +107,7 @@ class TestTribeManagerContract:
         assert tribe_info["trader_type"] == trader_type
         assert tribe_info["environment"] == environment
 
-    def test_list_tribes_by_type(self):
+    def test_list_tribes_by_type(self) -> None:
         """测试按类型列出部落"""
         trader_type = TraderType.TREND
 
@@ -125,7 +125,7 @@ class TestTribeManagerContract:
         assert tribe_id1 in tribe_ids
         assert tribe_id2 in tribe_ids
 
-    def test_get_best_performing_tribe(self):
+    def test_get_best_performing_tribe(self) -> None:
         """测试获取表现最佳的部落"""
         trader_type = TraderType.TREND
 
@@ -152,7 +152,7 @@ class TestTribeManagerContract:
         assert "tribe_id" in best_tribe
         assert "performance_score" in best_tribe
 
-    def test_invalid_tribe_operations(self):
+    def test_invalid_tribe_operations(self) -> None:
         """测试无效部落操作"""
         # 测试获取不存在的部落信息
         tribe_info = self.tribe_manager.get_tribe_info("non_existent_tribe")
@@ -166,7 +166,7 @@ class TestTribeManagerContract:
         result = self.tribe_manager.update_tribe_performance("non_existent_tribe", [0.01], {})
         assert result is False
 
-    def test_environment_performance_caching(self):
+    def test_environment_performance_caching(self) -> None:
         """测试环境性能缓存机制"""
         trader_type = TraderType.TREND
 
@@ -185,7 +185,7 @@ class TestTribeManagerContract:
         assert performance1 == performance2
         assert trader_type in self.tribe_manager._env_performance_cache
 
-    def test_tribe_id_uniqueness(self):
+    def test_tribe_id_uniqueness(self) -> None:
         """测试部落ID唯一性"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET
@@ -196,7 +196,7 @@ class TestTribeManagerContract:
 
         assert tribe_id1 == tribe_id2
 
-    def test_performance_history_tracking(self):
+    def test_performance_history_tracking(self) -> None:
         """测试性能历史记录追踪"""
         trader_type = TraderType.TREND
         environment = MarketEnvironment.BULL_MARKET

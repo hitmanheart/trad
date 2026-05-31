@@ -1140,6 +1140,24 @@ class UnifiedDataDownloadCore(UnifiedManager):
         return self._get_default_global_versioned_rel_path(data_type=data_type, version=version)
 
     @staticmethod
+    def _normalize_trade_date_column(df):
+        import pandas as pd
+
+        if "trade_date" not in df.columns:
+            return df
+        td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
+        out = df.copy()
+        out["trade_date"] = td.dt.strftime("%Y-%m-%d")
+        return out
+
+    @classmethod
+    def _normalize_ohlcv_trade_date_snapshot_df(cls, df):
+        df = df.rename(columns={"ts_code": "symbol", "vol": "volume"})
+        df = cls._normalize_trade_date_column(df)
+        cols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
+        return df[[c for c in cols if c in df.columns]]
+
+    @staticmethod
     def _normalize_snapshot_df(*, data_type: DataType, df, trade_date_yyyymmdd: str):
         """将 provider 返回的 DataFrame 归一到既有落盘口径（列名/列集合）。"""
         import pandas as pd
@@ -1150,22 +1168,10 @@ class UnifiedDataDownloadCore(UnifiedManager):
         df = df.copy()
 
         if data_type == DataType.STOCK:
-            df = df.rename(columns={"ts_code": "symbol", "vol": "volume"})
-            if "trade_date" in df.columns:
-                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
-                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
-            cols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
-            df = df[[c for c in cols if c in df.columns]]
-            return df
+            return UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
 
         if data_type == DataType.INDEX_DAILY:
-            df = df.rename(columns={"ts_code": "symbol", "vol": "volume"})
-            if "trade_date" in df.columns:
-                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
-                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
-            cols = ["trade_date", "symbol", "open", "high", "low", "close", "pct_chg", "volume", "amount"]
-            df = df[[c for c in cols if c in df.columns]]
-            return df
+            return UnifiedDataDownloadCore._normalize_ohlcv_trade_date_snapshot_df(df)
 
         if data_type == DataType.STOCK_FUNDAMENTAL:
             cols = [
@@ -1300,9 +1306,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return df[[c for c in cols if c in df.columns]]
 
         if data_type in {DataType.MONEYFLOW_IND_THS, DataType.MONEYFLOW_CNT_THS}:
-            if "trade_date" in df.columns:
-                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
-                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
+            df = UnifiedDataDownloadCore._normalize_trade_date_column(df)
             priority = [
                 "trade_date",
                 "ts_code",
@@ -1324,9 +1328,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return df[[c for c in priority if c in df.columns] + remaining]
 
         if data_type == DataType.CYQ_PERF:
-            if "trade_date" in df.columns:
-                td = pd.to_datetime(df["trade_date"].astype(str), errors="coerce")
-                df["trade_date"] = td.dt.strftime("%Y-%m-%d")
+            df = UnifiedDataDownloadCore._normalize_trade_date_column(df)
             priority = [
                 "trade_date",
                 "ts_code",
@@ -1701,10 +1703,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             return f"{subdir}/{file_name}"
 
         if storage_mode == "global_versioned":
-            subdir = self._get_subdir(data_type)
-            version = datetime.now().strftime("%Y%m%d")
-            file_name = f"stock_basic_{version}.csv"
-            return f"{subdir}/{file_name}"
+            return self._get_global_versioned_rel_path(data_type=data_type)
 
         subdir = self._get_subdir(data_type)
         file_name = f"{symbol}_{self._get_file_suffix(data_type)}.csv"

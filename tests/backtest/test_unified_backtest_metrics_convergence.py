@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
-from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest, EvaluationResponse
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 
@@ -84,9 +84,11 @@ def test_unified_backtest_metrics_derived_from_engine_facts() -> None:
 
     ue = UnifiedTrainingEvaluator()
     resp = ue.evaluate(request, model_or_engine=engine)
+    assert isinstance(resp, EvaluationResponse)
     assert resp.is_success(), f"unified backtest failed: {resp.result.error_message}"
 
     mets = resp.result.performance_metrics
+    assert mets is not None
     # Regression check: should not be the historical "all zeros" despite success=True.
     assert abs(float(mets.total_return) - expected_total_return) < 1e-12
     assert float(mets.sharpe_ratio) != 0.0 or float(mets.volatility) == 0.0

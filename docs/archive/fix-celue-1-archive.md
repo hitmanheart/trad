@@ -1,6 +1,12 @@
-# 文件路径：fix-celue-1.md
-# 文件名：fix-celue-1.md
-# 文件职责：沉淀 2024-2026 oracle-first 只读马后炮研究，并作为当前总入口，收口选股、downstream、持股修题的统一优先级与实施入口。
+# 文件路径：docs/archive/fix-celue-1-archive.md
+# 文件名：fix-celue-1-archive.md
+# 文件职责：归档保存 2024-2026 oracle-first 只读研究与历史实施总帐，保留“当时为何这样推进”的证据，不再作为当前开发入口。
+
+> 归档说明（2026-05-30）
+>
+> - 本文档已从仓库根目录迁入 `docs/archive/`。
+> - 本文档只保留历史研究、阶段总帐与实施痕迹，不再作为当前开发入口。
+> - 文中出现的“当前主线 / 当前入口 / 下一步建议”等表述，默认按写入当时的历史快照理解。
 
 # 2024-2026 oracle-first 选股与持股研究
 
@@ -10,6 +16,12 @@
 
 - 新人 / 新 AI 先看本文 `0.6.1 总工作项状态台账`，再按该行的“所属文档 / 入口”决定是否进入 `fix-jiaqiang-1 / fix-jiaqiang-2`；
 - 不要先从子文档挑 lane 开工；子文档阶段完成后，也必须先回写本文总表。
+
+当前入口与历史区说明：
+
+- **当前真正入口**：`0.4 / 0.5 / 0.6.1 / 11.*`
+- **历史研究证据区**：`14~21`，保留“为什么当时这么做”的证据，但不是当前开发入口
+- **早期探索归档区**：`3~13`，主要是分散周样本、早期阶段结论和阶段性下一步，当前默认不再直接执行
 
 1. 本文当前唯一主线已经收口为：**`oracle-first + 正式 4 档 + 先修选股主矛盾`**。
 2. 当前最重要的高置信结论不是“统一止盈止损怎么改”，而是：
@@ -48,7 +60,7 @@
    - `strong / normal / short_risk / extreme_risk`
    - 来源：`market_index_risk_facts -> position_cap_4_state_read`
    - 本文早期出现的 `普涨主升 / 指数偏强但分化 / 震荡轮动 / 退潮防守`，当前只保留为**历史探索标签/复盘语言**，不再作为本文主线结论。
-8. 后文若和本结论小结冲突，以这里和 `14.* / 20.* / 21.*` 的最新结论为准。
+8. 后文若和本结论小结冲突，以这里、`0.4 / 0.6.1 / 11.*` 的当前入口说明为准。
 
 ## 0. 当前主线读法
 
@@ -81,16 +93,20 @@
 
 5. **本文内部优先级**
    - 当前最该看的章节：
-     - `14.*`
-     - `16.*`
-     - `17.*`
-     - `18.*`
-     - `19.*`
-     - `20.*`
-     - `21.*`
-   - `3~13` 更多保留为早期探索、分散周样本与收口过程记录
+     - `0.4`
+     - `0.5`
+     - `0.6.1`
+     - `11.*`
+   - `14~21` 保留为历史研究证据区
+   - `3~13` 保留为早期探索、分散周样本与阶段收口记录
 
 ### 0.1 当前执行摘要
+
+说明：
+
+- `0.1 ~ 0.3` 主要保留“当时为什么先修上游、再看 downstream / reward”的阶段性读法；
+- **当前真正执行入口仍以 `0.4 / 0.5 / 0.6.1 / 11.*` 为准**；
+- 如果这里只读一段，就读 `0.5 本文最短阅读路径`。
 
 如果后面不想读长文，只按当前最高优先级执行，直接看这一节即可。
 
@@ -1582,20 +1598,20 @@
 | `candidate_generation used_fields` 行为层修正 | 本文 `0.6 / 21.*` | 完成 | `used_fields` 已改成只报告真实参与 `_policy_score` 的字段；后续判断“字段有没有真生效”一律先看这里 | 后续若再扩字段，同步补单测 |
 | `opportunistic` 上游送池补强 | 本文 `0.6` | 完成 | `candidate_generation per_trader` 最小高收益补强已在 `2026-05-21` 并入 formal current：当前正式前段已同时保留 `explorer structural_repair v5` 与 `opportunistic` 的量能爆发/右侧确认权重补强。后续不再围绕“要不要 promote”反复验证，而只跟踪正式运行效果，并把剩余工作收敛到正式 4 档切片与 reward/holding 闭环 | 后续只看正式运行效果；若继续深挖，转本文 `0.7 / 0.9` |
 | `explorer formal current = v5+50` 运行口径落地 | 本文 `0.6.2A / 0.6.2B` | 完成 | 当前已确认对齐的是正式调度 / 运行口径：daily / startup-gap / 单测都使用 `explorer max_candidates_by_trader=50` + `candidate_generation_buffer_multiplier=2.5`。它表示“正式运行事实已生效”，不等于 registry `current.config` 里还必须额外挂一份同名 override | 后续若要改 current，先回写本文再改代码；若未来要求 registry / manifest 也显式留痕，则应单独立项 |
-| `explorer` 上下文门控 shadow（`50` 已定论） | 本文 `0.6` | 进行中 | 当前剩余工作不是重跑“50 能不能上”。`50` 已是当前正式运行口径；`60` 已退出后续主线，不再继续做对照或讨论。剩余仅限必要的上下文门控 shadow，不与 reward / downstream 混改 | 本文 `0.6.2A / 0.6.2B / 21.3` |
-| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 进行中 | 已完成最小前段 challenger 挂载、Docker 单测、`stable-lite` 18 窗口跨年只读 compare、selector 漏传导归因，以及 `stable selector boundary rerank v2/v3/v4` 连续只读验证；随后又完成“candidate model + override off”正式切换与第二段代码退役，当前正式 `stable` 已不再依赖 runtime override。`stable` 第三轮 reward regression 方案卡已补齐，但尚未实施 | 后续只跟踪新 formal current 的正式运行效果，并在口径稳定后按 `fix-jiaqiang-2 4.3.4` 单开 reward regression |
+| `explorer` 上下文门控 shadow（`50` 已定论） | 本文 `0.6` | 冻结 | `50` 已是当前正式运行口径；`60` 已退出后续主线。该条线当前没有足够高价值继续占用主线时间，只保留历史证据与运行观察，不再继续开 compare 或 shadow 实施卡 | 仅保留运行观察；如未来重开，必须另立新卡 |
+| `stable` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 上游送池与排序补强已完成正式收口：最小前段 challenger、`stable-lite` 跨年只读 compare、selector 漏传导归因、`stable selector boundary rerank v2/v3/v4` 只读验证，以及“candidate model + override off”正式切换与第二段代码退役都已落地。当前正式 `stable` 已不再依赖 runtime override；后续剩余矛盾不再属于上游送池/排序主线，而转入 `RL / reward` 子线单独处理 | 后续只保留正式运行观察；若继续修 `stable`，统一转 `fix-jiaqiang-2 4.3.4` |
 | `trend` 上游送池 + 排序补强 | 本文 `0.6` | 完成 | 已完成第一版 challenger、历史 schema 根因核对、post-schema 12 窗口 compare、第二轮 `soft gate` 18 窗口主 probe、`candidate_top20 -> selected_top12` 传导归因、trend trader-specific mismatch 纠偏 probe、`2026-05-21` 的 `L2 breadth` 最小残差归因，以及同日的 `trend selector-scope targeted adopt` 正式落地。当前正式 `trend` 已切到 `L2(shared_scope_all_traders + label_v7_trend_retention_v2_h10)` | 后续只进入正式 current 观察期；若后面继续做 `trend RL / reward regression`，统一转 `fix-jiaqiang-2 4.3.6`，不再回头扩 selector 新实验 |
-| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 进行中 | 第三阶段主修题已在 `2026-05-23` 完成收口：第一张卡 `idle_cash_deployment` 已确认 `current` 版本不通过、`candidate-b` 无实际变化；第二张卡已完成卡2A 正式落地、正式/paper 边界修复，以及 `TradingPolicy` 新买入门槛基准修正（当前持仓缺少可比分数时不再按 `0` 拉低门槛）。当前已确认：`PositionSizing scoped guard relax` 不是第三阶段卡2的收益主修题，`entry_delta_score` 全局下调不是当前正式卡，`target_cash_ratio / deployment_fraction` 当前已验证档位也不适合进入正式实现卡。因此第三阶段剩余部分不再继续在原卡内扩张。后续 residual 虽已在 `fix-jiaqiang-1 12D` 建立承接卡，但经高性价比复核后，当前更适合冻结正式实现：主样本几乎都落在“目标仓位不到一手”或“高价股一手过贵”，而不是低复杂度可修复的 same-seat 执行问题 | `fix-jiaqiang-1 12A / 12B / 12C / 12D / 12D.6` + 本文 `0.6.2C` |
-| 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 进行中 | selector / observation / calibration 等 lane 已进入方案收口或证据累积，正式改动仍服从总顺序 | 本文 `0.3 / 0.6`，需要时转 `fix-jiaqiang-2` |
-| `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 未实施 | 当前已由数据支持的判断是：`explorer` 主矛盾仍先在上游候选质量，downstream 暂不适合直接放权；后续只允许按“解释层增强 / 分状态小步 compare / 不与 selector 与 reward 混改”推进 | `fix-celue-1 17.6 / 20.*`，进入第三阶段后转 `fix-jiaqiang-1` |
-| `explorer` 第二轮 reward regression 最小实施卡 | `fix-jiaqiang-2` | 未实施 | 已形成明确任务卡，但当前先让 `v5+50` 正式口径单独稳定；该卡只允许在 reward candidate 车道内验证“修复确认后的中期续航表达”，不改正式 baseline、不改 downstream 正式约束、不改 selector current | 本文 `0.6.1A / 18.4A / 17.6`，满足 `0.3` 第四阶段进入条件后转 `fix-jiaqiang-2 4.3.2 / 7` |
+| 分 trader / 分状态 `downstream` 正式小步实施 | `fix-jiaqiang-1` | 完成 | 第三阶段主修题已在 `2026-05-23` 收口完成：`idle_cash_deployment` 已确认不 promote，卡2A 已正式落地并完成 `formal / paper` 边界修复，`TradingPolicy` 新买入门槛基准修正也已进入正式代码。后续 residual 已完成高性价比复核并统一冻结，不再继续在原卡内扩张 | 后续只保留正式运行观察；具体冻结项看 `fix-jiaqiang-1 12D / 12D.6` |
+| 非 downstream 能力线队列（selector / Team Gate / RL / posterior） | `fix-jiaqiang-2` | 完成 | 当前这条并行能力线已完成本轮收口：`LGBM / selector`、`RL reward / model gate`、`stable reward residual` 与 `RL observation` 都已完成当前阶段判断；其余低必要性 lane 已冻结，不再作为近期主线推进 | 仅保留运行观察与历史证据；如未来重开，回到 `fix-jiaqiang-2` 对应 lane 单独立题 |
+| `explorer` 风格对齐：downstream 评估 | `fix-jiaqiang-1` | 冻结 | 当前数据已支持更明确结论：`explorer` 主矛盾仍先在上游候选质量，downstream 不是当前高性价比修题方向，因此不再单开正式放权卡 | 仅保留解释层参考；如未来重开，先回到 `fix-celue-1 17.6 / 20.*` 重新立题 |
+| `explorer` 第二轮 reward regression 最小实施卡 | `fix-jiaqiang-2` | 冻结 | 已有任务卡，但当前收益 / 复杂度比不高，且 `v5+50` 正式口径需要先稳定观察。该卡不再作为近期主线推进，保留为历史候选证据 | 仅保留历史证据；如未来重开，回到 `fix-jiaqiang-2 4.3.2 / 7` |
 | compare / replay / policy / rootcause 用途边界收口 | 本文 `0.6.2B` | 完成 | 已明确 `historical_attribution_only`、`position_sizing_mode_auto_policy_only` 等只读边界，避免再把历史归因链误当 current promote 证据 | 后续新增链路沿用同边界 |
 | 解释层元数据留痕修正 | 本文 `0.6` | 完成 | 已完成正式解释层读口收口：保留 `feature_scope_signature_by_trader` 旧语义，同时补齐 `feature_scope_details_by_trader / effective_feature_cols_by_trader`，并打通 registry -> trading_plan -> style_fit shadow 的一致透传；对应 Docker 单测已补齐 | 后续仅保留运行观测；若 future manifest / explain payload 再变，再以新任务重新立题 |
 | 真实持有链归因补证据 | 本文 `0.6` | 完成 | 现有本地只读证据已足够完成其阶段职责：支持冻结旧 `candidate A(held_days>=5...)`，并确认真实连续持有 run 很短，且对当前已买到的票机械延长到 `5/10/15` 天平均并不更赚钱。该项后续只保留为 reward regression 进入条件证据，不再单开 holding 主线 | 后续如要重开 held 方向，必须先以更贴近真实样本的新候选重新立题 |
-| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 进行中 | 已完成 `4 trader` 统一评审、统一默认配方接线、最小功能验证，以及 `1000K+250K` 统一正式重训：高预算批次 `74fb621ba555`，内层 regression `afec15090a68`，formal batch `70a5999e05dd`。本轮 `4 trader` 均未晋级，但原因已进一步拆开：`stable` 更像训练目标与中期利润保留仍未对齐；`opportunistic` 为 `10d` 主窗口 fee 后收益转负；`trend / explorer` 在当前代码 replay 下已可过门，主矛盾已从“gate 不放行”切到“训练目标层为何仍学出更赚但更抖的 challenger”。`2026-05-28` 已继续按只读根因完成 `stable / opportunistic` 最小 reward / 参数实装：`stable` 降低过重回吐惩罚、补 `60d` 低权重 retention reference，并小幅抬高 turnover penalty；`opportunistic` 降低 `5d` 权重、抬升 `10d` 权重，放松过早兑现惩罚，并把 `ent_coef` / turnover penalty 收到更克制。当前该条线下一步不再开新卡，而是直接进入下一轮正式重训验证。 | 本文 `18.4A` + `docs/research/rl_4trader_reward_regression_review_pack_2026_05.md`，按最新正式默认配方直接做下一轮正式重训与只读复盘 |
+| `RL / reward` 分 trader 多周期候选设计 | 本文 `0.6` + `18.4A` + `fix-jiaqiang-2` | 完成 | `4 trader` 统一评审、统一默认配方接线、最小功能验证与统一正式重训都已完成；`stable / opportunistic` 的最小 reward / 参数修订也已落到正式默认训练入口，`trend / explorer` 的正式默认 pack 也已统一。当前主矛盾已不再是“多 trader reward 设计未落地”，而是个别 trader 训练结果与目标行为是否继续需要单独微调 | 后续如继续修，统一回到 `fix-jiaqiang-2` 对应 trader 子线，不再把这条总设计线当作进行中主线 |
 | `RL formal training` early-stop 安全退役 | `fix-jiaqiang-2 4.3.9` + `runtime_data/tmp/rl_formal_training_early_stop_retire_card_20260527.md` | 完成 | 已完成正式退役落地：`RL formal training` 主链不再消费 early-stop knobs，不再因 early-stop 提前截断 `stage1/stage2` 预算；`training_schedule.json` 与 `tools/run_rl_periodic_scratch_challenger.py` 也已同步清掉对应入口。为兼容历史读板与 manifest 消费者，`metadata.training_early_stop` 仍保留静态兼容壳，但状态固定为 `enabled=false / status=retired / reason=retired_from_rl_formal_training`。Docker/app 已通过最小 runtime 单测，确认训练预算会按计划执行。 | 回到统一正式重训后的只读根因拆分，重点区分：哪些是模型真退步，哪些仍是回撤门 / 补偿带偏紧 |
-| `RL` 模型门 / business advisory 统一治理 | `fix-jiaqiang-2 4.3.8` + `docs/research/rl_model_gate_contract_plan_2026_05.md 8` | 进行中（`V1 / V2-card-1 / V2-card-2 / V3-card-1实现` 已完成，`score_delta_min` 已完成首轮重标定，`4 trader` 默认配方已统一，统一正式重训已完成） | 当前已完成九层收口：1）正式契约与 promotion 主链已切到 `promotion_decision.promoted = model_gate_passed`，`business advisory` 只做只读解释；2）`V2-card-1` 已在 eval/compare 层补齐多窗口事实，`challenger_compare_summary` 稳定带出 `trader_window_eval_summaries`（`5d/10d/20d/60d`）；3）`V2-card-2` 已让 `model_gate` 真正按 trader 主窗口读取这些字段，并完成最小阈值校准：总分线收口到 `56.0`，`score_delta_min` 按 trader 分层，secondary window 不再作为通用硬门；4）`2026-05-26` 已完成 `V3-card-1` 实装，并进一步收口 `120d recent market window` 的职责：`model_gate` 主门保留 trader-aware `window_score_ranges + soft_tol/hard_cap/compensation`，`120d recent` 退回 `business_advisory` 只读提示，不再作为正式硬门；5）同日已继续补齐正式实现细节：`max_drawdown / win_rate / RAR / turnover_cost` 也统一按 trader `primary window` 读取，`730d long horizon` 退出训练页主表与 `long_horizon_window_days` 正式 compare 主字段；6）当晚已对当前可得 `3` 个高预算完整 batch（`12` 个 manifest）完成 replay 重判，并结合全部 `periodic_scratch_challenger` manifest 做旁证，正式冻结 `score_delta_min`：`stable=1.0 / trend=1.5 / explorer=1.0 / opportunistic=2.5`；7）随后已把 `trend / explorer` 正式周训默认入口切到批准的 `reward_candidate` pack，消除 4 trader 默认配方脑裂；8）之后已完成 `1000K+250K` 统一正式重训；9）`2026-05-27` 已进一步把正式代码收口到 `profit_per_drawdown` 主导补偿判定、`RAR` 退为 floor、`hard_cap` 退为诊断留痕，并确认 `trend / explorer` 现代码 replay 已可过门。当前该条线的主问题不再是继续修 gate，而是把训练目标与 gate 口径真正对齐。 | 下一步不再直接重训，也不再先开新的 gate 修订卡；先做训练后只读根因拆分：1）明确 `max_drawdown` 是否应进入训练一阶目标；2）解释 `stable / opportunistic` 主窗口为何未学强；3）在训练目标设计收口后，再决定是否需要新的最小 reward / 参数卡 |
-| `extreme_risk` 观察 -> 修复确认后 tiny probe 语义卡 | 本文 `0.6 / 21.7` | 进行中 | 当前正式代码语义已经收口为 `observe_only_until_repair_evidence`：`extreme_risk` 默认先观察，不把它读成“正式放松买入区”。现有只读证据支持：`extreme_risk` 不是完全不能做，但也不支持默认放权；若后续继续研究，只允许定义“修复确认后 very small probe”的窄候选，不得直接升级成正式加速买入或全局放松规则 | 后续只做只读 compare / 条件卡设计；未补出更高置信正式证据前，不进入实现卡 |
+| `RL` 模型门 / business advisory 统一治理 | `fix-jiaqiang-2 4.3.8` + `docs/research/rl_model_gate_contract_plan_2026_05.md 8` | 完成 | `V1 / V2-card-1 / V2-card-2 / V3-card-1` 已全部落地；正式契约、promotion 主链、多窗口事实层、trader-aware gate、`profit_per_drawdown` 补偿判定、`hard_cap` 诊断化、`score_delta_min` 冻结，以及统一正式重训 replay 重判都已完成。按当前代码重放，`stable / opportunistic` 会通过现行 `RL-only model gate`，`trend / explorer` 也已不再属于 gate 主矛盾 | 后续只保留运行观察；若未来再改 gate，必须以新卡重开，不再把当前治理线继续标成进行中 |
+| `extreme_risk` 观察 -> 修复确认后 tiny probe 语义卡 | 本文 `0.6 / 21.7` | 冻结 | 当前正式代码语义已收口为 `observe_only_until_repair_evidence`。现有只读证据不足以支持继续把 tiny probe 作为近期主线，因此保留“先观察”的正式语义，不再继续扩实现卡 | 仅保留只读语义与历史证据；如未来重开，必须另立新卡 |
 | `candidate A(held_days>=5...)` 旧版 holding 候选 | 本文 `0.6.3 / 0.9` | 冻结 | 已确认其核心阈值与 opportunistic 真实样本结构失配；不再作为当前主线长跑对象 | 仅保留历史证据，后续如重开，必须以新候选身份重新立题 |
 | `stable runtime override` 安全退役 | 本文 `4A` | 完成 | 退役边界、职责拆分、可接受损失范围与先退正式接线、再删实现的顺序都已按计划执行。`2026-05-21` 先完成第一段：正式 current 切到 `candidate model + override off`；随后完成第二段：删除 ranker runtime 分支、registry adopt 透传、factor matrix current_production override 快照、对应单测与一次性研究脚本，并把正式 registry current 配置壳一并清掉。保留内容只剩历史证据与研究结论，不再保留运行时正式能力。 | 后续只保留历史归因证据；若未来要重新引入同类 runtime override，必须以新任务重新立题，不得复活旧实现 |
 | `style_fit shadow` formal retrain SSOT 对齐 | `fix-jiaqiang-2` + `PROJECT_CONTRACTS` | 完成 | 已完成三层收口：1）正式契约已明确 formal selector current 若为 4-trader mixed current，则 formal `style_fit shadow` retrain 必须按 mixed context 一次性产出 4 个 trader shadow；2）训练服务与周训入口已按该 mixed context 取 `previous_registry_metadata` / `selector_model_matrix_by_trader`；3）Docker 单测已补齐调度护栏，锁住“不能退回 targeted manifest 单 trader 误训”。当前不再把这项当待实现卡，只保留后续运行观测职责 | 仅保留运行观测；若未来语义再变，必须以新任务重新立题 |
@@ -3399,7 +3415,13 @@
 - 没有改代码、没改正式参数、没改数据产物。
 - 2024 早期 `stock_behavior` 与 2025/2026 字段版本不完全一致；缺失字段按中性值处理，避免跨年失真。
 
-## A. 早期探索归档区（3~13）
+## A. 早期探索归档区（3~13，历史记录 / 非当前入口）
+
+说明：
+
+- 本区保留早期分散周样本、临时市场标签、阶段性“下一步建议”和中间收口过程；
+- **价值**是帮助后续开发理解“为什么当时先怀疑某个方向、后来又放弃”；
+- **当前默认动作**不是继续按本区开工，而是回到 `0.4 / 0.6.1 / 11.*`。
 
 这一大段保留的目的只有两个：
 
@@ -4013,6 +4035,14 @@
    - 再决定是修 `fix-jiaqiang-1`
    - 修 `fix-jiaqiang-2`
    - 还是另起更贴切的新 fix 文档
+
+## B. 历史研究证据区（14~21，历史记录 / 非当前入口）
+
+说明：
+
+- 本区保留全量 `oracle-first`、职责边界复核、selector vs oracle 偏差、第二轮根因拆解等高价值证据；
+- 这些内容对后续开发仍有参考价值，但**默认用途是查证据、查原因，不是直接按章节里的“下一步”开工**；
+- 当前若要判断“现在该做什么”，回到 `0.6.1` 总表和 `11.*` 的关系说明。
 
 ## 14. 全量 oracle-first 研究进展（2026-05-17 夜间首轮）
 

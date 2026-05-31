@@ -135,39 +135,6 @@ def _resolve_manifest_eval_window_days(manifest: dict[str, Any]) -> int:
     return 0
 
 
-def _backfill_eval_equivalent_fields_from_manifest(
-    summary: dict[str, Any],
-    *,
-    manifest: dict[str, Any],
-) -> dict[str, Any]:
-    out = dict(summary or {})
-    base_days = out.get("eval_profitability_after_fee_20d_equivalent_base_trading_days")
-    try:
-        base_days_int = int(base_days)
-    except (TypeError, ValueError, OverflowError):
-        base_days_int = 0
-    if base_days_int <= 0:
-        resolved_days = _resolve_manifest_eval_window_days(manifest)
-        if resolved_days > 0:
-            out["eval_profitability_after_fee_20d_equivalent_base_trading_days"] = int(resolved_days)
-            out.setdefault("eval_profitability_after_fee_20d_equivalent_target_trading_days", 20)
-            base_days_int = int(resolved_days)
-    if not isinstance(out.get("eval_profitability_after_fee_20d_equivalent"), (int, float)):
-        total_return = out.get("profitability_after_fee")
-        if isinstance(total_return, (int, float)) and base_days_int > 0 and float(total_return) > -1.0:
-            try:
-                out["eval_profitability_after_fee_20d_equivalent"] = float(
-                    (1.0 + float(total_return)) ** (20.0 / float(base_days_int)) - 1.0
-                )
-                out["eval_profitability_after_fee_20d_equivalent_source"] = (
-                    "profitability_after_fee_compounded_to_20_trading_days_manifest_backfill"
-                )
-                out.setdefault("eval_profitability_after_fee_20d_equivalent_target_trading_days", 20)
-            except (TypeError, ValueError, OverflowError, ZeroDivisionError):
-                pass
-    return out
-
-
 def _resolve_band_member_days(window_key: str) -> tuple[int, ...]:
     mapping = {
         "band_5d": (4, 5, 6),
@@ -289,16 +256,6 @@ def _backfill_window_profitability_fields_from_manifest(
             out["trader_window_band_eval_summaries"] = patched_band
             band_windows = patched_band
 
-    if not isinstance(out.get("fixed_window_profitability_after_fee_20d"), (int, float)):
-        window_20d = raw_windows.get("window_20d") if isinstance(raw_windows.get("window_20d"), dict) else {}
-        profitability_after_fee = window_20d.get("profitability_after_fee")
-        if isinstance(profitability_after_fee, (int, float)):
-            out["fixed_window_profitability_after_fee_20d"] = float(profitability_after_fee)
-            out["fixed_window_profitability_after_fee_20d_source"] = (
-                "trader_window_eval_summaries.window_20d.profitability_after_fee_manifest_backfill"
-            )
-            out.setdefault("fixed_window_profitability_after_fee_20d_window_days", int(window_20d.get("window_days") or 20))
-
     if not isinstance(out.get("approx_window_profitability_after_fee_20d"), (int, float)):
         band_20d = band_windows.get("band_20d") if isinstance(band_windows.get("band_20d"), dict) else {}
         profitability_after_fee = band_20d.get("profitability_after_fee")
@@ -343,7 +300,6 @@ def _hydrate_incumbent_candidate(
         manifest_summary,
     )
     if merged_summary:
-        merged_summary = _backfill_eval_equivalent_fields_from_manifest(merged_summary, manifest=manifest)
         merged_summary = _backfill_window_profitability_fields_from_manifest(merged_summary, manifest=manifest)
         out["summary"] = dict(merged_summary)
     if not str(out.get("trader_type") or "").strip():

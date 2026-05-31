@@ -5,11 +5,12 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pandas as pd
+import pytest
 
 from zui.pages.background_service_page import BackgroundServicePage
 
 
-def test_render_status_tab_shows_info_when_no_rows(monkeypatch):
+def test_render_status_tab_shows_info_when_no_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     page = BackgroundServicePage()
 
     monkeypatch.setattr("zui.pages.background_service_page.st.subheader", lambda *_a, **_k: None)
@@ -25,7 +26,7 @@ def test_render_status_tab_shows_info_when_no_rows(monkeypatch):
     assert info.called is True
 
 
-def test_render_status_tab_renders_dataframe_when_rows_present(monkeypatch):
+def test_render_status_tab_renders_dataframe_when_rows_present(monkeypatch: pytest.MonkeyPatch) -> None:
     page = BackgroundServicePage()
 
     monkeypatch.setattr("zui.pages.background_service_page.st.subheader", lambda *_a, **_k: None)
@@ -54,7 +55,7 @@ def test_render_status_tab_renders_dataframe_when_rows_present(monkeypatch):
     assert isinstance(args[0], pd.DataFrame)
 
 
-def test_render_ops_tab_handles_manager_unavailable(monkeypatch):
+def test_render_ops_tab_handles_manager_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     page = BackgroundServicePage()
 
     monkeypatch.setattr("zui.pages.background_service_page.st.subheader", lambda *_a, **_k: None)
@@ -63,7 +64,7 @@ def test_render_ops_tab_handles_manager_unavailable(monkeypatch):
     monkeypatch.setattr("zui.pages.background_service_page.st.error", error)
     monkeypatch.setattr("zui.pages.background_service_page.st.caption", caption)
 
-    def _raise():
+    def _raise() -> None:
         raise RuntimeError("manager unavailable")
 
     monkeypatch.setattr("zui.pages.background_service_page.get_service_manager", _raise)

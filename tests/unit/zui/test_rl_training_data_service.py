@@ -21,8 +21,7 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
                     "summary": {
                         "status": "ready",
                         "profitability_mean": 0.031,
-                        "eval_profitability_after_fee_20d_equivalent": 0.0125,
-                        "fixed_window_profitability_after_fee_20d": 0.0101,
+                        "approx_window_profitability_after_fee_20d": 0.0101,
                         "max_drawdown_mean": -0.082,
                     },
                 }
@@ -36,7 +35,6 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
-    assert stable["20交易日等效收益"] == "1.25%"
     assert stable["近似20日窗口收益"] == "1.01%"
     assert stable["近似窗口说明"] == "18-22日邻域平均（近似20日）"
     assert stable["最大回撤均值"] == "-8.20%"
@@ -146,11 +144,9 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                             "challenger_summary": {
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
-                                "eval_profitability_after_fee_20d_equivalent": 0.018,
-                                "eval_profitability_after_fee_20d_equivalent_base_trading_days": 365,
-                                "eval_profitability_after_fee_20d_equivalent_target_trading_days": 20,
-                                "fixed_window_profitability_after_fee_20d": 0.014,
-                                "fixed_window_profitability_after_fee_20d_window_days": 20,
+                                "approx_window_profitability_after_fee_20d": 0.014,
+                                "approx_window_profitability_after_fee_20d_window_min_days": 18,
+                                "approx_window_profitability_after_fee_20d_window_max_days": 22,
                                 "recent_horizon_window_days": 120,
                                 "recent_profitability_mean": 0.11,
                                 "recent_profitability_after_fee": 0.06,
@@ -188,11 +184,8 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
 
     row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
     latest_row = next(item for item in view["latest_training_rows"] if item["交易员"] == "stable")
-    assert latest_row["20交易日等效收益"] == "1.80%"
     assert latest_row["近似20日窗口收益"] == "1.40%"
     assert latest_row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
-    assert row["当前模型20交易日等效收益"] == "1.80%"
-    assert row["等效收益基准窗口"] == 365
     assert row["近似20日窗口收益"] == "1.40%"
     assert row["近似窗口范围"] == "18-22"
     assert row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
@@ -233,4 +226,4 @@ def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tm
 
     assert view["manual_training"]["status"] == "success"
     assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
-    assert view["high_budget"]["report_path"] == view["manual_training"]["report_path"]
+    assert "high_budget" not in view

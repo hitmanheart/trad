@@ -80,6 +80,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "rl_training_workspace", "zui.pages.page_renders", "render_rl_training_page"
         )
         self._register_lazy_page(
+            "rl_research", "zui.pages.page_renders", "render_rl_research_page"
+        )
+        self._register_lazy_page(
             "system_overview", "zui.pages.page_renders", "render_system_overview"
         )
         self._register_lazy_page(
@@ -302,6 +305,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "stock_selection_info": {"title": "选股总览", "icon": "🧾", "category": "选股与模型"},
             "stock_selection_quality": {"title": "ICIR选股质量", "icon": "🧪", "category": "选股与模型"},
             "rl_training_workspace": {"title": "RL训练总览", "icon": "🧠", "category": "选股与模型"},
+            "rl_research": {"title": "RL研究专项", "icon": "🧪", "category": "选股与模型"},
             "evolution_monitoring": {"title": "策略监控", "icon": "📡", "category": "选股与模型"},
             "backtest_training": {"title": "回测训练", "icon": "🔬", "category": "选股与模型"},
             # 人工介入

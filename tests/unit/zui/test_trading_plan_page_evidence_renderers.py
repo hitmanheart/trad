@@ -109,6 +109,9 @@ class _FakeStreamlit:
     def info(self, *_args: object, **_kwargs: object) -> None:
         return None
 
+    def warning(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
 
 def test_render_plan_evidence_shows_structure_intent_research_summary(
     tmp_path: Path,
@@ -216,3 +219,29 @@ def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> Non
     trading_policy_row = next((row for row in downstream_rows if row.get("层") == "交易政策"), {})
     assert "v3.2续航摘要" in str(trading_policy_row.get("说明") or "")
     assert "slowdown_applied=1" in str(trading_policy_row.get("说明") or "")
+
+
+def test_render_position_sizing_reason_sheet_moves_rl_research_blocks_out_of_trading_plan_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_st = _FakeStreamlit()
+    evidence_page = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers"
+    )
+    monkeypatch.setattr(evidence_page, "st", fake_st, raising=True)
+    monkeypatch.setattr(
+        evidence_page,
+        "_build_position_sizing_reason_sheet",
+        lambda _full_plan: {
+            "headline": "test",
+            "portfolio_context_guard": {"summary_line": "should stay off trading plan page"},
+            "step_c_shadow_readout": {"summary_line": "should stay off trading plan page"},
+        },
+        raising=True,
+    )
+
+    evidence_page.render_position_sizing_reason_sheet(full_plan={})
+
+    assert not any("RL 输入边界护栏" in item for item in fake_st.markdowns)
+    assert not any("Step C 局部 shadow 验收" in item for item in fake_st.markdowns)
+    assert any("RL研究专项" in item for item in fake_st.captions)

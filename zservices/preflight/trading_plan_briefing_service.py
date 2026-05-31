@@ -43,6 +43,10 @@ from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_issue_contract,
 )
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
+from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_DEFAULT_PLAN_FILE,
+    FORMAL_GOVERNED_DEFAULT_PLAN_FILE,
+)
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
@@ -364,7 +368,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and (p / "trading_plan_default.json").exists()
+                if p.is_dir() and (p / FORMAL_DEFAULT_PLAN_FILE).exists()
             ]
         )
         if plan_root.exists()
@@ -376,7 +380,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 
 
 def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> Path:
-    name = "trading_plan_governed_default.json" if governed else "trading_plan_default.json"
+    name = FORMAL_GOVERNED_DEFAULT_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
     return plan_root / str(as_of_date) / name
 
 

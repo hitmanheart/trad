@@ -7,6 +7,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     discover_formal_candidate_reports_roots,
@@ -14,14 +19,24 @@ from zservices.preflight.held_action_formal_candidate_evidence_service import (
 )
 
 
-def test_generate_held_action_formal_candidate_evidence_summarises_existing_reports(tmp_path, monkeypatch) -> None:
+def _score_report_loader(payload: dict[str, Any]) -> Callable[..., dict[str, Any]]:
+    def _loader(**_kwargs: object) -> dict[str, Any]:
+        return payload
+
+    return _loader
+
+
+def test_generate_held_action_formal_candidate_evidence_summarises_existing_reports(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     output_root = tmp_path / "runtime_data"
     (reports_root / "2026-03-06").mkdir(parents=True)
     (reports_root / "2026-03-16").mkdir(parents=True)
-    calls: list[dict] = []
+    calls: list[dict[str, object]] = []
 
-    def _fake_report(**kwargs):
+    def _fake_report(**kwargs: object) -> dict[str, Any]:
         calls.append(kwargs)
         if str(kwargs["as_of_date"]) == "2026-03-06":
             return {
@@ -97,12 +112,15 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
     assert saved["h2_readiness_summary"]["uniform_contract_required"] is True
 
 
-def test_generate_held_action_formal_candidate_evidence_handles_no_actions(tmp_path, monkeypatch) -> None:
+def test_generate_held_action_formal_candidate_evidence_handles_no_actions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     (reports_root / "2026-03-06").mkdir(parents=True)
     monkeypatch.setattr(
         "zservices.preflight.held_action_formal_candidate_evidence_service.generate_held_action_score_report",
-        lambda **kwargs: {"formal_use_allowed": False, "per_trader": {"explorer": {"actions": []}}},
+        _score_report_loader({"formal_use_allowed": False, "per_trader": {"explorer": {"actions": []}}}),
     )
 
     out = generate_held_action_formal_candidate_evidence(
@@ -119,15 +137,15 @@ def test_generate_held_action_formal_candidate_evidence_handles_no_actions(tmp_p
 
 
 def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_custom_output_root(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reports_root = tmp_path / "runtime_data" / "production_aligned_replay_generated_plans" / "demo_fp"
     output_root = tmp_path / "runtime_data" / "held_action_replay_sandboxes" / "demo_trace" / "round2" / "evidence"
     (reports_root / "2026-03-06").mkdir(parents=True)
     monkeypatch.setattr(
         "zservices.preflight.held_action_formal_candidate_evidence_service.generate_held_action_score_report",
-        lambda **kwargs: {
+        _score_report_loader({
             "formal_use_allowed": False,
             "per_trader": {
                 "explorer": {
@@ -145,7 +163,7 @@ def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_cu
                     ]
                 }
             },
-        },
+        }),
     )
 
     out = generate_held_action_formal_candidate_evidence(
@@ -171,7 +189,7 @@ def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_cu
     )
 
 
-def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vetted_replay(tmp_path) -> None:
+def test_discover_formal_candidate_reports_roots_prefers_official_reset_and_vetted_replay(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     runtime_dir = repo_root / "runtime_data"
     official = repo_root / "reports" / "trader_plans"

@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
+
+import pytest
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 
@@ -48,7 +51,13 @@ def _write_manifest(
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch) -> None:
+def _dict_value(container: dict[str, object], key: str) -> dict[str, object]:
+    value = container.get(key)
+    assert isinstance(value, dict)
+    return cast(dict[str, object], value)
+
+
+def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tools.diagnostics.build_rl_plateau_diagnostics as mod
 
     runtime_dir = tmp_path / "runtime_data"
@@ -128,13 +137,16 @@ def test_generate_rl_plateau_diagnostics(tmp_path: Path, monkeypatch) -> None:
     assert out.get("monitoring_only") is True
     assert (runtime_dir / "rl_plateau_diagnostics_last.json").exists()
 
-    summary = out.get("summary") if isinstance(out.get("summary"), dict) else {}
+    summary = _dict_value(out, "summary")
     assert "headline" in summary
     assert summary.get("worst_non_promoted_streak_trader") == "stable"
-    stable = (out.get("by_trader") or {}).get("stable") or {}
-    trend = (out.get("by_trader") or {}).get("trend") or {}
+    by_trader = _dict_value(out, "by_trader")
+    stable = _dict_value(by_trader, "stable")
+    trend = _dict_value(by_trader, "trend")
     assert stable.get("non_promoted_streak") == 2
     assert stable.get("dominant_training_mode") == "self_bootstrap_continue"
     assert stable.get("dominant_promotion_reason") == "score_improvement_below_threshold"
     assert trend.get("promoted_count") == 1
-    assert (out.get("latest_batches") or {}).get("formal_or_smoke_last", {}).get("batch_id") == "batch_demo"
+    latest_batches = _dict_value(out, "latest_batches")
+    formal_or_smoke_last = _dict_value(latest_batches, "formal_or_smoke_last")
+    assert formal_or_smoke_last.get("batch_id") == "batch_demo"

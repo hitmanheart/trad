@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
+from share.utils.asof_window_utils import slice_history_df_until_as_of
 
 
 def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -78,15 +79,7 @@ def build_supervised_features(
     if df.empty or "close" not in df.columns or "volume" not in df.columns:
         return None
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-
-    hist = df.iloc[: pos0 + 1].copy()
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     hist = hist.dropna(subset=["close", "volume"])
     if hist.empty:
         return None
@@ -133,13 +126,10 @@ def build_forward_return_label(
     if df.empty or "close" not in df.columns:
         return None
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
+    if hist.empty:
         return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
+    pos0 = int(len(hist) - 1)
 
     pos1 = pos0 + int(horizon_days)
     if pos1 <= pos0 or pos1 >= len(df.index):
@@ -177,13 +167,10 @@ def build_open_to_open_return_label(
     if df.empty or "open" not in df.columns:
         return None
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
+    if hist.empty:
         return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
+    pos0 = int(len(hist) - 1)
 
     pos_entry = pos0 + int(entry_delay_days)
     pos_exit = pos_entry + int(horizon_days)
@@ -283,13 +270,10 @@ def build_risk_adjusted_open_to_open_return_label(
         # facts-only fallback
         return float(y)
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
+    if hist.empty:
         return float(y)
-    if pos0 < 0 or pos0 >= len(df.index):
-        return float(y)
+    pos0 = int(len(hist) - 1)
 
     pos_entry = pos0 + int(entry_delay_days)
     pos_exit = pos_entry + int(horizon_days)

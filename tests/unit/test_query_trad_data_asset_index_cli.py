@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 import importlib.util
+import types
 from pathlib import Path
 from typing import Any
 
+import pytest
 
-def _load_module():
+
+def _load_module() -> types.ModuleType:
     path = Path("tools/diagnostics/query_trad_data_asset_index.py")
     spec = importlib.util.spec_from_file_location("query_trad_data_asset_index", path)
     assert spec is not None and spec.loader is not None
@@ -20,7 +23,10 @@ def _load_module():
     return module
 
 
-def test_query_trad_data_asset_index_cli_uses_mongo_when_rows_exist(capsys, monkeypatch) -> None:
+def test_query_trad_data_asset_index_cli_uses_mongo_when_rows_exist(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: dict[str, Any] = {}
 
@@ -34,11 +40,11 @@ def test_query_trad_data_asset_index_cli_uses_mongo_when_rows_exist(capsys, monk
     client = _FakeClient()
     collection = object()
 
-    def _fake_get_collection(**kwargs):
+    def _fake_get_collection(**kwargs: object) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return client, collection
 
-    def _fake_query(**kwargs):
+    def _fake_query(**kwargs: object) -> list[dict[str, object]]:
         calls["query"] = kwargs
         return [
             {
@@ -51,7 +57,7 @@ def test_query_trad_data_asset_index_cli_uses_mongo_when_rows_exist(capsys, monk
             }
         ]
 
-    def _fake_file_query(**_kwargs):
+    def _fake_file_query(**_kwargs: object) -> list[dict[str, object]]:
         raise AssertionError("file fallback should not run when Mongo returns rows")
 
     monkeypatch.setattr(module, "get_trad_data_asset_index_collection", _fake_get_collection)
@@ -71,7 +77,10 @@ def test_query_trad_data_asset_index_cli_uses_mongo_when_rows_exist(capsys, monk
     assert "derived stock_behavior daily date=20260519" in captured
 
 
-def test_query_trad_data_asset_index_cli_falls_back_to_file_when_mongo_empty(capsys, monkeypatch) -> None:
+def test_query_trad_data_asset_index_cli_falls_back_to_file_when_mongo_empty(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
     calls: dict[str, Any] = {}
 
@@ -82,7 +91,7 @@ def test_query_trad_data_asset_index_cli_falls_back_to_file_when_mongo_empty(cap
     monkeypatch.setattr(module, "get_trad_data_asset_index_collection", lambda **_kwargs: (_FakeClient(), object()))
     monkeypatch.setattr(module, "query_trad_data_asset_index", lambda **_kwargs: [])
 
-    def _fake_file_query(**kwargs):
+    def _fake_file_query(**kwargs: object) -> list[dict[str, object]]:
         calls["file_query"] = kwargs
         return [
             {
@@ -108,10 +117,13 @@ def test_query_trad_data_asset_index_cli_falls_back_to_file_when_mongo_empty(cap
     assert "raw stock_daily daily date=20260519" in captured
 
 
-def test_query_trad_data_asset_index_cli_file_only_skips_mongo(capsys, monkeypatch) -> None:
+def test_query_trad_data_asset_index_cli_file_only_skips_mongo(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     module = _load_module()
 
-    def _fake_get_collection(**_kwargs):
+    def _fake_get_collection(**_kwargs: object) -> None:
         raise AssertionError("Mongo should be skipped in file-only mode")
 
     monkeypatch.setattr(module, "get_trad_data_asset_index_collection", _fake_get_collection)

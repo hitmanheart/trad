@@ -8,21 +8,29 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
+from types import SimpleNamespace, TracebackType
+from typing import Any, Literal
+
+import pytest
 
 
 class _NoopColumn:
     def __enter__(self) -> _NoopColumn:
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> bool:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
         return False
 
 
 class _ManualReviewStreamlitStub:
     def __init__(self) -> None:
         self.messages: list[tuple[str, str]] = []
-        self.session_state = {}
+        self.session_state: dict[str, Any] = {}
 
     def caption(self, text: str) -> None:
         self.messages.append(("caption", str(text)))
@@ -53,7 +61,7 @@ class _ManualReviewStreamlitStub:
         self.messages.append(("columns", str(spec)))
         return [_NoopColumn() for _ in spec]
 
-    def button(self, label: str, **kwargs) -> bool:
+    def button(self, label: str, **kwargs: object) -> bool:
         self.messages.append(("button", str(label)))
         return False
 
@@ -135,7 +143,8 @@ def _write_effective_scores_bounded_transfer_review(runtime_dir: Path) -> Path:
 
 
 def test_manual_review_pending_items_include_rl_step_c_effective_scores_bounded_transfer(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zui.services.manual_review_data_service import list_pending_manual_reviews
 
@@ -161,7 +170,8 @@ def test_manual_review_pending_items_include_rl_step_c_effective_scores_bounded_
 
 
 def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zui.pages.manual_review_page as page_mod
 
@@ -188,7 +198,8 @@ def test_manual_review_page_renders_rl_step_c_bounded_transfer_safety_copy(
 
 
 def test_ack_effective_scores_bounded_transfer_does_not_release_deletion_or_behavior(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zui.services.manual_review_data_service import acknowledge, is_acknowledged, list_pending_manual_reviews
 

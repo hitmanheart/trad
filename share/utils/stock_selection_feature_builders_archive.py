@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES
+from share.utils.asof_window_utils import slice_history_df_until_as_of
 from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
 
 STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
@@ -58,15 +59,7 @@ def build_stock_selection_features_v2(
     if df.empty:
         return None
 
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-
-    hist = df.iloc[: pos0 + 1].copy()
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     if hist.empty:
         return None
 
@@ -285,14 +278,7 @@ def _extract_hist_until_as_of(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> pd.
     df = normalise_ohlcv_df(ohlcv_df)
     if df.empty:
         return None
-    base_ts = pd.Timestamp(as_of_date).normalize()
-    try:
-        pos0 = int(df.index.searchsorted(base_ts, side="left"))
-    except (TypeError, ValueError, KeyError, AttributeError):
-        return None
-    if pos0 < 0 or pos0 >= len(df.index):
-        return None
-    hist = df.iloc[: pos0 + 1].copy()
+    hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     return hist if not hist.empty else None
 
 
