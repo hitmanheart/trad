@@ -5,10 +5,16 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
-from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
+from zservices.market_env.market_index_risk_facts_service import (
+    _clear_market_index_risk_facts_caches,
+    _load_index_daily_rows,
+    _load_index_minute_30m_rows,
+    build_market_index_risk_facts,
+)
 
 
 def _write_index_csv(
@@ -45,6 +51,43 @@ def _write_index_minute_30m_csv(
         low = close - 1.0
         lines.append(f"{symbol},{trade_time},{close},{close},{high},{low},1,1000")
     (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
+def test_load_index_daily_rows_reuses_cache_without_reopening_file(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "index" / "daily"
+    _clear_market_index_risk_facts_caches()
+    _write_index_csv(root, "399006.SZ", [2000.0 + idx * 10.0 for idx in range(80)])
+
+    rows_first, diag_first = _load_index_daily_rows("399006.SZ", index_daily_dir=root)
+    target_path = root / "399006.SZ_daily.csv"
+    path_cls = type(target_path)
+    original_open = path_cls.open
+
+    def _guard_open(self, *args, **kwargs):  # noqa: ANN001, ANN202
+        if Path(self) == target_path:
+            raise AssertionError("daily csv should have been served from cache")
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(path_cls, "open", _guard_open)
+    rows_second, diag_second = _load_index_daily_rows("399006.SZ", index_daily_dir=root)
+
+    assert rows_first == rows_second
+    assert diag_first == diag_second
+
+
+def test_load_index_minute_30m_rows_cache_invalidates_after_file_change(tmp_path: Path) -> None:
+    root = tmp_path / "index" / "minute_30m"
+    _clear_market_index_risk_facts_caches()
+    _write_index_minute_30m_csv(root, "000300.SH", closes=[100.0, 99.0, 98.0, 97.0, 96.0, 95.0, 94.0, 93.0])
+
+    rows_first, _ = _load_index_minute_30m_rows("000300.SH", index_minute_30m_dir=root)
+    assert rows_first[-1]["close"] == 93.0
+
+    time.sleep(0.01)
+    _write_index_minute_30m_csv(root, "000300.SH", closes=[100.0, 101.0, 102.0, 103.0, 104.0, 105.0, 106.0, 107.0])
+
+    rows_second, _ = _load_index_minute_30m_rows("000300.SH", index_minute_30m_dir=root)
+    assert rows_second[-1]["close"] == 107.0
 
 
 def test_build_market_index_risk_facts_surfaces_strong_readonly_state(tmp_path: Path) -> None:

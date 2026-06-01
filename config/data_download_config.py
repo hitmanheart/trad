@@ -230,8 +230,9 @@ STORAGE_MODE_CONFIG = {
     DataType.INDEX_DAILY: "symbol_based",
     DataType.INDEX_MINUTE_30M: "symbol_based",
     DataType.FUND_DATA: "date_based",
+    DataType.ENHANCED_MONEY_FLOW: "symbol_based",
     DataType.DRAGON_TIGER_LIST: "date_based",
-    DataType.INSTITUTIONAL_FLOW: "date_based",
+    DataType.INSTITUTIONAL_FLOW: "event_based",
     DataType.STOCK_BASIC: "global_versioned",
     DataType.SHARE_CAPITAL: "symbol_based",  # 新增：股本结构存储模式
     DataType.MACRO: "global_versioned",  # 新增：宏观数据存储模式

@@ -96,6 +96,85 @@ def _resolve_trade_executability_snapshot_gate_required_keys(*, datasets_default
     return set(keys)
 
 
+def _safe_int(raw: Any, default: int = 0) -> int:
+    try:
+        return int(raw if raw is not None else default)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _summarize_trade_executability_snapshot_gate_report(
+    *,
+    rep: dict[str, Any],
+    required_keys: set[str],
+) -> dict[str, Any]:
+    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+    missing_required_total = _safe_int(summ.get("missing_required_total"))
+    missing_latest_total = _safe_int(
+        summ.get("missing_required_latest_expected_total"),
+        default=missing_required_total,
+    )
+    missing_tail5_total = _safe_int(summ.get("missing_required_tail5_total"))
+
+    missing_latest_keys = [
+        str(k)
+        for k in (summ.get("datasets_missing_latest_expected") or [])
+        if str(k).strip()
+    ]
+    missing_tail5_keys = [
+        str(k)
+        for k in (summ.get("datasets_missing_tail5") or [])
+        if str(k).strip()
+    ]
+
+    dataset_diag_by_key: dict[str, dict] = {}
+    try:
+        ds = rep.get("datasets") if isinstance(rep, dict) else []
+        if isinstance(ds, list):
+            for r in ds:
+                if not isinstance(r, dict):
+                    continue
+                k = str(r.get("key") or "")
+                if not k:
+                    continue
+                if bool(r.get("missing_latest_expected_open_day")):
+                    missing_latest_keys.append(k)
+                if r.get("missing_trailing_open_days"):
+                    missing_tail5_keys.append(k)
+                dataset_diag_by_key[k] = {
+                    "latest_expected_open_day": r.get("latest_expected_open_day"),
+                    "latest_present_day": r.get("latest_present_day"),
+                    "missing_latest_expected_open_day": r.get("missing_latest_expected_open_day"),
+                    "trailing_expected_open_days": r.get("trailing_expected_open_days"),
+                    "missing_trailing_open_days": r.get("missing_trailing_open_days"),
+                    "open_days_in_window": r.get("open_days_in_window"),
+                    "present_in_window": r.get("present_in_window"),
+                    "missing_in_window": r.get("missing_in_window"),
+                    "missing_sample": r.get("missing_sample"),
+                    "missing_tail_sample": r.get("missing_tail_sample"),
+                    "dir": r.get("dir"),
+                    "note": r.get("note"),
+                }
+    except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS:
+        missing_latest_keys = []
+        missing_tail5_keys = []
+
+    missing_latest_keys = sorted({k for k in missing_latest_keys if k in required_keys})
+    missing_tail5_keys = sorted({k for k in missing_tail5_keys if k in required_keys})
+    return {
+        "missing_required_total": int(missing_required_total),
+        "missing_required_latest_expected_total": int(missing_latest_total),
+        "missing_required_tail5_total": int(missing_tail5_total),
+        "latest_expected_open_day": summ.get("latest_expected_open_day"),
+        "trailing_expected_open_days": summ.get("trailing_expected_open_days"),
+        "missing_latest_expected_keys": missing_latest_keys,
+        "missing_tail5_keys": missing_tail5_keys,
+        # Backward-compatible alias: hard-blocking missing keys only.
+        "missing_keys": missing_latest_keys,
+        "dataset_diag_by_key": dataset_diag_by_key,
+    }
+
+
 def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
     raw = metadata.get("prefer_governed_output")
     return False if raw is None else bool(raw)
@@ -128,6 +207,11 @@ def _resolve_distribution_t_track_formal_active_signoff(metadata: dict[str, Any]
     return False if raw is None else bool(raw)
 
 
+def _resolve_distribution_t_track_formal_active_auto_signoff(metadata: dict[str, Any]) -> bool:
+    raw = metadata.get("distribution_t_track_formal_active_auto_signoff_approved")
+    return False if raw is None else bool(raw)
+
+
 def _resolve_distribution_t_track_effective_usage_boundary(
     *,
     requested_usage_boundary: str,
@@ -156,7 +240,9 @@ def _resolve_distribution_t_track_effective_usage_boundary(
         if isinstance(pre_review_payload.get("review_summary"), dict)
         else {}
     )
-    signoff_approved = _resolve_distribution_t_track_formal_active_signoff(metadata)
+    manual_signoff_approved = _resolve_distribution_t_track_formal_active_signoff(metadata)
+    auto_signoff_approved = _resolve_distribution_t_track_formal_active_auto_signoff(metadata)
+    signoff_approved = bool(manual_signoff_approved or auto_signoff_approved)
     pre_review_ready = (
         str(review_summary.get("review_status") or "") == "ready_for_manual_formal_candidate_review"
         and str(review_summary.get("recommended_usage_boundary") or "") == "formal_candidate"
@@ -174,6 +260,15 @@ def _resolve_distribution_t_track_effective_usage_boundary(
         "effective_usage_boundary": effective,
         "formal_active_signoff_required": True,
         "formal_active_allowed": allowed,
+        "formal_active_manual_signoff_approved": manual_signoff_approved,
+        "formal_active_auto_signoff_approved": auto_signoff_approved,
+        "formal_active_signoff_source": (
+            "manual"
+            if manual_signoff_approved
+            else "auto"
+            if auto_signoff_approved
+            else "missing"
+        ),
         "formal_active_blocking_reasons": blockers,
         "formal_pre_review_path": pre_review_path.as_posix(),
         "formal_pre_review_status": str(review_summary.get("review_status") or ""),
@@ -1374,33 +1469,13 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     out_last=out_last,
                     datasets=specs,
                 )
-                summ = rep.get("summary") if isinstance(rep, dict) else {}
-                missing_total = int((summ.get("missing_required_total") if isinstance(summ, dict) else 0) or 0)
-                missing_keys: list[str] = []
-                dataset_diag_by_key: dict[str, dict] = {}
-                try:
-                    ds = rep.get("datasets") if isinstance(rep, dict) else []
-                    if isinstance(ds, list):
-                        for r in ds:
-                            if not isinstance(r, dict):
-                                continue
-                            if int(r.get("missing_in_window", 0) or 0) > 0:
-                                missing_keys.append(str(r.get("key") or ""))
-                            k = str(r.get("key") or "")
-                            if k:
-                                dataset_diag_by_key[k] = {
-                                    "latest_present_day": r.get("latest_present_day"),
-                                    "open_days_in_window": r.get("open_days_in_window"),
-                                    "present_in_window": r.get("present_in_window"),
-                                    "missing_in_window": r.get("missing_in_window"),
-                                    "missing_sample": r.get("missing_sample"),
-                                    "missing_tail_sample": r.get("missing_tail_sample"),
-                                    "dir": r.get("dir"),
-                                    "note": r.get("note"),
-                                }
-                except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS:
-                    missing_keys = []
-                missing_keys = sorted([k for k in set(missing_keys) if k])
+                gate_summary = _summarize_trade_executability_snapshot_gate_report(
+                    rep=rep if isinstance(rep, dict) else {},
+                    required_keys=set(required_keys),
+                )
+                missing_total = int(gate_summary.get("missing_required_total") or 0)
+                missing_latest_total = int(gate_summary.get("missing_required_latest_expected_total") or 0)
+                missing_keys = list(gate_summary.get("missing_keys") or [])
                 hint = (
                     "Hint: run UI/data_download(daily) to update local raw snapshots "
                     "for stk_limit/suspend, then retry TRADER_PLAN_EXPORT. "
@@ -1411,19 +1486,25 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
                     "output_path": out_last_posix,
                     "status": str(rep.get("status") or "") if isinstance(rep, dict) else "error",
                     "missing_required_total": int(missing_total),
+                    "missing_required_latest_expected_total": int(missing_latest_total),
+                    "missing_required_tail5_total": int(gate_summary.get("missing_required_tail5_total") or 0),
+                    "latest_expected_open_day": gate_summary.get("latest_expected_open_day"),
+                    "trailing_expected_open_days": gate_summary.get("trailing_expected_open_days"),
+                    "missing_latest_expected_keys": list(gate_summary.get("missing_latest_expected_keys") or []),
+                    "missing_tail5_keys": list(gate_summary.get("missing_tail5_keys") or []),
                     "missing_keys": missing_keys,
                     "required_keys": sorted([k for k in required_keys if k]),
                     "as_of_date": str(as_of_date),
-                    "dataset_diag_by_key": dataset_diag_by_key,
+                    "dataset_diag_by_key": gate_summary.get("dataset_diag_by_key") or {},
                     "hint": hint,
                 }
                 if str(task.metadata["trade_executability_snapshot_gate"].get("status") or "") != "success":
                     raise RuntimeError("trade_executability_snapshot_gate_error")
-                if missing_total > 0:
+                if missing_latest_total > 0:
                     raise RuntimeError(
                         "trade_executability_snapshot_gate_failed: "
                         f"as_of_date={as_of_date} "
-                        f"missing_required_total={missing_total} "
+                        f"missing_required_latest_expected_total={missing_latest_total} "
                         f"missing_keys={missing_keys}. "
                         f"{hint}"
                     )

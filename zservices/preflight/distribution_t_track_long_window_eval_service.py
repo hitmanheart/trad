@@ -12,14 +12,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-
 from config import unified_config_v2 as unified_config
-from share.utils.stock_selection_supervised_features import build_open_to_open_return_label
 from zservices.preflight.distribution_risk_shared_loader import (
-    iso_to_compact,
+    calc_cached_symbol_future_return,
+    list_cached_stock_daily_trade_days,
     normalize_iso_date,
     prune_history,
+    resolve_stock_daily_dir as resolve_shared_stock_daily_dir,
     safe_write_json,
     try_read_json,
     utc_now_iso,
@@ -179,76 +178,11 @@ def _resolve_costs() -> tuple[float, float]:
 
 
 def _resolve_stock_daily_dir(repo_root: Path) -> Path:
-    return repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    return resolve_shared_stock_daily_dir(repo_root)
 
 
 def _list_available_trade_days(repo_root: Path) -> list[str]:
-    daily_dir = _resolve_stock_daily_dir(repo_root)
-    if not daily_dir.exists():
-        return []
-    return sorted(
-        [
-            path.name[:8]
-            for path in daily_dir.glob("*_stock_daily.csv")
-            if len(path.name) >= 8 and path.name[:8].isdigit()
-        ]
-    )
-
-
-def _resolve_forward_trade_dates(
-    *,
-    repo_root: Path,
-    as_of_date: str,
-    required_days: int,
-    available_days: list[str] | None,
-) -> list[str]:
-    target = iso_to_compact(as_of_date)
-    available = list(available_days or [])
-    if target not in available:
-        return []
-    idx = available.index(target)
-    return available[idx : idx + max(1, int(required_days))]
-
-
-def _load_symbol_ohlcv_df(
-    *,
-    repo_root: Path,
-    symbol: str,
-    as_of_date: str,
-    required_days: int,
-    day_cache: dict[str, pd.DataFrame],
-    available_days: list[str] | None,
-) -> pd.DataFrame:
-    frames: list[pd.DataFrame] = []
-    daily_dir = _resolve_stock_daily_dir(repo_root)
-    for day in _resolve_forward_trade_dates(
-        repo_root=repo_root,
-        as_of_date=as_of_date,
-        required_days=required_days,
-        available_days=available_days,
-    ):
-        if day not in day_cache:
-            path = daily_dir / f"{day}_stock_daily.csv"
-            if path.exists():
-                try:
-                    day_cache[day] = pd.read_csv(
-                        path,
-                        usecols=["trade_date", "symbol", "open", "high", "low", "close"],
-                    )
-                except (OSError, ValueError, pd.errors.ParserError):
-                    day_cache[day] = pd.DataFrame()
-            else:
-                day_cache[day] = pd.DataFrame()
-        daily_df = day_cache.get(day)
-        if daily_df is None or daily_df.empty or "symbol" not in daily_df.columns:
-            continue
-        part = daily_df[daily_df["symbol"].astype(str) == str(symbol)].copy()
-        if part.empty:
-            continue
-        frames.append(part)
-    if not frames:
-        return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True)
+    return list_cached_stock_daily_trade_days(repo_root)
 
 
 def _calc_symbol_future_return(
@@ -260,27 +194,19 @@ def _calc_symbol_future_return(
     entry_delay_days: int,
     commission: float,
     slippage: float,
-    day_cache: dict[str, pd.DataFrame],
+    day_cache: dict[str, Any],
     available_days: list[str] | None,
 ) -> float | None:
-    required_days = 1 + int(entry_delay_days) + int(horizon_days)
-    ohlcv_df = _load_symbol_ohlcv_df(
+    del day_cache
+    return calc_cached_symbol_future_return(
         repo_root=repo_root,
         symbol=symbol,
         as_of_date=as_of_date,
-        required_days=required_days,
-        day_cache=day_cache,
-        available_days=available_days,
-    )
-    if ohlcv_df.empty:
-        return None
-    return build_open_to_open_return_label(
-        ohlcv_df=ohlcv_df,
-        as_of_date=as_of_date,
-        entry_delay_days=int(entry_delay_days),
         horizon_days=int(horizon_days),
+        entry_delay_days=int(entry_delay_days),
         commission=float(commission),
         slippage=float(slippage),
+        available_days=available_days,
     )
 
 
@@ -359,7 +285,7 @@ def generate_distribution_t_track_long_window_eval(
         as_of_date=as_of_date,
         max_windows=int(max_windows),
     )
-    day_cache: dict[str, pd.DataFrame] = {}
+    day_cache: dict[str, Any] = {}
     available_days = _list_available_trade_days(repo_root_path)
     future_return_cache: dict[tuple[str, str, int], float | None] = {}
     window_rows: list[dict[str, Any]] = []

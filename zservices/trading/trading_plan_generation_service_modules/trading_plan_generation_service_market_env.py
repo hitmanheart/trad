@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 
+from share.contracts.market_env_contracts import build_market_env_axis_probability_read
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
 READONLY_MARKET_ENV_PLAN_EXCEPTIONS = (
@@ -124,13 +125,7 @@ def _try_get_market_env_evidence(
             or cached_row.get("market_env_probability_distribution")
             or cached_row.get("probability_distribution")
         )
-        top1_label = ""
-        top1_probability = 0.0
-        if probability_distribution:
-            top1_label, top1_probability = max(
-                probability_distribution.items(),
-                key=lambda item: float(item[1]),
-            )
+        axis_read = build_market_env_axis_probability_read(probability_distribution)
         out.update(
             {
                 "status": "success",
@@ -138,8 +133,29 @@ def _try_get_market_env_evidence(
                 "index_symbol": str(index_symbol),
                 "start_date": str(as_of_date),
                 "end_date": str(cached_row.get("trade_date") or as_of_date),
-                "probability_market_top1": str(top1_label),
-                "probability_market_top1_probability": float(top1_probability),
+                "probability_market_top1": str(axis_read.get("probability_market_top1") or ""),
+                "probability_market_top1_probability": float(
+                    axis_read.get("probability_market_top1_probability") or 0.0
+                ),
+                "probability_market_top2_margin": float(axis_read.get("probability_market_top2_margin") or 0.0),
+                "probability_market_top2_margin_scope": str(
+                    axis_read.get("probability_market_top2_margin_scope") or ""
+                ),
+                "probability_direction_top1": str(axis_read.get("probability_direction_top1") or ""),
+                "probability_direction_top1_probability": float(
+                    axis_read.get("probability_direction_top1_probability") or 0.0
+                ),
+                "probability_direction_top2_margin": float(
+                    axis_read.get("probability_direction_top2_margin") or 0.0
+                ),
+                "probability_volatility_top1": str(axis_read.get("probability_volatility_top1") or ""),
+                "probability_volatility_top1_probability": float(
+                    axis_read.get("probability_volatility_top1_probability") or 0.0
+                ),
+                "probability_volatility_top2_margin": float(
+                    axis_read.get("probability_volatility_top2_margin") or 0.0
+                ),
+                "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
                 "confidence": float(cached_row.get("market_env_confidence") or 0.0),
                 "probability_distribution": probability_distribution,
                 "volatility_state": str(cached_row.get("market_volatility_state") or ""),
@@ -241,7 +257,11 @@ def _try_get_market_env_evidence(
         top1_label = ""
         top1_probability = 0.0
         if prob:
-            top1_label, top1_probability = max(prob.items(), key=lambda item: float(item[1]))
+            axis_read = build_market_env_axis_probability_read(prob)
+            top1_label = str(axis_read.get("probability_market_top1") or "")
+            top1_probability = float(axis_read.get("probability_market_top1_probability") or 0.0)
+        else:
+            axis_read = build_market_env_axis_probability_read({})
 
         out.update({
             "status": "success",
@@ -251,6 +271,21 @@ def _try_get_market_env_evidence(
             "end_date": str(as_of_date),
             "probability_market_top1": str(top1_label),
             "probability_market_top1_probability": float(top1_probability),
+            "probability_market_top2_margin": float(axis_read.get("probability_market_top2_margin") or 0.0),
+            "probability_market_top2_margin_scope": str(
+                axis_read.get("probability_market_top2_margin_scope") or ""
+            ),
+            "probability_direction_top1": str(axis_read.get("probability_direction_top1") or ""),
+            "probability_direction_top1_probability": float(
+                axis_read.get("probability_direction_top1_probability") or 0.0
+            ),
+            "probability_direction_top2_margin": float(axis_read.get("probability_direction_top2_margin") or 0.0),
+            "probability_volatility_top1": str(axis_read.get("probability_volatility_top1") or ""),
+            "probability_volatility_top1_probability": float(
+                axis_read.get("probability_volatility_top1_probability") or 0.0
+            ),
+            "probability_volatility_top2_margin": float(axis_read.get("probability_volatility_top2_margin") or 0.0),
+            "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
             "confidence": float(state.confidence),
             "probability_distribution": prob,
             "volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
@@ -394,6 +429,12 @@ def _derive_market_env_trader_suggestions_from_evidence(
     out["market_env"] = {
         "probability_market_top1": str(e.get("probability_market_top1") or ""),
         "probability_market_top1_probability": e.get("probability_market_top1_probability"),
+        "probability_market_top2_margin_scope": e.get("probability_market_top2_margin_scope"),
+        "probability_direction_top1": e.get("probability_direction_top1"),
+        "probability_direction_top2_margin": e.get("probability_direction_top2_margin"),
+        "probability_volatility_top1": e.get("probability_volatility_top1"),
+        "probability_volatility_top2_margin": e.get("probability_volatility_top2_margin"),
+        "probability_combined_state": e.get("probability_combined_state"),
         "confidence": e.get("confidence"),
     }
     return out

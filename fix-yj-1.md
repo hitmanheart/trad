@@ -1762,9 +1762,8 @@
       - 防止 UI 或 task_request 单靠 `distribution_t_track_usage_boundary=formal_active` 误切正式 `default`
       - 仍不设计 `formal_active` 自动放行制度
   - 当前仍未做：
-    - `scheduler` 的 `09:00` 正式自动触发接线
-    - `09:00` 自动触发后的正式任务编排与运行时监控
-    - `formal_active` 自动放行制度本身
+    - `formal_active` 自动放行边界的长期运行稳定性观察
+    - `09:00` 自动正式触发后的异常读板与用户读法收口
 
 ### 10.5 Phase 4：UI / 历史 / 差异展示
 
@@ -2033,12 +2032,30 @@
   - `P0-M4.1A` `share` 层公共防前视窗口 helper：`已实施`
   - `P0-M4.2` `distribution_risk_daily_snapshot producer`：`已实施`
 - `P0-M4.3` 四轨统一只读快照：`已实施（共享只读 loader 已落地，T/S/R/D 四轨与 Phase 5 汇总已复用）`
+  - `2026-06-01` 已补充性能收口：
+    - `distribution_risk_daily_snapshot_batch` 已优先复用既有 `distribution_risk_daily_snapshot_history`，只对缺失日期再回源 `structure_intent_report_history`
+    - 人话：多轨连续 backfill / 同窗重复回放时，不再每次把同一批结构大 JSON 全量重抽一遍
 - `P1-M1` 长期出货风险事实链：`部分实施（L0/L1/L2 最小 research-only 合成已落地；尚未做长窗校准、全市场扫描与正式接线）`
 - `P2-T1` `T轨` 盘前修订研究：`部分实施（research-only final_candidate + adjustment latest/history + 最小长窗代理评估 + history backfill runner 已落地）`
-- `P2-S1` `S轨` selector 研究：`部分实施（最小 research-only compare + soft downweight 对照 + 120窗 backfill 聚合 + Phase 5 soft downweight 优先读法 已落地）`
-- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；2026-05-31 已在 scheduler_iofast 完成首轮 stable+trend 真实隔离训练，当前 result readout 已进入 ready_for_manual_expansion_discussion / ready_for_manual_result_review，且两条 trader 的隔离边界检查均为 preserved）`
+- `P2-S1` `S轨` selector 研究：`部分实施（最小 research-only compare + soft downweight 对照 + 120窗 backfill 聚合 + Phase 5 soft downweight 优先读法 已落地；2026-06-01 已把 recent window 补到 120 窗，结果显示 soft downweight 长窗整体没有证实候选质量改善，当前不建议进入 formal_candidate）`
+  - `2026-06-01` 已补充 backfill 提速：
+    - `distribution_risk_fact` 在 backfill 逐窗阶段已跳过 `L2` 第二阶段候选证据重算，窗口结束后只补 1 次完整刷新
+    - `market_index_risk_facts` 已补指数 `daily / minute_30m` 进程内只读缓存
+    - `stock_daily` 已补共享只读缓存，`S轨 / D轨 / T轨长窗评估` 统一复用
+    - 当前最新实测：`L2` 单次完整证据刷新约从 `40.6s` 降到 `8.0s`；`S轨 selector_compare` 最近 `60` 窗约从 `39.9s` 降到 `21.2s`；`S轨` `240` 窗整链路模拟 `write=True` 口径约从 `640.0s` 进一步降到 `254.6s`
+  - `2026-06-01` 已补最近 `120` 个可回放选股日长窗：
+    - `replayed_window_count = 120`
+    - `downweighted_actionable_window_count = 110`
+    - `downweighted_improved_window_count = 59`
+    - `downweighted_improved_window_rate = 0.5364`
+    - `delta_downweighted_vs_baseline_future_return_5d_mean = -0.00015835`
+    - 人话：
+      - 虽然被降权的窗口里，约 `53.6%` 的窗口比 baseline 好；
+      - 但整体加总后，soft downweight 的 `5日` 后验收益均值反而略差于 baseline；
+      - 因此当前 `Phase 5` 已把 `S轨` 读成 `negative_or_no_gain`，不支持推进 `formal_candidate`
+- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + baseline vs candidate 同窗对比读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；当前 4 trader 已完成同窗对比，120 日窗口已齐，但每个 trader 仍只有 1 个 seed，baseline vs candidate 现状为 stable 更好、trend 更差、opportunistic 更差、explorer 混合）`
 - `P2-D1` `D轨` 下游研究：`部分实施（最小 research-only held/exit compare + backfill runner + Phase 5 长窗优先读法 + medium 持仓 reduce_hint/observe_only 解释层收口 + formal pre-review 已落地；brief / review_case_pack / RL研究专项 / 人工审核中心 pending 提示已接入；已具备长窗正向 research-only 证据，但仍未进入正式执行链）`
-- `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；formal_pre_review 已接入 trading_plan_brief / review_case_pack / 人工审核中心 pending 提示；TRADER_PLAN_EXPORT 已补 formal_active pre-review + 人工签出护栏；09:00 research-only 自动调度已接线；formal_active 自动放行制度仍未实施）`
+- `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；formal_pre_review 已接入 trading_plan_brief / review_case_pack / 人工审核中心 pending 提示；TRADER_PLAN_EXPORT 已补 formal_active 边界护栏；09:00 已接 scheduler-only formal_active 自动入口并在正式链发挥作用；人工 UI 侧仍保留显式签出入口，但它已不是主生产路径）`
   - `2026-05-31` 已继续落地：
     - `TRADER_PLAN_EXPORT` 已支持显式 metadata 开关触发 `T轨` 修订：
       - `distribution_t_track_adjustment_enabled=true`
@@ -2052,7 +2069,7 @@
       - 默认关闭，只有显式 metadata 开启才执行
     - 当前行为：
       - `formal_candidate`：允许生成 `final`，但 `default` 保持 `baseline`
-      - `formal_active`：只有 pre-review ready 且 metadata 带人工签出字段时，才允许 `default = final`
+      - `formal_active`：只有 pre-review ready 且 metadata 带签出字段时，才允许 `default = final`
       - `formal_active`：缺 pre-review 或缺人工签出时自动降级为 `formal_candidate`
       - `formal_active`：失败或无调整时继续 fail-closed 到 `baseline`
       - 若显式要求，可在同一 handler 内 best-effort 刷新 `trading_plan_brief` 与 `daily_signals`
@@ -2066,7 +2083,7 @@
           - `manual_signoff_required / preview status / blocking_reasons`
           - 方便人工正式签出前先看当前 pre-review 状态，避免只会提交字段、看不到复核结论
       - 默认仍关闭；只有用户显式开启时，页面请求才会把上述 metadata 写入 `task_request_inbox`
-    - `2026-05-31` 已补 `09:00` 自动 research-only 触发：
+    - `2026-06-01` 已补 `09:00` 自动正式触发：
       - `DEFAULT_SCHEDULE_CONFIG` 已新增：
         - `distribution_t_track_pre_open_adjustment = 0 9 * * mon-fri`
       - `scheduler_core_mixin._create_scheduled_task()` 已支持：
@@ -2074,11 +2091,13 @@
         - 固定复用 `TRADER_PLAN_EXPORT`
         - 固定 `plan_generation.mode=read_only`
         - 固定 `distribution_t_track_adjustment_enabled=true`
-        - 固定 `distribution_t_track_usage_boundary=research_only`
+        - 固定 `distribution_t_track_usage_boundary=formal_active`
+        - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
         - 固定不自动刷新 `trading_plan_brief / daily_signals`
       - 人话：
-        - 现在 `09:00` 会自动补一轮 research-only 的 `T轨` 修订留痕；
-        - 但不会重跑全链，也不会自动把 `default` 切到 `final`
+        - 现在 `09:00` 会自动补一轮 formal-active 的 `T轨` 修订；
+        - 如果 `formal_pre_review` 还没 ready，执行端会自动退回 `formal_candidate`；
+        - 但不会重跑全链，也不会在 pre-review 不 ready 时把 `default` 误切到 `final`
     - `2026-05-31` 已完成一次真实正式目录 `formal_candidate` 受控执行：
       - 入口：
         - `docker compose exec -T app sh -lc "cd /app && python tools/run_distribution_t_track_adjustment_once.py --repo-root . --runtime-root runtime_data --plan-root reports/trader_plans --as-of-date 2026-05-28 --distribution-risk-fact-path runtime_data/distribution_risk_fact_history/2026-05-27__20260530T213201Z.json --usage-boundary formal_candidate --refresh-brief"`
@@ -2088,24 +2107,45 @@
         - `distribution_risk_fact_snapshot_path = runtime_data/distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-28__20260531T044039Z.json`
         - `default_plan_path_after_apply = reports/trader_plans/2026-05-28/trading_plan_baseline.json`
         - `trading_plan_brief_last.json` 已同步刷新
-      - 当前结论：
+    - 当前结论：
         - 已验证真实正式目录下，`formal_candidate` 在“无调整日”仍按预期 fail-closed 到 `baseline`
         - 不会误切 `default = final`
-    - 当前仍未做：
-      - `09:00` 自动正式签出（`formal_candidate / formal_active` 的自动放行制度）
-      - 正式签出制度本身
-      - 最终是否允许 `formal_active`，仍需基于 pre-review 只读产物做人工签出
+    - 当前尾项：
+      - 是否保留人工 UI 显式签出入口，还是完全收口到 scheduler-only 自动正式化
+      - 研究页与读板文案仍需继续同步成“09:00 已正式使用，但保留自动降级护栏”的统一读法
 - `P4-M1` 双计划 UI 与近1年历史：`已实施（今日主视图 + 同日双计划对照 + 近1年历史对照已落地）`
 - `P4-M2` 交易计划页退役 RL 研究治理混杂展示：`已实施（首批 RL 研究块已迁出；仅保留复盘与影子提示）`
 - `P4-M3` RL研究专项页只读研究链口径收口：`已实施（独立页面 + 首批白名单 + 首批offline compare已落地）`
-- `P5-M1` 分轨门槛评估与晋级判断：`部分实施（最小 research-only 分轨门槛读板已落地；T轨/S轨/R轨/D轨 均已接入各自的长窗或厚证据优先读法；Phase 5 摘要已接入 review_case_pack / promotion_review / 人工审核中心 pending 提示，但仍不是正式晋级或自动放行体系）`
+- `P5-M1` 分轨门槛评估与晋级判断：`部分实施（最小分轨门槛读板已落地；T轨/S轨/R轨/D轨 均已接入各自的长窗或厚证据优先读法；Phase 5 摘要已接入 review_case_pack / promotion_review / 人工审核中心 pending 提示，但仍不是统一的正式晋级闭环）`
 
-## 14. 下一步建议
+## 14. 当前收口判断（供 `/goal resume` 直接续做）
 
-- 当前更推荐继续推进 `P3-M1 / P2-R1 / P2-D1` 的后续人工复核与边界决策，不要回头重做 `Phase 0 / P4-M1 / P4-M2 / P4-M3` 已完成项。
-- 推荐顺序：
-  - 先继续 `P3-M1` 的人工正式签出口径设计与边界确认，因为 `T轨` 已完成真实正式目录 `formal_candidate` 受控执行，但 `formal_active` 自动放行制度仍未建立；
-  - `P2-D1` 的解释层收口与 formal pre-review 已完成首版，后续只建议在人工正式复核时作为只读证据输入，不建议直接接 held / exit 执行链；
-  - `P2-R1` 当前已完成首轮 `stable + trend` 真实隔离训练；下一步更偏向人工结果复核、是否扩圈讨论、以及是否需要第二轮特征/预算迭代，而不是继续只做 latest 覆盖率导出；
-  - `S轨` 已从单纯剔除扩展到 research-only soft downweight 对照，下一步更偏向复核长窗 soft downweight 的真实收益改善是否足以支持后续 formal_candidate 方案设计。
-- 仍不推荐直接改成“早上 `09:00` 全链首次生成正式计划”。
+- 本方案主线现在只剩 3 件事，不再回头重开大设计：
+  - `T轨`：按“已接入 09:00 正式修订链”处理，后续只收口 UI / 读板文案和是否保留手工显式入口；
+  - `R轨`：继续停留 research-only，补四 trader 多 seed 同窗对照，再决定是否值得进正式 RL 链；
+  - `S轨`：继续停留 research-only；当前 `120` 窗 soft downweight 已出现 `negative_or_no_gain`，先不做 formal_candidate 设计，除非后续口径或样本再补后重新转正。
+- `D轨` 当前按“只读解释层”收口，不再作为 `fix-yj-1` 主线阻塞项；除非后续新增明确证据，否则不直接接 held / exit 执行链。
+- `L2` 第二阶段候选当前也按 research-only 处理：
+  - 已进入 `distribution_risk_fact` 的高置信环境确认字段；
+  - 不直接进入 RL / 订单 / 仓位主链；
+  - 后续跟随 `S轨` 长窗扩样一起补覆盖率、稳定性、误报率证据，不再单独起一套新流程。
+- 当前真正还需要补的“代码与文档之间的小偏差”只有 1 个：
+  - `R轨` 文档已经进入“四 trader 多 seed 同窗对照”阶段；
+  - 但手动训练入口此前仍只认“首轮扩圈讨论 ready”，不认“4 trader 已跑完、现在只是继续补 seed”的状态；
+  - 因此收口原则是：不重开设计，只把训练入口放宽到“4 trader 已齐后允许继续多 seed repeat runs”，再继续跑证据。
+
+## 15. 下一步建议
+
+- 当前更推荐把 `fix-yj-1` 当成 3 条收尾动作，不再扩成新的流程包：
+  - `T轨`：承认 `09:00 scheduler-only formal_active` 已是当前真实生产路径；后续只处理读法统一，不再把“是否接生产”当成待决问题。
+  - `R轨`：按四 trader、至少两轮 seed、同窗 baseline vs candidate 的口径继续补证据；如果多数 trader 仍分化，就优先收缩候选特征包，而不是急着接正式 RL。
+  - `S轨`：`120` 窗结果已经补完，且当前整窗聚合为负；后续优先复核口径、分桶或 trader 分组，而不是推进 formal_candidate；硬剔除高风险票路线保持冻结。
+- 若继续做性能收口，当前不建议再回头优化已明显收下来的 `snapshot_batch`；更值得继续观察的是 `distribution_risk_fact` 逐窗阶段与 `S轨 selector_compare` 在更长窗上的剩余耗时。
+- 不推荐把 `09:00` 自动入口再扩成“全链首次生成正式计划”，当前只保留 `T轨` 局部正式化修订。
+- 若后续直接用 `/goal resume` 续做，本文件默认按下面顺序推进：
+  1. 先确认 `R轨` 手动训练入口允许“4 trader 已齐后的多 seed repeat runs”；
+  2. 再在 `scheduler_iofast` 跑四 trader、至少两轮 seed、同窗 `baseline vs candidate` 长窗对照；
+  3. 跑完后只回答 3 个问题：
+     - 多 seed 后，4 个 trader 里有几个持续更好、几个持续更差、几个仍混合；
+     - 若仍明显分化，是否该收缩 `R轨` 候选特征包；
+     - `S轨 / D轨 / T轨` 是否还需要额外动作，还是保持当前收口结论。

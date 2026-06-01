@@ -202,22 +202,33 @@ def _audit_one(
     spec: DatasetSpec,
     open_days: list[str],
     start_day: str,
+    latest_expected_open_day: str,
+    trailing_expected_open_days: list[str],
 ) -> dict[str, Any]:
     present = _present_days_for_dataset(root_dir=root_dir, spec=spec)
     window = [d for d in open_days if d >= start_day]
     missing = [d for d in window if d not in present]
+    missing_set = set(missing)
     latest = max(present) if present else None
+    missing_latest_expected_open_day = bool(latest_expected_open_day and latest_expected_open_day in missing_set)
+    missing_trailing_open_days = [d for d in trailing_expected_open_days if d in missing_set]
     return {
         "key": spec.key,
         "dir": spec.rel_dir,
         "required_each_open_day": bool(spec.required_each_open_day),
         "note": spec.note,
+        "latest_expected_open_day": latest_expected_open_day or None,
         "latest_present_day": latest,
+        "missing_latest_expected_open_day": missing_latest_expected_open_day,
+        "trailing_expected_open_days": list(trailing_expected_open_days),
+        "missing_trailing_open_days": missing_trailing_open_days,
         "open_days_in_window": len(window),
         "present_in_window": len([d for d in window if d in present]),
         "missing_in_window": len(missing),
         "missing_sample": missing[:10],
         "missing_tail_sample": missing[-10:] if len(missing) > 10 else missing,
+        "missing_days_if_small": missing if len(missing) <= 100 else [],
+        "missing_days_omitted": bool(len(missing) > 100),
     }
 
 
@@ -510,7 +521,19 @@ def generate_raw_snapshot_coverage_audit_report(
     ).strftime("%Y%m%d")
 
     specs = datasets if datasets is not None else list(DATASETS_DEFAULT)
-    results = [_audit_one(root_dir=root, spec=spec, open_days=open_days, start_day=start_day) for spec in specs]
+    latest_expected_open_day = str(open_days[-1]) if open_days else ""
+    trailing_expected_open_days = [str(d) for d in open_days[-5:]]
+    results = [
+        _audit_one(
+            root_dir=root,
+            spec=spec,
+            open_days=open_days,
+            start_day=start_day,
+            latest_expected_open_day=latest_expected_open_day,
+            trailing_expected_open_days=trailing_expected_open_days,
+        )
+        for spec in specs
+    ]
     macro = _audit_macro(root_dir=root, end_day=end_day_r)
     market_breadth_history = _audit_market_breadth_history(
         root_dir=root,
@@ -521,9 +544,20 @@ def generate_raw_snapshot_coverage_audit_report(
     sector_global_snapshots = _audit_global_versioned_sector_snapshots(root_dir=root, end_day=end_day_r)
 
     missing_required_total = 0
+    missing_required_latest_expected_total = 0
+    missing_required_tail5_total = 0
+    datasets_missing_latest_expected: list[str] = []
+    datasets_missing_tail5: list[str] = []
     for r in results:
         if bool(r.get("required_each_open_day")):
             missing_required_total += int(r.get("missing_in_window", 0) or 0)
+            if bool(r.get("missing_latest_expected_open_day")):
+                missing_required_latest_expected_total += 1
+                datasets_missing_latest_expected.append(str(r.get("key") or ""))
+            tail_missing_count = len(r.get("missing_trailing_open_days") or [])
+            if tail_missing_count > 0:
+                missing_required_tail5_total += int(tail_missing_count)
+                datasets_missing_tail5.append(str(r.get("key") or ""))
 
     payload = {
         "status": "success",
@@ -538,6 +572,12 @@ def generate_raw_snapshot_coverage_audit_report(
         },
         "summary": {
             "missing_required_total": int(missing_required_total),
+            "latest_expected_open_day": latest_expected_open_day or None,
+            "trailing_expected_open_days": list(trailing_expected_open_days),
+            "missing_required_latest_expected_total": int(missing_required_latest_expected_total),
+            "missing_required_tail5_total": int(missing_required_tail5_total),
+            "datasets_missing_latest_expected": sorted([k for k in set(datasets_missing_latest_expected) if k]),
+            "datasets_missing_tail5": sorted([k for k in set(datasets_missing_tail5) if k]),
             "datasets_total": len(results),
         },
         "datasets": results,

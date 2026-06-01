@@ -74,3 +74,42 @@ def test_download_period_snapshot_writes_quarterly_file_and_normalizes_schema(tm
     assert "ann_date" in df.columns
     assert "end_date" in df.columns
     assert df.loc[0, "symbol"] == "000001.SZ"
+
+
+def test_download_period_snapshot_skip_refreshes_metadata_from_existing_file(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(pd.DataFrame())
+
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20231231")
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240401",
+                "end_date": "20231231",
+                "roe": 1.0,
+            }
+        ]
+    ).to_csv(p, index=False)
+
+    r = core.download_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20231231",
+        symbols=["000001.SZ"],
+        force=False,
+    )
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    meta = core.metadata_manager.get_metadata(DataType.FINA_INDICATOR, "20231231")
+    assert meta is not None
+    assert meta["start_date"] == "20231231"
+    assert meta["end_date"] == "20231231"
+    assert meta["record_count"] == 1

@@ -4394,8 +4394,12 @@ def _four_axis_boundary_candidate_profile(rows: list[dict[str, Any]]) -> dict[st
             "prediction_source_distribution": profile.get("prediction_source_distribution"),
         },
         "future_validation_only_read": {
-            "future_20d_return_validation_only_mean": _mean("future_20d_return"),
-            "future_20d_max_drawdown_validation_only_mean": _mean("future_20d_max_drawdown"),
+            "future_20d_return_validation_only_mean": _frame_numeric_mean(
+                frame, "future_20d_return"
+            ),
+            "future_20d_max_drawdown_validation_only_mean": _frame_numeric_mean(
+                frame, "future_20d_max_drawdown"
+            ),
             "must_not_use_for_classification": True,
         },
     }

@@ -688,6 +688,10 @@ def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> No
     assert params.target_cash_ratio == 0.20
     gate = diag.get('market_env_behavior_gate') or {}
     assert gate.get('allowed') is False
+    assert gate.get('probability_top2_margin_scope') == 'legacy_cross_axis_five_label_compatibility'
+    axis_read = gate.get('probability_axis_read') or {}
+    assert axis_read.get('direction_top1') == 'trend_up'
+    assert axis_read.get('volatility_top1') == 'high_volatility'
 
 
 def test_policy_prefers_market_regime_4state_over_low_confidence_market_env() -> None:
@@ -784,6 +788,8 @@ def test_policy_keeps_behavior_gate_fallback_when_market_regime_4state_missing()
 
     assert params.risk_level == 'medium'
     assert diag.get('risk_level_source') == 'market_env_behavior_gate_fallback'
+    gate = diag.get('market_env_behavior_gate') or {}
+    assert gate.get('probability_top2_margin_scope') == 'legacy_cross_axis_five_label_compatibility'
 
 
 def test_policy_keeps_conservative_default_when_market_regime_and_behavior_gate_missing() -> None:

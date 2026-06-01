@@ -79,6 +79,12 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
                 "probability_market_top1": "trend_up",
                 "probability_market_top1_probability": 0.72,
                 "probability_market_top2_margin": 0.42,
+                "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
+                "probability_direction_top1": "trend_up",
+                "probability_direction_top2_margin": 0.68,
+                "probability_volatility_top1": "low_volatility",
+                "probability_volatility_top2_margin": 0.30,
+                "probability_combined_state": "trend_up+low_volatility",
             },
         },
     )
@@ -90,6 +96,9 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
     assert payload["summary"]["feature_group_snapshot_count"] == 1
     assert payload["current_market_context"]["probability_market_top1"] == "trend_up"
     assert payload["current_market_context"]["probability_market_top1_probability"] == 0.72
+    assert payload["current_market_context"]["probability_direction_top1"] == "trend_up"
+    assert payload["current_market_context"]["probability_volatility_top1"] == "low_volatility"
+    assert payload["current_market_context"]["probability_combined_state"] == "trend_up+low_volatility"
     groups = {row["group_name"]: row for row in payload["group_rollups"]}
     assert "stock_daily_state" in groups
     assert groups["stock_daily_state"]["readonly_governance_code"] in {

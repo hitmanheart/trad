@@ -25,6 +25,9 @@ MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "neutral",
 )
 
+MARKET_ENV_DIRECTION_AXIS_LABELS: tuple[str, ...] = ("trend_up", "trend_down", "neutral")
+MARKET_ENV_VOLATILITY_AXIS_LABELS: tuple[str, ...] = ("high_volatility", "low_volatility")
+
 D1_MARKET_ENV_PROBABILITY_CORE_FEATURE_NAMES: tuple[str, ...] = (
     "market_env_prob_high_volatility",
     "market_env_prob_low_volatility",
@@ -90,6 +93,100 @@ def _safe_probability_float(value: Any) -> float | None:
     if not np.isfinite(out):
         return None
     return float(max(0.0, min(1.0, out)))
+
+
+def _rank_probability_items(distribution: dict[str, float]) -> list[tuple[str, float]]:
+    return sorted(
+        [(str(label), float(distribution.get(label, 0.0) or 0.0)) for label in distribution],
+        key=lambda item: (float(item[1]), str(item[0])),
+        reverse=True,
+    )
+
+
+def _axis_probability_top_read(
+    distribution: dict[str, float],
+    labels: tuple[str, ...],
+) -> dict[str, Any]:
+    values = {label: float(distribution.get(label, 0.0) or 0.0) for label in labels}
+    total = float(sum(values.values()))
+    if total <= 0.0:
+        return {
+            "top1": "",
+            "top1_probability": 0.0,
+            "top2_margin": 0.0,
+            "available": False,
+        }
+    normalized = {label: float(value / total) for label, value in values.items()}
+    ranked = _rank_probability_items(normalized)
+    top1_label, top1_probability = ranked[0]
+    top2_probability = ranked[1][1] if len(ranked) > 1 else 0.0
+    return {
+        "top1": str(top1_label),
+        "top1_probability": float(top1_probability),
+        "top2_margin": float(max(0.0, top1_probability - top2_probability)),
+        "available": True,
+    }
+
+
+def build_market_env_axis_probability_read(
+    probability_distribution: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Build a two-axis read from the existing MarketEnv probability vector.
+
+    This is a readout helper only. It does not change formal probability features:
+    the five-label Top1/Top2 values remain a legacy cross-axis compatibility read.
+    """
+    raw = probability_distribution if isinstance(probability_distribution, dict) else {}
+    distribution: dict[str, float] = {}
+    for label in MARKET_ENV_PROBABILITY_LABEL_ORDER:
+        value = _safe_probability_float(raw.get(label))
+        distribution[str(label)] = float(value or 0.0)
+    if sum(distribution.values()) <= 0.0:
+        return {
+            "probability_axis_read_version": "market_env_probability_axis_read_v1",
+            "probability_distribution": dict(distribution),
+            "probability_market_top1": "",
+            "probability_market_top1_probability": 0.0,
+            "probability_market_top2_margin": 0.0,
+            "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
+            "probability_direction_top1": "",
+            "probability_direction_top1_probability": 0.0,
+            "probability_direction_top2_margin": 0.0,
+            "probability_volatility_top1": "",
+            "probability_volatility_top1_probability": 0.0,
+            "probability_volatility_top2_margin": 0.0,
+            "probability_combined_state": "",
+            "business_read": "direction_axis_plus_volatility_axis",
+        }
+    legacy_ranked = _rank_probability_items(distribution)
+    legacy_top1 = str(legacy_ranked[0][0]) if legacy_ranked else ""
+    legacy_top1_probability = float(legacy_ranked[0][1]) if legacy_ranked else 0.0
+    legacy_top2_probability = float(legacy_ranked[1][1]) if len(legacy_ranked) > 1 else 0.0
+    direction = _axis_probability_top_read(distribution, MARKET_ENV_DIRECTION_AXIS_LABELS)
+    volatility = _axis_probability_top_read(distribution, MARKET_ENV_VOLATILITY_AXIS_LABELS)
+    direction_top1 = str(direction.get("top1") or "")
+    volatility_top1 = str(volatility.get("top1") or "")
+    combined_state = (
+        f"{direction_top1}+{volatility_top1}"
+        if direction_top1 and volatility_top1
+        else ""
+    )
+    return {
+        "probability_axis_read_version": "market_env_probability_axis_read_v1",
+        "probability_distribution": dict(distribution),
+        "probability_market_top1": legacy_top1,
+        "probability_market_top1_probability": float(legacy_top1_probability),
+        "probability_market_top2_margin": float(max(0.0, legacy_top1_probability - legacy_top2_probability)),
+        "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
+        "probability_direction_top1": direction_top1,
+        "probability_direction_top1_probability": float(direction.get("top1_probability") or 0.0),
+        "probability_direction_top2_margin": float(direction.get("top2_margin") or 0.0),
+        "probability_volatility_top1": volatility_top1,
+        "probability_volatility_top1_probability": float(volatility.get("top1_probability") or 0.0),
+        "probability_volatility_top2_margin": float(volatility.get("top2_margin") or 0.0),
+        "probability_combined_state": combined_state,
+        "business_read": "direction_axis_plus_volatility_axis",
+    }
 
 
 def build_market_env_probability_observation_features(

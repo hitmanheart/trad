@@ -45,6 +45,10 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.Mon
     assert out["status"] == "success"
     assert out["source"] == "market_env_daily_facts"
     assert out["probability_market_top1"] == "trend_up"
+    assert out["probability_market_top2_margin_scope"] == "legacy_cross_axis_five_label_compatibility"
+    assert out["probability_direction_top1"] == "trend_up"
+    assert out["probability_volatility_top1"] == "low_volatility"
+    assert out["probability_combined_state"] == "trend_up+low_volatility"
     assert probability_distribution["trend_up"] == 0.70
     assert "legacy_environment" not in out
     assert "risk_level" not in out

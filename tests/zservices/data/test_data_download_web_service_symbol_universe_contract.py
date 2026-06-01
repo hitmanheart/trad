@@ -100,6 +100,25 @@ class _DummyStatusManager:
         return None
 
 
+class _RecordingStatusManager:
+    def __init__(self) -> None:
+        self.attempts: list[dict[str, object]] = []
+        self.progress: list[dict[str, object]] = []
+        self.completed: list[dict[str, object]] = []
+
+    def start_daily_update(self, *, date: str, trigger_type: str, data_types):  # noqa: ARG002 - stub
+        return "task-1"
+
+    def record_download_attempt(self, **kwargs):  # noqa: ANN003 - stub
+        self.attempts.append(dict(kwargs))
+
+    def update_daily_progress(self, update_id, data_type: DataType, status: str, **kwargs):  # noqa: ANN001, ANN003
+        self.progress.append({"update_id": update_id, "data_type": data_type.value, "status": status, **kwargs})
+
+    def complete_daily_update(self, update_id, status: str = "completed"):  # noqa: ANN001
+        self.completed.append({"update_id": update_id, "status": status})
+
+
 class _DummyStatus:
     def __init__(self, value: str):
         self.value = value
@@ -138,7 +157,115 @@ class _DummyFacade:
         self.service = _DummyService(core)
 
 
+def _stub_asset_index_refresh(monkeypatch) -> list[str]:
+    calls: list[str] = []
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_refresh_trad_data_asset_index_for_trade_date",
+        staticmethod(
+            lambda *, date: calls.append(str(date))
+            or {"status": "ok", "trade_date": str(date).replace("-", ""), "upserted_count": 0}
+        ),
+    )
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_run_unified_metadata_recent_consistency_check",
+        staticmethod(
+            lambda **kwargs: {  # noqa: ARG005 - stub
+                "generated": True,
+                "status": "ok",
+                "summary": {"types_with_findings": 0, "findings_total": 0},
+                "hard_gate": False,
+            }
+        ),
+    )
+    return calls
+
+
+def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monkeypatch) -> None:
+    import zservices.data.trad_data_asset_index_service as index_service
+
+    class _Client:
+        def __init__(self) -> None:
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    client = _Client()
+    collection = object()
+    calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        index_service,
+        "get_trad_data_asset_index_collection",
+        lambda **kwargs: calls.append({"get": kwargs}) or (client, collection),
+    )
+    monkeypatch.setattr(
+        index_service,
+        "upsert_trad_data_asset_index_for_trade_date",
+        lambda **kwargs: calls.append({"upsert": kwargs})
+        or {"status": "ok", "trade_date": "20260529", "upserted_count": 3},
+    )
+
+    out = DataDownloadWebService._refresh_trad_data_asset_index_for_trade_date(date="2026-05-29")
+
+    assert out["status"] == "ok"
+    assert out["trade_date"] == "20260529"
+    assert client.closed is True
+    assert calls[1]["upsert"]["trade_date"] == "20260529"
+    assert calls[1]["upsert"]["unified_root"] == "trad_data/unified"
+
+
+def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypatch) -> None:
+    class _AbortDownload(BaseException):
+        pass
+
+    class _InterruptCore:
+        def download_data(self, **kwargs):  # noqa: ANN003
+            _ = kwargs
+            raise _AbortDownload("streamlit_rerun")
+
+    status = _RecordingStatusManager()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(_InterruptCore())
+    svc.metadata_manager = None
+
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_resolve_symbols_for_data_type",
+        lambda self, current_type, *, snapshot_first_types: ["000001.SZ"],
+    )
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_bootstrap_cyq_history_for_new_pool_symbols",
+        lambda self, **kwargs: {"status": "skipped"},
+    )
+
+    try:
+        DataDownloadWebService.download_single_day(
+            svc,
+            date="2026-05-29",
+            data_types=[DataType.CYQ_PERF],
+            force=False,
+            post_process_symbol=False,
+        )
+    except _AbortDownload:
+        pass
+    else:  # pragma: no cover - defensive
+        raise AssertionError("expected interruption")
+
+    assert status.progress
+    assert status.progress[-1]["data_type"] == "cyq_perf"
+    assert status.progress[-1]["status"] == "failed"
+    assert "interrupted:_AbortDownload:streamlit_rerun" in str(status.progress[-1]["error"])
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+
+
 def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     raw_cov_mod = types.SimpleNamespace(
         OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
         generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
@@ -163,14 +290,61 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
     )
 
     assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-03-12"]
     assert core.calls == [
         ("moneyflow_ind_ths", "20260312"),
         ("moneyflow_cnt_ths", "20260312"),
     ]
     assert all(item.get("status") == "success" for item in out["results"])
+    assert out["unified_metadata_recent_consistency"] == {"generated": False, "skipped": True}
+
+
+def test_download_single_day_metadata_consistency_is_soft_diagnostic(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_run_unified_metadata_recent_consistency_check",
+        staticmethod(
+            lambda **kwargs: {  # noqa: ARG005 - stub
+                "generated": True,
+                "status": "findings",
+                "summary": {"types_with_findings": 1, "findings_total": 1},
+                "hard_gate": False,
+            }
+        ),
+    )
+
+    core = _DummyCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacade(core)
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-03-12",
+        data_types=[DataType.MONEYFLOW_IND_THS],
+        force=True,
+        post_process_symbol=True,
+    )
+
+    assert out["status"] == "completed"
+    assert out["results"] == [{"data_type": "moneyflow_ind_ths", "status": "success"}]
+    assert out["unified_metadata_recent_consistency"]["status"] == "findings"
+    assert out["unified_metadata_recent_consistency"]["hard_gate"] is False
+    assert asset_index_calls == ["2026-03-12"]
 
 
 def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     raw_cov_mod = types.SimpleNamespace(
         OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
         generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
@@ -199,6 +373,7 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
     )
 
     assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-04-30"]
     assert core.calls == [
         ("index_daily_symbol", "000300.SH,000905.SH"),
         ("index_daily", "20260430"),
@@ -207,6 +382,7 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
 
 
 def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     raw_cov_mod = types.SimpleNamespace(
         OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
         generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
@@ -231,6 +407,7 @@ def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monk
     )
 
     assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-05-22"]
     assert core.calls == [
         (
             "index_minute_30m_symbol",
@@ -340,6 +517,7 @@ class _DummyCoreForCyqDaily:
 
 
 def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tmp_path: Path, monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     raw_cov_mod = types.SimpleNamespace(
         OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
         generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
@@ -387,6 +565,7 @@ def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tm
     )
 
     assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-03-13"]
     assert len(core.range_calls) == 2
     assert core.range_calls[0][0] == "cyq_perf"
     assert core.range_calls[0][1] == ["000002.SZ"]

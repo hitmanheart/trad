@@ -14,6 +14,7 @@ from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
+    STORAGE_MODE_CONFIG,
 )
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
@@ -31,6 +32,15 @@ def test_metadata_manager_storage_modes_cover_key_types(tmp_path: Path) -> None:
     assert mm._get_storage_mode(DataType.MONEYFLOW_CNT_THS) == "date_based"
     assert mm._get_storage_mode(DataType.FINA_INDICATOR) == "period_based"
     assert mm._get_storage_mode(DataType.MACRO) == "global_versioned"
+    assert mm._get_storage_mode(DataType.THS_INDEX) == "global_versioned"
+    assert mm._get_storage_mode(DataType.THS_MEMBER) == "global_versioned"
+    assert mm._get_storage_mode(DataType.THS_DAILY) == "date_based"
+
+
+def test_metadata_manager_storage_modes_follow_download_config_ssot(tmp_path: Path) -> None:
+    mm = MetadataManager(metadata_root=str(tmp_path / "meta"))
+    for data_type, storage_mode in STORAGE_MODE_CONFIG.items():
+        assert mm._get_storage_mode(data_type) == storage_mode
 
 
 def test_new_d_stage_data_types_have_registered_raw_paths() -> None:

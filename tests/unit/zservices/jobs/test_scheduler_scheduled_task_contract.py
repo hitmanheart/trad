@@ -60,7 +60,7 @@ def test_create_scheduled_task_keeps_default_and_custom_metadata_for_special_job
     assert task.metadata["schedule_job_id"] == "weekly_governance_review"
 
 
-def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_readonly_export(
+def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_formal_active_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -101,7 +101,8 @@ def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues
     assert task.metadata["schedule_job_id"] == "distribution_t_track_pre_open_adjustment"
     assert task.metadata["as_of_date"] == "2026-01-19"
     assert task.metadata["distribution_t_track_adjustment_enabled"] is True
-    assert task.metadata["distribution_t_track_usage_boundary"] == "research_only"
+    assert task.metadata["distribution_t_track_usage_boundary"] == "formal_active"
+    assert task.metadata["distribution_t_track_formal_active_auto_signoff_approved"] is True
     assert task.metadata["plan_generation"]["mode"] == "read_only"
     assert task.metadata["distribution_t_track_refresh_trading_plan_brief"] is False
     assert task.metadata["distribution_t_track_refresh_daily_signals"] is False

@@ -164,3 +164,34 @@ def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_f
     assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
     assert out["payloads_by_date"]["2026-05-29"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 21.0
     assert (runtime_root / "distribution_risk_daily_snapshot_last.json").exists()
+
+
+def test_generate_distribution_risk_daily_snapshot_batch_reuses_existing_ready_history(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    _write_json(
+        runtime_root / "distribution_risk_daily_snapshot_history" / "2026-05-28__demo.json",
+        {
+            "schema_version": SCHEMA_VERSION,
+            "producer_version": PRODUCER_VERSION,
+            "generated_at": "2026-05-29T08:00:00Z",
+            "status": "ready",
+            "as_of_date": "2026-05-28",
+            "symbol_snapshot_map": {
+                "000001.SZ": {
+                    "structure_distribution_risk_score": 88.0,
+                }
+            },
+        },
+    )
+
+    out = generate_distribution_risk_daily_snapshot_batch(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        as_of_dates=["2026-05-28"],
+        write=False,
+    )
+
+    assert out["status"] == "ready"
+    assert out["generated_dates"] == ["2026-05-28"]
+    assert out["missing_dates"] == []
+    assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 88.0

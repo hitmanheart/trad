@@ -29,11 +29,13 @@ def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 @pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_date_snapshot_to_symbol_store_overwrite_normalizes_timestamp_like_trade_date(tmp_path: Path) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     # Arrange: existing symbol store uses timestamp-like trade_date; snapshot is date-only.
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
 
     td = "20260202"
     snapshot_path = tmp_path / f"stock/stock_daily/daily/{td}_stock_daily.csv"
@@ -61,16 +63,23 @@ def test_convert_date_snapshot_to_symbol_store_overwrite_normalizes_timestamp_li
     out = pd.read_csv(symbol_path)
     dates = out["trade_date"].astype(str).str.slice(0, 10).tolist()
     assert dates.count("2026-02-02") == 1
+    meta = core.metadata_manager.get_metadata(DataType.STOCK, "000001.SZ")
+    assert meta is not None
+    assert meta["start_date"] == "20260201"
+    assert meta["end_date"] == "20260202"
+    assert meta["record_count"] == 2
 
 
 @pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")
 def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_timestamp_like_trade_date(
     tmp_path: Path,
 ) -> None:
+    from zservices.data.core.metadata_manager import MetadataManager
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
 
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
 
     # 2-day snapshots
     _write_csv(
@@ -100,6 +109,11 @@ def test_convert_date_snapshots_to_symbol_store_batch_overwrite_normalizes_times
     dates = out["trade_date"].astype(str).str.slice(0, 10).tolist()
     assert dates.count("2026-02-02") == 1
     assert dates.count("2026-02-03") == 1
+    meta = core.metadata_manager.get_metadata(DataType.STOCK, "000001.SZ")
+    assert meta is not None
+    assert meta["start_date"] == "20260202"
+    assert meta["end_date"] == "20260203"
+    assert meta["record_count"] == 2
 
 
 @pytest.mark.skipif(tushare is None, reason="tushare not installed (run in docker/app or after installing requirements.txt)")

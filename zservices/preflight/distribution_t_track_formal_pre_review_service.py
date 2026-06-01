@@ -271,7 +271,7 @@ def generate_distribution_t_track_formal_pre_review(
     recommended_boundary = "formal_candidate" if formal_candidate_ready else "research_only"
     review_status = "ready_for_manual_formal_candidate_review" if formal_candidate_ready else "stay_research_only"
     summary_line = (
-        "T轨已具备进入 formal_candidate 的人工复核条件；当前仍只允许人工签出，不允许自动 formal_active。"
+        "T轨已具备进入 formal_candidate 的人工复核条件；当前 09:00 scheduler-only formal_active 自动入口已存在，但 formal_active 边界与是否保留人工显式签出仍需继续收口。"
         if formal_candidate_ready
         else "T轨当前仍应停留在 research_only；先补齐长窗证据或修订当日 preview 阻断。"
     )
@@ -310,17 +310,24 @@ def generate_distribution_t_track_formal_pre_review(
             },
             "formal_candidate_preview": formal_candidate_preview,
             "formal_active_preview": formal_active_preview,
+            "formal_active_scheduler_path": {
+                "status": "wired_scheduler_only_formal_active",
+                "job_id": "distribution_t_track_pre_open_adjustment",
+                "usage_boundary": "formal_active",
+                "auto_signoff_source": "scheduler_metadata",
+                "human_read": "当前 09:00 自动任务已固定走 scheduler-only formal_active 入口；若 pre-review 或边界护栏不满足，执行端仍会自动降级。",
+            },
         },
         "next_actions": (
             [
                 "先用人工受控入口跑一次 formal_candidate，只读核对 baseline/final diff 与 default 保持 baseline。",
-                "若人工复核确认无边界问题，再讨论是否需要单独设计 formal_active 签出制度。",
-                "当前 09:00 自动任务仍固定 research_only，不得直接升级为自动 formal_active。",
+                "当前 09:00 自动任务已按 scheduler-only formal_active 接线，后续重点是统一 pre-review 读法与真实执行边界。",
+                "若人工复核确认无边界问题，再决定是否继续保留人工显式签出，还是完全收口到 scheduler-only 自动正式化。",
             ]
             if formal_candidate_ready
             else [
                 "继续停留在 research_only，先补足 T轨 长窗证据或消除 formal_candidate preview 阻断。",
-                "不要把当前 pre-review 结果直接解释成 formal_active 放行结论。",
+                "不要把当前 pre-review 结果直接解释成 formal_active 放行结论；即使 09:00 自动入口已接线，边界护栏不满足时执行端也会自动降级。",
             ]
         ),
         "source_paths": {

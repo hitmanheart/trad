@@ -147,23 +147,26 @@
       - `formal_candidate_ready = true`
       - `distribution_t_track_formal_active_manual_signoff_approved = true`
     - 任一条件缺失时自动降级为 `formal_candidate`，只生成 `final` 对照，不允许 `default = final`。
-    - `09:00` 自动任务仍固定 `research_only`。
-  - 当前仍不足以直接自动进入 `formal_active`，但已补执行端防误触发护栏。
+  - `2026-06-01` 已补 `09:00` 自动正式入口：
+    - 固定 `distribution_t_track_usage_boundary=formal_active`
+    - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
+    - 其余 `plan_generation.mode=read_only` / 不刷 brief / 不刷 daily_signals 仍保持不变
+    - `formal_pre_review` ready 时自动切 `formal_active`；否则执行端仍会 fail-closed 到 `formal_candidate`
+  - 当前已经具备自动生产入口，但仍保留执行端护栏，防止预检未就绪时误切 `default = final`。
 
 ## 6. 推荐实施顺序
 
-1. 先只做 research-only `final_candidate`，且 `default` 继续保持 `baseline`。
-2. 第一阶段默认先在 `watch_list` 范围内研究：
+1. 先盯住 `09:00` 自动 `formal_active` 入口的稳定性，确认它在预检 ready 时确实会切到 `default = final`。
+2. 第一阶段默认先在 `watch_list` 范围内观察：
    - 当前持仓；
    - 当前候选池；
    - 必要人工观察票。
 3. 再补差异历史与对照评估。
-4. 先用 backfill / replay 补齐真实研究样本，优先提升 `actionable_window_count`。
+4. 继续用 backfill / replay 补齐真实样本，优先提升 `actionable_window_count`。
 5. 再扩长窗样本，逼近最近 `6` 个月 / 至少 `120` 个交易日回放。
-6. 达标后再讨论正式 `default = final`。
-7. 先生成 `formal pre-review` 只读结论，再决定是否进入人工 `formal_candidate` 签出。
-8. 若未来允许 `formal_active`，必须带人工签出字段，且执行端会复核 pre-review ready 状态。
-9. 正式化后补 fail-closed 与历史兼容测试。
+6. 继续保留 `formal_candidate` 作为 fail-closed 回退档。
+7. 预检不 ready 时继续只读，不要误切 `default = final`。
+8. 后续若要放开更多自动入口，再单独补边界与回退测试。
 
 ## 7. 验证口径
 

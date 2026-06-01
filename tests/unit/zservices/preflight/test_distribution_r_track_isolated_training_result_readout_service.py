@@ -31,6 +31,8 @@ def _completed_manifest(*, trader: str, isolated_root: Path, quality_gate_passed
             "compare_summary": {
                 "quality_gate_passed": quality_gate_passed,
                 "status": "ready",
+                "win_rate_mean": 0.58 if quality_gate_passed else 0.41,
+                "recent_horizon_window_days": 120,
             },
             "promotion_decision": {
                 "decision": "keep_incumbent",
@@ -181,6 +183,8 @@ def test_generate_distribution_r_track_isolated_training_result_readout_reads_co
     assert stable["quality_gate_passed"] is True
     assert stable["compare_quality_gate_passed"] is True
     assert stable["metrics"]["profitability_after_fee"] == 0.018
+    assert stable["metrics"]["win_rate_mean"] == 0.58
+    assert stable["metrics"]["recent_horizon_window_days"] == 120
     assert stable["registry_write_skip_reason"] == "registry_write_disabled"
     assert stable["serving_model_snapshots"]["status"] == "skipped"
     assert (

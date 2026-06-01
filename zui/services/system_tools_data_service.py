@@ -485,6 +485,12 @@ def _build_factor_governance_human_summary(
     market_context_hidden_reason = ""
     if market_context:
         probability_top1 = market_context.get("probability_top1") or market_context.get("probability_market_top1")
+        direction_top1 = market_context.get("probability_direction_top1")
+        direction_margin = market_context.get("probability_direction_top2_margin")
+        volatility_top1 = market_context.get("probability_volatility_top1")
+        volatility_margin = market_context.get("probability_volatility_top2_margin")
+        combined_state = market_context.get("probability_combined_state")
+        top2_margin_scope = str(market_context.get("probability_market_top2_margin_scope") or "").strip()
         probability_top1_prob = (
             market_context.get("probability_top1_probability")
             or market_context.get("probability_market_top1_probability")
@@ -509,12 +515,23 @@ def _build_factor_governance_human_summary(
         ):
             market_context_hidden_reason = "市场上下文缺失或低置信，已隐藏；它只服务只读复盘，不参与选股、训练或删因子。"
         else:
+            axis_text = ""
+            if str(direction_top1 or "").strip() or str(volatility_top1 or "").strip():
+                axis_text = (
+                    f"方向轴=`{str(direction_top1 or '-')}`"
+                    f"(差距=`{str(direction_margin if direction_margin not in {None, ''} else '-')}`)，"
+                    f"波动轴=`{str(volatility_top1 or '-')}`"
+                    f"(差距=`{str(volatility_margin if volatility_margin not in {None, ''} else '-')}`)，"
+                    f"组合=`{str(combined_state or '-')}`；"
+                )
             market_context_summary = (
-                f"概率Top1=`{str(probability_top1)}`，"
+                f"{axis_text}"
+                f"兼容Top1=`{str(probability_top1)}`，"
                 f"Top1强度=`{str(probability_top1_prob)}`，"
-                f"Top2差距=`{str(top2_margin)}`，"
+                f"Top2差距=`{str(top2_margin)}`"
+                f"（{top2_margin_scope or 'legacy_cross_axis_five_label_compatibility'}），"
                 f"entropy=`{str(entropy or 'unknown')}`；"
-                "旧 market_environment / trend / risk 只作历史兼容，不作为当前市场答案。"
+                "旧 market_environment / trend / risk 只作历史兼容；五标签Top1/Top2只作跨轴兼容摘要，不作为当前市场答案。"
             )
 
     quick_takeaways: list[str] = []

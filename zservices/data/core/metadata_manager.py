@@ -87,7 +87,7 @@ class MetadataManager:
         if result:
             logger.debug(f"✅ [META-QUERY] 找到元数据: start={result.get('start_date')}, end={result.get('end_date')}, records={result.get('record_count')}")
         else:
-            logger.debug(f"⚠️ [META-QUERY] 未找到元数据（首次下载）")
+            logger.debug("⚠️ [META-QUERY] 未找到元数据（首次下载）")
         # ===== 临时调试日志 END =====
 
         return result
@@ -331,48 +331,12 @@ class MetadataManager:
         Returns:
             存储模式字符串
         """
-        # 基于设计文档的分类
-        symbol_based = [
-            DataType.STOCK,
-            DataType.INDEX_DAILY,
-            DataType.INDEX_MINUTE_30M,
-            DataType.ENHANCED_MONEY_FLOW,
-            DataType.STOCK_TECHNICAL,
-            DataType.STOCK_FUNDAMENTAL,
-            DataType.CYQ_PERF,
-        ]
-        date_based = [
-            DataType.FUND_DATA,
-            DataType.DRAGON_TIGER_LIST,
-            DataType.STK_LIMIT,
-            DataType.SUSPEND,
-            DataType.ADJ_FACTOR,
-            DataType.MARGIN,
-            DataType.MONEYFLOW_IND_THS,
-            DataType.MONEYFLOW_CNT_THS,
-        ]
-        # SSOT (historical): macro is stored as date-versioned snapshots under
-        # trad_data/unified/raw/macro/{YYYYMMDD}_macro.csv and tracked via
-        # metadata version_index, i.e. global_versioned semantics.
-        global_versioned = [DataType.STOCK_BASIC, DataType.MACRO]
-        event_based = [
-            DataType.INSTITUTIONAL_FLOW,
-            DataType.SHARE_CAPITAL,
-        ]
-        period_based = [DataType.FINA_INDICATOR]
+        # SSOT: storage-mode registration lives in config.data_download_config.
+        # Keeping a second hard-coded list here caused ths_index/ths_member/ths_daily
+        # metadata to be rebuilt with storage_mode=unknown.
+        from config.data_download_config import STORAGE_MODE_CONFIG
 
-        if data_type in symbol_based:
-            return "symbol_based"
-        elif data_type in date_based:
-            return "date_based"
-        elif data_type in global_versioned:
-            return "global_versioned"
-        elif data_type in event_based:
-            return "event_based"
-        elif data_type in period_based:
-            return "period_based"
-        else:
-            return "unknown"
+        return str(STORAGE_MODE_CONFIG.get(data_type) or "unknown")
 
     # ========== 向后兼容（读侧）辅助接口 ==========
 

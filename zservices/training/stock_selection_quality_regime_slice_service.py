@@ -17,17 +17,24 @@ from typing import Any
 
 import pandas as pd
 
+from share.contracts.market_env_contracts import build_market_env_axis_probability_read
+
 SCHEMA_VERSION = "stock_selection_quality_regime_slice_v2_probability_market"
 SLICE_KIND_ORDER = (
     "market_env_probability_top1",
+    "market_env_direction_axis_top1",
+    "market_env_volatility_axis_top1",
+    "market_env_axis_combined_state",
     "market_env_probability_confidence_bucket",
 )
 SLICE_KIND_LABELS = {
-    "market_env_probability_top1": "概率市场Top1",
-    "market_env_probability_confidence_bucket": "概率置信桶",
+    "market_env_probability_top1": "兼容概率Top1（跨轴）",
+    "market_env_direction_axis_top1": "方向轴Top1",
+    "market_env_volatility_axis_top1": "波动轴Top1",
+    "market_env_axis_combined_state": "方向+波动组合",
+    "market_env_probability_confidence_bucket": "兼容跨轴Top2差距桶",
 }
 DEFAULT_INDEX_SYMBOL_ORDER = ("000001.SH", "000300.SH", "000905.SH", "000852.SH")
-PROBABILITY_LABEL_ORDER = ("high_volatility", "low_volatility", "trend_up", "trend_down", "neutral")
 
 
 def _utc_now_iso() -> str:
@@ -199,11 +206,10 @@ def _probability_top1_and_margin(row: pd.Series) -> tuple[str, float]:
     )
     if not distribution:
         return "probability_distribution_missing", 0.0
-    ordered = [(label, float(distribution.get(label, 0.0) or 0.0)) for label in PROBABILITY_LABEL_ORDER]
-    ordered.sort(key=lambda item: item[1], reverse=True)
-    top1_label, top1_value = ordered[0]
-    top2_value = ordered[1][1] if len(ordered) > 1 else 0.0
-    return str(top1_label), float(max(0.0, top1_value - top2_value))
+    read = build_market_env_axis_probability_read(distribution)
+    return str(read.get("probability_market_top1") or ""), float(
+        read.get("probability_market_top2_margin") or 0.0
+    )
 
 
 def _confidence_bucket(margin: float) -> str:
@@ -215,11 +221,24 @@ def _confidence_bucket(margin: float) -> str:
 
 
 def _slice_values_from_env_row(row: pd.Series) -> dict[str, str]:
+    distribution = _parse_probability_distribution(
+        row.get("market_env_probability_distribution_json")
+        or row.get("market_env_probability_distribution")
+        or row.get("probability_distribution")
+    )
     top1, margin = _probability_top1_and_margin(row)
+    read = build_market_env_axis_probability_read(distribution)
+    direction = str(read.get("probability_direction_top1") or "")
+    volatility = str(read.get("probability_volatility_top1") or "")
+    combined = str(read.get("probability_combined_state") or "")
+    missing = top1 == "probability_distribution_missing" or not distribution
     return {
         "market_env_probability_top1": top1,
+        "market_env_direction_axis_top1": direction if not missing else "probability_distribution_missing",
+        "market_env_volatility_axis_top1": volatility if not missing else "probability_distribution_missing",
+        "market_env_axis_combined_state": combined if not missing else "probability_distribution_missing",
         "market_env_probability_confidence_bucket": (
-            "probability_distribution_missing" if top1 == "probability_distribution_missing" else _confidence_bucket(margin)
+            "probability_distribution_missing" if missing else _confidence_bucket(margin)
         ),
     }
 

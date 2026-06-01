@@ -9,6 +9,8 @@ import json
 import math
 from typing import Any
 
+from share.contracts.market_env_contracts import build_market_env_axis_probability_read
+
 MIN_BEHAVIOR_CONFIDENCE = 0.65
 MIN_BEHAVIOR_TOP2_MARGIN = 0.10
 
@@ -53,11 +55,10 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
         or payload.get("market_env_probability_distribution_json")
     )
     top2_margin: float | None = None
+    axis_read: dict[str, Any] = {}
     if distribution:
-        sorted_probs = sorted(distribution.values(), reverse=True)
-        top1 = float(sorted_probs[0]) if sorted_probs else 0.0
-        top2 = float(sorted_probs[1]) if len(sorted_probs) > 1 else 0.0
-        top2_margin = float(max(0.0, top1 - top2))
+        axis_read = build_market_env_axis_probability_read(distribution)
+        top2_margin = _safe_float(axis_read.get("probability_market_top2_margin"))
     else:
         top2_margin = _safe_float(
             payload.get("probability_top2_margin")
@@ -70,9 +71,22 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
         "status": status or "unknown",
         "confidence": confidence,
         "probability_top2_margin": top2_margin,
+        "probability_top2_margin_scope": (
+            str(axis_read.get("probability_market_top2_margin_scope") or "")
+            if axis_read
+            else "legacy_cross_axis_five_label_compatibility"
+        ),
+        "probability_axis_read": {
+            "direction_top1": axis_read.get("probability_direction_top1"),
+            "direction_top2_margin": axis_read.get("probability_direction_top2_margin"),
+            "volatility_top1": axis_read.get("probability_volatility_top1"),
+            "volatility_top2_margin": axis_read.get("probability_volatility_top2_margin"),
+            "combined_state": axis_read.get("probability_combined_state"),
+        } if axis_read else {},
         "min_confidence": float(MIN_BEHAVIOR_CONFIDENCE),
         "min_probability_top2_margin": float(MIN_BEHAVIOR_TOP2_MARGIN),
         "mode": "behavior_gate",
+        "no_behavior_change": True,
     }
     if status and status != "success":
         out["allowed"] = False

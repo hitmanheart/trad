@@ -68,6 +68,42 @@ def test_download_date_snapshot_empty_required_snapshot_is_failed_and_does_not_l
     assert not full.exists() or full.stat().st_size > 0
 
 
+def test_download_date_snapshot_updates_date_based_metadata(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core_any = cast(Any, core)
+    core_any.data_root = tmp_path
+    core_any.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core_any.tushare_handler = _StubTushareHandler(
+        pd.DataFrame(
+            [
+                {
+                    "ts_code": "000001.SZ",
+                    "trade_date": "20260529",
+                    "rzye": 1.0,
+                    "rqye": 2.0,
+                    "rzmre": 3.0,
+                    "rqmcl": 4.0,
+                    "rzrqye": 5.0,
+                    "rqyl": 6.0,
+                }
+            ]
+        )
+    )
+
+    r = core.download_date_snapshot(DataType.MARGIN, trade_date="2026-05-29", force=True)
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    meta = core_any.metadata_manager.get_metadata(DataType.MARGIN, "20260529")
+    assert meta is not None
+    assert meta["start_date"] == "20260529"
+    assert meta["end_date"] == "20260529"
+    assert meta["record_count"] == 1
+
+
 def test_get_date_based_file_name_keeps_fund_flow_special_case() -> None:
     from share.types import DataType
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore

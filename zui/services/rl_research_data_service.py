@@ -127,6 +127,16 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "purpose": "R轨首轮隔离训练结果读板；只回答结果是否齐、隔离边界是否仍成立、当前是否值得进入人工结果复核或扩圈讨论，不代表正式 RL promote/cutover。",
     },
     {
+        "key": "distribution_r_track_baseline_compare_readout",
+        "label": "distribution R-track baseline compare readout",
+        "path": "runtime_data/research/distribution_r_track/distribution_r_track_baseline_compare_readout_last.json",
+        "history": "runtime_data/research/distribution_r_track/distribution_r_track_baseline_compare_readout_history",
+        "owner": "zservices/preflight/distribution_r_track_baseline_compare_readout_service.py",
+        "boundary": "research_only/baseline_compare",
+        "main_metric_allowed": "yes",
+        "purpose": "R轨 baseline vs candidate 同窗对比读板；只回答开/不开 R 的同窗差异，不代表正式 promote。",
+    },
+    {
         "key": "distribution_d_track_formal_pre_review",
         "label": "distribution D-track formal pre-review",
         "path": "runtime_data/research/distribution_d_track/distribution_d_track_formal_pre_review_last.json",
@@ -348,6 +358,12 @@ def _build_distribution_t_track_pre_review_cards(payloads: dict[str, dict[str, A
             "active_preview_adjustment_status": str(active_preview.get("adjustment_status") or "-"),
             "active_preview_fact_path": str(active_preview.get("distribution_risk_fact_path") or ""),
             "active_preview_fact_snapshot_path": str(active_preview.get("distribution_risk_fact_snapshot_path") or ""),
+            "formal_active_scheduler_status": str(
+                _safe_dict(readiness_checks.get("formal_active_scheduler_path")).get("status") or "-"
+            ),
+            "formal_active_scheduler_human_read": str(
+                _safe_dict(readiness_checks.get("formal_active_scheduler_path")).get("human_read") or ""
+            ),
             "thresholds_text": _join_text_list([f"{k}={v}" for k, v in thresholds.items()]),
             "next_actions": [str(item) for item in _safe_list(payload.get("next_actions")) if str(item).strip()],
         }
@@ -525,6 +541,70 @@ def _build_distribution_r_track_isolated_training_result_cards(
     ]
 
 
+def _build_distribution_r_track_baseline_compare_cards(
+    payloads: dict[str, dict[str, Any] | None],
+) -> list[dict[str, Any]]:
+    payload = _safe_dict(payloads.get("distribution_r_track_baseline_compare_readout"))
+    if not payload:
+        return []
+    review_summary = _safe_dict(payload.get("review_summary"))
+    compare_scope = _safe_dict(payload.get("compare_scope"))
+    summary = _safe_dict(payload.get("summary"))
+    compare_rows = payload.get("compare_rows") if isinstance(payload.get("compare_rows"), list) else []
+    formatted_rows: list[dict[str, Any]] = []
+    for row in compare_rows:
+        row_dict = _safe_dict(row)
+        candidate_metrics = _safe_dict(row_dict.get("candidate_metrics"))
+        baseline_metrics = _safe_dict(row_dict.get("baseline_metrics"))
+        delta_metrics = _safe_dict(row_dict.get("delta_metrics"))
+        formatted_rows.append(
+            {
+                "trader_type": str(row_dict.get("trader_type") or "-"),
+                "baseline_available": _yes_no_unknown(row_dict.get("baseline_available")),
+                "baseline_source": str(row_dict.get("baseline_source") or "-"),
+                "verdict": str(row_dict.get("verdict") or "-"),
+                "summary_line": str(row_dict.get("summary_line") or ""),
+                "candidate_profitability_after_fee": _number_text(candidate_metrics.get("profitability_after_fee")),
+                "baseline_profitability_after_fee": _number_text(baseline_metrics.get("profitability_after_fee")),
+                "delta_profitability_after_fee": _number_text(delta_metrics.get("profitability_after_fee")),
+                "candidate_risk_adjusted_return_mean": _number_text(candidate_metrics.get("risk_adjusted_return_mean")),
+                "baseline_risk_adjusted_return_mean": _number_text(baseline_metrics.get("risk_adjusted_return_mean")),
+                "delta_risk_adjusted_return_mean": _number_text(delta_metrics.get("risk_adjusted_return_mean")),
+                "candidate_max_drawdown_mean": _number_text(candidate_metrics.get("max_drawdown_mean")),
+                "baseline_max_drawdown_mean": _number_text(baseline_metrics.get("max_drawdown_mean")),
+                "delta_max_drawdown_mean": _number_text(delta_metrics.get("max_drawdown_mean")),
+                "candidate_win_rate_mean": _number_text(candidate_metrics.get("win_rate_mean")),
+                "baseline_win_rate_mean": _number_text(baseline_metrics.get("win_rate_mean")),
+                "delta_win_rate_mean": _number_text(delta_metrics.get("win_rate_mean")),
+                "candidate_turnover_cost_ratio": _number_text(candidate_metrics.get("turnover_cost_ratio")),
+                "baseline_turnover_cost_ratio": _number_text(baseline_metrics.get("turnover_cost_ratio")),
+                "delta_turnover_cost_ratio": _number_text(delta_metrics.get("turnover_cost_ratio")),
+            }
+        )
+    return [
+        {
+            "status": str(payload.get("status") or "missing"),
+            "review_status": str(review_summary.get("review_status") or "missing"),
+            "ready_for_manual_review": bool(review_summary.get("ready_for_manual_review")),
+            "summary_line": str(review_summary.get("summary_line") or ""),
+            "blocking_reasons": _join_text_list(review_summary.get("blocking_reasons")),
+            "candidate_readout_path": str(compare_scope.get("candidate_readout_path") or ""),
+            "baseline_registry_path": str(compare_scope.get("baseline_registry_path") or ""),
+            "bootstrap_registry_path": str(compare_scope.get("bootstrap_registry_path") or ""),
+            "traders_compared": _join_text_list(compare_scope.get("traders_compared")),
+            "candidate_trader_count": str(summary.get("candidate_trader_count") or 0),
+            "baseline_available_trader_count": str(summary.get("baseline_available_trader_count") or 0),
+            "baseline_missing_trader_count": str(summary.get("baseline_missing_trader_count") or 0),
+            "candidate_better_count": str(summary.get("candidate_better_count") or 0),
+            "candidate_worse_count": str(summary.get("candidate_worse_count") or 0),
+            "candidate_mixed_count": str(summary.get("candidate_mixed_count") or 0),
+            "all_baseline_available": _yes_no_unknown(summary.get("all_baseline_available")),
+            "compare_rows": formatted_rows,
+            "next_actions": [str(item) for item in _safe_list(payload.get("next_actions")) if str(item).strip()],
+        }
+    ]
+
+
 def _build_distribution_d_track_formal_pre_review_cards(
     payloads: dict[str, dict[str, Any] | None],
 ) -> list[dict[str, Any]]:
@@ -591,6 +671,7 @@ def build_rl_research_view_model() -> dict[str, Any]:
         "distribution_r_track_isolated_training_result_cards": _build_distribution_r_track_isolated_training_result_cards(
             payloads
         ),
+        "distribution_r_track_baseline_compare_cards": _build_distribution_r_track_baseline_compare_cards(payloads),
         "distribution_d_track_formal_pre_review_cards": _build_distribution_d_track_formal_pre_review_cards(payloads),
         "stable_env_shadow": {
             "status": str(stable_shadow.get("status") or "missing"),

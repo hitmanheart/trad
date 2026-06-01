@@ -143,12 +143,16 @@ def test_generate_distribution_t_track_backfill_builds_research_chain(tmp_path: 
     assert out["status"] == "ready"
     assert out["summary"]["processed_plan_date_count"] == 2
     assert out["summary"]["adjustment_ready_count"] == 2
+    assert out["summary"]["final_fact_refresh_status"] == "ready"
+    assert out["summary"]["final_fact_refresh_as_of_date"] == "2026-05-28"
     assert out["summary"]["long_window_replayed_window_count"] == 2
     assert out["summary"]["long_window_actionable_window_count"] == 2
     assert out["summary"]["phase5_t_track_promotion_view"] == "positive_research_signal_but_sample_thin"
     assert out["summary"]["formal_pre_review_status"] == "stay_research_only"
     assert "no_adjustment_reason_codes" in out["run_rows"][0]
     assert (tmp_path / "runtime_data" / "distribution_plan_adjustment_last.json").exists()
+    fact_last = json.loads((tmp_path / "runtime_data" / "distribution_risk_fact_last.json").read_text(encoding="utf-8"))
+    assert fact_last["l2_second_stage_candidate_evidence"]["status"] != "skipped_in_backfill_light_mode"
     assert any((tmp_path / "runtime_data" / "distribution_plan_adjustment_history").glob("*.json"))
     assert (
         tmp_path
@@ -207,6 +211,7 @@ def test_generate_distribution_t_track_backfill_keeps_enough_adjustment_history_
     )
 
     assert out["summary"]["processed_plan_date_count"] == 2
+    assert out["summary"]["final_fact_refresh_status"] == "ready"
     assert out["summary"]["long_window_replayed_window_count"] == 2
     assert out["summary"]["long_window_actionable_window_count"] == 2
     assert out["summary"]["formal_pre_review_status"] == "stay_research_only"

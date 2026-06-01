@@ -12,7 +12,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from json import JSONDecodeError
+from pathlib import Path
 from typing import Any
+
+try:
+    from pymongo.errors import PyMongoError
+except ImportError:  # pragma: no cover - pymongo is available in docker/app
+    PyMongoError = RuntimeError
 
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
@@ -45,6 +51,7 @@ DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
     AttributeError,
 )
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
+DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + (PyMongoError,)
 
 
 def _record_fallback(counter_name: str) -> int:
@@ -925,6 +932,135 @@ class DataDownloadWebService:
         _helpers.write_trading_calendar_csv(file_path=file_path, trading_days=trading_days)
 
     @staticmethod
+    def _refresh_trad_data_asset_index_for_trade_date(*, date: str) -> dict[str, Any]:
+        trade_date = str(date).replace("-", "")[:8]
+        client = None
+        try:
+            from zservices.data.trad_data_asset_index_service import (
+                get_trad_data_asset_index_collection,
+                upsert_trad_data_asset_index_for_trade_date,
+            )
+
+            client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+            result = upsert_trad_data_asset_index_for_trade_date(
+                collection=collection,
+                trade_date=trade_date,
+                unified_root="trad_data/unified",
+                include_raw=True,
+                include_derived=True,
+            )
+            return dict(result)
+        except DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS as exc:  # pragma: no cover - best effort
+            return {
+                "status": "skipped",
+                "trade_date": trade_date,
+                "upserted_count": 0,
+                "indexed_files": 0,
+                "error": f"{type(exc).__name__}:{exc}",
+                "formal_consumer_changed": False,
+            }
+        finally:
+            if client is not None:
+                client.close()
+
+    @staticmethod
+    def _run_unified_metadata_recent_consistency_check(
+        *,
+        recent_days: int = 7,
+        sample_symbols: int = 50,
+        seed: int = 7,
+        write_alerts: bool = True,
+    ) -> dict[str, Any]:
+        """Run post-download raw/meta consistency diagnostics without blocking daily update."""
+        try:
+            from config.path_manager import get_path_manager
+            from tools.diagnostics import unified_metadata_recent_consistency_check as consistency
+
+            pm = get_path_manager()
+            raw_root = pm.get_trad_data_root() / "unified" / "raw"
+            metadata_root = Path(str(pm.get_data_dir("metadata"))).resolve()
+            data_types = list(dict.fromkeys(STORAGE_MODE_CONFIG.keys()))
+
+            report = consistency.run_recent_consistency_check(
+                raw_root=raw_root,
+                metadata_root=metadata_root,
+                data_types=data_types,
+                recent_days=int(recent_days),
+                sample_symbols=int(sample_symbols),
+                seed=int(seed),
+            )
+
+            consistency.RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+            consistency.OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
+            consistency._atomic_write_json(consistency.OUT_LAST, report)
+            consistency._atomic_write_json(
+                consistency.OUT_HIST_DIR / f"{report['run_id']}.json",
+                report,
+            )
+
+            summary = report.get("summary") if isinstance(report.get("summary"), dict) else {}
+            findings_total = int(summary.get("findings_total", 0) or 0)
+            types_with_findings = int(summary.get("types_with_findings", 0) or 0)
+            status = "findings" if findings_total > 0 or types_with_findings > 0 else "ok"
+            diag = {
+                "generated": True,
+                "status": status,
+                "run_id": str(report.get("run_id") or ""),
+                "output_path": str(consistency.OUT_LAST).replace("\\", "/"),
+                "summary": {
+                    "types_ok": int(summary.get("types_ok", 0) or 0),
+                    "types_with_findings": types_with_findings,
+                    "findings_total": findings_total,
+                },
+                "hard_gate": False,
+            }
+
+            if write_alerts and status == "findings":
+                finding_types = [
+                    key
+                    for key, item in (report.get("per_type") or {}).items()
+                    if isinstance(item, dict) and str(item.get("status") or "") not in {"ok", ""}
+                ]
+                write_alert_fact(
+                    level="warning",
+                    source="data_download.metadata_consistency",
+                    title="unified metadata 与 raw 文件近期不一致",
+                    message=(
+                        f"types_with_findings={types_with_findings}; "
+                        f"findings_total={findings_total}"
+                    ),
+                    dedupe_key=f"unified_metadata_recent_consistency:{datetime.now().strftime('%Y-%m-%d')}",
+                    evidence={
+                        "summary": diag["summary"],
+                        "finding_types": finding_types[:30],
+                        "output_path": diag["output_path"],
+                        "hard_gate": False,
+                    },
+                )
+
+            return diag
+        except DOWNLOAD_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort
+            diag = {
+                "generated": False,
+                "status": "error",
+                "error": f"{type(exc).__name__}:{exc}",
+                "hard_gate": False,
+            }
+            if write_alerts:
+                try:
+                    write_alert_fact(
+                        level="warning",
+                        source="data_download.metadata_consistency",
+                        title="unified metadata 近期一致性检查执行失败",
+                        message=str(diag["error"]),
+                        dedupe_key=f"unified_metadata_recent_consistency_error:{datetime.now().strftime('%Y-%m-%d')}",
+                        evidence=diag,
+                    )
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    logger.debug("emit_alert_metadata_consistency_failed", exc_info=True)
+            return diag
+
+    @staticmethod
     def _derive_trading_days_from_local_index_daily(
         start_date: str,
         end_date: str,
@@ -998,133 +1134,164 @@ class DataDownloadWebService:
         )
 
         results: list[dict[str, Any]] = []
-        for data_type in data_types:
-            try:
-                symbols = self._resolve_symbols_for_data_type(
-                    data_type,
-                    snapshot_first_types=snapshot_first_types,
-                )
-                trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
-                history_bootstrap_diag: dict[str, Any] | None = None
-
-                if data_type in snapshot_first_types:
-                    download_result = self.facade.service.core.download_date_snapshot(
-                        data_type=data_type,
-                        trade_date=trade_date_yyyymmdd,
-                        force=force,
+        current_data_type: DataType | None = None
+        daily_update_completed = False
+        try:
+            for data_type in data_types:
+                current_data_type = data_type
+                try:
+                    symbols = self._resolve_symbols_for_data_type(
+                        data_type,
+                        snapshot_first_types=snapshot_first_types,
                     )
+                    trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
+                    history_bootstrap_diag: dict[str, Any] | None = None
 
-                    if post_process_symbol and data_type in dual_storage_types:
-                        self.facade.service.core.convert_date_snapshot_to_symbol_store(
-                            data_type,
-                            trade_date=trade_date_yyyymmdd,
-                        )
-
-                elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
-                    download_result = self.facade.service.core.download_global_versioned(
-                        data_type=data_type,
-                        force=force,
-                    )
-                else:
-                    if symbols is None:
-                        raise ValueError(
-                            "symbol universe unavailable for data_type="
-                            f"{data_type.value} (see logs; set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1 only for temporary bypass)"
-                        )
-                    if data_type == DataType.CYQ_PERF:
-                        try:
-                            history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
-                                trade_date=str(date),
-                                symbols=list(symbols),
-                                force=force,
-                            )
-                        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
-                            history_bootstrap_diag = {
-                                "status": "failed",
-                                "trade_date": str(date),
-                                "error": str(exc),
-                            }
-                    download_result = self.facade.service.core.download_data(
-                        data_type=data_type,
-                        symbols=symbols,
-                        date_range=(
-                            datetime.strptime(date, "%Y-%m-%d"),
-                            datetime.strptime(date, "%Y-%m-%d"),
-                        ),
-                    )
-
-                    # 指数：额外维护 date snapshot（双存储持续更新）
-                    if data_type == DataType.INDEX_DAILY:
-                        snap = self.facade.service.core.download_date_snapshot(
-                            data_type=DataType.INDEX_DAILY,
+                    if data_type in snapshot_first_types:
+                        download_result = self.facade.service.core.download_date_snapshot(
+                            data_type=data_type,
                             trade_date=trade_date_yyyymmdd,
                             force=force,
                         )
-                        if getattr(getattr(snap, "status", None), "value", None) == "failed":
-                            raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
-                        self.facade.service.core.convert_date_snapshot_to_symbol_store(
-                            DataType.INDEX_DAILY,
-                            trade_date=trade_date_yyyymmdd,
+
+                        if post_process_symbol and data_type in dual_storage_types:
+                            self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                                data_type,
+                                trade_date=trade_date_yyyymmdd,
+                            )
+
+                    elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
+                        download_result = self.facade.service.core.download_global_versioned(
+                            data_type=data_type,
+                            force=force,
+                        )
+                    else:
+                        if symbols is None:
+                            raise ValueError(
+                                "symbol universe unavailable for data_type="
+                                f"{data_type.value} (see logs; set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1 only for temporary bypass)"
+                            )
+                        if data_type == DataType.CYQ_PERF:
+                            try:
+                                history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
+                                    trade_date=str(date),
+                                    symbols=list(symbols),
+                                    force=force,
+                                )
+                            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
+                                history_bootstrap_diag = {
+                                    "status": "failed",
+                                    "trade_date": str(date),
+                                    "error": str(exc),
+                                }
+                        download_result = self.facade.service.core.download_data(
+                            data_type=data_type,
+                            symbols=symbols,
+                            date_range=(
+                                datetime.strptime(date, "%Y-%m-%d"),
+                                datetime.strptime(date, "%Y-%m-%d"),
+                            ),
                         )
 
-                # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
-                # Do NOT mark success if the core reports FAILED (even if no exception was thrown).
-                dr_status = getattr(download_result, "status", None)
-                dr_status_value = getattr(dr_status, "value", dr_status)
-                if str(dr_status_value) == "failed":
-                    raise RuntimeError(
-                        f"download_result.failed: data_type={data_type.value} date={date} "
-                        f"error={getattr(download_result, 'error_message', '')}"
+                        # 指数：额外维护 date snapshot（双存储持续更新）
+                        if data_type == DataType.INDEX_DAILY:
+                            snap = self.facade.service.core.download_date_snapshot(
+                                data_type=DataType.INDEX_DAILY,
+                                trade_date=trade_date_yyyymmdd,
+                                force=force,
+                            )
+                            if getattr(getattr(snap, "status", None), "value", None) == "failed":
+                                raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
+                            self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                                DataType.INDEX_DAILY,
+                                trade_date=trade_date_yyyymmdd,
+                            )
+
+                    # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
+                    # Do NOT mark success if the core reports FAILED (even if no exception was thrown).
+                    dr_status = getattr(download_result, "status", None)
+                    dr_status_value = getattr(dr_status, "value", dr_status)
+                    if str(dr_status_value) == "failed":
+                        raise RuntimeError(
+                            f"download_result.failed: data_type={data_type.value} date={date} "
+                            f"error={getattr(download_result, 'error_message', '')}"
+                        )
+
+                    record_count = 0
+                    meta = getattr(download_result, "metadata", None)
+                    if isinstance(meta, dict):
+                        record_count = int(meta.get("record_count", 0) or 0)
+
+                    self.status_manager.record_download_attempt(
+                        date=date,
+                        data_type=data_type,
+                        status="success",
+                        record_count=record_count,
+                    )
+                    self.status_manager.update_daily_progress(
+                        task_id,
+                        data_type=data_type,
+                        status="success",
+                        records=record_count,
                     )
 
-                record_count = 0
-                meta = getattr(download_result, "metadata", None)
-                if isinstance(meta, dict):
-                    record_count = int(meta.get("record_count", 0) or 0)
+                    row: dict[str, Any] = {"data_type": data_type.value, "status": "success"}
+                    if data_type == DataType.CYQ_PERF and isinstance(history_bootstrap_diag, dict):
+                        row["history_bootstrap"] = history_bootstrap_diag
+                    results.append(row)
+                    current_data_type = None
 
-                self.status_manager.record_download_attempt(
-                    date=date,
-                    data_type=data_type,
-                    status="success",
-                    record_count=record_count,
-                )
-                self.status_manager.update_daily_progress(
-                    task_id,
-                    data_type=data_type,
-                    status="success",
-                    records=record_count,
-                )
+                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
+                    self.status_manager.record_download_attempt(
+                        date=date,
+                        data_type=data_type,
+                        status="failed",
+                        error_msg=str(e),
+                    )
+                    self.status_manager.update_daily_progress(
+                        task_id,
+                        data_type=data_type,
+                        status="failed",
+                        error=str(e),
+                    )
 
-                row: dict[str, Any] = {"data_type": data_type.value, "status": "success"}
-                if data_type == DataType.CYQ_PERF and isinstance(history_bootstrap_diag, dict):
-                    row["history_bootstrap"] = history_bootstrap_diag
-                results.append(row)
+                    fail_row: dict[str, Any] = {
+                        "data_type": data_type.value,
+                        "status": "failed",
+                        "error": str(e),
+                    }
+                    if data_type == DataType.CYQ_PERF and isinstance(locals().get("history_bootstrap_diag"), dict):
+                        fail_row["history_bootstrap"] = locals().get("history_bootstrap_diag")
+                    results.append(fail_row)
+                    current_data_type = None
 
-            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
-                self.status_manager.record_download_attempt(
-                    date=date,
-                    data_type=data_type,
-                    status="failed",
-                    error_msg=str(e),
-                )
-                self.status_manager.update_daily_progress(
-                    task_id,
-                    data_type=data_type,
-                    status="failed",
-                    error=str(e),
-                )
-
-                fail_row: dict[str, Any] = {
-                    "data_type": data_type.value,
-                    "status": "failed",
-                    "error": str(e),
-                }
-                if data_type == DataType.CYQ_PERF and isinstance(locals().get("history_bootstrap_diag"), dict):
-                    fail_row["history_bootstrap"] = locals().get("history_bootstrap_diag")
-                results.append(fail_row)
-
-        # 完成任务（状态字段仍用 completed，失败信息由 details/failed_types 表达）
-        self.status_manager.complete_daily_update(task_id, status="completed")
+            # 完成任务（状态字段仍用 completed，失败信息由 details/failed_types 表达）
+            self.status_manager.complete_daily_update(task_id, status="completed")
+            daily_update_completed = True
+        except BaseException as exc:
+            if not daily_update_completed:
+                if current_data_type is not None:
+                    try:
+                        self.status_manager.record_download_attempt(
+                            date=date,
+                            data_type=current_data_type,
+                            status="failed",
+                            error_msg=f"interrupted:{type(exc).__name__}:{exc}",
+                        )
+                        self.status_manager.update_daily_progress(
+                            task_id,
+                            data_type=current_data_type,
+                            status="failed",
+                            error=f"interrupted:{type(exc).__name__}:{exc}",
+                        )
+                    except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
+                        logger.debug("failed to record interrupted daily progress", exc_info=True)
+                try:
+                    self.status_manager.complete_daily_update(task_id, status="failed")
+                    daily_update_completed = True
+                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
+                    logger.debug("failed to mark interrupted daily update failed", exc_info=True)
+            raise
 
         # Facts-only: raw snapshot coverage audit (daily, light lookback) for early detection of missing datasets.
         # Must not block the download flow.
@@ -1150,11 +1317,19 @@ class DataDownloadWebService:
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             raw_cov = {"generated": False, "error": str(exc)}
 
+        metadata_consistency: dict[str, Any] = {"generated": False, "skipped": True}
+        if post_process_symbol:
+            metadata_consistency = self._run_unified_metadata_recent_consistency_check()
+
+        asset_index_refresh = self._refresh_trad_data_asset_index_for_trade_date(date=date)
+
         return {
             'date': date,
             'status': 'completed',
             'results': results,
             "raw_snapshot_coverage_audit": raw_cov,
+            "unified_metadata_recent_consistency": metadata_consistency,
+            "trad_data_asset_index_refresh": asset_index_refresh,
         }
 
     def repair_recent_stock_daily_snapshot_gaps(

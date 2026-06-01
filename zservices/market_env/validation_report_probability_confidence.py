@@ -848,6 +848,478 @@ def _build_flat_probability_label_boundary_review(rows: list[dict[str, Any]]) ->
     }
 
 
+def _axis_probability_distribution_rows(values: list[str], *, limit: int = 8) -> list[dict[str, Any]]:
+    if not values:
+        return []
+    counts = _distribution(pd.Series(values, dtype=object))
+    total = int(sum(int(value) for value in counts.values()))
+    rows: list[dict[str, Any]] = []
+    for label, count in sorted(counts.items(), key=lambda item: int(item[1]), reverse=True)[:limit]:
+        rows.append(
+            {
+                "label": str(label),
+                "sample_count": int(count),
+                "sample_rate": float(int(count) / total) if total > 0 else None,
+            }
+        )
+    return rows
+
+
+def _axis_probability_margin_summary(margins: list[float]) -> dict[str, Any]:
+    if not margins:
+        return {
+            "sample_count": 0,
+            "margin_mean": None,
+            "margin_p50": None,
+            "unclear_rate_lt_0_10": None,
+        }
+    series = pd.Series(margins, dtype=float)
+    return {
+        "sample_count": int(series.shape[0]),
+        "margin_mean": float(series.mean()),
+        "margin_p50": float(series.quantile(0.50)),
+        "unclear_rate_lt_0_10": float(series.lt(0.10).mean()),
+    }
+
+
+def _build_axis_probability_combination_review(
+    frame: pd.DataFrame,
+    *,
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    probability_candidates = [
+        "market_env_probability_distribution_json",
+        "market_env_probability_distribution",
+        "probability_distribution",
+    ]
+    probability_column = next((column for column in probability_candidates if column in frame.columns), None)
+    base = {
+        "review_version": "market_env_axis_probability_combination_review_v1",
+        "status": "missing_probability_column",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": int(len(frame)),
+        "probability_column": probability_column,
+        "parsed_probability_count": 0,
+        "axis_definitions": {
+            "direction_axis": ["trend_up", "trend_down", "neutral"],
+            "volatility_axis": ["high_volatility", "low_volatility"],
+            "business_read": (
+                "trend_up/trend_down/neutral 是方向轴，high_volatility/low_volatility 是波动轴；"
+                "两组应分开读，再组合成类似 trend_down+high_volatility 的状态。"
+            ),
+        },
+        "direction_axis": _axis_probability_margin_summary([]),
+        "volatility_axis": _axis_probability_margin_summary([]),
+        "legacy_cross_axis": _axis_probability_margin_summary([]),
+        "top_combination_distribution": [],
+        "legacy_top_second_pair_distribution": [],
+        "consumer_impact_read": {
+            "lgbm_rl_raw_probability_features": "continue_to_consume_same_numeric_probability_features",
+            "trading_plan_evidence": "should_prefer_axis_or_combination_read_when_explaining_probability_state",
+            "governance_read": "do_not_treat_five_labels_as_one_mutually_exclusive_business_axis",
+        },
+        "recommended_next_step": (
+            "先用两轴 no-write 读板确认方向轴、波动轴分别哪里不稳；"
+            "不要在证据不足时直接推进五标签 flatness 惩罚。"
+        ),
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "rl_observation_change",
+            "rl_observation_space_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+            "model_training_change",
+            "market_env_training_target_change",
+        ],
+    }
+    if probability_column is None:
+        return base
+
+    confidence = (
+        pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
+        if "market_env_confidence" in frame.columns
+        else pd.Series(np.nan, index=frame.index, dtype=float)
+    )
+    low_confidence = confidence.lt(float(config.low_confidence_threshold)).fillna(False)
+    direction_labels = ["trend_up", "trend_down", "neutral"]
+    volatility_labels = ["high_volatility", "low_volatility"]
+    rows: list[dict[str, Any]] = []
+    direction_margins: list[float] = []
+    volatility_margins: list[float] = []
+    legacy_margins: list[float] = []
+    combinations: list[str] = []
+    low_confidence_combinations: list[str] = []
+
+    for idx, value in frame[probability_column].items():
+        distribution = _parse_probability_distribution(value)
+        if distribution is None:
+            continue
+        normalized_distribution: dict[str, float] = {}
+        for label, probability in distribution.items():
+            normalized_label = _normalize_env_label(label)
+            normalized_distribution[normalized_label] = float(
+                normalized_distribution.get(normalized_label, 0.0) + float(probability)
+            )
+        if not normalized_distribution:
+            continue
+
+        legacy_items = sorted(
+            normalized_distribution.items(),
+            key=lambda item: (float(item[1]), str(item[0])),
+            reverse=True,
+        )
+        legacy_total = float(sum(float(value) for _, value in legacy_items))
+        if legacy_total <= 0.0:
+            continue
+        legacy_probabilities = [
+            float(probability / legacy_total)
+            for _, probability in legacy_items
+        ]
+        legacy_top_label = str(legacy_items[0][0])
+        legacy_second_label = str(legacy_items[1][0]) if len(legacy_items) > 1 else "none"
+        legacy_top_probability = float(legacy_probabilities[0])
+        legacy_second_probability = float(legacy_probabilities[1]) if len(legacy_probabilities) > 1 else 0.0
+        legacy_margin = float(legacy_top_probability - legacy_second_probability)
+
+        direction_values = {
+            label: float(normalized_distribution.get(label, 0.0))
+            for label in direction_labels
+        }
+        direction_total = float(sum(direction_values.values()))
+        direction_top_label: str | None = None
+        direction_margin: float | None = None
+        if direction_total > 0.0:
+            ranked_direction = sorted(
+                (
+                    (label, float(probability / direction_total))
+                    for label, probability in direction_values.items()
+                ),
+                key=lambda item: (float(item[1]), str(item[0])),
+                reverse=True,
+            )
+            direction_top_label = str(ranked_direction[0][0])
+            direction_second_probability = float(ranked_direction[1][1]) if len(ranked_direction) > 1 else 0.0
+            direction_margin = float(float(ranked_direction[0][1]) - direction_second_probability)
+            direction_margins.append(direction_margin)
+
+        volatility_values = {
+            label: float(normalized_distribution.get(label, 0.0))
+            for label in volatility_labels
+        }
+        volatility_total = float(sum(volatility_values.values()))
+        volatility_top_label: str | None = None
+        volatility_margin: float | None = None
+        if volatility_total > 0.0:
+            ranked_volatility = sorted(
+                (
+                    (label, float(probability / volatility_total))
+                    for label, probability in volatility_values.items()
+                ),
+                key=lambda item: (float(item[1]), str(item[0])),
+                reverse=True,
+            )
+            volatility_top_label = str(ranked_volatility[0][0])
+            volatility_second_probability = float(ranked_volatility[1][1]) if len(ranked_volatility) > 1 else 0.0
+            volatility_margin = float(float(ranked_volatility[0][1]) - volatility_second_probability)
+            volatility_margins.append(volatility_margin)
+
+        combination = None
+        if direction_top_label is not None and volatility_top_label is not None:
+            combination = f"{direction_top_label}+{volatility_top_label}"
+            combinations.append(combination)
+            if idx in low_confidence.index and bool(low_confidence.loc[idx]):
+                low_confidence_combinations.append(combination)
+
+        legacy_margins.append(legacy_margin)
+        rows.append(
+            {
+                "top_probability": legacy_top_probability,
+                "top2_margin": legacy_margin,
+                "normalized_entropy": 0.0,
+                "is_low_confidence": bool(low_confidence.loc[idx]) if idx in low_confidence.index else False,
+                "is_semantic_mismatch": False,
+                "legacy_top_label": legacy_top_label,
+                "legacy_second_label": legacy_second_label,
+                "direction_top_label": direction_top_label,
+                "direction_margin": direction_margin,
+                "volatility_top_label": volatility_top_label,
+                "volatility_margin": volatility_margin,
+                "top_combination": combination,
+            }
+        )
+
+    if not rows:
+        return {
+            **base,
+            "status": "no_probability_rows",
+            "probability_column": probability_column,
+        }
+
+    return {
+        **base,
+        "status": "complete",
+        "probability_column": probability_column,
+        "parsed_probability_count": int(len(rows)),
+        "direction_axis": {
+            **_axis_probability_margin_summary(direction_margins),
+            "top_label_distribution": _axis_probability_distribution_rows(
+                [
+                    str(row.get("direction_top_label"))
+                    for row in rows
+                    if row.get("direction_top_label") is not None
+                ]
+            ),
+        },
+        "volatility_axis": {
+            **_axis_probability_margin_summary(volatility_margins),
+            "top_label_distribution": _axis_probability_distribution_rows(
+                [
+                    str(row.get("volatility_top_label"))
+                    for row in rows
+                    if row.get("volatility_top_label") is not None
+                ]
+            ),
+        },
+        "legacy_cross_axis": {
+            **_axis_probability_margin_summary(legacy_margins),
+            "flat_rate_lt_0_10": float(pd.Series(legacy_margins, dtype=float).lt(0.10).mean()),
+            "human_read": "历史兼容口径：五个工程标签混在一起排序，只用于对照，不应作为业务主读法。",
+        },
+        "top_combination_distribution": _axis_probability_distribution_rows(combinations),
+        "low_confidence_top_combination_distribution": _axis_probability_distribution_rows(
+            low_confidence_combinations
+        ),
+        "legacy_top_second_pair_distribution": _top_probability_boundary_rows(
+            rows,
+            group_fields=["legacy_top_label", "legacy_second_label"],
+        ),
+    }
+
+
+def _build_axis_probability_formal_migration_precheck(
+    frame: pd.DataFrame,
+    *,
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    probability_candidates = [
+        "market_env_probability_distribution_json",
+        "market_env_probability_distribution",
+        "probability_distribution",
+    ]
+    probability_column = next((column for column in probability_candidates if column in frame.columns), None)
+    base = {
+        "review_version": "market_env_axis_probability_formal_migration_precheck_v1",
+        "status": "missing_probability_column",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": int(len(frame)),
+        "probability_column": probability_column,
+        "parsed_probability_count": 0,
+        "behavior_gate_candidate": {
+            "confidence_floor": 0.65,
+            "axis_margin_floor": 0.10,
+            "legacy_margin_floor": 0.10,
+            "candidate_read": "confidence_ok AND direction_axis_clear AND volatility_axis_clear",
+        },
+        "coverage_read": {
+            "direction_axis_available_rate": None,
+            "volatility_axis_available_rate": None,
+            "combined_state_available_rate": None,
+        },
+        "uncertainty_read": {
+            "low_confidence_rate_lt_0_65": None,
+            "direction_uncertain_rate_lt_0_10": None,
+            "volatility_uncertain_rate_lt_0_10": None,
+            "two_axis_uncertain_rate": None,
+        },
+        "legacy_retirement_safety_read": {
+            "legacy_cross_axis_gate_noop_rate": None,
+            "candidate_two_axis_gate_noop_rate": None,
+            "legacy_allows_axis_blocks_rate": None,
+            "legacy_blocks_axis_allows_rate": None,
+            "safe_to_retire_legacy_now": False,
+        },
+        "timing_read": {
+            "trade_date_semantics": "same_trade_date_after_close_or_latest_completed_trade_day",
+            "uses_future_data": False,
+            "prediction_horizon": "not_forward_return_prediction",
+            "human_read": (
+                "每行概率是用该 trade_date 及之前指数K线窗口生成的当日市场状态概率；"
+                "盘前使用时通常代表最近一个已完成交易日，不是明天涨跌预测。"
+            ),
+        },
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "rl_observation_change",
+            "lgbm_feature_schema_change",
+            "model_training_change",
+            "trading_decision_change",
+            "formal_latest_history_manifest_written",
+        ],
+    }
+    if probability_column is None:
+        return base
+
+    confidence = (
+        pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
+        if "market_env_confidence" in frame.columns
+        else pd.Series(np.nan, index=frame.index, dtype=float)
+    )
+    direction_labels = ["trend_up", "trend_down", "neutral"]
+    volatility_labels = ["high_volatility", "low_volatility"]
+    rows: list[dict[str, Any]] = []
+    for idx, value in frame[probability_column].items():
+        distribution = _parse_probability_distribution(value)
+        if distribution is None:
+            continue
+        normalized_distribution: dict[str, float] = {}
+        for label, probability in distribution.items():
+            normalized_label = _normalize_env_label(label)
+            normalized_distribution[normalized_label] = float(
+                normalized_distribution.get(normalized_label, 0.0) + float(probability)
+            )
+        total = float(sum(float(v) for v in normalized_distribution.values()))
+        if total <= 0.0:
+            continue
+        legacy_ranked = sorted(
+            (
+                (label, float(value / total))
+                for label, value in normalized_distribution.items()
+            ),
+            key=lambda item: (float(item[1]), str(item[0])),
+            reverse=True,
+        )
+        legacy_margin = float(
+            float(legacy_ranked[0][1])
+            - (float(legacy_ranked[1][1]) if len(legacy_ranked) > 1 else 0.0)
+        )
+
+        def _axis_margin(labels: list[str]) -> tuple[str, float | None]:
+            values = {label: float(normalized_distribution.get(label, 0.0)) for label in labels}
+            axis_total = float(sum(values.values()))
+            if axis_total <= 0.0:
+                return "", None
+            ranked = sorted(
+                ((label, float(probability / axis_total)) for label, probability in values.items()),
+                key=lambda item: (float(item[1]), str(item[0])),
+                reverse=True,
+            )
+            top_label = str(ranked[0][0])
+            second_probability = float(ranked[1][1]) if len(ranked) > 1 else 0.0
+            return top_label, float(float(ranked[0][1]) - second_probability)
+
+        direction_top1, direction_margin = _axis_margin(direction_labels)
+        volatility_top1, volatility_margin = _axis_margin(volatility_labels)
+        combined_state = (
+            f"{direction_top1}+{volatility_top1}"
+            if direction_top1 and volatility_top1
+            else ""
+        )
+        conf_value = _safe_float(confidence.loc[idx]) if idx in confidence.index else None
+        confidence_ok = bool(conf_value is not None and conf_value >= 0.65)
+        legacy_clear = bool(legacy_margin >= 0.10)
+        direction_clear = bool(direction_margin is not None and direction_margin >= 0.10)
+        volatility_clear = bool(volatility_margin is not None and volatility_margin >= 0.10)
+        rows.append(
+            {
+                "confidence": conf_value,
+                "confidence_ok": confidence_ok,
+                "legacy_margin": legacy_margin,
+                "legacy_gate_allows": bool(confidence_ok and legacy_clear),
+                "direction_top1": direction_top1,
+                "direction_margin": direction_margin,
+                "direction_available": bool(direction_margin is not None),
+                "direction_uncertain": bool(direction_margin is None or direction_margin < 0.10),
+                "volatility_top1": volatility_top1,
+                "volatility_margin": volatility_margin,
+                "volatility_available": bool(volatility_margin is not None),
+                "volatility_uncertain": bool(volatility_margin is None or volatility_margin < 0.10),
+                "combined_state": combined_state,
+                "combined_state_available": bool(combined_state),
+                "two_axis_gate_allows": bool(confidence_ok and direction_clear and volatility_clear),
+            }
+        )
+
+    if not rows:
+        return {
+            **base,
+            "status": "no_probability_rows",
+            "probability_column": probability_column,
+        }
+
+    count = int(len(rows))
+    legacy_gate_allows = pd.Series([bool(row["legacy_gate_allows"]) for row in rows], dtype=bool)
+    two_axis_gate_allows = pd.Series([bool(row["two_axis_gate_allows"]) for row in rows], dtype=bool)
+    direction_uncertain = pd.Series([bool(row["direction_uncertain"]) for row in rows], dtype=bool)
+    volatility_uncertain = pd.Series([bool(row["volatility_uncertain"]) for row in rows], dtype=bool)
+    low_confidence = pd.Series(
+        [not bool(row["confidence_ok"]) for row in rows],
+        dtype=bool,
+    )
+    two_axis_uncertain = low_confidence | direction_uncertain | volatility_uncertain
+    legacy_allows_axis_blocks = legacy_gate_allows & ~two_axis_gate_allows
+    legacy_blocks_axis_allows = ~legacy_gate_allows & two_axis_gate_allows
+    direction_margins = [
+        float(row["direction_margin"])
+        for row in rows
+        if _safe_float(row.get("direction_margin")) is not None
+    ]
+    volatility_margins = [
+        float(row["volatility_margin"])
+        for row in rows
+        if _safe_float(row.get("volatility_margin")) is not None
+    ]
+    retirement_safe = bool(
+        float(legacy_allows_axis_blocks.mean()) == 0.0
+        and float(legacy_blocks_axis_allows.mean()) == 0.0
+        and count > 0
+    )
+    return {
+        **base,
+        "status": "candidate_observing",
+        "probability_column": probability_column,
+        "parsed_probability_count": count,
+        "coverage_read": {
+            "direction_axis_available_rate": float(np.mean([bool(row["direction_available"]) for row in rows])),
+            "volatility_axis_available_rate": float(np.mean([bool(row["volatility_available"]) for row in rows])),
+            "combined_state_available_rate": float(np.mean([bool(row["combined_state_available"]) for row in rows])),
+        },
+        "uncertainty_read": {
+            "low_confidence_rate_lt_0_65": float(low_confidence.mean()),
+            "direction_uncertain_rate_lt_0_10": float(direction_uncertain.mean()),
+            "volatility_uncertain_rate_lt_0_10": float(volatility_uncertain.mean()),
+            "two_axis_uncertain_rate": float(two_axis_uncertain.mean()),
+            "direction_axis_margin_mean": float(np.mean(direction_margins)) if direction_margins else None,
+            "volatility_axis_margin_mean": float(np.mean(volatility_margins)) if volatility_margins else None,
+        },
+        "legacy_retirement_safety_read": {
+            "legacy_cross_axis_gate_noop_rate": float((~legacy_gate_allows).mean()),
+            "candidate_two_axis_gate_noop_rate": float((~two_axis_gate_allows).mean()),
+            "legacy_allows_axis_blocks_rate": float(legacy_allows_axis_blocks.mean()),
+            "legacy_blocks_axis_allows_rate": float(legacy_blocks_axis_allows.mean()),
+            "safe_to_retire_legacy_now": retirement_safe,
+            "human_read": (
+                "若两个 disagreement rate 都为 0，说明当前门禁层可考虑退役 legacy cross-axis；"
+                "若非 0，必须先做 no-write/回测对照，不能直接删除。"
+            ),
+        },
+        "top_combination_distribution": _axis_probability_distribution_rows(
+            [
+                str(row.get("combined_state"))
+                for row in rows
+                if str(row.get("combined_state") or "").strip()
+            ]
+        ),
+        "recommended_next_step": (
+            "若 legacy_allows_axis_blocks_rate 或 legacy_blocks_axis_allows_rate 非 0，"
+            "先做隔离 no-write behavior-gate 对照；否则再进入正式 schema/manifest 迁移设计。"
+        ),
+    }
+
+
 def _build_probability_distribution_shape_review(
     frame: pd.DataFrame,
     *,
@@ -1036,6 +1508,14 @@ def _build_confidence_system_review(
     low_conf_count = int(low_confidence.sum())
     traceability_review = _build_confidence_traceability_review(frame)
     probability_shape_review = _build_probability_distribution_shape_review(frame, config=config)
+    axis_probability_combination_review = _build_axis_probability_combination_review(
+        frame,
+        config=config,
+    )
+    axis_probability_formal_migration_precheck = _build_axis_probability_formal_migration_precheck(
+        frame,
+        config=config,
+    )
     p90 = _safe_float(confidence_summary.get("p90"))
     raw_low_rate = _safe_float(confidence_summary.get("lt_threshold_rate"))
     calibrated_low_rate = _safe_float(confidence_calibration.get("calibrated_low_confidence_rate"))
@@ -1114,6 +1594,8 @@ def _build_confidence_system_review(
         },
         "confidence_traceability_review": traceability_review,
         "probability_distribution_shape_review": probability_shape_review,
+        "axis_probability_combination_review": axis_probability_combination_review,
+        "axis_probability_formal_migration_precheck": axis_probability_formal_migration_precheck,
         "threshold_review": {
             "validation_low_confidence_threshold": float(config.low_confidence_threshold),
             "threshold_interpretation": "practice_threshold_not_theoretical_calibration_rule",
@@ -1184,9 +1666,21 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
     probability_margin_values: list[float] = []
     probability_entropy_values: list[float] = []
     probability_flat_rates: list[float] = []
+    axis_direction_margin_values: list[float] = []
+    axis_direction_unclear_rates: list[float] = []
+    axis_volatility_margin_values: list[float] = []
+    axis_volatility_unclear_rates: list[float] = []
+    axis_legacy_cross_axis_flat_rates: list[float] = []
+    axis_formal_low_confidence_rates: list[float] = []
+    axis_formal_two_axis_uncertain_rates: list[float] = []
+    axis_formal_legacy_gate_noop_rates: list[float] = []
+    axis_formal_candidate_gate_noop_rates: list[float] = []
+    axis_formal_legacy_allows_axis_blocks_rates: list[float] = []
+    axis_formal_legacy_blocks_axis_allows_rates: list[float] = []
     probability_driver_counts: dict[str, int] = {}
     flat_label_pair_counts: dict[str, int] = {}
     flat_semantic_pair_counts: dict[str, int] = {}
+    axis_combination_counts: dict[str, int] = {}
     for symbol, payload in by_symbol_report.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
@@ -1212,6 +1706,41 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
             if isinstance(probability_shape.get("flat_probability_label_boundary_review"), dict)
             else {}
         )
+        axis_review = (
+            review.get("axis_probability_combination_review")
+            if isinstance(review.get("axis_probability_combination_review"), dict)
+            else {}
+        )
+        direction_axis = (
+            axis_review.get("direction_axis")
+            if isinstance(axis_review.get("direction_axis"), dict)
+            else {}
+        )
+        volatility_axis = (
+            axis_review.get("volatility_axis")
+            if isinstance(axis_review.get("volatility_axis"), dict)
+            else {}
+        )
+        legacy_axis = (
+            axis_review.get("legacy_cross_axis")
+            if isinstance(axis_review.get("legacy_cross_axis"), dict)
+            else {}
+        )
+        formal_precheck = (
+            review.get("axis_probability_formal_migration_precheck")
+            if isinstance(review.get("axis_probability_formal_migration_precheck"), dict)
+            else {}
+        )
+        formal_uncertainty = (
+            formal_precheck.get("uncertainty_read")
+            if isinstance(formal_precheck.get("uncertainty_read"), dict)
+            else {}
+        )
+        formal_retirement = (
+            formal_precheck.get("legacy_retirement_safety_read")
+            if isinstance(formal_precheck.get("legacy_retirement_safety_read"), dict)
+            else {}
+        )
         driver = str(diagnosis.get("main_driver") or "unknown")
         driver_counts[driver] = int(driver_counts.get(driver, 0) + 1)
         probability_driver = str(probability_shape.get("compression_driver") or "unknown")
@@ -1230,6 +1759,15 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
                 f"-> {pair.get('semantic_proxy_environment')}"
             )
             flat_semantic_pair_counts[key] = int(flat_semantic_pair_counts.get(key, 0) + int(pair.get("sample_count") or 0))
+        for item in axis_review.get("top_combination_distribution") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("label") or "")
+            if not key:
+                continue
+            axis_combination_counts[key] = int(
+                axis_combination_counts.get(key, 0) + int(item.get("sample_count") or 0)
+            )
         for target, value in (
             (p50_values, distribution.get("p50")),
             (p90_values, distribution.get("p90")),
@@ -1239,6 +1777,17 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
             (probability_margin_values, overall_shape.get("top2_margin_mean")),
             (probability_entropy_values, overall_shape.get("normalized_entropy_mean")),
             (probability_flat_rates, overall_shape.get("flat_distribution_rate")),
+            (axis_direction_margin_values, direction_axis.get("margin_mean")),
+            (axis_direction_unclear_rates, direction_axis.get("unclear_rate_lt_0_10")),
+            (axis_volatility_margin_values, volatility_axis.get("margin_mean")),
+            (axis_volatility_unclear_rates, volatility_axis.get("unclear_rate_lt_0_10")),
+            (axis_legacy_cross_axis_flat_rates, legacy_axis.get("flat_rate_lt_0_10")),
+            (axis_formal_low_confidence_rates, formal_uncertainty.get("low_confidence_rate_lt_0_65")),
+            (axis_formal_two_axis_uncertain_rates, formal_uncertainty.get("two_axis_uncertain_rate")),
+            (axis_formal_legacy_gate_noop_rates, formal_retirement.get("legacy_cross_axis_gate_noop_rate")),
+            (axis_formal_candidate_gate_noop_rates, formal_retirement.get("candidate_two_axis_gate_noop_rate")),
+            (axis_formal_legacy_allows_axis_blocks_rates, formal_retirement.get("legacy_allows_axis_blocks_rate")),
+            (axis_formal_legacy_blocks_axis_allows_rates, formal_retirement.get("legacy_blocks_axis_allows_rate")),
         ):
             parsed = _safe_float(value)
             if parsed is not None:
@@ -1266,6 +1815,16 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
                 "probability_normalized_entropy_mean": overall_shape.get("normalized_entropy_mean"),
                 "probability_flat_distribution_rate": overall_shape.get("flat_distribution_rate"),
                 "probability_empty_distribution_rate": probability_shape.get("empty_probability_distribution_rate"),
+                "axis_direction_margin_mean": direction_axis.get("margin_mean"),
+                "axis_direction_unclear_rate_lt_0_10": direction_axis.get("unclear_rate_lt_0_10"),
+                "axis_volatility_margin_mean": volatility_axis.get("margin_mean"),
+                "axis_volatility_unclear_rate_lt_0_10": volatility_axis.get("unclear_rate_lt_0_10"),
+                "axis_legacy_cross_axis_flat_rate_lt_0_10": legacy_axis.get("flat_rate_lt_0_10"),
+                "axis_formal_two_axis_uncertain_rate": formal_uncertainty.get("two_axis_uncertain_rate"),
+                "axis_formal_legacy_allows_axis_blocks_rate": formal_retirement.get("legacy_allows_axis_blocks_rate"),
+                "axis_formal_legacy_blocks_axis_allows_rate": formal_retirement.get("legacy_blocks_axis_allows_rate"),
+                "axis_formal_safe_to_retire_legacy_now": formal_retirement.get("safe_to_retire_legacy_now"),
+                "axis_top_combination_distribution": axis_review.get("top_combination_distribution"),
                 "flat_probability_top_label_pairs": flat_boundary.get("top_probability_label_pairs"),
                 "flat_probability_top1_semantic_proxy_pairs": flat_boundary.get(
                     "probability_top1_semantic_proxy_pairs"
@@ -1295,6 +1854,146 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
         ),
         "probability_flat_distribution_rate_mean": (
             float(np.mean(probability_flat_rates)) if probability_flat_rates else None
+        ),
+        "axis_probability_combination_review": {
+            "review_version": "market_env_axis_probability_combination_review_v1",
+            "status": "candidate_observing" if rows else "no_data",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "index_count": int(len(rows)),
+            "axis_definitions": {
+                "direction_axis": ["trend_up", "trend_down", "neutral"],
+                "volatility_axis": ["high_volatility", "low_volatility"],
+            },
+            "direction_axis_margin_mean": (
+                float(np.mean(axis_direction_margin_values)) if axis_direction_margin_values else None
+            ),
+            "direction_axis_unclear_rate_lt_0_10_mean": (
+                float(np.mean(axis_direction_unclear_rates)) if axis_direction_unclear_rates else None
+            ),
+            "volatility_axis_margin_mean": (
+                float(np.mean(axis_volatility_margin_values)) if axis_volatility_margin_values else None
+            ),
+            "volatility_axis_unclear_rate_lt_0_10_mean": (
+                float(np.mean(axis_volatility_unclear_rates)) if axis_volatility_unclear_rates else None
+            ),
+            "legacy_cross_axis_flat_rate_lt_0_10_mean": (
+                float(np.mean(axis_legacy_cross_axis_flat_rates))
+                if axis_legacy_cross_axis_flat_rates
+                else None
+            ),
+            "top_combination_consensus": [
+                {"label": key, "sample_count": int(value)}
+                for key, value in sorted(axis_combination_counts.items(), key=lambda item: item[1], reverse=True)[:8]
+            ],
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "rl_observation_change",
+                "rl_observation_space_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+                "model_training_change",
+            ],
+        },
+        "axis_probability_formal_migration_precheck": {
+            "review_version": "market_env_axis_probability_formal_migration_precheck_v1",
+            "status": "candidate_observing" if rows else "no_data",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "index_count": int(len(rows)),
+            "behavior_gate_candidate": {
+                "confidence_floor": 0.65,
+                "axis_margin_floor": 0.10,
+                "legacy_margin_floor": 0.10,
+                "candidate_read": "confidence_ok AND direction_axis_clear AND volatility_axis_clear",
+            },
+            "uncertainty_read": {
+                "low_confidence_rate_lt_0_65_mean": (
+                    float(np.mean(axis_formal_low_confidence_rates))
+                    if axis_formal_low_confidence_rates
+                    else None
+                ),
+                "two_axis_uncertain_rate_mean": (
+                    float(np.mean(axis_formal_two_axis_uncertain_rates))
+                    if axis_formal_two_axis_uncertain_rates
+                    else None
+                ),
+            },
+            "legacy_retirement_safety_read": {
+                "legacy_cross_axis_gate_noop_rate_mean": (
+                    float(np.mean(axis_formal_legacy_gate_noop_rates))
+                    if axis_formal_legacy_gate_noop_rates
+                    else None
+                ),
+                "candidate_two_axis_gate_noop_rate_mean": (
+                    float(np.mean(axis_formal_candidate_gate_noop_rates))
+                    if axis_formal_candidate_gate_noop_rates
+                    else None
+                ),
+                "legacy_allows_axis_blocks_rate_mean": (
+                    float(np.mean(axis_formal_legacy_allows_axis_blocks_rates))
+                    if axis_formal_legacy_allows_axis_blocks_rates
+                    else None
+                ),
+                "legacy_blocks_axis_allows_rate_mean": (
+                    float(np.mean(axis_formal_legacy_blocks_axis_allows_rates))
+                    if axis_formal_legacy_blocks_axis_allows_rates
+                    else None
+                ),
+                "safe_to_retire_legacy_now": bool(
+                    axis_formal_legacy_allows_axis_blocks_rates
+                    and axis_formal_legacy_blocks_axis_allows_rates
+                    and max(axis_formal_legacy_allows_axis_blocks_rates) == 0.0
+                    and max(axis_formal_legacy_blocks_axis_allows_rates) == 0.0
+                ),
+            },
+            "timing_read": {
+                "trade_date_semantics": "same_trade_date_after_close_or_latest_completed_trade_day",
+                "uses_future_data": False,
+                "prediction_horizon": "not_forward_return_prediction",
+            },
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "rl_observation_change",
+                "lgbm_feature_schema_change",
+                "model_training_change",
+                "trading_decision_change",
+                "formal_latest_history_manifest_written",
+            ],
+        },
+        "axis_formal_two_axis_uncertain_rate_mean": (
+            float(np.mean(axis_formal_two_axis_uncertain_rates))
+            if axis_formal_two_axis_uncertain_rates
+            else None
+        ),
+        "axis_formal_legacy_allows_axis_blocks_rate_mean": (
+            float(np.mean(axis_formal_legacy_allows_axis_blocks_rates))
+            if axis_formal_legacy_allows_axis_blocks_rates
+            else None
+        ),
+        "axis_formal_legacy_blocks_axis_allows_rate_mean": (
+            float(np.mean(axis_formal_legacy_blocks_axis_allows_rates))
+            if axis_formal_legacy_blocks_axis_allows_rates
+            else None
+        ),
+        "axis_direction_margin_mean": (
+            float(np.mean(axis_direction_margin_values)) if axis_direction_margin_values else None
+        ),
+        "axis_direction_unclear_rate_lt_0_10_mean": (
+            float(np.mean(axis_direction_unclear_rates)) if axis_direction_unclear_rates else None
+        ),
+        "axis_volatility_margin_mean": (
+            float(np.mean(axis_volatility_margin_values)) if axis_volatility_margin_values else None
+        ),
+        "axis_volatility_unclear_rate_lt_0_10_mean": (
+            float(np.mean(axis_volatility_unclear_rates)) if axis_volatility_unclear_rates else None
+        ),
+        "axis_legacy_cross_axis_flat_rate_lt_0_10_mean": (
+            float(np.mean(axis_legacy_cross_axis_flat_rates))
+            if axis_legacy_cross_axis_flat_rates
+            else None
         ),
         "flat_probability_top_label_pair_consensus": [
             {"pair": key, "sample_count": int(value)}

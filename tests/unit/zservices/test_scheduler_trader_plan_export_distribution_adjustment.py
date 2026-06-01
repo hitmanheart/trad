@@ -302,6 +302,82 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
     assert refresh_meta["boundary_guard"]["formal_active_blocking_reasons"] == []
 
 
+def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_auto_signoff(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _prepare_common_monkeypatches(monkeypatch)
+    _write_formal_pre_review_ready(tmp_path)
+
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = plan_dir / "trading_plan_default.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "plan_metadata": {"trader_type": "default", "as_of_date": "2026-05-30"},
+                "trading_plan": {"status": "ok", "orders": []},
+                "signals": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        lambda **kwargs: [str(plan_path)],
+    )
+
+    adjustment_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "zservices.preflight.distribution_t_track_plan_adjustment_service.generate_distribution_t_track_plan_adjustment",
+        lambda **kwargs: adjustment_calls.append(dict(kwargs))
+        or {
+            "status": "ready",
+            "distribution_plan_adjustment": {
+                "adjustment_status": "final_applied_formal",
+                "baseline_plan_path": "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
+                "final_plan_path": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+                "default_plan_path_after_apply": "reports/trader_plans/2026-05-30/trading_plan_final.json",
+                "adjusted_symbols": ["002407.SZ"],
+                "blocked_symbols": [],
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.trading_plan_briefing_service.generate_trading_plan_briefing_report",
+        lambda **kwargs: {"status": "ok", "as_of_date": kwargs.get("as_of_date")},
+    )
+    _install_trade_gate(monkeypatch)
+
+    scheduler = _Scheduler()
+    task = DataUpdateTask(
+        task_id="plan_distribution_adjustment_auto_signed",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        priority=TaskPriority.LOW,
+        metadata={
+            "as_of_date": "2026-05-30",
+            "plan_output_root": "reports/trader_plans",
+            "distribution_t_track_adjustment_enabled": True,
+            "distribution_t_track_usage_boundary": "formal_active",
+            "distribution_t_track_formal_active_auto_signoff_approved": True,
+        },
+    )
+
+    ok = execute_trader_plan_export(scheduler, task, "trace-distribution-adjustment-auto-signed")
+
+    assert ok is True
+    assert len(adjustment_calls) == 1
+    assert adjustment_calls[0]["usage_boundary"] == "formal_active"
+    refresh_meta = task.metadata.get("distribution_t_track_adjustment_refresh") or {}
+    assert refresh_meta["requested_usage_boundary"] == "formal_active"
+    assert refresh_meta["usage_boundary"] == "formal_active"
+    assert refresh_meta["boundary_guard"]["formal_active_allowed"] is True
+    assert refresh_meta["boundary_guard"]["formal_active_signoff_source"] == "auto"
+
+
 def test_execute_trader_plan_export_skips_distribution_t_track_adjustment_by_default(
     tmp_path: Path,
     monkeypatch,

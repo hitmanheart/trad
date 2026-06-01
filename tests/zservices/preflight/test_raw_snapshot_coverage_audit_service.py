@@ -94,7 +94,52 @@ def test_raw_snapshot_coverage_audit_counts_required_only(tmp_path: Path) -> Non
 
     assert payload["status"] == "success"
     assert (payload.get("summary") or {}).get("missing_required_total") == 1
+    assert (payload.get("summary") or {}).get("latest_expected_open_day") == "20260103"
+    assert (payload.get("summary") or {}).get("missing_required_latest_expected_total") == 1
+    assert (payload.get("summary") or {}).get("datasets_missing_latest_expected") == ["stock_daily_snapshot"]
     assert out_last.exists()
+
+
+def test_raw_snapshot_coverage_audit_separates_historical_and_latest_gap(tmp_path: Path) -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        DatasetSpec,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    cal = tmp_path / "trad_data" / "unified" / "trading_calendar.csv"
+    _write_calendar(cal, open_days=["20260101", "20260102", "20260103"])
+
+    required_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stk_limit" / "daily"
+    required_dir.mkdir(parents=True, exist_ok=True)
+    # Historical gap remains visible, but latest expected open day is present.
+    (required_dir / "20260102_stk_limit.csv").write_text("x\n", encoding="utf-8")
+    (required_dir / "20260103_stk_limit.csv").write_text("x\n", encoding="utf-8")
+
+    payload = generate_raw_snapshot_coverage_audit_report(
+        end_day="20260103",
+        lookback_years=0.1,
+        write=False,
+        root_dir=tmp_path,
+        calendar_ssot=cal,
+        datasets=[
+            DatasetSpec(
+                key="stk_limit_snapshot",
+                rel_dir="trad_data/unified/raw/stock/stk_limit/daily",
+                filename_regex=r"^(\d{8})_stk_limit\.csv$",
+                required_each_open_day=True,
+                note="required",
+            )
+        ],
+    )
+
+    summary = payload.get("summary") or {}
+    dataset = (payload.get("datasets") or [])[0]
+    assert summary.get("missing_required_total") == 1
+    assert summary.get("missing_required_latest_expected_total") == 0
+    assert summary.get("datasets_missing_latest_expected") == []
+    assert dataset.get("missing_days_if_small") == ["20260101"]
+    assert dataset.get("missing_latest_expected_open_day") is False
+    assert dataset.get("missing_trailing_open_days") == ["20260101"]
 
 
 def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets() -> None:

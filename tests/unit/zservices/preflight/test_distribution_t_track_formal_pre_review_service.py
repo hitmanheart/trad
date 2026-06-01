@@ -205,12 +205,15 @@ def test_generate_distribution_t_track_formal_pre_review_marks_manual_formal_can
     assert out["review_summary"]["recommended_usage_boundary"] == "formal_candidate"
     assert out["review_summary"]["formal_candidate_ready"] is True
     assert out["review_summary"]["formal_active_ready"] is False
+    assert "09:00 scheduler-only formal_active 自动入口已存在" in out["review_summary"]["summary_line"]
     assert out["readiness_checks"]["formal_candidate_preview"]["default_kept_on_baseline"] is True
     assert out["readiness_checks"]["formal_candidate_preview"]["distribution_risk_fact_path"].endswith(
         "runtime_data/distribution_risk_fact_last.json"
     )
     assert out["readiness_checks"]["formal_candidate_preview"]["distribution_risk_fact_snapshot_path"] == ""
     assert out["readiness_checks"]["formal_active_preview"]["status"] == "ready"
+    assert out["readiness_checks"]["formal_active_scheduler_path"]["status"] == "wired_scheduler_only_formal_active"
+    assert out["readiness_checks"]["formal_active_scheduler_path"]["job_id"] == "distribution_t_track_pre_open_adjustment"
     assert (runtime_root / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json").exists()
     assert any((runtime_root / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_history").glob("*.json"))
 

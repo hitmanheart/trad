@@ -75,8 +75,8 @@ DEFAULT_SCHEDULE_CONFIG = {
     # TradingPlan 离线评估证据：每周日 04:10 生成 A/B 基线对照报告（不改变交易行为）
     "trading_plan_offline_eval": "10 4 * * sun",
     "trade_gate_offline_compare": "30 4 * * sat",
-    # 出货风险 T轨 盘前修订：09:00 只读复用既有 default 计划做 research-only 修订留痕。
-    # 固定不重跑全链，不自动切 formal_active；若当日 default 计划不存在则直接跳过。
+    # 出货风险 T轨 盘前修订：09:00 复用既有 default 计划做正式化前修订。
+    # 固定不重跑全链；若当日 default 计划不存在则直接跳过；执行端仍会 fail-closed。
     "distribution_t_track_pre_open_adjustment": "0 9 * * mon-fri",
     # 周评审一键治理产物：每周日 05:40 生成（facts-only, monitoring-only；不自动改生产配置/权重）
     "weekly_governance_review": "40 5 * * sun",

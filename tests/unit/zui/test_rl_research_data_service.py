@@ -194,6 +194,10 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
                     "distribution_risk_fact_path": "runtime_data/distribution_risk_fact_history/2026-05-29__demo.json",
                     "distribution_risk_fact_snapshot_path": "",
                 },
+                "formal_active_scheduler_path": {
+                    "status": "wired_scheduler_only_formal_active",
+                    "human_read": "当前 09:00 自动任务已固定走 scheduler-only formal_active 入口；若 pre-review 或边界护栏不满足，执行端仍会自动降级。",
+                },
                 "long_window_thresholds": {
                     "replayed_window_count": 120,
                     "actionable_window_count": 15,
@@ -384,6 +388,68 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
         tmp_path
         / "runtime_data"
         / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_baseline_compare_readout_last.json",
+        {
+            "status": "ready_for_manual_baseline_compare_review",
+            "review_summary": {
+                "review_status": "ready_for_manual_baseline_compare_review",
+                "ready_for_manual_review": True,
+                "summary_line": "R轨 baseline vs candidate 同窗对比已就绪，可人工复核开/不开 R 的同窗差异。",
+                "blocking_reasons": [],
+            },
+            "compare_scope": {
+                "candidate_readout_path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
+                "baseline_registry_path": "runtime_data/trader_rl_incumbent_registry.json",
+                "bootstrap_registry_path": "runtime_data/trader_rl_bootstrap_incumbent_registry.json",
+                "traders_compared": ["stable", "trend"],
+            },
+            "summary": {
+                "candidate_trader_count": 2,
+                "baseline_available_trader_count": 2,
+                "baseline_missing_trader_count": 0,
+                "candidate_better_count": 1,
+                "candidate_worse_count": 0,
+                "candidate_mixed_count": 1,
+                "all_baseline_available": True,
+            },
+            "compare_rows": [
+                {
+                    "trader_type": "stable",
+                    "baseline_available": True,
+                    "baseline_source": "runtime_data/trader_rl_incumbent_registry.json",
+                    "candidate_metrics": {
+                        "profitability_after_fee": 0.018,
+                        "risk_adjusted_return_mean": 0.72,
+                        "max_drawdown_mean": -0.10,
+                        "win_rate_mean": 0.60,
+                        "turnover_cost_ratio": 0.0042,
+                    },
+                    "baseline_metrics": {
+                        "profitability_after_fee": 0.010,
+                        "risk_adjusted_return_mean": 0.68,
+                        "max_drawdown_mean": -0.12,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0050,
+                    },
+                    "delta_metrics": {
+                        "profitability_after_fee": 0.008,
+                        "risk_adjusted_return_mean": 0.04,
+                        "max_drawdown_mean": 0.02,
+                        "win_rate_mean": 0.05,
+                        "turnover_cost_ratio": -0.0008,
+                    },
+                    "verdict": "candidate_better",
+                    "summary_line": "candidate 在多数指标上优于基线",
+                }
+            ],
+            "next_actions": ["先人工看 compare_rows，再判断是否推进正式链。"],
+        },
+    )
+    _write_json(
+        tmp_path
+        / "runtime_data"
+        / "research"
         / "distribution_d_track"
         / "distribution_d_track_formal_pre_review_last.json",
         {
@@ -425,7 +491,7 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert out["rl_input_boundary"]["retained_now"] == ["held_keep", "held_reduce"]
 
     whitelist_rows = out["whitelist_rows"]
-    assert len(whitelist_rows) == 12
+    assert len(whitelist_rows) == 13
     assert whitelist_rows[0]["来源"] == "review_case_pack"
     assert whitelist_rows[0]["边界"] == "research_only"
     assert whitelist_rows[0]["Owner"] == "zservices/preflight/review_case_pack_service.py"
@@ -444,8 +510,10 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert whitelist_rows[9]["边界"] == "research_only/spec_review"
     assert whitelist_rows[10]["来源"] == "distribution R-track isolated training result readout"
     assert whitelist_rows[10]["边界"] == "research_only/isolated_training_result_readout"
-    assert whitelist_rows[11]["来源"] == "distribution D-track formal pre-review"
-    assert whitelist_rows[11]["边界"] == "research_only/pre_review"
+    assert whitelist_rows[11]["来源"] == "distribution R-track baseline compare readout"
+    assert whitelist_rows[11]["边界"] == "research_only/baseline_compare"
+    assert whitelist_rows[12]["来源"] == "distribution D-track formal pre-review"
+    assert whitelist_rows[12]["边界"] == "research_only/pre_review"
 
     review_rows = out["step_c_review_rows"]
     assert [row["字段"] for row in review_rows] == [
@@ -489,6 +557,8 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert pre_review_cards[0]["formal_candidate_ready"] is True
     assert pre_review_cards[0]["candidate_preview_default_boundary"] == "是"
     assert pre_review_cards[0]["candidate_preview_fact_path"] == "runtime_data/distribution_risk_fact_history/2026-05-29__demo.json"
+    assert pre_review_cards[0]["formal_active_scheduler_status"] == "wired_scheduler_only_formal_active"
+    assert "scheduler-only formal_active 入口" in pre_review_cards[0]["formal_active_scheduler_human_read"]
     assert pre_review_cards[0]["candidate_preview_fact_snapshot_path"].endswith(
         "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__demo.json"
     )
@@ -531,6 +601,18 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert trader_rows[1]["trader_type"] == "trend"
     assert trader_rows[1]["compare_quality_gate_passed"] == "否"
     assert trader_rows[1]["minimum_pass_conditions_met"] == "否"
+    r_compare_cards = out["distribution_r_track_baseline_compare_cards"]
+    assert len(r_compare_cards) == 1
+    assert r_compare_cards[0]["status"] == "ready_for_manual_baseline_compare_review"
+    assert r_compare_cards[0]["ready_for_manual_review"] is True
+    assert r_compare_cards[0]["candidate_better_count"] == "1"
+    assert r_compare_cards[0]["baseline_available_trader_count"] == "2"
+    assert r_compare_cards[0]["all_baseline_available"] == "是"
+    compare_rows = r_compare_cards[0]["compare_rows"]
+    assert len(compare_rows) == 1
+    assert compare_rows[0]["trader_type"] == "stable"
+    assert compare_rows[0]["verdict"] == "candidate_better"
+    assert compare_rows[0]["delta_profitability_after_fee"] == "0.0080"
     d_pre_review_cards = out["distribution_d_track_formal_pre_review_cards"]
     assert len(d_pre_review_cards) == 1
     assert d_pre_review_cards[0]["review_status"] == "ready_for_manual_formal_explanation_review"

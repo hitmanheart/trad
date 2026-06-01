@@ -208,6 +208,8 @@ def generate_distribution_d_track_backfill(
     exit_like_returns: list[float] = []
     observe_returns: list[float] = []
     run_rows: list[dict[str, Any]] = []
+    final_fact_refresh_status = ""
+    final_fact_refresh_as_of_date = ""
 
     effective_date = account_dates[-1] if account_dates else normalize_iso_date(as_of_date)
 
@@ -225,6 +227,7 @@ def generate_distribution_d_track_backfill(
             input_root=runtime_root_path,
             output_root=runtime_root_path,
             as_of_date=trade_date,
+            include_l2_second_stage_candidate_evidence=not bool(write),
             write=write,
             history_keep=effective_history_keep,
         )
@@ -295,6 +298,17 @@ def generate_distribution_d_track_backfill(
     delta_mean = None
     if exit_like_mean is not None and observe_mean is not None:
         delta_mean = float(exit_like_mean - observe_mean)
+    if write and processed_window_count > 0 and effective_date:
+        final_fact_refresh_as_of_date = str(effective_date or "")
+        final_fact_refresh = generate_distribution_risk_fact_report(
+            input_root=runtime_root_path,
+            output_root=runtime_root_path,
+            as_of_date=final_fact_refresh_as_of_date,
+            include_l2_second_stage_candidate_evidence=True,
+            write=True,
+            history_keep=effective_history_keep,
+        )
+        final_fact_refresh_status = str(final_fact_refresh.get("status") or "")
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -325,6 +339,8 @@ def generate_distribution_d_track_backfill(
                 else float(improved_window_count / actionable_window_count)
             ),
             "missing_future_return_window_count": int(missing_future_return_window_count),
+            "final_fact_refresh_status": final_fact_refresh_status,
+            "final_fact_refresh_as_of_date": final_fact_refresh_as_of_date,
             "status_counts": status_counts,
             "held_exit_candidate_count": int(
                 sum(int(row.get("held_exit_candidate_count") or 0) for row in run_rows)

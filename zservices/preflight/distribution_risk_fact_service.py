@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import csv
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
     prune_history,
@@ -22,7 +24,6 @@ from zservices.preflight.distribution_risk_shared_loader import (
     utc_now_iso,
     utc_now_stamp,
 )
-from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 
 SCHEMA_VERSION = "distribution_risk_fact_report_v1"
@@ -31,7 +32,9 @@ PRODUCER_VERSION = "distribution_risk_fact_service_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 30
+DEFAULT_INCLUDE_L2_SECOND_STAGE_CANDIDATE_EVIDENCE = True
 _DRAGON_TIGER_RELATIVE_DIR = Path("trad_data") / "unified" / "raw" / "dragon_tiger"
+_L2_SECOND_STAGE_INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
 
 
 def _coerce_float(value: Any) -> float | None:
@@ -93,6 +96,318 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
 
 def _safe_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _extract_history_relative_isolation_state(payload: dict[str, Any]) -> str:
+    fact_map = _safe_dict(payload.get("fact_map"))
+    counts: Counter[str] = Counter()
+    for fact in fact_map.values():
+        fact_dict = _safe_dict(fact)
+        metadata = _safe_dict(fact_dict.get("metadata"))
+        state = str(metadata.get("relative_isolation_check") or "").strip()
+        if state:
+            counts[state] += 1
+    if not counts:
+        return ""
+    for preferred in ("confirmed", "mixed", "isolated"):
+        if preferred in counts:
+            return preferred
+    return counts.most_common(1)[0][0]
+
+
+def _build_l2_second_stage_candidate_evidence(
+    *,
+    output_root: Path,
+    repo_root: Path,
+) -> dict[str, Any]:
+    hist_dir = output_root / "distribution_risk_fact_history"
+    if not hist_dir.exists():
+        return {
+            "status": "missing_history",
+            "review_status": "missing_history",
+            "summary_line": "缺少 distribution_risk_fact_history，无法补 L2 第二阶段候选证据。",
+            "candidate_name": "30分钟指数风格/日内确认",
+            "candidate_scope": _L2_SECOND_STAGE_INDEX_SYMBOLS,
+            "history_day_count": 0,
+            "history_span": {"start_date": "", "end_date": ""},
+            "coverage": {
+                "index_ready_rate_mean": None,
+                "full_coverage_day_count": 0,
+                "history_day_count": 0,
+            },
+            "stability": {
+                "state_same_rate_mean": None,
+                "state_flip_rate_mean": None,
+                "confirmed_next_day_same_rate_mean": None,
+                "confirmed_next_day_reversal_rate_mean": None,
+            },
+            "false_positive_proxy": {
+                "proxy_definition": "intraday_any_confirmed_and_daily_l2_not_confirmed",
+                "false_positive_proxy_rate": None,
+                "alignment_rate": None,
+                "intraday_confirmed_day_count": 0,
+                "aligned_day_count": 0,
+            },
+            "state_distribution": {},
+            "daily_state_distribution": {},
+            "source_paths": {
+                "distribution_risk_fact_history": hist_dir.as_posix(),
+                "index_daily_dir": (repo_root / "trad_data" / "unified" / "raw" / "index" / "daily").as_posix(),
+                "index_minute_30m_dir": (repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m").as_posix(),
+            },
+            "formal_use_allowed": False,
+            "research_only": True,
+            "usage_boundary": "research_only/l2_second_stage_candidate",
+            "next_actions": [
+                "继续保留 research-only。",
+                "若要讨论正式化，再补更长窗口稳定性和更严格的误报归因。",
+            ],
+        }
+
+    history_entries: list[tuple[str, dict[str, Any]]] = []
+    for path in sorted(hist_dir.glob("*.json")):
+        payload = try_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        date_text = normalize_iso_date(payload.get("as_of_date") or path.name.split("__", 1)[0])
+        if not date_text:
+            continue
+        history_entries.append((date_text, payload))
+
+    if not history_entries:
+        return {
+            "status": "missing_history",
+            "review_status": "missing_history",
+            "summary_line": "distribution_risk_fact_history 为空，无法补 L2 第二阶段候选证据。",
+            "candidate_name": "30分钟指数风格/日内确认",
+            "candidate_scope": _L2_SECOND_STAGE_INDEX_SYMBOLS,
+            "history_day_count": 0,
+            "history_span": {"start_date": "", "end_date": ""},
+            "coverage": {
+                "index_ready_rate_mean": None,
+                "full_coverage_day_count": 0,
+                "history_day_count": 0,
+            },
+            "stability": {
+                "state_same_rate_mean": None,
+                "state_flip_rate_mean": None,
+                "confirmed_next_day_same_rate_mean": None,
+                "confirmed_next_day_reversal_rate_mean": None,
+            },
+            "false_positive_proxy": {
+                "proxy_definition": "intraday_any_confirmed_and_daily_l2_not_confirmed",
+                "false_positive_proxy_rate": None,
+                "alignment_rate": None,
+                "intraday_confirmed_day_count": 0,
+                "aligned_day_count": 0,
+            },
+            "state_distribution": {},
+            "daily_state_distribution": {},
+            "source_paths": {
+                "distribution_risk_fact_history": hist_dir.as_posix(),
+                "index_daily_dir": (repo_root / "trad_data" / "unified" / "raw" / "index" / "daily").as_posix(),
+                "index_minute_30m_dir": (repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m").as_posix(),
+            },
+            "formal_use_allowed": False,
+            "research_only": True,
+            "usage_boundary": "research_only/l2_second_stage_candidate",
+            "next_actions": [
+                "继续保留 research-only。",
+                "若要讨论正式化，再补更长窗口稳定性和更严格的误报归因。",
+            ],
+        }
+
+    history_entries.sort(key=lambda item: item[0])
+    index_daily_dir = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily"
+    index_minute_30m_dir = repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m"
+
+    coverage_rates: list[float] = []
+    state_counts: Counter[str] = Counter()
+    daily_state_counts: Counter[str] = Counter()
+    per_index_states: dict[str, list[str]] = defaultdict(list)
+    intraday_confirmed_day_count = 0
+    aligned_day_count = 0
+    false_positive_proxy_count = 0
+
+    for date_text, payload in history_entries:
+        daily_state = _extract_history_relative_isolation_state(payload)
+        if daily_state:
+            daily_state_counts[daily_state] += 1
+
+        try:
+            market_facts = build_market_index_risk_facts(
+                as_of_date=date_text,
+                index_daily_dir=index_daily_dir,
+                index_minute_30m_dir=index_minute_30m_dir,
+            )
+        except (OSError, TypeError, ValueError, KeyError, AttributeError):
+            coverage_rates.append(0.0)
+            continue
+
+        minute_read = _safe_dict(market_facts.get("index_minute_30m_read"))
+        index_facts = _safe_dict(minute_read.get("index_facts"))
+        ready_count = 0
+        day_states: list[str] = []
+        for symbol in _L2_SECOND_STAGE_INDEX_SYMBOLS:
+            payload_row = _safe_dict(index_facts.get(symbol))
+            session_facts = _safe_dict(payload_row.get("session_facts"))
+            state = str(session_facts.get("session_direction_state") or "unknown")
+            if str(payload_row.get("status") or "") == "ready" and str(session_facts.get("status") or "") == "ready":
+                ready_count += 1
+            day_states.append(state)
+            state_counts[state] += 1
+            per_index_states[str(symbol)].append(state)
+
+        coverage_rates.append(float(ready_count / len(_L2_SECOND_STAGE_INDEX_SYMBOLS)))
+        any_confirmed = any(state in {"confirmed_up", "confirmed_down"} for state in day_states)
+        if any_confirmed:
+            intraday_confirmed_day_count += 1
+            if daily_state == "confirmed":
+                aligned_day_count += 1
+            else:
+                false_positive_proxy_count += 1
+
+    per_index_same_rates: list[float] = []
+    per_index_confirmed_same_rates: list[float] = []
+    for states in per_index_states.values():
+        if len(states) < 2:
+            continue
+        same_count = 0
+        pair_count = 0
+        confirmed_same_count = 0
+        confirmed_pair_count = 0
+        for idx in range(1, len(states)):
+            prev_state = states[idx - 1]
+            cur_state = states[idx]
+            pair_count += 1
+            if prev_state == cur_state:
+                same_count += 1
+            if prev_state in {"confirmed_up", "confirmed_down"}:
+                confirmed_pair_count += 1
+                if cur_state == prev_state:
+                    confirmed_same_count += 1
+        if pair_count > 0:
+            per_index_same_rates.append(float(same_count / pair_count))
+        if confirmed_pair_count > 0:
+            per_index_confirmed_same_rates.append(float(confirmed_same_count / confirmed_pair_count))
+
+    coverage_rate_mean = float(sum(coverage_rates) / len(coverage_rates)) if coverage_rates else None
+    state_same_rate_mean = float(sum(per_index_same_rates) / len(per_index_same_rates)) if per_index_same_rates else None
+    state_flip_rate_mean = float(1.0 - state_same_rate_mean) if state_same_rate_mean is not None else None
+    confirmed_next_day_same_rate_mean = (
+        float(sum(per_index_confirmed_same_rates) / len(per_index_confirmed_same_rates))
+        if per_index_confirmed_same_rates
+        else None
+    )
+    confirmed_next_day_reversal_rate_mean = (
+        float(1.0 - confirmed_next_day_same_rate_mean)
+        if confirmed_next_day_same_rate_mean is not None
+        else None
+    )
+    alignment_rate = (
+        float(aligned_day_count / intraday_confirmed_day_count)
+        if intraday_confirmed_day_count > 0
+        else None
+    )
+    false_positive_proxy_rate = (
+        float(false_positive_proxy_count / intraday_confirmed_day_count)
+        if intraday_confirmed_day_count > 0
+        else None
+    )
+    history_dates = [item[0] for item in history_entries]
+    summary_line = (
+        "L2 第二阶段候选覆盖已补齐，但确认态持续性偏弱，误报代理仍偏高，暂不建议进入正式链。"
+        if false_positive_proxy_rate is None or false_positive_proxy_rate >= 0.5 or (state_flip_rate_mean is not None and state_flip_rate_mean >= 0.45)
+        else "L2 第二阶段候选已有研究证据，可继续做更长窗复核。"
+    )
+    status = "research_only_evidence_ready"
+    review_status = "research_only_evidence_ready"
+    if false_positive_proxy_rate is None:
+        status = "research_only_evidence_partial"
+        review_status = "research_only_evidence_partial"
+
+    return {
+        "status": status,
+        "review_status": review_status,
+        "summary_line": summary_line,
+        "candidate_name": "30分钟指数风格/日内确认",
+        "candidate_scope": list(_L2_SECOND_STAGE_INDEX_SYMBOLS),
+        "history_day_count": int(len(history_entries)),
+        "history_span": {
+            "start_date": history_dates[0] if history_dates else "",
+            "end_date": history_dates[-1] if history_dates else "",
+        },
+        "coverage": {
+            "index_ready_rate_mean": coverage_rate_mean,
+            "full_coverage_day_count": int(sum(1 for rate in coverage_rates if rate >= 1.0)),
+            "history_day_count": int(len(history_entries)),
+        },
+        "stability": {
+            "state_same_rate_mean": state_same_rate_mean,
+            "state_flip_rate_mean": state_flip_rate_mean,
+            "confirmed_next_day_same_rate_mean": confirmed_next_day_same_rate_mean,
+            "confirmed_next_day_reversal_rate_mean": confirmed_next_day_reversal_rate_mean,
+        },
+        "false_positive_proxy": {
+            "proxy_definition": "intraday_any_confirmed_and_daily_l2_not_confirmed",
+            "false_positive_proxy_rate": false_positive_proxy_rate,
+            "alignment_rate": alignment_rate,
+            "intraday_confirmed_day_count": int(intraday_confirmed_day_count),
+            "aligned_day_count": int(aligned_day_count),
+        },
+        "state_distribution": dict(state_counts),
+        "daily_state_distribution": dict(daily_state_counts),
+        "source_paths": {
+            "distribution_risk_fact_history": hist_dir.as_posix(),
+            "index_daily_dir": index_daily_dir.as_posix(),
+            "index_minute_30m_dir": index_minute_30m_dir.as_posix(),
+        },
+        "formal_use_allowed": False,
+        "research_only": True,
+        "usage_boundary": "research_only/l2_second_stage_candidate",
+        "next_actions": [
+            "继续保留 research-only。",
+            "若要讨论正式化，再补更长窗口稳定性和更严格的误报归因。",
+        ],
+    }
+
+
+def _build_skipped_l2_second_stage_candidate_evidence() -> dict[str, Any]:
+    return {
+        "status": "skipped_in_backfill_light_mode",
+        "review_status": "skipped_in_backfill_light_mode",
+        "summary_line": "当前为 backfill 轻量模式，逐窗跳过 L2 第二阶段候选证据重算；应在回放结束后补 1 次完整刷新。",
+        "candidate_name": "30分钟指数风格/日内确认",
+        "candidate_scope": list(_L2_SECOND_STAGE_INDEX_SYMBOLS),
+        "history_day_count": 0,
+        "history_span": {"start_date": "", "end_date": ""},
+        "coverage": {
+            "index_ready_rate_mean": None,
+            "full_coverage_day_count": 0,
+            "history_day_count": 0,
+        },
+        "stability": {
+            "state_same_rate_mean": None,
+            "state_flip_rate_mean": None,
+            "confirmed_next_day_same_rate_mean": None,
+            "confirmed_next_day_reversal_rate_mean": None,
+        },
+        "false_positive_proxy": {
+            "proxy_definition": "intraday_any_confirmed_and_daily_l2_not_confirmed",
+            "false_positive_proxy_rate": None,
+            "alignment_rate": None,
+            "intraday_confirmed_day_count": 0,
+            "aligned_day_count": 0,
+        },
+        "state_distribution": {},
+        "daily_state_distribution": {},
+        "formal_use_allowed": False,
+        "research_only": True,
+        "usage_boundary": "research_only/l2_second_stage_candidate",
+        "next_actions": [
+            "结束 backfill 后补 1 次完整 L2 第二阶段候选证据刷新。",
+        ],
+    }
 
 
 def _resolve_runtime_payload_allow_single_underscore(
@@ -593,6 +908,7 @@ def generate_distribution_risk_fact_report(
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     as_of_date: str | None = None,
     watch_list_symbols: list[str] | None = None,
+    include_l2_second_stage_candidate_evidence: bool = DEFAULT_INCLUDE_L2_SECOND_STAGE_CANDIDATE_EVIDENCE,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
@@ -693,6 +1009,14 @@ def generate_distribution_risk_fact_report(
                 sum(1 for fact in fact_map.values() if fact.get("market_intraday_confirmation_score") is not None)
             ),
         },
+        "l2_second_stage_candidate_evidence": (
+            _build_l2_second_stage_candidate_evidence(
+                output_root=output_root_path,
+                repo_root=repo_root_path,
+            )
+            if bool(include_l2_second_stage_candidate_evidence)
+            else _build_skipped_l2_second_stage_candidate_evidence()
+        ),
         "missing_symbols": missing_symbols,
         "fact_map": fact_map,
         "artifacts": {},

@@ -2742,6 +2742,24 @@ def generate_market_env_validation_report(
         report["summary"]["probability_normalized_entropy_mean"] = (
             confidence_system_summary.get("probability_normalized_entropy_mean")
         )
+        report["summary"]["axis_direction_unclear_rate_lt_0_10_mean"] = (
+            confidence_system_summary.get("axis_direction_unclear_rate_lt_0_10_mean")
+        )
+        report["summary"]["axis_volatility_unclear_rate_lt_0_10_mean"] = (
+            confidence_system_summary.get("axis_volatility_unclear_rate_lt_0_10_mean")
+        )
+        report["summary"]["axis_legacy_cross_axis_flat_rate_lt_0_10_mean"] = (
+            confidence_system_summary.get("axis_legacy_cross_axis_flat_rate_lt_0_10_mean")
+        )
+        report["summary"]["axis_formal_two_axis_uncertain_rate_mean"] = (
+            confidence_system_summary.get("axis_formal_two_axis_uncertain_rate_mean")
+        )
+        report["summary"]["axis_formal_legacy_allows_axis_blocks_rate_mean"] = (
+            confidence_system_summary.get("axis_formal_legacy_allows_axis_blocks_rate_mean")
+        )
+        report["summary"]["axis_formal_legacy_blocks_axis_allows_rate_mean"] = (
+            confidence_system_summary.get("axis_formal_legacy_blocks_axis_allows_rate_mean")
+        )
     report["weak_supervision_label_candidate_review"] = _build_multi_index_weak_supervision_label_review(
         by_index_symbol
     )

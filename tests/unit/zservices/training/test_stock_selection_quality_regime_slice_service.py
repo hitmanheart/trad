@@ -109,6 +109,14 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     env_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_probability_top1"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in env_rows)
     assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in env_rows)
+    direction_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_direction_axis_top1"]
+    volatility_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_volatility_axis_top1"]
+    combined_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_axis_combined_state"]
+    assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in direction_rows)
+    assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in direction_rows)
+    assert any(row["slice_value"] == "low_volatility" for row in volatility_rows)
+    assert any(row["slice_value"] == "trend_up+low_volatility" for row in combined_rows)
+    assert "market_env_axis_combined_state" in payload["slice_kind_order"]
     assert "legacy_market_environment" not in payload["slice_kind_order"]
     assert all(not str(row.get("slice_kind") or "").startswith("legacy_market_") for row in payload["slice_rows"])
     assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()

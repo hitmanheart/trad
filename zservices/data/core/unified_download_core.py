@@ -9,7 +9,6 @@
 不包含任务管理、断点续传等高级功能.
 """
 
-import logging
 import os
 import re
 from datetime import datetime
@@ -437,6 +436,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
             # Treat 0-byte artifacts as missing to avoid "skipped but actually broken" false success.
             if full_path.exists() and full_path.stat().st_size > 0 and not force:
+                self._update_snapshot_metadata_from_file(
+                    data_type=data_type,
+                    key=trade_date_yyyymmdd,
+                    file_path=rel_path,
+                    start_date=trade_date_yyyymmdd,
+                    end_date=trade_date_yyyymmdd,
+                )
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -466,6 +472,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     df = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
                     full_path.parent.mkdir(parents=True, exist_ok=True)
                     df.to_csv(full_path, index=False, encoding="utf-8")
+                    self._update_snapshot_metadata(
+                        data_type=data_type,
+                        key=trade_date_yyyymmdd,
+                        df=df,
+                        file_path=rel_path,
+                        start_date=trade_date_yyyymmdd,
+                        end_date=trade_date_yyyymmdd,
+                    )
                     return DownloadResult(
                         status=DownloadStatus.COMPLETED,
                         data_type=data_type.value,
@@ -508,6 +522,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     df2 = _empty_snapshot_df(data_type, trade_date_yyyymmdd=trade_date_yyyymmdd)
                     full_path.parent.mkdir(parents=True, exist_ok=True)
                     df2.to_csv(full_path, index=False, encoding="utf-8")
+                    self._update_snapshot_metadata(
+                        data_type=data_type,
+                        key=trade_date_yyyymmdd,
+                        df=df2,
+                        file_path=rel_path,
+                        start_date=trade_date_yyyymmdd,
+                        end_date=trade_date_yyyymmdd,
+                    )
                     return DownloadResult(
                         status=DownloadStatus.COMPLETED,
                         data_type=data_type.value,
@@ -539,6 +561,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 )
             full_path.parent.mkdir(parents=True, exist_ok=True)
             df.to_csv(full_path, index=False, encoding="utf-8")
+            self._update_snapshot_metadata(
+                data_type=data_type,
+                key=trade_date_yyyymmdd,
+                df=df,
+                file_path=rel_path,
+                start_date=trade_date_yyyymmdd,
+                end_date=trade_date_yyyymmdd,
+            )
 
             return DownloadResult(
                 status=DownloadStatus.COMPLETED,
@@ -578,6 +608,13 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         try:
             if full_path.exists() and full_path.stat().st_size > 0 and not force:
+                self._update_snapshot_metadata_from_file(
+                    data_type=data_type,
+                    key=period_yyyymmdd,
+                    file_path=rel_path,
+                    start_date=period_yyyymmdd,
+                    end_date=period_yyyymmdd,
+                )
                 return DownloadResult(
                     status=DownloadStatus.COMPLETED,
                     data_type=data_type.value,
@@ -822,6 +859,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             raise ValueError(f"snapshot missing date column: {snapshot_date_col}")
 
         updated = 0
+        metadata_updated = False
         for sym, grp in df.groupby(symbol_col):
             if not isinstance(sym, str) or not sym:
                 continue
@@ -881,7 +919,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 combined = combined.sort_values(by=[date_col], kind="mergesort")
 
             combined.to_csv(target_path, index=False, encoding="utf-8")
+            metadata_updated = self._update_dual_storage_symbol_metadata(
+                data_type=data_type,
+                key=sym,
+                df=combined,
+                file_path=target_rel_path,
+            ) or metadata_updated
             updated += 1
+
+        if metadata_updated:
+            self.metadata_manager.save(data_type)
 
         return {"status": "success", "updated_symbols": updated, "trade_date": trade_date_yyyymmdd}
 
@@ -924,6 +971,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         batch_size = 20
         updated_symbols: set[str] = set()
         processed_trade_dates = 0
+        metadata_updated = False
 
         for i in range(0, len(trade_dates), batch_size):
             batch = trade_dates[i : i + batch_size]
@@ -1044,7 +1092,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     combined = combined.sort_values(by=[date_col], kind="mergesort")
 
                 combined.to_csv(target_path, index=False, encoding="utf-8")
+                metadata_updated = self._update_dual_storage_symbol_metadata(
+                    data_type=data_type,
+                    key=sym,
+                    df=combined,
+                    file_path=target_rel_path,
+                ) or metadata_updated
                 updated_symbols.add(sym)
+
+        if metadata_updated:
+            self.metadata_manager.save(data_type)
 
         return {
             "status": "success",
@@ -1052,6 +1109,39 @@ class UnifiedDataDownloadCore(UnifiedManager):
             "updated_symbols": len(updated_symbols),
             "batch_size": batch_size,
         }
+
+    def _update_dual_storage_symbol_metadata(
+        self,
+        *,
+        data_type: DataType,
+        key: str,
+        df,
+        file_path: str,
+    ) -> bool:
+        """Update existing unified metadata after date snapshot -> symbol store conversion."""
+        metadata_manager = getattr(self, "metadata_manager", None)
+        if metadata_manager is None:
+            return False
+        payload = self._build_metadata_update_payload(
+            data_type=data_type,
+            key=str(key),
+            df=df,
+            file_path=file_path,
+            start_date=None,
+            end_date=None,
+        )
+        metadata_manager.update_metadata(
+            data_type=data_type,
+            key=str(key),
+            file_path=file_path,
+            start_date=payload["start_date"],
+            end_date=payload["end_date"],
+            record_count=payload["record_count"],
+            file_size_kb=round(float(payload["file_size_kb"]), 2),
+            downloaded=True,
+            **payload["extra_metadata"],
+        )
+        return True
 
     @staticmethod
     def _get_snapshot_path_spec(data_type: DataType) -> tuple[str, str] | None:
@@ -2000,6 +2090,77 @@ class UnifiedDataDownloadCore(UnifiedManager):
             **extra_metadata,
         )
         self.metadata_manager.save(data_type)
+
+    def _update_snapshot_metadata(
+        self,
+        *,
+        data_type: DataType,
+        key: str,
+        df,
+        file_path: str,
+        start_date: str,
+        end_date: str,
+    ) -> None:
+        metadata_manager = getattr(self, "metadata_manager", None)
+        if metadata_manager is None:
+            return
+        if df is None or getattr(df, "empty", True):
+            file_size_kb = 0.0
+            try:
+                full_path = self.data_root / file_path
+                file_size_kb = full_path.stat().st_size / 1024 if full_path.exists() else 0.0
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+                file_size_kb = 0.0
+            self._persist_metadata_update(
+                data_type=data_type,
+                key=key,
+                file_path=file_path,
+                start_date=start_date,
+                end_date=end_date,
+                record_count=0,
+                file_size_kb=file_size_kb,
+                downloaded=True,
+                extra_metadata={},
+            )
+            return
+
+        payload = self._build_metadata_update_payload(
+            data_type=data_type,
+            key=key,
+            df=df,
+            file_path=file_path,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        self._persist_metadata_update(downloaded=True, **payload)
+
+    def _update_snapshot_metadata_from_file(
+        self,
+        *,
+        data_type: DataType,
+        key: str,
+        file_path: str,
+        start_date: str,
+        end_date: str,
+    ) -> None:
+        metadata_manager = getattr(self, "metadata_manager", None)
+        if metadata_manager is None:
+            return
+        try:
+            import pandas as pd
+
+            full_path = self.data_root / file_path
+            df = pd.read_csv(full_path)
+        except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+            return
+        self._update_snapshot_metadata(
+            data_type=data_type,
+            key=key,
+            df=df,
+            file_path=file_path,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     def _build_metadata_update_payload(
         self,

@@ -165,6 +165,8 @@ def generate_distribution_s_track_backfill(
     status_counts: dict[str, int] = {}
     run_rows: list[dict[str, Any]] = []
     compare_rows_for_agg: list[dict[str, Any]] = []
+    final_fact_refresh_status = ""
+    final_fact_refresh_as_of_date = ""
 
     effective_date = selection_dates[-1] if selection_dates else normalize_iso_date(as_of_date)
 
@@ -181,6 +183,7 @@ def generate_distribution_s_track_backfill(
             output_root=runtime_root_path,
             as_of_date=trade_date,
             watch_list_symbols=watch_symbols,
+            include_l2_second_stage_candidate_evidence=not bool(write),
             write=write,
             history_keep=effective_history_keep,
         )
@@ -281,6 +284,17 @@ def generate_distribution_s_track_backfill(
     downweighted_delta_mean = None
     if baseline_mean is not None and downweighted_mean is not None:
         downweighted_delta_mean = float(downweighted_mean - baseline_mean)
+    if write and processed_window_count > 0 and effective_date:
+        final_fact_refresh_as_of_date = str(effective_date or "")
+        final_fact_refresh = generate_distribution_risk_fact_report(
+            input_root=runtime_root_path,
+            output_root=runtime_root_path,
+            as_of_date=final_fact_refresh_as_of_date,
+            include_l2_second_stage_candidate_evidence=True,
+            write=True,
+            history_keep=effective_history_keep,
+        )
+        final_fact_refresh_status = str(final_fact_refresh.get("status") or "")
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -313,6 +327,8 @@ def generate_distribution_s_track_backfill(
                 else float(downweighted_improved_window_count / downweighted_actionable_window_count)
             ),
             "missing_future_return_window_count": int(missing_future_return_window_count),
+            "final_fact_refresh_status": final_fact_refresh_status,
+            "final_fact_refresh_as_of_date": final_fact_refresh_as_of_date,
             "status_counts": status_counts,
             "baseline_candidate_count": int(sum(int(row.get("baseline_candidate_count") or 0) for row in compare_rows_for_agg)),
             "adjusted_candidate_count": int(sum(int(row.get("adjusted_candidate_count") or 0) for row in compare_rows_for_agg)),

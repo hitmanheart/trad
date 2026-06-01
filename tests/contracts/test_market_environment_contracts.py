@@ -10,7 +10,10 @@ import inspect
 import pandas as pd
 import pytest
 
-from share.contracts.market_env_contracts import TraderAdaptationContract
+from share.contracts.market_env_contracts import (
+    TraderAdaptationContract,
+    build_market_env_axis_probability_read,
+)
 from share.types.market_environment_types import MarketEnvironment, MarketEnvTraderStyle
 from tests.base import BaseTestCase
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
@@ -52,6 +55,24 @@ class TestMarketEnvironmentEnumContract:
         # Verify each enum value is a string
         for env in MarketEnvironment:
             assert isinstance(env.value, str), f"Enum value {env.name} should be string type"
+
+    def test_axis_probability_read_splits_direction_and_volatility(self) -> None:
+        read = build_market_env_axis_probability_read(
+            {
+                "trend_down": 0.28,
+                "high_volatility": 0.27,
+                "trend_up": 0.18,
+                "neutral": 0.12,
+                "low_volatility": 0.15,
+            }
+        )
+
+        assert read["probability_market_top1"] == "trend_down"
+        assert read["probability_market_top2_margin_scope"] == "legacy_cross_axis_five_label_compatibility"
+        assert read["probability_direction_top1"] == "trend_down"
+        assert read["probability_volatility_top1"] == "high_volatility"
+        assert read["probability_combined_state"] == "trend_down+high_volatility"
+        assert float(read["probability_volatility_top2_margin"]) > 0.0
 
 
 class TestMarketEnvJudgeContract(BaseTestCase):

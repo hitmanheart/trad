@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,31 @@ def _write_index_minute_30m_csv(root: Path, symbol: str, *, trade_date: str = "2
         lines.append(
             f"{symbol},{trade_date} {slots[idx]}:00,{close},{open_price},{high},{low},1,1000"
         )
+    (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _write_index_csv(root: Path, symbol: str, closes: list[float], *, start: date = date(2026, 1, 1)) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
+    for idx, close in enumerate(closes):
+        day = start + timedelta(days=idx)
+        lines.append(f"{symbol},{day.isoformat()},{close},{close},{close},{close},{close},0,0,1,1.0")
+    (root / f"{symbol}_daily.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
+def _write_index_minute_30m_multiday_csv(root: Path, symbol: str, *, trade_dates: list[str]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    closes = [100.0, 99.0, 98.0, 97.0, 96.0, 95.0, 94.0, 93.0]
+    slots = ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"]
+    lines = ["ts_code,trade_time,close,open,high,low,vol,amount"]
+    for trade_date in trade_dates:
+        for idx, close in enumerate(closes):
+            open_price = close + 0.5 if idx == 0 else closes[idx - 1]
+            high = max(open_price, close) + 0.8
+            low = min(open_price, close) - 0.8
+            lines.append(
+                f"{symbol},{trade_date} {slots[idx]}:00,{close},{open_price},{high},{low},1,1000"
+            )
     (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -272,3 +298,64 @@ def test_generate_distribution_risk_fact_report_adds_intraday_confirmation_from_
     assert fact["metadata"]["market_intraday_confirmation_state"] == "confirmed_risk_off"
     assert "market_intraday_confirmation:confirmed_risk_off" in fact["metadata"]["hit_reasons"]
     assert fact["source_dates"]["market_intraday_confirmation_trade_date"] == "2026-05-28"
+
+
+def test_generate_distribution_risk_fact_report_adds_l2_second_stage_candidate_evidence(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    _write_json(runtime_root / "distribution_risk_daily_snapshot_last.json", _snapshot_payload(trade_date="2026-04-15"))
+    _write_json(
+        runtime_root / "distribution_risk_fact_history" / "2026-04-14__demo.json",
+        {
+            "schema_version": "distribution_risk_fact_report_v1",
+            "producer_version": "distribution_risk_fact_service_v1",
+            "generated_at": "2026-04-14T12:00:00Z",
+            "status": "ready",
+            "as_of_date": "2026-04-14",
+            "fact_map": {
+                "688347.SH": {
+                    "metadata": {"relative_isolation_check": "confirmed"},
+                }
+            },
+        },
+    )
+    _write_json(
+        runtime_root / "distribution_risk_fact_history" / "2026-04-15__demo.json",
+        {
+            "schema_version": "distribution_risk_fact_report_v1",
+            "producer_version": "distribution_risk_fact_service_v1",
+            "generated_at": "2026-04-15T12:00:00Z",
+            "status": "ready",
+            "as_of_date": "2026-04-15",
+            "fact_map": {
+                "688347.SH": {
+                    "metadata": {"relative_isolation_check": "isolated"},
+                }
+            },
+        },
+    )
+    daily_root = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily"
+    minute_root = repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m"
+    closes = [2000.0 + idx * 10.0 for idx in range(120)]
+    for symbol in ("000300.SH", "000905.SH", "000852.SH", "399006.SZ"):
+        _write_index_csv(daily_root, symbol, closes)
+        _write_index_minute_30m_multiday_csv(minute_root, symbol, trade_dates=["2026-04-13", "2026-04-14"])
+
+    out = generate_distribution_risk_fact_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        as_of_date="2026-04-15",
+        watch_list_symbols=["688347.SH"],
+        write=False,
+    )
+
+    evidence = out["l2_second_stage_candidate_evidence"]
+    assert evidence["status"] == "research_only_evidence_ready"
+    assert evidence["history_day_count"] == 2
+    assert evidence["coverage"]["index_ready_rate_mean"] == 1.0
+    assert evidence["stability"]["state_same_rate_mean"] == 1.0
+    assert evidence["stability"]["state_flip_rate_mean"] == 0.0
+    assert evidence["false_positive_proxy"]["alignment_rate"] == 0.5
+    assert evidence["false_positive_proxy"]["false_positive_proxy_rate"] == 0.5

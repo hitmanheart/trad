@@ -160,6 +160,8 @@ def generate_distribution_r_track_backfill(
     rolling_sample_count_total = 0
     max_rolling_sample_count = 0
     run_rows: list[dict[str, Any]] = []
+    final_fact_refresh_status = ""
+    final_fact_refresh_as_of_date = ""
 
     effective_date = selection_dates[-1] if selection_dates else normalize_iso_date(as_of_date)
 
@@ -176,6 +178,7 @@ def generate_distribution_r_track_backfill(
             output_root=runtime_root_path,
             as_of_date=trade_date,
             watch_list_symbols=watch_symbols,
+            include_l2_second_stage_candidate_evidence=not bool(write),
             write=write,
             history_keep=effective_history_keep,
         )
@@ -239,6 +242,17 @@ def generate_distribution_r_track_backfill(
     for key, total in feature_non_null_totals.items():
         feature_non_null_rate[key] = None if row_count_total <= 0 else float(total / row_count_total)
     mean_rolling_sample_count = None if row_count_total <= 0 else float(rolling_sample_count_total / row_count_total)
+    if write and processed_window_count > 0 and effective_date:
+        final_fact_refresh_as_of_date = str(effective_date or "")
+        final_fact_refresh = generate_distribution_risk_fact_report(
+            input_root=runtime_root_path,
+            output_root=runtime_root_path,
+            as_of_date=final_fact_refresh_as_of_date,
+            include_l2_second_stage_candidate_evidence=True,
+            write=True,
+            history_keep=effective_history_keep,
+        )
+        final_fact_refresh_status = str(final_fact_refresh.get("status") or "")
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -257,6 +271,8 @@ def generate_distribution_r_track_backfill(
             "fact_ready_count": int(fact_ready_count),
             "candidate_ready_count": int(candidate_ready_count),
             "high_or_critical_window_count": int(high_or_critical_window_count),
+            "final_fact_refresh_status": final_fact_refresh_status,
+            "final_fact_refresh_as_of_date": final_fact_refresh_as_of_date,
             "status_counts": status_counts,
             "row_count_total": int(row_count_total),
             "high_or_critical_row_count": int(high_or_critical_row_count),

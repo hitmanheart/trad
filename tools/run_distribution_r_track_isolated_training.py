@@ -233,6 +233,53 @@ def _read_last_result_readout_status(*, runtime_root: Path) -> dict[str, Any]:
     return _read_json(path)
 
 
+def _readout_traders(value: Any) -> list[str]:
+    traders: list[str] = []
+    seen: set[str] = set()
+    for item in _safe_list(value):
+        trader = str(item or "").strip()
+        if not trader or trader in seen:
+            continue
+        seen.add(trader)
+        traders.append(trader)
+    return traders
+
+
+def _expansion_scope_ready_for_run(
+    *,
+    prior_readout: dict[str, Any],
+    requested_traders: list[str],
+    expanded_scope: list[str],
+) -> bool:
+    review_summary = _safe_dict(prior_readout.get("review_summary"))
+    if bool(review_summary.get("ready_for_expansion_discussion")):
+        return True
+    review_status = str(review_summary.get("review_status") or prior_readout.get("status") or "").strip()
+    if review_status != "ready_for_manual_multi_trader_review":
+        return False
+    if requested_traders != expanded_scope:
+        return False
+    first_pass_result_summary = _safe_dict(prior_readout.get("first_pass_result_summary"))
+    completed_traders = _readout_traders(first_pass_result_summary.get("completed_traders"))
+    return all(trader in completed_traders for trader in expanded_scope)
+
+
+def _resolve_candidate_snapshot_path(*, runtime_root: Path, as_of_date: str) -> str:
+    target_date = str(as_of_date or "").strip()
+    if not target_date:
+        return ""
+    dated_path = runtime_root / "candidate_history" / f"{target_date}_candidate_symbols_by_trader.json"
+    if dated_path.exists():
+        return dated_path.as_posix()
+    latest_path = runtime_root / "candidate_symbols_by_trader.json"
+    latest_payload = _read_json(latest_path)
+    request = _safe_dict(latest_payload.get("request"))
+    latest_as_of_date = str(request.get("as_of_date") or "").strip()
+    if latest_as_of_date == target_date:
+        return latest_path.as_posix()
+    return ""
+
+
 def _extract_manifest_enrichment(manifest_path: str) -> dict[str, Any]:
     manifest = _read_json(Path(str(manifest_path or "")))
     metadata = _safe_dict(manifest.get("metadata"))
@@ -286,6 +333,7 @@ def _build_run_metadata(
     spec_review: dict[str, Any],
     budget: dict[str, int],
     run_receipt_root: Path,
+    candidate_snapshot_path: str,
 ) -> dict[str, Any]:
     return {
         "trace_id": f"manual_distribution_r_track_isolated_training_{run_id}",
@@ -312,6 +360,7 @@ def _build_run_metadata(
         "distribution_r_track_isolated_training": True,
         "distribution_r_track_isolated_run_id": str(run_id),
         "distribution_r_track_candidate_feature_set_id": str(candidate_feature_set_id),
+        "candidate_snapshot_path": str(candidate_snapshot_path or ""),
         "distribution_r_track_isolated_receipt_root": str(run_receipt_root.as_posix()),
         "distribution_r_track_input_spec_review_status": str(spec_review.get("status") or ""),
         "distribution_r_track_first_pass_only": bool(first_pass_only),
@@ -412,8 +461,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"requested_traders_outside_expansion_scope:{','.join(invalid_traders)}")
             return 4
         prior_readout = _read_last_result_readout_status(runtime_root=runtime_root)
-        review_summary = _safe_dict(prior_readout.get("review_summary"))
-        if not bool(review_summary.get("ready_for_expansion_discussion")):
+        if not _expansion_scope_ready_for_run(
+            prior_readout=prior_readout,
+            requested_traders=requested_traders,
+            expanded_scope=expanded_scope,
+        ):
             print("distribution_r_track_isolated_training error")
             print("expansion_scope_not_ready_from_first_pass")
             return 4
@@ -440,6 +492,10 @@ def main(argv: list[str] | None = None) -> int:
         print("distribution_r_track_isolated_training error")
         print(str(exc))
         return 4
+    candidate_snapshot_path = _resolve_candidate_snapshot_path(
+        runtime_root=runtime_root,
+        as_of_date=str(args.as_of_date or "").strip(),
+    )
 
     run_id = f"distribution_r_track_isolated_{uuid.uuid4().hex[:12]}"
     model_artifact_root = isolated_output_root / "model_artifacts"
@@ -473,6 +529,7 @@ def main(argv: list[str] | None = None) -> int:
             "spec_review_last": str(spec_review_last_path.as_posix()),
             "observation_runtime_last": str(_safe_dict(spec_review.get("runtime_artifacts")).get("observation_runtime_last") or ""),
             "manifest_last": str(_safe_dict(spec_review.get("runtime_artifacts")).get("manifest_last") or ""),
+            "candidate_snapshot_path": str(candidate_snapshot_path or ""),
         },
         "results_by_trader": {},
         "started_at_utc": _utc_now_iso(),
@@ -519,6 +576,7 @@ def main(argv: list[str] | None = None) -> int:
                             spec_review=spec_review,
                             budget=budget,
                             run_receipt_root=run_receipt_root,
+                            candidate_snapshot_path=candidate_snapshot_path,
                         ),
                     )
                 except Exception as exc:  # noqa: BLE001

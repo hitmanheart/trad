@@ -168,7 +168,8 @@ def test_manual_review_pending_items_include_distribution_track_review_prompts(
     assert t_item.item_id == "distribution_t_track_formal_pre_review:2026-05-31T01:00:00Z"
     assert t_item.page_key == "trading_plan"
     assert "formal_candidate" in t_item.summary
-    assert "不允许把本提醒读成 formal_active 自动放行" in str(t_item.action_hint)
+    assert "09:00 自动任务已接 scheduler-only formal_active 入口" in str(t_item.action_hint)
+    assert "不允许把本提醒读成可以手工绕过护栏直切 formal_active" in str(t_item.action_hint)
 
     d_item = by_title["D轨 formal pre-review 待人工解释复核"]
     assert d_item.item_id == "distribution_d_track_formal_pre_review:2026-05-31T01:10:00Z"
@@ -206,7 +207,7 @@ def test_manual_review_page_renders_distribution_track_review_prompts(
     assert "不允许把本提醒读成正式晋级、正式放行或自动接线" in rendered_text
     assert "Phase 5：R轨 待人工研究复核" in rendered_text
     assert "T轨 formal pre-review 待人工签出复核" in rendered_text
-    assert "formal_active 自动放行" in rendered_text
+    assert "scheduler-only formal_active 入口" in rendered_text
     assert "D轨 formal pre-review 待人工解释复核" in rendered_text
     assert "不允许直接接 held/exit 正式执行链" in rendered_text
     assert "R轨 isolated training result 待人工复核" in rendered_text

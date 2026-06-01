@@ -104,6 +104,51 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 ],
             }
         ],
+        "distribution_r_track_baseline_compare_cards": [
+            {
+                "status": "ready_for_manual_baseline_compare_review",
+                "review_status": "ready_for_manual_baseline_compare_review",
+                "ready_for_manual_review": True,
+                "summary_line": "R轨 baseline vs candidate 同窗对比已就绪，可人工复核开/不开 R 的同窗差异。",
+                "blocking_reasons": "-",
+                "candidate_readout_path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
+                "baseline_registry_path": "runtime_data/trader_rl_incumbent_registry.json",
+                "bootstrap_registry_path": "runtime_data/trader_rl_bootstrap_incumbent_registry.json",
+                "traders_compared": "stable、trend",
+                "candidate_trader_count": "2",
+                "baseline_available_trader_count": "2",
+                "baseline_missing_trader_count": "0",
+                "candidate_better_count": "1",
+                "candidate_worse_count": "0",
+                "candidate_mixed_count": "1",
+                "all_baseline_available": "是",
+                "compare_rows": [
+                    {
+                        "trader_type": "stable",
+                        "baseline_available": "是",
+                        "baseline_source": "runtime_data/trader_rl_incumbent_registry.json",
+                        "verdict": "candidate_better",
+                        "summary_line": "candidate 在多数指标上优于基线",
+                        "candidate_profitability_after_fee": "0.0180",
+                        "baseline_profitability_after_fee": "0.0100",
+                        "delta_profitability_after_fee": "0.0080",
+                        "candidate_risk_adjusted_return_mean": "0.7200",
+                        "baseline_risk_adjusted_return_mean": "0.6800",
+                        "delta_risk_adjusted_return_mean": "0.0400",
+                        "candidate_max_drawdown_mean": "-0.1000",
+                        "baseline_max_drawdown_mean": "-0.1200",
+                        "delta_max_drawdown_mean": "0.0200",
+                        "candidate_win_rate_mean": "0.6000",
+                        "baseline_win_rate_mean": "0.5500",
+                        "delta_win_rate_mean": "0.0500",
+                        "candidate_turnover_cost_ratio": "0.0040",
+                        "baseline_turnover_cost_ratio": "0.0050",
+                        "delta_turnover_cost_ratio": "-0.0010",
+                    }
+                ],
+                "next_actions": ["先人工看 compare_rows，再判断是否推进正式链。"],
+            }
+        ],
         "distribution_d_track_formal_pre_review_cards": [
             {
                 "review_status": "ready_for_manual_formal_explanation_review",
@@ -135,6 +180,8 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 "candidate_preview_fact_snapshot_path": "",
                 "active_preview_fact_path": "runtime_data/research/distribution_risk_fact_last.json",
                 "active_preview_fact_snapshot_path": "",
+                "formal_active_scheduler_status": "wired_scheduler_only_formal_active",
+                "formal_active_scheduler_human_read": "当前 09:00 自动任务已固定走 scheduler-only formal_active 入口；若 pre-review 或边界护栏不满足，执行端仍会自动降级。",
                 "blocking_reasons": "-",
                 "thresholds_text": "window_count>=120",
                 "next_actions": ["保留人工签出，禁止自动 formal_active 放行"],
@@ -158,21 +205,35 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
     markdown_calls = [str(call.args[0]) for call in mock_st.markdown.call_args_list if call.args]
     write_calls = [str(call.args[0]) for call in mock_st.write.call_args_list if call.args]
     caption_calls = [str(call.args[0]) for call in mock_st.caption.call_args_list if call.args]
+    metric_labels = [str(call.args[0]) for call in mock_st.metric.call_args_list if call.args]
+    info_calls = [str(call.args[0]) for call in mock_st.info.call_args_list if call.args]
 
     assert any("只读展示" in text and "正式交易结论" in text for text in warning_calls)
+    assert any("一页读懂" in text for text in markdown_calls)
+    assert any("T轨结论" in text for text in metric_labels)
+    assert any("S轨结论" in text for text in metric_labels)
+    assert any("R轨结论" in text for text in metric_labels)
+    assert any("D轨结论" in text for text in metric_labels)
     assert any("D轨 formal pre-review（只读）" in text for text in markdown_calls)
     assert any("R轨 isolated ablation pre-review（只读）" in text for text in markdown_calls)
     assert any("R轨 isolated training result readout（只读）" in text for text in markdown_calls)
     assert any("T轨 正式化前复核（只读）" in text for text in markdown_calls)
     assert any("T轨已具备进入 formal_candidate 的人工复核条件" in text for text in write_calls)
+    assert any("R轨当前结论：不是全面变好" in text for text in info_calls)
+    assert any("09:00 自动正式修订入口已经接上" in text for text in info_calls)
+    assert any("09:00自动入口" in text for text in write_calls)
     assert any("R轨已具备进入 isolated ablation 设计的只读条件" in text for text in write_calls)
     assert any("只允许继续做 isolated/no-write 研究设计" in text for text in write_calls)
     assert any("R轨首轮 stable+trend 隔离训练已完成且保持隔离边界" in text for text in write_calls)
+    assert any("R轨 baseline vs candidate 同窗对比已就绪，可人工复核开/不开 R 的同窗差异" in text for text in write_calls)
     assert any("当前只允许人工复核 stable+trend 隔离结果" in text for text in write_calls)
     assert any("仅作为人工正式复核输入，不接 held/exit 执行链" in text for text in write_calls)
-    assert any("must_not_read_as: formal_rl_promotion_decision、formal_rl_cutover" in text for text in caption_calls)
-    assert any("feature_rows: distribution_risk_score:ready、confidence_score:ready" in text for text in caption_calls)
-    assert any("window_count>=120" in text for text in caption_calls)
+    assert any("不能解读为: formal_rl_promotion_decision、formal_rl_cutover" in text for text in caption_calls)
+    assert any("特征状态: distribution_risk_score:ready、confidence_score:ready" in text for text in caption_calls)
+    assert any("阈值: replayed_window_count=120、candidate_ready_count=24" in text for text in caption_calls)
+    assert any("R轨 baseline vs candidate 同窗对比（只读）" in text for text in markdown_calls)
+    assert any("复核状态" in text for text in metric_labels)
+    assert any("候选更好数" in text for text in metric_labels)
 
 
 def test_render_rl_research_page_reuses_cached_instance(monkeypatch) -> None:

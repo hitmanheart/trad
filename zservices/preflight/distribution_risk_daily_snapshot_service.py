@@ -224,6 +224,34 @@ def _candidate_is_better(candidate: dict[str, Any], best: dict[str, Any] | None)
     return str(candidate.get("report_generated_at") or "") > str(best.get("report_generated_at") or "")
 
 
+def _load_existing_snapshot_payload(
+    *,
+    output_root: Path,
+    as_of_date: str,
+) -> dict[str, Any] | None:
+    target_date = _normalize_iso_date(as_of_date)
+    if not target_date:
+        return None
+    hist_dir = output_root / "distribution_risk_daily_snapshot_history"
+    if hist_dir.exists():
+        candidates = sorted(hist_dir.glob(f"{target_date}__*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+        for path in candidates:
+            payload = _try_read_json(path)
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("status") or "") != "ready":
+                continue
+            if _normalize_iso_date(payload.get("as_of_date")) != target_date:
+                continue
+            return payload
+    last_path = output_root / "distribution_risk_daily_snapshot_last.json"
+    payload = _try_read_json(last_path)
+    if isinstance(payload, dict) and str(payload.get("status") or "") == "ready":
+        if _normalize_iso_date(payload.get("as_of_date")) == target_date:
+            return payload
+    return None
+
+
 def _select_best_windows(
     *,
     input_root: Path,
@@ -399,11 +427,19 @@ def generate_distribution_risk_daily_snapshot_batch(
             continue
         seen.add(date_text)
         normalized_dates.append(date_text)
-    selected_by_date = _select_best_windows(input_root=input_root_path, as_of_dates=normalized_dates)
     payloads_by_date: dict[str, dict[str, Any]] = {}
     generated_dates: list[str] = []
     missing_dates: list[str] = []
+    unresolved_dates: list[str] = []
     for date_text in normalized_dates:
+        existing = _load_existing_snapshot_payload(output_root=output_root_path, as_of_date=date_text)
+        if isinstance(existing, dict):
+            payloads_by_date[date_text] = existing
+            generated_dates.append(date_text)
+            continue
+        unresolved_dates.append(date_text)
+    selected_by_date = _select_best_windows(input_root=input_root_path, as_of_dates=unresolved_dates)
+    for date_text in unresolved_dates:
         payload = _build_snapshot_payload(
             selected=selected_by_date.get(date_text),
             requested_as_of_date=date_text,

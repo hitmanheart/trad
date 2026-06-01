@@ -347,6 +347,11 @@ def generate_stock_selection_factor_governance(
     group_rollups.sort(key=lambda item: str(item.get("group_name") or ""))
 
     regime_hint = _try_read_json(runtime_root / "market_env_regime_similarity_last.json")
+    target_regime: dict[str, Any] = {}
+    if isinstance(regime_hint, dict):
+        raw_target_regime = regime_hint.get("target_regime")
+        if isinstance(raw_target_regime, dict):
+            target_regime = raw_target_regime
     payload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
@@ -365,13 +370,23 @@ def generate_stock_selection_factor_governance(
         "current_market_context": (
             {
                 "as_of_date": str(regime_hint.get("as_of_date") or ""),
-                "probability_market_top1": str(((regime_hint.get("target_regime") or {}).get("probability_market_top1")) or ""),
+                "probability_market_top1": str(target_regime.get("probability_market_top1") or ""),
                 "probability_market_top1_probability": float(
-                    ((regime_hint.get("target_regime") or {}).get("probability_market_top1_probability")) or 0.0
+                    target_regime.get("probability_market_top1_probability") or 0.0
                 ),
-                "probability_market_top2_margin": float(
-                    ((regime_hint.get("target_regime") or {}).get("probability_market_top2_margin")) or 0.0
+                "probability_market_top2_margin": float(target_regime.get("probability_market_top2_margin") or 0.0),
+                "probability_market_top2_margin_scope": str(
+                    target_regime.get("probability_market_top2_margin_scope") or ""
                 ),
+                "probability_direction_top1": str(target_regime.get("probability_direction_top1") or ""),
+                "probability_direction_top2_margin": float(
+                    target_regime.get("probability_direction_top2_margin") or 0.0
+                ),
+                "probability_volatility_top1": str(target_regime.get("probability_volatility_top1") or ""),
+                "probability_volatility_top2_margin": float(
+                    target_regime.get("probability_volatility_top2_margin") or 0.0
+                ),
+                "probability_combined_state": str(target_regime.get("probability_combined_state") or ""),
             }
             if isinstance(regime_hint, dict)
             else {}

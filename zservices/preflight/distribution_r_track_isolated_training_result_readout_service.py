@@ -101,6 +101,28 @@ def _extract_turnover_cost_ratio(eval_metrics: dict[str, Any]) -> float | None:
     return _coerce_float(cost_diagnostics.get("turnover_cost_ratio"))
 
 
+def _extract_win_rate_mean(
+    *,
+    eval_metrics: dict[str, Any],
+    compare_summary: dict[str, Any],
+) -> float | None:
+    direct = _coerce_float(eval_metrics.get("win_rate_mean"))
+    if direct is not None:
+        return direct
+    return _coerce_float(compare_summary.get("win_rate_mean"))
+
+
+def _extract_recent_horizon_window_days(compare_summary: dict[str, Any]) -> int | None:
+    raw = compare_summary.get("recent_horizon_window_days")
+    try:
+        if raw is None or raw == "":
+            return None
+        parsed = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if parsed > 0 else None
+
+
 def _build_isolation_checks(
     *,
     isolated_output_root: Path,
@@ -261,8 +283,13 @@ def _build_trader_result_card(
             "profitability_after_fee": _extract_profitability_after_fee(eval_metrics),
             "risk_adjusted_return_mean": _coerce_float(eval_metrics.get("risk_adjusted_return_mean")),
             "max_drawdown_mean": _coerce_float(eval_metrics.get("max_drawdown_mean")),
+            "win_rate_mean": _extract_win_rate_mean(
+                eval_metrics=eval_metrics,
+                compare_summary=compare_summary,
+            ),
             "turnover_cost_ratio": _extract_turnover_cost_ratio(eval_metrics),
             "compare_score": _coerce_float(metadata.get("compare_score")),
+            "recent_horizon_window_days": _extract_recent_horizon_window_days(compare_summary),
         },
         "registry_write_skip_reason": str(metadata.get("registry_write_skip_reason") or ""),
         "serving_model_snapshots": {

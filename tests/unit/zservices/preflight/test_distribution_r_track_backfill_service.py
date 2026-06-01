@@ -89,9 +89,13 @@ def test_generate_distribution_r_track_backfill_builds_research_chain(tmp_path: 
     assert out["status"] == "ready"
     assert out["summary"]["processed_window_count"] == 2
     assert out["summary"]["candidate_ready_count"] == 2
+    assert out["summary"]["final_fact_refresh_status"] == "ready"
+    assert out["summary"]["final_fact_refresh_as_of_date"] == "2026-05-29"
     assert out["summary"]["row_count_total"] == 6
     assert float(out["summary"]["feature_non_null_rate"]["distribution_risk_score"] or 0.0) == 1.0
     assert float(out["summary"]["feature_non_null_rate"]["rolling_3d_distribution_risk_score_mean"] or 0.0) == 1.0
+    fact_last = json.loads((runtime_root / "distribution_risk_fact_last.json").read_text(encoding="utf-8"))
+    assert fact_last["l2_second_stage_candidate_evidence"]["status"] != "skipped_in_backfill_light_mode"
     assert (runtime_root / "research" / "distribution_r_track" / "distribution_r_track_backfill_last.json").exists()
     assert (
         runtime_root

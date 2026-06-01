@@ -206,6 +206,12 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert summary.get("confidence_underconfidence_rate_mean") is not None
     assert summary.get("probability_top2_margin_mean") is not None
     assert summary.get("probability_flat_distribution_rate_mean") is not None
+    assert "axis_direction_unclear_rate_lt_0_10_mean" in summary
+    assert "axis_volatility_unclear_rate_lt_0_10_mean" in summary
+    assert "axis_legacy_cross_axis_flat_rate_lt_0_10_mean" in summary
+    assert "axis_formal_two_axis_uncertain_rate_mean" in summary
+    assert "axis_formal_legacy_allows_axis_blocks_rate_mean" in summary
+    assert "axis_formal_legacy_blocks_axis_allows_rate_mean" in summary
     assert "label_quality_low_volatility_absorption_mismatch_rate_mean" in summary
     assert summary.get("label_quality_short_run_le_2d_rate_mean") is not None
     assert summary.get("label_quality_smoothing_semantic_delta_mean") is not None
@@ -263,6 +269,19 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert confidence_system.get("status") == "candidate_observing"
     assert confidence_system.get("apply_path") == "readonly_or_zero_behavior"
     assert confidence_system.get("facts_only") is True
+    axis_probability_review = confidence_system.get("axis_probability_combination_review") or {}
+    assert axis_probability_review.get("review_version") == "market_env_axis_probability_combination_review_v1"
+    assert axis_probability_review.get("formal_consumers") == []
+    assert axis_probability_review.get("ready_for_formal_promotion") is False
+    assert "rl_observation_change" in (axis_probability_review.get("must_not_read_as") or [])
+    axis_formal_precheck = confidence_system.get("axis_probability_formal_migration_precheck") or {}
+    assert (
+        axis_formal_precheck.get("review_version")
+        == "market_env_axis_probability_formal_migration_precheck_v1"
+    )
+    assert axis_formal_precheck.get("apply_path") == "readonly_or_zero_behavior"
+    assert axis_formal_precheck.get("formal_consumers") == []
+    assert "lgbm_feature_schema_change" in (axis_formal_precheck.get("must_not_read_as") or [])
     source_review = confidence_system.get("confidence_source_review") or {}
     assert "predict_with_model" in str(source_review.get("runtime_source") or "")
     assert "fail-closed" in str(source_review.get("runtime_source") or "")
@@ -3584,6 +3603,102 @@ def test_probability_distribution_shape_review_flags_flat_model_probabilities() 
     assert probability_pairs[0].get("probability_top1_label") == "low_volatility"
     assert probability_pairs[0].get("semantic_proxy_environment") == "neutral"
     assert not semantic_pairs
+
+
+def test_axis_probability_combination_review_splits_direction_and_volatility_axes() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    frame = pd.DataFrame(
+        {
+            "market_env_confidence": [0.80, 0.82, 0.30],
+            "market_env_probability_distribution_json": [
+                (
+                    '{"trend_up": 0.30, "high_volatility": 0.29, '
+                    '"trend_down": 0.10, "neutral": 0.05, "low_volatility": 0.01}'
+                ),
+                (
+                    '{"trend_down": 0.31, "low_volatility": 0.30, '
+                    '"trend_up": 0.09, "neutral": 0.05, "high_volatility": 0.01}'
+                ),
+                (
+                    '{"neutral": 0.34, "trend_up": 0.33, "trend_down": 0.32, '
+                    '"high_volatility": 0.006, "low_volatility": 0.004}'
+                ),
+            ],
+        }
+    )
+
+    review = svc._build_axis_probability_combination_review(
+        frame,
+        config=svc.ValidationConfig(),
+    )
+
+    assert review.get("review_version") == "market_env_axis_probability_combination_review_v1"
+    assert review.get("status") == "complete"
+    assert review.get("apply_path") == "readonly_or_zero_behavior"
+    assert review.get("facts_only") is True
+    assert review.get("parsed_probability_count") == 3
+    direction_axis = review.get("direction_axis") or {}
+    volatility_axis = review.get("volatility_axis") or {}
+    legacy_axis = review.get("legacy_cross_axis") or {}
+    assert direction_axis.get("sample_count") == 3
+    assert volatility_axis.get("sample_count") == 3
+    assert float(legacy_axis.get("flat_rate_lt_0_10") or 0.0) == 1.0
+    assert float(volatility_axis.get("unclear_rate_lt_0_10") or 0.0) == 0.0
+    assert float(direction_axis.get("unclear_rate_lt_0_10") or 0.0) > 0.0
+    combinations = {
+        str(item.get("label") or "")
+        for item in review.get("top_combination_distribution") or []
+        if isinstance(item, dict)
+    }
+    assert "trend_up+high_volatility" in combinations
+    assert "trend_down+low_volatility" in combinations
+    assert review.get("formal_consumers") == []
+    assert review.get("ready_for_formal_promotion") is False
+    assert "model_training_change" in (review.get("must_not_read_as") or [])
+
+
+def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gate() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    frame = pd.DataFrame(
+        {
+            "market_env_confidence": [0.80, 0.82, 0.30],
+            "market_env_probability_distribution_json": [
+                (
+                    '{"high_volatility": 0.55, "trend_up": 0.21, '
+                    '"trend_down": 0.20, "neutral": 0.01, "low_volatility": 0.03}'
+                ),
+                (
+                    '{"trend_down": 0.55, "low_volatility": 0.25, '
+                    '"trend_up": 0.05, "neutral": 0.05, "high_volatility": 0.10}'
+                ),
+                (
+                    '{"neutral": 0.34, "trend_up": 0.33, "trend_down": 0.32, '
+                    '"high_volatility": 0.006, "low_volatility": 0.004}'
+                ),
+            ],
+        }
+    )
+
+    review = svc._build_axis_probability_formal_migration_precheck(
+        frame,
+        config=svc.ValidationConfig(),
+    )
+
+    assert review.get("review_version") == "market_env_axis_probability_formal_migration_precheck_v1"
+    assert review.get("status") == "candidate_observing"
+    assert review.get("parsed_probability_count") == 3
+    coverage = review.get("coverage_read") or {}
+    assert coverage.get("combined_state_available_rate") == 1.0
+    uncertainty = review.get("uncertainty_read") or {}
+    assert float(uncertainty.get("two_axis_uncertain_rate") or 0.0) > 0.0
+    retirement = review.get("legacy_retirement_safety_read") or {}
+    assert float(retirement.get("legacy_allows_axis_blocks_rate") or 0.0) > 0.0
+    assert retirement.get("safe_to_retire_legacy_now") is False
+    timing = review.get("timing_read") or {}
+    assert timing.get("uses_future_data") is False
+    assert review.get("ready_for_formal_promotion") is False
 
 
 def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs() -> None:

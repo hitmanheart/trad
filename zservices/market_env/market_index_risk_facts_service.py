@@ -42,6 +42,9 @@ MULTI_INDEX_EXTREME_60D_THRESHOLD = -0.12
 MULTI_INDEX_STRONG_20D_THRESHOLD = 0.03
 MULTI_INDEX_STRONG_60D_THRESHOLD = 0.05
 
+_INDEX_DAILY_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+_INDEX_MINUTE_30M_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+
 
 def _date_key(value: Any) -> str:
     return str(value or "").strip().split(" ")[0]
@@ -57,8 +60,34 @@ def _safe_float(value: Any) -> float | None:
     return float(out)
 
 
+def _cacheable_file_signature(path: Path) -> tuple[str, int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (str(path).replace("\\", "/"), int(stat.st_mtime_ns), int(stat.st_size))
+
+
+def _clone_cached_rows(
+    cached: tuple[list[dict[str, Any]], dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    rows, diag = cached
+    return [dict(row) for row in rows], dict(diag)
+
+
+def _clear_market_index_risk_facts_caches() -> None:
+    _INDEX_DAILY_ROWS_CACHE.clear()
+    _INDEX_MINUTE_30M_ROWS_CACHE.clear()
+
+
 def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     source_path = index_daily_dir / f"{index_symbol}_daily.csv"
+    signature = _cacheable_file_signature(source_path)
+    if signature is not None:
+        cache_key = ("daily", signature[0], signature[1], signature[2])
+        cached = _INDEX_DAILY_ROWS_CACHE.get(cache_key)
+        if cached is not None:
+            return _clone_cached_rows(cached)
     diag: dict[str, Any] = {
         "source_path": str(source_path).replace("\\", "/"),
         "raw_rows": 0,
@@ -97,6 +126,8 @@ def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple
     if rows:
         diag["trade_date_min"] = str(rows[0].get("date") or "")
         diag["trade_date_max"] = str(rows[-1].get("date") or "")
+    if signature is not None:
+        _INDEX_DAILY_ROWS_CACHE[cache_key] = ([dict(row) for row in rows], dict(diag))
     return rows, diag
 
 
@@ -106,6 +137,12 @@ def _load_index_minute_30m_rows(
     index_minute_30m_dir: Path,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     source_path = index_minute_30m_dir / f"{index_symbol}_minute_30m.csv"
+    signature = _cacheable_file_signature(source_path)
+    if signature is not None:
+        cache_key = ("minute_30m", signature[0], signature[1], signature[2])
+        cached = _INDEX_MINUTE_30M_ROWS_CACHE.get(cache_key)
+        if cached is not None:
+            return _clone_cached_rows(cached)
     diag: dict[str, Any] = {
         "source_path": str(source_path).replace("\\", "/"),
         "raw_rows": 0,
@@ -154,6 +191,8 @@ def _load_index_minute_30m_rows(
     if rows:
         diag["trade_time_min"] = str(rows[0].get("trade_time") or "")
         diag["trade_time_max"] = str(rows[-1].get("trade_time") or "")
+    if signature is not None:
+        _INDEX_MINUTE_30M_ROWS_CACHE[cache_key] = ([dict(row) for row in rows], dict(diag))
     return rows, diag
 
 

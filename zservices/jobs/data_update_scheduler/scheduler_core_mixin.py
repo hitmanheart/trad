@@ -632,7 +632,8 @@ class DataUpdateSchedulerCoreMixin:
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "read_only"},
                 "distribution_t_track_adjustment_enabled": True,
-                "distribution_t_track_usage_boundary": "research_only",
+                "distribution_t_track_usage_boundary": "formal_active",
+                "distribution_t_track_formal_active_auto_signoff_approved": True,
                 "distribution_t_track_refresh_trading_plan_brief": False,
                 "distribution_t_track_refresh_daily_signals": False,
             }

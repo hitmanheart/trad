@@ -241,14 +241,15 @@
         - `distribution_t_track_refresh_daily_signals=true|false`
     - 默认关闭；不得因为 `TRADER_PLAN_EXPORT` 正常执行就隐式跑 `T轨` 修订。
     - 该入口复用既有 `TRADER_PLAN_EXPORT` 主链，不新增第二套正式计划导出任务类型。
-    - 当前允许的最小自动 research-only 入口：
+    - 当前允许的最小自动生产入口：
       - `schedule_job_id=distribution_t_track_pre_open_adjustment`
       - 固定 `09:00 mon-fri`
       - 固定只在当日 `trading_plan_default.json` 已存在时才创建 `TRADER_PLAN_EXPORT`
       - 固定 `plan_generation.mode=read_only`
-      - 固定 `distribution_t_track_usage_boundary=research_only`
+      - 固定 `distribution_t_track_usage_boundary=formal_active`
+      - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
       - 固定不自动刷新 `trading_plan_brief / daily_signals`
-    - 该自动入口只负责补 `research-only` 修订留痕；不得自动升级为 `formal_candidate / formal_active`。
+    - 该自动入口在 `formal_pre_review` ready 时会自动切到 `formal_active`，否则仍 fail-closed 到 `formal_candidate`，但不再停留在纯 `research_only` 留痕。
   - 当前允许新增的最小 `R轨` 隔离训练实验规格承接产物仅限：
     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`
     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_history/*.json`
@@ -2254,6 +2255,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
       - 默认：`["stk_limit_snapshot", "suspend_snapshot"]`
       - 校验：所有 key 必须来自 `zservices/preflight/raw_snapshot_coverage_audit_service.DATASETS_DEFAULT`（未知 key 必须 fail-fast）。
+    - 硬阻断口径：只允许使用 `raw_snapshot_coverage_audit.summary.missing_required_latest_expected_total` / `datasets_missing_latest_expected` 判断当前 `as_of_date` 是否缺少可交易性快照；历史窗口总缺口 `missing_required_total` 只能作为治理/回补证据，不得直接阻断当日计划。
+    - 近端观察口径：`missing_required_tail5_total` / `datasets_missing_tail5` 只用于提示最近 5 个开市日是否有尾端缺口；除非最新应开市日也缺失，否则不得把旧尾端缺口升级为当日硬阻断。
 
 
 2.2 仲裁权重 SSOT（离线评估驱动 + carry-forward，强约束）

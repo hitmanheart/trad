@@ -487,7 +487,8 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     detail_hint=str(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
                         "建议：进入“交易计划”页查看 T轨 formal pre-review 摘要；"
-                        "当前只允许人工签出 formal_candidate，不允许把本提醒读成 formal_active 自动放行。"
+                        "当前 09:00 自动任务已接 scheduler-only formal_active 入口；"
+                        "本提醒只服务人工受控入口，不允许把本提醒读成可以手工绕过护栏直切 formal_active。"
                     ),
                 )
             )

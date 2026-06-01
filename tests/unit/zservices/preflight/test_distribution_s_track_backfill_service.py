@@ -145,6 +145,8 @@ def test_generate_distribution_s_track_backfill_builds_research_chain(tmp_path: 
     assert out["status"] == "ready"
     assert out["summary"]["processed_window_count"] == 2
     assert out["summary"]["compare_ready_count"] == 2
+    assert out["summary"]["final_fact_refresh_status"] == "ready"
+    assert out["summary"]["final_fact_refresh_as_of_date"] == "2026-05-29"
     assert out["summary"]["actionable_window_count"] == 2
     assert out["summary"]["improved_window_count"] == 2
     assert out["summary"]["downweighted_actionable_window_count"] == 2
@@ -155,6 +157,8 @@ def test_generate_distribution_s_track_backfill_builds_research_chain(tmp_path: 
     assert float(out["summary"]["delta_future_return_5d_mean"] or 0.0) > 0.0
     assert float(out["summary"]["delta_downweighted_vs_baseline_future_return_5d_mean"] or 0.0) > 0.0
     assert all("delta_downweighted_vs_baseline_future_return_5d_mean" in row for row in out["run_rows"])
+    fact_last = json.loads((runtime_root / "distribution_risk_fact_last.json").read_text(encoding="utf-8"))
+    assert fact_last["l2_second_stage_candidate_evidence"]["status"] != "skipped_in_backfill_light_mode"
     assert (runtime_root / "research" / "distribution_s_track" / "distribution_s_track_backfill_last.json").exists()
     assert (runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json").exists()
     phase5_payload = json.loads(

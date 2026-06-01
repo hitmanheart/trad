@@ -223,6 +223,12 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                     "probability_top1": "trend_up",
                     "probability_top1_probability": 0.42,
                     "probability_top2_margin": 0.08,
+                    "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
+                    "probability_direction_top1": "trend_up",
+                    "probability_direction_top2_margin": 0.31,
+                    "probability_volatility_top1": "low_volatility",
+                    "probability_volatility_top2_margin": 0.44,
+                    "probability_combined_state": "trend_up+low_volatility",
                     "probability_entropy": 1.31,
                 },
                 "group_rollups": [
@@ -414,7 +420,9 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert "继续研究谁" in out["factor_governance_human_summary"]["headline"]
     assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
     market_context_summary = out["factor_governance_human_summary"]["market_context_summary"]
-    assert "概率Top1" in market_context_summary
+    assert "方向轴" in market_context_summary
+    assert "兼容Top1" in market_context_summary
+    assert "legacy_cross_axis_five_label_compatibility" in market_context_summary
     assert "旧 market_environment / trend / risk 只作历史兼容" in market_context_summary
     assert "legacy_bull" not in market_context_summary
     assert out["selector_quality_repair_status"] == "review_required"

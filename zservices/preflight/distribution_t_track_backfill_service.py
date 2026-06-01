@@ -152,6 +152,8 @@ def generate_distribution_t_track_backfill(
     baseline_only_count = 0
     failed_closed_count = 0
     skipped_missing_previous_open_day_count = 0
+    final_fact_refresh_status = ""
+    final_fact_refresh_as_of_date = ""
     effective_date = plan_dates[-1] if plan_dates else normalize_iso_date(as_of_date)
 
     for row in plan_context_rows:
@@ -180,6 +182,7 @@ def generate_distribution_t_track_backfill(
             output_root=runtime_root_path,
             as_of_date=previous_open_day,
             watch_list_symbols=watch_symbols,
+            include_l2_second_stage_candidate_evidence=not bool(write),
             write=write,
         )
         adjustment_payload = generate_distribution_t_track_plan_adjustment(
@@ -232,6 +235,17 @@ def generate_distribution_t_track_backfill(
     long_window_payload: dict[str, Any] | None = None
     phase5_payload: dict[str, Any] | None = None
     formal_pre_review_payload: dict[str, Any] | None = None
+    if write and processed_plan_date_count > 0 and previous_open_days:
+        final_fact_refresh_as_of_date = str(previous_open_days[-1] or "")
+        final_fact_refresh = generate_distribution_risk_fact_report(
+            input_root=runtime_root_path,
+            output_root=runtime_root_path,
+            as_of_date=final_fact_refresh_as_of_date,
+            include_l2_second_stage_candidate_evidence=True,
+            write=True,
+            history_keep=effective_history_keep,
+        )
+        final_fact_refresh_status = str(final_fact_refresh.get("status") or "")
     if write and processed_plan_date_count > 0:
         long_window_payload = generate_distribution_t_track_long_window_eval(
             runtime_root=runtime_root_path,
@@ -285,6 +299,8 @@ def generate_distribution_t_track_backfill(
             "adjustment_ready_count": int(adjustment_ready_count),
             "baseline_only_count": int(baseline_only_count),
             "failed_closed_count": int(failed_closed_count),
+            "final_fact_refresh_status": final_fact_refresh_status,
+            "final_fact_refresh_as_of_date": final_fact_refresh_as_of_date,
             "long_window_replayed_window_count": int(long_summary.get("replayed_window_count") or 0),
             "long_window_actionable_window_count": int(long_summary.get("actionable_window_count") or 0),
             "long_window_evaluated_window_count": int(long_summary.get("evaluated_window_count") or 0),

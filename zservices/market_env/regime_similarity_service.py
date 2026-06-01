@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.market_env_contracts import build_market_env_axis_probability_read
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     get_market_env_model_feature_names,
@@ -93,21 +94,10 @@ def _build_probability_summary(row: dict[str, Any] | pd.Series) -> dict[str, Any
         or row.get("market_env_probability_distribution")
         or row.get("probability_distribution")
     )
-    top1_label = ""
-    top1_probability = 0.0
-    top2_margin = 0.0
     if distribution:
-        sorted_items = sorted(distribution.items(), key=lambda item: float(item[1]), reverse=True)
-        top1_label = str(sorted_items[0][0])
-        top1_probability = float(sorted_items[0][1])
-        top2_probability = float(sorted_items[1][1]) if len(sorted_items) > 1 else 0.0
-        top2_margin = float(top1_probability - top2_probability)
-    return {
-        "probability_market_top1": top1_label,
-        "probability_market_top1_probability": float(top1_probability),
-        "probability_market_top2_margin": float(top2_margin),
-        "probability_distribution": distribution,
-    }
+        axis_read = build_market_env_axis_probability_read(distribution)
+        return dict(axis_read)
+    return build_market_env_axis_probability_read({})
 
 
 def _load_pointer(pointer_path: Path) -> dict[str, Any]:
