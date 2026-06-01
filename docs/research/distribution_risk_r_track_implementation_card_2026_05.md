@@ -116,7 +116,13 @@
    - 隔离训练结果读板固定边界：
      - 只回答“结果是否齐、隔离边界是否仍成立、当前是否值得进入人工结果复核/扩圈讨论”
      - 不得读成正式 RL promotion / cutover
-   - 下一步若用户继续显式批准，才允许用 `scheduler_iofast` 跑首轮 `stable + trend` 隔离对照；跑完应直接刷新 `isolated_training_result_readout`
+   - `2026-05-31` 已在 `scheduler_iofast` 完成首轮 `stable + trend` 真实隔离训练；
+     - `distribution_r_track_isolated_training_run_last.status = completed`
+     - `distribution_r_track_isolated_training_result_readout_last.review_summary.review_status = ready_for_manual_expansion_discussion`
+     - `ready_for_manual_result_review = true`
+     - `isolation_breach_traders = []`
+     - `stable / trend` 均已达到 `quality_gate_passed=true` 与 `compare_quality_gate_passed=true`
+   - 下一步重点应转向人工结果复核、扩圈讨论与是否需要第二轮预算/特征迭代，而不是继续把“首轮是否能跑通”当主问题
    - 不直接改正式 `observation / reward / action / label / serving`
    - 先验证隔离训练对照价值，再决定是否补第二轮事实特征或进入版本化 RL observation 候选设计。
 

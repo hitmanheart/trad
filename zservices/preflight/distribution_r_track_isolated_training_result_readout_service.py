@@ -52,6 +52,13 @@ def _coerce_float(value: Any) -> float | None:
     return float(parsed)
 
 
+def _mean_or_none(values: list[float | None]) -> float | None:
+    valid = [float(item) for item in values if item is not None]
+    if not valid:
+        return None
+    return float(sum(valid) / len(valid))
+
+
 def _resolve_payload(
     *,
     input_root: Path,
@@ -137,6 +144,63 @@ def _build_trader_result_card(
     run_payload: dict[str, Any],
     trader_node: dict[str, Any],
 ) -> dict[str, Any]:
+    repeat_runs = _safe_list(trader_node.get("runs"))
+    if repeat_runs:
+        run_cards = [
+            _build_trader_result_card(
+                trader_type=str(trader_type),
+                isolated_output_root=isolated_output_root,
+                run_payload=run_payload,
+                trader_node=_safe_dict(item),
+            )
+            for item in repeat_runs
+        ]
+        latest_card = dict(run_cards[-1]) if run_cards else {}
+        successful_cards = [item for item in run_cards if bool(_safe_dict(item).get("success"))]
+        profitability_values = [
+            _coerce_float(_safe_dict(_safe_dict(item).get("metrics")).get("profitability_after_fee"))
+            for item in successful_cards
+        ]
+        drawdown_values = [
+            _coerce_float(_safe_dict(_safe_dict(item).get("metrics")).get("max_drawdown_mean"))
+            for item in successful_cards
+        ]
+        win_rate_values = [
+            _coerce_float(_safe_dict(_safe_dict(item).get("metrics")).get("win_rate_mean"))
+            for item in successful_cards
+        ]
+        turnover_values = [
+            _coerce_float(_safe_dict(_safe_dict(item).get("metrics")).get("turnover_cost_ratio"))
+            for item in successful_cards
+        ]
+        latest_card["repeat_runs_planned"] = int(trader_node.get("repeat_runs_planned") or len(repeat_runs))
+        latest_card["seed_list"] = [
+            int(item.get("seed") or 0)
+            for item in repeat_runs
+            if int(item.get("seed") or 0) != 0
+        ]
+        latest_card["repeat_run_cards"] = run_cards
+        latest_card["successful_run_count"] = int(len(successful_cards))
+        latest_card["success"] = bool(len(successful_cards) == len(run_cards) and len(run_cards) > 0)
+        latest_card["cross_seed_summary"] = {
+            "completed_run_count": int(len(run_cards)),
+            "successful_run_count": int(len(successful_cards)),
+            "all_runs_success": bool(len(successful_cards) == len(run_cards) and len(run_cards) > 0),
+            "profitability_after_fee_mean": _mean_or_none(profitability_values),
+            "profitability_after_fee_min": min([item for item in profitability_values if item is not None], default=None),
+            "profitability_after_fee_max": max([item for item in profitability_values if item is not None], default=None),
+            "max_drawdown_mean": _mean_or_none(drawdown_values),
+            "win_rate_mean": _mean_or_none(win_rate_values),
+            "turnover_cost_ratio_mean": _mean_or_none(turnover_values),
+        }
+        latest_card["minimum_pass_conditions_met"] = bool(
+            run_cards and all(bool(_safe_dict(item).get("minimum_pass_conditions_met")) for item in run_cards)
+        )
+        latest_card["isolation_boundary_preserved"] = bool(
+            run_cards and all(bool(_safe_dict(item).get("isolation_boundary_preserved")) for item in run_cards)
+        )
+        return latest_card
+
     manifest_path_raw = str(trader_node.get("manifest_path") or "").strip()
     manifest = try_read_json(Path(manifest_path_raw)) if manifest_path_raw else None
     manifest_payload = _safe_dict(manifest)
@@ -239,14 +303,30 @@ def generate_distribution_r_track_isolated_training_result_readout(
         as_of_date=target_date,
     )
     preflight = _safe_dict(spec_review_payload.get("shadow_run_preflight_readiness"))
+    spec = _safe_dict(spec_review_payload.get("isolated_training_spec"))
+    compare_scope = _safe_dict(spec.get("compare_scope"))
     run_results = _safe_dict(run_payload.get("results_by_trader"))
     requested_traders = [
         str(item)
         for item in _safe_list(run_payload.get("requested_traders"))
         if str(item or "").strip()
     ]
+    first_pass_traders = [
+        str(item)
+        for item in _safe_list(compare_scope.get("first_pass_traders"))
+        if str(item or "").strip()
+    ] or list(_EXPECTED_FIRST_PASS_TRADERS)
+    expansion_traders = [
+        str(item)
+        for item in _safe_list(compare_scope.get("expand_only_if_first_pass_not_clearly_negative"))
+        if str(item or "").strip()
+    ]
+    allowed_scope = list(first_pass_traders)
+    for trader in expansion_traders:
+        if trader not in allowed_scope:
+            allowed_scope.append(trader)
     if not requested_traders:
-        requested_traders = list(_EXPECTED_FIRST_PASS_TRADERS)
+        requested_traders = list(first_pass_traders)
 
     by_trader: dict[str, Any] = {}
     for trader in requested_traders:
@@ -264,7 +344,7 @@ def generate_distribution_r_track_isolated_training_result_readout(
         blocking_reasons.append("isolated_training_spec_review_not_ready_for_manual_run")
     if not run_payload:
         blocking_reasons.append("isolated_training_run_missing")
-    if requested_traders != list(_EXPECTED_FIRST_PASS_TRADERS):
+    if any(str(trader) not in allowed_scope for trader in requested_traders):
         blocking_reasons.append("isolated_training_run_scope_mismatch")
 
     completed_traders: list[str] = []
@@ -292,11 +372,12 @@ def generate_distribution_r_track_isolated_training_result_readout(
         and run_payload
         and not failed_traders
         and not isolation_breach_traders
-        and requested_traders == list(_EXPECTED_FIRST_PASS_TRADERS)
+        and all(str(trader) in allowed_scope for trader in requested_traders)
     )
     ready_for_expansion_discussion = bool(
         ready_for_manual_result_review
-        and sorted(minimum_pass_traders) == sorted(list(_EXPECTED_FIRST_PASS_TRADERS))
+        and sorted(requested_traders) == sorted(first_pass_traders)
+        and sorted(minimum_pass_traders) == sorted(first_pass_traders)
     )
 
     if not run_payload:
@@ -305,6 +386,9 @@ def generate_distribution_r_track_isolated_training_result_readout(
     elif ready_for_expansion_discussion:
         status = "ready_for_manual_expansion_discussion"
         summary_line = "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，并讨论是否值得扩圈。"
+    elif ready_for_manual_result_review and len(requested_traders) > len(first_pass_traders):
+        status = "ready_for_manual_multi_trader_review"
+        summary_line = "R轨扩圈隔离训练已完成且保持隔离边界；当前应进入人工多 trader 结果复核。"
     elif ready_for_manual_result_review:
         status = "ready_for_manual_result_review"
         summary_line = "R轨首轮 stable+trend 隔离训练已完成且保持隔离边界；当前可进入人工结果复核，但暂不建议直接扩圈。"
@@ -372,11 +456,18 @@ def generate_distribution_r_track_isolated_training_result_readout(
                     "当前只允许人工复核 stable+trend 隔离结果；不得把本读板直接解释成正式 RL 放行。",
                     "若人工复核确认 stable+trend 没有明显负向方向，再讨论 opportunistic/explorer 扩圈；否则继续停留在 stable+trend 首轮研究。",
                 ]
-                if ready_for_manual_result_review
-                else [
-                    "先排查 failed trader 或 isolation boundary breach，再决定是否需要重跑首轮 stable+trend。",
-                    "在问题查清前，不要把本轮结果读成可扩圈或可正式接线。",
-                ]
+                if ready_for_expansion_discussion
+                else (
+                    [
+                        "当前只允许把扩圈 / 多 seed 结果读成 research-only 多样本证据，不得直接解释成正式 RL 放行。",
+                        "下一步应人工复核跨 trader、跨 seed 是否方向一致，再决定是否需要继续加样本或收缩候选特征。",
+                    ]
+                    if ready_for_manual_result_review
+                    else [
+                        "先排查 failed trader 或 isolation boundary breach，再决定是否需要重跑首轮 stable+trend。",
+                        "在问题查清前，不要把本轮结果读成可扩圈或可正式接线。",
+                    ]
+                )
             )
         ),
         "artifacts": {},

@@ -4,6 +4,7 @@
 文件名：run_distribution_r_track_isolated_training.py
 文件职责：提供 `fix-yj-1 -> P2-R1` 的手动 research-only 隔离训练入口，
 只允许在 `runtime_data/tmp/rl_distribution_risk_isolated_training/` 下运行首轮 `stable + trend` 对照，
+并在首轮结果人工确认后，受控扩到 `4 trader` 与多 seed 研究重复，
 不写正式 registry / serving / training_history / rl_training_batch 产物。
 """
 
@@ -36,6 +37,8 @@ PRODUCER_VERSION = "run_distribution_r_track_isolated_training_v1"
 DEFAULT_RUNTIME_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = DEFAULT_RUNTIME_ROOT / "tmp" / "rl_distribution_risk_isolated_training"
 DEFAULT_FIRST_PASS_TRADERS = ("stable", "trend")
+DEFAULT_REPEAT_RUNS = 1
+DEFAULT_REPEAT_SEED_STRIDE = 1000
 _HISTORY_KEEP = 30
 
 
@@ -67,7 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trader-types",
         default="stable,trend",
-        help="首轮只允许 stable,trend；逗号分隔。",
+        help="默认 stable,trend；若首轮结果已人工确认可扩圈，可配合 --allow-expansion 扩到 4 trader。",
     )
     parser.add_argument("--device", default="cpu", help="训练设备（默认：cpu）。")
     parser.add_argument("--seed", type=int, default=42, help="随机种子（默认：42）。")
@@ -75,6 +78,23 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stage1-timesteps", type=int, default=0, help="覆盖 spec draft 的 stage1 步数。")
     parser.add_argument("--stage2-timesteps", type=int, default=0, help="覆盖 spec draft 的 stage2 步数。")
     parser.add_argument("--eval-episodes", type=int, default=0, help="覆盖 spec draft 的评估局数。")
+    parser.add_argument(
+        "--allow-expansion",
+        action="store_true",
+        help="允许在首轮 stable+trend 已准备好扩圈时，受控扩到 opportunistic/explorer。",
+    )
+    parser.add_argument(
+        "--repeat-runs",
+        type=int,
+        default=DEFAULT_REPEAT_RUNS,
+        help="每个 trader 重复运行次数（默认：1）。",
+    )
+    parser.add_argument(
+        "--repeat-seed-stride",
+        type=int,
+        default=DEFAULT_REPEAT_SEED_STRIDE,
+        help="重复运行时 seed 步进（默认：1000）。",
+    )
     parser.add_argument("--dry-run", action="store_true", help="只打印本次计划，不实际启动训练。")
     return parser
 
@@ -189,6 +209,30 @@ def _read_json(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _resolve_expansion_traders(spec_review: dict[str, Any]) -> list[str]:
+    spec = _safe_dict(spec_review.get("isolated_training_spec"))
+    compare_scope = _safe_dict(spec.get("compare_scope"))
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in _safe_list(compare_scope.get("expand_only_if_first_pass_not_clearly_negative")):
+        trader = str(item or "").strip()
+        if not trader or trader in seen:
+            continue
+        seen.add(trader)
+        out.append(trader)
+    return out
+
+
+def _read_last_result_readout_status(*, runtime_root: Path) -> dict[str, Any]:
+    path = (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    )
+    return _read_json(path)
+
+
 def _extract_manifest_enrichment(manifest_path: str) -> dict[str, Any]:
     manifest = _read_json(Path(str(manifest_path or "")))
     metadata = _safe_dict(manifest.get("metadata"))
@@ -231,6 +275,11 @@ def _build_run_metadata(
     args: argparse.Namespace,
     run_id: str,
     trader_type: str,
+    pass_seed: int,
+    repeat_index: int,
+    repeat_runs: int,
+    repeat_seed_stride: int,
+    first_pass_only: bool,
     isolated_output_root: Path,
     candidate_observation_schema_version: str,
     candidate_feature_set_id: str,
@@ -242,11 +291,14 @@ def _build_run_metadata(
         "trace_id": f"manual_distribution_r_track_isolated_training_{run_id}",
         "as_of_date": str(args.as_of_date or "").strip(),
         "device": str(args.device),
-        "seed": int(args.seed),
+        "seed": int(pass_seed),
         "window_days": int(args.window_days),
         "stage1_timesteps": int(budget["stage1_timesteps"]),
         "stage2_timesteps": int(budget["stage2_timesteps"]),
         "eval_episodes": int(budget["eval_episodes"]),
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": int(repeat_seed_stride),
+        "repeat_index": int(repeat_index),
         "mode": "formal",
         "schedule_mode": "formal",
         "runtime_dir": str(isolated_output_root.as_posix()),
@@ -262,7 +314,8 @@ def _build_run_metadata(
         "distribution_r_track_candidate_feature_set_id": str(candidate_feature_set_id),
         "distribution_r_track_isolated_receipt_root": str(run_receipt_root.as_posix()),
         "distribution_r_track_input_spec_review_status": str(spec_review.get("status") or ""),
-        "distribution_r_track_first_pass_only": True,
+        "distribution_r_track_first_pass_only": bool(first_pass_only),
+        "distribution_r_track_repeat_runs_requested": int(repeat_runs),
         "trader_type_scope": str(trader_type),
     }
 
@@ -299,15 +352,12 @@ def main(argv: list[str] | None = None) -> int:
         print("distribution_r_track_isolated_training error")
         print("missing_trader_types")
         return 4
-    invalid_traders = [tt for tt in requested_traders if tt not in DEFAULT_FIRST_PASS_TRADERS]
-    if invalid_traders:
-        print("distribution_r_track_isolated_training error")
-        print(f"first_pass_only_supports_stable_trend:{','.join(invalid_traders)}")
-        return 4
     if not str(args.as_of_date or "").strip():
         print("distribution_r_track_isolated_training error")
         print("as_of_date_required")
         return 4
+    repeat_runs = max(int(args.repeat_runs or DEFAULT_REPEAT_RUNS), 1)
+    repeat_seed_stride = max(int(args.repeat_seed_stride or DEFAULT_REPEAT_SEED_STRIDE), 1)
 
     runtime_root = Path(str(args.runtime_root))
     isolated_output_root = Path(str(args.isolated_output_root))
@@ -339,10 +389,40 @@ def main(argv: list[str] | None = None) -> int:
         for item in _safe_list(compare_scope.get("first_pass_traders"))
         if str(item or "").strip()
     ]
-    if requested_traders != first_pass_traders:
-        print("distribution_r_track_isolated_training error")
-        print("requested_traders_must_match_first_pass_scope")
-        return 4
+    expansion_traders = _resolve_expansion_traders(spec_review)
+    expanded_scope = list(first_pass_traders)
+    for trader in expansion_traders:
+        if trader not in expanded_scope:
+            expanded_scope.append(trader)
+    first_pass_requested = requested_traders == first_pass_traders
+    expansion_requested = requested_traders != first_pass_traders
+    if expansion_requested:
+        if not bool(args.allow_expansion):
+            print("distribution_r_track_isolated_training error")
+            print("expansion_scope_requires_allow_expansion")
+            return 4
+        missing_first_pass = [tt for tt in first_pass_traders if tt not in requested_traders]
+        if missing_first_pass:
+            print("distribution_r_track_isolated_training error")
+            print(f"expansion_scope_must_include_first_pass:{','.join(missing_first_pass)}")
+            return 4
+        invalid_traders = [tt for tt in requested_traders if tt not in expanded_scope]
+        if invalid_traders:
+            print("distribution_r_track_isolated_training error")
+            print(f"requested_traders_outside_expansion_scope:{','.join(invalid_traders)}")
+            return 4
+        prior_readout = _read_last_result_readout_status(runtime_root=runtime_root)
+        review_summary = _safe_dict(prior_readout.get("review_summary"))
+        if not bool(review_summary.get("ready_for_expansion_discussion")):
+            print("distribution_r_track_isolated_training error")
+            print("expansion_scope_not_ready_from_first_pass")
+            return 4
+    else:
+        invalid_traders = [tt for tt in requested_traders if tt not in first_pass_traders]
+        if invalid_traders:
+            print("distribution_r_track_isolated_training error")
+            print(f"first_pass_only_supports_stable_trend:{','.join(invalid_traders)}")
+            return 4
 
     candidate_versions = _safe_dict(spec.get("candidate_versions"))
     candidate_observation_schema_version = str(
@@ -372,6 +452,9 @@ def main(argv: list[str] | None = None) -> int:
         "facts_only": True,
         "as_of_date": str(args.as_of_date or "").strip(),
         "requested_traders": list(requested_traders),
+        "expanded_scope_enabled": bool(expansion_requested),
+        "repeat_runs": int(repeat_runs),
+        "repeat_seed_stride": int(repeat_seed_stride),
         "isolated_output_root": str(isolated_output_root.as_posix()),
         "model_artifact_root": str(model_artifact_root.as_posix()),
         "run_receipt_root": str(run_receipt_root.as_posix()),
@@ -412,51 +495,70 @@ def main(argv: list[str] | None = None) -> int:
     with _isolated_model_store(model_artifact_root), _patched_rl_runtime_receipts(run_receipt_root):
         all_success = True
         for trader in requested_traders:
-            try:
-                result = run_scheduled_trader_rl_training_job(
-                    trader_type=str(trader),
-                    window_days=int(args.window_days),
-                    trigger_source="manual_distribution_r_track_isolated_training",
-                    extra_metadata=_build_run_metadata(
-                        args=args,
-                        run_id=run_id,
+            repeat_nodes: list[dict[str, Any]] = []
+            latest_node: dict[str, Any] = {}
+            for repeat_index in range(int(repeat_runs)):
+                pass_seed = int(args.seed) + int(repeat_index * repeat_seed_stride)
+                try:
+                    result = run_scheduled_trader_rl_training_job(
                         trader_type=str(trader),
-                        isolated_output_root=isolated_output_root,
-                        candidate_observation_schema_version=candidate_observation_schema_version,
-                        candidate_feature_set_id=candidate_feature_set_id,
-                        spec_review=spec_review,
-                        budget=budget,
-                        run_receipt_root=run_receipt_root,
-                    ),
-                )
-            except Exception as exc:  # noqa: BLE001
-                result = {
-                    "success": False,
-                    "error": str(exc),
-                    "trader_type": str(trader),
+                        window_days=int(args.window_days),
+                        trigger_source="manual_distribution_r_track_isolated_training",
+                        extra_metadata=_build_run_metadata(
+                            args=args,
+                            run_id=run_id,
+                            trader_type=str(trader),
+                            pass_seed=pass_seed,
+                            repeat_index=int(repeat_index),
+                            repeat_runs=int(repeat_runs),
+                            repeat_seed_stride=int(repeat_seed_stride),
+                            first_pass_only=bool(first_pass_requested),
+                            isolated_output_root=isolated_output_root,
+                            candidate_observation_schema_version=candidate_observation_schema_version,
+                            candidate_feature_set_id=candidate_feature_set_id,
+                            spec_review=spec_review,
+                            budget=budget,
+                            run_receipt_root=run_receipt_root,
+                        ),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    result = {
+                        "success": False,
+                        "error": str(exc),
+                        "trader_type": str(trader),
+                    }
+                enrichment = _extract_manifest_enrichment(str(_safe_dict(result).get("manifest_path") or ""))
+                node = {
+                    "repeat_index": int(repeat_index),
+                    "seed": int(pass_seed),
+                    "success": bool(_safe_dict(result).get("success")),
+                    "run_id": str(_safe_dict(result).get("run_id") or ""),
+                    "manifest_path": str(_safe_dict(result).get("manifest_path") or ""),
+                    "history_path": str(_safe_dict(result).get("history_path") or ""),
+                    "manifest_status": str(enrichment.get("manifest_status") or ""),
+                    "training_mode": str(enrichment.get("training_mode") or _safe_dict(result).get("training_mode") or ""),
+                    "compare_baseline_run_id": str(_safe_dict(result).get("compare_baseline_run_id") or ""),
+                    "promotion_decision": _safe_dict(enrichment.get("promotion_decision")) or _safe_dict(_safe_dict(result).get("promotion_decision")),
+                    "evidence_gate": _safe_dict(_safe_dict(result).get("evidence_gate")),
+                    "quality_gate": _safe_dict(enrichment.get("quality_gate")) or _safe_dict(_safe_dict(result).get("quality_gate")),
+                    "compare_summary": _safe_dict(enrichment.get("compare_summary")),
+                    "serving_model_snapshots": _safe_dict(enrichment.get("serving_model_snapshots")),
+                    "registry_write_skip_reason": str(enrichment.get("registry_write_skip_reason") or ""),
+                    "registry_write_gate": _safe_dict(enrichment.get("registry_write_gate")),
+                    "metrics": _safe_dict(enrichment.get("metrics")),
+                    "error": str(_safe_dict(result).get("error") or ""),
                 }
-            enrichment = _extract_manifest_enrichment(str(_safe_dict(result).get("manifest_path") or ""))
-            node = {
-                "success": bool(_safe_dict(result).get("success")),
-                "run_id": str(_safe_dict(result).get("run_id") or ""),
-                "manifest_path": str(_safe_dict(result).get("manifest_path") or ""),
-                "history_path": str(_safe_dict(result).get("history_path") or ""),
-                "manifest_status": str(enrichment.get("manifest_status") or ""),
-                "training_mode": str(enrichment.get("training_mode") or _safe_dict(result).get("training_mode") or ""),
-                "compare_baseline_run_id": str(_safe_dict(result).get("compare_baseline_run_id") or ""),
-                "promotion_decision": _safe_dict(enrichment.get("promotion_decision")) or _safe_dict(_safe_dict(result).get("promotion_decision")),
-                "evidence_gate": _safe_dict(_safe_dict(result).get("evidence_gate")),
-                "quality_gate": _safe_dict(enrichment.get("quality_gate")) or _safe_dict(_safe_dict(result).get("quality_gate")),
-                "compare_summary": _safe_dict(enrichment.get("compare_summary")),
-                "serving_model_snapshots": _safe_dict(enrichment.get("serving_model_snapshots")),
-                "registry_write_skip_reason": str(enrichment.get("registry_write_skip_reason") or ""),
-                "registry_write_gate": _safe_dict(enrichment.get("registry_write_gate")),
-                "metrics": _safe_dict(enrichment.get("metrics")),
-                "error": str(_safe_dict(result).get("error") or ""),
+                repeat_nodes.append(node)
+                latest_node = dict(node)
+                if not node["success"]:
+                    all_success = False
+            payload["results_by_trader"][str(trader)] = {
+                **latest_node,
+                "repeat_runs_planned": int(repeat_runs),
+                "repeat_seed_stride": int(repeat_seed_stride),
+                "seed_list": [int(item.get("seed") or 0) for item in repeat_nodes],
+                "runs": repeat_nodes,
             }
-            payload["results_by_trader"][str(trader)] = node
-            if not node["success"]:
-                all_success = False
 
     payload["finished_at_utc"] = _utc_now_iso()
     payload["status"] = "completed" if all_success else "partially_failed"

@@ -76,6 +76,21 @@ def _snapshot_payload(*, trade_date: str = "2026-05-29") -> dict[str, Any]:
     }
 
 
+def _write_index_minute_30m_csv(root: Path, symbol: str, *, trade_date: str = "2026-05-28") -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    closes = [100.0, 99.0, 98.5, 97.5, 96.5, 95.5, 94.5, 93.5]
+    slots = ["09:30", "10:00", "10:30", "11:00", "13:00", "13:30", "14:00", "14:30"]
+    lines = ["ts_code,trade_time,close,open,high,low,vol,amount"]
+    for idx, close in enumerate(closes):
+        open_price = close + 0.5 if idx == 0 else closes[idx - 1]
+        high = max(open_price, close) + 0.8
+        low = min(open_price, close) - 0.8
+        lines.append(
+            f"{symbol},{trade_date} {slots[idx]}:00,{close},{open_price},{high},{low},1,1000"
+        )
+    (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
 def test_generate_distribution_risk_fact_report_uses_explicit_watch_list(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     _write_json(runtime_root / "distribution_risk_daily_snapshot_last.json", _snapshot_payload())
@@ -232,3 +247,28 @@ def test_generate_distribution_risk_fact_report_blends_dragon_tiger_and_market_c
     assert fact["source_dates"]["market_trade_date"] == "2026-05-29"
     assert fact["metadata"]["fact_mode"] == "multi_source_research_only"
     assert fact["metadata"]["dragon_tiger_present"] is True
+
+
+def test_generate_distribution_risk_fact_report_adds_intraday_confirmation_from_index_minute_30m(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    repo_root = tmp_path
+    _write_json(runtime_root / "distribution_risk_daily_snapshot_last.json", _snapshot_payload())
+    minute_root = repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m"
+    for symbol in ("000300.SH", "000905.SH", "000852.SH", "399006.SZ"):
+        _write_index_minute_30m_csv(minute_root, symbol)
+
+    out = generate_distribution_risk_fact_report(
+        input_root=runtime_root,
+        output_root=runtime_root,
+        as_of_date="2026-05-29",
+        watch_list_symbols=["688347.SH"],
+        write=False,
+    )
+
+    fact = out["fact_map"]["688347.SH"]
+    assert fact["market_intraday_confirmation_score"] is not None
+    assert fact["metadata"]["market_intraday_confirmation_state"] == "confirmed_risk_off"
+    assert "market_intraday_confirmation:confirmed_risk_off" in fact["metadata"]["hit_reasons"]
+    assert fact["source_dates"]["market_intraday_confirmation_trade_date"] == "2026-05-28"

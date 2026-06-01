@@ -187,6 +187,9 @@ def test_build_market_index_risk_facts_adds_index_minute_30m_readonly_facts(tmp_
     cyb = minute_read["index_facts"]["399006.SZ"]["session_facts"]
     assert cyb["status"] == "ready"
     assert cyb["continuous_session_facts_status"] == "retired"
+    assert cyb["session_direction_state"] == "confirmed_down"
+    assert cyb["session_confirmation_state"] == "confirmed"
+    assert cyb["session_direction_confidence"] >= 0.7
     assert "late_session_return_30m" in cyb["retired_continuous_fields"]
     assert "afternoon_return_30m" in cyb["retired_continuous_fields"]
     assert "intraday_max_drawdown_30m" in cyb["retired_continuous_fields"]

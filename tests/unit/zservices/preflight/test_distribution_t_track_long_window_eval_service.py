@@ -36,7 +36,7 @@ def _write_plan(path: Path, symbol: str, target_position: float) -> None:
         path,
         {
             "plan_metadata": {"generated_at": "2026-05-28T09:00:00+08:00"},
-            "signals": [{"symbol": symbol, "target_position": target_position}],
+            "signals": [{"symbol": symbol, "target_position": target_position, "owner_trader": "stable"}],
             "trading_plan": {"orders": [], "status": "ok"},
         },
     )
@@ -110,7 +110,14 @@ def test_generate_distribution_t_track_long_window_eval_summarizes_proxy_gain(tm
     assert int(out["summary"]["improved_window_count"] or 0) >= 1
     assert float(out["summary"]["delta_plan_return_5d_proxy_mean"] or 0.0) > 0.0
     assert float(out["summary"]["negative_return_improved_rate"] or 0.0) > 0.0
+    assert "10d" in out["summary"]["by_horizon"]
+    stable_view = out["summary"]["by_trader_style"]["stable"]
+    assert stable_view["primary_horizon_days"] == 20
+    assert stable_view["adjusted_symbol_count"] == 2
+    assert "20d" in stable_view["by_horizon"]
     assert out["window_rows"][0]["symbol_rows"][0]["symbol"] == "AAA.SZ"
+    assert out["window_rows"][0]["symbol_rows"][0]["owner_trader"] == "stable"
+    assert out["window_rows"][0]["horizon_return_rows"]["5d"]["evaluated_symbol_count"] == 1
     assert (runtime_root / "research" / "distribution_t_track" / "distribution_t_track_long_window_eval_last.json").exists()
     assert any((runtime_root / "research" / "distribution_t_track" / "distribution_t_track_long_window_eval_history").glob("*.json"))
 

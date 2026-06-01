@@ -267,15 +267,55 @@ def _minute_30m_session_facts(
             "status": "skipped",
             "reason": "insufficient_index_minute_30m_session_bars",
             "bar_count": len(session),
+            "session_direction_state": "unknown",
+            "session_direction_confidence": 0.0,
+            "session_confirmation_state": "isolated",
             "facts_only": True,
             "no_behavior_change": True,
         }
+
+    session_open = _safe_float(session[0].get("open"))
+    session_close = _safe_float(session[-1].get("close"))
+    session_high = max(
+        [value for value in (_safe_float(row.get("high")) for row in session) if value is not None],
+        default=None,
+    )
+    session_low = min(
+        [value for value in (_safe_float(row.get("low")) for row in session) if value is not None],
+        default=None,
+    )
+
+    session_direction_state = "unknown"
+    session_direction_confidence = 0.0
+    if session_open is not None and session_open > 0.0 and session_close is not None and session_high is not None and session_low is not None:
+        session_return = float(session_close / session_open - 1.0)
+        session_range = float(session_high - session_low)
+        close_location = float((session_close - session_low) / session_range) if session_range > 0.0 else None
+        if close_location is not None and session_return <= -0.01 and close_location <= 0.35:
+            session_direction_state = "confirmed_down"
+            session_direction_confidence = 0.78
+        elif close_location is not None and session_return >= 0.01 and close_location >= 0.65:
+            session_direction_state = "confirmed_up"
+            session_direction_confidence = 0.78
+        else:
+            session_direction_state = "neutral"
+            session_direction_confidence = 0.42 if len(session) >= 8 else 0.35
+
+    if session_direction_state in {"confirmed_down", "confirmed_up"} and len(session) >= 8:
+        session_confirmation_state = "confirmed"
+    elif len(session) >= 4:
+        session_confirmation_state = "mixed"
+    else:
+        session_confirmation_state = "isolated"
 
     return {
         "status": "ready",
         "session_date": str(session[-1].get("date") or ""),
         "latest_trade_time": str(session[-1].get("trade_time") or ""),
         "bar_count": len(session),
+        "session_direction_state": session_direction_state,
+        "session_direction_confidence": float(session_direction_confidence),
+        "session_confirmation_state": session_confirmation_state,
         "continuous_session_facts_status": "retired",
         "retired_continuous_fields": [
             "session_return_30m",
@@ -575,6 +615,9 @@ def build_market_index_risk_facts(
             "amount.amount_percentile_60d",
             "index_minute_30m_read.session_facts.continuous_session_facts_status",
             "index_minute_30m_read.session_facts.retired_continuous_fields",
+            "index_minute_30m_read.session_facts.session_direction_state",
+            "index_minute_30m_read.session_facts.session_direction_confidence",
+            "index_minute_30m_read.session_facts.session_confirmation_state",
         ],
         "claim_boundary": (
             "facts-only 市场价格事实；第一阶段不写 latest/history/manifest，不接调度，"

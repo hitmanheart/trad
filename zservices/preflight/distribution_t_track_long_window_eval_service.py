@@ -35,6 +35,29 @@ DEFAULT_HISTORY_KEEP = 30
 DEFAULT_HORIZON_DAYS = 5
 DEFAULT_ENTRY_DELAY_DAYS = 1
 DEFAULT_MAX_WINDOWS = 120
+DEFAULT_HORIZON_DAY_SET: tuple[int, ...] = (5, 10, 20, 60)
+_TRADER_STYLE_HORIZON_CONTRACTS: dict[str, dict[str, Any]] = {
+    "stable": {
+        "primary_horizon_days": 20,
+        "style_horizon_days": [10, 20, 60],
+        "human_read": "偏中期利润保留",
+    },
+    "trend": {
+        "primary_horizon_days": 20,
+        "style_horizon_days": [10, 20, 60],
+        "human_read": "偏趋势延续",
+    },
+    "opportunistic": {
+        "primary_horizon_days": 10,
+        "style_horizon_days": [5, 10, 20],
+        "human_read": "偏机会窗口兑现",
+    },
+    "explorer": {
+        "primary_horizon_days": 20,
+        "style_horizon_days": [10, 20, 60],
+        "human_read": "偏修复确认后给时间",
+    },
+}
 
 
 def _coerce_float(value: Any) -> float | None:
@@ -61,6 +84,93 @@ def _append_unique(items: list[str], value: str) -> None:
     if not text or text in items:
         return
     items.append(text)
+
+
+def _horizon_key(horizon_days: int) -> str:
+    return f"{int(horizon_days)}d"
+
+
+def _normalize_horizon_day_set(primary_horizon_days: int) -> list[int]:
+    horizons = {
+        int(item)
+        for item in (DEFAULT_HORIZON_DAY_SET + (int(primary_horizon_days),))
+        if int(item) > 0
+    }
+    return sorted(horizons)
+
+
+def _resolve_owner_trader(*, baseline_signal: dict[str, Any], final_signal: dict[str, Any]) -> str:
+    for signal in (baseline_signal, final_signal):
+        if not isinstance(signal, dict):
+            continue
+        for key in ("owner_trader", "seat_id"):
+            trader = str(signal.get(key) or "").strip()
+            if trader:
+                return trader
+        source_traders = signal.get("source_traders")
+        if isinstance(source_traders, list):
+            for item in source_traders:
+                trader = str(item or "").strip()
+                if trader:
+                    return trader
+    return "unknown"
+
+
+def _safe_window_horizon_mean(values: dict[int, list[float | None]], *, horizon_days: int) -> float | None:
+    return _mean_or_none(values.get(int(horizon_days)) or [])
+
+
+def _build_trader_style_summary(
+    *,
+    trader_window_stats: dict[str, dict[str, Any]],
+    horizon_days_list: list[int],
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for trader, contract in _TRADER_STYLE_HORIZON_CONTRACTS.items():
+        stats = trader_window_stats.get(str(trader)) if isinstance(trader_window_stats.get(str(trader)), dict) else {}
+        primary_horizon_days = int(contract.get("primary_horizon_days") or 0)
+        style_horizon_days = [
+            int(item)
+            for item in list(contract.get("style_horizon_days") or [])
+            if int(item) in horizon_days_list
+        ]
+        baseline_lists = stats.get("baseline_returns_by_horizon") if isinstance(stats.get("baseline_returns_by_horizon"), dict) else {}
+        final_lists = stats.get("final_returns_by_horizon") if isinstance(stats.get("final_returns_by_horizon"), dict) else {}
+        delta_lists = stats.get("delta_returns_by_horizon") if isinstance(stats.get("delta_returns_by_horizon"), dict) else {}
+        improved_counts = stats.get("improved_counts_by_horizon") if isinstance(stats.get("improved_counts_by_horizon"), dict) else {}
+        evaluated_counts = stats.get("evaluated_counts_by_horizon") if isinstance(stats.get("evaluated_counts_by_horizon"), dict) else {}
+        by_horizon: dict[str, Any] = {}
+        for horizon_days in style_horizon_days:
+            horizon_key = _horizon_key(horizon_days)
+            baseline_values = baseline_lists.get(horizon_key) if isinstance(baseline_lists.get(horizon_key), list) else []
+            final_values = final_lists.get(horizon_key) if isinstance(final_lists.get(horizon_key), list) else []
+            delta_values = delta_lists.get(horizon_key) if isinstance(delta_lists.get(horizon_key), list) else []
+            evaluated_count = int(evaluated_counts.get(horizon_key) or 0)
+            improved_count = int(improved_counts.get(horizon_key) or 0)
+            by_horizon[horizon_key] = {
+                "evaluated_window_count": evaluated_count,
+                "improved_window_count": improved_count,
+                "improved_window_rate": (
+                    float(improved_count / evaluated_count) if evaluated_count > 0 else None
+                ),
+                "baseline_plan_return_proxy_mean": _mean_or_none(list(baseline_values)),
+                "final_plan_return_proxy_mean": _mean_or_none(list(final_values)),
+                "delta_plan_return_proxy_mean": _mean_or_none(list(delta_values)),
+            }
+        primary_horizon_key = _horizon_key(primary_horizon_days) if primary_horizon_days > 0 else ""
+        out[str(trader)] = {
+            "primary_horizon_days": primary_horizon_days,
+            "style_horizon_days": style_horizon_days,
+            "human_read": str(contract.get("human_read") or ""),
+            "affected_window_count": int(len(list(stats.get("affected_window_dates") or []))),
+            "adjusted_symbol_count": int(stats.get("adjusted_symbol_count") or 0),
+            "primary_horizon_key": primary_horizon_key,
+            "primary_horizon_read": (
+                dict(by_horizon.get(primary_horizon_key) or {}) if primary_horizon_key else {}
+            ),
+            "by_horizon": by_horizon,
+        }
+    return out
 
 
 def _resolve_costs() -> tuple[float, float]:
@@ -243,6 +353,7 @@ def generate_distribution_t_track_long_window_eval(
     out_hist_dir = output_root_path / "distribution_t_track_long_window_eval_history"
 
     commission, slippage = _resolve_costs()
+    horizon_days_list = _normalize_horizon_day_set(int(horizon_days))
     history_rows = _load_adjustment_history_rows(
         runtime_root=runtime_root_path,
         as_of_date=as_of_date,
@@ -250,10 +361,20 @@ def generate_distribution_t_track_long_window_eval(
     )
     day_cache: dict[str, pd.DataFrame] = {}
     available_days = _list_available_trade_days(repo_root_path)
+    future_return_cache: dict[tuple[str, str, int], float | None] = {}
     window_rows: list[dict[str, Any]] = []
     delta_returns: list[float | None] = []
     baseline_plan_returns: list[float | None] = []
     final_plan_returns: list[float | None] = []
+    by_horizon_baseline_plan_returns: dict[int, list[float | None]] = {item: [] for item in horizon_days_list}
+    by_horizon_final_plan_returns: dict[int, list[float | None]] = {item: [] for item in horizon_days_list}
+    by_horizon_delta_returns: dict[int, list[float | None]] = {item: [] for item in horizon_days_list}
+    by_horizon_improved_window_count: dict[int, int] = {item: 0 for item in horizon_days_list}
+    by_horizon_evaluated_window_count: dict[int, int] = {item: 0 for item in horizon_days_list}
+    by_horizon_symbol_eval_count: dict[int, int] = {item: 0 for item in horizon_days_list}
+    by_horizon_negative_return_hit_count: dict[int, int] = {item: 0 for item in horizon_days_list}
+    by_horizon_negative_return_improved_count: dict[int, int] = {item: 0 for item in horizon_days_list}
+    trader_window_stats: dict[str, dict[str, Any]] = {}
     replayed_window_count = 0
     actionable_window_count = 0
     improved_window_count = 0
@@ -289,43 +410,104 @@ def generate_distribution_t_track_long_window_eval(
 
         baseline_plan_total = 0.0
         final_plan_total = 0.0
+        baseline_plan_totals_by_horizon = {item: 0.0 for item in horizon_days_list}
+        final_plan_totals_by_horizon = {item: 0.0 for item in horizon_days_list}
+        window_horizon_symbol_count = {item: 0 for item in horizon_days_list}
+        window_horizon_negative_hit_count = {item: 0 for item in horizon_days_list}
+        window_horizon_negative_improved_count = {item: 0 for item in horizon_days_list}
+        window_trader_totals_by_horizon: dict[str, dict[int, dict[str, float]]] = {}
+        window_trader_adjusted_symbols: dict[str, set[str]] = {}
         window_symbol_rows: list[dict[str, Any]] = []
         for symbol in adjusted_symbols:
-            future_ret = _calc_symbol_future_return(
-                repo_root=repo_root_path,
-                symbol=symbol,
-                as_of_date=window_date,
-                horizon_days=int(horizon_days),
-                entry_delay_days=int(entry_delay_days),
-                commission=float(commission),
-                slippage=float(slippage),
-                day_cache=day_cache,
-                available_days=available_days,
+            baseline_signal = baseline_signals.get(symbol) if isinstance(baseline_signals.get(symbol), dict) else {}
+            final_signal = final_signals.get(symbol) if isinstance(final_signals.get(symbol), dict) else {}
+            baseline_target = float(_coerce_float((baseline_signal or {}).get("target_position")) or 0.0)
+            final_target = float(_coerce_float((final_signal or {}).get("target_position")) or 0.0)
+            owner_trader = _resolve_owner_trader(
+                baseline_signal=dict(baseline_signal or {}),
+                final_signal=dict(final_signal or {}),
             )
-            baseline_target = float(_coerce_float((baseline_signals.get(symbol) or {}).get("target_position")) or 0.0)
-            final_target = float(_coerce_float((final_signals.get(symbol) or {}).get("target_position")) or 0.0)
-            if future_ret is None:
-                continue
-            baseline_contrib = float(baseline_target * future_ret)
-            final_contrib = float(final_target * future_ret)
-            delta_contrib = float(final_contrib - baseline_contrib)
-            baseline_plan_total += baseline_contrib
-            final_plan_total += final_contrib
-            symbol_eval_count += 1
-            if future_ret < 0.0:
-                negative_return_hit_count += 1
-                if delta_contrib > 0.0:
-                    negative_return_improved_count += 1
-            window_symbol_rows.append(
-                {
-                    "symbol": symbol,
-                    "future_return_5d_after_fee": future_ret,
-                    "baseline_target_position": baseline_target,
-                    "final_target_position": final_target,
+            future_return_by_horizon: dict[str, float | None] = {}
+            contribution_by_horizon: dict[str, dict[str, Any]] = {}
+            has_any_future_return = False
+            for horizon_days_item in horizon_days_list:
+                cache_key = (window_date, symbol, int(horizon_days_item))
+                if cache_key not in future_return_cache:
+                    future_return_cache[cache_key] = _calc_symbol_future_return(
+                        repo_root=repo_root_path,
+                        symbol=symbol,
+                        as_of_date=window_date,
+                        horizon_days=int(horizon_days_item),
+                        entry_delay_days=int(entry_delay_days),
+                        commission=float(commission),
+                        slippage=float(slippage),
+                        day_cache=day_cache,
+                        available_days=available_days,
+                    )
+                future_ret = future_return_cache.get(cache_key)
+                horizon_key = _horizon_key(horizon_days_item)
+                future_return_by_horizon[horizon_key] = future_ret
+                if future_ret is None:
+                    contribution_by_horizon[horizon_key] = {
+                        "baseline_contribution": None,
+                        "final_contribution": None,
+                        "delta_contribution": None,
+                        "improved_vs_baseline": None,
+                    }
+                    continue
+                has_any_future_return = True
+                baseline_contrib = float(baseline_target * future_ret)
+                final_contrib = float(final_target * future_ret)
+                delta_contrib = float(final_contrib - baseline_contrib)
+                contribution_by_horizon[horizon_key] = {
                     "baseline_contribution": baseline_contrib,
                     "final_contribution": final_contrib,
                     "delta_contribution": delta_contrib,
                     "improved_vs_baseline": bool(delta_contrib > 0.0),
+                }
+                baseline_plan_totals_by_horizon[int(horizon_days_item)] += baseline_contrib
+                final_plan_totals_by_horizon[int(horizon_days_item)] += final_contrib
+                window_horizon_symbol_count[int(horizon_days_item)] += 1
+                by_horizon_symbol_eval_count[int(horizon_days_item)] += 1
+                if future_ret < 0.0:
+                    window_horizon_negative_hit_count[int(horizon_days_item)] += 1
+                    by_horizon_negative_return_hit_count[int(horizon_days_item)] += 1
+                    if delta_contrib > 0.0:
+                        window_horizon_negative_improved_count[int(horizon_days_item)] += 1
+                        by_horizon_negative_return_improved_count[int(horizon_days_item)] += 1
+                trader_horizon_stats = window_trader_totals_by_horizon.setdefault(str(owner_trader), {})
+                trader_horizon_stats.setdefault(
+                    int(horizon_days_item),
+                    {"baseline_total": 0.0, "final_total": 0.0},
+                )
+                trader_horizon_stats[int(horizon_days_item)]["baseline_total"] += baseline_contrib
+                trader_horizon_stats[int(horizon_days_item)]["final_total"] += final_contrib
+            primary_future_ret = future_return_by_horizon.get(_horizon_key(int(horizon_days)))
+            primary_contrib = contribution_by_horizon.get(_horizon_key(int(horizon_days))) if isinstance(contribution_by_horizon.get(_horizon_key(int(horizon_days))), dict) else {}
+            if primary_future_ret is not None:
+                baseline_plan_total += float(primary_contrib.get("baseline_contribution") or 0.0)
+                final_plan_total += float(primary_contrib.get("final_contribution") or 0.0)
+                symbol_eval_count += 1
+                if float(primary_future_ret) < 0.0:
+                    negative_return_hit_count += 1
+                    if float(primary_contrib.get("delta_contribution") or 0.0) > 0.0:
+                        negative_return_improved_count += 1
+            if not has_any_future_return:
+                continue
+            window_trader_adjusted_symbols.setdefault(str(owner_trader), set()).add(str(symbol))
+            window_symbol_rows.append(
+                {
+                    "symbol": symbol,
+                    "owner_trader": owner_trader,
+                    "future_return_5d_after_fee": primary_future_ret,
+                    "future_return_after_fee_by_horizon": future_return_by_horizon,
+                    "baseline_target_position": baseline_target,
+                    "final_target_position": final_target,
+                    "baseline_contribution": primary_contrib.get("baseline_contribution"),
+                    "final_contribution": primary_contrib.get("final_contribution"),
+                    "delta_contribution": primary_contrib.get("delta_contribution"),
+                    "contribution_by_horizon": contribution_by_horizon,
+                    "improved_vs_baseline": primary_contrib.get("improved_vs_baseline"),
                 }
             )
         if not window_symbol_rows:
@@ -339,6 +521,73 @@ def generate_distribution_t_track_long_window_eval(
         delta_returns.append(window_delta)
         baseline_plan_returns.append(float(baseline_plan_total))
         final_plan_returns.append(float(final_plan_total))
+        horizon_return_rows: dict[str, Any] = {}
+        for horizon_days_item in horizon_days_list:
+            if int(window_horizon_symbol_count[int(horizon_days_item)]) <= 0:
+                continue
+            horizon_key = _horizon_key(horizon_days_item)
+            baseline_total = float(baseline_plan_totals_by_horizon[int(horizon_days_item)])
+            final_total = float(final_plan_totals_by_horizon[int(horizon_days_item)])
+            delta_total = float(final_total - baseline_total)
+            by_horizon_baseline_plan_returns[int(horizon_days_item)].append(baseline_total)
+            by_horizon_final_plan_returns[int(horizon_days_item)].append(final_total)
+            by_horizon_delta_returns[int(horizon_days_item)].append(delta_total)
+            by_horizon_evaluated_window_count[int(horizon_days_item)] += 1
+            if delta_total > 0.0:
+                by_horizon_improved_window_count[int(horizon_days_item)] += 1
+            horizon_return_rows[horizon_key] = {
+                "evaluated_symbol_count": int(window_horizon_symbol_count[int(horizon_days_item)]),
+                "baseline_plan_return_proxy": baseline_total,
+                "final_plan_return_proxy": final_total,
+                "delta_plan_return_proxy": delta_total,
+                "improved_vs_baseline": bool(delta_total > 0.0),
+                "negative_return_hit_count": int(window_horizon_negative_hit_count[int(horizon_days_item)]),
+                "negative_return_improved_count": int(window_horizon_negative_improved_count[int(horizon_days_item)]),
+            }
+        owner_trader_rows: dict[str, Any] = {}
+        for trader, trader_horizon_totals in window_trader_totals_by_horizon.items():
+            trader_stats = trader_window_stats.setdefault(
+                str(trader),
+                {
+                    "affected_window_dates": set(),
+                    "adjusted_symbol_count": 0,
+                    "baseline_returns_by_horizon": {},
+                    "final_returns_by_horizon": {},
+                    "delta_returns_by_horizon": {},
+                    "improved_counts_by_horizon": {},
+                    "evaluated_counts_by_horizon": {},
+                },
+            )
+            affected_window_dates = trader_stats.get("affected_window_dates")
+            if isinstance(affected_window_dates, set):
+                affected_window_dates.add(window_date)
+            adjusted_symbol_set = window_trader_adjusted_symbols.get(str(trader)) or set()
+            trader_stats["adjusted_symbol_count"] = int(trader_stats.get("adjusted_symbol_count") or 0) + int(len(adjusted_symbol_set))
+            horizon_rows_by_trader: dict[str, Any] = {}
+            for horizon_days_item, trader_totals in trader_horizon_totals.items():
+                horizon_key = _horizon_key(horizon_days_item)
+                baseline_total = float(trader_totals.get("baseline_total") or 0.0)
+                final_total = float(trader_totals.get("final_total") or 0.0)
+                delta_total = float(final_total - baseline_total)
+                baseline_rows = trader_stats["baseline_returns_by_horizon"].setdefault(horizon_key, [])
+                final_rows = trader_stats["final_returns_by_horizon"].setdefault(horizon_key, [])
+                delta_rows = trader_stats["delta_returns_by_horizon"].setdefault(horizon_key, [])
+                baseline_rows.append(baseline_total)
+                final_rows.append(final_total)
+                delta_rows.append(delta_total)
+                trader_stats["evaluated_counts_by_horizon"][horizon_key] = int(trader_stats["evaluated_counts_by_horizon"].get(horizon_key) or 0) + 1
+                if delta_total > 0.0:
+                    trader_stats["improved_counts_by_horizon"][horizon_key] = int(trader_stats["improved_counts_by_horizon"].get(horizon_key) or 0) + 1
+                horizon_rows_by_trader[horizon_key] = {
+                    "baseline_plan_return_proxy": baseline_total,
+                    "final_plan_return_proxy": final_total,
+                    "delta_plan_return_proxy": delta_total,
+                    "improved_vs_baseline": bool(delta_total > 0.0),
+                }
+            owner_trader_rows[str(trader)] = {
+                "adjusted_symbol_count": int(len(adjusted_symbol_set)),
+                "horizon_return_rows": horizon_rows_by_trader,
+            }
         window_rows.append(
             {
                 "as_of_date": window_date,
@@ -351,6 +600,8 @@ def generate_distribution_t_track_long_window_eval(
                 "history_source_path": history_path,
                 "baseline_plan_path": baseline_path.as_posix(),
                 "final_plan_path": final_path.as_posix() if final_path is not None else "",
+                "horizon_return_rows": horizon_return_rows,
+                "owner_trader_rows": owner_trader_rows,
                 "symbol_rows": window_symbol_rows,
             }
         )
@@ -369,6 +620,7 @@ def generate_distribution_t_track_long_window_eval(
         "usage_boundary": "research_only",
         "evaluation_scope": {
             "horizon_days": int(horizon_days),
+            "horizon_day_set": horizon_days_list,
             "entry_delay_days": int(entry_delay_days),
             "max_windows": int(max_windows),
             "claim_boundary": "baseline_vs_final_candidate_proxy_only",
@@ -397,6 +649,56 @@ def generate_distribution_t_track_long_window_eval(
             "baseline_plan_return_5d_proxy_mean": _mean_or_none(baseline_plan_returns),
             "final_plan_return_5d_proxy_mean": _mean_or_none(final_plan_returns),
             "delta_plan_return_5d_proxy_mean": _mean_or_none(delta_returns),
+            "by_horizon": {
+                _horizon_key(horizon_days_item): {
+                    "evaluated_window_count": int(by_horizon_evaluated_window_count[int(horizon_days_item)]),
+                    "improved_window_count": int(by_horizon_improved_window_count[int(horizon_days_item)]),
+                    "improved_window_rate": (
+                        float(
+                            by_horizon_improved_window_count[int(horizon_days_item)]
+                            / by_horizon_evaluated_window_count[int(horizon_days_item)]
+                        )
+                        if int(by_horizon_evaluated_window_count[int(horizon_days_item)]) > 0
+                        else None
+                    ),
+                    "symbol_eval_count": int(by_horizon_symbol_eval_count[int(horizon_days_item)]),
+                    "negative_return_hit_count": int(by_horizon_negative_return_hit_count[int(horizon_days_item)]),
+                    "negative_return_improved_count": int(by_horizon_negative_return_improved_count[int(horizon_days_item)]),
+                    "negative_return_improved_rate": (
+                        float(
+                            by_horizon_negative_return_improved_count[int(horizon_days_item)]
+                            / by_horizon_negative_return_hit_count[int(horizon_days_item)]
+                        )
+                        if int(by_horizon_negative_return_hit_count[int(horizon_days_item)]) > 0
+                        else None
+                    ),
+                    "baseline_plan_return_proxy_mean": _safe_window_horizon_mean(
+                        by_horizon_baseline_plan_returns,
+                        horizon_days=int(horizon_days_item),
+                    ),
+                    "final_plan_return_proxy_mean": _safe_window_horizon_mean(
+                        by_horizon_final_plan_returns,
+                        horizon_days=int(horizon_days_item),
+                    ),
+                    "delta_plan_return_proxy_mean": _safe_window_horizon_mean(
+                        by_horizon_delta_returns,
+                        horizon_days=int(horizon_days_item),
+                    ),
+                }
+                for horizon_days_item in horizon_days_list
+            },
+            "by_trader_style": _build_trader_style_summary(
+                trader_window_stats={
+                    trader: {
+                        **dict(stats),
+                        "affected_window_dates": sorted(list(stats.get("affected_window_dates") or []))
+                        if isinstance(stats.get("affected_window_dates"), set)
+                        else list(stats.get("affected_window_dates") or []),
+                    }
+                    for trader, stats in trader_window_stats.items()
+                },
+                horizon_days_list=horizon_days_list,
+            ),
         },
         "window_rows": window_rows,
         "must_not_read_as": [

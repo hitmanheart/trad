@@ -22,6 +22,7 @@ from zservices.preflight.distribution_risk_shared_loader import (
     utc_now_iso,
     utc_now_stamp,
 )
+from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 
 SCHEMA_VERSION = "distribution_risk_fact_report_v1"
@@ -88,6 +89,10 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
         seen.add(item)
         out.append(item)
     return out
+
+
+def _safe_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
 
 
 def _resolve_runtime_payload_allow_single_underscore(
@@ -353,6 +358,92 @@ def _build_market_component(
     }
 
 
+def _build_intraday_confirmation_component(*, as_of_date: str, repo_root: Path) -> dict[str, Any]:
+    try:
+        market_facts = build_market_index_risk_facts(
+            as_of_date=str(as_of_date),
+            index_daily_dir=repo_root / "trad_data" / "unified" / "raw" / "index" / "daily",
+            index_minute_30m_dir=repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m",
+        )
+    except (OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        return {
+            "status": "degraded",
+            "as_of_date": str(as_of_date),
+            "score": None,
+            "confidence": 0.0,
+            "intraday_confirmation_state": "unknown",
+            "index_ready_count": 0,
+            "index_required_count": 4,
+            "source_path": "",
+            "reason": f"market_index_risk_facts_unavailable:{exc}",
+            "facts_only": True,
+            "no_behavior_change": True,
+        }
+
+    minute_read = _safe_dict(market_facts.get("index_minute_30m_read"))
+    index_facts = minute_read.get("index_facts") if isinstance(minute_read.get("index_facts"), dict) else {}
+    required_symbols = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
+    ready_count = 0
+    confirmed_down_count = 0
+    confirmed_up_count = 0
+    session_states: dict[str, str] = {}
+    session_trade_date = ""
+    for symbol in required_symbols:
+        payload = _safe_dict(index_facts.get(symbol))
+        session_facts = _safe_dict(payload.get("session_facts"))
+        state = str(session_facts.get("session_direction_state") or "unknown")
+        session_states[symbol] = state
+        if str(payload.get("status") or "") == "ready" and str(session_facts.get("status") or "") == "ready":
+            ready_count += 1
+            session_trade_date = str(session_facts.get("session_date") or session_trade_date)
+        if state == "confirmed_down":
+            confirmed_down_count += 1
+        elif state == "confirmed_up":
+            confirmed_up_count += 1
+
+    if ready_count < len(required_symbols):
+        confirmation_state = "mixed" if ready_count >= 2 else "isolated"
+        score = 36.0 if ready_count >= 2 else None
+        confidence = 0.44 if ready_count >= 2 else 0.0
+        reason = "index_minute_30m_coverage_partial"
+    elif confirmed_down_count >= 3 and confirmed_up_count == 0:
+        confirmation_state = "confirmed_risk_off"
+        score = 72.0
+        confidence = 0.78
+        reason = "index_minute_30m_broad_down_bias"
+    elif confirmed_up_count >= 3 and confirmed_down_count == 0:
+        confirmation_state = "confirmed_risk_on"
+        score = 68.0
+        confidence = 0.78
+        reason = "index_minute_30m_broad_up_bias"
+    elif confirmed_down_count >= 2 or confirmed_up_count >= 2:
+        confirmation_state = "mixed"
+        score = 45.0
+        confidence = 0.56
+        reason = "index_minute_30m_direction_mixed"
+    else:
+        confirmation_state = "isolated"
+        score = 22.0
+        confidence = 0.32
+        reason = "index_minute_30m_direction_isolated"
+
+    return {
+        "status": "ready" if ready_count == len(required_symbols) else "degraded",
+        "as_of_date": str(as_of_date),
+        "trade_date": session_trade_date or str(as_of_date),
+        "score": score,
+        "confidence": confidence,
+        "intraday_confirmation_state": confirmation_state,
+        "index_ready_count": ready_count,
+        "index_required_count": len(required_symbols),
+        "session_direction_states": session_states,
+        "source_path": str((repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m").as_posix()),
+        "reason": reason,
+        "facts_only": True,
+        "no_behavior_change": True,
+    }
+
+
 def _merge_fact_scores(
     *,
     structure_score: float | None,
@@ -397,6 +488,7 @@ def _build_fact_row(
     market_breadth_path: str | None,
     sector_payload: dict[str, Any] | None,
     sector_path: str | None,
+    intraday_confirmation_component: dict[str, Any] | None,
 ) -> dict[str, Any]:
     diagnostics = row.get("diagnostics") if isinstance(row.get("diagnostics"), dict) else {}
     structure_score = _coerce_float(row.get("structure_distribution_risk_score"))
@@ -424,6 +516,13 @@ def _build_fact_row(
             *list(market_component.get("hit_reasons") or []),
         ]
     )
+    intraday_state = (
+        str(intraday_confirmation_component.get("intraday_confirmation_state") or "")
+        if isinstance(intraday_confirmation_component, dict)
+        else ""
+    )
+    if intraday_state and intraday_state != "isolated":
+        hit_reasons = _dedup_keep_order([*hit_reasons, f"market_intraday_confirmation:{intraday_state}"])
     freshness_days = _coerce_float(diagnostics.get("freshness_days"))
     return {
         "schema_version": FACT_SCHEMA_VERSION,
@@ -437,6 +536,9 @@ def _build_fact_row(
         "structure_distribution_risk_score": structure_score,
         "dragon_tiger_sell_pressure_score": _coerce_float(dragon_tiger_component.get("score")),
         "market_confirmation_score": _coerce_float(market_component.get("score")),
+        "market_intraday_confirmation_score": _coerce_float(
+            intraday_confirmation_component.get("score") if isinstance(intraday_confirmation_component, dict) else None
+        ),
         "data_freshness": int(freshness_days) if freshness_days is not None else None,
         "research_only": True,
         "formal_use_allowed": False,
@@ -445,15 +547,32 @@ def _build_fact_row(
             "structure_trade_date": normalize_iso_date(row.get("source_trade_date") or row.get("as_of_date")),
             "dragon_tiger_trade_date": normalize_iso_date(dragon_tiger_component.get("trade_date")),
             "market_trade_date": normalize_iso_date(market_component.get("trade_date")),
+            "market_intraday_confirmation_trade_date": normalize_iso_date(
+                intraday_confirmation_component.get("trade_date") if isinstance(intraday_confirmation_component, dict) else None
+            ),
         },
         "metadata": {
             "fact_mode": "multi_source_research_only"
-            if dragon_tiger_component.get("score") is not None or market_component.get("score") is not None
+            if dragon_tiger_component.get("score") is not None
+            or market_component.get("score") is not None
+            or (isinstance(intraday_confirmation_component, dict) and intraday_confirmation_component.get("score") is not None)
             else "structure_only",
             "dragon_tiger_present": dragon_tiger_component.get("present"),
             "net_sell_strength": str(dragon_tiger_component.get("net_sell_strength") or ""),
             "high_position_context": str(dragon_tiger_component.get("high_position_context") or ""),
             "relative_isolation_check": str(market_component.get("relative_isolation_check") or ""),
+            "market_intraday_confirmation_state": str(
+                intraday_confirmation_component.get("intraday_confirmation_state") if isinstance(intraday_confirmation_component, dict) else ""
+            ),
+            "market_intraday_confirmation_reason": str(
+                intraday_confirmation_component.get("reason") if isinstance(intraday_confirmation_component, dict) else ""
+            ),
+            "market_intraday_confirmation_session_direction_states": (
+                dict(intraday_confirmation_component.get("session_direction_states") or {})
+                if isinstance(intraday_confirmation_component, dict)
+                and isinstance(intraday_confirmation_component.get("session_direction_states"), dict)
+                else {}
+            ),
             "stable_env_shadow_hint": str(market_component.get("stable_env_shadow_hint") or ""),
             "hit_reasons": hit_reasons,
         },
@@ -496,6 +615,10 @@ def generate_distribution_risk_fact_report(
         stem="sector_resonance_daily",
         as_of_date=target_date,
     )
+    intraday_confirmation_component = _build_intraday_confirmation_component(
+        as_of_date=target_date or "",
+        repo_root=repo_root_path,
+    )
     dragon_tiger_rows, dragon_tiger_path = _resolve_dragon_tiger_rows(
         repo_root=repo_root_path,
         as_of_date=target_date,
@@ -528,6 +651,7 @@ def generate_distribution_risk_fact_report(
             market_breadth_path=market_breadth_path,
             sector_payload=sector_payload,
             sector_path=sector_path,
+            intraday_confirmation_component=intraday_confirmation_component,
         )
 
     effective_date = normalize_iso_date(
@@ -564,6 +688,9 @@ def generate_distribution_risk_fact_report(
             ),
             "market_confirmation_ready_count": int(
                 sum(1 for fact in fact_map.values() if fact.get("market_confirmation_score") is not None)
+            ),
+            "market_intraday_confirmation_ready_count": int(
+                sum(1 for fact in fact_map.values() if fact.get("market_intraday_confirmation_score") is not None)
             ),
         },
         "missing_symbols": missing_symbols,

@@ -684,6 +684,45 @@
     - `environment_data_quality=insufficient`
     - `L2` 不参与强确认
 
+#### 6.2C-A `L2` 第二阶段候选增量：30 分钟指数风格 / 日内确认
+
+- 当前状态：
+  - 只登记为 `L2` 第二阶段候选增量；
+  - 不属于第一阶段必做项；
+  - 当前第一阶段 `L2` 仍保持“以日级 `market_breadth / sector_resonance / stable_env_shadow_summary` 为主”的口径。
+- 候选动机：
+  - `L2` 的 `relative_isolation_check` 要回答“这只票的走弱，更像个股单独出货，还是更像市场/风格一起退潮”；
+  - 对成长风格票，创业板指 vs 沪深300 这类日内风格差，可能提供额外的环境确认信息；
+  - 这类信息的职责是“描述当天环境”，不是“预测明天涨跌”。
+- 候选输入来源：
+  - 优先复用现有 `zservices/market_env/market_index_risk_facts_service.py` 的 30 分钟指数只读数据来源；
+  - 当前固定指数 universe 仍限于：
+    - `000300.SH`
+    - `000905.SH`
+    - `000852.SH`
+    - `399006.SZ`
+- 候选使用边界：
+  - 只允许作为 `L2` 的描述性环境 / 风格确认子项；
+  - 只允许输出 `weak / medium / strong` 或 `confirmed / mixed / isolated` 这类离散确认结果；
+  - 不允许恢复 `fix-rl-5` 已退役的连续 30 分钟预测特征；
+  - 不允许直接接入 RL observation / reward / action / label / serving；
+  - 不允许新建第二套 intraday 主链；
+  - 不允许单独主导 `risk_score` 或把单票直接推成 `critical`。
+- 与 `fix-rl-5` 的边界声明：
+  - `fix-rl-5` 已证明：30 分钟指数连续特征不适合继续作为 RL 预测器推进；
+  - 本候选增量若未来启用，也只用于 `fix-yj-1` 的 `L2` 描述性确认层；
+  - 人话：同一份数据，`RL 预测器` 这条路已经关掉；这里只有“环境描述器”这一种候选角色。
+- 推荐验证方式：
+  - 不先写进第一阶段主链；
+  - 先在 `Phase 5` 或后续只读回放里验证：
+    - 加入该候选后，`relative_isolation_check` 对“风格退潮 vs 个股出货”的区分是否更稳定；
+    - 是否真的减少误报，而不是只增加解释材料；
+  - 只有验证支持，才允许讨论进入 `L2` 正式口径；验证不支持则归档停用。
+- 当前结论：
+  - 建议正式登记为后续候选，避免遗忘；
+  - 但不建议在当前主闭环已跑通的阶段，把第一阶段 `L2` 从“纯日级确认层”直接升级成“日级 + 日内混合确认层”。
+  - `2026-06-01` 已把该候选接入 `distribution_risk_fact` 的 research-only 二阶段确认字段，当前只作为高置信日内环境确认输入，不接 RL / 订单 / 仓位主链。
+
 ### 6.3 输出建议
 
 - 推荐内部能力名：
@@ -1997,7 +2036,7 @@
 - `P1-M1` 长期出货风险事实链：`部分实施（L0/L1/L2 最小 research-only 合成已落地；尚未做长窗校准、全市场扫描与正式接线）`
 - `P2-T1` `T轨` 盘前修订研究：`部分实施（research-only final_candidate + adjustment latest/history + 最小长窗代理评估 + history backfill runner 已落地）`
 - `P2-S1` `S轨` selector 研究：`部分实施（最小 research-only compare + soft downweight 对照 + 120窗 backfill 聚合 + Phase 5 soft downweight 优先读法 已落地）`
-- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；当前已从纸面阻断进入“具备首轮 stable+trend 隔离实验执行与结果承接骨架”的状态，但尚未实际跑首轮隔离训练）`
+- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；2026-05-31 已在 scheduler_iofast 完成首轮 stable+trend 真实隔离训练，当前 result readout 已进入 ready_for_manual_expansion_discussion / ready_for_manual_result_review，且两条 trader 的隔离边界检查均为 preserved）`
 - `P2-D1` `D轨` 下游研究：`部分实施（最小 research-only held/exit compare + backfill runner + Phase 5 长窗优先读法 + medium 持仓 reduce_hint/observe_only 解释层收口 + formal pre-review 已落地；brief / review_case_pack / RL研究专项 / 人工审核中心 pending 提示已接入；已具备长窗正向 research-only 证据，但仍未进入正式执行链）`
 - `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；formal_pre_review 已接入 trading_plan_brief / review_case_pack / 人工审核中心 pending 提示；TRADER_PLAN_EXPORT 已补 formal_active pre-review + 人工签出护栏；09:00 research-only 自动调度已接线；formal_active 自动放行制度仍未实施）`
   - `2026-05-31` 已继续落地：
@@ -2040,6 +2079,18 @@
       - 人话：
         - 现在 `09:00` 会自动补一轮 research-only 的 `T轨` 修订留痕；
         - 但不会重跑全链，也不会自动把 `default` 切到 `final`
+    - `2026-05-31` 已完成一次真实正式目录 `formal_candidate` 受控执行：
+      - 入口：
+        - `docker compose exec -T app sh -lc "cd /app && python tools/run_distribution_t_track_adjustment_once.py --repo-root . --runtime-root runtime_data --plan-root reports/trader_plans --as-of-date 2026-05-28 --distribution-risk-fact-path runtime_data/distribution_risk_fact_history/2026-05-27__20260530T213201Z.json --usage-boundary formal_candidate --refresh-brief"`
+      - 实际结果：
+        - `status = baseline_only`
+        - `adjustment_status = baseline_only`
+        - `distribution_risk_fact_snapshot_path = runtime_data/distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-28__20260531T044039Z.json`
+        - `default_plan_path_after_apply = reports/trader_plans/2026-05-28/trading_plan_baseline.json`
+        - `trading_plan_brief_last.json` 已同步刷新
+      - 当前结论：
+        - 已验证真实正式目录下，`formal_candidate` 在“无调整日”仍按预期 fail-closed 到 `baseline`
+        - 不会误切 `default = final`
     - 当前仍未做：
       - `09:00` 自动正式签出（`formal_candidate / formal_active` 的自动放行制度）
       - 正式签出制度本身
@@ -2051,10 +2102,10 @@
 
 ## 14. 下一步建议
 
-- 当前更推荐继续推进 `P3-M1 / P2-R1 / P2-D1`，不要回头重做 `Phase 0 / P4-M1 / P4-M2 / P4-M3` 已完成项。
+- 当前更推荐继续推进 `P3-M1 / P2-R1 / P2-D1` 的后续人工复核与边界决策，不要回头重做 `Phase 0 / P4-M1 / P4-M2 / P4-M3` 已完成项。
 - 推荐顺序：
-  - 先进入 `P3-M1` 的 `T轨` 正式化前复核，因为 `T轨` 已具备 `120` 窗正向 research-only 证据，且现在已有专门的 pre-review 只读产物可承接；
+  - 先继续 `P3-M1` 的人工正式签出口径设计与边界确认，因为 `T轨` 已完成真实正式目录 `formal_candidate` 受控执行，但 `formal_active` 自动放行制度仍未建立；
   - `P2-D1` 的解释层收口与 formal pre-review 已完成首版，后续只建议在人工正式复核时作为只读证据输入，不建议直接接 held / exit 执行链；
-  - `P2-R1` 当前已具备 no-write ablation 代理读板、isolated training spec review、isolated runtime / writer skeleton、手动 isolated training launcher 与 isolated training result readout；下一步更偏向“若用户继续显式批准，则在 scheduler_iofast 跑首轮 stable+trend 隔离对照并看结果读板”，而不是继续只做 latest 覆盖率导出；
+  - `P2-R1` 当前已完成首轮 `stable + trend` 真实隔离训练；下一步更偏向人工结果复核、是否扩圈讨论、以及是否需要第二轮特征/预算迭代，而不是继续只做 latest 覆盖率导出；
   - `S轨` 已从单纯剔除扩展到 research-only soft downweight 对照，下一步更偏向复核长窗 soft downweight 的真实收益改善是否足以支持后续 formal_candidate 方案设计。
 - 仍不推荐直接改成“早上 `09:00` 全链首次生成正式计划”。
