@@ -73,6 +73,137 @@ def _resolve_payload(
     return _safe_dict(payload), str(path or "")
 
 
+def _coerce_int(value: Any) -> int | None:
+    try:
+        if value is None or value == "":
+            return None
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed
+
+
+def _resolve_completed_run_payload(
+    *,
+    isolated_output_root: Path,
+    as_of_date: str | None,
+) -> tuple[dict[str, Any], str]:
+    target_date = normalize_iso_date(as_of_date)
+    stem = "distribution_r_track_isolated_training_run"
+    completed_items: list[tuple[str, dict[str, Any]]] = []
+    seen_run_ids: set[str] = set()
+
+    def _maybe_add(path: Path) -> None:
+        payload = _safe_dict(try_read_json(path))
+        if not payload or str(payload.get("status") or "") != "completed":
+            return
+        payload_date = normalize_iso_date(payload.get("as_of_date"))
+        if target_date and payload_date != target_date:
+            return
+        run_id = str(payload.get("run_id") or "").strip()
+        key = run_id or path.as_posix()
+        if key in seen_run_ids:
+            return
+        seen_run_ids.add(key)
+        completed_items.append((path.as_posix(), payload))
+
+    history_dirs: list[Path] = []
+    for path in [isolated_output_root / f"{stem}_history", *isolated_output_root.rglob(f"{stem}_history")]:
+        if path.exists() and path.is_dir() and path not in history_dirs:
+            history_dirs.append(path)
+    for history_dir in history_dirs:
+        for path in sorted(history_dir.glob("*.json")):
+            _maybe_add(path)
+    last_paths: list[Path] = []
+    for path in [isolated_output_root / f"{stem}_last.json", *isolated_output_root.rglob(f"{stem}_last.json")]:
+        if path.exists() and path not in last_paths:
+            last_paths.append(path)
+    for last_path in last_paths:
+        _maybe_add(last_path)
+
+    if not completed_items:
+        payload, path = _resolve_payload(
+            input_root=isolated_output_root,
+            stem=stem,
+            as_of_date=as_of_date,
+        )
+        return payload, path
+
+    if len(completed_items) == 1:
+        return completed_items[0][1], completed_items[0][0]
+
+    merged_paths = [item[0] for item in completed_items]
+    merged_payload = dict(completed_items[-1][1])
+    merged_results_by_trader: dict[str, list[dict[str, Any]]] = {}
+    requested_traders: list[str] = []
+
+    def _append_requested(trader: str) -> None:
+        trader_name = str(trader or "").strip()
+        if trader_name and trader_name not in requested_traders:
+            requested_traders.append(trader_name)
+
+    for _, payload in completed_items:
+        for trader in _safe_list(payload.get("requested_traders")):
+            _append_requested(str(trader))
+        for trader, trader_node_raw in _safe_dict(payload.get("results_by_trader")).items():
+            trader_name = str(trader or "").strip()
+            if not trader_name:
+                continue
+            _append_requested(trader_name)
+            trader_nodes = merged_results_by_trader.setdefault(trader_name, [])
+            trader_node = _safe_dict(trader_node_raw)
+            repeat_nodes = _safe_list(trader_node.get("runs"))
+            nodes = repeat_nodes if repeat_nodes else [trader_node]
+            dedupe_index = {
+                (
+                    _coerce_int(item.get("seed"))
+                    if _coerce_int(item.get("seed")) is not None
+                    else str(item.get("run_id") or item.get("manifest_path") or "")
+                ): idx
+                for idx, item in enumerate(trader_nodes)
+            }
+            for node_raw in nodes:
+                node = _safe_dict(node_raw)
+                dedupe_key = (
+                    _coerce_int(node.get("seed"))
+                    if _coerce_int(node.get("seed")) is not None
+                    else str(node.get("run_id") or node.get("manifest_path") or "")
+                )
+                existing_idx = dedupe_index.get(dedupe_key)
+                if existing_idx is None:
+                    dedupe_index[dedupe_key] = len(trader_nodes)
+                    trader_nodes.append(node)
+                else:
+                    trader_nodes[existing_idx] = node
+
+    merged_payload["requested_traders"] = requested_traders
+    merged_payload["results_by_trader"] = {}
+    for trader in requested_traders:
+        nodes = list(merged_results_by_trader.get(trader) or [])
+        nodes.sort(
+            key=lambda item: (
+                _coerce_int(item.get("seed")) is None,
+                _coerce_int(item.get("seed")) or 0,
+                str(item.get("run_id") or ""),
+            )
+        )
+        if not nodes:
+            continue
+        if len(nodes) == 1:
+            merged_payload["results_by_trader"][trader] = dict(nodes[0])
+            continue
+        latest = dict(nodes[-1])
+        latest["repeat_runs_planned"] = int(len(nodes))
+        latest["seed_list"] = [
+            int(seed)
+            for seed in (_coerce_int(item.get("seed")) for item in nodes)
+            if seed is not None
+        ]
+        latest["runs"] = nodes
+        merged_payload["results_by_trader"][trader] = latest
+    return merged_payload, "|".join(merged_paths)
+
+
 def _normalize_path(path: Any) -> str:
     return str(path or "").strip().replace("\\", "/")
 
@@ -324,9 +455,8 @@ def generate_distribution_r_track_isolated_training_result_readout(
         stem="distribution_r_track_isolated_training_spec_review",
         as_of_date=target_date,
     )
-    run_payload, run_path = _resolve_payload(
-        input_root=isolated_output_root_path,
-        stem="distribution_r_track_isolated_training_run",
+    run_payload, run_path = _resolve_completed_run_payload(
+        isolated_output_root=isolated_output_root_path,
         as_of_date=target_date,
     )
     preflight = _safe_dict(spec_review_payload.get("shadow_run_preflight_readiness"))

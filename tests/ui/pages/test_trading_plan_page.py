@@ -10,9 +10,18 @@ from zui.pages.trading_plan_page import (
     TradingPlanPage,
     _build_distribution_plan_adjustment_readout,
     _build_distribution_t_track_formal_pre_review_readout,
+    _build_final_plan_summary_rows,
     _build_opening_overview_readout,
     _build_same_day_workflow_plan_compare_readout,
     _build_today_workflow_plan_status,
+    _humanize_distribution_usage_boundary,
+    _humanize_breadth_signal,
+    _humanize_market_environment_label,
+    _humanize_raw_layer_account_mode,
+    _humanize_sector_resonance,
+    _humanize_sector_state_code,
+    _load_current_holdings_readout,
+    _resolve_next_trading_day_for_display,
 )
 
 
@@ -85,6 +94,161 @@ def test_trading_plan_page_availability_probe_does_not_import_generator() -> Non
         assert page._check_services_availability() is True
 
     mock_find.assert_called_once_with("zservices.trading.trading_plan_generation_service")
+
+
+def test_trading_plan_page_user_facing_boundary_copy_is_human_readable() -> None:
+    assert _humanize_distribution_usage_boundary("research_only") == "research_only（只做研究对照，不切正式入口）"
+    assert _humanize_distribution_usage_boundary("formal_candidate") == "formal_candidate（正式候选，仍需复核）"
+    assert _humanize_distribution_usage_boundary("formal_active") == "formal_active（允许切正式入口，仍需签出与执行端检查）"
+
+
+def test_trading_plan_page_raw_layer_account_mode_is_explained() -> None:
+    assert _humanize_raw_layer_account_mode("shared_virtual_account_same_total_asset") == "共享100000对照视角"
+    assert _humanize_raw_layer_account_mode("") == "N/A"
+
+
+def test_trading_plan_page_market_summary_copy_is_human_readable() -> None:
+    assert _humanize_market_environment_label("未知", status="success") == "已生成（标签缺失）"
+    assert _humanize_breadth_signal("YELLOW") == "YELLOW（2个来源偏强，1个来源分歧）"
+    assert _humanize_sector_resonance(0.3) == "0.30（偏弱）"
+    assert _humanize_sector_state_code("retired") == "retired（旧状态码已退役，不再作为主读法）"
+
+
+def test_trading_plan_page_workflow_history_does_not_repeat_current_summaries() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch.object(page, "_load_workflow_plans_index", return_value=[]),
+        patch.object(page, "_render_trade_gate_pre_execution_summary") as mock_gate,
+        patch.object(page, "_render_latest_stock_selection_summary") as mock_selection,
+    ):
+        page._render_workflow_history_section()
+
+    assert not mock_gate.called
+    assert not mock_selection.called
+
+
+def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snap = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-05-28",
+                "status": "ok",
+                "cash": 59214.26,
+                "current_portfolio_value": 100050.26,
+                "positions": {
+                    "601991.SH": {
+                        "shares": 3400.0,
+                        "seat_holdings": [
+                            {
+                                "owner_trader": "stable",
+                                "shares_total": 3400.0,
+                                "sellable_shares": 3400.0,
+                                "avg_cost": 7.0014,
+                            }
+                        ],
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    out = _load_current_holdings_readout()
+
+    assert out["status"] == "ok"
+    assert out["as_of_date"] == "2026-05-28"
+    assert out["row_count"] == 1
+    assert out["updated_at"] != "更新时间缺失"
+    assert out["rows"][0]["symbol"] == "601991.SH"
+    assert out["rows"][0]["owner_trader"] == "stable"
+
+
+def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> None:
+    rows = _build_final_plan_summary_rows(
+        {
+            "signals": [
+                {"symbol": "601991.SH", "target_position": 0.25, "owner_trader": "stable"},
+                {"symbol": "688981.SH", "target_position": 0.0, "owner_trader": "explorer"},
+            ],
+            "trading_plan": {
+                "orders": [
+                    {"symbol": "601991.SH", "action": "REDUCE", "value": 12000.0, "owner_trader": "stable"},
+                    {"symbol": "600000.SH", "action": "NEW", "value": 8000.0, "owner_trader": "trend"},
+                ]
+            },
+        }
+    )
+
+    keyed = {str(row["symbol"]): row for row in rows}
+    assert keyed["601991.SH"]["action"] == "减仓"
+    assert keyed["601991.SH"]["target_position"] == 0.25
+    assert keyed["600000.SH"]["action"] == "新建仓"
+    assert keyed["688981.SH"]["action"] == "观察"
+
+
+def test_build_final_plan_summary_rows_keeps_stock_name_column() -> None:
+    rows = _build_final_plan_summary_rows(
+        {
+            "signals": [{"symbol": "601991.SH", "target_position": 0.25, "owner_trader": "stable"}],
+            "trading_plan": {"orders": []},
+        }
+    )
+
+    assert "name" in rows[0]
+    assert "quantity" in rows[0]
+
+
+def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:
+    page = TradingPlanPage()
+    grouped = page._group_orders_by_action([{"symbol": "000725.SZ", "action": "buy"}])
+    assert len(grouped["NEW"]) == 1
+    assert grouped["HOLD"] == []
+
+
+def test_resolve_next_trading_day_for_display_uses_calendar() -> None:
+    class _StubCalendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:  # noqa: ANN001
+            assert start_date == "2026-05-29"
+            assert end_date == "2026-06-11"
+            return ["2026-05-29", "2026-06-01"]
+
+    with patch("zservices.trading.calendar_service.get_calendar_service", return_value=_StubCalendar()):
+        assert _resolve_next_trading_day_for_display("2026-05-28") == "2026-05-29"
+
+
+def test_build_view_plan_from_raw_plan_sets_display_date_from_next_trading_day() -> None:
+    raw_plan = {
+        "plan_metadata": {"as_of_date": "2026-05-28", "generated_at": "2026-05-30T19:41:14+00:00"},
+        "trading_plan": {"orders": []},
+        "signals": [],
+        "diagnostics": {},
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page._load_review_memory_snapshot", return_value={}),
+        patch("zui.pages.trading_plan_page._load_strategy_quality_snapshot", return_value={}),
+        patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-05-29"),
+    ):
+        from zui.pages.trading_plan_page import _build_view_plan_from_raw_plan
+
+        view = _build_view_plan_from_raw_plan(
+            as_of_date="2026-05-28",
+            raw_plan=raw_plan,
+            plan_path="reports/trader_plans/2026-05-28/trading_plan_default.json",
+        )
+
+    assert view["date"] == "2026-05-28"
+    assert view["display_date"] == "2026-05-29"
+    assert view["source_as_of_date"] == "2026-05-28"
 
 
 def _make_price_frame(*, start: float, returns: list[float]) -> object:
@@ -781,8 +945,44 @@ def test_build_same_day_workflow_plan_compare_readout_uses_default_as_legacy_bas
     assert out["available"] is True
     assert out["baseline_exists"] is True
     assert out["baseline_source_role"] == "default_alias"
+    assert out["compare_target_label"] == "final"
     keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
     assert ("降到0", "002407.SZ") in keyed
+
+
+def test_build_same_day_workflow_plan_compare_readout_marks_default_compare_when_final_missing(
+    tmp_path: Path,
+) -> None:
+    date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
+    date_dir.mkdir(parents=True, exist_ok=True)
+    baseline_payload = {
+        "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+        "signals": [{"symbol": "002407.SZ", "target_position": 0.3}],
+        "trading_plan": {"orders": [{"symbol": "002407.SZ"}], "total_value": 30000.0},
+    }
+    default_payload = {
+        "plan_metadata": {"generated_at": "2026-05-30T09:00:00+08:00"},
+        "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
+        "trading_plan": {"orders": [], "total_value": 0.0},
+    }
+    (date_dir / "trading_plan_baseline.json").write_text(
+        json.dumps(baseline_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    (date_dir / "trading_plan_default.json").write_text(
+        json.dumps(default_payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    out = _build_same_day_workflow_plan_compare_readout(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        plan_date="2026-05-30",
+        adjustment_payload=None,
+    )
+
+    assert out["compare_target_label"] == "default"
+    keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
+    assert ("在default里降到0", "002407.SZ") in keyed
 
 
 def test_build_same_day_workflow_plan_compare_readout_does_not_treat_default_equal_final_as_baseline(
@@ -879,8 +1079,8 @@ def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_form
 
     mock_pre_review.assert_called_once_with(as_of_date="2026-05-30")
     metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
-    assert ("推荐边界", "formal_candidate") in metric_calls
-    assert ("formal_candidate_ready", "true") in metric_calls
+    assert ("推荐边界", "formal_candidate（正式候选，仍需复核）") in metric_calls
+    assert ("正式候选可用", "true") in metric_calls
 
 
 def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_path: Path) -> None:
@@ -1000,6 +1200,7 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
         patch("zui.pages.trading_plan_page._load_market_breadth_crosscheck_for_display", return_value={}),
         patch("zui.pages.trading_plan_page._load_stable_env_shadow_summary_for_display", return_value={}),
         patch("zui.pages.trading_plan_page._load_sector_env_validation_for_display", return_value={}),
+        patch.object(page, "_render_current_holdings_vs_plan_section") as mock_holdings_plan,
         patch.object(page, "_render_opening_overview") as mock_overview,
         patch.object(page, "_render_distribution_plan_adjustment_summary") as mock_adjustment,
         patch.object(page, "_render_pending_research_sections") as mock_pending_research,
@@ -1008,6 +1209,7 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
         mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
         page._render_plan(full_plan)
 
+    mock_holdings_plan.assert_called_once_with(full_plan)
     mock_overview.assert_called_once()
     mock_adjustment.assert_called_once_with(plan_date="2026-05-05")
     mock_pending_research.assert_called_once()

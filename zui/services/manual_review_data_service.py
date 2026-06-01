@@ -455,7 +455,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 )
             )
 
-    # 9) T轨 formal pre-review：已具备进入 formal_candidate 的人工复核条件
+    # 9) T轨 formal pre-review：09:00 自动入口已接线；这里只保留手动入口复核提示
     t_track_pre_review = _read_json(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST)
     if isinstance(t_track_pre_review, dict) and t_track_pre_review:
         review = (
@@ -475,7 +475,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             items.append(
                 ManualReviewItem(
                     item_id=distribution_t_track_formal_pre_review_item_id(t_track_pre_review),
-                    title="T轨 formal pre-review 待人工签出复核",
+                    title="T轨 formal pre-review（手动入口复核提示）",
                     status="pending",
                     severity="warning",
                     updated_at_utc=updated,

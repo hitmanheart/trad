@@ -454,3 +454,95 @@ def test_run_distribution_r_track_isolated_training_allows_repeat_runs_after_mul
     seed_list = [int(item["extra_metadata"]["seed"]) for item in captured_calls if item["trader_type"] == "stable"]
     assert seed_list == [42, 1042]
     assert "distribution_r_track_isolated_training ok" in captured
+
+
+def test_run_distribution_r_track_isolated_training_allows_incremental_subset_after_multi_trader_review(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = cast(Any, _load_module())
+    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    runtime_root = tmp_path / "runtime_data"
+    captured_calls: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(
+        module,
+        "generate_distribution_r_track_isolated_training_spec_review",
+        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+    )
+    monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
+    (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    ).parent.mkdir(parents=True, exist_ok=True)
+    (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    ).write_text(
+        json.dumps(
+            {
+                "status": "ready_for_manual_multi_trader_review",
+                "review_summary": {
+                    "review_status": "ready_for_manual_multi_trader_review",
+                    "ready_for_expansion_discussion": False,
+                },
+                "first_pass_result_summary": {
+                    "completed_traders": ["stable", "trend", "opportunistic", "explorer"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    def _fake_run(**kwargs: Any) -> dict[str, Any]:
+        captured_calls.append(dict(kwargs))
+        trader_type = str(kwargs["trader_type"])
+        runtime_dir = Path(str(kwargs["extra_metadata"]["runtime_dir"]))
+        seed = int(kwargs["extra_metadata"]["seed"])
+        manifest_path = runtime_dir / "training_runs" / f"rl_{trader_type}_{seed}" / "manifest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(
+            json.dumps(_completed_manifest(trader_type=trader_type), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return {
+            "success": True,
+            "run_id": f"rl_{trader_type}_{seed}",
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": (runtime_dir / "training_history.json").as_posix(),
+            "training_mode": "scratch",
+            "promotion_decision": {"decision": "keep_incumbent"},
+            "evidence_gate": {"passed": True},
+            "quality_gate": {"passed": True},
+        }
+
+    monkeypatch.setattr(module, "run_scheduled_trader_rl_training_job", _fake_run)
+
+    exit_code = module.main(
+        [
+            "--as-of-date",
+            "2026-05-30",
+            "--runtime-root",
+            str(runtime_root),
+            "--isolated-output-root",
+            str(isolated_root),
+            "--trader-types",
+            "opportunistic",
+            "--allow-expansion",
+            "--seed",
+            "1042",
+        ]
+    )
+    captured = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["trader_type"] == "opportunistic"
+    assert int(captured_calls[0]["extra_metadata"]["seed"]) == 1042
+    assert "distribution_r_track_isolated_training ok" in captured

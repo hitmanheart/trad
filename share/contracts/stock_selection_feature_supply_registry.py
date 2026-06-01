@@ -554,8 +554,8 @@ _LGBM_V6_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatureSupplySpec, ...] = (
             ("market_env_prob_trend_up", "5类概率之一：趋势上行概率。"),
             ("market_env_prob_trend_down", "5类概率之一：趋势下行概率。"),
             ("market_env_prob_neutral", "5类概率之一：中性/震荡概率。"),
-            ("market_env_probability_top1", "概率分布最大值，用于判断状态是否清晰。"),
-            ("market_env_probability_top2_margin", "Top1 与 Top2 差距，用于判断状态置信边界。"),
+            ("market_env_probability_top1", "5类概率分布最大值；仅作兼容摘要，不代表两轴业务置信。"),
+            ("market_env_probability_top2_margin", "5类 Top1 与 Top2 差距；仅作兼容边界，正式行为优先读两轴组合置信。"),
             ("market_env_probability_entropy", "概率熵，用于判断状态是否分散。"),
             ("market_env_probability_missing_flag", "概率缺失显式标记；缺失不得静默退回标签市场。"),
         )

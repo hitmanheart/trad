@@ -45,7 +45,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--candidate-objective",
         default=None,
-        choices=[None, "probability_flatness_penalty_v1", "rsi_5d_change_feature_slimming_v1"],
+        choices=[
+            None,
+            "probability_flatness_penalty_v1",
+            "rsi_5d_change_feature_slimming_v1",
+            "direction_axis_kline_label_mapping_v1",
+        ],
         help="显式 shadow-only 候选目标；不填则复用普通 dry-run。",
     )
     parser.add_argument(

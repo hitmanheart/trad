@@ -34,6 +34,8 @@ D1_MARKET_ENV_PROBABILITY_CORE_FEATURE_NAMES: tuple[str, ...] = (
     "market_env_prob_trend_up",
     "market_env_prob_trend_down",
     "market_env_prob_neutral",
+    # Compatibility diagnostics across all five labels. Business confidence is the
+    # direction+volatility two-axis read in market_env_confidence.
     "market_env_probability_top1",
     "market_env_probability_top2_margin",
     "market_env_probability_entropy",
@@ -144,6 +146,7 @@ def build_market_env_axis_probability_read(
     if sum(distribution.values()) <= 0.0:
         return {
             "probability_axis_read_version": "market_env_probability_axis_read_v1",
+            "probability_confidence_semantics": "direction_volatility_axis_combined",
             "probability_distribution": dict(distribution),
             "probability_market_top1": "",
             "probability_market_top1_probability": 0.0,
@@ -151,11 +154,16 @@ def build_market_env_axis_probability_read(
             "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
             "probability_direction_top1": "",
             "probability_direction_top1_probability": 0.0,
+            "probability_direction_confidence": 0.0,
             "probability_direction_top2_margin": 0.0,
             "probability_volatility_top1": "",
             "probability_volatility_top1_probability": 0.0,
+            "probability_volatility_confidence": 0.0,
             "probability_volatility_top2_margin": 0.0,
             "probability_combined_state": "",
+            "probability_combined_confidence": 0.0,
+            "probability_combined_margin": 0.0,
+            "probability_axis_uncertain": True,
             "business_read": "direction_axis_plus_volatility_axis",
         }
     legacy_ranked = _rank_probability_items(distribution)
@@ -171,20 +179,32 @@ def build_market_env_axis_probability_read(
         if direction_top1 and volatility_top1
         else ""
     )
+    direction_confidence = float(direction.get("top1_probability") or 0.0)
+    volatility_confidence = float(volatility.get("top1_probability") or 0.0)
+    direction_margin = float(direction.get("top2_margin") or 0.0)
+    volatility_margin = float(volatility.get("top2_margin") or 0.0)
+    combined_confidence = float(min(direction_confidence, volatility_confidence)) if combined_state else 0.0
+    combined_margin = float(min(direction_margin, volatility_margin)) if combined_state else 0.0
     return {
         "probability_axis_read_version": "market_env_probability_axis_read_v1",
+        "probability_confidence_semantics": "direction_volatility_axis_combined",
         "probability_distribution": dict(distribution),
         "probability_market_top1": legacy_top1,
         "probability_market_top1_probability": float(legacy_top1_probability),
         "probability_market_top2_margin": float(max(0.0, legacy_top1_probability - legacy_top2_probability)),
         "probability_market_top2_margin_scope": "legacy_cross_axis_five_label_compatibility",
         "probability_direction_top1": direction_top1,
-        "probability_direction_top1_probability": float(direction.get("top1_probability") or 0.0),
-        "probability_direction_top2_margin": float(direction.get("top2_margin") or 0.0),
+        "probability_direction_top1_probability": direction_confidence,
+        "probability_direction_confidence": direction_confidence,
+        "probability_direction_top2_margin": direction_margin,
         "probability_volatility_top1": volatility_top1,
-        "probability_volatility_top1_probability": float(volatility.get("top1_probability") or 0.0),
-        "probability_volatility_top2_margin": float(volatility.get("top2_margin") or 0.0),
+        "probability_volatility_top1_probability": volatility_confidence,
+        "probability_volatility_confidence": volatility_confidence,
+        "probability_volatility_top2_margin": volatility_margin,
         "probability_combined_state": combined_state,
+        "probability_combined_confidence": combined_confidence,
+        "probability_combined_margin": combined_margin,
+        "probability_axis_uncertain": bool(combined_confidence < 0.65 or combined_margin < 0.10),
         "business_read": "direction_axis_plus_volatility_axis",
     }
 
@@ -234,6 +254,7 @@ def build_market_env_probability_observation_features(
     if not bool(include_axis_candidates):
         return np.asarray(values, dtype=float)
 
+    axis_read = build_market_env_axis_probability_read(distribution)
     trend_direction = str(market_trend_direction or "").strip().lower()
     volatility_state = str(market_volatility_state or "").strip().lower()
     trend_score = {"upward": 1.0, "sideways": 0.0, "downward": -1.0}.get(trend_direction, 0.0)
@@ -253,6 +274,9 @@ def build_market_env_probability_observation_features(
         confidence = float(market_env_confidence or 0.0)
     except (TypeError, ValueError, OverflowError):
         confidence = 0.0
+    axis_confidence = _safe_probability_float(axis_read.get("probability_combined_confidence"))
+    if axis_confidence is not None:
+        confidence = float(axis_confidence)
     values.extend(
         [
             float(trend_score),

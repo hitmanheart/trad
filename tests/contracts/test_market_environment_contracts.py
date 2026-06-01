@@ -72,6 +72,13 @@ class TestMarketEnvironmentEnumContract:
         assert read["probability_direction_top1"] == "trend_down"
         assert read["probability_volatility_top1"] == "high_volatility"
         assert read["probability_combined_state"] == "trend_down+high_volatility"
+        assert read["probability_confidence_semantics"] == "direction_volatility_axis_combined"
+        assert float(read["probability_combined_confidence"]) == pytest.approx(
+            min(float(read["probability_direction_confidence"]), float(read["probability_volatility_confidence"]))
+        )
+        assert float(read["probability_combined_margin"]) == pytest.approx(
+            min(float(read["probability_direction_top2_margin"]), float(read["probability_volatility_top2_margin"]))
+        )
         assert float(read["probability_volatility_top2_margin"]) > 0.0
 
 

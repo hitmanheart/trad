@@ -145,6 +145,9 @@ def _try_get_market_env_evidence(
                 "probability_direction_top1_probability": float(
                     axis_read.get("probability_direction_top1_probability") or 0.0
                 ),
+                "probability_direction_confidence": float(
+                    axis_read.get("probability_direction_confidence") or 0.0
+                ),
                 "probability_direction_top2_margin": float(
                     axis_read.get("probability_direction_top2_margin") or 0.0
                 ),
@@ -152,11 +155,25 @@ def _try_get_market_env_evidence(
                 "probability_volatility_top1_probability": float(
                     axis_read.get("probability_volatility_top1_probability") or 0.0
                 ),
+                "probability_volatility_confidence": float(
+                    axis_read.get("probability_volatility_confidence") or 0.0
+                ),
                 "probability_volatility_top2_margin": float(
                     axis_read.get("probability_volatility_top2_margin") or 0.0
                 ),
                 "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
-                "confidence": float(cached_row.get("market_env_confidence") or 0.0),
+                "probability_combined_confidence": float(
+                    axis_read.get("probability_combined_confidence") or 0.0
+                ),
+                "probability_combined_margin": float(axis_read.get("probability_combined_margin") or 0.0),
+                "probability_axis_uncertain": bool(axis_read.get("probability_axis_uncertain")),
+                "confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
+                "confidence_semantics": "direction_volatility_axis_combined",
+                "legacy_cross_axis_confidence": float(
+                    cached_row.get("market_env_legacy_cross_axis_confidence")
+                    or cached_row.get("market_env_confidence")
+                    or 0.0
+                ),
                 "probability_distribution": probability_distribution,
                 "volatility_state": str(cached_row.get("market_volatility_state") or ""),
                 "trend_direction": str(cached_row.get("market_trend_direction") or ""),
@@ -279,14 +296,25 @@ def _try_get_market_env_evidence(
             "probability_direction_top1_probability": float(
                 axis_read.get("probability_direction_top1_probability") or 0.0
             ),
+            "probability_direction_confidence": float(axis_read.get("probability_direction_confidence") or 0.0),
             "probability_direction_top2_margin": float(axis_read.get("probability_direction_top2_margin") or 0.0),
             "probability_volatility_top1": str(axis_read.get("probability_volatility_top1") or ""),
             "probability_volatility_top1_probability": float(
                 axis_read.get("probability_volatility_top1_probability") or 0.0
             ),
+            "probability_volatility_confidence": float(axis_read.get("probability_volatility_confidence") or 0.0),
             "probability_volatility_top2_margin": float(axis_read.get("probability_volatility_top2_margin") or 0.0),
             "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
-            "confidence": float(state.confidence),
+            "probability_combined_confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
+            "probability_combined_margin": float(axis_read.get("probability_combined_margin") or 0.0),
+            "probability_axis_uncertain": bool(axis_read.get("probability_axis_uncertain")),
+            "confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
+            "confidence_semantics": "direction_volatility_axis_combined",
+            "legacy_cross_axis_confidence": float(
+                getattr(state, "legacy_cross_axis_confidence", None)
+                or axis_read.get("probability_market_top1_probability")
+                or 0.0
+            ),
             "probability_distribution": prob,
             "volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
             "trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),

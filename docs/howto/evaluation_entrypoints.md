@@ -416,7 +416,7 @@
         - `manifest::market_state_slice_diagnostics_by_trader`
           - 先看 `val -> 20d / 60d -> by_market_env_probability_top1`
           - 再看 `val -> 20d / 60d -> by_market_env_probability_confidence_bucket`
-          - 人话：看排序改善是不是只集中在某个概率市场 Top1 或某个置信桶里，避免把旧标签市场当正式切片。
+          - 人话：看排序改善是不是只集中在某个方向/波动两轴组合、两轴组合置信桶或五标签 Top1 兼容摘要里，避免把旧标签市场当正式切片。
         - `stock_selector_quality_repair_last.json::retrain_result`
           - 也会透传上述两类字段，方便直接在 repair 总表里比对同批实验
     - 周度汇总：`docker compose exec -T app sh -lc "cd /app && python tools/build_stock_selection_quality_weekly_rollup.py"`

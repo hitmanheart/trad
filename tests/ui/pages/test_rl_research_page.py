@@ -169,7 +169,7 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 "recommended_usage_boundary": "formal_candidate",
                 "formal_candidate_ready": True,
                 "manual_signoff_required": True,
-                "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+                "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件；当前 09:00 scheduler-only formal_active 自动入口已固定接线，人工签出提示只服务手动受控入口。",
                 "formal_active_ready": False,
                 "candidate_preview_status": "ready",
                 "candidate_preview_adjustment_status": "final_generated_formal_candidate",
@@ -184,7 +184,7 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
                 "formal_active_scheduler_human_read": "当前 09:00 自动任务已固定走 scheduler-only formal_active 入口；若 pre-review 或边界护栏不满足，执行端仍会自动降级。",
                 "blocking_reasons": "-",
                 "thresholds_text": "window_count>=120",
-                "next_actions": ["保留人工签出，禁止自动 formal_active 放行"],
+                "next_actions": ["09:00 自动入口已接上；人工签出提示只服务手动受控入口。"],
             }
         ],
         "rl_input_boundary": {

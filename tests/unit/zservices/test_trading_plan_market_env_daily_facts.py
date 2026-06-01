@@ -49,8 +49,49 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.Mon
     assert out["probability_direction_top1"] == "trend_up"
     assert out["probability_volatility_top1"] == "low_volatility"
     assert out["probability_combined_state"] == "trend_up+low_volatility"
+    assert out["confidence_semantics"] == "direction_volatility_axis_combined"
+    assert out["confidence"] == pytest.approx(2 / 3)
+    assert out["legacy_cross_axis_confidence"] == 0.88
     assert probability_distribution["trend_up"] == 0.70
     assert "legacy_environment" not in out
     assert "risk_level" not in out
     assert out["model_version"] == "market_env_v_active_01"
     assert out["processing_time_ms"] == 0.0
+
+
+def test_market_env_behavior_gate_uses_two_axis_confidence() -> None:
+    from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
+
+    allowed = evaluate_market_env_behavior_gate(
+        {
+            "status": "success",
+            "probability_distribution": {
+                "high_volatility": 0.05,
+                "low_volatility": 0.10,
+                "trend_up": 0.70,
+                "trend_down": 0.05,
+                "neutral": 0.10,
+            },
+        }
+    )
+    assert allowed["allowed"] is True
+    assert allowed["probability_top2_margin_scope"] == "direction_volatility_axis_combined"
+    assert allowed["confidence"] == pytest.approx(2 / 3)
+
+    blocked = evaluate_market_env_behavior_gate(
+        {
+            "status": "success",
+            "probability_distribution": {
+                "high_volatility": 0.55,
+                "low_volatility": 0.03,
+                "trend_up": 0.21,
+                "trend_down": 0.20,
+                "neutral": 0.01,
+            },
+        }
+    )
+    assert blocked["allowed"] is False
+    assert blocked["reason"] == "market_env_low_confidence_noop"
+    axis_read = blocked.get("probability_axis_read") or {}
+    assert axis_read.get("combined_state") == "trend_up+high_volatility"
+    assert float(axis_read.get("combined_confidence") or 0.0) < 0.65

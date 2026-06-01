@@ -48,7 +48,12 @@ def _parse_probability_distribution(value: Any) -> dict[str, float]:
 def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[str, Any]:
     payload = evidence if isinstance(evidence, dict) else {}
     status = str(payload.get("status") or "").strip().lower()
-    confidence = _safe_float(payload.get("confidence") or payload.get("market_env_confidence"))
+    confidence = _safe_float(
+        payload.get("probability_combined_confidence")
+        or payload.get("market_env_axis_combined_confidence")
+        or payload.get("confidence")
+        or payload.get("market_env_confidence")
+    )
     distribution = _parse_probability_distribution(
         payload.get("probability_distribution")
         or payload.get("market_env_probability_distribution")
@@ -58,10 +63,13 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
     axis_read: dict[str, Any] = {}
     if distribution:
         axis_read = build_market_env_axis_probability_read(distribution)
-        top2_margin = _safe_float(axis_read.get("probability_market_top2_margin"))
+        confidence = _safe_float(axis_read.get("probability_combined_confidence"))
+        top2_margin = _safe_float(axis_read.get("probability_combined_margin"))
     else:
         top2_margin = _safe_float(
-            payload.get("probability_top2_margin")
+            payload.get("probability_combined_margin")
+            or payload.get("market_env_axis_combined_margin")
+            or payload.get("probability_top2_margin")
             or payload.get("market_env_probability_top2_margin")
         )
 
@@ -72,16 +80,21 @@ def evaluate_market_env_behavior_gate(evidence: dict[str, Any] | None) -> dict[s
         "confidence": confidence,
         "probability_top2_margin": top2_margin,
         "probability_top2_margin_scope": (
-            str(axis_read.get("probability_market_top2_margin_scope") or "")
+            "direction_volatility_axis_combined"
             if axis_read
-            else "legacy_cross_axis_five_label_compatibility"
+            else str(payload.get("confidence_semantics") or "direction_volatility_axis_combined")
         ),
         "probability_axis_read": {
             "direction_top1": axis_read.get("probability_direction_top1"),
+            "direction_confidence": axis_read.get("probability_direction_confidence"),
             "direction_top2_margin": axis_read.get("probability_direction_top2_margin"),
             "volatility_top1": axis_read.get("probability_volatility_top1"),
+            "volatility_confidence": axis_read.get("probability_volatility_confidence"),
             "volatility_top2_margin": axis_read.get("probability_volatility_top2_margin"),
             "combined_state": axis_read.get("probability_combined_state"),
+            "combined_confidence": axis_read.get("probability_combined_confidence"),
+            "combined_margin": axis_read.get("probability_combined_margin"),
+            "axis_uncertain": axis_read.get("probability_axis_uncertain"),
         } if axis_read else {},
         "min_confidence": float(MIN_BEHAVIOR_CONFIDENCE),
         "min_probability_top2_margin": float(MIN_BEHAVIOR_TOP2_MARGIN),

@@ -116,3 +116,41 @@ def test_train_market_env_shadow_dry_run_cli_accepts_rsi_slimming_profile(monkey
     assert isinstance(meta, dict)
     assert meta["candidate_objective"] == "rsi_5d_change_feature_slimming_v1"
     assert meta["model_feature_profile"] == "index_core_v5_no_rsi_5d_change_shadow"
+
+
+def test_train_market_env_shadow_dry_run_cli_accepts_direction_axis_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = importlib.import_module("tools.diagnostics.train_market_env_shadow_dry_run")
+
+    captured: dict[str, object] = {}
+
+    def _fake_run_market_env_shadow_training_dry_run(**kwargs: Any) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "success": True,
+            "status": "completed",
+            "job_id": "shadow_demo",
+            "version_id": "shadow_v1",
+            "run_dir": "runtime_data/tmp/market_env_shadow_training/runs/shadow_demo",
+            "manifest_path": "runtime_data/tmp/market_env_shadow_training/runs/shadow_demo/manifest.json",
+            "model_path": "runtime_data/tmp/market_env_shadow_training/models/shadow_demo/shadow_v1.pkl",
+            "formal_latest_written": False,
+            "formal_history_written": False,
+            "active_pointer_updated": False,
+            "daily_facts_written": False,
+        }
+
+    monkeypatch.setattr(
+        module,
+        "run_market_env_shadow_training_dry_run",
+        _fake_run_market_env_shadow_training_dry_run,
+    )
+
+    rc = module.main(["--candidate-objective", "direction_axis_kline_label_mapping_v1"])
+
+    assert rc == 0
+    meta = captured["extra_metadata"]
+    assert isinstance(meta, dict)
+    assert meta["candidate_objective"] == "direction_axis_kline_label_mapping_v1"
+    assert meta["model_feature_profile"] == "index_core_v5"

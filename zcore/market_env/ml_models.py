@@ -576,9 +576,9 @@ class KMeansTransformerModel(IMarketEnvModel):
             # Transformer预测（若未训练/数据不足，则退回到 KMeans soft 概率）
             #
             # Why:
-            # - The old one-hot fallback makes downstream "confidence" look like 1.0 almost always,
-            #   which is misleading for ops/risk gating (especially when only KMeans is available).
-            # - Soft probs derived from distances are deterministic and give more realistic confidence.
+            # - The old one-hot fallback makes downstream probabilities look like 1.0 almost always.
+            # - Soft probs derived from distances are deterministic; business confidence is computed
+            #   later from the two-axis MarketEnv read, not from the five-label max alone.
             if self.transformer is not None and len(processed_features) >= self.config.sequence_length:
                 transformer_probs = self._predict_transformer(processed_features)
             else:

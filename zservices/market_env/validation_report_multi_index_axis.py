@@ -5456,6 +5456,590 @@ def _downtrend_boundary_shadow_candidate_id(boundary_family: str) -> str:
     return "other_low_volatility_probability_boundary_readonly"
 
 
+def _direction_axis_label_from_probability_row(row: pd.Series) -> str:
+    direction_labels = ("trend_up", "trend_down", "neutral")
+    values = {
+        "trend_up": _safe_float(row.get("market_env_prob_trend_up")),
+        "trend_down": _safe_float(row.get("market_env_prob_trend_down")),
+        "neutral": _safe_float(row.get("market_env_prob_neutral")),
+    }
+    finite_values = {label: value for label, value in values.items() if value is not None}
+    if finite_values and float(sum(finite_values.values())) > 0.0:
+        return str(max(finite_values.items(), key=lambda item: (float(item[1]), str(item[0])))[0])
+
+    axis_state = str(row.get("market_env_axis_combined_state") or "").strip()
+    axis_direction = axis_state.split("+", 1)[0] if "+" in axis_state else axis_state
+    if axis_direction in direction_labels:
+        return axis_direction
+
+    distribution = _parse_probability_distribution(row.get("market_env_probability_distribution_json"))
+    if distribution is None:
+        distribution = _parse_probability_distribution(row.get("probability_distribution"))
+    if not distribution:
+        return "unknown"
+    normalized: dict[str, float] = {label: 0.0 for label in direction_labels}
+    for label, probability in distribution.items():
+        normalized_label = _normalize_env_label(label)
+        if normalized_label in normalized:
+            normalized[normalized_label] = float(normalized.get(normalized_label, 0.0) + float(probability))
+    if float(sum(normalized.values())) <= 0.0:
+        return "unknown"
+    return str(max(normalized.items(), key=lambda item: (float(item[1]), str(item[0])))[0])
+
+
+def _build_direction_axis_kline_proxy(frame: pd.DataFrame, config: ValidationConfig) -> pd.Series:
+    if "close" not in frame.columns:
+        return pd.Series(["unknown"] * len(frame), index=frame.index, dtype="object")
+    close = pd.to_numeric(frame["close"], errors="coerce")
+    ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
+    ma_mid = close.rolling(config.trend_mid_ma, min_periods=config.trend_mid_ma).mean()
+    ma_long = close.rolling(config.trend_long_ma, min_periods=config.trend_long_ma).mean()
+    ma_mid_slope = ma_mid - ma_mid.shift(config.trend_slope_days)
+    ret_short = close.pct_change(config.trend_short_ma, fill_method=None)
+    distance_to_ma_short = close / ma_short - 1.0
+
+    labels: list[str] = []
+    for idx in range(len(frame)):
+        close_value = _safe_float(close.iloc[idx])
+        short_value = _safe_float(ma_short.iloc[idx])
+        mid_value = _safe_float(ma_mid.iloc[idx])
+        long_value = _safe_float(ma_long.iloc[idx])
+        slope_value = _safe_float(ma_mid_slope.iloc[idx]) or 0.0
+        ret_value = _safe_float(ret_short.iloc[idx]) or 0.0
+        distance_value = _safe_float(distance_to_ma_short.iloc[idx]) or 0.0
+        if all(value is not None for value in (close_value, short_value, mid_value, long_value)):
+            if short_value > mid_value > long_value and close_value >= short_value and slope_value > 0.0:
+                labels.append("trend_up")
+                continue
+            if short_value < mid_value < long_value and close_value <= short_value and slope_value < 0.0:
+                labels.append("trend_down")
+                continue
+        if abs(distance_value) <= 0.03 and abs(ret_value) <= float(config.calm_return_abs_cap):
+            labels.append("neutral")
+            continue
+        labels.append("neutral")
+    return pd.Series(labels, index=frame.index, dtype="object")
+
+
+def _direction_axis_future_match_series(
+    labels: pd.Series,
+    returns: pd.Series,
+    *,
+    neutral_abs_return: float,
+) -> pd.Series:
+    label_values = labels.astype(str)
+    ret_values = pd.to_numeric(returns, errors="coerce")
+    out = pd.Series(np.nan, index=labels.index, dtype="object")
+    up_mask = label_values.eq("trend_up") & ret_values.notna()
+    down_mask = label_values.eq("trend_down") & ret_values.notna()
+    neutral_mask = label_values.eq("neutral") & ret_values.notna()
+    out.loc[up_mask] = ret_values.loc[up_mask] > float(neutral_abs_return)
+    out.loc[down_mask] = ret_values.loc[down_mask] < -float(neutral_abs_return)
+    out.loc[neutral_mask] = ret_values.loc[neutral_mask].abs() <= float(neutral_abs_return)
+    return out
+
+
+def _direction_axis_match_rate(values: pd.Series) -> float | None:
+    numeric = pd.to_numeric(values, errors="coerce").dropna()
+    return float(numeric.mean()) if not numeric.empty else None
+
+
+def _summarize_direction_axis_read(
+    frame: pd.DataFrame,
+    *,
+    label_column: str,
+    proxy_column: str,
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    if frame.empty or label_column not in frame.columns:
+        return {
+            "sample_count": 0,
+            "label_distribution": {},
+            "trailing_kline_direction_match_rate": None,
+            "future_direction_match_rates_validation_only": {},
+        }
+    labels = frame[label_column].astype(str)
+    proxy = frame[proxy_column].astype(str) if proxy_column in frame.columns else pd.Series("", index=frame.index)
+    known_mask = labels.isin(["trend_up", "trend_down", "neutral"])
+    work = frame.loc[known_mask].copy()
+    labels = labels.loc[known_mask]
+    proxy = proxy.loc[known_mask]
+    future_rates: dict[str, float | None] = {}
+    future_thresholds = {5: 0.005, 10: 0.01, 20: 0.02}
+    for horizon in config.future_horizons:
+        column = f"future_{int(horizon)}d_return"
+        if column not in work.columns:
+            future_rates[f"future_{int(horizon)}d_direction_match_rate"] = None
+            continue
+        match = _direction_axis_future_match_series(
+            labels,
+            work[column],
+            neutral_abs_return=float(future_thresholds.get(int(horizon), min(0.03, 0.001 * int(horizon)))),
+        )
+        future_rates[f"future_{int(horizon)}d_direction_match_rate"] = _direction_axis_match_rate(match)
+
+    rows_by_label: list[dict[str, Any]] = []
+    for label in ("trend_up", "trend_down", "neutral"):
+        subset = work.loc[labels.eq(label)]
+        if subset.empty:
+            continue
+        item: dict[str, Any] = {
+            "label": label,
+            "sample_count": int(len(subset)),
+            "trailing_kline_direction_match_rate": float(proxy.loc[subset.index].eq(label).mean()),
+        }
+        future_20_column = "future_20d_return"
+        if future_20_column in subset.columns:
+            match_20 = _direction_axis_future_match_series(
+                pd.Series([label] * len(subset), index=subset.index),
+                subset[future_20_column],
+                neutral_abs_return=0.02,
+            )
+            item["future_20d_direction_match_rate_validation_only"] = _direction_axis_match_rate(match_20)
+            future_20 = pd.to_numeric(subset[future_20_column], errors="coerce").dropna()
+            item["future_20d_return_mean_validation_only"] = float(future_20.mean()) if not future_20.empty else None
+        rows_by_label.append(item)
+
+    return {
+        "sample_count": int(len(work)),
+        "label_distribution": _distribution(labels),
+        "trailing_kline_direction_match_rate": float(labels.eq(proxy).mean()) if len(work) else None,
+        "future_direction_match_rates_validation_only": future_rates,
+        "by_label": rows_by_label,
+    }
+
+
+def _build_direction_axis_shadow_candidate_review(
+    *,
+    frames_by_symbol: dict[str, pd.DataFrame],
+    report: dict[str, Any],
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    rows: list[pd.DataFrame] = []
+    by_index: list[dict[str, Any]] = []
+    for symbol, frame in frames_by_symbol.items():
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            continue
+        work = frame.copy()
+        source = (
+            work["market_env_prediction_source"].astype(str)
+            if "market_env_prediction_source" in work.columns
+            else pd.Series([""] * len(work), index=work.index, dtype="object")
+        )
+        if source.ne("").any():
+            work = work.loc[source.eq("model_predict_proba")].copy()
+        if work.empty:
+            continue
+        work["formal_direction_axis_label"] = work.apply(_direction_axis_label_from_probability_row, axis=1)
+        work["kline_direction_axis_shadow_label"] = _build_direction_axis_kline_proxy(work, config)
+        work["index_symbol"] = str(symbol)
+        for horizon in config.future_horizons:
+            column = f"future_{int(horizon)}d_return"
+            if column not in work.columns:
+                continue
+            threshold = {5: 0.005, 10: 0.01, 20: 0.02}.get(
+                int(horizon),
+                min(0.03, 0.001 * int(horizon)),
+            )
+            work[f"formal_future_{int(horizon)}d_direction_match_validation_only"] = (
+                _direction_axis_future_match_series(
+                    work["formal_direction_axis_label"],
+                    work[column],
+                    neutral_abs_return=float(threshold),
+                )
+            )
+            work[f"candidate_future_{int(horizon)}d_direction_match_validation_only"] = (
+                _direction_axis_future_match_series(
+                    work["kline_direction_axis_shadow_label"],
+                    work[column],
+                    neutral_abs_return=float(threshold),
+                )
+            )
+        rows.append(work)
+        formal = _summarize_direction_axis_read(
+            work,
+            label_column="formal_direction_axis_label",
+            proxy_column="kline_direction_axis_shadow_label",
+            config=config,
+        )
+        candidate = _summarize_direction_axis_read(
+            work,
+            label_column="kline_direction_axis_shadow_label",
+            proxy_column="kline_direction_axis_shadow_label",
+            config=config,
+        )
+        by_index.append(
+            {
+                "index_symbol": str(symbol),
+                "sample_count": int(len(work)),
+                "formal_direction_read": formal,
+                "shadow_candidate_read": candidate,
+                "formal_vs_candidate_agreement_rate": (
+                    formal.get("trailing_kline_direction_match_rate")
+                ),
+            }
+        )
+
+    if not rows:
+        return {
+            "review_version": "direction_axis_shadow_candidate_review_v1",
+            "status": "no_data",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "sample_count": 0,
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "model_training_change",
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+
+    merged = pd.concat(rows, ignore_index=True)
+    formal_overall = _summarize_direction_axis_read(
+        merged,
+        label_column="formal_direction_axis_label",
+        proxy_column="kline_direction_axis_shadow_label",
+        config=config,
+    )
+    candidate_overall = _summarize_direction_axis_read(
+        merged,
+        label_column="kline_direction_axis_shadow_label",
+        proxy_column="kline_direction_axis_shadow_label",
+        config=config,
+    )
+    formal_future_20 = (
+        formal_overall.get("future_direction_match_rates_validation_only") or {}
+    ).get("future_20d_direction_match_rate")
+    candidate_future_20 = (
+        candidate_overall.get("future_direction_match_rates_validation_only") or {}
+    ).get("future_20d_direction_match_rate")
+    future_20_delta = (
+        float(candidate_future_20) - float(formal_future_20)
+        if _safe_float(candidate_future_20) is not None and _safe_float(formal_future_20) is not None
+        else None
+    )
+    candidate_state_alignment = _safe_float(candidate_overall.get("trailing_kline_direction_match_rate"))
+    formal_state_alignment = _safe_float(formal_overall.get("trailing_kline_direction_match_rate"))
+    recommended_next_step = (
+        "候选方向读法只提高当前状态解释，不提高未来方向验证；先设计 shadow-only 训练/标签对照，不得接正式消费者。"
+    )
+    status = "candidate_observing"
+    if (
+        future_20_delta is not None
+        and future_20_delta > 0.05
+        and formal_state_alignment is not None
+        and candidate_state_alignment is not None
+        and candidate_state_alignment > formal_state_alignment
+    ):
+        status = "candidate_promising_for_shadow_experiment"
+        recommended_next_step = (
+            "可进入 shadow-only 训练/标签对照设计；仍不得改正式模型、active pointer、RL、交易或 Team Gate。"
+        )
+
+    return {
+        "review_version": "direction_axis_shadow_candidate_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": int(len(merged)),
+        "candidate_id": "direction_axis_kline_proxy_shadow_v1",
+        "candidate_definition": {
+            "label_source": "same_day_or_past_kline_direction_proxy",
+            "uses_future_data_for_label": False,
+            "rules": [
+                "trend_up: MA20 > MA60 > MA120 且 close >= MA20 且 MA60 近20日斜率 > 0",
+                "trend_down: MA20 < MA60 < MA120 且 close <= MA20 且 MA60 近20日斜率 < 0",
+                "其他情况: neutral",
+            ],
+        },
+        "baseline_formal_direction_read": formal_overall,
+        "shadow_candidate_read": candidate_overall,
+        "candidate_minus_formal": {
+            "trailing_kline_direction_match_rate_delta": (
+                float(candidate_state_alignment) - float(formal_state_alignment)
+                if candidate_state_alignment is not None and formal_state_alignment is not None
+                else None
+            ),
+            "future_20d_direction_match_rate_delta_validation_only": future_20_delta,
+        },
+        "by_index": by_index,
+        "future_fields_usage": "validation_only_not_same_day_classification",
+        "acceptance_before_any_training_change": {
+            "minimum_sample_count": 400,
+            "candidate_future_20d_match_delta_floor": 0.05,
+            "must_improve_current_state_alignment": True,
+            "requires_shadow_only_manifest": True,
+        },
+        "recommended_next_step": recommended_next_step,
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "model_training_change",
+            "formal_label_mapping_change",
+            "rl_observation_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+        "source_reviews": {
+            "market_env_axis_accuracy_priority_review": (
+                report.get("market_env_axis_accuracy_priority_review") or {}
+            ).get("review_version"),
+            "trend_axis_semantic_mismatch_window_review": (
+                report.get("trend_axis_semantic_mismatch_window_review") or {}
+            ).get("review_version"),
+        },
+    }
+
+
+def _build_confidence_improvement_feasibility_review(
+    *,
+    frames_by_symbol: dict[str, pd.DataFrame],
+    report: dict[str, Any],
+    config: ValidationConfig,
+) -> dict[str, Any]:
+    rows: list[pd.DataFrame] = []
+    for symbol, frame in frames_by_symbol.items():
+        if not isinstance(frame, pd.DataFrame) or frame.empty:
+            continue
+        work = frame.copy()
+        source = (
+            work["market_env_prediction_source"].astype(str)
+            if "market_env_prediction_source" in work.columns
+            else pd.Series([""] * len(work), index=work.index, dtype="object")
+        )
+        if source.ne("").any():
+            work = work.loc[source.eq("model_predict_proba")].copy()
+        if work.empty:
+            continue
+        work["index_symbol"] = str(symbol)
+        work["formal_direction_axis_label"] = work.apply(_direction_axis_label_from_probability_row, axis=1)
+        work["kline_direction_axis_shadow_label"] = _build_direction_axis_kline_proxy(work, config)
+        work["direction_axis_trailing_match"] = work["formal_direction_axis_label"].eq(
+            work["kline_direction_axis_shadow_label"]
+        )
+        for column, fallback in (
+            ("market_env_axis_combined_confidence", "market_env_confidence"),
+            ("market_env_direction_confidence", "market_env_confidence"),
+            ("market_env_direction_top2_margin", "market_env_axis_combined_margin"),
+            ("market_env_volatility_confidence", "market_env_confidence"),
+        ):
+            if column not in work.columns and fallback in work.columns:
+                work[column] = work[fallback]
+            if column in work.columns:
+                work[column] = pd.to_numeric(work[column], errors="coerce")
+        for horizon in config.future_horizons:
+            future_col = f"future_{int(horizon)}d_return"
+            if future_col not in work.columns:
+                continue
+            threshold = {5: 0.005, 10: 0.01, 20: 0.02}.get(
+                int(horizon),
+                min(0.03, 0.001 * int(horizon)),
+            )
+            work[f"future_{int(horizon)}d_direction_match_validation_only"] = (
+                _direction_axis_future_match_series(
+                    work["formal_direction_axis_label"],
+                    work[future_col],
+                    neutral_abs_return=float(threshold),
+                )
+            )
+        rows.append(work)
+
+    if not rows:
+        return {
+            "review_version": "confidence_improvement_feasibility_review_v1",
+            "status": "no_data",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "formal_consumers": [],
+            "ready_for_formal_promotion": False,
+            "must_not_read_as": [
+                "confidence_threshold_change",
+                "model_training_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+
+    merged = pd.concat(rows, ignore_index=True)
+    sample_count = int(len(merged))
+
+    def _metric_rate(frame: pd.DataFrame, column: str) -> float | None:
+        if column not in frame.columns:
+            return None
+        return _direction_axis_match_rate(frame[column])
+
+    def _bucket_rows(column: str, bins: list[float]) -> list[dict[str, Any]]:
+        if column not in merged.columns:
+            return []
+        work = merged.copy()
+        work["_bucket"] = pd.cut(work[column], bins=bins, right=False, include_lowest=True).astype(str)
+        out: list[dict[str, Any]] = []
+        for bucket, group in work.groupby("_bucket", dropna=False):
+            if group.empty:
+                continue
+            out.append(
+                {
+                    "bucket": str(bucket),
+                    "sample_count": int(len(group)),
+                    "confidence_or_margin_mean": _mean_if_present(group, column),
+                    "trailing_kline_direction_match_rate": _metric_rate(
+                        group,
+                        "direction_axis_trailing_match",
+                    ),
+                    "future_20d_direction_match_rate_validation_only": _metric_rate(
+                        group,
+                        "future_20d_direction_match_validation_only",
+                    ),
+                }
+            )
+        return out
+
+    def _spearman(column: str, target: str) -> float | None:
+        if column not in merged.columns or target not in merged.columns:
+            return None
+        aligned = merged[[column, target]].copy()
+        aligned[target] = pd.to_numeric(aligned[target], errors="coerce")
+        aligned = aligned.dropna()
+        if len(aligned) <= 5:
+            return None
+        return float(aligned[column].corr(aligned[target], method="spearman"))
+
+    combined = (
+        pd.to_numeric(merged["market_env_axis_combined_confidence"], errors="coerce")
+        if "market_env_axis_combined_confidence" in merged.columns
+        else pd.Series(dtype=float)
+    )
+    direction_margin = (
+        pd.to_numeric(merged["market_env_direction_top2_margin"], errors="coerce")
+        if "market_env_direction_top2_margin" in merged.columns
+        else pd.Series(dtype=float)
+    )
+    formal_future_20 = _metric_rate(merged, "future_20d_direction_match_validation_only")
+    trailing_match = _metric_rate(merged, "direction_axis_trailing_match")
+    gate_065_count = (
+        int((combined.ge(0.65) & direction_margin.ge(0.10)).sum())
+        if not combined.empty and not direction_margin.empty
+        else 0
+    )
+    gate_050_count = (
+        int((combined.ge(0.50) & direction_margin.ge(0.10)).sum())
+        if not combined.empty and not direction_margin.empty
+        else 0
+    )
+    quantiles = {
+        str(q): float(combined.quantile(q))
+        for q in (0.50, 0.90, 0.95, 0.99)
+        if not combined.dropna().empty
+    }
+    future20_corr = _spearman("market_env_axis_combined_confidence", "future_20d_direction_match_validation_only")
+    trailing_corr = _spearman("market_env_axis_combined_confidence", "direction_axis_trailing_match")
+    direction_shadow = (
+        report.get("direction_axis_shadow_candidate_review")
+        if isinstance(report.get("direction_axis_shadow_candidate_review"), dict)
+        else {}
+    )
+    shadow_delta = (
+        direction_shadow.get("candidate_minus_formal")
+        if isinstance(direction_shadow.get("candidate_minus_formal"), dict)
+        else {}
+    )
+    future20_delta = _safe_float(shadow_delta.get("future_20d_direction_match_rate_delta_validation_only"))
+    can_walk_confidence_only = bool(
+        gate_065_count > 0
+        and future20_corr is not None
+        and future20_corr > 0.10
+        and formal_future_20 is not None
+        and formal_future_20 >= 0.45
+    )
+    if can_walk_confidence_only:
+        status = "confidence_only_path_has_evidence"
+        verdict = "can_continue_confidence_calibration_after_no_write_backtest"
+        recommended_next_step = "可继续做 no-write 置信校准候选，但仍不得直接提高正式阈值或放宽行为门禁。"
+    else:
+        status = "confidence_only_path_not_supported"
+        verdict = "do_not_raise_confidence_without_label_or_model_repair"
+        recommended_next_step = (
+            "不要单独提高置信度；优先做方向轴 label_mapping/训练目标/shadow-only 子模型设计，"
+            "置信度只作为修复后的校准层。"
+        )
+
+    return {
+        "review_version": "confidence_improvement_feasibility_review_v1",
+        "status": status,
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": sample_count,
+        "business_question": "只提高 MarketEnv 置信度这条路是否能走通，机会大不大。",
+        "current_read": {
+            "combined_confidence_quantiles": quantiles,
+            "combined_confidence_mean": _mean_if_present(merged, "market_env_axis_combined_confidence"),
+            "volatility_confidence_mean": _mean_if_present(merged, "market_env_volatility_confidence"),
+            "direction_margin_mean": _mean_if_present(merged, "market_env_direction_top2_margin"),
+            "trailing_kline_direction_match_rate": trailing_match,
+            "future_20d_direction_match_rate_validation_only": formal_future_20,
+            "gate_0_65_combined_conf_and_0_10_direction_margin_count": gate_065_count,
+            "gate_0_50_combined_conf_and_0_10_direction_margin_count": gate_050_count,
+        },
+        "correlation_read": {
+            "combined_confidence_vs_trailing_kline_direction_match_spearman": trailing_corr,
+            "combined_confidence_vs_future_20d_direction_match_spearman_validation_only": future20_corr,
+            "direction_margin_vs_future_20d_direction_match_spearman_validation_only": _spearman(
+                "market_env_direction_top2_margin",
+                "future_20d_direction_match_validation_only",
+            ),
+        },
+        "bucket_review": {
+            "combined_confidence": _bucket_rows(
+                "market_env_axis_combined_confidence",
+                [0.0, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 1.000001],
+            ),
+            "direction_margin": _bucket_rows(
+                "market_env_direction_top2_margin",
+                [0.0, 0.03, 0.05, 0.08, 0.10, 0.12, 0.15, 0.20, 1.000001],
+            ),
+        },
+        "route_assessment": [
+            {
+                "route": "score_calibration_only",
+                "verdict": "low_opportunity",
+                "reason": "当前高置信桶没有稳定对应更高未来方向匹配；校准只能让分数更诚实，不能凭空制造方向能力。",
+            },
+            {
+                "route": "probability_sharpening_or_temperature_only",
+                "verdict": "not_recommended",
+                "reason": "如果只把概率分布变尖而不提升方向正确性，会绕过低置信门禁，放大错误交易解释。",
+            },
+            {
+                "route": "label_or_model_repair_then_calibration",
+                "verdict": "recommended",
+                "reason": "先修方向轴语义或训练目标，再校准置信度；置信度应反映能力，不应替代能力。",
+            },
+        ],
+        "direction_shadow_candidate_delta": {
+            "future_20d_direction_match_rate_delta_validation_only": future20_delta,
+            "meets_shadow_experiment_floor": bool(future20_delta is not None and future20_delta >= 0.05),
+        },
+        "verdict": verdict,
+        "recommended_next_step": recommended_next_step,
+        "formal_consumers": [],
+        "ready_for_formal_promotion": False,
+        "must_not_read_as": [
+            "confidence_threshold_change",
+            "behavior_gate_relaxation",
+            "model_training_change",
+            "formal_label_mapping_change",
+            "rl_observation_change",
+            "trading_decision_change",
+            "position_sizing_signal",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
 def _boundary_shadow_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()

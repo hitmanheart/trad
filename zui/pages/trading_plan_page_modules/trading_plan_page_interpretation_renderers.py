@@ -68,13 +68,17 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
         direction_top1 = str(market_env.get("probability_direction_top1") or "").strip()
         volatility_top1 = str(market_env.get("probability_volatility_top1") or "").strip()
         combined_state = str(market_env.get("probability_combined_state") or "").strip()
+        combined_confidence = market_env.get("probability_combined_confidence")
+        combined_margin = market_env.get("probability_combined_margin")
         if direction_top1 or volatility_top1 or combined_state:
             st.caption(
                 "两轴读法："
                 f"方向=`{direction_top1 or '-'}`，"
                 f"波动=`{volatility_top1 or '-'}`，"
-                f"组合=`{combined_state or '-'}`。"
-                "五标签 Top1/Top2 只作历史兼容摘要。"
+                f"组合=`{combined_state or '-'}`，"
+                f"组合置信=`{combined_confidence if combined_confidence not in {None, ''} else '-'}`，"
+                f"组合差距=`{combined_margin if combined_margin not in {None, ''} else '-'}`。"
+                "五标签 Top1/Top2 只作历史兼容摘要，不再作为 MarketEnv 置信主语义。"
             )
         items: list[tuple[str, float]] = []
         try:

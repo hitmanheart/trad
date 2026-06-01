@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -136,6 +137,16 @@ def _hash_dataframe_for_training(df: pd.DataFrame) -> str:
     sample = df[cols].head(128).to_csv(index=False).encode("utf-8")
     shape = f"{df.shape[0]}x{df.shape[1]}".encode()
     return _hash_bytes(shape + b"|" + sample)
+
+
+def _finite_float(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not np.isfinite(out):
+        return None
+    return float(out)
 
 
 def _load_index_daily_csv(symbol: str) -> pd.DataFrame:
@@ -312,6 +323,188 @@ def _derive_label_mapping(
         "assigned": {str(k): v.value for k, v in mapping.items()},
     }
     return mapping, stats_out
+
+
+def _build_direction_axis_kline_proxy_labels_for_training(
+    *,
+    df: pd.DataFrame,
+    sample_dates: list[str],
+    short_ma: int = 20,
+    mid_ma: int = 60,
+    long_ma: int = 120,
+    slope_days: int = 20,
+    calm_return_abs_cap: float = 0.03,
+) -> np.ndarray:
+    """Shadow-only direction proxy labels based only on same-day/past K-line facts."""
+
+    if df.empty or "close" not in df.columns or "date" not in df.columns:
+        return np.asarray(["unknown"] * len(sample_dates), dtype=object)
+    work = df.copy()
+    work["date"] = pd.to_datetime(work["date"], errors="coerce")
+    close = pd.to_numeric(work["close"], errors="coerce")
+    ma_short = close.rolling(int(short_ma), min_periods=int(short_ma)).mean()
+    ma_mid = close.rolling(int(mid_ma), min_periods=int(mid_ma)).mean()
+    ma_long = close.rolling(int(long_ma), min_periods=int(long_ma)).mean()
+    ma_mid_slope = ma_mid - ma_mid.shift(int(slope_days))
+    ret_short = close.pct_change(int(short_ma), fill_method=None)
+    distance_to_ma_short = close / ma_short - 1.0
+
+    labels_by_date: dict[str, str] = {}
+    for idx in range(len(work)):
+        date_value = work["date"].iloc[idx]
+        if pd.isna(date_value):
+            continue
+        close_value = _finite_float(close.iloc[idx])
+        short_value = _finite_float(ma_short.iloc[idx])
+        mid_value = _finite_float(ma_mid.iloc[idx])
+        long_value = _finite_float(ma_long.iloc[idx])
+        slope_value = _finite_float(ma_mid_slope.iloc[idx]) or 0.0
+        ret_value = _finite_float(ret_short.iloc[idx]) or 0.0
+        distance_value = _finite_float(distance_to_ma_short.iloc[idx]) or 0.0
+        label = "neutral"
+        if all(value is not None for value in (close_value, short_value, mid_value, long_value)):
+            if short_value > mid_value > long_value and close_value >= short_value and slope_value > 0.0:
+                label = "trend_up"
+            elif short_value < mid_value < long_value and close_value <= short_value and slope_value < 0.0:
+                label = "trend_down"
+        if label == "neutral" and (
+            abs(distance_value) <= 0.03 and abs(ret_value) <= float(calm_return_abs_cap)
+        ):
+            label = "neutral"
+        labels_by_date[pd.Timestamp(date_value).date().isoformat()] = label
+
+    return np.asarray([labels_by_date.get(str(date), "unknown") for date in sample_dates], dtype=object)
+
+
+def _derive_label_mapping_with_direction_axis_proxy(
+    *,
+    cluster_labels: np.ndarray,
+    ret_20d: np.ndarray,
+    vol_20d: np.ndarray,
+    direction_proxy_labels: np.ndarray,
+) -> tuple[dict[int, MarketEnvironment], dict[str, Any], dict[str, Any]]:
+    """Shadow-only mapping: keep vol extremes, assign direction labels by K-line proxy."""
+
+    base_mapping, base_stats = _derive_label_mapping(
+        cluster_labels=cluster_labels,
+        ret_20d=ret_20d,
+        vol_20d=vol_20d,
+    )
+    unique = sorted({int(x) for x in np.unique(cluster_labels)})
+    proxy = np.asarray(direction_proxy_labels, dtype=object)
+    if proxy.shape[0] != cluster_labels.shape[0]:
+        return base_mapping, base_stats, {
+            "candidate_id": "direction_axis_kline_label_mapping",
+            "candidate_objective": "direction_axis_kline_label_mapping_v1",
+            "candidate_implementation_ready": False,
+            "implementation_kind": "shadow_only_direction_axis_label_mapping",
+            "status": "skipped_proxy_shape_mismatch",
+            "proxy_label_count": int(proxy.shape[0]),
+            "cluster_label_count": int(cluster_labels.shape[0]),
+        }
+
+    stats: dict[int, dict[str, Any]] = {}
+    for c in unique:
+        mask = cluster_labels == c
+        vols = vol_20d[mask]
+        rets = ret_20d[mask]
+        proxy_values = pd.Series(proxy[mask]).astype(str)
+        distribution = {
+            str(k): int(v)
+            for k, v in proxy_values.value_counts(dropna=False).sort_index().items()
+        }
+        count = int(np.sum(mask))
+        stats[c] = {
+            "count": count,
+            "ret_20d_median": float(np.median(rets)) if len(rets) else 0.0,
+            "vol_20d_median": float(np.median(vols)) if len(vols) else 0.0,
+            "direction_proxy_distribution": distribution,
+            "direction_proxy_share_trend_up": float(distribution.get("trend_up", 0) / count)
+            if count > 0
+            else 0.0,
+            "direction_proxy_share_trend_down": float(distribution.get("trend_down", 0) / count)
+            if count > 0
+            else 0.0,
+            "direction_proxy_share_neutral": float(distribution.get("neutral", 0) / count)
+            if count > 0
+            else 0.0,
+        }
+
+    by_vol = sorted(unique, key=lambda c: (float(stats[c]["vol_20d_median"]), c))
+    low_vol = by_vol[0]
+    high_vol = by_vol[-1]
+    remaining = [c for c in unique if c not in {low_vol, high_vol}]
+    if len(remaining) != 3:
+        return base_mapping, base_stats, {
+            "candidate_id": "direction_axis_kline_label_mapping",
+            "candidate_objective": "direction_axis_kline_label_mapping_v1",
+            "candidate_implementation_ready": False,
+            "implementation_kind": "shadow_only_direction_axis_label_mapping",
+            "status": "skipped_invalid_remaining_cluster_count",
+            "remaining_cluster_count": int(len(remaining)),
+        }
+
+    best: tuple[float, float, float, tuple[int, int, int]] | None = None
+    selected = (int(remaining[0]), int(remaining[1]), int(remaining[2]))
+    for trend_up, trend_down, neutral in itertools.permutations(remaining, 3):
+        proxy_score = (
+            float(stats[trend_up]["direction_proxy_share_trend_up"])
+            + float(stats[trend_down]["direction_proxy_share_trend_down"])
+            + float(stats[neutral]["direction_proxy_share_neutral"])
+        )
+        return_separation = float(stats[trend_up]["ret_20d_median"]) - float(
+            stats[trend_down]["ret_20d_median"]
+        )
+        neutral_abs_return = -abs(float(stats[neutral]["ret_20d_median"]))
+        candidate = (proxy_score, return_separation, neutral_abs_return, (-trend_up, -trend_down, -neutral))
+        if best is None or candidate > best:
+            best = candidate
+            selected = (int(trend_up), int(trend_down), int(neutral))
+
+    trend_up, trend_down, neutral = selected
+    mapping: dict[int, MarketEnvironment] = {
+        int(high_vol): MarketEnvironment.HIGH_VOLATILITY,
+        int(low_vol): MarketEnvironment.LOW_VOLATILITY,
+        int(trend_up): MarketEnvironment.TREND_UP,
+        int(trend_down): MarketEnvironment.TREND_DOWN,
+        int(neutral): MarketEnvironment.NEUTRAL,
+    }
+    proxy_distribution = {
+        str(k): int(v)
+        for k, v in pd.Series(proxy).astype(str).value_counts(dropna=False).sort_index().items()
+    }
+    stats_out: dict[str, Any] = {
+        "by_cluster": {str(k): v for k, v in stats.items()},
+        "assigned": {str(k): v.value for k, v in mapping.items()},
+        "baseline_assigned": base_stats.get("assigned"),
+        "direction_proxy_distribution": proxy_distribution,
+        "assignment_policy": (
+            "volatility_extremes_by_vol20_then_remaining_direction_labels_by_same_or_past_kline_proxy"
+        ),
+    }
+    readiness = {
+        "candidate_id": "direction_axis_kline_label_mapping",
+        "candidate_objective": "direction_axis_kline_label_mapping_v1",
+        "candidate_implementation_ready": True,
+        "implementation_kind": "shadow_only_direction_axis_label_mapping",
+        "status": "applied",
+        "label_mapping_surface": "shadow_model_label_mapping_only",
+        "classification_uses_future_data": False,
+        "proxy_label_count": int(proxy.shape[0]),
+        "proxy_label_distribution": proxy_distribution,
+        "baseline_assigned": base_stats.get("assigned"),
+        "candidate_assigned": stats_out["assigned"],
+        "implemented_change_surfaces": [
+            "candidate_label_mapping_policy",
+            "candidate_manifest_attribution_for_this_candidate",
+        ],
+        "missing_change_surfaces": [
+            "formal_training_loss_or_objective_term",
+            "formal_training_runtime_consumption",
+            "formal_daily_facts_refresh_or_active_pointer_change",
+        ],
+    }
+    return mapping, stats_out, readiness
 
 
 def _build_shadow_probability_flatness_resampling_proxy(
@@ -816,6 +1009,16 @@ def run_market_env_shadow_training_dry_run(
             }
             meta["candidate_implementation_readiness"] = dict(candidate_implementation_readiness)
             manifest.training_sample_count = int(X.shape[0])
+        if candidate_objective == "direction_axis_kline_label_mapping_v1":
+            candidate_implementation_readiness = {
+                "candidate_id": "direction_axis_kline_label_mapping",
+                "candidate_objective": candidate_objective,
+                "candidate_implementation_ready": False,
+                "implementation_kind": "shadow_only_direction_axis_label_mapping",
+                "status": "pending_until_cluster_label_mapping",
+                "classification_uses_future_data": False,
+            }
+            meta["candidate_implementation_readiness"] = dict(candidate_implementation_readiness)
 
         model_config = ModelConfig(
             n_clusters=5,
@@ -836,11 +1039,26 @@ def run_market_env_shadow_training_dry_run(
             raise RuntimeError("trained shadow model missing scaler/kmeans")
         processed = np.clip(scaler.transform(X), -5, 5)
         labels = kmeans.predict(processed)
-        mapping, cluster_stats = _derive_label_mapping(
-            cluster_labels=labels,
-            ret_20d=ret20,
-            vol_20d=vol20,
-        )
+        if candidate_objective == "direction_axis_kline_label_mapping_v1":
+            direction_proxy_labels = _build_direction_axis_kline_proxy_labels_for_training(
+                df=df,
+                sample_dates=sample_dates,
+            )
+            mapping, cluster_stats, candidate_implementation_readiness = (
+                _derive_label_mapping_with_direction_axis_proxy(
+                    cluster_labels=labels,
+                    ret_20d=ret20,
+                    vol_20d=vol20,
+                    direction_proxy_labels=direction_proxy_labels,
+                )
+            )
+            meta["candidate_implementation_readiness"] = dict(candidate_implementation_readiness)
+        else:
+            mapping, cluster_stats = _derive_label_mapping(
+                cluster_labels=labels,
+                ret_20d=ret20,
+                vol_20d=vol20,
+            )
         model.label_mapping = dict(mapping)
 
         cols_for_hash = [c for c in ("date", "close", "open", "high", "low", "volume") if c in df.columns]

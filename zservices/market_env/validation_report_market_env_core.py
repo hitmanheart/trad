@@ -641,13 +641,12 @@ def _build_market_env_shadow_run_preflight_readiness(
         else {}
     )
     candidate_implementation = {
-        "candidate_id": "probability_flatness_penalty_small_repair",
+        "candidate_id": "direction_axis_kline_label_mapping",
         "candidate_implementation_ready": True,
-        "candidate_objective": "probability_flatness_penalty_v1",
-        "implementation_kind": "shadow_only_boundary_resampling_proxy",
+        "candidate_objective": "direction_axis_kline_label_mapping_v1",
+        "implementation_kind": "shadow_only_direction_axis_label_mapping",
         "implemented_change_surfaces": [
-            "candidate_sampling_or_weighting_policy",
-            "candidate_profile_or_metadata_switch_consumed_by_training_runtime",
+            "candidate_label_mapping_policy",
             "candidate_manifest_attribution_for_this_candidate",
         ],
         "missing_change_surfaces": [
@@ -657,8 +656,9 @@ def _build_market_env_shadow_run_preflight_readiness(
         ],
         "blocking_reason": "manual_shadow_run_not_started",
         "human_read": (
-            "当前已有 shadow-only 代理实现：显式 candidate_objective 打开后，会对中波/趋势边界代理样本做确定性重复采样，"
-            "让候选训练输入产生可追踪变化。它仍不是正式训练 loss 变更，必须只在 tmp shadow run 中使用。"
+            "当前已有 shadow-only 方向轴代理实现：显式 candidate_objective 打开后，会用同日及过去 K 线方向代理"
+            "重排 shadow 模型的 trend_up/trend_down/neutral 标签映射。它只验证方向轴是否错在标签映射，"
+            "不改变正式训练 loss、正式模型或 active pointer。"
         ),
     }
     boundary_gate_ready_for_review = bool(
@@ -781,8 +781,8 @@ def _build_market_env_shadow_run_preflight_readiness(
             "container": "scheduler_iofast",
             "cmd": (
                 "python tools/diagnostics/train_market_env_shadow_dry_run.py "
-                "--candidate-objective probability_flatness_penalty_v1 "
-                "--candidate-boundary-repeat 1 --num-epochs 1 --early-stopping-patience 1"
+                "--candidate-objective direction_axis_kline_label_mapping_v1 "
+                "--num-epochs 1 --early-stopping-patience 1"
             ),
             "writes_only_under": "runtime_data/tmp/market_env_shadow_training/",
         },
@@ -791,7 +791,7 @@ def _build_market_env_shadow_run_preflight_readiness(
             "isolated_tmp_output_root",
             "negative_control_compare_against_current_failed_shadow_validation_last",
             "result_record_history_enabled",
-            "explicit_candidate_objective_probability_flatness_penalty_v1",
+            "explicit_candidate_objective_direction_axis_kline_label_mapping_v1",
         ],
         "must_compare_against": [
             "current_formal_validation_summary",

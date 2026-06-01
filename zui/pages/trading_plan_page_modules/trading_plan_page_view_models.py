@@ -80,14 +80,18 @@ def _build_view_plan_from_raw_plan(
     )
     _load_review_memory_snapshot = svc._load_review_memory_snapshot
     _load_strategy_quality_snapshot = svc._load_strategy_quality_snapshot
+    _resolve_next_trading_day_for_display = svc._resolve_next_trading_day_for_display
 
     diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
     plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
     generated_at = str(plan_metadata.get("generated_at") or "").strip() or "生成时间缺失"
     review_memory = _load_review_memory_snapshot(as_of_date=str(as_of_date))
     strategy_quality = _load_strategy_quality_snapshot(as_of_date=str(as_of_date))
+    display_date = _resolve_next_trading_day_for_display(str(as_of_date))
     return {
         "date": str(as_of_date),
+        "display_date": str(display_date or as_of_date),
+        "source_as_of_date": str(as_of_date),
         "generated_at": generated_at,
         "market_env": _market_env_display_from_diagnostics(diagnostics),
         "trading_policy": _trading_policy_display_from_diagnostics(diagnostics),

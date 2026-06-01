@@ -276,3 +276,127 @@ def test_generate_distribution_r_track_isolated_training_result_readout_summariz
     assert stable["seed_list"] == [42, 1042]
     assert stable["cross_seed_summary"]["all_runs_success"] is True
     assert stable["minimum_pass_conditions_met"] is True
+
+
+def test_generate_distribution_r_track_isolated_training_result_readout_merges_completed_history_runs(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    history_dir = isolated_root / "distribution_r_track_isolated_training_run_history"
+    shard_root = isolated_root / "shards" / "seed1042_bundle"
+    shard_history_dir = shard_root / "distribution_r_track_isolated_training_run_history"
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_spec_review_last.json",
+        {
+            "status": "isolated_training_spec_ready",
+            "isolated_training_spec": {
+                "compare_scope": {
+                    "first_pass_traders": ["stable", "trend"],
+                    "expand_only_if_first_pass_not_clearly_negative": ["opportunistic", "explorer"],
+                }
+            },
+            "shadow_run_preflight_readiness": {
+                "status": "manual_isolated_run_approval_prereqs_ready",
+            },
+        },
+    )
+
+    first_results: dict[str, Any] = {}
+    second_results: dict[str, Any] = {}
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        manifest_42 = isolated_root / "training_runs" / f"rl_{trader}_42" / "manifest.json"
+        _write_json(
+            manifest_42,
+            _completed_manifest(trader=trader, isolated_root=isolated_root, quality_gate_passed=True),
+        )
+        first_results[trader] = {
+            "success": True,
+            "seed": 42,
+            "run_id": f"rl_{trader}_42",
+            "manifest_path": manifest_42.as_posix(),
+            "history_path": (isolated_root / "training_history.json").as_posix(),
+        }
+        manifest_1042 = isolated_root / "training_runs" / f"rl_{trader}_1042" / "manifest.json"
+        _write_json(
+            manifest_1042,
+            _completed_manifest(trader=trader, isolated_root=isolated_root, quality_gate_passed=True),
+        )
+        second_results[trader] = {
+            "success": True,
+            "seed": 1042,
+            "run_id": f"rl_{trader}_1042",
+            "manifest_path": manifest_1042.as_posix(),
+            "history_path": (isolated_root / "training_history.json").as_posix(),
+        }
+
+    _write_json(
+        history_dir / "20260601T010000Z__distribution_r_track_isolated_training_run.json",
+        {
+            "status": "completed",
+            "run_id": "distribution_r_track_isolated_seed42",
+            "as_of_date": "2026-05-30",
+            "requested_traders": ["stable", "trend", "opportunistic", "explorer"],
+            "isolated_output_root": isolated_root.as_posix(),
+            "model_artifact_root": (isolated_root / "model_artifacts").as_posix(),
+            "run_receipt_root": (isolated_root / "tmp" / "run_receipts").as_posix(),
+            "formal_boundary": {
+                "registry_write_enabled": False,
+                "disable_incumbent_resolution": True,
+            },
+            "results_by_trader": first_results,
+        },
+    )
+    _write_json(
+        shard_history_dir / "20260601T020000Z__distribution_r_track_isolated_training_run.json",
+        {
+            "status": "completed",
+            "run_id": "distribution_r_track_isolated_seed1042",
+            "as_of_date": "2026-05-30",
+            "requested_traders": ["stable", "trend", "opportunistic", "explorer"],
+            "isolated_output_root": shard_root.as_posix(),
+            "model_artifact_root": (shard_root / "model_artifacts").as_posix(),
+            "run_receipt_root": (shard_root / "tmp" / "run_receipts").as_posix(),
+            "formal_boundary": {
+                "registry_write_enabled": False,
+                "disable_incumbent_resolution": True,
+            },
+            "results_by_trader": second_results,
+        },
+    )
+    _write_json(
+        isolated_root / "distribution_r_track_isolated_training_run_last.json",
+        {
+            "status": "running",
+            "run_id": "distribution_r_track_isolated_running",
+            "as_of_date": "2026-05-30",
+            "requested_traders": ["stable", "trend", "opportunistic", "explorer"],
+            "results_by_trader": {},
+        },
+    )
+
+    out = generate_distribution_r_track_isolated_training_result_readout(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        isolated_output_root=isolated_root,
+        as_of_date="2026-05-30",
+        write=False,
+    )
+
+    assert out["status"] == "ready_for_manual_multi_trader_review"
+    assert "distribution_r_track_isolated_training_run_history" in out["input_sources"][
+        "distribution_r_track_isolated_training_run"
+    ]
+    stable = out["by_trader"]["stable"]
+    assert stable["successful_run_count"] == 2
+    assert stable["seed_list"] == [42, 1042]
+    assert stable["cross_seed_summary"]["completed_run_count"] == 2
+    assert out["first_pass_result_summary"]["completed_traders"] == [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    ]

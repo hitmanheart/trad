@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.contracts.market_env_contracts import build_market_env_axis_probability_read
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel
 from zservices.market_env.model_feature_contract import (
@@ -358,7 +359,16 @@ def _predict_env_and_confidence(
     label = int(cluster_labels[0])
     env = model.label_mapping.get(label)
     env_name = getattr(env, "value", str(env or "unknown"))
-    confidence = float(np.max(probs[0])) if len(probs) else 0.0
+    if len(probs):
+        distribution = {}
+        for idx, probability in enumerate(np.asarray(probs[0], dtype=float).reshape(-1)):
+            mapped_env = model.label_mapping.get(int(idx))
+            key = getattr(mapped_env, "value", str(mapped_env or idx))
+            distribution[str(key)] = float(probability)
+        axis_read = build_market_env_axis_probability_read(distribution)
+        confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
+    else:
+        confidence = 0.0
     return _normalize_env_label(env_name), confidence
 
 

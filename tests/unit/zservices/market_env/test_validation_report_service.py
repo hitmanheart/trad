@@ -2054,15 +2054,15 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert evidence_read.get("formal_consumers") == []
     candidate_impl = preflight.get("candidate_implementation_readiness") or {}
     assert candidate_impl.get("candidate_implementation_ready") is True
-    assert candidate_impl.get("candidate_objective") == "probability_flatness_penalty_v1"
+    assert candidate_impl.get("candidate_objective") == "direction_axis_kline_label_mapping_v1"
     assert (
         candidate_impl.get("implementation_kind")
-        == "shadow_only_boundary_resampling_proxy"
+        == "shadow_only_direction_axis_label_mapping"
     )
     assert (
         candidate_impl.get("blocking_reason") == "manual_shadow_run_not_started"
     )
-    assert "candidate_sampling_or_weighting_policy" in (
+    assert "candidate_label_mapping_policy" in (
         candidate_impl.get("implemented_change_surfaces") or []
     )
     if preflight.get("design_prereqs_ready") is True:
@@ -2078,11 +2078,11 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert preflight.get("formal_consumers") == []
     command_draft = preflight.get("manual_shadow_run_command_draft") or {}
     assert command_draft.get("container") == "scheduler_iofast"
-    assert "probability_flatness_penalty_v1" in str(command_draft.get("cmd") or "")
+    assert "direction_axis_kline_label_mapping_v1" in str(command_draft.get("cmd") or "")
     assert "user_explicit_approval" in (
         preflight.get("required_before_any_shadow_run") or []
     )
-    assert "explicit_candidate_objective_probability_flatness_penalty_v1" in (
+    assert "explicit_candidate_objective_direction_axis_kline_label_mapping_v1" in (
         preflight.get("required_before_any_shadow_run") or []
     )
     assert "model_training_run" in (preflight.get("must_not_read_as") or [])
@@ -3699,6 +3699,113 @@ def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gat
     timing = review.get("timing_read") or {}
     assert timing.get("uses_future_data") is False
     assert review.get("ready_for_formal_promotion") is False
+
+
+def test_direction_axis_shadow_candidate_review_stays_validation_only() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    frame = pd.DataFrame(
+        {
+            "trade_date": pd.date_range("2026-01-01", periods=8, freq="D"),
+            "close": [10.0, 10.5, 11.0, 11.6, 12.2, 12.7, 13.2, 13.8],
+            "market_env_prediction_source": ["model_predict_proba"] * 8,
+            "market_env_prob_trend_up": [0.20, 0.20, 0.20, 0.20, 0.65, 0.66, 0.67, 0.68],
+            "market_env_prob_trend_down": [0.60, 0.60, 0.60, 0.60, 0.20, 0.20, 0.20, 0.20],
+            "market_env_prob_neutral": [0.20, 0.20, 0.20, 0.20, 0.15, 0.14, 0.13, 0.12],
+            "future_5d_return": [0.03, 0.025, 0.02, 0.015, 0.01, np.nan, np.nan, np.nan],
+            "future_10d_return": [np.nan] * 8,
+            "future_20d_return": [np.nan] * 8,
+        }
+    )
+
+    review = svc._build_direction_axis_shadow_candidate_review(
+        frames_by_symbol={"000300.SH": frame},
+        report={
+            "market_env_axis_accuracy_priority_review": {
+                "review_version": "market_env_axis_accuracy_priority_review_v1"
+            },
+            "trend_axis_semantic_mismatch_window_review": {
+                "review_version": "trend_axis_semantic_mismatch_window_review_v1"
+            },
+        },
+        config=svc.ValidationConfig(
+            future_horizons=(5,),
+            trend_short_ma=2,
+            trend_mid_ma=3,
+            trend_long_ma=4,
+            trend_slope_days=1,
+        ),
+    )
+
+    assert review.get("review_version") == "direction_axis_shadow_candidate_review_v1"
+    assert review.get("apply_path") == "readonly_or_zero_behavior"
+    assert review.get("facts_only") is True
+    assert review.get("candidate_id") == "direction_axis_kline_proxy_shadow_v1"
+    assert (review.get("candidate_definition") or {}).get("uses_future_data_for_label") is False
+    assert review.get("future_fields_usage") == "validation_only_not_same_day_classification"
+    assert review.get("formal_consumers") == []
+    assert review.get("ready_for_formal_promotion") is False
+    assert "model_training_change" in (review.get("must_not_read_as") or [])
+    baseline = review.get("baseline_formal_direction_read") or {}
+    candidate = review.get("shadow_candidate_read") or {}
+    assert baseline.get("sample_count") == 8
+    assert candidate.get("sample_count") == 8
+    assert review.get("by_index")
+
+
+def test_confidence_improvement_feasibility_review_blocks_confidence_only_route() -> None:
+    import zservices.market_env.validation_report_service as svc
+
+    frame = pd.DataFrame(
+        {
+            "trade_date": pd.date_range("2026-01-01", periods=8, freq="D"),
+            "close": [10.0, 10.4, 10.9, 11.3, 11.8, 12.2, 12.7, 13.1],
+            "market_env_prediction_source": ["model_predict_proba"] * 8,
+            "market_env_prob_trend_up": [0.50, 0.51, 0.52, 0.50, 0.51, 0.52, 0.50, 0.51],
+            "market_env_prob_trend_down": [0.30, 0.29, 0.28, 0.30, 0.29, 0.28, 0.30, 0.29],
+            "market_env_prob_neutral": [0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20, 0.20],
+            "market_env_axis_combined_confidence": [0.42, 0.45, 0.48, 0.50, 0.43, 0.47, 0.49, 0.51],
+            "market_env_direction_confidence": [0.42, 0.45, 0.48, 0.50, 0.43, 0.47, 0.49, 0.51],
+            "market_env_volatility_confidence": [0.78, 0.79, 0.80, 0.81, 0.78, 0.79, 0.80, 0.81],
+            "market_env_direction_top2_margin": [0.04, 0.05, 0.06, 0.08, 0.04, 0.05, 0.06, 0.08],
+            "future_20d_return": [-0.03, -0.025, -0.021, -0.024, -0.03, -0.025, -0.021, -0.024],
+        }
+    )
+
+    review = svc._build_confidence_improvement_feasibility_review(
+        frames_by_symbol={"000300.SH": frame},
+        report={
+            "direction_axis_shadow_candidate_review": {
+                "candidate_minus_formal": {
+                    "future_20d_direction_match_rate_delta_validation_only": 0.02
+                }
+            }
+        },
+        config=svc.ValidationConfig(
+            future_horizons=(20,),
+            trend_short_ma=2,
+            trend_mid_ma=3,
+            trend_long_ma=4,
+            trend_slope_days=1,
+        ),
+    )
+
+    assert review.get("review_version") == "confidence_improvement_feasibility_review_v1"
+    assert review.get("status") == "confidence_only_path_not_supported"
+    assert review.get("apply_path") == "readonly_or_zero_behavior"
+    assert review.get("facts_only") is True
+    assert review.get("formal_consumers") == []
+    assert review.get("ready_for_formal_promotion") is False
+    assert review.get("verdict") == "do_not_raise_confidence_without_label_or_model_repair"
+    current_read = review.get("current_read") or {}
+    assert current_read.get("gate_0_65_combined_conf_and_0_10_direction_margin_count") == 0
+    assert current_read.get("future_20d_direction_match_rate_validation_only") == 0.0
+    route_by_name = {str(row.get("route")): row for row in review.get("route_assessment") or []}
+    assert route_by_name["probability_sharpening_or_temperature_only"].get("verdict") == "not_recommended"
+    assert route_by_name["label_or_model_repair_then_calibration"].get("verdict") == "recommended"
+    must_not_read_as = review.get("must_not_read_as") or []
+    assert "behavior_gate_relaxation" in must_not_read_as
+    assert "trading_decision_change" in must_not_read_as
 
 
 def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs() -> None:

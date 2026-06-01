@@ -119,7 +119,15 @@ def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
 def _load_stock_name_map_for_ui() -> dict[str, str]:
     """Best-effort load stock code -> Chinese name for read-only UI display."""
     basic_dir = Path("trad_data") / "unified" / "raw" / "stock" / "basic"
-    candidates = sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True) if basic_dir.exists() else []
+    candidates = (
+        [
+            path
+            for path in sorted(basic_dir.glob("stock_basic_*.csv"), reverse=True)
+            if "test" not in path.name.lower()
+        ]
+        if basic_dir.exists()
+        else []
+    )
     if not candidates:
         fallback = Path("trad_data") / "unified" / "stock_basic.csv"
         candidates = [fallback] if fallback.exists() else []
@@ -553,6 +561,178 @@ def _build_distribution_t_track_formal_pre_review_readout(
     }
 
 
+def _humanize_distribution_usage_boundary(boundary: Any) -> str:
+    key = str(boundary or "").strip().lower()
+    mapping = {
+        "research_only": "research_only（只做研究对照，不切正式入口）",
+        "formal_candidate": "formal_candidate（正式候选，仍需复核）",
+        "formal_active": "formal_active（允许切正式入口，仍需签出与执行端检查）",
+    }
+    return mapping.get(key, str(boundary or "未知"))
+
+
+def _humanize_raw_layer_account_mode(account_mode: Any) -> str:
+    key = str(account_mode or "").strip().lower()
+    if key == "shared_virtual_account_same_total_asset":
+        return "共享100000对照视角"
+    return "N/A"
+
+
+def _format_file_mtime_text(path: Path) -> str:
+    try:
+        if not path.exists():
+            return "更新时间缺失"
+        return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+    except (OSError, ValueError):
+        return "更新时间缺失"
+
+
+def _humanize_plan_action(action: Any) -> str:
+    text = str(action or "").strip().upper()
+    mapping = {
+        "CLEAR": "清仓",
+        "REDUCE": "减仓",
+        "ADD": "增仓",
+        "NEW": "新建仓",
+        "SWAP": "换仓",
+        "HOLD": "持有",
+        "SELL": "卖出",
+        "BUY": "买入",
+    }
+    return mapping.get(text, text or "待定")
+
+
+def _humanize_market_environment_label(value: Any, *, status: Any = None) -> str:
+    text = str(value or "").strip()
+    status_text = str(status or "").strip().lower()
+    if text and text != "未知":
+        return text
+    if status_text == "success":
+        return "已生成（标签缺失）"
+    return "未知"
+
+
+def _humanize_breadth_signal(value: Any) -> str:
+    key = str(value or "").strip().upper()
+    mapping = {
+        "GREEN": "GREEN（3个来源一致偏强）",
+        "YELLOW": "YELLOW（2个来源偏强，1个来源分歧）",
+        "RED": "RED（多个来源偏弱）",
+    }
+    return mapping.get(key, str(value or "N/A"))
+
+
+def _humanize_sector_resonance(value: Any) -> str:
+    try:
+        score = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return "N/A"
+    if score >= 0.7:
+        note = "较强"
+    elif score >= 0.4:
+        note = "中等"
+    else:
+        note = "偏弱"
+    return f"{score:.2f}（{note}）"
+
+
+def _humanize_sector_state_code(value: Any) -> str:
+    key = str(value or "").strip().lower()
+    if key == "retired":
+        return "retired（旧状态码已退役，不再作为主读法）"
+    return str(value or "N/A")
+
+
+def _load_current_holdings_readout() -> dict[str, Any]:
+    snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
+    snap = _try_read_json_dict(snap_path) or {}
+    status = str(snap.get("status") or "missing").strip().lower()
+    positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
+    name_map = _load_stock_name_map_for_ui()
+
+    rows: list[dict[str, Any]] = []
+    for symbol, payload in positions.items():
+        if not isinstance(payload, dict):
+            continue
+        seat_holdings = payload.get("seat_holdings") if isinstance(payload.get("seat_holdings"), list) else []
+        primary = seat_holdings[0] if seat_holdings and isinstance(seat_holdings[0], dict) else {}
+        rows.append(
+            {
+                "symbol": str(symbol or "").strip(),
+                "name": _lookup_stock_name_for_ui(symbol, name_map),
+                "shares": float(primary.get("shares_total") or payload.get("shares") or 0.0),
+                "sellable_shares": float(primary.get("sellable_shares") or 0.0),
+                "avg_cost": primary.get("avg_cost"),
+                "owner_trader": str(primary.get("owner_trader") or primary.get("seat_id") or "-"),
+            }
+        )
+    rows.sort(key=lambda row: str(row.get("symbol") or ""))
+
+    return {
+        "status": status,
+        "as_of_date": str(snap.get("as_of_date") or ""),
+        "updated_at": _format_file_mtime_text(snap_path),
+        "cash": snap.get("cash"),
+        "current_portfolio_value": snap.get("current_portfolio_value"),
+        "row_count": len(rows),
+        "rows": rows,
+        "source_path": snap_path.as_posix(),
+    }
+
+
+def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+    trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
+    signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
+    orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
+    name_map = _load_stock_name_map_for_ui()
+
+    signal_map: dict[str, dict[str, Any]] = {}
+    for row in signals:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        signal_map[symbol] = row
+
+    order_map: dict[str, dict[str, Any]] = {}
+    for row in orders:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        order_map[symbol] = row
+
+    symbols = sorted(set(signal_map.keys()) | set(order_map.keys()))
+    rows: list[dict[str, Any]] = []
+    for symbol in symbols:
+        signal = signal_map.get(symbol) if isinstance(signal_map.get(symbol), dict) else {}
+        order = order_map.get(symbol) if isinstance(order_map.get(symbol), dict) else {}
+        action = _humanize_plan_action(order.get("action_type") or order.get("action"))
+        if action == "待定":
+            target_position = signal.get("target_position")
+            try:
+                target_position_f = float(target_position) if target_position is not None else 0.0
+            except (TypeError, ValueError, OverflowError):
+                target_position_f = 0.0
+            action = "持有" if target_position_f > 0.0 else "观察"
+        rows.append(
+            {
+                "symbol": symbol,
+                "name": _lookup_stock_name_for_ui(symbol, name_map),
+                "owner_trader": str(_first_present(order.get("owner_trader"), signal.get("owner_trader"), "-")),
+                "action": action,
+                "target_position": signal.get("target_position"),
+                "value": _first_present(order.get("value"), signal.get("planned_value")),
+                "quantity": _first_present(order.get("quantity"), signal.get("planned_quantity")),
+            }
+        )
+    action_rank = {"新建仓": 0, "买入": 0, "增仓": 1, "减仓": 2, "清仓": 3, "卖出": 3, "换仓": 4, "持有": 8, "观察": 9}
+    rows.sort(key=lambda row: (action_rank.get(str(row.get("action") or ""), 99), str(row.get("symbol") or "")))
+    return rows
+
+
 def _to_float_or_none(value: Any) -> float | None:
     try:
         if value is None:
@@ -646,6 +826,7 @@ def _build_computed_signal_diff_rows(
     *,
     baseline_plan: dict[str, Any] | None,
     final_plan: dict[str, Any] | None,
+    compare_target_label: str = "final",
 ) -> list[dict[str, Any]]:
     baseline_targets = _build_signal_target_map(baseline_plan)
     final_targets = _build_signal_target_map(final_plan)
@@ -659,7 +840,7 @@ def _build_computed_signal_diff_rows(
         if before <= 0.0 < after:
             change_type = "新增候选"
         elif before > 0.0 and after <= 0.0:
-            change_type = "降到0"
+            change_type = "降到0" if compare_target_label == "final" else f"在{compare_target_label}里降到0"
         elif after < before:
             change_type = "下调仓位"
         else:
@@ -671,7 +852,7 @@ def _build_computed_signal_diff_rows(
                 "调整前目标仓位": before,
                 "调整后目标仓位": after,
                 "变化幅度": float(after - before),
-                "来源": "baseline_vs_final_computed",
+                "来源": f"baseline_vs_{compare_target_label}_computed",
             }
         )
     return rows
@@ -797,9 +978,11 @@ def _build_same_day_workflow_plan_compare_readout(
         )
 
     baseline_plan_for_diff, baseline_source_role = _resolve_same_day_compare_baseline_plan(raw_by_role)
+    compare_target_label = "final" if "final" in raw_by_role else "default"
     computed_rows = _build_computed_signal_diff_rows(
         baseline_plan=baseline_plan_for_diff,
         final_plan=raw_by_role.get("final"),
+        compare_target_label=compare_target_label,
     )
     for row in computed_rows:
         symbol = str(row.get("symbol") or "").strip()
@@ -823,6 +1006,7 @@ def _build_same_day_workflow_plan_compare_readout(
         "baseline_source_role": baseline_source_role,
         "final_exists": "final" in raw_by_role,
         "default_exists": "default" in raw_by_role,
+        "compare_target_label": compare_target_label,
     }
 
 
@@ -981,6 +1165,26 @@ def _build_view_plan_from_raw_plan(
     )
 
     return _impl(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
+
+
+def _resolve_next_trading_day_for_display(as_of_date: str) -> str:
+    """将落盘快照日映射为页面主展示的交易使用日（下一交易日）。"""
+    day = str(as_of_date or "").strip()
+    if not day:
+        return ""
+
+    try:
+        from zservices.trading.calendar_service import get_calendar_service
+
+        current = date.fromisoformat(day)
+        trading_days = get_calendar_service().get_trading_dates(
+            (current + timedelta(days=1)).isoformat(),
+            (current + timedelta(days=14)).isoformat(),
+        )
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
+        return day
+
+    return str(trading_days[0] or "").strip() if trading_days else day
 
 
 def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
@@ -1466,7 +1670,7 @@ class TradingPlanPage(ZBasePage):
         st.markdown("---")
 
         # 生成计划按钮
-        with st.expander("出货风险盘前修订（受控）", expanded=False):
+        with st.expander("出货风险盘前修订（T轨，受控）", expanded=False):
             adjustment_enabled = st.checkbox(
                 "随计划导出一起触发 T轨 盘前修订",
                 key="distribution_t_track_adjustment_enabled_ui",
@@ -1484,6 +1688,11 @@ class TradingPlanPage(ZBasePage):
                 key="distribution_t_track_usage_boundary_ui",
                 disabled=not adjustment_enabled,
                 help="formal_active 还需要执行端 pre-review ready 与人工签出字段；否则会降级为 formal_candidate。",
+            )
+            st.caption(
+                "研究边界说明：research_only=只做研究对照；"
+                "formal_candidate=作为正式候选继续复核；"
+                "formal_active=允许切正式入口，但仍要过签出与执行端检查。"
             )
             c1, c2 = st.columns(2)
             with c1:
@@ -1512,21 +1721,24 @@ class TradingPlanPage(ZBasePage):
                         plan_date=str(plan_date),
                         payload=pre_review_payload,
                     )
-                    st.caption("T轨 formal pre-review（只读）")
+                    st.caption("T轨 formal pre-review（只读，帮助判断能否进正式候选/正式入口）")
                     if bool(pre_review.get("available")):
                         pc1, pc2, pc3, pc4 = st.columns(4)
                         with pc1:
-                            st.metric("review_status", str(pre_review.get("review_status") or "未知"))
+                            st.metric("复核状态", str(pre_review.get("review_status") or "未知"))
                         with pc2:
-                            st.metric("推荐边界", str(pre_review.get("recommended_usage_boundary") or "未知"))
+                            st.metric(
+                                "推荐边界",
+                                _humanize_distribution_usage_boundary(pre_review.get("recommended_usage_boundary") or "未知"),
+                            )
                         with pc3:
                             st.metric(
-                                "formal_candidate_ready",
+                                "正式候选可用",
                                 str(bool(pre_review.get("formal_candidate_ready"))).lower(),
                             )
                         with pc4:
                             st.metric(
-                                "formal_active_ready",
+                                "正式切换可用",
                                 str(bool(pre_review.get("formal_active_ready"))).lower(),
                             )
                         st.caption(f"摘要：{pre_review.get('summary_line') or '无'}")
@@ -1609,6 +1821,7 @@ class TradingPlanPage(ZBasePage):
         snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
         snap = _try_read_json_dict(snap_path) or {}
         snap_as_of = str(snap.get("as_of_date") or "").strip()
+        snap_updated_at = _format_file_mtime_text(snap_path)
         status = str(snap.get("status") or "missing").strip().lower()
         reasons = snap.get("reasons") if isinstance(snap.get("reasons"), list) else []
 
@@ -1627,7 +1840,9 @@ class TradingPlanPage(ZBasePage):
                 _format_money_metric(snap.get("current_portfolio_value")) if status == "ok" else "N/A",
             )
 
-        st.caption(f"持仓股票数：{len(positions)}｜快照文件：{snap_path.as_posix()}")
+        st.caption(
+            f"持仓股票数：{len(positions)}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}"
+        )
 
         if snap_as_of and snap_as_of != inferred_as_of_date:
             st.info(
@@ -1941,16 +2156,17 @@ class TradingPlanPage(ZBasePage):
     def _render_today_workflow_plan_status(self, *, today: date | None = None) -> None:
         status = _build_today_workflow_plan_status(plan_root=self._workflow_plan_root(), today=today)
         st.markdown("### 🗂️ 今日计划状态")
+        st.caption("baseline=前夜基础计划；final=盘前修订后的候选结果；default=当前正式采用的计划入口。")
 
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric("基础计划", "已生成" if status.get("baseline_exists") else "未生成")
+            st.metric("基础计划（baseline）", "已生成" if status.get("baseline_exists") else "未生成")
             st.caption(f"生成时间：{status.get('baseline_generated_at') or '未生成'}")
         with col2:
-            st.metric("最终计划", "已生成" if status.get("final_exists") else "未生成")
+            st.metric("最终计划（final）", "已生成" if status.get("final_exists") else "未生成")
             st.caption(f"生成时间：{status.get('final_generated_at') or '未生成'}")
         with col3:
-            st.metric("正式入口(default)", "已生成" if status.get("default_exists") else "未生成")
+            st.metric("正式入口（default）", "已生成" if status.get("default_exists") else "未生成")
             st.caption(f"生成时间：{status.get('default_generated_at') or '未生成'}")
 
         if status.get("baseline_exists"):
@@ -1967,12 +2183,13 @@ class TradingPlanPage(ZBasePage):
         st.caption(f"今日目录：`{status.get('today_dir_path') or ''}`")
 
     def _render_distribution_plan_adjustment_summary(self, *, plan_date: str) -> None:
-        st.markdown("### 🔁 盘前修订差异")
+        st.markdown("### 🔁 盘前修订差异（T轨，只读）")
         payload = _load_distribution_plan_adjustment_snapshot(as_of_date=str(plan_date))
         readout = _build_distribution_plan_adjustment_readout(plan_date=str(plan_date), payload=payload)
         if not bool(readout.get("available")):
             st.info(str(readout.get("status_reason") or "该日期暂无盘前修订留痕。"))
             return
+        st.caption("baseline=前夜基础计划；final=盘前修订结果；default=当前正式采用入口。")
 
         col1, col2, col3, col4 = st.columns(4)
         with col1:
@@ -1988,7 +2205,9 @@ class TradingPlanPage(ZBasePage):
         st.caption(f"原因摘要：{readout.get('status_reason') or '无'}")
         st.caption(
             "边界："
-            + str(readout.get("usage_boundary") or ("research_only" if bool(readout.get("research_only", True)) else "formal"))
+            + _humanize_distribution_usage_boundary(
+                readout.get("usage_boundary") or ("research_only" if bool(readout.get("research_only", True)) else "formal")
+            )
             + ("；formal_use_allowed=true" if bool(readout.get("formal_use_allowed")) else "；formal_use_allowed=false")
         )
         st.caption(
@@ -2025,8 +2244,14 @@ class TradingPlanPage(ZBasePage):
         )
         plan_rows = compare_readout.get("plan_rows") if isinstance(compare_readout.get("plan_rows"), list) else []
         diff_rows = compare_readout.get("diff_rows") if isinstance(compare_readout.get("diff_rows"), list) else []
+        compare_target_label = str(compare_readout.get("compare_target_label") or "final")
+        name_map = _load_stock_name_map_for_ui()
         if plan_rows:
-            st.markdown("#### 同日 baseline / final / default 对照")
+            if compare_target_label == "final":
+                st.markdown("#### 同日基础/修订/正式对照")
+            else:
+                st.markdown("#### 同日基础/正式对照")
+                st.caption("该日期未发现 final 文件，下面的差异是 baseline 对比当前 default。")
             st.table(
                 [
                     {
@@ -2048,6 +2273,7 @@ class TradingPlanPage(ZBasePage):
                     {
                         "变化类型": str(row.get("变化类型") or ""),
                         "symbol": str(row.get("symbol") or ""),
+                        "名称": _lookup_stock_name_for_ui(row.get("symbol"), name_map),
                         "调整前目标仓位": _format_ratio_metric(row.get("调整前目标仓位")),
                         "调整后目标仓位": _format_ratio_metric(row.get("调整后目标仓位")),
                         "变化幅度": _format_ratio_metric(row.get("变化幅度")),
@@ -2371,6 +2597,117 @@ class TradingPlanPage(ZBasePage):
             envs.append(("沪深300（000300.SH）", e2))
         return envs
 
+    def _render_action_recommendations_section(self, full_plan: dict[str, Any]) -> bool:
+        """把最关键的买卖建议放在前面，降低页面阅读负担。"""
+        st.markdown("### 📋 今日建议动作")
+        st.caption("先看这块：这里直接回答“今天买什么、卖什么、继续持有什么”。")
+
+        trading_plan = full_plan.get("trading_plan", {})
+        orders = trading_plan.get("orders", [])
+
+        if not orders:
+            status = trading_plan.get("status", "unknown")
+            if status == "no_signals":
+                st.warning("⚠️ 当前没有新的交易信号，建议继续观察。")
+            elif status == "risk_blocked":
+                st.error(f"🚫 风险阻止: {trading_plan.get('reason', '未知原因')}")
+            elif status == "error":
+                st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
+            else:
+                st.info("📭 暂无操作建议")
+            return False
+
+        orders_by_action = self._group_orders_by_action(orders)
+        total_orders = len(orders)
+        total_value = trading_plan.get("total_value", 0)
+
+        col1, col2 = st.columns(2)
+        with col1:
+            st.metric("操作数量", f"{total_orders}只")
+        with col2:
+            st.metric("涉及金额", f"¥{total_value:,.2f}")
+
+        self._render_orders_by_action(orders_by_action)
+        return True
+
+    def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
+        st.markdown("### 🧩 当前持仓 vs 今日最终计划")
+        st.caption("主读法只看两件事：当前持仓是什么、今天最终计划准备怎么变。")
+
+        holdings = _load_current_holdings_readout()
+        plan_rows = _build_final_plan_summary_rows(full_plan)
+        holdings_rows = holdings.get("rows") if isinstance(holdings.get("rows"), list) else []
+        portfolio = full_plan.get("portfolio") if isinstance(full_plan.get("portfolio"), dict) else {}
+
+        top1, top2, top3 = st.columns(3)
+        with top1:
+            st.metric("当前总资产", _format_money_metric(portfolio.get("total_value")))
+        with top2:
+            st.metric("当前持仓市值", _format_money_metric(portfolio.get("position_value")))
+        with top3:
+            st.metric("当前现金余额", _format_money_metric(portfolio.get("available_cash")))
+
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            st.metric("当前持仓股票数", str(int(holdings.get("row_count") or 0)))
+        with c2:
+            st.metric("当前持仓更新时间", str(holdings.get("updated_at") or "更新时间缺失"))
+        with c3:
+            st.metric("当前现金", _format_money_metric(holdings.get("cash")))
+        with c4:
+            st.metric("交易使用日", str(full_plan.get("display_date") or full_plan.get("date") or "N/A"))
+        source_as_of_date = str(full_plan.get("source_as_of_date") or "").strip()
+        if source_as_of_date:
+            st.caption(f"数据快照日：{source_as_of_date}")
+        st.caption(f"本次计划生成时间：{str(full_plan.get('generated_at') or '生成时间缺失')}")
+
+        left, right = st.columns(2)
+        with left:
+            st.markdown("#### 当前持仓")
+            if holdings.get("status") != "ok":
+                st.warning(f"当前持仓快照不可用：status={holdings.get('status') or 'missing'}")
+            elif holdings_rows:
+                st.table(
+                    [
+                        {
+                            "symbol": str(row.get("symbol") or ""),
+                            "名称": str(row.get("name") or ""),
+                            "持股(股)": int(float(row.get("shares") or 0.0)),
+                            "可卖(股)": int(float(row.get("sellable_shares") or 0.0)),
+                            "席位": str(row.get("owner_trader") or "-"),
+                            "成本": _format_money_metric(row.get("avg_cost")),
+                        }
+                        for row in holdings_rows
+                        if isinstance(row, dict)
+                    ]
+                )
+            else:
+                st.info("当前没有持仓。")
+            st.caption(f"来源：`{holdings.get('source_path') or ''}`")
+
+        with right:
+            st.markdown("#### 今日最终计划")
+            if plan_rows:
+                st.table(
+                    [
+                        {
+                            "symbol": str(row.get("symbol") or ""),
+                            "名称": str(row.get("name") or ""),
+                            "今日动作": str(row.get("action") or "待定"),
+                            "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
+                            "目标仓位": _format_ratio_metric(row.get("target_position")),
+                            "计划金额": _format_money_metric(row.get("value")),
+                            "席位": str(row.get("owner_trader") or "-"),
+                        }
+                        for row in plan_rows
+                        if isinstance(row, dict)
+                    ]
+                )
+            else:
+                st.info("今天最终计划没有生成新的持仓动作。")
+
+        st.caption("人话：后续只要把左边当前持仓和右边今日最终计划对比，就能知道今天要加、减、清还是新开。")
+
     def _render_plan(self, full_plan: dict[str, Any]):
         """渲染完整的交易计划
 
@@ -2382,9 +2719,18 @@ class TradingPlanPage(ZBasePage):
         # 基本信息
         col1, col2 = st.columns(2)
         with col1:
-            st.info(f"**计划日期**: {full_plan['date']}")
+            st.info(f"**盘前计划日**: {full_plan.get('display_date') or full_plan['date']}")
         with col2:
             st.info(f"**生成时间**: {full_plan['generated_at']}")
+        source_as_of_date = str(full_plan.get("source_as_of_date") or "").strip()
+        if source_as_of_date:
+            st.caption(f"数据快照日：{source_as_of_date}")
+
+        self._render_current_holdings_vs_plan_section(full_plan)
+        st.markdown("---")
+
+        has_orders = self._render_action_recommendations_section(full_plan)
+        st.markdown("---")
 
         market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
         stable_env_shadow = _load_stable_env_shadow_summary_for_display()
@@ -2533,10 +2879,11 @@ class TradingPlanPage(ZBasePage):
                 with c5:
                     st.metric("原始计划金额", _format_money_metric(raw_layer.get("total_order_value")))
                 with c6:
-                    st.metric("账户语义", "共享10万" if raw_layer.get("account_mode") else "N/A")
+                    st.metric("账户语义", _humanize_raw_layer_account_mode(raw_layer.get("account_mode")))
                 scope_note = str(raw_layer.get("scope_note") or "").strip()
                 if scope_note:
                     st.caption(scope_note)
+                st.caption("这里是原始意图对照，不是正式资金账户；正式金额以下右侧真实账户快照为准。")
                 per_trader_rows = raw_layer.get("per_trader_rows") if isinstance(raw_layer.get("per_trader_rows"), list) else []
                 if per_trader_rows:
                     st.table(
@@ -2597,71 +2944,38 @@ class TradingPlanPage(ZBasePage):
 
             st.markdown("---")
 
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("总资产", _format_money_metric(portfolio.get("total_value")) if portfolio_snapshot_available else "N/A")
-        with col2:
-            st.metric(
-                "可用现金",
-                _format_money_metric(portfolio.get("available_cash")) if portfolio_snapshot_available else "N/A",
-            )
-        with col3:
-            st.metric(
-                "持仓市值",
-                _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "N/A",
-            )
+        if not (isinstance(compare_view, dict) and compare_view.get("available")):
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("总资产", _format_money_metric(portfolio.get("total_value")) if portfolio_snapshot_available else "N/A")
+            with col2:
+                st.metric(
+                    "可用现金",
+                    _format_money_metric(portfolio.get("available_cash")) if portfolio_snapshot_available else "N/A",
+                )
+            with col3:
+                st.metric(
+                    "持仓市值",
+                    _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "N/A",
+                )
 
-        current_ratio = portfolio.get("current_position_ratio", 0)
-        if portfolio_snapshot_available:
-            st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
-        else:
-            st.warning("当前仓位：N/A。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
-
-        st.markdown("---")
-
-        # 操作建议
-        st.markdown("### 📋 操作建议")
-        trading_plan = full_plan.get("trading_plan", {})
-        orders = trading_plan.get("orders", [])
-
-        if not orders:
-            status = trading_plan.get("status", "unknown")
-            if status == "no_signals":
-                st.warning("⚠️ 无交易信号,建议持有观望")
-            elif status == "risk_blocked":
-                st.error(f"🚫 风险阻止: {trading_plan.get('reason', '未知原因')}")
-            elif status == "error":
-                st.error(f"❌ 生成失败: {trading_plan.get('error', '未知错误')}")
+            current_ratio = portfolio.get("current_position_ratio", 0)
+            if portfolio_snapshot_available:
+                st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
             else:
-                st.info("📭 暂无操作建议")
-            self._render_plan_detail_sections(full_plan)
-            return
+                st.warning("当前仓位：N/A。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
 
-        # 按操作类型分组
-        orders_by_action = self._group_orders_by_action(orders)
-
-        # 统计信息
-        total_orders = len(orders)
-        total_value = trading_plan.get("total_value", 0)
-
-        col1, col2 = st.columns(2)
-        with col1:
-            st.metric("操作数量", f"{total_orders}只")
-        with col2:
-            st.metric("涉及金额", f"¥{total_value:,.2f}")
-
-        # 渲染各类操作
-        self._render_orders_by_action(orders_by_action)
-
-        st.markdown("---")
+            st.markdown("---")
+        else:
+            st.caption("正式系统层已展示真实账户资金与当前仓位，这里不再重复列一次。")
+            st.markdown("---")
 
         # Evidence/diagnostics: keep the old overview, and add a dedicated position-sizing explanation sheet.
         self._render_plan_detail_sections(full_plan)
 
-        st.markdown("---")
-
-        # 导出功能
-        self._render_export_options(full_plan)
+        if has_orders:
+            st.markdown("---")
+            self._render_export_options(full_plan)
 
     def _render_opening_overview(
         self,
@@ -2688,13 +3002,16 @@ class TradingPlanPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("市场环境", str(market.get("environment") or "未知"))
+            st.metric(
+                "市场环境",
+                _humanize_market_environment_label(market.get("environment"), status=market.get("status")),
+            )
         with c2:
             st.metric("趋势/波动", f"{market.get('trend') or '未知'} / {market.get('volatility') or '未知'}")
         with c3:
-            st.metric("广度信号", str(market.get("breadth_signal") or "N/A"))
+            st.metric("广度信号", _humanize_breadth_signal(market.get("breadth_signal")))
         with c4:
-            st.metric("板块共振", str(market.get("sector_resonance") or "N/A"))
+            st.metric("板块共振", _humanize_sector_resonance(market.get("sector_resonance")))
 
         st.write(
             "市场方向(index/sector/stock)="
@@ -2713,11 +3030,15 @@ class TradingPlanPage(ZBasePage):
 
         b1, b2, b3 = st.columns(3)
         with b1:
-            st.metric("整体计划目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
+            st.metric("计划目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
         with b2:
-            st.metric("预算后总仓位", str(budget.get("total_exposure_after") or "N/A"))
+            st.metric("计划预算后仓位", str(budget.get("total_exposure_after") or "N/A"))
         with b3:
             st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "N/A"))
+        st.caption(
+            "说明：这里的仓位是“今天计划想把组合调到多少”，不是“当前已经持有多少”。"
+            "当前真实持仓请看上面的“当前持仓”区块。"
+        )
 
         if sector_env:
             st.markdown("**SectorEnv 板块状态（只读）**")
@@ -2727,9 +3048,9 @@ class TradingPlanPage(ZBasePage):
             with s2:
                 st.metric("可作治理参考", "是" if sector_env.get("ready_for_governed_reference") else "否")
             with s3:
-                st.metric("共振连续分", str(sector_env.get("sector_heat_resonance_score") or "N/A"))
+                st.metric("共振连续分", _humanize_sector_resonance(sector_env.get("sector_heat_resonance_score")))
             with s4:
-                st.metric("状态码读法", str(sector_env.get("legacy_state_fields_display") or "retired"))
+                st.metric("状态码读法", _humanize_sector_state_code(sector_env.get("legacy_state_fields_display") or "retired"))
             boundary = str(sector_env.get("claim_boundary") or "").strip()
             effective_date = str(sector_env.get("member_snapshot_effective_date") or "N/A")
             proxy_used = bool(sector_env.get("member_snapshot_proxy_window_used"))
@@ -2901,7 +3222,12 @@ class TradingPlanPage(ZBasePage):
                 action_key = action_type.name
             else:
                 # 兼容字符串格式
-                action_key = order.get("action", "HOLD").upper()
+                action_key = str(order.get("action", "HOLD")).upper()
+                alias_map = {
+                    "BUY": "NEW",
+                    "SELL": "CLEAR",
+                }
+                action_key = alias_map.get(action_key, action_key)
 
             if action_key in grouped:
                 grouped[action_key].append(order)
@@ -3153,16 +3479,11 @@ class TradingPlanPage(ZBasePage):
                 self._render_plan(plan)
 
     def _render_workflow_history_section(self) -> None:
-        with st.expander("TradeGate (pre-execution) summary", expanded=False):
-            self._render_trade_gate_pre_execution_summary()
-
-        with st.expander("🎯 最近一次每日工作流选股落盘摘要（按 trader）", expanded=False):
-            self._render_latest_stock_selection_summary()
-
         st.caption(
             "数据来源：reports/trader_plans/YYYY-MM-DD/*.json（每日工作流落盘，近1年）；"
             "同日优先按 default > final > baseline > legacy baseline > per-trader 展示。"
         )
+        st.caption("打开下方计划文件详情，可查看该日的盘前修订差异、基础/修订/正式对照、资金与操作建议。")
         plans = self._load_workflow_plans_index()
         if not plans:
             st.info("暂无落盘交易计划文件。")
@@ -3184,50 +3505,6 @@ class TradingPlanPage(ZBasePage):
         if not date_plans:
             st.info("该日期下没有落盘计划文件。")
             return
-
-        adjustment_payload = _load_distribution_plan_adjustment_snapshot(as_of_date=str(selected_date))
-        compare_readout = _build_same_day_workflow_plan_compare_readout(
-            plan_root=self._workflow_plan_root(),
-            plan_date=str(selected_date),
-            adjustment_payload=adjustment_payload,
-        )
-        if bool(compare_readout.get("available")):
-            with st.expander("同日 baseline / final / default 对照（只读）", expanded=False):
-                st.caption("专门对照同一交易日的基础计划、盘前修订结果与正式 default，方便回看当日计划到底改了什么。")
-                plan_rows = compare_readout.get("plan_rows") if isinstance(compare_readout.get("plan_rows"), list) else []
-                diff_rows = compare_readout.get("diff_rows") if isinstance(compare_readout.get("diff_rows"), list) else []
-                if plan_rows:
-                    st.table(
-                        [
-                            {
-                                "计划角色": str(row.get("display_label") or ""),
-                                "生成时间": str(row.get("generated_at") or ""),
-                                "信号数": int(row.get("signal_count") or 0),
-                                "正向信号数": int(row.get("positive_signal_count") or 0),
-                                "订单数": int(row.get("order_count") or 0),
-                                "计划金额": _format_money_metric(row.get("total_order_value")),
-                            }
-                            for row in plan_rows
-                            if isinstance(row, dict)
-                        ]
-                    )
-                if diff_rows:
-                    st.table(
-                        [
-                            {
-                                "变化类型": str(row.get("变化类型") or ""),
-                                "symbol": str(row.get("symbol") or ""),
-                                "调整前目标仓位": _format_ratio_metric(row.get("调整前目标仓位")),
-                                "调整后目标仓位": _format_ratio_metric(row.get("调整后目标仓位")),
-                                "变化幅度": _format_ratio_metric(row.get("变化幅度")),
-                                "来源": str(row.get("来源") or ""),
-                            }
-                            for row in diff_rows
-                            if isinstance(row, dict)
-                        ]
-                    )
-                elif isinstance(adjustment_payload, dict):
-                    st.caption("该日期有盘前修订留痕，但没有形成 symbol 级差异行。")
 
         file_options = [p.get("file_name", "") for p in date_plans]
         display_by_file = {

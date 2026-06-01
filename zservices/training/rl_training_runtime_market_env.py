@@ -284,6 +284,7 @@ def _predict_market_env_feature_row(
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         MarketEnvJudgeOutputContract,
+        build_market_env_axis_probability_read,
         build_market_env_probability_observation_features,
     )
 
@@ -303,9 +304,14 @@ def _predict_market_env_feature_row(
             prediction_result.get("probability_distribution"),
             preferred_env=prediction_result.get("environment"),
         )
+        probability_distribution_payload = {
+            str(getattr(env, "value", env)): float(prob)
+            for env, prob in dict(probability_distribution or {}).items()
+        }
+        axis_read = build_market_env_axis_probability_read(probability_distribution_payload)
         state = MarketEnvJudgeOutputContract(
             environment=prediction_result["environment"],
-            confidence=float(prediction_result["confidence"]),
+            confidence=float(axis_read.get("probability_combined_confidence") or 0.0),
             probability_distribution=probability_distribution,
             volatility_state=prediction_result["volatility_state"],
             trend_direction=prediction_result["trend_direction"],
@@ -315,10 +321,7 @@ def _predict_market_env_feature_row(
             model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
         )
         values = build_market_env_probability_observation_features(
-            probability_distribution={
-                str(getattr(env, "value", env)): float(prob)
-                for env, prob in dict(probability_distribution or {}).items()
-            },
+            probability_distribution=probability_distribution_payload,
             market_env_confidence=float(state.confidence),
             market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
             market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),

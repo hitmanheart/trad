@@ -84,7 +84,7 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "owner": "zservices/preflight/distribution_t_track_formal_pre_review_service.py",
         "boundary": "research_only/pre_review",
         "main_metric_allowed": "yes",
-        "purpose": "T轨正式化前复核读板；只回答当前是否具备进入 formal_candidate 的人工复核条件，不代表 formal_active 自动放行。",
+        "purpose": "T轨正式化前复核读板；只回答当前是否具备进入 formal_candidate 的人工复核条件。09:00 自动 formal_active 入口已接线，但本卡片不等于手动 formal_active 直接放行结论。",
     },
     {
         "key": "distribution_r_track_isolated_ablation_pre_review",

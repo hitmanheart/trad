@@ -257,7 +257,7 @@ def _expansion_scope_ready_for_run(
     review_status = str(review_summary.get("review_status") or prior_readout.get("status") or "").strip()
     if review_status != "ready_for_manual_multi_trader_review":
         return False
-    if requested_traders != expanded_scope:
+    if any(trader not in expanded_scope for trader in requested_traders):
         return False
     first_pass_result_summary = _safe_dict(prior_readout.get("first_pass_result_summary"))
     completed_traders = _readout_traders(first_pass_result_summary.get("completed_traders"))
@@ -450,22 +450,23 @@ def main(argv: list[str] | None = None) -> int:
             print("distribution_r_track_isolated_training error")
             print("expansion_scope_requires_allow_expansion")
             return 4
-        missing_first_pass = [tt for tt in first_pass_traders if tt not in requested_traders]
-        if missing_first_pass:
-            print("distribution_r_track_isolated_training error")
-            print(f"expansion_scope_must_include_first_pass:{','.join(missing_first_pass)}")
-            return 4
         invalid_traders = [tt for tt in requested_traders if tt not in expanded_scope]
         if invalid_traders:
             print("distribution_r_track_isolated_training error")
             print(f"requested_traders_outside_expansion_scope:{','.join(invalid_traders)}")
             return 4
         prior_readout = _read_last_result_readout_status(runtime_root=runtime_root)
-        if not _expansion_scope_ready_for_run(
+        expansion_scope_ready = _expansion_scope_ready_for_run(
             prior_readout=prior_readout,
             requested_traders=requested_traders,
             expanded_scope=expanded_scope,
-        ):
+        )
+        missing_first_pass = [tt for tt in first_pass_traders if tt not in requested_traders]
+        if missing_first_pass and not expansion_scope_ready:
+            print("distribution_r_track_isolated_training error")
+            print(f"expansion_scope_must_include_first_pass:{','.join(missing_first_pass)}")
+            return 4
+        if not expansion_scope_ready:
             print("distribution_r_track_isolated_training error")
             print("expansion_scope_not_ready_from_first_pass")
             return 4

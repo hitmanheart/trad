@@ -16,6 +16,7 @@ import pandas as pd
 from share.contracts.market_env_contracts import (
     MarketEnvJudgeInputContract,
     MarketEnvJudgeOutputContract,
+    build_market_env_axis_probability_read,
 )
 from share.types.market_environment_types import (
     FeatureCacheConfig,
@@ -530,10 +531,13 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         # 解析结果
         environment = self._map_cluster_to_environment(cluster_labels[-1])
-        confidence = float(np.max(transformer_probs[-1]))
-
         # 构建概率分布
         probability_distribution = self._build_probability_distribution(transformer_probs[-1])
+        axis_read = build_market_env_axis_probability_read(
+            {str(getattr(env, "value", env)): float(prob) for env, prob in dict(probability_distribution).items()}
+        )
+        legacy_cross_axis_confidence = float(np.max(transformer_probs[-1]))
+        confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
 
         # 分析波动性和趋势
         volatility_state = self._analyze_volatility_state(features)
@@ -544,6 +548,8 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         return {
             "environment": environment,
             "confidence": confidence,
+            "confidence_semantics": "direction_volatility_axis_combined",
+            "legacy_cross_axis_confidence": legacy_cross_axis_confidence,
             "probability_distribution": probability_distribution,
             "volatility_state": volatility_state,
             "trend_direction": trend_direction,

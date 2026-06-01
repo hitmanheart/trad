@@ -2795,6 +2795,20 @@ def generate_market_env_validation_report(
             report=report,
         )
     )
+    report["direction_axis_shadow_candidate_review"] = (
+        _build_direction_axis_shadow_candidate_review(
+            frames_by_symbol=frames_by_symbol,
+            report=report,
+            config=cfg,
+        )
+    )
+    report["confidence_improvement_feasibility_review"] = (
+        _build_confidence_improvement_feasibility_review(
+            frames_by_symbol=frames_by_symbol,
+            report=report,
+            config=cfg,
+        )
+    )
     report["probability_top1_label_semantic_boundary_candidate_review"] = (
         _build_probability_top1_label_semantic_boundary_candidate_review(report)
     )

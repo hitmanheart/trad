@@ -2053,7 +2053,18 @@
       - 虽然被降权的窗口里，约 `53.6%` 的窗口比 baseline 好；
       - 但整体加总后，soft downweight 的 `5日` 后验收益均值反而略差于 baseline；
       - 因此当前 `Phase 5` 已把 `S轨` 读成 `negative_or_no_gain`，不支持推进 `formal_candidate`
-- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + baseline vs candidate 同窗对比读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；当前 4 trader 已完成同窗对比，120 日窗口已齐，但每个 trader 仍只有 1 个 seed，baseline vs candidate 现状为 stable 更好、trend 更差、opportunistic 更差、explorer 混合）`
+- `P2-R1` `R轨` RL 研究：`部分实施（最小 research-only observation candidate + backfill coverage 聚合 + isolated ablation pre-review + no-write ablation 代理读板 + baseline vs candidate 同窗对比读板 + isolated training spec review + isolated runtime / writer skeleton + 手动 isolated training launcher + isolated training result readout 已落地；Phase 5 / RL研究专项页 / 人工审核中心 pending 提示已接入；当前 4 trader 已完成同窗对比，120 日窗口已齐，但旧证据仍只有每 trader 1 个 seed，baseline vs candidate 现状为 stable 更好、trend 更差、opportunistic 更差、explorer 混合）`
+  - `2026-06-01` 已补 R轨 收口提速：
+    - `isolated training launcher` 已允许在 `ready_for_manual_multi_trader_review` 状态下，按单个 trader 增量补缺失 seed，不再强制把 4 trader + 已有 seed 全量重跑一遍
+    - `isolated training result readout` 已支持按同一 `as_of_date` 合并多个已完成 run history，并忽略尚未完成的 current run
+    - 人话：
+      - 现在补第二个 seed 时，可以直接补缺的那一轮；
+      - 多个 trader 的增量 run 完成后，也能汇总回同一张 `R轨` 研究读板，不必等某一条长跑把旧 seed 全部重做一遍
+  - `2026-06-01` 已切到更贴近目标的真实执行方式：
+    - 不再继续“4 trader x 2 seed 串行全量重跑”的低效路径
+    - 当前改为 `stable / trend / opportunistic / explorer` 四个 shard 各自独立补 `seed=1042`
+    - 各 shard 使用独立 `isolated_output_root`，避免共用 `training_history.json` 的竞争写风险
+    - 待四个 shard 全部完成后，再自动刷新聚合后的 `isolated_training_result_readout` 与 `baseline_compare_readout`
 - `P2-D1` `D轨` 下游研究：`部分实施（最小 research-only held/exit compare + backfill runner + Phase 5 长窗优先读法 + medium 持仓 reduce_hint/observe_only 解释层收口 + formal pre-review 已落地；brief / review_case_pack / RL研究专项 / 人工审核中心 pending 提示已接入；已具备长窗正向 research-only 证据，但仍未进入正式执行链）`
 - `P3-M1` `T轨` 盘前修订正式化：`部分实施（修订服务已支持 formal_candidate / formal_active 三文件切换语义；已有手动受控入口；brief/signals 已验证沿 default 消费；formal_pre_review 已接入 trading_plan_brief / review_case_pack / 人工审核中心 pending 提示；TRADER_PLAN_EXPORT 已补 formal_active 边界护栏；09:00 已接 scheduler-only formal_active 自动入口并在正式链发挥作用；人工 UI 侧仍保留显式签出入口，但它已不是主生产路径）`
   - `2026-05-31` 已继续落地：
@@ -2120,19 +2131,20 @@
 
 ## 14. 当前收口判断（供 `/goal resume` 直接续做）
 
-- 本方案主线现在只剩 3 件事，不再回头重开大设计：
-  - `T轨`：按“已接入 09:00 正式修订链”处理，后续只收口 UI / 读板文案和是否保留手工显式入口；
-  - `R轨`：继续停留 research-only，补四 trader 多 seed 同窗对照，再决定是否值得进正式 RL 链；
-  - `S轨`：继续停留 research-only；当前 `120` 窗 soft downweight 已出现 `negative_or_no_gain`，先不做 formal_candidate 设计，除非后续口径或样本再补后重新转正。
+- 当前真正还需要继续产生态变化的主项，只剩 `R轨`：
+  - `T轨`：已按“09:00 scheduler-only formal_active 自动入口已接线”收口；后续只允许继续做读板/UI 文案统一，不再把“是否接生产”当成待决问题。
+  - `S轨`：`120` 窗 soft downweight 长窗结果已经补齐，当前 authoritative 结论是 `negative_or_no_gain`；现阶段保持 `research-only`，不推进 `formal_candidate`。
+  - `R轨`：继续停留 `research-only`，但还缺四 trader、第二个 seed 的聚合读板，跑完后才能回答 baseline vs candidate 是否值得继续推进。
 - `D轨` 当前按“只读解释层”收口，不再作为 `fix-yj-1` 主线阻塞项；除非后续新增明确证据，否则不直接接 held / exit 执行链。
 - `L2` 第二阶段候选当前也按 research-only 处理：
   - 已进入 `distribution_risk_fact` 的高置信环境确认字段；
   - 不直接进入 RL / 订单 / 仓位主链；
   - 后续跟随 `S轨` 长窗扩样一起补覆盖率、稳定性、误报率证据，不再单独起一套新流程。
-- 当前真正还需要补的“代码与文档之间的小偏差”只有 1 个：
-  - `R轨` 文档已经进入“四 trader 多 seed 同窗对照”阶段；
-  - 但手动训练入口此前仍只认“首轮扩圈讨论 ready”，不认“4 trader 已跑完、现在只是继续补 seed”的状态；
-  - 因此收口原则是：不重开设计，只把训练入口放宽到“4 trader 已齐后允许继续多 seed repeat runs”，再继续跑证据。
+- `R轨` 当前已切到最贴近目标的执行形态：
+  - 四个 trader 不再走“4 trader x 2 seed 串行全量重跑”；
+  - 已改成 `stable / trend / opportunistic / explorer` 四个 shard 独立补 `seed=1042`；
+  - 训练入口和结果读板都已支持“先跑完 4 trader 首轮，再按 trader 增量补 seed”的模式；
+  - 当前收口重点已经从“放宽入口”转成“等四个 shard 完成，再刷新聚合后的 baseline vs candidate 读板”。
 
 ## 15. 下一步建议
 
@@ -2143,9 +2155,9 @@
 - 若继续做性能收口，当前不建议再回头优化已明显收下来的 `snapshot_batch`；更值得继续观察的是 `distribution_risk_fact` 逐窗阶段与 `S轨 selector_compare` 在更长窗上的剩余耗时。
 - 不推荐把 `09:00` 自动入口再扩成“全链首次生成正式计划”，当前只保留 `T轨` 局部正式化修订。
 - 若后续直接用 `/goal resume` 续做，本文件默认按下面顺序推进：
-  1. 先确认 `R轨` 手动训练入口允许“4 trader 已齐后的多 seed repeat runs”；
-  2. 再在 `scheduler_iofast` 跑四 trader、至少两轮 seed、同窗 `baseline vs candidate` 长窗对照；
+  1. 先确认四个 `R轨` shard 的第二个 seed 是否全部完成；
+  2. 再刷新聚合后的 `isolated_training_result_readout` 与 `baseline_compare_readout`；
   3. 跑完后只回答 3 个问题：
      - 多 seed 后，4 个 trader 里有几个持续更好、几个持续更差、几个仍混合；
      - 若仍明显分化，是否该收缩 `R轨` 候选特征包；
-     - `S轨 / D轨 / T轨` 是否还需要额外动作，还是保持当前收口结论。
+     - `T轨 / S轨 / D轨` 是否还需要额外动作，还是保持当前收口结论。

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
@@ -83,6 +84,10 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert "market_risk_level" not in facts_df.columns
     assert "market_trend_direction" in facts_df.columns
     assert "market_volatility_state" in facts_df.columns
+    assert "market_env_confidence_semantics" in facts_df.columns
+    assert "market_env_legacy_cross_axis_confidence" in facts_df.columns
+    assert "market_env_axis_combined_confidence" in facts_df.columns
+    assert "market_env_axis_combined_margin" in facts_df.columns
     assert "market_env_prediction_source" in facts_df.columns
     assert "market_env_probability_distribution_json" in facts_df.columns
     assert set(facts_df["market_env_prediction_source"].dropna().unique()) <= {
@@ -91,6 +96,13 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     }
     first_probability = json.loads(str(facts_df["market_env_probability_distribution_json"].dropna().iloc[0]))
     assert isinstance(first_probability, dict)
+    model_rows = facts_df[facts_df["market_env_prediction_source"] == "model_predict_proba"]
+    if not model_rows.empty:
+        first_model_row = model_rows.iloc[0]
+        assert first_model_row["market_env_confidence_semantics"] == "direction_volatility_axis_combined"
+        assert float(first_model_row["market_env_confidence"]) == pytest.approx(
+            float(first_model_row["market_env_axis_combined_confidence"])
+        )
 
 
 def test_market_env_shadow_training_dry_run_writes_tmp_only(tmp_path: Path, monkeypatch) -> None:
@@ -242,6 +254,66 @@ def test_market_env_shadow_training_dry_run_rsi_feature_slimming_profile(
     assert impl.get("implementation_kind") == "shadow_only_feature_profile_slimming"
     assert impl.get("candidate_implementation_ready") is True
     assert impl.get("excluded_features") == ["rsi_5d_change"]
+    assert manifest.get("formal_consumers") == []
+    assert not (tmp_path / "runtime_data" / "market_env_training_history.json").exists()
+    assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
+    assert not (tmp_path / "models" / "registry" / "versions.json").exists()
+
+
+def test_market_env_shadow_training_dry_run_direction_axis_label_mapping_candidate(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    src = repo_root / "trad_data" / "unified" / "raw" / "index" / "daily" / "000300.SH_daily.csv"
+    assert src.exists(), f"missing local SSOT sample: {src}"
+
+    dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dest.mkdir(parents=True, exist_ok=True)
+    (dest / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.market_env.training_runtime import run_market_env_shadow_training_dry_run
+
+    res = run_market_env_shadow_training_dry_run(
+        window_days=240,
+        index_universe=["000300.SH"],
+        output_root=Path("runtime_data") / "tmp" / "market_env_shadow_training",
+        trigger_source="pytest_shadow_direction_axis_candidate",
+        extra_metadata={
+            "num_epochs": 1,
+            "early_stopping_patience": 1,
+            "candidate_objective": "direction_axis_kline_label_mapping_v1",
+        },
+    )
+
+    assert res["success"] is True
+    assert res["formal_latest_written"] is False
+    assert res["formal_history_written"] is False
+    assert res["active_pointer_updated"] is False
+    assert res["daily_facts_written"] is False
+
+    manifest_path = Path(str(res["manifest_path"] or ""))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    impl = (manifest.get("metadata") or {}).get("candidate_implementation_readiness") or {}
+    assert impl.get("candidate_objective") == "direction_axis_kline_label_mapping_v1"
+    assert impl.get("implementation_kind") == "shadow_only_direction_axis_label_mapping"
+    assert impl.get("candidate_implementation_ready") is True
+    assert impl.get("status") == "applied"
+    assert impl.get("classification_uses_future_data") is False
+    assert int(impl.get("proxy_label_count") or 0) == int(manifest.get("training_sample_count") or 0)
+    assert set((impl.get("candidate_assigned") or {}).values()) == {
+        "high_volatility",
+        "low_volatility",
+        "trend_up",
+        "trend_down",
+        "neutral",
+    }
+    cluster_stats = manifest.get("cluster_stats") or {}
+    assert cluster_stats.get("assignment_policy") == (
+        "volatility_extremes_by_vol20_then_remaining_direction_labels_by_same_or_past_kline_proxy"
+    )
     assert manifest.get("formal_consumers") == []
     assert not (tmp_path / "runtime_data" / "market_env_training_history.json").exists()
     assert not (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").exists()
