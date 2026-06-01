@@ -692,9 +692,9 @@ def generate_distribution_phase5_gate_review(
         },
         "track_reviews": reviews,
         "next_actions": [
-            "T轨：先补长窗 replay，再判断是否值得进入正式 default/final 切换。",
-            "S轨：扩大样本窗口，确认 5日候选质量改善不是单次噪音。",
-            "R轨：基于候选特征做隔离 ablation，不直接改正式 RL observation。",
+            "T轨：按 09:00 scheduler-only formal_active 已接线处理，后续只统一读板文案与手动入口边界。",
+            "S轨：120窗 soft downweight 当前未证实整体改善，先停留 research-only，不推进 formal_candidate。",
+            "R轨：4 trader 已齐但 multi-seed 仍不足，下一步补至少第二轮 seed 的 baseline vs candidate 同窗对照。",
             "D轨：扩大命中票窗口，确认 exit/reduce 候选后验走差是否稳定成立。",
         ],
         "artifacts": {},

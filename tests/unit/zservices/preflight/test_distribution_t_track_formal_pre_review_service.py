@@ -205,7 +205,7 @@ def test_generate_distribution_t_track_formal_pre_review_marks_manual_formal_can
     assert out["review_summary"]["recommended_usage_boundary"] == "formal_candidate"
     assert out["review_summary"]["formal_candidate_ready"] is True
     assert out["review_summary"]["formal_active_ready"] is False
-    assert "09:00 scheduler-only formal_active 自动入口已存在" in out["review_summary"]["summary_line"]
+    assert "09:00 scheduler-only formal_active 自动入口已固定接线" in out["review_summary"]["summary_line"]
     assert out["readiness_checks"]["formal_candidate_preview"]["default_kept_on_baseline"] is True
     assert out["readiness_checks"]["formal_candidate_preview"]["distribution_risk_fact_path"].endswith(
         "runtime_data/distribution_risk_fact_last.json"

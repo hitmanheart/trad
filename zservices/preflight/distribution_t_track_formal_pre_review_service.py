@@ -271,7 +271,7 @@ def generate_distribution_t_track_formal_pre_review(
     recommended_boundary = "formal_candidate" if formal_candidate_ready else "research_only"
     review_status = "ready_for_manual_formal_candidate_review" if formal_candidate_ready else "stay_research_only"
     summary_line = (
-        "T轨已具备进入 formal_candidate 的人工复核条件；当前 09:00 scheduler-only formal_active 自动入口已存在，但 formal_active 边界与是否保留人工显式签出仍需继续收口。"
+        "T轨已具备进入 formal_candidate 的人工复核条件；当前 09:00 scheduler-only formal_active 自动入口已固定接线，人工签出提示只服务手动受控入口。"
         if formal_candidate_ready
         else "T轨当前仍应停留在 research_only；先补齐长窗证据或修订当日 preview 阻断。"
     )
@@ -322,7 +322,7 @@ def generate_distribution_t_track_formal_pre_review(
             [
                 "先用人工受控入口跑一次 formal_candidate，只读核对 baseline/final diff 与 default 保持 baseline。",
                 "当前 09:00 自动任务已按 scheduler-only formal_active 接线，后续重点是统一 pre-review 读法与真实执行边界。",
-                "若人工复核确认无边界问题，再决定是否继续保留人工显式签出，还是完全收口到 scheduler-only 自动正式化。",
+                "人工签出提示只作用于手动受控入口，不应被解读成 09:00 自动正式入口还未生效。",
             ]
             if formal_candidate_ready
             else [

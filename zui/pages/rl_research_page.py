@@ -610,7 +610,7 @@ def _phase5_summary_text(card: dict[str, object]) -> str:
     positive_tracks = str(card.get("positive_tracks") or "-")
     decision_hint = str(card.get("decision_hint") or "-")
     if "t_track" in positive_tracks and "still_research_only" in decision_hint:
-        return "T轨有正向证据，但仍只能做正式化前复核，不能直接自动生效。"
+        return "T轨有正向证据；09:00 自动正式修订入口已接上，但这张读板仍只负责说明复核边界。"
     if "s_track" in positive_tracks and "r_track" in positive_tracks:
         return "S轨和R轨都有正向研究信号，但还都在研究范围内。"
     return str(card.get("summary_line") or "当前仅提供只读研究结论。")
