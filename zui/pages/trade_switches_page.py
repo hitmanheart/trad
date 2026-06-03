@@ -164,7 +164,9 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
 
 
 def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None]:
-    """Load latest reports/trader_plans/<day>/trading_plan_default.json (facts-only)."""
+    """Load latest reports/trader_plans/<day>/formal team plan (facts-only)."""
+    from zservices.trading.trading_plan_generation_shared import _resolve_existing_formal_team_plan_path
+
     root = Path("reports") / "trader_plans"
     if not root.exists():
         return None, None
@@ -172,7 +174,8 @@ def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None]:
     if not days:
         return None, None
     latest = days[-1]
-    payload = _try_read_json_dict(latest / "trading_plan_default.json")
+    plan_path = _resolve_existing_formal_team_plan_path(latest, include_baseline=True)
+    payload = _try_read_json_dict(plan_path) if plan_path is not None else None
     return latest.name, payload
 
 
@@ -308,7 +311,7 @@ def _build_runtime_fact_rows(
                 "状态": _humanize_runtime_status(weights.get("status")),
                 "关键日期/窗口": str(weights.get("window_end") or weights.get("as_of_date") or "-"),
                 "生成时间": str(weights.get("generated_at") or "-"),
-                "人话说明": "展示最近一次团队融合权重快照；用于解释 default plan 的信号融合口径。",
+                "人话说明": "展示最近一次团队融合权重快照；用于解释正式团队计划的信号融合口径。",
                 "SSOT": "runtime_data/trading_plan_arbitration_weights_last.json",
             }
         )
@@ -347,7 +350,7 @@ def _build_default_plan_readable_snapshot(
         {
             "项目": "计划日期",
             "当前事实": day,
-            "人话说明": "最近一次落盘的 default 团队计划日期。",
+            "人话说明": "最近一次落盘的正式团队计划日期。",
         },
         {
             "项目": "计划状态",
@@ -372,12 +375,12 @@ def _build_default_plan_readable_snapshot(
         {
             "项目": "权重来源模式",
             "当前事实": str(team_gate.get("weights_source_mode") or "-"),
-            "人话说明": "说明本次 default/team 融合权重的主来源；offline_eval_applied 表示来自离线评估权重。",
+            "人话说明": "说明本次正式团队计划融合权重的主来源；offline_eval_applied 表示来自离线评估权重。",
         },
         {
             "项目": "Trader 权重",
             "当前事实": weights_text,
-            "人话说明": "各 trader 在 default 团队信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
+            "人话说明": "各 trader 在正式团队计划信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
         },
         {
             "项目": "Trade Gate",
@@ -503,11 +506,11 @@ class TradeSwitchesPage(ZBasePage):
             )
 
         st.markdown("---")
-        st.subheader("🧾 最近一次 default plan（事实快照）")
-        st.write("这里主要用来核对 Team Gate / Trade Gate 是否真的落到默认团队计划；团队席位预算与总账户拥挤度请结合交易计划页或系统概览页的人话读板查看。")
+        st.subheader("🧾 最近一次正式团队计划（事实快照）")
+        st.write("这里主要用来核对 Team Gate / Trade Gate 是否真的落到正式团队计划；团队席位预算与总账户拥挤度请结合交易计划页或系统概览页的人话读板查看。")
         day, plan = _load_latest_default_plan()
         if day is None or plan is None:
-            st.info("未找到 reports/trader_plans/<day>/trading_plan_default.json")
+            st.info("未找到 reports/trader_plans/<day>/正式团队计划（final / 正式入口 default 兼容）")
             return
 
         st.write(f"最近计划日期：{day}")
@@ -518,6 +521,6 @@ class TradeSwitchesPage(ZBasePage):
             st.markdown("**订单预览（最多 12 条）**")
             st.dataframe(pd.DataFrame(order_rows), use_container_width=True, hide_index=True)
         else:
-            st.info("本次 default plan 没有可展示订单，可能是没有新信号、被门禁阻止，或计划字段未包含订单明细。")
+            st.info("本次正式团队计划没有可展示订单，可能是没有新信号、被门禁阻止，或计划字段未包含订单明细。")
         with st.expander("开发用原始字段（保留事实追溯）", expanded=False):
             st.json(readable["raw_snapshot"])

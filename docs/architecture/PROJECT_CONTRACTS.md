@@ -1294,7 +1294,8 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
         Default generator id is `zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline`.
       - Phase B2 arbitration (contract-first, evidence-driven):
         - Contracts MUST live in `zservices/trading/contracts/*` (stable dataclasses + JSON mapping).
-        - `trading_plan_default.json` MUST be the team final plan artifact (primary consumer).
+        - 业务计划本体 MUST 以 `trading_plan_baseline.json -> trading_plan_final.json` 两层表达。
+        - `trading_plan_default.json` MUST 仅作为“当前正式计划入口文件”保留给主链消费者；它不是第三类业务计划。
         - Team fusion MUST be deterministic and based on local SSOT only:
           - Candidate/score SSOT: `runtime_data/stock_selection_history/*_stock_selection_by_trader.json`
           - Root latest contract（强约束，防止 smoke 污染正式快照）：
@@ -1317,8 +1318,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - governed artifacts（版本演进规则，强约束）
       - `gate_v1_governed_artifacts` 阶段允许“默认消费者”发布级切换到 governed 口径，但不得通过运行时开关切换（必须代码发布级 + 可回滚）。
       - 输出文件口径（无歧义，供默认消费者使用）：
-      - 默认消费的计划文件（行为口径）：`trading_plan_{trader_type}.json`
-      - baseline 备份文件（证据口径）：`trading_plan_baseline_{trader_type}.json`
+      - 默认消费的 per-trader 计划文件（行为口径）：`trading_plan_{trader_type}.json`
+      - 团队 baseline 证据文件：`trading_plan_baseline.json`
+      - 团队 final 证据文件：`trading_plan_final.json`
+      - 团队正式入口文件：`trading_plan_default.json`（只做正式入口，不作为第三类业务计划解释）
       - governed 标记：`plan_metadata.governed=true` 且 `plan_metadata.generator_id` 标识为 `tp_v1_governed`。
     - 一致性约束（你已确认）：当同一工作流存在 `cap_factor` 治理建议时，默认消费者对全部 trader 采用一致的治理口径（缺失 per-trader governance 时回退到 default）。
 
@@ -1439,10 +1442,10 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - `drawdown_from_60d_high` 可保留 `[-1, 0]` 自然边界
     - `rally_from_60d_low` 必须加上限裁剪，避免历史异常低点把特征放大到数百倍，污染聚类与验证解释
   - 计划侧输入必须遵守既有口径：
-    - `trading_plan_default.json` / `trading_plan_governed_default.json` 的订单列表在 `trading_plan.orders`
+    - `trading_plan_default.json` / `trading_plan_governed_final.json` 的订单列表在 `trading_plan.orders`
     - `signals` 是并列证据字段，不得误当真实订单列表
     - 选股 trader 主数据来自 `runtime_data/stock_selection_history/*_stock_selection_by_trader.json -> stock_selection_by_trader`
-  - `trading_plan_governed_default.json` 自 `2026-01-08` 起已存在正式样本；实现时必须视为“可选输入”，禁止假设“永远存在”或“根本不存在”。
+  - `trading_plan_governed_final.json` 是当前 governed 对照主文件；历史 `trading_plan_governed_default.json` 只按兼容旧样本理解。实现时必须视为“可选输入”，禁止假设“永远存在”或“根本不存在”。
   - 当前正式调度接入位置：
     - `market_env_regime_similarity`：daily workflow 中 `market_env_daily_facts` 之后
     - `trading_plan_brief`：`TRADER_PLAN_EXPORT` 之后
@@ -2459,6 +2462,25 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - `docker compose exec app sh -lc "cd /app && lint-imports --config pyproject.toml --debug"`
 
 
+8.A 可插拔外挂能力发现契约（强约束）
+
+目标：给 `Pandera / Optuna / QuantStats` 这类“可插拔、可关闭、默认不污染正式主链”的能力固定一个统一发现入口，防止新人或新 AI 再造第二套入口或误接正式链路。
+
+- 当前允许的发现入口（强约束）
+  - howto：`docs/howto/optional_capabilities_entrypoints.md`
+  - 只读状态命令：`python tools/diagnostics/show_capability_status.py --json`
+  - 只读状态产物：`runtime_data/tmp/capability_status_overview.json`
+- 当前不允许的做法（强约束）
+  - 不得先抽新的运行时 capability 平台
+  - 不得把 discovery 文档或状态 JSON 误当正式 `latest/history/manifest`
+  - 不得因为某能力出现在索引里，就把它误读成“已经正式接入完成”
+- 当前边界（强约束）
+  - `Pandera`：已接入，默认开启，但只负责 DataFrame 契约发现和统一报出
+  - `Optuna`：当前只允许按 `research-only` 路线实施，默认关闭
+  - `QuantStats`：当前只允许按 `只读增强报告` 路线实施，默认关闭
+  - 旧 `--generate-strategy / --hpo-config` 入口应按“历史 HPO 审计对象”理解，不得当作当前正式 HPO 能力入口
+
+
 9. 文件规模治理口径（强约束）
 
 目标：用简单且有效的方式控制超大文件带来的长期维护成本。
@@ -2509,7 +2531,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
 目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
 
 - canonical 入口(强约束)
-  - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口(默认消费者: `trading_plan_default.json`)。
+  - `zservices/trading/trading_plan_generation_service.py` 是唯一 production 计划生成入口（主链消费者默认读取 `trading_plan_default.json` 这份正式入口文件）。
   - Phase B3 的实现允许拆分到同层内部模块, 但对外入口必须保持在上述 canonical 入口（避免调度器/UI/脚本各自拼装交易语义导致脑裂）。
   - UI 只能做: 触发 canonical 入口 + 展示落盘事实; 禁止 UI 直接调用 `strategies/*` 生成 signals/plan。
   - 当前实现可拆分到 `zservices/trading/trading_plan_generation_service_modules/` 等同层内部模块；对外 canonical 入口不得改变。
@@ -2522,7 +2544,9 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - portfolio/account snapshot: 本地 SSOT(缺失时允许以 deterministic default 生成 evidence-only artifacts, 但不得静默扩大下单语义)
 
 - 输出契约(最小稳定口径)
-  - `trading_plan_default.json`: team final plan, `orders` 必须小且可回放, `signals` 仅作为 evidence 字段
+  - `trading_plan_baseline.json`: 前夜基础计划（业务基线）
+  - `trading_plan_final.json`: 当日最终交易计划（业务主读口）
+  - `trading_plan_default.json`: 正式入口文件；当天无修订时 `default = final = baseline`，当天有修订时 `default = final`
   - `trading_plan_{trader}.json`: per-trader artifacts/evidence
     - `signals[*]` 可选学习字段（当前正式主读口；未放行前不得直接改变生产交易语义）
       - `local_intended_target_position_before_position_sizing`（学习层在仓位器前的理想目标仓位）
@@ -2771,7 +2795,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - 自 `2026-04-12` 起，`seat_portfolio_v1` 的持仓风格护栏正式收口为“训练弱引导 + 生产只读诊断”：训练可使用 `preferred_holding_count_min / preferred_holding_count_max / holding_count_penalty_coef` 做极轻 reward 提示；生产主链不得再据此新加第二层硬拦截或硬改单规则。人话：让 RL 自己学“更像真钱”的持仓数量节奏，但不要再让外层规则替模型下答案。
         - `seat_portfolio_v1` 当前还必须稳定留痕：`metadata.seat_target_position_buckets / metadata.seat_target_position_buckets_effective / metadata.seat_target_bucket_count_effective`；对应 `observation_contract` 也必须反映 `seat_target_position_buckets / seat_target_bucket_count`。人话：以后如果动作档位从 5 档变 7 档或 9 档，必须一眼看出来，不能把“动作空间变了”误读成“模型突然更会赚钱了”。
         - `D2-action` 的正式对外输出契约固定为：`local_intended_target_position_before_position_sizing + local_urgency_before_rebalance_scheduler`。训练内部可升级连续动作表达，但不得新增 `continuous_target_position / add_fraction / reduce_fraction / target_delta_fraction` 等第二套对外输出名；旧 `trader_intended_target_position / urgency` 只属于 legacy/unsupported 清单。人话：内部怎么学可以升级，但真钱主链和读板只能认同一种对外语言。
-        - 当前训练 schedule 若显式传入 `algo_overrides`，正式允许的最小超参覆盖范围为：`gamma / ent_coef / learning_rate / gae_lambda / vf_coef / max_grad_norm / n_steps / batch_size`，以及 PPO 专属的 `clip_range`。对应生效结果必须继续留痕到 `metadata.algo_cfg_effective`；未生效或非法值不得静默改训练语义。人话：以后白天调 RL，不需要到代码里偷改默认值；但也不能一口气乱开几十个参数，当前只允许调这几项最值钱的。
+        - 当前训练 schedule 若显式传入 `algo_overrides`，正式允许的最小超参覆盖范围为：`gamma / ent_coef / learning_rate / gae_lambda / vf_coef / max_grad_norm / n_epochs / n_steps / batch_size`，以及 PPO 专属的 `clip_range`。其中 `n_epochs` 自当前 `Optuna research-only` 窄试点起，也已进入受控 allowlist。对应生效结果必须继续留痕到 `metadata.algo_cfg_effective`；未生效或非法值不得静默改训练语义。人话：以后白天调 RL，不需要到代码里偷改默认值；但也不能一口气乱开几十个参数，当前只允许调这几项最值钱的。
         - 自 `2026-03-18` 起，training runtime 还必须继续稳定留痕：`metadata.algo_override_contract / algo_overrides_requested / algo_overrides_effective`。其中 `algo_override_contract` 至少说明：`allowed_keys / requested_keys / accepted_keys / rejected_overrides / status / summary_line`。人话：以后看训练结果，不只知道“最后生效了什么参数”，还要知道“哪些参数因为不在正式白名单、类型不对或超范围而被拒绝”，避免晚上跑完后还要靠猜。
         - `reward_params_effective` 当前还必须显式留痕 `risk_pressure_reward_scale`。自 `2026-03-19` 起，正式默认口径改为允许很小的风险响应弱引导：`config/training_schedule.json` 默认 `risk_pressure_reward_scale=0.30`，training runtime 在 `formal` 下必须把该值限制在护栏上限 `0.30` 内；若请求值超过上限，manifest 还必须显式落盘 `risk_pressure_reward_scale_requested / risk_pressure_reward_scale_effective / reward_shaping_guardrail_status / reward_shaping_guardrail_reason / formal_risk_pressure_reward_scale_cap`，禁止静默放行。人话：正式训练现在允许“极轻的风险提醒”，帮助模型更快分辨风险信号前后的动作质量，但仍不允许把这类打分开大到替 RL 下答案。
         - 自 `2026-03-18` 起，RL reward 的正式长期边界也写死如下：

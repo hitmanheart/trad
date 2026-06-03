@@ -84,7 +84,7 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "owner": "zservices/preflight/distribution_t_track_formal_pre_review_service.py",
         "boundary": "research_only/pre_review",
         "main_metric_allowed": "yes",
-        "purpose": "T轨正式化前复核读板；只回答当前是否具备进入 formal_candidate 的人工复核条件。09:00 自动 formal_active 入口已接线，但本卡片不等于手动 formal_active 直接放行结论。",
+        "purpose": "T轨手动入口预检卡；09:00 自动正式修订已在生产链固定运行，本卡只回答页面手动补跑入口是否具备进入 formal_candidate 的条件，不等于人工可以绕过护栏直接切正式。",
     },
     {
         "key": "distribution_r_track_isolated_ablation_pre_review",
@@ -144,7 +144,7 @@ _WHITELIST_SOURCES: tuple[dict[str, str], ...] = (
         "owner": "zservices/preflight/distribution_d_track_formal_pre_review_service.py",
         "boundary": "research_only/pre_review",
         "main_metric_allowed": "yes",
-        "purpose": "D轨正式化前复核读板；只回答当前 D轨 解释层证据是否已具备进入人工正式复核的条件，不代表正式 held/exit 已接线。",
+        "purpose": "D轨人工解释复核边界读板；只回答当前 D轨 解释层证据是否已具备进入人工正式复核的条件，不代表正式 held/exit 已接线。",
     },
 )
 
@@ -348,6 +348,10 @@ def _build_distribution_t_track_pre_review_cards(payloads: dict[str, dict[str, A
             "formal_active_ready": bool(review_summary.get("formal_active_ready")),
             "manual_signoff_required": bool(review_summary.get("manual_signoff_required")),
             "summary_line": str(review_summary.get("summary_line") or ""),
+            "human_read_focus": "09:00 自动正式修订入口已在生产链固定运行；这张卡只说明页面手动补跑入口能不能放开。",
+            "human_read_boundary": (
+                "它不是给 09:00 自动入口签字；手动入口仍受 pre-review、签出字段和执行端降级护栏约束。"
+            ),
             "blocking_reasons": _join_text_list(review_summary.get("blocking_reasons")),
             "candidate_preview_status": str(candidate_preview.get("status") or "-"),
             "candidate_preview_adjustment_status": str(candidate_preview.get("adjustment_status") or "-"),

@@ -30,7 +30,7 @@ class RlTrainingPage(ZBasePage):
 
     def render_content(self) -> None:
         st.info(
-            "先看正式冠军和最近训练里的滚动20日真钱能力，再看近似窗口解释与正式赚钱证据；"
+            "先看正式冠军和最近训练里的滚动20日真钱能力，再看正式赚钱证据；"
             "RL归因、云端复盘只负责解释，不替代正式结论。"
         )
         view = build_rl_training_workspace_view_model()
@@ -38,9 +38,11 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **正式冠军注册表**：`{str(view.get('incumbent_registry_path') or '')}`")
         st.write(f"- **注册表更新时间**：`{str(view.get('incumbent_registry_updated_at') or '-')}`")
         st.caption(
-            "读法：`滚动20日真钱能力P50` 更像普通一个月通常能赚多少；"
-            "`滚动20日真钱能力均值` 更像长期平均赚钱能力；"
-            "`实际持仓中位数/均值` 用来看训练行为和 trader 风格是否贴近。"
+            "读法：`滚动20日真钱能力（中位）` 更像普通一个月通常能赚多少；"
+            "`滚动20日真钱能力（均值）` 更像长期平均赚钱能力；"
+            "`实际持仓中位数/均值` 用来看训练行为和 trader 风格是否贴近；"
+            "`训练晋级综合分` 是训练晋级时的内部综合分，只适合同一 trader 的候选模型横向比较，"
+            "分数更高只代表这次候选更适合替换该 trader 自己的当前冠军，不代表跨 trader 更强。"
         )
 
         incumbent_rows = list(view.get("incumbent_rows") or [])
@@ -57,17 +59,17 @@ class RlTrainingPage(ZBasePage):
         else:
             st.info("当前没有训练历史可读。")
 
-        st.markdown("### 训练结果窗口（主结果 / 近期适应 / 近似窗口解释）")
+        st.markdown("### 训练结果窗口（主结果 / 最近20交易日正式离线收益）")
         st.write(
             "主结果先看滚动20日真钱能力；"
-            "近似窗口解释不再卡死单点20日，而是看邻域聚合窗口，例如近似20日=18-22日邻域平均；"
-            "当前页面不再展示已退役的20交易日等效收益。"
+            "右侧的最近20交易日正式离线收益，是正式 offline_eval 在最近一个20交易日窗口上跑出来的单段结果；"
+            "它更像最近这一段市场里的实战成绩，不等于长期平均水平。"
         )
         training_window_rows = list(view.get("training_window_rows") or [])
         if training_window_rows:
             st.dataframe(pd.DataFrame(training_window_rows), use_container_width=True, hide_index=True)
         else:
-            st.info("当前没有可展示的三窗口训练结果。")
+            st.info("当前没有可展示的训练结果窗口摘要。")
 
         st.markdown("### 手工正式训练 / 当前运行中训练")
         manual_training = view.get("manual_training") if isinstance(view.get("manual_training"), dict) else {}
@@ -142,8 +144,8 @@ class RlTrainingPage(ZBasePage):
             st.markdown("#### 按 trader 提示")
             st.dataframe(pd.DataFrame(trader_hint_rows), use_container_width=True, hide_index=True)
 
-        st.markdown("### 训练后云端复盘（training_post_eval）")
-        st.write("这是云端补充解释，用来回答“为什么这轮看起来强或弱”，不替代本地正式证据。")
+        st.markdown("### 正式训练批次云端复盘（training_post_eval）")
+        st.write("这是云端补充解释，默认复盘 `runtime_data/tmp/rl_training_batch_last.json`；research-only 训练不会自动并入本结论。")
         training_post_eval = (
             view.get("training_post_eval_cloud_review")
             if isinstance(view.get("training_post_eval_cloud_review"), dict)
@@ -154,6 +156,25 @@ class RlTrainingPage(ZBasePage):
         st.write(f"- **归因日期**：`{str(training_post_eval.get('as_of_date') or '-')}`")
         st.write(f"- **窗口终点**：`{str(training_post_eval.get('window_end') or '-')}`")
         st.write(f"- **生成时间**：`{str(training_post_eval.get('generated_at') or '-')}`")
+        if str(training_post_eval.get("training_source_boundary") or "").strip():
+            st.write(f"- **复盘对象边界**：`{str(training_post_eval.get('training_source_boundary') or '-')}`")
+        if str(training_post_eval.get("training_report_path") or "").strip():
+            st.write(f"- **复盘对象文件**：`{str(training_post_eval.get('training_report_path') or '')}`")
+        if list(training_post_eval.get("completed_traders") or []):
+            st.write("- **复盘覆盖 trader**：" + "、".join(str(item) for item in list(training_post_eval.get("completed_traders") or [])))
+        research_hint = (
+            training_post_eval.get("latest_research_training_hint")
+            if isinstance(training_post_eval.get("latest_research_training_hint"), dict)
+            else {}
+        )
+        if bool(research_hint.get("is_newer_than_reviewed_training")):
+            completed = "、".join(str(item) for item in list(research_hint.get("completed_traders") or []) if str(item).strip())
+            st.warning(
+                "发现更新的 research-only 训练结果未纳入本次正式训练复盘："
+                f"traders={completed or '-'}；"
+                f"generated_at={str(research_hint.get('generated_at') or '-') }；"
+                f"path=`{str(research_hint.get('source_path') or '')}`。"
+            )
         if str(training_post_eval.get("primary_cause") or "").strip():
             st.write(f"- **主因**：{str(training_post_eval.get('primary_cause') or '')}")
         recommendations = list(training_post_eval.get("recommendations") or [])

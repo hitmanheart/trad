@@ -70,6 +70,7 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
 
     summary = out["summary_rows"]
     assert {"项目", "当前事实", "人话说明"} <= set(summary[0])
+    assert "正式团队计划日期" in next(row for row in summary if row["项目"] == "计划日期")["人话说明"]
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
     assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
     assert "离线评估" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]

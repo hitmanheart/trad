@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from share.types import DataType
@@ -117,6 +118,42 @@ def test_metadata_manager_compat_file_count_and_latest_date(tmp_path: Path) -> N
     latest2 = mm.get_latest_data_date(DataType.MARGIN)
     assert latest2 is not None
     assert latest2.strftime("%Y%m%d") == "20240102"
+
+
+def test_metadata_manager_update_repairs_legacy_storage_shape(tmp_path: Path) -> None:
+    meta_root = tmp_path / "meta"
+    meta_root.mkdir(parents=True, exist_ok=True)
+    legacy = {
+        "data_type": DataType.FUND_DATA.value,
+        "storage_mode": "symbol_based",
+        "version": "1.0",
+        "created_at": "2026-05-29T00:00:00",
+        "last_updated": "2026-05-29T00:00:00",
+        "config": {},
+        "statistics": {},
+        "symbol_index": {},
+    }
+    (meta_root / "fund_data.meta.json").write_text(
+        json.dumps(legacy, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    mm = MetadataManager(metadata_root=str(meta_root))
+    mm.update_metadata(
+        data_type=DataType.FUND_DATA,
+        key="20260529",
+        file_path="fund/flow/fund_flow_20260529.csv",
+        start_date="20260529",
+        end_date="20260529",
+        record_count=10,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+
+    md = mm._cache[DataType.FUND_DATA.value]
+    assert md["storage_mode"] == "date_based"
+    assert md["legacy_storage_mode"] == "symbol_based"
+    assert md["date_index"]["20260529"]["downloaded"] is True
 
 
 def test_unified_download_core_metadata_key_coercion() -> None:

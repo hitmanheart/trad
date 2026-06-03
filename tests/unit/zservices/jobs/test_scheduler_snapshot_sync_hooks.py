@@ -45,7 +45,10 @@ def test_scheduler_initialize_runs_snapshot_reconcile(monkeypatch) -> None:
         def start(self):
             return None
 
-    monkeypatch.setattr("zservices.jobs.data_update_scheduler.scheduler_core_mixin.BackgroundScheduler", lambda: _Bg())
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_core_mixin.BackgroundScheduler",
+        lambda *args, **kwargs: _Bg(),
+    )
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_core_mixin.threading.Thread",
         lambda target, daemon: type("_T", (), {"start": lambda self: None})(),

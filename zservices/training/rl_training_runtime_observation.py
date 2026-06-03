@@ -74,6 +74,7 @@ _OBSERVATION_PROFILE_SWITCH_KEYS = (
     "enable_market_env_raw_facts",
     "enable_market_env_raw_breadth",
     "enable_stock_behavior_features",
+    "enable_distribution_risk_candidate_features",
 )
 _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
     "d1_observation_v1": {
@@ -83,6 +84,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_features": False,
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
+        "enable_distribution_risk_candidate_features": False,
     },
     "d1_observation_v2": {
         "enable_fundamental": False,
@@ -91,6 +93,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_features": True,
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_LEGACY: {
         "enable_fundamental": False,
@@ -103,6 +106,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_BASE: {
         "enable_fundamental": False,
@@ -115,6 +119,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL: {
         "enable_fundamental": False,
@@ -127,6 +132,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_STOCK_BEHAVIOR: {
         "enable_fundamental": False,
@@ -139,6 +145,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS: {
         "enable_fundamental": False,
@@ -151,6 +158,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH: {
         "enable_fundamental": False,
@@ -163,6 +171,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": True,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH_SECTOR_RAW: {
         "enable_fundamental": False,
@@ -175,6 +184,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": True,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_MARKET4_PROBE: {
         "enable_fundamental": False,
@@ -187,6 +197,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
+        "enable_distribution_risk_candidate_features": False,
     },
     RL_OBSERVATION_SCHEMA_VERSION_BEHAVIOR_MARKET4: {
         "enable_fundamental": False,
@@ -199,6 +210,7 @@ _OBSERVATION_PROFILE_REGISTRY: dict[str, dict[str, bool]] = {
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     },
 }
 _OBSERVATION_PROFILE_ALIASES = {
@@ -580,6 +592,7 @@ def _build_runtime_observation_contract(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
@@ -603,6 +616,7 @@ def _build_runtime_observation_contract(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
     )
     out = dict(contract)
     if env_family_effective == _SEAT_ENV_FAMILY_ID:

@@ -13,6 +13,7 @@ from types import ModuleType
 from typing import Any, cast
 
 import pytest
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 
 
 def _load_module() -> ModuleType:
@@ -56,8 +57,16 @@ def _ready_spec_review(*, output_root: str) -> dict[str, Any]:
 def _completed_manifest(*, trader_type: str) -> dict[str, Any]:
     return {
         "status": "completed",
+        "feature_set_id": (
+            "d1_observation_v10_3_raw_env_sector_facts__tech23__fund0__sector13__cyq4__market16__"
+            "behavior5__drisk6__portfolio5__envseat_portfolio_v1__slots8__slotctx7__summary13__tb5"
+        ),
         "metadata": {
             "training_mode": "scratch",
+            "distribution_risk_candidate_features": {
+                "enabled_requested": True,
+                "enabled_effective": True,
+            },
             "compare_score": 0.12,
             "compare_summary": {
                 "quality_gate_passed": True,
@@ -212,7 +221,13 @@ def test_run_distribution_r_track_isolated_training_writes_report_under_isolated
     assert first_meta["registry_write_enabled"] is False
     assert first_meta["disable_incumbent_resolution"] is True
     assert first_meta["runtime_dir"] == isolated_root.as_posix()
-    assert first_meta["observation_schema_version"] == "demo_distribution_risk_candidate_draft"
+    assert first_meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert first_meta["observation_profile"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert first_meta["enable_distribution_risk_candidate_features"] is True
+    assert (
+        first_meta["distribution_r_track_candidate_observation_schema_version_draft"]
+        == "demo_distribution_risk_candidate_draft"
+    )
     assert first_meta["candidate_snapshot_path"] == candidate_history_path.as_posix()
 
     last_path = isolated_root / "distribution_r_track_isolated_training_run_last.json"
@@ -545,4 +560,122 @@ def test_run_distribution_r_track_isolated_training_allows_incremental_subset_af
     assert len(captured_calls) == 1
     assert captured_calls[0]["trader_type"] == "opportunistic"
     assert int(captured_calls[0]["extra_metadata"]["seed"]) == 1042
+    assert "distribution_r_track_isolated_training ok" in captured
+
+
+def test_run_distribution_r_track_isolated_training_parallel_parent_merges_child_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = cast(Any, _load_module())
+    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    runtime_root = tmp_path / "runtime_data"
+
+    monkeypatch.setattr(
+        module,
+        "generate_distribution_r_track_isolated_training_spec_review",
+        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+    )
+    monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
+    (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    ).parent.mkdir(parents=True, exist_ok=True)
+    (
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json"
+    ).write_text(
+        json.dumps(
+            {"review_summary": {"ready_for_expansion_discussion": True}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    def _fake_subprocess_run(command: list[str], **kwargs: Any) -> Any:
+        assert "--parent-approved-scope" in command
+        scope_idx = command.index("--parent-approved-scope")
+        assert command[scope_idx + 1] == "expansion"
+        trader_idx = command.index("--trader-types")
+        trader = str(command[trader_idx + 1])
+        root_idx = command.index("--isolated-output-root")
+        child_root = Path(str(command[root_idx + 1]))
+        manifest_path = child_root / "training_runs" / f"rl_{trader}_demo" / "manifest.json"
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(
+            json.dumps(_completed_manifest(trader_type=trader), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (child_root / "distribution_r_track_isolated_training_run_last.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "run_id": f"child_{trader}",
+                    "as_of_date": "2026-05-30",
+                    "requested_traders": [trader],
+                    "results_by_trader": {
+                        trader: {
+                            "success": True,
+                            "run_id": f"rl_{trader}_demo",
+                            "manifest_path": manifest_path.as_posix(),
+                            "history_path": (child_root / "training_history.json").as_posix(),
+                            "repeat_runs_planned": 1,
+                            "repeat_seed_stride": 1000,
+                            "seed_list": [42],
+                            "runs": [
+                                {
+                                    "repeat_index": 0,
+                                    "seed": 42,
+                                    "success": True,
+                                    "run_id": f"rl_{trader}_demo",
+                                    "manifest_path": manifest_path.as_posix(),
+                                    "history_path": (child_root / "training_history.json").as_posix(),
+                                }
+                            ],
+                        }
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+        class _Completed:
+            returncode = 0
+            stdout = "ok"
+            stderr = ""
+
+        return _Completed()
+
+    monkeypatch.setattr(module.subprocess, "run", _fake_subprocess_run)
+
+    exit_code = module.main(
+        [
+            "--as-of-date",
+            "2026-05-30",
+            "--runtime-root",
+            str(runtime_root),
+            "--isolated-output-root",
+            str(isolated_root),
+            "--trader-types",
+            "stable,trend,opportunistic,explorer",
+            "--allow-expansion",
+            "--max-parallel-traders",
+            "4",
+        ]
+    )
+    captured = capsys.readouterr().out
+
+    assert exit_code == 0
+    payload = json.loads((isolated_root / "distribution_r_track_isolated_training_run_last.json").read_text(encoding="utf-8"))
+    assert payload["status"] == "completed"
+    assert payload["parallel_execution"]["enabled"] is True
+    assert payload["parallel_execution"]["effective_max_parallel_traders"] == 4
+    assert sorted(payload["results_by_trader"].keys()) == ["explorer", "opportunistic", "stable", "trend"]
+    assert all(node["success"] is True for node in payload["results_by_trader"].values())
     assert "distribution_r_track_isolated_training ok" in captured

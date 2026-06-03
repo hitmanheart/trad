@@ -105,36 +105,12 @@ def start_cli_mode(args):
 def start_strategy_generation(args):
     """Start strategy generation workflow"""
     logger.info("Starting strategy generation workflow...")
-    try:
-        from zinfra.app_config import get_app_config
-        from zinfra.interfaces import IStrategyService
-
-        # Get application configuration and dependency injection container
-        app_config = get_app_config()
-        container = app_config.get_container()
-
-        # B3: 入口层显式覆盖训练域 share 契约占位符（避免静默缺失）
-        from zservices.bootstrap.training_contract_registration import (
-            register_training_contract_services,
-        )
-
-        register_training_contract_services(container)
-
-        # Get strategy service through dependency injection
-        service = container.resolve(IStrategyService)
-
-        # Configure service parameters
-        service.strategy_config_name = args.strategy_config
-        service.hpo_config_name = args.hpo_config
-        service.population_size = args.population_size
-        service.top_k = args.top_k
-
-        service.run()
-        logger.info("Strategy generation workflow completed")
-        return 0
-    except APP_ENTRYPOINT_EXCEPTIONS as e:
-        logger.error(f"Strategy generation workflow failed: {e}")
-        return 1
+    del args
+    logger.error(
+        "legacy_hpo_entrypoint_retired: --generate-strategy / --hpo-config 已退役；"
+        "请改用 tools/run_optuna_research_once.py，并先看 docs/howto/optional_capabilities_entrypoints.md。"
+    )
+    return 1
 
 
 def main():

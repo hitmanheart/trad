@@ -7,9 +7,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+import pytest
+
+from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 from zservices.training.stock_selection_quality_regime_slice_service import (
     generate_stock_selection_quality_regime_slice,
 )
@@ -119,6 +124,8 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     assert "market_env_axis_combined_state" in payload["slice_kind_order"]
     assert "legacy_market_environment" not in payload["slice_kind_order"]
     assert all(not str(row.get("slice_kind") or "").startswith("legacy_market_") for row in payload["slice_rows"])
+    assert str(payload["summary"]["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
+    assert payload["summary"]["pandera_validation_strictness"] == "warning-only"
     assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()
     assert list((runtime_dir / "stock_selection_quality_regime_slice_history").glob("*.json"))
 
@@ -130,3 +137,150 @@ def test_generate_stock_selection_quality_regime_slice_handles_missing_history(t
     assert payload["status"] == "missing_stock_selection_quality_history"
     assert payload["slice_rows"] == []
     assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()
+
+
+def test_generate_stock_selection_quality_regime_slice_emits_readonly_pandera_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    csv_path = runtime_dir / "market_env_daily_facts" / "market_env_daily_facts__000001.SH__demo.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path.write_text(
+        "trade_date,market_env_probability_distribution_json\n"
+        '2026-03-14,"{""high_volatility"":0.05,""low_volatility"":0.15,""trend_up"":0.65,""trend_down"":0.05,""neutral"":0.10}"\n',
+        encoding="utf-8",
+    )
+    _write_json(
+        runtime_dir / "market_env_daily_facts_last.json",
+        {"status": "ready", "files_by_index_symbol": {"000001.SH": {"path": str(csv_path.as_posix())}}},
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__candidate_live_new.json",
+        {
+            "generated_at": "2026-03-14T12:00:00Z",
+            "as_of_date": "2026-03-14",
+            "window_end": "2026-03-14",
+            "source": "candidate_history_live_scores",
+            "execution_mode": "candidate_history_backfill",
+            "feature_set_version": "candidate_history_live_scores",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},
+                    "decile_spread_by_horizon": {"5d": {"spread": 0.05}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": 0.03, "q10_return": -0.01, "max_loss": -0.04}},
+                }
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_regime_slice_service.validate_dataframe_contract",
+        lambda data, data_type, enabled=None: ValidationReport(
+            total_files=1,
+            passed_files=0,
+            warning_files=0,
+            error_files=1,
+            issues=[
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="Pandera schema 校验失败：positive_rate",
+                    file_path="",
+                    details={"data_type": data_type, "enabled": enabled},
+                )
+            ],
+            summary={"validator": "pandera"},
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_regime_slice_service.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    caplog.set_level(logging.WARNING)
+    payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=False)
+
+    assert payload["status"] == "ok"
+    assert "只读告警" in caplog.text
+    assert "runtime_data/tmp/pandera_readonly_alerts.jsonl" in caplog.text
+
+
+def test_generate_stock_selection_quality_regime_slice_can_fail_fast_on_pandera_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    csv_path = runtime_dir / "market_env_daily_facts" / "market_env_daily_facts__000001.SH__demo.csv"
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_path.write_text(
+        "trade_date,market_env_probability_distribution_json\n"
+        '2026-03-14,"{""high_volatility"":0.05,""low_volatility"":0.15,""trend_up"":0.65,""trend_down"":0.05,""neutral"":0.10}"\n',
+        encoding="utf-8",
+    )
+    _write_json(
+        runtime_dir / "market_env_daily_facts_last.json",
+        {"status": "ready", "files_by_index_symbol": {"000001.SH": {"path": str(csv_path.as_posix())}}},
+    )
+    _write_json(
+        history_dir / "2026-03-14_stock_selection_quality__candidate_live_new.json",
+        {
+            "generated_at": "2026-03-14T12:00:00Z",
+            "as_of_date": "2026-03-14",
+            "window_end": "2026-03-14",
+            "source": "candidate_history_live_scores",
+            "execution_mode": "candidate_history_backfill",
+            "feature_set_version": "candidate_history_live_scores",
+            "label_family_version": "label_demo",
+            "training_profile_id": "profile_demo",
+            "by_trader": {
+                "stable": {
+                    "rank_ic_by_horizon": {"5d": {"rank_ic_mean": 0.2, "ic_ir": 2.0, "positive_rate": 0.7, "coverage": 1.0, "sample_days": 6}},
+                    "decile_spread_by_horizon": {"5d": {"spread": 0.05}},
+                    "topk_quality_by_horizon": {"5d": {"avg_return": 0.03, "q10_return": -0.01, "max_loss": -0.04}},
+                }
+            },
+        },
+    )
+
+    calls: list[bool | None] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport:
+        calls.append(enabled)
+        return ValidationReport(
+            total_files=1,
+            passed_files=0,
+            warning_files=0,
+            error_files=1,
+            issues=[
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="Pandera schema 校验失败：positive_rate",
+                    file_path="",
+                    details={"data_type": data_type, "enabled": enabled},
+                )
+            ],
+            summary={"validator": "pandera"},
+        )
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_regime_slice_service.validate_dataframe_contract",
+        _fake_validate,
+    )
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_regime_slice_service.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    with pytest.raises(ValueError, match="fail-fast"):
+        generate_stock_selection_quality_regime_slice(
+            runtime_dir=runtime_dir,
+            write=False,
+            pandera_strictness="fail-fast",
+        )
+
+    assert calls == [None]

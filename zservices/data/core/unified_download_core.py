@@ -2053,15 +2053,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 },
             )
 
-        if "trade_date" in df.columns:
-            min_date = pd.to_datetime(df["trade_date"].min())
-            max_date = pd.to_datetime(df["trade_date"].max())
-            return min_date.strftime("%Y%m%d"), max_date.strftime("%Y%m%d"), extra_metadata
-
-        if "date" in df.columns:
-            min_date = pd.to_datetime(df["date"].min())
-            max_date = pd.to_datetime(df["date"].max())
-            return min_date.strftime("%Y%m%d"), max_date.strftime("%Y%m%d"), extra_metadata
+        for date_col in ("trade_date", "date"):
+            if date_col not in df.columns:
+                continue
+            raw = df[date_col].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
+            dates = pd.to_datetime(raw, errors="coerce").dropna()
+            if dates.empty:
+                return start_date, end_date, extra_metadata
+            return dates.min().strftime("%Y%m%d"), dates.max().strftime("%Y%m%d"), extra_metadata
 
         return start_date, end_date, extra_metadata
 

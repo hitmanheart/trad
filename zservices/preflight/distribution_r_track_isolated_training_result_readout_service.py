@@ -254,6 +254,40 @@ def _extract_recent_horizon_window_days(compare_summary: dict[str, Any]) -> int 
     return parsed if parsed > 0 else None
 
 
+def _extract_manifest_feature_set_id(manifest_payload: dict[str, Any]) -> str:
+    metadata = _safe_dict(manifest_payload.get("metadata"))
+    candidates = (
+        manifest_payload.get("feature_set_id"),
+        metadata.get("feature_set_id"),
+        _safe_dict(manifest_payload.get("observation_contract")).get("feature_set_id"),
+        _safe_dict(metadata.get("observation_contract")).get("feature_set_id"),
+        _safe_dict(metadata.get("compatibility_signature")).get("feature_set_id"),
+    )
+    for item in candidates:
+        value = str(item or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _extract_distribution_risk_candidate_enabled(manifest_payload: dict[str, Any]) -> bool:
+    metadata = _safe_dict(manifest_payload.get("metadata"))
+    distribution_risk_meta = _safe_dict(metadata.get("distribution_risk_candidate_features"))
+    observation_contract = _safe_dict(manifest_payload.get("observation_contract"))
+    metadata_observation_contract = _safe_dict(metadata.get("observation_contract"))
+    for value in (
+        distribution_risk_meta.get("enabled_effective"),
+        distribution_risk_meta.get("enabled_requested"),
+        manifest_payload.get("enable_distribution_risk_candidate_features"),
+        metadata.get("enable_distribution_risk_candidate_features"),
+        observation_contract.get("enable_distribution_risk_candidate_features"),
+        metadata_observation_contract.get("enable_distribution_risk_candidate_features"),
+    ):
+        if value is not None:
+            return bool(value)
+    return False
+
+
 def _build_isolation_checks(
     *,
     isolated_output_root: Path,
@@ -287,6 +321,19 @@ def _build_isolation_checks(
 
 
 def _all_isolation_checks_passed(checks: dict[str, Any]) -> bool:
+    return all(bool(value) for value in checks.values())
+
+
+def _build_candidate_application_checks(manifest_payload: dict[str, Any]) -> dict[str, Any]:
+    feature_set_id = _extract_manifest_feature_set_id(manifest_payload)
+    distribution_risk_candidate_enabled = _extract_distribution_risk_candidate_enabled(manifest_payload)
+    return {
+        "distribution_risk_candidate_enabled_effective": bool(distribution_risk_candidate_enabled),
+        "feature_set_id_contains_drisk6": "__drisk6__" in str(feature_set_id),
+    }
+
+
+def _all_candidate_application_checks_passed(checks: dict[str, Any]) -> bool:
     return all(bool(value) for value in checks.values())
 
 
@@ -375,6 +422,8 @@ def _build_trader_result_card(
         trader_node=trader_node,
         manifest_payload=manifest_payload,
     )
+    candidate_application_checks = _build_candidate_application_checks(manifest_payload)
+    feature_set_id = _extract_manifest_feature_set_id(manifest_payload)
     compare_quality_gate_passed = (
         bool(compare_summary.get("quality_gate_passed"))
         if compare_summary.get("quality_gate_passed") is not None
@@ -389,6 +438,7 @@ def _build_trader_result_card(
         trader_node.get("success")
         and str(manifest_payload.get("status") or "") == "completed"
         and _all_isolation_checks_passed(isolation_checks)
+        and _all_candidate_application_checks_passed(candidate_application_checks)
         and compare_quality_gate_passed is True
     )
     return {
@@ -426,6 +476,16 @@ def _build_trader_result_card(
         "serving_model_snapshots": {
             "status": str(serving_model_snapshots.get("status") or ""),
             "reason": str(serving_model_snapshots.get("reason") or ""),
+        },
+        "candidate_application": {
+            "feature_set_id": feature_set_id,
+            "distribution_risk_candidate_enabled_effective": bool(
+                candidate_application_checks.get("distribution_risk_candidate_enabled_effective")
+            ),
+            "candidate_application_checks": candidate_application_checks,
+            "candidate_applied_as_expected": _all_candidate_application_checks_passed(
+                candidate_application_checks
+            ),
         },
         "isolation_checks": isolation_checks,
         "isolation_boundary_preserved": _all_isolation_checks_passed(isolation_checks),
@@ -508,6 +568,7 @@ def generate_distribution_r_track_isolated_training_result_readout(
     failed_traders: list[str] = []
     minimum_pass_traders: list[str] = []
     isolation_breach_traders: list[str] = []
+    candidate_not_applied_traders: list[str] = []
     for trader, card_raw in by_trader.items():
         card = _safe_dict(card_raw)
         if bool(card.get("success")) and str(card.get("manifest_status") or "") == "completed":
@@ -518,17 +579,23 @@ def generate_distribution_r_track_isolated_training_result_readout(
             minimum_pass_traders.append(str(trader))
         if not bool(card.get("isolation_boundary_preserved")):
             isolation_breach_traders.append(str(trader))
+        candidate_application = _safe_dict(card.get("candidate_application"))
+        if candidate_application and not bool(candidate_application.get("candidate_applied_as_expected")):
+            candidate_not_applied_traders.append(str(trader))
 
     if failed_traders and "isolated_training_run_missing" not in blocking_reasons:
         blocking_reasons.append("isolated_training_run_incomplete_or_failed")
     if isolation_breach_traders:
         blocking_reasons.append("isolated_training_isolation_boundary_breached")
+    if candidate_not_applied_traders:
+        blocking_reasons.append("isolated_training_candidate_not_applied_as_expected")
 
     ready_for_manual_result_review = bool(
         spec_review_payload
         and run_payload
         and not failed_traders
         and not isolation_breach_traders
+        and not candidate_not_applied_traders
         and all(str(trader) in allowed_scope for trader in requested_traders)
     )
     ready_for_expansion_discussion = bool(
@@ -583,6 +650,7 @@ def generate_distribution_r_track_isolated_training_result_readout(
             "failed_traders": failed_traders,
             "minimum_pass_traders": minimum_pass_traders,
             "isolation_breach_traders": isolation_breach_traders,
+            "candidate_not_applied_traders": candidate_not_applied_traders,
             "completed_trader_count": int(len(completed_traders)),
             "failed_trader_count": int(len(failed_traders)),
             "minimum_pass_trader_count": int(len(minimum_pass_traders)),
@@ -621,7 +689,7 @@ def generate_distribution_r_track_isolated_training_result_readout(
                     ]
                     if ready_for_manual_result_review
                     else [
-                        "先排查 failed trader 或 isolation boundary breach，再决定是否需要重跑首轮 stable+trend。",
+                        "先排查 failed trader、候选未真正接入或 isolation boundary breach，再决定是否需要重跑首轮 stable+trend。",
                         "在问题查清前，不要把本轮结果读成可扩圈或可正式接线。",
                     ]
                 )

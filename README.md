@@ -20,6 +20,12 @@
   - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 已从新 LGBM 训练默认特征、v7 候选特征、v10 RL 输入和交易计划主读板退役，只保留旧模型/历史诊断兼容。
   - RL 职责迁移状态核对表（先看诊断/影子/正式边界）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
+  - Pandera DataFrame 契约外挂层入口：
+    - 设计文档：`docs/architecture/PANDERA_ROLLOUT_DESIGN.md`
+    - 评估入口读法：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
+    - 只读告警统一落点：`runtime_data/tmp/pandera_readonly_alerts.jsonl`
+    - 只读告警汇总工具：`python tools/diagnostics/show_pandera_alert_summary.py --json`（新人 / 新 AI 窗口优先用它看最近谁在报、报了什么）
+    - 当前读法：统一验证入口直接看 `ValidationReport`；只读 choke point（`fina_indicator_pit / market_env daily facts / stock_selection` 特征矩阵 / `stock_selection_quality_weekly_rollup / stock_selection_quality_regime_slice / trading_plan_offline_eval`）优先看 warning 日志和上面的 jsonl；其中 `runtime_data/stock_selection_quality_weekly_rollup_last.json` 看 `summary.pandera_readonly_alerts_path`，`runtime_data/stock_selection_quality_regime_slice_last.json` 看 `summary.pandera_readonly_alerts_path`，`runtime_data/trading_plan_offline_eval_last.json` 看 `inputs.pandera_readonly_alerts_path`。人话：如果新窗口想知道 Pandera 在哪里生效、出了错去哪里翻，先看这份设计文档、这份 howto 和这个固定文件。
   - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
   - 旧 4 字段历史兼容与退役前置条件：`docs/architecture/SECTOR_WEAK_MONEYFLOW_HISTORY_RETIREMENT_PLAN.md`
   - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
@@ -55,12 +61,12 @@
     - `云端归因`、`策略监控`、`数据管理` 都已收口为只读或正式入口提示，不再作为演示能力展示。
 - 生产对齐回放入口：`tools/run_production_aligned_replay.py`（先看 `docs/howto/evaluation_entrypoints.md` 中的 `0.5B 回测 / 回放工具地图`）
   - 当前固定补充：正式回放现在要明确区分 3 类模式：`historical_artifacts_only`（只看历史原证据）、`rebuild_missing_artifacts`（只补缺口）、`rebuild_all_with_current_incumbents`（用今天最新正式主链重放整段历史，但写入独立回放目录，不覆盖真实历史计划证据）
-  - `rebuild_all_with_current_incumbents` 下的 `default` 产物，正式语义仍然是 `team/default plan`，必须继续走 `trader -> team fusion -> final plan`；不得把 `default` 当成第 5 个 trader 去查找 `default` RL incumbent。人话：回放里的 `default` 不是“默认 trader”，而是“团队融合后的正式计划”。
+  - `rebuild_all_with_current_incumbents` 下的 `default` 产物，正式语义是“团队正式入口文件”；业务计划本体只解释 `baseline -> final` 两层，`default` 只是把当前正式计划暴露给下游消费者的入口别名。不得把 `default` 当成第 5 个 trader 去查找 `default` RL incumbent。人话：回放里的 `default` 不是“默认 trader”，而是“团队正式入口”。
   - `rebuild_all_with_current_incumbents` 在重建某一天计划时，必须优先复用该交易日对应的 `runtime_data/accounting/account_snapshot_history/<date>_account_snapshot.json` 与 `seat_ledger_history/<date>_seat_ledger.json`；不得再把 `account_config=None` 传下去伪装成“今天没钱/没仓位”。人话：回放要尽量带上那天真实的钱包和持仓背景，不能因为少传了账户信息，把 RL trader 全部误压成只会 `hold`。
   - UI 入口：统一从 Web `诊断 -> 生产对齐回放` 页面进入；运行态看 `runtime_data/production_aligned_replay_runtime.json`，历史结果看 `runtime_data/production_aligned_replay_history/`
   - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
-  - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的 `trading_plan_default.json` 与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
-  - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 驱动；`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式计划”，不再让诊断实验顺手改钱包余额。
+  - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的正式入口文件（通常是 `trading_plan_default.json`）与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
+  - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份“正式入口文件”驱动；真正的业务计划解释仍以 `trading_plan_baseline.json / trading_plan_final.json` 为准。`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式入口”，不再让诊断实验顺手改钱包余额。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 训练治理（含手工正式训练兼容外壳 / shadow reset / 角色契约统一治理）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
@@ -364,7 +370,7 @@
   - `tools/diagnostics/train_market_env_shadow_dry_run.py --candidate-objective direction_axis_kline_label_mapping_v1` 只允许生成 MarketEnv 方向轴标签映射修复的 shadow-only 候选：复用正式训练 runtime 和 active feature profile，但只在 tmp shadow 模型里用同日及过去 K 线方向代理重排 `trend_up / trend_down / neutral` 标签映射；不得写正式 registry、正式 history、正式 daily facts、active pointer、RL、交易、仓位或 Team Gate。人话：先验证“方向轴是不是标签映射错了”，不先动真钱主链。
   - `market_env_validation` 的低置信度读法当前采用“组合证据”而不是只看单一比例：至少同时看 `low_confidence_rate_mean`（原始低置信度比例）、`low_confidence_harmful_rate_mean`（真正可疑的低置信度比例，人话：不在转折附近、还和长期 K 线代理不一致）、`low_confidence_turn_overlap_rate_mean`（低置信度里有多少发生在真实转折附近）。人话：以后不能只因为一个 challenger 更谨慎，就直接判它差。
   - `market_env_validation` 当前还会额外输出 `confidence_calibration`（置信度校准，人话：分数有没有说真话）：至少包含 `calibrated_low_confidence_rate_mean`、`confidence_ece_proxy_mean`、`confidence_overconfidence_rate_mean`、`confidence_underconfidence_rate_mean`。它们只服务验证/治理，不反写训练或交易计划主链。人话：以后看到 `V5` 原始低置信度偏高时，要先看它是不是“更谨慎但其实更准”，不能再只凭一个比例否掉。
-  - `trading_plan_default.json` / `trading_plan_governed_default.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。
+  - `trading_plan_default.json` / `trading_plan_governed_final.json` 的真实订单列表在 `trading_plan.orders`；`signals` 是并列证据字段，不是订单列表。历史 `trading_plan_governed_default.json` 只按兼容旧样本理解。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 的 trader 主数据字段是 `stock_selection_by_trader`，后续实现不要再发明第二套字段名。
   - `runtime_data/stock_selection_history/*_stock_selection_by_trader.json` 顶层必须写 `stock_selector_version_id`；正式 replay 重放必须复用当前 selector registry 配置，不能用旧/基础 selector 跑完后让计划生成侧补一个版本号。人话：选股快照本身要能证明“实际用了哪版选股模型”。
   - `review_case_pack` 是后续长期记忆唯一上游；`real / paper / backfill / replay` 禁止绕过它直接写 `review_memory / strategy_quality`。
@@ -568,12 +574,12 @@
     - 当前支持的归因场景：
       - `governance_case`（治理案卷复盘，人话：看这次正式案卷为什么赚钱/没赚钱、卡在哪）
       - `live_plan_case`（正式计划/执行案卷，人话：看正式计划已经有了以后，是不是执行层把赚钱机会漏掉了）
-      - `training_post_eval`（训练后复盘，人话：看这轮 RL 训练值不值得继续投入）
+      - `training_post_eval`（正式训练批次复盘，人话：默认只看 `runtime_data/tmp/rl_training_batch_last.json` 这条正式训练 latest；R轨等 research-only 训练只作为旁路提示，不自动并入本场景结论）
       - `paper_trading_window`（纸面交易窗口复盘，人话：看最近一段模拟交易是否真的开始稳定有效）
       - `live_trading_window`（真实交易窗口复盘，人话：看最近一段真钱交易整体为什么赚/亏）
     - 当前触发方式：
       - `governance_case`：正式自动主线 + UI 可手动正式触发
-      - `training_post_eval`：已接到正式训练批任务成功结束后的统一批次收尾点自动触发，UI 也允许手动正式补跑
+      - `training_post_eval`：已接到正式训练批任务成功结束后的统一批次收尾点自动触发，UI 也允许手动正式补跑；页面必须展示复盘对象文件、覆盖 trader 和旁路 research-only 新训练提示，避免把研究训练误读成正式训练复盘对象
       - `paper_trading_window`：已接到 `paper_trading_last.json` 刷新且 `window_end` 成熟后的自动触发，UI 也允许手动正式补跑
       - `live_plan_case / live_trading_window`：当前仍只开放 UI 手动正式触发入口，不默认跟随 scheduler 自动跑
     - 历史保留口径：
@@ -1105,6 +1111,12 @@
 - 数据与 SSOT：`trad_data/`
   - 统一数据目录 SSOT：`trad_data/unified/raw/DATA_CATALOG.md`
 - 根目录入口与文件职责（避免误删）：`docs/architecture/repo_entrypoints.md`
+- 可插拔外挂能力入口（Pandera / Optuna / QuantStats）：`docs/howto/optional_capabilities_entrypoints.md`
+  - 固定状态命令：`python tools/diagnostics/show_capability_status.py --json`
+  - 只读状态产物：`runtime_data/tmp/capability_status_overview.json`
+  - Pandera 容器运行时验真：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_capability_status.py --capability pandera_dataframe_validation --json"`
+  - 旧 HPO 读法：`--generate-strategy / --hpo-config` 当前只保留 fail-fast 退役提示面；`config/hpo_config.json` 当前只保留为 Optuna research-only 参数空间来源
+  - 人话：以后若不确定某个外挂能力是不是已经正式接入、默认开还是关、应该去哪里看，先跑这个命令，不要自己猜。
 
 ---
 

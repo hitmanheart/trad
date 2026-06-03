@@ -234,6 +234,51 @@ class DataUpdateSchedulerHandlersMixin:
                     "not_before": not_before,
                 }
 
+            def _required_raw_snapshot_complete(day: str) -> tuple[bool, dict[str, Any]]:
+                ymd = str(day or "").replace("-", "")[:8]
+                evidence: dict[str, Any] = {
+                    "checked": False,
+                    "date": str(day),
+                    "yyyymmdd": ymd,
+                }
+                if len(ymd) != 8 or not ymd.isdigit():
+                    evidence["reason"] = "invalid_date"
+                    return False, evidence
+                try:
+                    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                        generate_raw_snapshot_coverage_audit_report,
+                    )
+
+                    rep = generate_raw_snapshot_coverage_audit_report(
+                        end_day=ymd,
+                        lookback_years=0.01,
+                        write=False,
+                    )
+                    summ = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+                    latest_expected = str(summ.get("latest_expected_open_day") or "")
+                    missing_latest = int(summ.get("missing_required_latest_expected_total", 1) or 0)
+                    complete = (
+                        str(rep.get("status") or "") == "success"
+                        and latest_expected == ymd
+                        and missing_latest == 0
+                    )
+                    evidence.update(
+                        {
+                            "checked": True,
+                            "status": str(rep.get("status") or ""),
+                            "latest_expected_open_day": latest_expected,
+                            "missing_required_latest_expected_total": missing_latest,
+                            "datasets_missing_latest_expected": list(
+                                summ.get("datasets_missing_latest_expected") or []
+                            ),
+                            "complete": bool(complete),
+                        }
+                    )
+                    return bool(complete), evidence
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
+                    evidence.update({"checked": True, "error": str(exc), "complete": False})
+                    return False, evidence
+
             # Global-versioned snapshot archival (non-trading-day safe).
             # Rationale (人话): ths_index/ths_member 是 global_versioned，文件名按“下载当天版本”落盘，
             # 不应被“是否交易日”拦住。该模式用于 weekly 归档，降低历史 as_of 回放时取不到 <= 快照的概率。
@@ -465,12 +510,18 @@ class DataUpdateSchedulerHandlersMixin:
                     from zservices.data.download_status_manager import DownloadStatusManager
 
                     status_mgr = DownloadStatusManager()
+                    raw_snapshot_coverage_overrides: dict[str, dict[str, Any]] = {}
 
                     def _is_incomplete(day: str) -> bool:
                         st = status_mgr.get_today_status(day)
                         if not isinstance(st, dict) or not st:
                             return True
-                        return int(st.get("failed_types") or 0) > 0
+                        failed = int(st.get("failed_types") or 0) > 0
+                        if not failed:
+                            return False
+                        raw_complete, raw_evidence = _required_raw_snapshot_complete(day)
+                        raw_snapshot_coverage_overrides[str(day)] = raw_evidence
+                        return not raw_complete
 
                     p1_bad = _is_incomplete(prev_day)
                     p2_bad = _is_incomplete(prev2_day)
@@ -480,6 +531,7 @@ class DataUpdateSchedulerHandlersMixin:
                             "prev2_day": prev2_day,
                             "prev_day_incomplete": bool(p1_bad),
                             "prev2_day_incomplete": bool(p2_bad),
+                            "raw_snapshot_coverage_overrides": dict(raw_snapshot_coverage_overrides),
                         }
                     )
                     if bool(p1_bad) and bool(p2_bad):
@@ -531,8 +583,21 @@ class DataUpdateSchedulerHandlersMixin:
                     prev_failed = True
                     if isinstance(st, dict):
                         prev_failed = int(st.get("failed_types") or 0) > 0
+                    raw_complete = False
+                    raw_evidence: dict[str, Any] = {"checked": False}
+                    if bool(prev_failed):
+                        raw_complete, raw_evidence = _required_raw_snapshot_complete(prev_day)
+                        if raw_complete:
+                            prev_failed = False
 
-                    prev_retry.update({"date": prev_day, "previous_failed": bool(prev_failed)})
+                    prev_retry.update(
+                        {
+                            "date": prev_day,
+                            "previous_failed": bool(prev_failed),
+                            "raw_snapshot_coverage": raw_evidence,
+                            "previous_failed_status_overridden_by_raw_coverage": bool(raw_complete),
+                        }
+                    )
                     if bool(prev_failed):
                         r_prev = svc.download_single_day(
                             date=prev_day,

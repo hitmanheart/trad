@@ -18,7 +18,10 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.trading.trading_plan_generation_shared import _legacy_baseline_plan_file_name_for
+from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_BASELINE_PLAN_FILE,
+    _resolve_existing_formal_team_plan_path,
+)
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
 
@@ -57,7 +60,8 @@ def _plan_file_name_for(trader_type: str) -> str:
 
 
 def _baseline_plan_file_name_for(trader_type: str) -> str:
-    return _legacy_baseline_plan_file_name_for(trader_type)
+    _ = trader_type
+    return FORMAL_BASELINE_PLAN_FILE
 
 
 class TradeGateReviewPage(ZBasePage):
@@ -107,6 +111,7 @@ class TradeGateReviewPage(ZBasePage):
             root = Path("reports") / "trader_plans" / latest_date
             canonical_path = root / _plan_file_name_for(trader)
             baseline_path = root / _baseline_plan_file_name_for(trader)
+            formal_team_plan_path = _resolve_existing_formal_team_plan_path(root)
 
             canonical = _read_workflow_plan(canonical_path)
             governed_flag = None
@@ -117,28 +122,43 @@ class TradeGateReviewPage(ZBasePage):
                     governed_flag = meta.get("governed")
                     generator_id = meta.get("generator_id")
 
-            cols = st.columns(3)
-            cols[0].metric("canonical存在", "是" if canonical_path.exists() else "否")
-            cols[1].metric("canonical是否governed", "是" if governed_flag is True else "否/未知")
-            cols[2].metric("legacy baseline备份存在", "是" if baseline_path.exists() else "否")
+            cols = st.columns(4)
+            cols[0].metric("per-trader计划存在", "是" if canonical_path.exists() else "否")
+            cols[1].metric("per-trader是否governed", "是" if governed_flag is True else "否/未知")
+            cols[2].metric("正式baseline存在", "是" if baseline_path.exists() else "否")
+            cols[3].metric("正式入口存在", "是" if formal_team_plan_path is not None else "否")
             if generator_id:
                 st.caption(f"generator_id: {generator_id}")
             st.caption(
-                "当前本页 baseline 对照仍读取旧命名 legacy baseline 备份；"
-                "fix-yj-1 的 baseline/final/default 三文件正式语义后续在交易计划页统一展示。"
+                "本页 baseline 对照已切到正式 `trading_plan_baseline.json`；"
+                "团队正式入口已按 `baseline -> final` 语义收口。"
             )
+            if formal_team_plan_path is not None:
+                st.caption(f"当前团队正式计划：`{formal_team_plan_path.name}`")
 
-            c1, c2 = st.columns(2)
+            c1, c2, c3 = st.columns(3)
             with c1:
-                if st.button("打开 canonical（当前默认计划）", use_container_width=True):
+                if st.button("打开 per-trader 计划", use_container_width=True):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = canonical_path.name
                     st.session_state.current_page = "trading_plan"
                     st.rerun()
             with c2:
-                if st.button("打开 baseline 备份（仅做对照证据）", use_container_width=True, disabled=not baseline_path.exists()):
+                if st.button("打开正式 baseline", use_container_width=True, disabled=not baseline_path.exists()):
                     st.session_state["workflow_plan_selected_date"] = latest_date
                     st.session_state["workflow_plan_selected_file"] = baseline_path.name
+                    st.session_state.current_page = "trading_plan"
+                    st.rerun()
+            with c3:
+                if st.button(
+                    "打开正式入口",
+                    use_container_width=True,
+                    disabled=formal_team_plan_path is None,
+                ):
+                    st.session_state["workflow_plan_selected_date"] = latest_date
+                    st.session_state["workflow_plan_selected_file"] = (
+                        formal_team_plan_path.name if formal_team_plan_path is not None else ""
+                    )
                     st.session_state.current_page = "trading_plan"
                     st.rerun()
 

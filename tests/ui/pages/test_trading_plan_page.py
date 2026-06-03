@@ -97,9 +97,9 @@ def test_trading_plan_page_availability_probe_does_not_import_generator() -> Non
 
 
 def test_trading_plan_page_user_facing_boundary_copy_is_human_readable() -> None:
-    assert _humanize_distribution_usage_boundary("research_only") == "research_only（只做研究对照，不切正式入口）"
-    assert _humanize_distribution_usage_boundary("formal_candidate") == "formal_candidate（正式候选，仍需复核）"
-    assert _humanize_distribution_usage_boundary("formal_active") == "formal_active（允许切正式入口，仍需签出与执行端检查）"
+    assert _humanize_distribution_usage_boundary("research_only") == "只做研究对照（research_only）"
+    assert _humanize_distribution_usage_boundary("formal_candidate") == "手动候选入口（formal_candidate，仍需复核）"
+    assert _humanize_distribution_usage_boundary("formal_active") == "正式入口（formal_active，仍需签出与执行端检查）"
 
 
 def test_trading_plan_page_raw_layer_account_mode_is_explained() -> None:
@@ -592,16 +592,16 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
     rows = [row for row in out if row.get("date") == "2026-05-30"]
 
     assert [row.get("file_name") for row in rows[:6]] == [
-        "trading_plan_default.json",
         "trading_plan_final.json",
         "trading_plan_baseline.json",
+        "trading_plan_default.json",
         "trading_plan_governed_default.json",
         "trading_plan_baseline_stable.json",
         "trading_plan_stable.json",
     ]
     assert "当前正式计划" in str(rows[0].get("display_label") or "")
-    assert "盘前修订结果" in str(rows[1].get("display_label") or "")
-    assert "前夜基础计划" in str(rows[2].get("display_label") or "")
+    assert "前夜基础计划" in str(rows[1].get("display_label") or "")
+    assert "正式入口" in str(rows[2].get("display_label") or "")
 
 
 def test_trading_plan_page_pending_research_sections_use_readonly_label_and_redirect_rl() -> None:
@@ -656,10 +656,10 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
     assert status["final_status_text"] == "今日最终计划未生成"
 
 
-def test_build_today_workflow_plan_status_treats_default_only_as_baseline_generated(tmp_path: Path) -> None:
-    today_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
-    today_dir.mkdir(parents=True, exist_ok=True)
-    (today_dir / "trading_plan_default.json").write_text(
+def test_build_today_workflow_plan_status_recognizes_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
+    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    (source_dir / "trading_plan_default.json").write_text(
         json.dumps(
             {
                 "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
@@ -669,22 +669,25 @@ def test_build_today_workflow_plan_status_treats_default_only_as_baseline_genera
         encoding="utf-8",
     )
 
-    status = _build_today_workflow_plan_status(
-        plan_root=tmp_path / "reports" / "trader_plans",
-        today=date(2026, 5, 30),
-    )
+    with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 2),
+        )
 
     assert status["baseline_exists"] is True
     assert status["baseline_source_role"] == "default_alias"
     assert status["baseline_generated_at"] == "2026-05-30T17:30:00+08:00"
     assert status["final_exists"] is False
     assert status["default_exists"] is True
-    assert status["current_formal_plan_role"] == "default"
+    assert status["current_formal_plan_role"] == "formal_default_entry"
+    assert status["resolved_source_as_of_date"] == "2026-06-01"
+    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
 
 
 def test_build_today_workflow_plan_status_detects_default_still_pointing_to_baseline(tmp_path: Path) -> None:
-    today_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
-    today_dir.mkdir(parents=True, exist_ok=True)
+    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
+    source_dir.mkdir(parents=True, exist_ok=True)
     baseline_payload = {
         "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
         "signals": [{"symbol": "600000.SH", "target_position": 0.2}],
@@ -694,17 +697,18 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
         "signals": [],
     }
     raw_baseline = json.dumps(baseline_payload, ensure_ascii=False)
-    (today_dir / "trading_plan_baseline.json").write_text(raw_baseline, encoding="utf-8")
-    (today_dir / "trading_plan_default.json").write_text(raw_baseline, encoding="utf-8")
-    (today_dir / "trading_plan_final.json").write_text(
+    (source_dir / "trading_plan_baseline.json").write_text(raw_baseline, encoding="utf-8")
+    (source_dir / "trading_plan_default.json").write_text(raw_baseline, encoding="utf-8")
+    (source_dir / "trading_plan_final.json").write_text(
         json.dumps(final_payload, ensure_ascii=False),
         encoding="utf-8",
     )
 
-    status = _build_today_workflow_plan_status(
-        plan_root=tmp_path / "reports" / "trader_plans",
-        today=date(2026, 5, 30),
-    )
+    with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 2),
+        )
 
     assert status["baseline_exists"] is True
     assert status["final_exists"] is True
@@ -900,9 +904,9 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
 
     assert out["available"] is True
     plan_rows = out["plan_rows"]
-    assert [row["role"] for row in plan_rows[:3]] == ["default", "final", "baseline"]
-    assert plan_rows[0]["signal_count"] == 2
-    assert plan_rows[1]["signal_count"] == 3
+    assert [row["role"] for row in plan_rows[:2]] == ["final", "baseline"]
+    assert plan_rows[0]["signal_count"] == 3
+    assert plan_rows[1]["signal_count"] == 2
 
     diff_rows = out["diff_rows"]
     keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in diff_rows}
@@ -912,7 +916,7 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     assert ("新增候选", "300308.SZ") in keyed
 
 
-def test_build_same_day_workflow_plan_compare_readout_uses_default_as_legacy_baseline_alias(
+def test_build_same_day_workflow_plan_compare_readout_uses_default_as_formal_entry_compat(
     tmp_path: Path,
 ) -> None:
     date_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
@@ -981,6 +985,7 @@ def test_build_same_day_workflow_plan_compare_readout_marks_default_compare_when
     )
 
     assert out["compare_target_label"] == "default"
+    assert [row["role"] for row in out["plan_rows"][:2]] == ["baseline", "final_default_compat"]
     keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in out["diff_rows"]}
     assert ("在default里降到0", "002407.SZ") in keyed
 
@@ -1079,7 +1084,7 @@ def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_form
 
     mock_pre_review.assert_called_once_with(as_of_date="2026-05-30")
     metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
-    assert ("推荐边界", "formal_candidate（正式候选，仍需复核）") in metric_calls
+    assert ("推荐边界", "手动候选入口（formal_candidate，仍需复核）") in metric_calls
     assert ("正式候选可用", "true") in metric_calls
 
 
@@ -1232,19 +1237,20 @@ def test_trading_plan_page_render_content_only_renders_selected_root_section() -
     mock_new.assert_not_called()
 
 
-def test_trading_plan_page_detail_sections_only_render_selected_panel() -> None:
+def test_trading_plan_page_detail_sections_renders_position_and_hides_evidence_in_expander() -> None:
     page = TradingPlanPage()
     plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
 
     with (
-        patch("zui.pages.trading_plan_page.st.radio", return_value="position_sizing"),
+        patch("zui.pages.trading_plan_page.st.expander", return_value=nullcontext()) as mock_expander,
         patch.object(page, "_render_plan_evidence") as mock_evidence,
         patch.object(page, "_render_position_sizing_reason_sheet") as mock_position,
     ):
         page._render_plan_detail_sections(plan)
 
     mock_position.assert_called_once_with(plan)
-    mock_evidence.assert_not_called()
+    mock_evidence.assert_called_once_with(plan)
+    mock_expander.assert_called_once()
 
 
 def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() -> None:
@@ -1252,7 +1258,7 @@ def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() 
     plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
 
     with (
-        patch("zui.pages.trading_plan_page.st.radio", return_value="evidence"),
+        patch("zui.pages.trading_plan_page.st.expander", return_value=nullcontext()),
         patch("zui.pages.trading_plan_page.st.caption") as mock_caption,
         patch.object(page, "_render_plan_evidence") as mock_evidence,
         patch.object(page, "_render_position_sizing_reason_sheet") as mock_position,
@@ -1261,7 +1267,7 @@ def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() 
 
     assert mock_caption.called
     mock_evidence.assert_called_once_with(plan)
-    mock_position.assert_not_called()
+    mock_position.assert_called_once_with(plan)
 
 
 def test_trading_plan_page_history_tab_only_renders_selected_section() -> None:

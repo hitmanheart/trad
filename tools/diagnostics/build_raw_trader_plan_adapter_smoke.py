@@ -16,9 +16,14 @@ from pathlib import Path
 from typing import Any
 
 from zservices.trading.trading_plan_offline_evaluation_service import (
+    _list_plan_days,
     _plan_path_for,
     _try_read_json_dict,
     generate_paper_trading_last_report,
+)
+from zservices.trading.trading_plan_generation_shared import (
+    _describe_workflow_plan_file,
+    _resolve_existing_formal_team_plan_path,
 )
 
 
@@ -105,7 +110,7 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
     out = deepcopy(payload)
     plan_metadata = _dict_or_empty(out.get("plan_metadata"))
     plan_metadata["plan_type"] = "raw_trader_adapter_default_plan"
-    plan_metadata["generator_id"] = "raw_trader_plan_adapter_smoke_v1"
+    plan_metadata["generator_id"] = "raw_trader_plan_adapter_v2"
     out["plan_metadata"] = plan_metadata
 
     out["signals"] = signals_out
@@ -132,37 +137,84 @@ def build_raw_trader_plan_sandbox(
     sandbox_plan_root: str,
     start_date: str,
     end_date: str,
+    formal_resolved_plan_root: str | None = None,
 ) -> dict[str, Any]:
     src_root = Path(source_plan_root)
     dst_root = Path(sandbox_plan_root)
+    formal_dst_root = Path(formal_resolved_plan_root) if str(formal_resolved_plan_root or "").strip() else None
     d0 = date.fromisoformat(start_date)
     d1 = date.fromisoformat(end_date)
-    counts = {"days_total": 0, "written": 0, "missing_source": 0, "empty_signals": 0}
+    requested_calendar_days = max(0, (d1.toordinal() - d0.toordinal()) + 1)
+    source_days = [day for day in _list_plan_days(src_root) if d0 <= day <= d1]
+    counts = {
+        "requested_calendar_days": int(requested_calendar_days),
+        "available_formal_plan_days": int(len(source_days)),
+        "written": 0,
+        "formal_resolved_written": 0,
+        "missing_source": 0,
+        "empty_signals": 0,
+    }
+    source_role_counts: dict[str, int] = {}
 
-    cur = d0
-    while cur <= d1:
-        counts["days_total"] += 1
-        src_path = _plan_path_for(plan_root=src_root, as_of=cur, trader_type="default")
+    for cur in source_days:
+        src_dir = src_root / cur.isoformat()
+        src_path = _resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        if src_path is None:
+            counts["missing_source"] += 1
+            continue
         payload = _try_read_json_dict(src_path)
         if not isinstance(payload, dict):
             counts["missing_source"] += 1
-            cur = date.fromordinal(cur.toordinal() + 1)
             continue
+        source_role = str(_describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
         converted = _convert_one_plan(payload)
+        converted_metadata = _dict_or_empty(converted.get("plan_metadata"))
+        converted_metadata["source_formal_plan_file"] = str(src_path.name)
+        converted_metadata["source_formal_plan_role"] = source_role
+        converted["plan_metadata"] = converted_metadata
+        converted_diag = _dict_or_empty(converted.get("diagnostics"))
+        converted_diag["raw_trader_adapter_source"] = {
+            "status": "ok",
+            "source_plan_path": str(src_path).replace("\\", "/"),
+            "source_plan_file": str(src_path.name),
+            "source_plan_role": source_role,
+            "facts_only": True,
+        }
+        converted["diagnostics"] = converted_diag
         if not (converted.get("signals") if isinstance(converted.get("signals"), list) else []):
             counts["empty_signals"] += 1
         dst_path = _plan_path_for(plan_root=dst_root, as_of=cur, trader_type="default")
         _safe_write_json(dst_path, converted)
         counts["written"] += 1
-        cur = date.fromordinal(cur.toordinal() + 1)
+        if formal_dst_root is not None:
+            formal_payload = deepcopy(payload)
+            formal_metadata = _dict_or_empty(formal_payload.get("plan_metadata"))
+            formal_metadata["normalized_formal_entry_source_file"] = str(src_path.name)
+            formal_metadata["normalized_formal_entry_source_role"] = source_role
+            formal_payload["plan_metadata"] = formal_metadata
+            formal_diag = _dict_or_empty(formal_payload.get("diagnostics"))
+            formal_diag["normalized_formal_entry_source"] = {
+                "status": "ok",
+                "source_plan_path": str(src_path).replace("\\", "/"),
+                "source_plan_file": str(src_path.name),
+                "source_plan_role": source_role,
+                "facts_only": True,
+            }
+            formal_payload["diagnostics"] = formal_diag
+            formal_dst_path = _plan_path_for(plan_root=formal_dst_root, as_of=cur, trader_type="default")
+            _safe_write_json(formal_dst_path, formal_payload)
+            counts["formal_resolved_written"] += 1
 
     return {
         "status": "ok",
         "source_plan_root": str(src_root).replace("\\", "/"),
         "sandbox_plan_root": str(dst_root).replace("\\", "/"),
+        "formal_resolved_plan_root": str(formal_dst_root).replace("\\", "/") if formal_dst_root is not None else "",
         "start_date": start_date,
         "end_date": end_date,
         "counts": counts,
+        "source_role_counts": source_role_counts,
         "facts_only": True,
     }
 

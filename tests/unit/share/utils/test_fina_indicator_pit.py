@@ -12,6 +12,8 @@ from typing import Any
 import pandas as pd
 import pytest
 
+from share.types import ValidationIssue, ValidationReport, ValidationSeverity
+
 
 def _write_quarterly(tmp_root: Path, *, period: str, rows: list[dict[str, Any]]) -> Path:
     qdir = tmp_root / "stock" / "fina_indicator" / "quarterly"
@@ -142,3 +144,92 @@ def test_default_fina_indicator_pit_cache_path_uses_cache_dir(monkeypatch: pytes
     monkeypatch.setattr("share.utils.fina_indicator_pit.PathManager", lambda: _FakePM())
     pit_path = get_fina_indicator_pit_path(as_of_date="2024-04-01")
     assert pit_path == tmp_path / "cache" / "fina_indicator_pit" / "20240401_fina_pit.csv"
+
+
+def test_fina_indicator_pit_runs_pandera_validation_as_readonly_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
+
+    _write_quarterly(
+        tmp_path,
+        period="20231231",
+        rows=[
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240315",
+                "end_date": "20231231",
+                "roe": 1.0,
+            }
+        ],
+    )
+
+    monkeypatch.setattr(
+        "share.utils.fina_indicator_pit.validate_dataframe_contract",
+        lambda data, data_type, enabled=None: ValidationReport(
+            total_files=1,
+            passed_files=0,
+            warning_files=0,
+            error_files=1,
+            issues=[
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="Pandera schema 校验失败：ann_date / ann_date <= pit_date",
+                    file_path="",
+                    details={"data_type": data_type, "enabled": enabled},
+                )
+            ],
+            summary={"validator": "pandera"},
+        ),
+    )
+    monkeypatch.setattr(
+        "share.utils.fina_indicator_pit.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    caplog.set_level("WARNING")
+    df = build_fina_indicator_pit_snapshot(as_of_date="2024-04-01", data_root=tmp_path, force=True)
+
+    assert not df.empty
+    assert "只读告警" in caplog.text
+    assert "runtime_data/tmp/pandera_readonly_alerts.jsonl" in caplog.text
+
+
+def test_fina_indicator_pit_can_disable_pandera_validation_per_call(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
+
+    _write_quarterly(
+        tmp_path,
+        period="20231231",
+        rows=[
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240315",
+                "end_date": "20231231",
+                "roe": 1.0,
+            }
+        ],
+    )
+
+    calls: list[bool | None] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        calls.append(enabled)
+        return None
+
+    monkeypatch.setattr("share.utils.fina_indicator_pit.validate_dataframe_contract", _fake_validate)
+
+    df = build_fina_indicator_pit_snapshot(
+        as_of_date="2024-04-01",
+        data_root=tmp_path,
+        force=True,
+        pandera_enabled=False,
+    )
+
+    assert not df.empty
+    assert calls == [False]

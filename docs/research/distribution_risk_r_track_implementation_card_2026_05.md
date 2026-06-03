@@ -67,7 +67,23 @@
      - 不注册 runtime profile
      - 不改正式 `observation / reward / action / label / serving`
      - 不改正式 `latest / history / manifest / incumbent registry`
-8. 下一步重点应放在：
+8. `2026-06-02` 已完成修复后 4 trader 并行真实隔离训练（`as_of_date=2026-05-29`，`800K+320K`）：
+   - 4 个 trader 均已确认真实挂上 `drisk6`
+   - `stable / trend / opportunistic / explorer` 全部 `quality_gate_passed=true`
+   - 但最终 4 个 trader 统一得到：
+     - `promotion_decision = keep_incumbent`
+     - `reason = profitability_after_fee_negative_without_incumbent`
+   - 本轮手续费后收益：
+     - `stable = -0.0734`
+     - `trend = -0.0262`
+     - `opportunistic = -0.0726`
+     - `explorer = -0.0342`
+   - 当前 authoritative 结论：
+     - `R轨` 保留 `research-only`
+     - 不推进 `stable-only formal candidate`
+     - 不推进四个 trader 统一 observation 候选包
+     - 本卡后续只保留历史证据、读板与冻结边界
+9. 已落地产物与冻结后保留边界：
    - `2026-05-31` 已补 isolated runtime / writer 最小 research-only 骨架：
      - `zservices/preflight/distribution_r_track_isolated_training_runtime_service.py`
    - `2026-05-31` 已补手动隔离训练 launcher：
@@ -108,7 +124,8 @@
      - `ready_for_training_run=false`
      - `ready_for_formal_promotion=false`
    - 手动隔离训练 launcher 固定边界：
-     - 只允许首轮 `stable + trend`
+     - 首轮默认只跑 `stable + trend`
+     - 只有在首轮结果已具备扩圈条件时，才允许受控扩到 `4 trader`
      - 固定 `registry_write_enabled=false`
      - 固定 `disable_incumbent_resolution=true`
      - 固定把模型 artifact 与 run receipt 都锁进隔离根
@@ -122,14 +139,17 @@
      - `ready_for_manual_result_review = true`
      - `isolation_breach_traders = []`
      - `stable / trend` 均已达到 `quality_gate_passed=true` 与 `compare_quality_gate_passed=true`
-   - 下一步重点应转向人工结果复核、扩圈讨论与是否需要第二轮预算/特征迭代，而不是继续把“首轮是否能跑通”当主问题
+   - 当前最终收口动作已收束为：
+     - 保留这轮修复后的真实对照证据
+     - 在主文档里标记 `R轨` 冻结
+     - 不再把 `R轨` 当成当前推荐推进主线
    - 不直接改正式 `observation / reward / action / label / serving`
-   - 先验证隔离训练对照价值，再决定是否补第二轮事实特征或进入版本化 RL observation 候选设计。
+   - 当前已经完成“是否值得继续推进”的验证；结论是冻结在 `research-only`，不进入版本化 RL observation 正式候选设计。
 
 ## 0. 文档关系
 
 - 总方案：
-  - `fix-yj-1.md`
+  - `docs/archive/fix-yj-1-summary-archive.md`
 - 对应工作项：
   - `P2-R1`
 - 上游依赖：
@@ -197,10 +217,14 @@
 - 若方向不一致；
 - 若特征只能以高噪音原始明细形式进入；
 - 则冻结在研究层，不进入正式 RL 主链。
+- `2026-06-02` 最新冻结结论补充：
+  - 即便接线与隔离训练都已真实跑通，只要修复后真实对照窗口里 `4 trader` 全部出现 `profitability_after_fee_negative_without_incumbent`，
+  - 也视为当前候选包不具备继续推进 `formal_candidate` 的价值，
+  - 应冻结在 `research-only`，保留历史证据，不再继续扩大训练预算。
 
 ## 7. 完成后回写
 
-- 回写 `fix-yj-1.md` 的：
+- 回写 `docs/archive/fix-yj-1-summary-archive.md` 的：
   - `P2-R1`
   - `Phase 2`
   - `Phase 5`

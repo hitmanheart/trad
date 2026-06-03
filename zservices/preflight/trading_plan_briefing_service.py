@@ -50,8 +50,8 @@ from zservices.preflight.review_case_pack_service import (
 )
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 from zservices.trading.trading_plan_generation_shared import (
-    FORMAL_DEFAULT_PLAN_FILE,
-    FORMAL_GOVERNED_DEFAULT_PLAN_FILE,
+    _describe_workflow_plan_file,
+    _resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
@@ -374,7 +374,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and (p / FORMAL_DEFAULT_PLAN_FILE).exists()
+                if p.is_dir() and _resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
             ]
         )
         if plan_root.exists()
@@ -386,8 +386,12 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 
 
 def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> Path:
-    name = FORMAL_GOVERNED_DEFAULT_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
-    return plan_root / str(as_of_date) / name
+    plan_dir = plan_root / str(as_of_date)
+    if governed:
+        resolved = _resolve_existing_formal_team_plan_path(plan_dir, governed=True)
+        return resolved if resolved is not None else plan_dir / "trading_plan_governed_final.json"
+    resolved = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
 def _load_selection_snapshot(as_of_date: str) -> dict[str, Any] | None:
@@ -735,15 +739,17 @@ def generate_trading_plan_briefing_report(
     out_hist_dir = out_root / "trading_plan_brief_history"
 
     resolved_as_of = _resolve_as_of_date(plan_root=plan_root, as_of_date=as_of_date)
-    default_plan_path = _plan_path(plan_root, resolved_as_of, governed=False)
+    formal_plan_path = _plan_path(plan_root, resolved_as_of, governed=False)
     governed_plan_path = _plan_path(plan_root, resolved_as_of, governed=True)
-    default_plan = _try_read_json(default_plan_path)
-    if not isinstance(default_plan, dict):
-        raise FileNotFoundError(f"trading_plan_default_missing:{default_plan_path}")
+    formal_plan = _try_read_json(formal_plan_path)
+    if not isinstance(formal_plan, dict):
+        raise FileNotFoundError(f"formal_team_plan_missing:{formal_plan_path}")
     governed_plan = _try_read_json(governed_plan_path)
+    formal_plan_desc = _describe_workflow_plan_file(formal_plan_path.name)
+    governed_plan_desc = _describe_workflow_plan_file(governed_plan_path.name)
 
-    trading_plan = default_plan.get("trading_plan") if isinstance(default_plan.get("trading_plan"), dict) else {}
-    diagnostics = default_plan.get("diagnostics") if isinstance(default_plan.get("diagnostics"), dict) else {}
+    trading_plan = formal_plan.get("trading_plan") if isinstance(formal_plan.get("trading_plan"), dict) else {}
+    diagnostics = formal_plan.get("diagnostics") if isinstance(formal_plan.get("diagnostics"), dict) else {}
     orders = trading_plan.get("orders") if isinstance(trading_plan.get("orders"), list) else []
     selection_snapshot = _load_selection_snapshot(resolved_as_of)
     regime_hint, regime_hint_path = _load_runtime_artifact_snapshot(
@@ -998,7 +1004,21 @@ def generate_trading_plan_briefing_report(
         "status": "ok",
         "as_of_date": resolved_as_of,
         "input_sources": {
-            "trading_plan_default": default_plan_path.as_posix(),
+            "formal_team_plan": formal_plan_path.as_posix(),
+            "formal_team_plan_role": str(formal_plan_desc.get("role") or ""),
+            "formal_team_plan_label": str(formal_plan_desc.get("display_label") or ""),
+            "trading_plan_default": formal_plan_path.as_posix(),
+            "governed_team_plan": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
+            "governed_team_plan_role": (
+                str(governed_plan_desc.get("role") or "")
+                if governed_plan_path.exists()
+                else None
+            ),
+            "governed_team_plan_label": (
+                str(governed_plan_desc.get("display_label") or "")
+                if governed_plan_path.exists()
+                else None
+            ),
             "trading_plan_governed_default": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
             "stock_selection_by_trader": (
                 (Path("runtime_data") / "stock_selection_history" / f"{resolved_as_of}_stock_selection_by_trader.json").as_posix()
@@ -1132,13 +1152,13 @@ def generate_trading_plan_briefing_report(
             },
         },
         "market_env": diagnostics.get("market_env") if isinstance(diagnostics.get("market_env"), dict) else {"status": "missing"},
-        "team_weights": _build_team_weights(default_plan),
+        "team_weights": _build_team_weights(formal_plan),
         "top_picks": _build_top_picks(selection_snapshot=selection_snapshot, orders=orders, top_n=top_n),
         "orders_summary": _build_orders_summary(orders=orders, trading_plan=trading_plan),
         "governance_applied": {
             "status": "present" if isinstance(governed_plan, dict) else "missing",
-            "reason": "governed_default_available" if isinstance(governed_plan, dict) else "governed_default_missing",
-            "trade_gate": default_plan.get("trade_gate") if isinstance(default_plan.get("trade_gate"), dict) else {},
+            "reason": "governed_formal_plan_available" if isinstance(governed_plan, dict) else "governed_formal_plan_missing",
+            "trade_gate": formal_plan.get("trade_gate") if isinstance(formal_plan.get("trade_gate"), dict) else {},
         },
         "regime_similarity_hint": (
             {

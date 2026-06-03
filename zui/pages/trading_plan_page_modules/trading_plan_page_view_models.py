@@ -69,7 +69,7 @@ def _build_view_plan_from_raw_plan(
     raw_plan: dict[str, Any],
     plan_path: str | None,
 ) -> dict[str, Any]:
-    """将 production 落盘计划(trading_plan_default.json)包装成 UI 展示模型。"""
+    """将 production 落盘计划（正式入口或历史兼容文件）包装成 UI 展示模型。"""
     # runtime-bind：避免子模块之间互相依赖（internal-only 边界），并保持入口在 trading_plan_page.py
     import zui.pages.trading_plan_page as svc
 

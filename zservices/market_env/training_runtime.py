@@ -1710,7 +1710,47 @@ def _build_shadow_candidate_failure_rootcause_review(
     if top2_delta is not None and top2_delta < 0.0:
         stop_reasons.append("top2_margin_weakened")
     implementation_kind = str(candidate.get("implementation_kind") or "")
-    if implementation_kind == "shadow_only_feature_profile_slimming":
+    if implementation_kind == "shadow_only_direction_axis_label_mapping":
+        if (
+            semantic_delta is not None
+            and semantic_delta > 0
+            and ece_delta is not None
+            and ece_delta < 0
+            and flat_delta is not None
+            and flat_delta < 0
+            and low_conf_delta is not None
+            and low_conf_delta > 0
+        ):
+            rootcause = "direction_label_mapping_improves_semantic_and_calibration_but_increases_raw_low_confidence"
+        human_read = (
+            "该候选只在 shadow 模型里用同日及过去 K 线方向代理重排 trend_up/trend_down/neutral 标签映射。"
+            "本轮结果更像是方向语义和概率校准有小幅改善，但原始低置信比例变高；"
+            "这说明方向轴标签映射有修复机会，但证据还不够稳定，不能正式晋级。"
+        )
+        recommendation = (
+            "continue_validation_only_review_with_low_confidence_guard"
+            if stop_reasons == ["raw_low_confidence_rate_worsened"]
+            and semantic_delta is not None
+            and semantic_delta > 0
+            and ece_delta is not None
+            and ece_delta < 0
+            and flat_delta is not None
+            and flat_delta < 0
+            else "stop_current_direction_axis_label_mapping_candidate"
+        )
+        next_candidate_direction = [
+            {
+                "candidate_id": "multi_seed_direction_axis_label_mapping_shadow_validation",
+                "role": "复跑不同 seed / 窗口，确认小幅改善不是单次聚类噪音。",
+                "allowed_stage": "shadow_only_validation",
+            },
+            {
+                "candidate_id": "direction_axis_low_confidence_profile_review",
+                "role": "只读拆解低置信升高来自哪些指数、窗口和方向标签，再决定是否继续。",
+                "allowed_stage": "validation_only_design",
+            },
+        ]
+    elif implementation_kind == "shadow_only_feature_profile_slimming":
         human_read = (
             "该候选通过 shadow-only 瘦身 profile 排除短期 RSI 冲击特征，"
             "用于验证该特征是否放大低置信和概率压平。若 flat rate、top2 margin、低置信和语义一致率改善，"
@@ -1763,6 +1803,11 @@ def _build_shadow_candidate_failure_rootcause_review(
             "candidate_objective": candidate.get("candidate_objective"),
             "candidate_implementation_ready": candidate.get("candidate_implementation_ready"),
             "implementation_kind": candidate.get("implementation_kind"),
+            "proxy_label_count": candidate.get("proxy_label_count"),
+            "proxy_label_distribution": candidate.get("proxy_label_distribution"),
+            "baseline_assigned": candidate.get("baseline_assigned"),
+            "candidate_assigned": candidate.get("candidate_assigned"),
+            "classification_uses_future_data": candidate.get("classification_uses_future_data"),
             "proxy_status": proxy.get("status"),
             "original_sample_count": proxy.get("original_sample_count"),
             "resampled_sample_count": proxy.get("resampled_sample_count"),

@@ -20,8 +20,34 @@ from typing import Any
 import pandas as pd
 
 from config.path_manager import PathManager
+from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 
 logger = logging.getLogger(__name__)
+
+
+def _log_pandera_validation_result(data: pd.DataFrame, *, enabled: bool | None = None) -> None:
+    report = validate_dataframe_contract(
+        data,
+        "fina_indicator_pit",
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return
+    report_path = append_pandera_readonly_alert(
+        source="share.utils.fina_indicator_pit",
+        data_type="fina_indicator_pit",
+        contract_name="fina_indicator_pit",
+        report=report,
+        extra={"module": "fina_indicator_pit"},
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    logger.warning(
+        "fina_indicator PIT Pandera 契约校验发现问题，但当前保持只读告警 [errors=%s, preview=%s, report_path=%s]",
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
 
 
 def _to_yyyymmdd(s: str) -> str:
@@ -208,6 +234,7 @@ def build_fina_indicator_pit_snapshot(
     as_of_date: str,
     data_root: Path | None = None,
     force: bool = False,
+    pandera_enabled: bool | None = None,
 ) -> pd.DataFrame:
     """构建/读取 PIT 快照。
 
@@ -232,6 +259,8 @@ def build_fina_indicator_pit_snapshot(
     out = provider.build_snapshot_frame(as_of_date=as_of_yyyymmdd)
     if out.empty:
         return pd.DataFrame()
+
+    _log_pandera_validation_result(out, enabled=pandera_enabled)
 
     try:
         pit_path.parent.mkdir(parents=True, exist_ok=True)

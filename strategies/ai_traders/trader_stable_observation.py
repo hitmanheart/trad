@@ -35,6 +35,9 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_WEAK_MONEYFLOW_RATE_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_STRENGTH_FEATURE_NAMES,
 )
+from zservices.providers.distribution_risk_feature_provider import (
+    DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
+)
 
 TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 _ROLLING_STANDARDIZATION_EXCEPTIONS = (TypeError, ValueError)
@@ -156,6 +159,9 @@ D1_STOCK_BEHAVIOR_FEATURE_NAMES: tuple[str, ...] = (
     "crash_tail_ratio_20d",
     "gap_up_freq_20d",
 )
+D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
+    *DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
+)
 PORTFOLIO_FEATURE_NAMES: tuple[str, ...] = (
     "has_position",
     "position_ratio",
@@ -210,6 +216,7 @@ def build_trading_env_feature_names(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
     enable_sector_raw_facts: bool = False,
     enable_market_env_raw_facts: bool = False,
@@ -242,6 +249,8 @@ def build_trading_env_feature_names(
         feature_names.extend(list(D1_MARKET_ENV_PROBE_FEATURE_NAMES))
     if enable_stock_behavior_features:
         feature_names.extend(list(D1_STOCK_BEHAVIOR_FEATURE_NAMES))
+    if enable_distribution_risk_candidate_features:
+        feature_names.extend(list(D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES))
     feature_names.extend(list(PORTFOLIO_FEATURE_NAMES))
     return feature_names
 
@@ -254,6 +263,7 @@ def build_trading_env_feature_set_id(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
     enable_sector_raw_facts: bool = False,
     enable_market_env_raw_facts: bool = False,
@@ -288,6 +298,9 @@ def build_trading_env_feature_set_id(
         else 0
     )
     stock_behavior_count = len(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else 0
+    distribution_risk_candidate_count = (
+        len(D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES) if enable_distribution_risk_candidate_features else 0
+    )
     feature_set_id = (
         f"{schema_version}"
         f"__tech{len(TECHNICAL_FEATURE_NAMES)}"
@@ -307,6 +320,14 @@ def build_trading_env_feature_set_id(
             f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
             f"__behavior{stock_behavior_count}__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
         )
+    if enable_distribution_risk_candidate_features:
+        feature_set_id = feature_set_id.replace(
+            f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}",
+            (
+                f"__drisk{distribution_risk_candidate_count}"
+                f"__portfolio{len(PORTFOLIO_FEATURE_NAMES)}"
+            ),
+        )
     return feature_set_id
 
 
@@ -318,6 +339,7 @@ def build_trading_env_observation_contract(
     enable_market_env_features: bool = False,
     enable_market_env_probe_features: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
     enable_sector_raw_facts: bool = False,
     enable_market_env_raw_facts: bool = False,
@@ -330,6 +352,7 @@ def build_trading_env_observation_contract(
         enable_market_env_features=enable_market_env_features,
         enable_market_env_probe_features=enable_market_env_probe_features,
         enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
         enable_sector_raw_facts=enable_sector_raw_facts,
         enable_market_env_raw_facts=enable_market_env_raw_facts,
@@ -355,6 +378,11 @@ def build_trading_env_observation_contract(
             else []
         ),
         "stock_behavior": list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if enable_stock_behavior_features else [],
+        "distribution_risk_candidate": (
+            list(D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES)
+            if enable_distribution_risk_candidate_features
+            else []
+        ),
         "portfolio": list(PORTFOLIO_FEATURE_NAMES),
     }
     if enable_market_env_probe_features:
@@ -377,6 +405,7 @@ def build_trading_env_observation_contract(
             enable_market_env_features=enable_market_env_features,
             enable_market_env_probe_features=enable_market_env_probe_features,
             enable_stock_behavior_features=enable_stock_behavior_features,
+            enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
             enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
             enable_sector_raw_facts=enable_sector_raw_facts,
             enable_market_env_raw_facts=enable_market_env_raw_facts,
@@ -394,6 +423,7 @@ def build_trading_env_observation_contract(
         "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
+        "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
     }
     if enable_market_env_probe_features:
         contract["enable_market_env_probe_features"] = True
@@ -552,6 +582,7 @@ def build_symbol_market_state_matrix(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     state_standardization_mode: str = "window",
 ) -> dict[str, Any]:
     frame = _ensure_technical_extension_features(data if isinstance(data, pd.DataFrame) else pd.DataFrame())
@@ -581,6 +612,11 @@ def build_symbol_market_state_matrix(
     )
     stock_behavior_features = (
         list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if bool(enable_stock_behavior_features) else []
+    )
+    distribution_risk_candidate_features = (
+        list(D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES)
+        if bool(enable_distribution_risk_candidate_features)
+        else []
     )
     parts: list[np.ndarray] = [
         _build_window_feature_state_matrix(
@@ -621,6 +657,8 @@ def build_symbol_market_state_matrix(
                 state_standardization_mode=state_standardization_mode,
             )
         )
+    if distribution_risk_candidate_features:
+        parts.append(_build_raw_feature_state_matrix(frame, distribution_risk_candidate_features))
     matrix = np.concatenate(parts, axis=1) if len(parts) > 1 else parts[0]
     feature_names = build_trading_env_feature_names(
         fundamental_features=[],
@@ -633,6 +671,7 @@ def build_symbol_market_state_matrix(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
     )
     market_feature_names = feature_names[: -len(PORTFOLIO_FEATURE_NAMES)]
     if matrix.shape[1] < len(market_feature_names):
@@ -667,6 +706,7 @@ def build_symbol_market_observation_view(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     state_standardization_mode: str = "window",
     precomputed_market_state_matrix: np.ndarray | None = None,
 ) -> dict[str, Any]:
@@ -704,6 +744,11 @@ def build_symbol_market_observation_view(
     stock_behavior_features = (
         list(D1_STOCK_BEHAVIOR_FEATURE_NAMES) if bool(enable_stock_behavior_features) else []
     )
+    distribution_risk_candidate_features = (
+        list(D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES)
+        if bool(enable_distribution_risk_candidate_features)
+        else []
+    )
     fundamental_names = list(fundamental_features or [])
 
     feature_names = build_trading_env_feature_names(
@@ -717,6 +762,7 @@ def build_symbol_market_observation_view(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
     )
     prefix_feature_names = list(feature_names[: -len(PORTFOLIO_FEATURE_NAMES)])
     if fundamental_names:
@@ -787,6 +833,8 @@ def build_symbol_market_observation_view(
                     state_standardization_mode=state_standardization_mode,
                 )
             )
+        if distribution_risk_candidate_features:
+            parts.append(_build_raw_feature_state(frame, distribution_risk_candidate_features, row_idx=row_idx))
         market_state = np.concatenate(parts) if len(parts) > 1 else parts[0]
     elif fundamental_names:
         parts.append(np.asarray(precomputed_row, dtype=float))

@@ -117,6 +117,26 @@ def test_build_metadata_range_and_extras_for_index_minute_30m() -> None:
     assert extra["time_grid_version"] == "cn_a_share_index_30m_v1"
 
 
+def test_build_metadata_range_and_extras_accepts_mixed_trade_date_types() -> None:
+    df = pd.DataFrame(
+        [
+            {"trade_date": 20260529, "ts_code": "000001.SZ"},
+            {"trade_date": "20260530", "ts_code": "000002.SZ"},
+        ]
+    )
+
+    start, end, extra = UnifiedDataDownloadCore._build_metadata_range_and_extras(
+        DataType.STOCK_FUNDAMENTAL,
+        df,
+        "20260501",
+        "20260531",
+    )
+
+    assert start == "20260529"
+    assert end == "20260530"
+    assert extra == {}
+
+
 def test_download_index_minute_30m_uses_intraday_datetime_range(tmp_path: Path) -> None:
     class _DummyHandler:
         def __init__(self) -> None:

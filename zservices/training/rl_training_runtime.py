@@ -312,6 +312,7 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "gae_lambda",
     "vf_coef",
     "max_grad_norm",
+    "n_epochs",
     "n_steps",
     "batch_size",
     "clip_range",
@@ -496,6 +497,23 @@ def _init_stock_behavior_feature_provider(
         return True, StockBehaviorProvider(), None
     except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
         return False, None, f"stock_behavior_provider_init_failed:{exc}"
+
+
+def _init_distribution_risk_feature_provider(
+    *,
+    enabled_requested: bool,
+    runtime_root: str | Path = "runtime_data",
+) -> tuple[bool, Any | None, str | None]:
+    if not enabled_requested:
+        return False, None, None
+    try:
+        from zservices.providers.distribution_risk_feature_provider import (
+            DistributionRiskFeatureProvider,
+        )
+
+        return True, DistributionRiskFeatureProvider(runtime_root=runtime_root), None
+    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
+        return False, None, f"distribution_risk_feature_provider_init_failed:{exc}"
 
 
 def _acquire_runtime_process_lock_with_retry(
@@ -836,6 +854,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
+    enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None,
     fundamental_config: dict[str, Any] | None,
     state_standardization_mode: str,
@@ -863,6 +882,7 @@ def _build_latest_seat_shadow_observation(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
         state_standardization_mode=str(state_standardization_mode or "window"),
@@ -905,6 +925,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
+    enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None,
     fundamental_config: dict[str, Any] | None,
     state_standardization_mode: str,
@@ -938,6 +959,7 @@ def _build_learning_fields_shadow_artifact(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
         state_standardization_mode=str(state_standardization_mode),
@@ -1098,6 +1120,7 @@ class _SeatPortfolioEnv(gym.Env):
         enable_market_env_raw_facts: bool = False,
         enable_market_env_raw_breadth: bool = False,
         enable_stock_behavior_features: bool = False,
+        enable_distribution_risk_candidate_features: bool = False,
         fundamental_analyzer: Any | None = None,
         fundamental_config: dict[str, Any] | None = None,
         reward_mode: str = RL_REWARD_MODE_FORMAL,
@@ -1159,6 +1182,7 @@ class _SeatPortfolioEnv(gym.Env):
         self._enable_market_env_raw_facts = bool(enable_market_env_raw_facts)
         self._enable_market_env_raw_breadth = bool(enable_market_env_raw_breadth)
         self._enable_stock_behavior_features = bool(enable_stock_behavior_features)
+        self._enable_distribution_risk_candidate_features = bool(enable_distribution_risk_candidate_features)
         (
             self._enable_fundamental,
             self._fundamental_analyzer,
@@ -1906,6 +1930,7 @@ class _SeatPortfolioEnv(gym.Env):
             enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
             enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
             enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+            enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
             state_standardization_mode=str(self._state_standardization_mode),
         )
         open_values = fast_view.get("open_values")
@@ -2061,6 +2086,7 @@ class _SeatPortfolioEnv(gym.Env):
                     enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
                     enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
                     enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+                    enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
                     state_standardization_mode=str(self._state_standardization_mode),
                     precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
                 )
@@ -3397,6 +3423,7 @@ def _build_training_env_kwargs(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
     reward_mode: str = RL_REWARD_MODE_FORMAL,
@@ -3432,6 +3459,7 @@ def _build_training_env_kwargs(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
         reward_mode=reward_mode,
@@ -3494,6 +3522,7 @@ def _build_training_env(
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
+    enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None = None,
     fundamental_config: dict[str, Any] | None = None,
     reward_mode: str = RL_REWARD_MODE_FORMAL,
@@ -3535,6 +3564,7 @@ def _build_training_env(
         enable_market_env_raw_facts=enable_market_env_raw_facts,
         enable_market_env_raw_breadth=enable_market_env_raw_breadth,
         enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
         reward_mode=reward_mode,
@@ -3963,6 +3993,30 @@ def run_scheduled_trader_rl_training_job(
         init_stock_behavior_feature_provider_fn=_init_stock_behavior_feature_provider,
     )
 
+    enable_distribution_risk_candidate_features_requested = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get(
+            "enable_distribution_risk_candidate_features",
+            False,
+        )
+    )
+    (
+        enable_distribution_risk_candidate_features,
+        distribution_risk_feature_provider,
+        distribution_risk_candidate_disabled_reason,
+    ) = _init_distribution_risk_feature_provider(
+        enabled_requested=bool(enable_distribution_risk_candidate_features_requested),
+        runtime_root=runtime_dir,
+    )
+    meta.setdefault(
+        "distribution_risk_candidate_features",
+        {
+            "enabled_requested": bool(enable_distribution_risk_candidate_features_requested),
+            "enabled_effective": bool(enable_distribution_risk_candidate_features),
+            "disabled_reason": distribution_risk_candidate_disabled_reason,
+            "coverage": {},
+        },
+    )
+
     # ── Market environment features (SSOT: local index_daily + MarketEnvJudgeService index-only facts) ──
     (
         enable_market_env_features_requested,
@@ -3994,6 +4048,7 @@ def run_scheduled_trader_rl_training_job(
         "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
         "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
         "enable_stock_behavior_features": bool(enable_stock_behavior_features),
+        "enable_distribution_risk_candidate_features": bool(enable_distribution_risk_candidate_features),
     }
     _metadata_apply_observation_profile_effective_metadata(
         meta=meta,
@@ -4448,6 +4503,41 @@ def run_scheduled_trader_rl_training_job(
                 rows=int(sum(len(df) for df in broad_map.values())),
             )
 
+    if enable_distribution_risk_candidate_features and distribution_risk_feature_provider is not None:
+        broad_distribution_risk_started = time.perf_counter()
+        try:
+            for sym, df in list(broad_map.items()):
+                broad_map[sym] = distribution_risk_feature_provider.attach_distribution_risk_features_to_stock_df(
+                    stock_df=df,
+                    symbol=str(sym),
+                )
+            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {}).update(
+                _metadata_build_nonnull_coverage_payload(
+                    symbol_map=broad_map,
+                    column_ratio_keys={
+                        "distribution_risk_score": "distribution_risk_score_nonnull_ratio",
+                        "confidence_score": "confidence_score_nonnull_ratio",
+                        "rolling_3d_distribution_risk_score_mean": (
+                            "rolling_3d_distribution_risk_score_mean_nonnull_ratio"
+                        ),
+                        "rolling_3d_distribution_risk_score_max": (
+                            "rolling_3d_distribution_risk_score_max_nonnull_ratio"
+                        ),
+                        "rolling_3d_confidence_score_mean": "rolling_3d_confidence_score_mean_nonnull_ratio",
+                        "rolling_3d_high_or_critical_days": "rolling_3d_high_or_critical_days_nonnull_ratio",
+                    },
+                )
+            )
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
+            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {})
+            meta["distribution_risk_candidate_features"]["coverage"]["attach_error"] = str(exc)
+        finally:
+            _record_timing(
+                "broad_distribution_risk_attach",
+                broad_distribution_risk_started,
+                rows=int(sum(len(df) for df in broad_map.values())),
+            )
+
     if selection_mode == "reused_artifact":
         holdout_symbols = list(selection_requested_holdout_symbols)
         broad_train_symbols = list(selection_requested_broad_train_symbols)
@@ -4596,6 +4686,42 @@ def run_scheduled_trader_rl_training_job(
             _record_timing(
                 "fine_stock_behavior_attach",
                 fine_stock_behavior_started,
+                selection_mode=str(selection_mode),
+                rows=int(sum(len(df) for df in fine_map.values())),
+            )
+
+    if enable_distribution_risk_candidate_features and distribution_risk_feature_provider is not None and fine_map:
+        fine_distribution_risk_started = time.perf_counter()
+        try:
+            for sym, df in list(fine_map.items()):
+                fine_map[sym] = distribution_risk_feature_provider.attach_distribution_risk_features_to_stock_df(
+                    stock_df=df,
+                    symbol=str(sym),
+                )
+            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {}).update(
+                _metadata_build_nonnull_coverage_payload(
+                    symbol_map=fine_map,
+                    column_ratio_keys={
+                        "distribution_risk_score": "fine_distribution_risk_score_nonnull_ratio",
+                        "confidence_score": "fine_confidence_score_nonnull_ratio",
+                        "rolling_3d_distribution_risk_score_mean": (
+                            "fine_rolling_3d_distribution_risk_score_mean_nonnull_ratio"
+                        ),
+                        "rolling_3d_distribution_risk_score_max": (
+                            "fine_rolling_3d_distribution_risk_score_max_nonnull_ratio"
+                        ),
+                        "rolling_3d_confidence_score_mean": "fine_rolling_3d_confidence_score_mean_nonnull_ratio",
+                        "rolling_3d_high_or_critical_days": "fine_rolling_3d_high_or_critical_days_nonnull_ratio",
+                    },
+                )
+            )
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
+            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {})
+            meta["distribution_risk_candidate_features"]["coverage"]["fine_attach_error"] = str(exc)
+        finally:
+            _record_timing(
+                "fine_distribution_risk_attach",
+                fine_distribution_risk_started,
                 selection_mode=str(selection_mode),
                 rows=int(sum(len(df) for df in fine_map.values())),
             )
@@ -4778,6 +4904,7 @@ def run_scheduled_trader_rl_training_job(
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
         seat_target_position_buckets=list(seat_target_position_buckets_eff),
@@ -5060,6 +5187,7 @@ def run_scheduled_trader_rl_training_job(
             enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
             enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             enable_stock_behavior_features=bool(enable_stock_behavior_features),
+            enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
             reward_mode=str(reward_mode_eff),
@@ -5721,6 +5849,7 @@ def run_scheduled_trader_rl_training_job(
                 enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
                 enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
+                enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
                 fundamental_analyzer=fundamental_analyzer,
                 fundamental_config=fundamental_config,
                 state_standardization_mode=str(state_std_eff),

@@ -138,6 +138,17 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
         lambda: _StubStatusManager({"2026-01-19": {"failed_types": 1}}),
     )
     monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {
+            "status": "success",
+            "summary": {
+                "latest_expected_open_day": str(kwargs.get("end_day") or ""),
+                "missing_required_latest_expected_total": 1,
+                "datasets_missing_latest_expected": ["stock_daily_snapshot"],
+            },
+        },
+    )
+    monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
         lambda **kwargs: {"status": "ready"},
     )
@@ -155,6 +166,55 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
     assert prev.get("attempted") is True
     assert prev.get("date") == "2026-01-19"
     assert prev.get("previous_failed") is True
+
+
+def test_daily_stock_price_skips_prev_retry_when_raw_snapshot_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
+    svc = _StubWebService(calendar=cal, calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(
+        status_mod,
+        "DownloadStatusManager",
+        lambda: _StubStatusManager({"2026-01-19": {"failed_types": 1}}),
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {
+            "status": "success",
+            "summary": {
+                "latest_expected_open_day": "20260119",
+                "missing_required_latest_expected_total": 0,
+                "datasets_missing_latest_expected": [],
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
+        lambda **kwargs: {"status": "ready"},
+    )
+
+    task = _make_task(mode="daily", date="2026-01-20")
+    _Handlers()._handle_stock_price_update(task, context=None)
+
+    assert [c["date"] for c in calls] == ["2026-01-20"]
+    assert calls[0]["force"] is False
+
+    dc = task.metadata.get("data_collection") or {}
+    prev = dc.get("prev_trading_day_retry") or {}
+    assert prev.get("attempted") is False
+    assert prev.get("date") == "2026-01-19"
+    assert prev.get("previous_failed") is False
+    assert prev.get("previous_failed_status_overridden_by_raw_coverage") is True
+    assert (prev.get("raw_snapshot_coverage") or {}).get("complete") is True
 
 
 def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures(
@@ -190,6 +250,17 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
                 "2026-01-16": {"failed_types": 1},
             }
         ),
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {
+            "status": "success",
+            "summary": {
+                "latest_expected_open_day": str(kwargs.get("end_day") or ""),
+                "missing_required_latest_expected_total": 1,
+                "datasets_missing_latest_expected": ["stock_daily_snapshot"],
+            },
+        },
     )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",

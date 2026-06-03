@@ -66,7 +66,7 @@ class MetadataManager:
 
         # 2. 获取元数据
         metadata = self._cache.get(data_type.value, {})
-        storage_mode = metadata.get("storage_mode")
+        storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
         logger.debug(f"🔍 [META-QUERY] storage_mode={storage_mode}, cache_size={len(metadata)}")
 
@@ -105,7 +105,7 @@ class MetadataManager:
             self.load(data_type)
 
         metadata = self._cache.get(data_type.value, {})
-        storage_mode = metadata.get("storage_mode")
+        storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             return list(metadata.get("symbol_index", {}).keys())
@@ -152,7 +152,7 @@ class MetadataManager:
 
         # 2. 获取索引字段
         metadata = self._cache[data_type.value]
-        storage_mode = metadata.get("storage_mode")
+        storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             index_key = "symbol_index"
@@ -272,6 +272,7 @@ class MetadataManager:
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 self._cache[data_type.value] = json.load(f)
+            self._ensure_metadata_index_shape(data_type=data_type, metadata=self._cache[data_type.value])
             self._cache_timestamps[data_type.value] = datetime.now()
             logger.debug(f"✅ Loaded metadata: {file_path}")
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
@@ -337,6 +338,25 @@ class MetadataManager:
         from config.data_download_config import STORAGE_MODE_CONFIG
 
         return str(STORAGE_MODE_CONFIG.get(data_type) or "unknown")
+
+    def _ensure_metadata_index_shape(self, *, data_type: DataType, metadata: dict[str, Any]) -> str:
+        """Keep loaded legacy metadata aligned with the storage-mode SSOT."""
+        expected_mode = self._get_storage_mode(data_type)
+        storage_mode = str(metadata.get("storage_mode") or expected_mode or "unknown")
+        if expected_mode != "unknown" and storage_mode != expected_mode:
+            metadata.setdefault("legacy_storage_mode", storage_mode)
+            metadata["storage_mode"] = expected_mode
+            storage_mode = expected_mode
+        metadata.setdefault("data_type", data_type.value)
+        metadata.setdefault("config", {})
+        metadata.setdefault("statistics", {})
+        if storage_mode in {"symbol_based", "event_based"}:
+            metadata.setdefault("symbol_index", {})
+        elif storage_mode in {"date_based", "period_based"}:
+            metadata.setdefault("date_index", {})
+        elif storage_mode == "global_versioned":
+            metadata.setdefault("version_index", {})
+        return storage_mode
 
     # ========== 向后兼容（读侧）辅助接口 ==========
 
@@ -430,7 +450,7 @@ class MetadataManager:
             data_type: 数据类型
         """
         metadata = self._cache[data_type.value]
-        storage_mode = metadata.get("storage_mode")
+        storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
 
         if storage_mode == "symbol_based" or storage_mode == "event_based":
             index = metadata.get("symbol_index", {})

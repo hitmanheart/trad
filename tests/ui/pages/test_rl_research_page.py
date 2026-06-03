@@ -13,6 +13,37 @@ def _mock_columns(count: int) -> list[MagicMock]:
     return [MagicMock() for _ in range(int(count))]
 
 
+def test_rl_research_page_track_result_texts_use_fixed_templates() -> None:
+    from zui.pages.rl_research_page import (
+        _d_track_result_text,
+        _r_track_result_text,
+        _s_track_result_text,
+        _t_track_result_text,
+    )
+
+    t_text = _t_track_result_text(
+        {
+            "summary_line": "T轨已具备进入 formal_candidate 的人工复核条件。",
+            "formal_active_scheduler_status": "wired_scheduler_only_formal_active",
+        }
+    )
+    s_text = _s_track_result_text({"summary_line": "S轨长窗没有证实整体收益改善。", "metrics_text": "window_count=120"})
+    r_text = _r_track_result_text(
+        {"summary_line": "R轨真实训练没有证成可上线价值。"},
+        {"traders_compared": 4, "candidate_better_count": 0, "candidate_worse_count": 3, "candidate_mixed_count": 1},
+    )
+    d_text = _d_track_result_text({"summary_line": "D轨已有解释层 research-only 证据。", "latest_compare_text": "delta_future_return_5d_mean=-0.026"})
+
+    assert t_text.startswith("复核摘要：")
+    assert "｜自动入口状态：" in t_text
+    assert s_text.startswith("研究结果：")
+    assert "｜长窗指标：" in s_text
+    assert r_text.startswith("训练结论：")
+    assert "｜同窗对比：" in r_text
+    assert d_text.startswith("解释结果：")
+    assert "｜对比补充：" in d_text
+
+
 def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
     from zui.pages.rl_research_page import RlResearchPage
 
@@ -214,13 +245,14 @@ def test_rl_research_page_renders_distribution_pre_review_sections() -> None:
     assert any("S轨结论" in text for text in metric_labels)
     assert any("R轨结论" in text for text in metric_labels)
     assert any("D轨结论" in text for text in metric_labels)
-    assert any("D轨 formal pre-review（只读）" in text for text in markdown_calls)
+    assert any("D轨人工解释复核边界（只读）" in text for text in markdown_calls)
     assert any("R轨 isolated ablation pre-review（只读）" in text for text in markdown_calls)
     assert any("R轨 isolated training result readout（只读）" in text for text in markdown_calls)
-    assert any("T轨 正式化前复核（只读）" in text for text in markdown_calls)
+    assert any("T轨手动入口边界说明（只读）" in text for text in markdown_calls)
+    assert any("当前主线结论（先看这个）" in text for text in markdown_calls)
     assert any("T轨已具备进入 formal_candidate 的人工复核条件" in text for text in write_calls)
-    assert any("R轨当前结论：不是全面变好" in text for text in info_calls)
-    assert any("09:00 自动正式修订入口已经接上" in text for text in info_calls)
+    assert any("R轨当前结论：4 个 trader 修复后真实隔离训练都没有证成可上线收益" in text for text in info_calls)
+    assert any("09:00 自动正式修订已在生产链固定运行" in text for text in info_calls)
     assert any("09:00自动入口" in text for text in write_calls)
     assert any("R轨已具备进入 isolated ablation 设计的只读条件" in text for text in write_calls)
     assert any("只允许继续做 isolated/no-write 研究设计" in text for text in write_calls)

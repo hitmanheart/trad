@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +19,11 @@ from typing import Any
 import pandas as pd
 
 from share.contracts.market_env_contracts import build_market_env_axis_probability_read
+from share.validation import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+    validate_dataframe_contract,
+)
 
 SCHEMA_VERSION = "stock_selection_quality_regime_slice_v2_probability_market"
 SLICE_KIND_ORDER = (
@@ -35,6 +41,9 @@ SLICE_KIND_LABELS = {
     "market_env_probability_confidence_bucket": "兼容跨轴Top2差距桶",
 }
 DEFAULT_INDEX_SYMBOL_ORDER = ("000001.SH", "000300.SH", "000905.SH", "000852.SH")
+_PANDERA_WARNING_ONLY = "warning-only"
+_PANDERA_FAIL_FAST = "fail-fast"
+logger = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:
@@ -243,15 +252,74 @@ def _slice_values_from_env_row(row: pd.Series) -> dict[str, str]:
     }
 
 
+def _normalize_pandera_strictness(strictness: str | None) -> str:
+    raw = str(strictness or _PANDERA_WARNING_ONLY).strip().lower()
+    if raw in {"fail-fast", "fail_fast", "error", "raise"}:
+        return _PANDERA_FAIL_FAST
+    return _PANDERA_WARNING_ONLY
+
+
+def _emit_regime_slice_pandera_alert(
+    *,
+    runtime_root: Path,
+    as_of_date: str,
+    slice_rows: list[dict[str, Any]],
+    enabled: bool | None = None,
+    strictness: str = _PANDERA_WARNING_ONLY,
+) -> str | None:
+    if not slice_rows:
+        return None
+    report = validate_dataframe_contract(
+        pd.DataFrame(slice_rows),
+        "stock_selection_quality_regime_slice_rows",
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return None
+    report_path = append_pandera_readonly_alert(
+        source="zservices.training.stock_selection_quality_regime_slice_service",
+        data_type="stock_selection_quality_regime_slice_rows",
+        contract_name="stock_selection_quality_regime_slice_rows",
+        report=report,
+        extra={
+            "module": "stock_selection_quality_regime_slice_service",
+            "as_of_date": str(as_of_date or ""),
+            "slice_row_count": int(len(slice_rows)),
+            "strictness": str(strictness),
+        },
+        runtime_root=runtime_root,
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    if strictness == _PANDERA_FAIL_FAST:
+        raise ValueError(
+            "stock_selection_quality_regime_slice Pandera 契约校验失败并按 fail-fast 中止 "
+            f"[as_of_date={as_of_date}, errors={int(report.error_files)}, preview={preview}, report_path={report_path or ''}]"
+        )
+    logger.warning(
+        "stock_selection quality regime slice Pandera 契约校验发现问题，但当前保持只读告警 "
+        "[as_of_date=%s, errors=%s, preview=%s, report_path=%s]",
+        str(as_of_date or ""),
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
+    return str(report_path or "")
+
+
 def generate_stock_selection_quality_regime_slice(
     *,
     runtime_dir: str | Path = Path("runtime_data"),
     write: bool = False,
+    pandera_enabled: bool | None = None,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> dict[str, Any]:
     runtime_root = Path(runtime_dir)
     history_dir = runtime_root / "stock_selection_quality_history"
     out_last = runtime_root / "stock_selection_quality_regime_slice_last.json"
     out_hist_dir = runtime_root / "stock_selection_quality_regime_slice_history"
+    pandera_mode = _normalize_pandera_strictness(pandera_strictness)
+    pandera_alerts_path = str(get_pandera_readonly_alerts_path(runtime_root=runtime_root)).replace("\\", "/")
 
     files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
     if not files:
@@ -268,6 +336,8 @@ def generate_stock_selection_quality_regime_slice(
                 "deduped_snapshot_count": 0,
                 "included_snapshot_count": 0,
                 "slice_row_count": 0,
+                "pandera_readonly_alerts_path": pandera_alerts_path,
+                "pandera_validation_strictness": pandera_mode,
             },
             "slice_rows": [],
             "resolved_snapshots": [],
@@ -297,6 +367,8 @@ def generate_stock_selection_quality_regime_slice(
                 "deduped_snapshot_count": 0,
                 "included_snapshot_count": 0,
                 "slice_row_count": 0,
+                "pandera_readonly_alerts_path": pandera_alerts_path,
+                "pandera_validation_strictness": pandera_mode,
             },
             "slice_rows": [],
             "resolved_snapshots": [],
@@ -445,6 +517,13 @@ def generate_stock_selection_quality_regime_slice(
     kind_summaries.sort(
         key=lambda item: SLICE_KIND_ORDER.index(str(item.get("slice_kind") or "")) if str(item.get("slice_kind") or "") in SLICE_KIND_ORDER else 99
     )
+    _emit_regime_slice_pandera_alert(
+        runtime_root=runtime_root,
+        as_of_date=str(latest_as_of_date or ""),
+        slice_rows=slice_rows,
+        enabled=pandera_enabled,
+        strictness=pandera_mode,
+    )
 
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -468,6 +547,8 @@ def generate_stock_selection_quality_regime_slice(
             "slice_row_count": int(len(slice_rows)),
             "kind_summary_count": int(len(kind_summaries)),
             "dedupe_rule": "source+execution_mode+as_of_date+window_start+window_end+feature_set_version+label_family_version+training_profile_id -> keep latest generated_at",
+            "pandera_readonly_alerts_path": pandera_alerts_path,
+            "pandera_validation_strictness": pandera_mode,
         },
         "kind_summaries": kind_summaries,
         "slice_rows": slice_rows,

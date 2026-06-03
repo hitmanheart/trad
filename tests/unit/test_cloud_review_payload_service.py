@@ -422,6 +422,26 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
             "trader_types": ["stable", "trend"],
         },
     )
+    _write_json(
+        input_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json",
+        {
+            "status": "ready_for_manual_multi_trader_review",
+            "generated_at": "2026-03-28T10:00:00+00:00",
+            "as_of_date": "2026-03-28",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "usage_boundary": "research_only/result_readout",
+            "first_pass_result_summary": {
+                "requested_traders": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_traders": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+            },
+        },
+    )
     (input_root / "training_history.json").write_text(
         json.dumps(
             [
@@ -932,8 +952,25 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["window_end"] == "2026-03-28T02:00:00+00:00"
     assert payload["producer_task_type"] == "rl_high_budget_training"
     assert payload["scene_context"]["training_status"] == "ok"
+    assert payload["scene_context"]["training_review_target"]["source_boundary"] == "formal_training_batch_latest"
+    assert "正式 RL batch latest" in payload["scene_context"]["training_review_target"]["summary_line"]
+    assert payload["scene_context"]["latest_research_training_hint"]["research_only"] is True
+    assert payload["scene_context"]["latest_research_training_hint"]["formal_use_allowed"] is False
+    assert payload["scene_context"]["latest_research_training_hint"]["completed_traders"] == [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    ]
+    assert payload["scene_context"]["latest_research_training_hint"]["is_newer_than_reviewed_training"] is True
     assert payload["artifacts"]["stock_selection_quality"]["source"] == "training_manifest_full_features"
     assert payload["scene_artifacts"]["rl_high_budget_training_last"]["tool"] == "run_rl_training"
+    assert (
+        payload["scene_artifacts"]["distribution_r_track_isolated_training_result_readout_last"][
+            "completed_trader_count"
+        ]
+        == 4
+    )
     assert payload["model_context"]["latest_training_by_trader"][0]["trader_type"] == "stable"
     assert payload["scene_input_sources"]["training_history"].endswith("runtime_data/training_history.json")
     assert payload["formal_input_sources"]["trading_plan_offline_eval"].endswith("runtime_data/trading_plan_offline_eval_last.json")

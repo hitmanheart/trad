@@ -2691,6 +2691,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     }
     assert dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": False,
@@ -2703,6 +2704,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     }
 
 
@@ -2758,6 +2760,7 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
+        "enable_distribution_risk_candidate_features": False,
     }
 
 
@@ -2786,6 +2789,7 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
         "enable_market_env_raw_facts": True,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": True,
+        "enable_distribution_risk_candidate_features": False,
     }
 
 
@@ -2820,6 +2824,21 @@ def test_resolve_observation_profile_supports_raw_env_facts_breadth_candidate() 
     assert str(out.get("status") or "") == "exact"
     assert dict(out.get("requested_switches") or {})["enable_market_env_raw_facts"] is True
     assert dict(out.get("requested_switches") or {})["enable_market_env_raw_breadth"] is True
+
+
+def test_resolve_observation_profile_supports_distribution_risk_candidate_override() -> None:
+    out = _resolve_observation_profile(
+        {
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "enable_distribution_risk_candidate_features": True,
+        }
+    )
+
+    assert str(out.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(out.get("effective_profile") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+    assert str(out.get("status") or "") == "explicit_flag_override"
+    assert list(out.get("explicit_override_keys") or []) == ["enable_distribution_risk_candidate_features"]
+    assert dict(out.get("requested_switches") or {})["enable_distribution_risk_candidate_features"] is True
 
 
 def test_resolve_observation_profile_prefers_schema_version_over_profile() -> None:

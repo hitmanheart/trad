@@ -17,7 +17,10 @@ from apscheduler.triggers.cron import CronTrigger
 
 from share.tasks.task_scheduler import BaseTaskScheduler
 from zservices.governance.service_orchestrator import ServiceOrchestrator
-from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
+from zservices.trading.trading_plan_generation_shared import (
+    _formal_team_plan_file_candidates,
+    _resolve_existing_formal_team_plan_path,
+)
 
 from .defaults import resolve_history_dir
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
@@ -53,6 +56,15 @@ def _build_distribution_t_track_pre_open_snapshot_path(*, as_of_date: str) -> Pa
     return Path("runtime_data") / "stock_selection_history" / f"{str(as_of_date)}_stock_selection_by_trader.json"
 
 
+def _resolve_distribution_t_track_pre_open_as_of_date(*, reference_date: str) -> str | None:
+    requested = str(reference_date or "").strip()
+    if not requested:
+        return None
+    plan_root = Path("reports") / "trader_plans"
+    today_plan = _resolve_existing_formal_team_plan_path(plan_root / requested, include_baseline=True)
+    return requested if today_plan is not None else None
+
+
 
 
 class DataUpdateSchedulerCoreMixin:
@@ -63,7 +75,7 @@ class DataUpdateSchedulerCoreMixin:
     @staticmethod
     def _startup_gap_plan_paths(*, as_of_date: str) -> list[Path]:
         plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
-        return [plan_dir / FORMAL_DEFAULT_PLAN_FILE] + [
+        return [plan_dir / name for name in _formal_team_plan_file_candidates(include_baseline=True)] + [
             plan_dir / f"trading_plan_{trader_type}.json" for trader_type in _FORMAL_TRADER_TYPES
         ]
 
@@ -396,7 +408,21 @@ class DataUpdateSchedulerCoreMixin:
             logger=logger,
             executor=self.executor,
         )
-        self.scheduler = BackgroundScheduler()
+        misfire_grace_time = max(
+            1,
+            int(getattr(self.config, "schedule_misfire_grace_time", 1) or 1),
+        )
+        self.schedule_misfire_grace_time = misfire_grace_time
+        self.scheduler = BackgroundScheduler(
+            job_defaults={
+                # APScheduler 3.x 默认 misfire_grace_time=1 秒，容器/线程调度轻微抖动就会导致
+                # cron 任务被直接判定 missed。这里显式放宽容错窗口，但保留 coalesce/max_instances
+                # 的既有单次执行语义，避免重复补跑。
+                "misfire_grace_time": misfire_grace_time,
+                "coalesce": True,
+                "max_instances": 1,
+            }
+        )
         self.lock = threading.Lock()
         self._get_task_state_service().initialize_state()
         self._get_task_registry()
@@ -504,6 +530,9 @@ class DataUpdateSchedulerCoreMixin:
                     id=job_id,
                     args=[job_id],
                     replace_existing=True,
+                    misfire_grace_time=self.schedule_misfire_grace_time,
+                    coalesce=True,
+                    max_instances=1,
                 )
                 logger.info(f"调度任务添加成功: {job_id} -> {cron_expr}")
             except Exception as e:
@@ -614,14 +643,24 @@ class DataUpdateSchedulerCoreMixin:
             return
 
         if job_id == "distribution_t_track_pre_open_adjustment":
-            as_of_date = date.today().isoformat()
-            plan_dir = _build_distribution_t_track_pre_open_plan_dir(as_of_date=as_of_date)
-            default_plan_path = plan_dir / FORMAL_DEFAULT_PLAN_FILE
-            if not default_plan_path.exists():
+            requested_as_of_date = date.today().isoformat()
+            as_of_date = _resolve_distribution_t_track_pre_open_as_of_date(
+                reference_date=requested_as_of_date,
+            )
+            if not as_of_date:
                 logger.info(
-                    "跳过 T轨 09:00 盘前修订: 当日 default 计划不存在 [as_of_date=%s, path=%s]",
+                    "跳过 T轨 09:00 盘前修订: 当日 formal plan 不存在 [requested_as_of_date=%s, root=%s]",
+                    requested_as_of_date,
+                    (Path("reports") / "trader_plans").as_posix(),
+                )
+                return
+            plan_dir = _build_distribution_t_track_pre_open_plan_dir(as_of_date=as_of_date)
+            formal_plan_path = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            if formal_plan_path is None:
+                logger.info(
+                    "跳过 T轨 09:00 盘前修订: 当日 formal plan 不存在 [as_of_date=%s, dir=%s]",
                     as_of_date,
-                    default_plan_path.as_posix(),
+                    plan_dir.as_posix(),
                 )
                 return
             snapshot_path = _build_distribution_t_track_pre_open_snapshot_path(as_of_date=as_of_date)
@@ -802,9 +841,17 @@ class DataUpdateSchedulerCoreMixin:
         """将任务加入调度队列（供每日工作流起点任务使用）。"""
         enqueue_task(self, task)
 
-    def _create_daily_workflow(self):
+    def _create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str:
         """兼容壳：委托 workflow factory 创建每日工作流。"""
-        self._get_workflow_factory().create_daily_workflow()
+        return self._get_workflow_factory().create_daily_workflow(
+            as_of_date=as_of_date,
+            workflow_id=workflow_id,
+        )
 
     def _create_training_schedule_tasks(
         self,

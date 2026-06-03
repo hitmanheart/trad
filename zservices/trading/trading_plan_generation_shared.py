@@ -15,10 +15,16 @@ from typing import Any
 
 from config import unified_config_v2 as unified_config
 
+# 正式入口兼容文件：当前主链仍维护写入，但不再当第三类业务计划解释。
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
+FORMAL_GOVERNED_DEFAULT_PLAN_FILE = "trading_plan_governed_default.json"
+
+# 当前正式语义：只保留 baseline -> final 两层。
 FORMAL_FINAL_PLAN_FILE = "trading_plan_final.json"
 FORMAL_BASELINE_PLAN_FILE = "trading_plan_baseline.json"
-FORMAL_GOVERNED_DEFAULT_PLAN_FILE = "trading_plan_governed_default.json"
+FORMAL_TEAM_PLAN_FILE = FORMAL_FINAL_PLAN_FILE
+FORMAL_GOVERNED_FINAL_PLAN_FILE = "trading_plan_governed_final.json"
+FORMAL_GOVERNED_TEAM_PLAN_FILE = FORMAL_GOVERNED_FINAL_PLAN_FILE
 
 
 def _resolve_cost_model(cfg: Any) -> tuple[float, float, str]:
@@ -74,18 +80,51 @@ def _date_minus_days(date_str: str, *, days: int) -> str:
         return str(date_str)
 
 
+def _formal_team_plan_file_candidates(*, governed: bool = False, include_baseline: bool = False) -> list[str]:
+    names = (
+        [FORMAL_GOVERNED_DEFAULT_PLAN_FILE, FORMAL_GOVERNED_TEAM_PLAN_FILE]
+        if governed
+        else [FORMAL_DEFAULT_PLAN_FILE, FORMAL_TEAM_PLAN_FILE]
+    )
+    if include_baseline and not governed:
+        names.append(FORMAL_BASELINE_PLAN_FILE)
+    seen: set[str] = set()
+    out: list[str] = []
+    for name in names:
+        if name and name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+def _formal_team_plan_path(path: str | Path, *, governed: bool = False) -> Path:
+    root = Path(str(path))
+    name = FORMAL_GOVERNED_DEFAULT_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
+    return root / name
+
+
+def _resolve_existing_formal_team_plan_path(
+    path: str | Path,
+    *,
+    governed: bool = False,
+    include_baseline: bool = False,
+) -> Path | None:
+    root = Path(str(path))
+    for name in _formal_team_plan_file_candidates(governed=governed, include_baseline=include_baseline):
+        candidate = root / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
 def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    name = f"trading_plan_{trader_type}.json" if trader_type else FORMAL_DEFAULT_PLAN_FILE
+    name = f"trading_plan_{trader_type}.json" if trader_type else FORMAL_TEAM_PLAN_FILE
     return os.path.join(output_dir, name)
 
-
-def _baseline_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    return os.path.join(output_dir, _legacy_baseline_plan_file_name_for(trader_type))
-
-
 def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
-    label = trader_type if trader_type else "default"
-    return os.path.join(output_dir, f"trading_plan_governed_{label}.json")
+    if trader_type:
+        return os.path.join(output_dir, f"trading_plan_governed_{trader_type}.json")
+    return os.path.join(output_dir, FORMAL_GOVERNED_TEAM_PLAN_FILE)
 
 
 def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None) -> str:
@@ -94,44 +133,47 @@ def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None)
     return os.path.join(output_dir, f"trading_plan_held_add_experiment_{label}.json")
 
 
-def _legacy_baseline_plan_file_name_for(trader_type: str | None) -> str:
-    label = trader_type if trader_type else "default"
-    return f"trading_plan_baseline_{label}.json"
-
-
 def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     name = Path(str(file_name or "")).name
-    if name == FORMAL_DEFAULT_PLAN_FILE:
-        return {
-            "file_name": name,
-            "role": "default",
-            "sort_priority": 0,
-            "display_label": f"{name}｜default｜当前正式计划",
-            "compat_mode": "formal_current",
-        }
     if name == FORMAL_FINAL_PLAN_FILE:
         return {
             "file_name": name,
             "role": "final",
-            "sort_priority": 1,
-            "display_label": f"{name}｜final｜盘前修订结果",
-            "compat_mode": "formal_candidate_or_applied",
+            "sort_priority": 0,
+            "display_label": f"{name}｜final｜当前正式计划",
+            "compat_mode": "formal_current",
         }
     if name == FORMAL_BASELINE_PLAN_FILE:
         return {
             "file_name": name,
             "role": "baseline",
-            "sort_priority": 2,
+            "sort_priority": 1,
             "display_label": f"{name}｜baseline｜前夜基础计划",
             "compat_mode": "formal_baseline",
+        }
+    if name == FORMAL_DEFAULT_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "formal_default_entry",
+            "sort_priority": 2,
+            "display_label": f"{name}｜正式入口（default）｜当前采用结果入口",
+            "compat_mode": "formal_entry_alias",
+        }
+    if name == FORMAL_GOVERNED_FINAL_PLAN_FILE:
+        return {
+            "file_name": name,
+            "role": "governed_final_shadow",
+            "sort_priority": 3,
+            "display_label": f"{name}｜governed final｜只读对照",
+            "compat_mode": "readonly_shadow",
         }
     if name == FORMAL_GOVERNED_DEFAULT_PLAN_FILE:
         return {
             "file_name": name,
-            "role": "governed_default_shadow",
-            "sort_priority": 3,
-            "display_label": f"{name}｜governed default｜只读对照",
-            "compat_mode": "readonly_shadow",
+            "role": "legacy_governed_default_shadow",
+            "sort_priority": 4,
+            "display_label": f"{name}｜历史 governed default（已退役兼容）",
+            "compat_mode": "legacy_readonly_shadow",
         }
     if name.startswith("trading_plan_baseline_") and name.endswith(".json"):
         trader_label = name[len("trading_plan_baseline_") : -len(".json")]
@@ -139,8 +181,8 @@ def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
         return {
             "file_name": name,
             "role": "legacy_baseline_backup",
-            "sort_priority": 4,
-            "display_label": f"{name}｜legacy baseline｜{trader_suffix}",
+            "sort_priority": 5,
+            "display_label": f"{name}｜历史 legacy baseline（已退役兼容）｜{trader_suffix}",
             "compat_mode": "legacy_backup",
         }
     if name.startswith("trading_plan_") and name.endswith(".json"):
@@ -149,7 +191,7 @@ def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
         return {
             "file_name": name,
             "role": "per_trader_plan",
-            "sort_priority": 5,
+            "sort_priority": 6,
             "display_label": f"{name}｜per-trader｜{trader_suffix}",
             "compat_mode": "formal_trader_detail",
         }
@@ -389,7 +431,6 @@ def _filter_stock_selection_snapshot_excluding_symbols(
 __all__ = [
     "_attach_contract_validation",
     "_attach_snapshot_universe_exclusions_to_plan_diagnostics",
-    "_baseline_plan_path_for",
     "_build_cost_model_snapshot",
     "_build_plan_summary",
     "_build_signals_summary",

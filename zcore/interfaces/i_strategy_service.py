@@ -43,13 +43,11 @@ class IStrategyService(ABC):
         self,
         strategy_config_name: str = "default",
         evo_generations: int = 10,
-        hpo_trials_per_individual: int = 20,
     ) -> dict[str, Any]:
         """运行策略生成周期
         Args:
             strategy_config_name: 策略配置名
             evo_generations: 进化代数
-            hpo_trials_per_individual: 每个个体超参数优化试验次数
 
         Returns:
             生成周期结果字典

@@ -10,10 +10,19 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+import pandas as pd
+
+from share.validation import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+    validate_dataframe_contract,
+)
 
 SCHEMA_VERSION = "stock_selection_quality_weekly_rollup_v1"
 WINDOW_WEEKS = (4, 12, 24)
@@ -22,6 +31,9 @@ LANE_LABELS = {
     "real_weekly": "真实周度",
     "replay_weekly": "回放/训练周度",
 }
+_PANDERA_WARNING_ONLY = "warning-only"
+_PANDERA_FAIL_FAST = "fail-fast"
+logger = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:
@@ -147,15 +159,89 @@ def _build_window_summaries(weekly_rows: list[dict[str, Any]]) -> list[dict[str,
     )
 
 
+def _normalize_pandera_strictness(strictness: str | None) -> str:
+    raw = str(strictness or _PANDERA_WARNING_ONLY).strip().lower()
+    if raw in {"fail-fast", "fail_fast", "error", "raise"}:
+        return _PANDERA_FAIL_FAST
+    return _PANDERA_WARNING_ONLY
+
+
+def _emit_weekly_rollup_pandera_alert(
+    *,
+    runtime_root: Path,
+    as_of_date: str,
+    weekly_rows: list[dict[str, Any]],
+    window_summaries: list[dict[str, Any]],
+    enabled: bool | None = None,
+    strictness: str = _PANDERA_WARNING_ONLY,
+) -> str | None:
+    contracts = [
+        ("stock_selection_quality_weekly_rollup_rows", weekly_rows),
+        ("stock_selection_quality_weekly_rollup_window_summaries", window_summaries),
+    ]
+    report_paths: list[str] = []
+    failures: list[tuple[str, Any]] = []
+    for contract_name, rows in contracts:
+        if not rows:
+            continue
+        report = validate_dataframe_contract(
+            pd.DataFrame(rows),
+            contract_name,
+            enabled=enabled,
+        )
+        if report is None or report.is_valid:
+            continue
+        failures.append((contract_name, report))
+        report_path = append_pandera_readonly_alert(
+            source="zservices.training.stock_selection_quality_weekly_rollup_service",
+            data_type=contract_name,
+            contract_name=contract_name,
+            report=report,
+            extra={
+                "module": "stock_selection_quality_weekly_rollup_service",
+                "as_of_date": str(as_of_date or ""),
+                "row_count": int(len(rows)),
+                "strictness": str(strictness),
+            },
+            runtime_root=runtime_root,
+        )
+        if report_path:
+            report_paths.append(str(report_path))
+    if not failures:
+        return None
+    first_contract, first_report = failures[0]
+    messages = [str(getattr(issue, "message", "")).strip() for issue in first_report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    resolved_report_path = report_paths[0] if report_paths else ""
+    if strictness == _PANDERA_FAIL_FAST:
+        raise ValueError(
+            "stock_selection_quality_weekly_rollup Pandera 契约校验失败并按 fail-fast 中止 "
+            f"[as_of_date={as_of_date}, contract={first_contract}, errors={int(first_report.error_files)}, preview={preview}, report_path={resolved_report_path}]"
+        )
+    logger.warning(
+        "stock_selection quality weekly rollup Pandera 契约校验发现问题，但当前保持只读告警 "
+        "[as_of_date=%s, contracts=%s, preview=%s, report_path=%s]",
+        str(as_of_date or ""),
+        ",".join(contract_name for contract_name, _report in failures),
+        preview,
+        resolved_report_path,
+    )
+    return resolved_report_path or None
+
+
 def generate_stock_selection_quality_weekly_rollup(
     *,
     runtime_dir: str | Path = Path("runtime_data"),
     write: bool = False,
+    pandera_enabled: bool | None = None,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> dict[str, Any]:
     runtime_root = Path(runtime_dir)
     history_dir = runtime_root / "stock_selection_quality_history"
     out_last = runtime_root / "stock_selection_quality_weekly_rollup_last.json"
     out_hist_dir = runtime_root / "stock_selection_quality_weekly_rollup_history"
+    pandera_mode = _normalize_pandera_strictness(pandera_strictness)
+    pandera_alerts_path = str(get_pandera_readonly_alerts_path(runtime_root=runtime_root)).replace("\\", "/")
 
     files = sorted(history_dir.glob("*.json")) if history_dir.exists() else []
     if not files:
@@ -168,7 +254,13 @@ def generate_stock_selection_quality_weekly_rollup(
             "input_sources": {"stock_selection_quality_history_dir": history_dir.as_posix()},
             "weekly_windows": [int(x) for x in WINDOW_WEEKS],
             "lane_order": list(LANE_ORDER),
-            "summary": {"history_file_count": 0, "included_snapshot_count": 0, "lane_snapshot_counts": {}},
+            "summary": {
+                "history_file_count": 0,
+                "included_snapshot_count": 0,
+                "lane_snapshot_counts": {},
+                "pandera_readonly_alerts_path": pandera_alerts_path,
+                "pandera_validation_strictness": pandera_mode,
+            },
             "weekly_rows": [],
             "window_summaries": [],
         }
@@ -285,6 +377,14 @@ def generate_stock_selection_quality_weekly_rollup(
         )
     )
     window_summaries = _build_window_summaries(weekly_rows)
+    _emit_weekly_rollup_pandera_alert(
+        runtime_root=runtime_root,
+        as_of_date=str(latest_as_of_date or ""),
+        weekly_rows=weekly_rows,
+        window_summaries=window_summaries,
+        enabled=pandera_enabled,
+        strictness=pandera_mode,
+    )
     payload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
@@ -303,6 +403,8 @@ def generate_stock_selection_quality_weekly_rollup(
                 lane: int(len({(int(row["iso_year"]), int(row["iso_week"])) for row in weekly_rows if str(row.get("lane") or "") == lane}))
                 for lane in LANE_ORDER
             },
+            "pandera_readonly_alerts_path": pandera_alerts_path,
+            "pandera_validation_strictness": pandera_mode,
         },
         "weekly_rows": weekly_rows,
         "window_summaries": window_summaries,

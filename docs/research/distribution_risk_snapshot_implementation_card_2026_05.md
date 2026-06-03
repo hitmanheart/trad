@@ -13,7 +13,7 @@
 ## 0. 文档关系
 
 - 总方案：
-  - `fix-yj-1.md`
+  - `docs/archive/fix-yj-1-summary-archive.md`
 - 对应工作项：
   - `P0-M4`
 - 下游依赖：
@@ -138,7 +138,7 @@
 
 ## 10. 完成后回写
 
-- 回写 `fix-yj-1.md` 的：
+- 回写 `docs/archive/fix-yj-1-summary-archive.md` 的：
   - `P0-M4`
   - `Phase 0`
   - `当前工作项状态总表`

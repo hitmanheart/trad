@@ -681,6 +681,9 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="paper", write=True)
 
     assert out["status"] == "ok"
+    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+        "reports/trader_plans/2026-03-03/trading_plan_default.json"
+    )
     assert out["case_meta"]["source_lane"] == "paper"
     assert "market_plan_summary" in out
     assert "selected_targets_summary" in out

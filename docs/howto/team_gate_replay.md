@@ -22,7 +22,9 @@
 
 - 产物（SSOT）
   - 计划输出（按日）
-    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`
+    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_baseline.json`
+    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_final.json`
+    - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`（正式入口文件）
     - `reports/trader_plans/<YYYY-MM-DD>/trading_plan_{stable,trend,opportunistic,explorer}.json`
   - 离线评估（周度证据）
     - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
@@ -30,7 +32,7 @@
     - `runtime_data/weekly_governance_review_last.json`（+ `runtime_data/weekly_governance_review_history/*`）
 
 - 关键观测字段（避免“看了但不知道看什么”）
-  - default/team 计划的 diagnostics：
+  - default/team 正式入口的 diagnostics：
     - `trading_plan_default.json.diagnostics.team_gate`
       - `scope=default_team_only`（只影响 default/team 融合；不改 per-trader 计划）
       - `weights_by_trader`（最终融合权重）

@@ -455,7 +455,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 )
             )
 
-    # 9) T轨 formal pre-review：09:00 自动入口已接线；这里只保留手动入口复核提示
+    # 9) T轨 formal pre-review：09:00 自动入口已在生产链接线；这里只保留手动入口提示
     t_track_pre_review = _read_json(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST)
     if isinstance(t_track_pre_review, dict) and t_track_pre_review:
         review = (
@@ -475,20 +475,20 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             items.append(
                 ManualReviewItem(
                     item_id=distribution_t_track_formal_pre_review_item_id(t_track_pre_review),
-                    title="T轨 formal pre-review（手动入口复核提示）",
+                    title="T轨手动入口预检提示",
                     status="pending",
                     severity="warning",
                     updated_at_utc=updated,
                     page_key="trading_plan",
                     summary=(
                         str(review.get("summary_line") or "").strip()
-                        or "T轨已具备进入 formal_candidate 的人工复核条件。"
+                        or "T轨手动入口已具备进入 formal_candidate 的受控试跑条件。"
                     ),
                     detail_hint=str(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
-                        "建议：进入“交易计划”页查看 T轨 formal pre-review 摘要；"
-                        "当前 09:00 自动任务已接 scheduler-only formal_active 入口；"
-                        "本提醒只服务人工受控入口，不允许把本提醒读成可以手工绕过护栏直切 formal_active。"
+                        "建议：进入“交易计划”页查看 T轨 手动入口预检摘要；"
+                        "09:00 自动正式修订已经在生产链固定运行；"
+                        "这条提醒只说明页面手动补跑入口是否放开，不需要你给自动入口签字，也不允许手工绕过护栏直切 formal_active。"
                     ),
                 )
             )

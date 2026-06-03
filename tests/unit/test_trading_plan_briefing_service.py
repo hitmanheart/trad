@@ -1496,6 +1496,9 @@ def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustm
     )
 
     assert out["status"] == "ok"
+    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+        "reports/trader_plans/2026-05-30/trading_plan_default.json"
+    )
     assert str(out["input_sources"]["trading_plan_default"]).endswith(
         "reports/trader_plans/2026-05-30/trading_plan_default.json"
     )

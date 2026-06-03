@@ -100,6 +100,8 @@
   - 入口：`zservices/trading/trading_plan_offline_evaluation_service.py`
   - 代表产物：`runtime_data/trading_plan_offline_eval_last.json`
   - 适用场景：回答“当前计划相对基线是否更赚钱、是否值得晋级”
+  - Pandera 读法：若怀疑评估摘要表口径漂移，可看 `inputs.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；它是只读告警，不会新开第二套 latest/history。想快速汇总最近是谁在报、报了哪些契约，可直接跑 `python tools/diagnostics/show_pandera_alert_summary.py --json`。
+  - 可插拔能力总入口：若不确定 `Pandera / Optuna / QuantStats` 当前是否已接线、默认开关和边界是什么，先看 `docs/howto/optional_capabilities_entrypoints.md`，再跑 `python tools/diagnostics/show_capability_status.py --json`。人话：先分清“正式评估入口”和“外挂能力入口”，别把研究外挂误当正式赚钱证据。
 
 - **生产对齐回放外壳**
   - 入口：
@@ -164,7 +166,7 @@
   - 入口：`generate_paper_trading_last_report(...)`
   - 代表产物：`runtime_data/paper_trading_last.json`
   - 适用场景：观察近实时 / 近期窗口执行健康度与反馈
-  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/trading_plan_default.json` 这条官方团队计划允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`，其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
+  - 关键边界：不替代正式晋级证据；自 `2026-04-19` 起，只有正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份官方入口文件允许把 `trade_history` 回写到 `runtime_data/accounting/account_events.jsonl`。业务口径仍以同目录的 `trading_plan_baseline.json / trading_plan_final.json` 为准；其他 replay/compare/per-trader 目录只生成证据，不写官方账本。
 
 - **RL 训练环境**
   - 入口：`zservices/training/rl_training_runtime.py`
@@ -443,7 +445,10 @@
     - `RL manifest.metadata.upstream_candidate_quality_summary`
     - `promotion_evidence_last.json::stock_selection_quality_reference`
   - 当前补充读法：
+    - `stock_selection_quality_weekly_rollup_last.json` 用来回答“最近几周真实周度 vs 回放周度的 ICIR 有没有一起漂移”
+      - 若怀疑周度汇总 DataFrame 契约异常，可再看 `summary.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；人话：这里会统一记 Pandera 只读告警，不会新开第二套 latest/history。
     - `stock_selection_quality_regime_slice_last.json` 用来回答“什么市场环境下 ICIR 更灵 / 更弱”
+      - 若怀疑 DataFrame 契约脏数据，可再看 `summary.pandera_readonly_alerts_path` 指向的 `runtime_data/tmp/pandera_readonly_alerts.jsonl`；人话：这里会统一记 Pandera 只读告警，不会新开第二套 latest/history。
     - `stock_selection_factor_governance_last.json` 用来回答“哪些特征组近期更值得继续保留观察”
     - `stock_selector_quality_repair_last.json` 用来回答“现在是否该人工介入修 selector、下一步是补诊断 / 重训 / adopt 哪一步”
   - 当前边界：

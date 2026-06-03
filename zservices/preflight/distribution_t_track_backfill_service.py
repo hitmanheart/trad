@@ -29,7 +29,10 @@ from zservices.preflight.distribution_t_track_formal_pre_review_service import (
 )
 from zservices.preflight.distribution_t_track_long_window_eval_service import generate_distribution_t_track_long_window_eval
 from zservices.preflight.distribution_t_track_plan_adjustment_service import generate_distribution_t_track_plan_adjustment
-from zservices.trading.trading_plan_generation_shared import FORMAL_BASELINE_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE
+from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_BASELINE_PLAN_FILE,
+    _resolve_existing_formal_team_plan_path,
+)
 
 SCHEMA_VERSION = "distribution_t_track_backfill_v1"
 PRODUCER_VERSION = "distribution_t_track_backfill_service_v1"
@@ -53,7 +56,7 @@ def _resolve_candidate_plan_dates(*, plan_root: Path, as_of_date: str | None, ma
             continue
         if target_date and date_text > target_date:
             continue
-        if not ((path / FORMAL_BASELINE_PLAN_FILE).exists() or (path / FORMAL_DEFAULT_PLAN_FILE).exists()):
+        if not ((path / FORMAL_BASELINE_PLAN_FILE).exists() or _resolve_existing_formal_team_plan_path(path) is not None):
             continue
         dates.append(date_text)
     if int(max_plan_windows) > 0:
@@ -62,8 +65,12 @@ def _resolve_candidate_plan_dates(*, plan_root: Path, as_of_date: str | None, ma
 
 
 def _load_baseline_or_default_plan(plan_dir: Path) -> dict[str, Any] | None:
-    for name in (FORMAL_BASELINE_PLAN_FILE, FORMAL_DEFAULT_PLAN_FILE):
-        payload = try_read_json(plan_dir / name)
+    payload = try_read_json(plan_dir / FORMAL_BASELINE_PLAN_FILE)
+    if isinstance(payload, dict):
+        return payload
+    resolved = _resolve_existing_formal_team_plan_path(plan_dir)
+    if resolved is not None:
+        payload = try_read_json(resolved)
         if isinstance(payload, dict):
             return payload
     return None

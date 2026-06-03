@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import time
 from collections import deque
@@ -32,6 +33,11 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
+from share.validation import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+    validate_feature_matrix_contract,
+)
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
@@ -44,10 +50,14 @@ from share.utils.stock_selection_supervised_features import (
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
+logger = logging.getLogger(__name__)
+
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
+_PANDERA_WARNING_ONLY = "warning-only"
+_PANDERA_FAIL_FAST = "fail-fast"
 _V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
 _V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
 _V9_STRUCTURE_INTENT_CANDIDATE = "stock_selection_features_v9_structure_intent_candidate"
@@ -114,6 +124,60 @@ _ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES: tuple[str, ...] = (
     "energy_stall_risk",
     "quiet_pullback_quality",
 )
+
+
+def _emit_pandera_feature_matrix_readonly_alert(
+    *,
+    feature_frame: pd.DataFrame,
+    feature_cols: tuple[str, ...],
+    as_of_date: str,
+    split: str,
+    enabled: bool | None = None,
+    strictness: str = _PANDERA_WARNING_ONLY,
+) -> str | None:
+    report = validate_feature_matrix_contract(
+        feature_frame,
+        feature_cols,
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return None
+    report_path = append_pandera_readonly_alert(
+        source="zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service",
+        data_type="stock_selection_feature_matrix",
+        contract_name="stock_selection_feature_matrix",
+        report=report,
+        extra={
+            "module": "stock_selection_lgbm_ranker_ssot_dataset_service",
+            "as_of_date": str(as_of_date),
+            "split": str(split),
+            "feature_count": int(len(feature_cols)),
+            "strictness": str(strictness),
+        },
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    if strictness == _PANDERA_FAIL_FAST:
+        raise ValueError(
+            "stock_selection feature matrix Pandera 契约校验失败并按 fail-fast 中止 "
+            f"[as_of_date={as_of_date}, split={split}, errors={int(report.error_files)}, preview={preview}, report_path={report_path or ''}]"
+        )
+    logger.warning(
+        "stock_selection feature matrix Pandera 契约校验发现问题，但当前保持只读告警 [as_of_date=%s, split=%s, errors=%s, preview=%s, report_path=%s]",
+        str(as_of_date),
+        str(split),
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
+    return report_path
+
+
+def _normalize_pandera_strictness(strictness: str | None) -> str:
+    raw = str(strictness or _PANDERA_WARNING_ONLY).strip().lower()
+    if raw in {"fail-fast", "fail_fast", "error", "raise"}:
+        return _PANDERA_FAIL_FAST
+    return _PANDERA_WARNING_ONLY
 
 
 def _sector_feature_to_ranker_row(sector_feature: Any, *, include_rates: bool = False) -> dict[str, Any]:
@@ -1130,11 +1194,14 @@ def _init_ranker_dataset_stats(
     snapshot_days: int,
     lookahead: int,
     purge_set_days: int,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> dict[str, Any]:
     return {
         "success": True,
         "error": "",
         "daily_snapshot_dir": str(daily_dir).replace("\\", "/"),
+        "pandera_readonly_alerts_path": str(get_pandera_readonly_alerts_path()).replace("\\", "/"),
+        "pandera_validation_strictness": str(_normalize_pandera_strictness(pandera_strictness)),
         "snapshot_days": int(snapshot_days),
         "snapshot_read_success_days": 0,
         "snapshot_read_failed_days": 0,
@@ -1443,6 +1510,7 @@ def build_ssot_ranker_datasets_shared_scan(
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     progress_interval_days: int = 20,
     max_symbols_per_day: int | None = None,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
 
@@ -1451,6 +1519,7 @@ def build_ssot_ranker_datasets_shared_scan(
     reqs = [r for r in list(requests or []) if isinstance(r, SharedTraderDatasetRequest)]
     if not reqs:
         return {}, {}
+    pandera_mode = _normalize_pandera_strictness(pandera_strictness)
 
     daily_dir = _resolve_stock_daily_daily_snapshot_dir()
     preflight_stats: dict[str, Any] = {}
@@ -1464,6 +1533,7 @@ def build_ssot_ranker_datasets_shared_scan(
             snapshot_days=0,
             lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
             purge_set_days=0,
+            pandera_strictness=pandera_mode,
         )
         stats["success"] = False
         stats["error"] = str(preflight_error)
@@ -3247,7 +3317,15 @@ def iter_ssot_cross_section_ranker_groups(
             for c in cfg.feature_cols:
                 if c not in X.columns:
                     X[c] = np.nan
-            X2 = X[list(cfg.feature_cols)].to_numpy(dtype=float)
+            feature_frame = X[list(cfg.feature_cols)].copy()
+            _emit_pandera_feature_matrix_readonly_alert(
+                feature_frame=feature_frame,
+                feature_cols=tuple(str(c) for c in cfg.feature_cols),
+                as_of_date=str(emit_date),
+                split=str(split),
+                strictness=pandera_mode,
+            )
+            X2 = feature_frame.to_numpy(dtype=float)
             y2 = np.asarray([int(x) for x in y_int], dtype=int)
 
             stats["splits"][split] = int(stats["splits"][split]) + 1

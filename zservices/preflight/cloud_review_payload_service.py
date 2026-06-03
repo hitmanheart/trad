@@ -134,6 +134,10 @@ def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
         "rl_high_budget_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
         "rl_manual_compat_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
         "rl_training_batch_last": input_root / "tmp" / "rl_training_batch_last.json",
+        "distribution_r_track_isolated_training_result_readout_last": input_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_result_readout_last.json",
         "paper_trading_last": input_root / "paper_trading_last.json",
         "paper_auto_evolution_last": input_root / "paper_active" / "paper_auto_evolution_last.json",
         "training_history": input_root / "training_history.json",
@@ -599,6 +603,46 @@ def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
     }
 
 
+def _load_distribution_r_track_training_readout_compact(path: Path) -> dict[str, Any] | None:
+    payload = _try_read_json(path)
+    if not isinstance(payload, dict):
+        return None
+    first_pass = payload.get("first_pass_result_summary") if isinstance(payload.get("first_pass_result_summary"), dict) else {}
+    return {
+        "status": str(payload.get("status") or ""),
+        "generated_at": str(payload.get("generated_at") or ""),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "research_only": bool(payload.get("research_only", True)),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
+        "usage_boundary": str(payload.get("usage_boundary") or ""),
+        "requested_traders": [
+            str(item) for item in list(first_pass.get("requested_traders") or []) if str(item).strip()
+        ],
+        "completed_traders": [
+            str(item) for item in list(first_pass.get("completed_traders") or []) if str(item).strip()
+        ],
+        "completed_trader_count": int(first_pass.get("completed_trader_count") or 0),
+        "failed_trader_count": int(first_pass.get("failed_trader_count") or 0),
+    }
+
+
+def _is_later_iso(left: str, right: str) -> bool:
+    left_text = str(left or "").strip()
+    right_text = str(right or "").strip()
+    if not left_text or not right_text:
+        return False
+    try:
+        left_dt = datetime.fromisoformat(left_text.replace("Z", "+00:00"))
+        right_dt = datetime.fromisoformat(right_text.replace("Z", "+00:00"))
+        if left_dt.tzinfo is None:
+            left_dt = left_dt.replace(tzinfo=timezone.utc)
+        if right_dt.tzinfo is None:
+            right_dt = right_dt.replace(tzinfo=timezone.utc)
+        return left_dt > right_dt
+    except ValueError:
+        return left_text > right_text
+
+
 def _infer_review_scene(
     *,
     requested_scene: str,
@@ -645,35 +689,66 @@ def _build_scene_metadata(
 
     if review_scene == "training_post_eval":
         training_last = scene_artifacts.get("rl_training_batch_last") if isinstance(scene_artifacts.get("rl_training_batch_last"), dict) else {}
+        training_source_key = "rl_training_batch_last" if training_last else ""
         if not training_last:
             training_last = (
                 scene_artifacts.get("rl_manual_compat_training_last")
                 if isinstance(scene_artifacts.get("rl_manual_compat_training_last"), dict)
                 else {}
             )
+            training_source_key = "rl_manual_compat_training_last" if training_last else training_source_key
         if not training_last:
             training_last = (
                 scene_artifacts.get("rl_high_budget_training_last")
                 if isinstance(scene_artifacts.get("rl_high_budget_training_last"), dict)
                 else {}
             )
+            training_source_key = "rl_high_budget_training_last" if training_last else training_source_key
+        research_training = (
+            scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last")
+            if isinstance(scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last"), dict)
+            else {}
+        )
         training_history = scene_artifacts.get("training_history_latest") if isinstance(scene_artifacts.get("training_history_latest"), dict) else {}
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
+        training_source_path = str((scene_artifacts.get("_paths") or {}).get(training_source_key) or "")
+        research_generated_at = str(research_training.get("generated_at") or "")
+        research_is_newer = bool(research_training) and _is_later_iso(research_generated_at, window_end)
         scene_context.update(
             {
                 "training_status": str(training_last.get("status") or ""),
                 "training_tool": str(training_last.get("tool") or "run_rl_training_from_schedule"),
                 "trader_types": list(training_last.get("trader_types") or []) if isinstance(training_last.get("trader_types"), list) else [],
                 "completed_traders": list(training_last.get("completed_traders") or []),
-                "training_report_path": str(
-                    (scene_artifacts.get("_paths") or {}).get("rl_training_batch_last")
-                    or (scene_artifacts.get("_paths") or {}).get("rl_manual_compat_training_last")
-                    or (scene_artifacts.get("_paths") or {}).get("rl_high_budget_training_last")
-                    or ""
-                ),
+                "training_report_path": training_source_path,
+                "training_review_target": {
+                    "source_key": training_source_key,
+                    "source_path": training_source_path,
+                    "source_boundary": "formal_training_batch_latest",
+                    "summary_line": "training_post_eval 当前复盘对象是正式 RL batch latest；research-only 训练只作为旁路提示，不自动并入本场景结论。",
+                },
             }
         )
+        if research_training:
+            scene_context["latest_research_training_hint"] = {
+                "source_key": "distribution_r_track_isolated_training_result_readout_last",
+                "source_path": str(
+                    (scene_artifacts.get("_paths") or {}).get(
+                        "distribution_r_track_isolated_training_result_readout_last"
+                    )
+                    or ""
+                ),
+                "generated_at": research_generated_at,
+                "as_of_date": str(research_training.get("as_of_date") or ""),
+                "status": str(research_training.get("status") or ""),
+                "research_only": bool(research_training.get("research_only", True)),
+                "formal_use_allowed": bool(research_training.get("formal_use_allowed", False)),
+                "requested_traders": list(research_training.get("requested_traders") or []),
+                "completed_traders": list(research_training.get("completed_traders") or []),
+                "is_newer_than_reviewed_training": research_is_newer,
+                "summary_line": "发现更新的 R轨 research-only 隔离训练结果；它不是本次 training_post_eval 的正式复盘对象。",
+            }
         model_context["latest_training_by_trader"] = training_history.get("latest_by_trader") if isinstance(training_history.get("latest_by_trader"), list) else []
     elif review_scene == "paper_trading_window":
         paper_last = scene_artifacts.get("paper_trading_last") if isinstance(scene_artifacts.get("paper_trading_last"), dict) else {}
@@ -730,6 +805,9 @@ def generate_cloud_review_payload(
         "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
         "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
         "rl_training_batch_last": _load_training_batch_compact(scene_paths["rl_training_batch_last"]),
+        "distribution_r_track_isolated_training_result_readout_last": _load_distribution_r_track_training_readout_compact(
+            scene_paths["distribution_r_track_isolated_training_result_readout_last"]
+        ),
         "paper_trading_last": _try_read_json(scene_paths["paper_trading_last"]),
         "paper_auto_evolution_last": _try_read_json(scene_paths["paper_auto_evolution_last"]),
         "training_history_latest": _load_training_history_compact(scene_paths["training_history"]),

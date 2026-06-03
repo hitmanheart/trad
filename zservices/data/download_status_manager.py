@@ -292,7 +292,101 @@ class DownloadStatusManager:
         finally:
             conn.close()
 
-    def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
+    @staticmethod
+    def _to_yyyymmdd(date: str) -> str:
+        return str(date or "").strip().replace("-", "")[:8]
+
+    @staticmethod
+    def _to_yyyy_mm_dd(day: str | None) -> str | None:
+        s = str(day or "").strip()
+        if len(s) == 8 and s.isdigit():
+            return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+        return None
+
+    def _build_raw_snapshot_coverage_status(self, date: str) -> dict[str, Any]:
+        ymd = self._to_yyyymmdd(date)
+        if len(ymd) != 8 or not ymd.isdigit():
+            return {"checked": False, "error": f"invalid_date:{date}"}
+        try:
+            from zservices.preflight.raw_snapshot_coverage_audit_service import (
+                generate_raw_snapshot_coverage_audit_report,
+            )
+
+            rep = generate_raw_snapshot_coverage_audit_report(
+                end_day=ymd,
+                lookback_years=0.02,
+                write=False,
+            )
+            summary = rep.get("summary") if isinstance(rep.get("summary"), dict) else {}
+            latest_expected = str(summary.get("latest_expected_open_day") or "")
+            missing_latest = int(summary.get("missing_required_latest_expected_total", 0) or 0)
+            complete = (
+                str(rep.get("status") or "") == "success"
+                and latest_expected == ymd
+                and missing_latest == 0
+            )
+            return {
+                "checked": True,
+                "status": str(rep.get("status") or ""),
+                "latest_expected_open_day": latest_expected or None,
+                "latest_expected_open_date": self._to_yyyy_mm_dd(latest_expected),
+                "missing_required_latest_expected_total": missing_latest,
+                "datasets_missing_latest_expected": list(
+                    summary.get("datasets_missing_latest_expected") or []
+                ),
+                "complete": bool(complete),
+                "complete_day": self._to_yyyy_mm_dd(ymd) if complete else None,
+            }
+        except (
+            ImportError,
+            RuntimeError,
+            OSError,
+            TypeError,
+            ValueError,
+            KeyError,
+            AttributeError,
+        ) as exc:
+            return {"checked": False, "error": str(exc)}
+
+    def _attach_effective_status(
+        self,
+        row: dict[str, Any],
+        *,
+        include_raw_audit: bool,
+    ) -> dict[str, Any]:
+        row["db_status"] = row.get("status") or "unknown"
+        row["db_updated"] = bool(row.get("updated"))
+        row["effective_data_status"] = (
+            "db_completed" if bool(row.get("updated")) else str(row["db_status"])
+        )
+        row["effective_updated"] = bool(row.get("updated"))
+        row["db_status_overridden_by_raw_coverage"] = False
+        if not include_raw_audit:
+            return row
+
+        raw_status = self._build_raw_snapshot_coverage_status(str(row.get("date") or ""))
+        row["raw_snapshot_coverage"] = raw_status
+        if bool(raw_status.get("complete")):
+            if (
+                int(row.get("failed_types") or 0) > 0
+                or str(row.get("status") or "") == UpdateStatus.FAILED.value
+            ):
+                row["effective_data_status"] = "db_failed_raw_complete"
+                row["db_status_overridden_by_raw_coverage"] = True
+            row["effective_updated"] = True
+            row["raw_audit_complete_day"] = raw_status.get("complete_day")
+        elif bool(raw_status.get("checked")):
+            row["effective_data_status"] = "raw_incomplete"
+            row["effective_updated"] = False
+            row["raw_audit_complete_day"] = None
+        return row
+
+    def get_download_history(
+        self,
+        days: int = 7,
+        *,
+        include_raw_audit: bool = False,
+    ) -> list[dict[str, Any]]:
         """获取最近 N 天的下载历史（用于 UI 展示）。"""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
@@ -311,19 +405,18 @@ class DownloadStatusManager:
             out: list[dict[str, Any]] = []
             for r in rows:
                 details = json.loads(r["data_types_json"] or "[]")
-                out.append(
-                    {
-                        "date": r["update_date"],
-                        "status": r["status"] or "unknown",
-                        "updated": (r["status"] or "") == UpdateStatus.COMPLETED.value,
-                        "update_time": r["update_time"],
-                        "trigger_type": r["trigger_type"],
-                        "success_types": r["success_types"],
-                        "failed_types": r["failed_types"],
-                        "total_types": r["total_types"],
-                        "details": details,
-                    }
-                )
+                row = {
+                    "date": r["update_date"],
+                    "status": r["status"] or "unknown",
+                    "updated": (r["status"] or "") == UpdateStatus.COMPLETED.value,
+                    "update_time": r["update_time"],
+                    "trigger_type": r["trigger_type"],
+                    "success_types": r["success_types"],
+                    "failed_types": r["failed_types"],
+                    "total_types": r["total_types"],
+                    "details": details,
+                }
+                out.append(self._attach_effective_status(row, include_raw_audit=include_raw_audit))
             return out
         finally:
             conn.close()
@@ -619,7 +712,7 @@ class DownloadStatusManager:
 
         logger.info(f"完成当日更新: ID {update_id}, 状态: {status}")
 
-    def get_today_status(self, date: str) -> Dict:
+    def get_today_status(self, date: str, *, include_raw_audit: bool = False) -> Dict:
         """获取今日更新状态
 
         Args:
@@ -641,15 +734,16 @@ class DownloadStatusManager:
         conn.close()
 
         if not result:
-            return {
+            row = {
                 "date": date,
                 "status": "pending",
                 "updated": False,
                 "update_time": None,
                 "details": []
             }
+            return self._attach_effective_status(row, include_raw_audit=include_raw_audit)
 
-        return {
+        row = {
             "date": date,
             "status": result['status'],
             "updated": result['status'] == 'completed',
@@ -660,3 +754,4 @@ class DownloadStatusManager:
             "total_types": result['total_types'],
             "details": json.loads(result['data_types_json'] or '[]')
         }
+        return self._attach_effective_status(row, include_raw_audit=include_raw_audit)

@@ -10,6 +10,7 @@
     "smoke_repeat_runs": 1,
     "repeat_seed_stride": 1,
     "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+    "enable_distribution_risk_candidate_features": true,
     "env_family": "seat_portfolio_v1",
     "action_space_family": "continuous_target_position",
     "seat_symbol_count": 8,

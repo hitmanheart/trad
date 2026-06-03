@@ -1450,12 +1450,14 @@ def test_build_runtime_env_prefers_manifest_observation_contract_switches(monkey
             "enable_market_env_raw_facts": True,
             "enable_market_env_raw_breadth": False,
             "enable_stock_behavior_features": True,
+            "enable_distribution_risk_candidate_features": True,
             "feature_group_counts": {
                 "technical": 23,
                 "sector": 13,
                 "cyq": 4,
                 "market_env": 16,
                 "stock_behavior": 5,
+                "distribution_risk_candidate": 6,
                 "portfolio": 5,
             },
         },
@@ -1481,6 +1483,7 @@ def test_build_runtime_env_prefers_manifest_observation_contract_switches(monkey
     assert captured["enable_market_env_raw_facts"] is True
     assert captured["enable_market_env_raw_breadth"] is False
     assert captured["enable_stock_behavior_features"] is True
+    assert captured["enable_distribution_risk_candidate_features"] is True
 
 
 def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monkeypatch) -> None:
@@ -1535,6 +1538,80 @@ def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monk
     assert abs(float(row["target_position_ratio_raw"]) - 0.4) < 1e-6
     assert abs(float(row["runtime_max_position_size"]) - 0.35) < 1e-6
     assert abs(float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
+
+
+def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features(monkeypatch) -> None:
+    from zservices.training import rl_serving_runtime as mod
+
+    called: dict[str, object] = {}
+
+    monkeypatch.setattr(
+        mod,
+        "_load_serving_bundle",
+        lambda **kwargs: {
+            "meta": {"window_size": 20, "seed": 7},
+            "observation_contract": {
+                "feature_count": 10,
+                "enable_distribution_risk_candidate_features": True,
+                "feature_group_counts": {"distribution_risk_candidate": 6},
+            },
+            "runtime_root": "runtime_data",
+            "seat_symbol_count": 1,
+            "manifest_path": "runtime_data/training_runs/rl_stable_demo/manifest.json",
+            "entry": {"trader_type": "stable", "artifact_id": "artifact-demo"},
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_attach_distribution_risk_candidate_features_for_serving",
+        lambda **kwargs: called.update(kwargs) or dict(kwargs.get("symbol_to_df") or {}),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_live_seat_runtime_state",
+        lambda **kwargs: {
+            "status": "ready",
+            "active_symbols": ["AAA.SZ"],
+            "projection": {},
+            "position_rows": {},
+            "approved_buying_power": 0.0,
+            "deployable_cash": 0.0,
+            "total_capital_estimate": 100000.0,
+            "balance_cash": 100000.0,
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_predict_live_target_position_ratios",
+        lambda **kwargs: {
+            "slot_rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "slot_index": 0,
+                    "target_position": 0.0,
+                    "target_position_ratio_raw": 0.0,
+                    "runtime_max_position_size": 0.5,
+                    "target_bucket_id": None,
+                }
+            ],
+            "observation_feature_count": 10,
+        },
+    )
+
+    mod.predict_trader_rl_target_rows(
+        trader_type="stable",
+        as_of_date="2026-05-29",
+        ranked_symbols=["AAA.SZ"],
+        effective_scores={"AAA.SZ": 0.8},
+        selection_scores_raw={"AAA.SZ": 0.7},
+        symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
+        portfolio_context={},
+        owned_symbol_positions={},
+        registry_path="runtime_data/trader_rl_incumbent_registry.json",
+    )
+
+    assert str(called.get("runtime_root") or "") == "runtime_data"
+    assert list((called.get("symbol_to_df") or {}).keys()) == ["AAA.SZ"]
 
 
 def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector() -> None:

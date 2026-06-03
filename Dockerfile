@@ -3,6 +3,10 @@ FROM python:3.11.9-slim-bookworm AS builder
 
 WORKDIR /app
 
+ARG PIP_PRIMARY_URL=https://pypi.org/simple
+ARG PIP_MIRROR_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
 # Change apt source to Tsinghua mirror
 RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.list.d/debian.sources
 
@@ -29,18 +33,20 @@ COPY requirements.txt requirements-dev.txt ./
 
 # Install Python dependencies
 # First, install numpy as a base dependency
-RUN pip install --no-cache-dir numpy>=1.21.0 -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install numpy from mirror, trying primary..." && pip install --no-cache-dir "numpy>=1.21.0" -i ${PIP_PRIMARY_URL})
 
 # Then, install other dependencies from requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
-    (echo "Failed to install from mirror, trying without..." && pip install --no-cache-dir -r requirements.txt)
+RUN pip install --no-cache-dir -r requirements.txt -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install from mirror, trying primary..." && pip install --no-cache-dir -r requirements.txt -i ${PIP_PRIMARY_URL})
 
 # Install dev dependencies
-RUN pip install --no-cache-dir -r requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple || \
-    (echo "Failed to install dev deps from mirror, trying without..." && pip install --no-cache-dir -r requirements-dev.txt)
+RUN pip install --no-cache-dir -r requirements-dev.txt -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install dev deps from mirror, trying primary..." && pip install --no-cache-dir -r requirements-dev.txt -i ${PIP_PRIMARY_URL})
 
 # Install TA-Lib python wrapper
-RUN pip install --no-cache-dir TA-Lib -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir TA-Lib -i ${PIP_MIRROR_URL} || \
+    (echo "Failed to install TA-Lib wrapper from mirror, trying primary..." && pip install --no-cache-dir TA-Lib -i ${PIP_PRIMARY_URL})
 
 
 # Stage 2: Final image

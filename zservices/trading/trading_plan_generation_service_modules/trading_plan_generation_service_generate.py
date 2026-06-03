@@ -20,7 +20,6 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_DEFAULT_PLAN_FILE,
     _attach_contract_validation,
     _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-    _baseline_plan_path_for,
     _build_cost_model_snapshot,
     _build_plan_summary,
     _build_signals_summary,
@@ -72,7 +71,6 @@ class _GenerationRuntimeHelpers:
     apply_position_sizing_to_signals: Any
     attach_contract_validation: Any
     attach_snapshot_universe_exclusions_to_plan_diagnostics: Any
-    baseline_plan_path_for: Any
     build_executable_orders_from_signals: Any
     build_executable_orders_summary: Any
     build_plan_summary: Any
@@ -1613,7 +1611,6 @@ def _resolve_generation_runtime_helpers(runtime: Any) -> _GenerationRuntimeHelpe
         attach_snapshot_universe_exclusions_to_plan_diagnostics=(
             _attach_snapshot_universe_exclusions_to_plan_diagnostics
         ),
-        baseline_plan_path_for=_baseline_plan_path_for,
         build_executable_orders_from_signals=runtime.build_executable_orders,
         build_executable_orders_summary=runtime.build_executable_orders_summary,
         build_plan_summary=_build_plan_summary,
@@ -2179,7 +2176,6 @@ def generate_trading_plan_for_date(
     _attach_snapshot_universe_exclusions_to_plan_diagnostics = (
         helpers.attach_snapshot_universe_exclusions_to_plan_diagnostics
     )
-    _baseline_plan_path_for = helpers.baseline_plan_path_for
     _build_executable_orders_from_signals = helpers.build_executable_orders_from_signals
     _build_executable_orders_summary = helpers.build_executable_orders_summary
     _build_plan_summary = helpers.build_plan_summary
@@ -3050,14 +3046,10 @@ def generate_trading_plan_for_date(
         _attach_contract_validation(full_plan)
 
         label = tr_type if tr_type else "default"
-        canonical_path = _plan_path_for(output_dir, label)
-        baseline_backup_path = _baseline_plan_path_for(output_dir, tr_type)
+        canonical_path = _plan_path_for(output_dir, tr_type)
         governed_path = _governed_plan_path_for(output_dir, tr_type)
-        formal_baseline_path = (
-            str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE)
-            if Path(str(canonical_path)).name == FORMAL_DEFAULT_PLAN_FILE
-            else ""
-        )
+        formal_baseline_path = str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE) if not tr_type else ""
+        formal_default_entry_path = str(Path(output_dir) / FORMAL_DEFAULT_PLAN_FILE) if not tr_type else ""
 
         cap: float = 1.0
         if governance is not None:
@@ -3438,20 +3430,24 @@ def generate_trading_plan_for_date(
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
         if bool(prefer_governed_output) and governed_full_plan is not None:
-            # Preserve baseline as evidence artifact, but make canonical output governed.
-            with open(baseline_backup_path, "w", encoding="utf-8") as f:
-                json.dump(full_plan, f, ensure_ascii=False, indent=2)
+            # Team plan只保留 baseline -> final 两层：baseline 保留前夜原稿，final 写入正式采用结果。
             if formal_baseline_path:
                 with open(formal_baseline_path, "w", encoding="utf-8") as f:
                     json.dump(full_plan, f, ensure_ascii=False, indent=2)
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
+            if formal_default_entry_path:
+                with open(formal_default_entry_path, "w", encoding="utf-8") as f:
+                    json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
         else:
             if formal_baseline_path:
                 with open(formal_baseline_path, "w", encoding="utf-8") as f:
                     json.dump(full_plan, f, ensure_ascii=False, indent=2)
             with open(canonical_path, "w", encoding="utf-8") as f:
                 json.dump(full_plan, f, ensure_ascii=False, indent=2)
+            if formal_default_entry_path:
+                with open(formal_default_entry_path, "w", encoding="utf-8") as f:
+                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
 
         if held_add_experiment_full_plan is not None and held_add_experiment_path:
             with open(held_add_experiment_path, "w", encoding="utf-8") as f:

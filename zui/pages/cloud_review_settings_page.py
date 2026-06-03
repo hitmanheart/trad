@@ -326,11 +326,11 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
             payload = _read_json(path)
         status = str((payload or {}).get("status") or "")
         return {
-            "label": "最近正式训练批次结果",
+            "label": "最近正式训练批次结果（非R轨research-only）",
             "path": path,
             "payload": payload,
             "display_time": _first_present(payload, "finished_at_utc", "started_at_utc"),
-            "ready": bool(path.exists() and isinstance(payload, dict) and status in {"success", "completed", "ok"}),
+            "ready": bool(path.exists() and isinstance(payload, dict) and status in {"success", "completed", "finished", "ok"}),
             "status": status,
         }
     if scene == "paper_trading_window":
@@ -555,6 +555,33 @@ class CloudReviewSettingsPage(ZBasePage):
                     ]
                 )
             )
+            scene_context = scene_last.get("scene_context") if isinstance(scene_last.get("scene_context"), dict) else {}
+            target = (
+                scene_context.get("training_review_target")
+                if isinstance(scene_context.get("training_review_target"), dict)
+                else {}
+            )
+            if selected_history_scene == "training_post_eval" and target:
+                st.write(
+                    "- 复盘对象："
+                    + " / ".join(
+                        [
+                            f"boundary={str(target.get('source_boundary') or '-')}",
+                            f"path=`{str(target.get('source_path') or '')}`",
+                        ]
+                    )
+                )
+            research_hint = (
+                scene_context.get("latest_research_training_hint")
+                if isinstance(scene_context.get("latest_research_training_hint"), dict)
+                else {}
+            )
+            if selected_history_scene == "training_post_eval" and bool(research_hint.get("is_newer_than_reviewed_training")):
+                st.warning(
+                    "该 training_post_eval 复盘没有覆盖更新的 research-only 训练："
+                    f"traders={','.join(str(x) for x in list(research_hint.get('completed_traders') or []) if str(x).strip()) or '-'}；"
+                    f"path=`{str(research_hint.get('source_path') or '')}`"
+                )
         else:
             st.info("该场景还没有 latest 结果。")
 

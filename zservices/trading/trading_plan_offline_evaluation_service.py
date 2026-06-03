@@ -21,6 +21,11 @@ from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationReq
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.trading_plan_generation_shared import (
+    FORMAL_GOVERNED_TEAM_PLAN_FILE,
+    FORMAL_TEAM_PLAN_FILE,
+    _resolve_existing_formal_team_plan_path,
+)
 from zservices.trading.trade_gate_offline_compare_service import (
     ReplaySignalsStrategy,
     compute_basic_metrics,
@@ -1223,14 +1228,16 @@ def should_generate_new_offline_eval(
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        return dirname / "trading_plan_default.json"
+        resolved = _resolve_existing_formal_team_plan_path(dirname, include_baseline=True)
+        return resolved if resolved is not None else dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
 
 
 def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        return dirname / "trading_plan_governed_default.json"
+        resolved = _resolve_existing_formal_team_plan_path(dirname, governed=True)
+        return resolved if resolved is not None else dirname / FORMAL_GOVERNED_TEAM_PLAN_FILE
     return dirname / f"trading_plan_governed_{trader_type}.json"
 
 
@@ -1329,7 +1336,7 @@ def _build_plan_fs_diagnostics(
         "plan_root": str(plan_root).replace("\\", "/"),
         "trader_type": str(trader_type),
         "default_plan_filename": (
-            "trading_plan_default.json" if str(trader_type) == "default" else f"trading_plan_{trader_type}.json"
+            FORMAL_TEAM_PLAN_FILE if str(trader_type) == "default" else f"trading_plan_{trader_type}.json"
         ),
         "expected_days": int(len(expected_days)),
         "counts": dict(counts),
@@ -1774,7 +1781,7 @@ def _build_paper_fill_source_context(
     normalized_plan_root = _normalize_identity_path(plan_root)
     official_plan_root = _normalize_identity_path(Path("reports") / "trader_plans")
     is_official_default = trader == "default" and normalized_plan_root == official_plan_root
-    source_scope = "official_default_plan" if is_official_default else "evidence_only_plan"
+    source_scope = "official_team_plan" if is_official_default else "evidence_only_plan"
     plan_identity = "|".join(
         [
             source_scope,
@@ -2343,6 +2350,8 @@ def generate_paper_trading_last_report(
     horizon: int = 60,
     retention_days: int = 90,
     apply_epoch_reset: bool = True,
+    initial_account_snapshot_path: str | None = None,
+    initial_account_snapshot: dict[str, Any] | None = None,
     write: bool = True,
 ) -> dict[str, Any]:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
@@ -2357,6 +2366,8 @@ def generate_paper_trading_last_report(
         horizon=horizon,
         retention_days=retention_days,
         apply_epoch_reset=apply_epoch_reset,
+        initial_account_snapshot_path=initial_account_snapshot_path,
+        initial_account_snapshot=initial_account_snapshot,
         write=write,
     )
 
@@ -2378,6 +2389,8 @@ def generate_trading_plan_offline_evaluation_report(
     write_history: bool = True,
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
+    pandera_enabled: bool | None = None,
+    pandera_strictness: str = "warning-only",
 ) -> dict[str, Any]:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
@@ -2400,6 +2413,8 @@ def generate_trading_plan_offline_evaluation_report(
         write_history=write_history,
         cleanup_history=cleanup_history,
         evidence_mode=evidence_mode,
+        pandera_enabled=pandera_enabled,
+        pandera_strictness=pandera_strictness,
     )
 
 

@@ -80,7 +80,7 @@
 ## 0. 文档关系
 
 - 总方案：
-  - `fix-yj-1.md`
+  - `docs/archive/fix-yj-1-summary-archive.md`
 - 对应工作项：
   - `P2-D1`
 - 上游依赖：
@@ -150,7 +150,7 @@
 
 ## 7. 完成后回写
 
-- 回写 `fix-yj-1.md` 的：
+- 回写 `docs/archive/fix-yj-1-summary-archive.md` 的：
   - `P2-D1`
   - `Phase 2`
   - `Phase 5`

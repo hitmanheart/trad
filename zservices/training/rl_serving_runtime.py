@@ -148,6 +148,35 @@ def _clone_symbol_to_df_frames(symbol_to_df: dict[str, Any] | None) -> dict[str,
     return cloned
 
 
+def _attach_distribution_risk_candidate_features_for_serving(
+    *,
+    symbol_to_df: dict[str, Any],
+    runtime_root: str | Path,
+) -> dict[str, Any]:
+    try:
+        from zservices.providers.distribution_risk_feature_provider import (
+            DistributionRiskFeatureProvider,
+        )
+
+        provider = DistributionRiskFeatureProvider(runtime_root=runtime_root)
+    except _READ_JSON_DICT_EXCEPTIONS:
+        return dict(symbol_to_df or {})
+    except (ImportError, AttributeError, RuntimeError):
+        return dict(symbol_to_df or {})
+    out = dict(symbol_to_df or {})
+    for sym, value in list(out.items()):
+        if not isinstance(value, pd.DataFrame):
+            continue
+        try:
+            out[str(sym)] = provider.attach_distribution_risk_features_to_stock_df(
+                stock_df=value,
+                symbol=str(sym),
+            )
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError, KeyError):
+            out[str(sym)] = value
+    return out
+
+
 def sanitize_portfolio_context_for_rl(portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
     payload = portfolio_context if isinstance(portfolio_context, dict) else {}
     out: dict[str, Any] = {}
@@ -454,6 +483,9 @@ def _resolve_observation_contract(*, meta: dict[str, Any], signature: dict[str, 
         enable_market_env_raw_facts=bool(profile.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(profile.get("enable_market_env_raw_breadth")),
         enable_stock_behavior_features=bool(profile.get("enable_stock_behavior_features")),
+        enable_distribution_risk_candidate_features=bool(
+            profile.get("enable_distribution_risk_candidate_features")
+        ),
         env_family=str(env_meta.get("env_family") or _SEAT_ENV_FAMILY_ID),
         seat_symbol_count=int(seat_symbol_count),
         seat_target_position_buckets=list(target_buckets),
@@ -492,6 +524,10 @@ def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_c
         "enable_stock_behavior_features": _contract_or_profile_bool(
             "enable_stock_behavior_features",
             group_count_key="stock_behavior",
+        ),
+        "enable_distribution_risk_candidate_features": _contract_or_profile_bool(
+            "enable_distribution_risk_candidate_features",
+            group_count_key="distribution_risk_candidate",
         ),
     }
 
@@ -624,6 +660,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         "signature": dict(signature),
         "signature_summary": dict(signature_summary),
         "observation_contract": dict(observation_contract),
+        "runtime_root": str(registry_path.parent.as_posix()),
         "env_family": str(env_family),
         "action_space_family": str(action_space_family),
         "seat_symbol_count": int(max(1, seat_symbol_count)),
@@ -669,6 +706,9 @@ def _build_runtime_env(
         enable_market_env_raw_facts=bool(observation_switches.get("enable_market_env_raw_facts")),
         enable_market_env_raw_breadth=bool(observation_switches.get("enable_market_env_raw_breadth")),
         enable_stock_behavior_features=bool(observation_switches.get("enable_stock_behavior_features")),
+        enable_distribution_risk_candidate_features=bool(
+            observation_switches.get("enable_distribution_risk_candidate_features")
+        ),
         reward_mode=str(meta.get("reward_mode") or "net_fee"),
         turnover_penalty_coef=float(meta.get("turnover_penalty_coef") or 0.0),
         invalid_action_penalty=float(meta.get("invalid_action_penalty") or 0.0),
@@ -769,6 +809,15 @@ def predict_trader_rl_target_rows(
         sanitized_portfolio_context=safe_portfolio_context,
     )
     bundle = _load_serving_bundle(trader_type=str(trader_type), registry_path=Path(registry_path))
+    observation_switches = _resolve_serving_observation_switches(
+        meta=dict(bundle.get("meta") or {}),
+        observation_contract=dict(bundle.get("observation_contract") or {}),
+    )
+    if bool(observation_switches.get("enable_distribution_risk_candidate_features")):
+        safe_symbol_to_df = _attach_distribution_risk_candidate_features_for_serving(
+            symbol_to_df=dict(safe_symbol_to_df),
+            runtime_root=str(bundle.get("runtime_root") or "runtime_data"),
+        )
     live_state = build_live_seat_runtime_state(
         trader_type=str(trader_type),
         as_of_date=str(as_of_date),

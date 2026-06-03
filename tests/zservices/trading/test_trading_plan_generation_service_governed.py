@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
+
+import pandas as pd
+import pytest
 
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
@@ -31,7 +35,88 @@ def _write_stock_selection_snapshot(
     path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path: Path) -> None:
+def _install_fake_rl_serving(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.trading_plan_generation_service as tpg
+
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+    df = pd.DataFrame({"close": pd.Series(range(1, 81), dtype="float64"), "volume": 1000.0})
+
+    monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
+
+    def _fake_rl_serving(**kwargs):  # noqa: ANN001
+        trader_type = str(kwargs.get("trader_type") or "")
+        symbol = str((kwargs.get("ranked_symbols") or ["AAA.SZ"])[0] or "AAA.SZ")
+        return (
+            {
+                symbol: {
+                    "target_position": 0.10,
+                    "signal_strength": 0.70,
+                    "confidence": 0.82,
+                    "policy_entry_score": 0.82,
+                    "policy_entry_score_source": "trader_rl_serving_composite_v1",
+                    "source_traders": [trader_type],
+                    "owner_trader": trader_type,
+                    "seat_id": trader_type,
+                    "raw_strength": 0.70,
+                    "selection_score": 0.90,
+                    "selection_score_raw": 0.90,
+                    "effective_selection_score": 0.90,
+                    "rank_reason": "rl_incumbent_target_position",
+                    "signal_action": "buy",
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "reasoning": f"{trader_type}_rl_buy",
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.10,
+                    "local_urgency_before_rebalance_scheduler": 0.90,
+                    "local_urgency_source": "rl_target_gap_v1",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "local_intended_target_position_before_position_sizing": 0.10,
+                    "training_run_id": f"rl_{trader_type}_001",
+                    "training_manifest_path": f"runtime_data/training_runs/rl_{trader_type}_001/manifest.json",
+                    "rl_manifest_path": f"runtime_data/training_runs/rl_{trader_type}_001/manifest.json",
+                    "rl_artifact_id": f"artifact-{trader_type}-001",
+                }
+            },
+            {
+                "reason": "ok",
+                "rl_serving_summary": {
+                    "status": "ready",
+                    "decision_source": "trader_rl_incumbent_serving",
+                    "artifact_id": f"artifact-{trader_type}-001",
+                },
+                "learned_fields_summary": {
+                    "hook_present": False,
+                    "learning_fields_emitted_symbol_count": 0,
+                    "local_intended_target_position_before_position_sizing_count": 0,
+                    "local_urgency_before_rebalance_scheduler_count": 0,
+                    "training_reference_count": 0,
+                    "training_evidence_ready_count": 0,
+                    "shadow_symbol_count": 0,
+                },
+            },
+        )
+
+    monkeypatch.setattr(rl_mod, "try_build_trader_signals_from_rl_serving", _fake_rl_serving)
+
+
+def test_prefer_governed_output_writes_canonical_and_preserves_baseline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install_fake_rl_serving(monkeypatch)
+
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     _write_stock_selection_snapshot(
@@ -64,15 +149,14 @@ def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path
     )
 
     canonical = out_dir / "trading_plan_stable.json"
-    baseline = out_dir / "trading_plan_baseline_stable.json"
+    legacy_baseline = out_dir / "trading_plan_baseline_stable.json"
     governed_parallel = out_dir / "trading_plan_governed_stable.json"
 
     assert canonical.exists()
-    assert baseline.exists()
+    assert not legacy_baseline.exists()
     assert governed_parallel.exists()
 
     canonical_obj = _read_json(canonical)
-    baseline_obj = _read_json(baseline)
 
     trade_gate = canonical_obj.get("trade_gate")
     assert isinstance(trade_gate, dict)
@@ -80,15 +164,17 @@ def test_prefer_governed_output_writes_canonical_and_preserves_baseline(tmp_path
 
     assert canonical_obj["plan_metadata"]["governed"] is True
     assert "tp_v1_governed" in canonical_obj["plan_metadata"]["generator_id"]
-    assert baseline_obj["plan_metadata"].get("governed") is None
-    assert (
-        "tp_v2_team_pipeline" in baseline_obj["plan_metadata"]["generator_id"]
-    )
     # Guard: per-trader orders are bounded by config default.
     assert len((canonical_obj.get("trading_plan") or {}).get("orders") or []) <= 3
 
 
-def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(tmp_path: Path) -> None:
+def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install_fake_rl_serving(monkeypatch)
+
     out_dir = tmp_path / "plans"
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     _write_stock_selection_snapshot(
@@ -121,12 +207,12 @@ def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
     )
 
     canonical = out_dir / "trading_plan_stable.json"
-    baseline = out_dir / "trading_plan_baseline_stable.json"
+    legacy_baseline = out_dir / "trading_plan_baseline_stable.json"
     governed_parallel = out_dir / "trading_plan_governed_stable.json"
 
     assert canonical.exists()
+    assert not legacy_baseline.exists()
     assert governed_parallel.exists()
-    assert not baseline.exists()
 
     canonical_obj = _read_json(canonical)
     trade_gate = canonical_obj.get("trade_gate")

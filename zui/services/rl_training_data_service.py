@@ -72,16 +72,6 @@ def _format_days(value: Any, digits: int = 2) -> str:
         return "-"
 
 
-def _format_approx_window_label(min_days: Any, max_days: Any) -> str:
-    try:
-        min_v = int(min_days)
-        max_v = int(max_days)
-    except (TypeError, ValueError, OverflowError):
-        return "-"
-    midpoint = int(round((min_v + max_v) / 2.0))
-    return f"{min_v}-{max_v}日邻域平均（近似{midpoint}日）"
-
-
 def _format_eta_compact(seconds: Any) -> str:
     try:
         if seconds is None:
@@ -151,15 +141,13 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                     "状态": "缺失",
                     "观察版本": "-",
                     "收益均值": "-",
-                    "滚动20日真钱能力P50": "-",
-                    "滚动20日真钱能力均值": "-",
+                    "滚动20日真钱能力（中位）": "-",
+                    "滚动20日真钱能力（均值）": "-",
                     "滚动20日样本数": "-",
                     "实际持仓中位数": "-",
                     "实际持仓均值": "-",
-                    "近似20日窗口收益": "-",
-                    "近似窗口说明": _format_approx_window_label(18, 22),
                     "最大回撤均值": "-",
-                    "compare_score": "-",
+                    "训练晋级综合分（仅同trader横向比较）": "-",
                     "最近更新": "-",
                 }
             )
@@ -172,8 +160,8 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
-                "滚动20日真钱能力P50": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力均值": _format_pct(summary.get("rolling_20d_profitability_after_fee_mean")),
+                "滚动20日真钱能力（中位）": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力（均值）": _format_pct(summary.get("rolling_20d_profitability_after_fee_mean")),
                 "滚动20日样本数": (
                     int((summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
                     if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
@@ -189,10 +177,8 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                     if isinstance(summary.get("position_holding_days"), dict)
                     else None
                 ),
-                "近似20日窗口收益": _format_pct(summary.get("approx_window_profitability_after_fee_20d")),
-                "近似窗口说明": _format_approx_window_label(18, 22),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
-                "compare_score": _format_float(node.get("compare_score"), digits=4),
+                "训练晋级综合分（仅同trader横向比较）": _format_float(node.get("compare_score"), digits=4),
                 "最近更新": _normalize_iso_text(node.get("updated_at_utc")),
                 "artifact_id": str(node.get("artifact_id") or ""),
                 "manifest_path": str(node.get("manifest_path") or ""),
@@ -215,8 +201,8 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
                 "run_id": str((node or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
                 "生命周期": str(metadata.get("observation_schema_lifecycle") or "-"),
-                "滚动20日真钱能力P50": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力均值": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
+                "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力（均值）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
                 "实际持仓中位数": _format_days(
                     (compare_summary.get("position_holding_days") or {}).get("p50")
                     if isinstance(compare_summary.get("position_holding_days"), dict)
@@ -226,11 +212,6 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
                     (compare_summary.get("position_holding_days") or {}).get("mean")
                     if isinstance(compare_summary.get("position_holding_days"), dict)
                     else None
-                ),
-                "近似20日窗口收益": _format_pct(compare_summary.get("approx_window_profitability_after_fee_20d")),
-                "近似窗口说明": _format_approx_window_label(
-                    compare_summary.get("approx_window_profitability_after_fee_20d_window_min_days") or 18,
-                    compare_summary.get("approx_window_profitability_after_fee_20d_window_max_days") or 22,
                 ),
             }
         )
@@ -284,7 +265,7 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
         "rolling_20d_profitability_after_fee_p50": rolling.get("p50") if isinstance(rolling.get("p50"), (int, float)) else None,
         "rolling_20d_profitability_after_fee_source": str(rolling.get("source") or "") if isinstance(rolling, dict) else "",
         "position_holding_days": dict(holding) if isinstance(holding, dict) else {},
-        # 现行读板优先展示近似20日窗口；fixed_window_* 不再进入默认 UI 聚合层。
+        # 当前读板统一展示滚动20日真钱能力；旧的近似窗口字段不再进入默认 UI 聚合层。
         "approx_window_profitability_after_fee_20d": None,
         "approx_window_profitability_after_fee_20d_source": "",
         "approx_window_profitability_after_fee_20d_window_min_days": 18,
@@ -338,8 +319,8 @@ def _build_training_window_rows(
                 "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
-                "滚动20日真钱能力P50": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日真钱能力均值": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
+                "滚动20日真钱能力（中位）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_p50")),
+                "滚动20日真钱能力（均值）": _format_pct(compare_summary.get("rolling_20d_profitability_after_fee_mean")),
                 "滚动20日样本数": (
                     int((compare_summary.get("rolling_20d_profitability_after_fee") or {}).get("sample_count") or 0)
                     if isinstance(compare_summary.get("rolling_20d_profitability_after_fee"), dict)
@@ -355,16 +336,7 @@ def _build_training_window_rows(
                     if isinstance(compare_summary.get("position_holding_days"), dict)
                     else None
                 ),
-                "近似20日窗口收益": _format_pct(compare_summary.get("approx_window_profitability_after_fee_20d")),
-                "近似窗口范围": (
-                    f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_min_days') or 18)}-"
-                    f"{int(compare_summary.get('approx_window_profitability_after_fee_20d_window_max_days') or 22)}"
-                ),
-                "近似窗口说明": _format_approx_window_label(
-                    compare_summary.get("approx_window_profitability_after_fee_20d_window_min_days") or 18,
-                    compare_summary.get("approx_window_profitability_after_fee_20d_window_max_days") or 22,
-                ),
-                "正式离线评估20交易日收益": _format_pct(short_return),
+                "最近20交易日正式离线收益": _format_pct(short_return),
                 "离线评估窗口": int(short_window_days) if short_window_days is not None else "-",
             }
         )
@@ -480,8 +452,24 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
             "as_of_date": "-",
             "window_end": "-",
             "path": "runtime_data/review/cloud_review_scene_last/training_post_eval.json",
+            "training_source_boundary": "",
+            "training_report_path": "",
+            "training_trader_types": [],
+            "completed_traders": [],
+            "latest_research_training_hint": {},
         }
     primary = payload.get("primary_cause") if isinstance(payload.get("primary_cause"), dict) else {}
+    scene_context = payload.get("scene_context") if isinstance(payload.get("scene_context"), dict) else {}
+    target = (
+        scene_context.get("training_review_target")
+        if isinstance(scene_context.get("training_review_target"), dict)
+        else {}
+    )
+    research_hint = (
+        scene_context.get("latest_research_training_hint")
+        if isinstance(scene_context.get("latest_research_training_hint"), dict)
+        else {}
+    )
     return {
         "status": str(payload.get("status") or "ok"),
         "scene_label": str(payload.get("scene_label") or "训练后复盘"),
@@ -491,6 +479,17 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
         "as_of_date": _normalize_iso_text(payload.get("as_of_date")),
         "window_end": _normalize_iso_text(payload.get("window_end")),
         "path": str(payload.get("_snapshot_path") or "runtime_data/review/cloud_review_scene_last/training_post_eval.json"),
+        "training_source_boundary": str(target.get("source_boundary") or ""),
+        "training_source_summary": str(target.get("summary_line") or ""),
+        "training_report_path": str(target.get("source_path") or scene_context.get("training_report_path") or ""),
+        "training_tool": str(scene_context.get("training_tool") or ""),
+        "training_trader_types": [
+            str(item) for item in list(scene_context.get("trader_types") or []) if str(item).strip()
+        ],
+        "completed_traders": [
+            str(item) for item in list(scene_context.get("completed_traders") or []) if str(item).strip()
+        ],
+        "latest_research_training_hint": dict(research_hint),
     }
 
 

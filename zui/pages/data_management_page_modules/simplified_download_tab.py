@@ -434,7 +434,7 @@ def render_simplified_download_tab() -> None:
             # 获取今日状态
             today_status = web_service.get_today_status()
 
-            col1, col2, col3 = st.columns(3)
+            col1, col2, col3, col4 = st.columns(4)
 
             with col1:
                 status = today_status.get("status", "pending")
@@ -452,7 +452,7 @@ def render_simplified_download_tab() -> None:
                     "failed": "❌",
                 }.get(status, "❓")
 
-                st.metric("今日状态", f"{status_color} {today_status_text}")
+                st.metric("DB任务状态", f"{status_color} {today_status_text}")
 
             with col2:
                 if status == "completed":
@@ -463,6 +463,18 @@ def render_simplified_download_tab() -> None:
                     st.metric("完成进度", "-")
 
             with col3:
+                raw_complete_day = today_status.get("raw_audit_complete_day")
+                raw_cov = today_status.get("raw_snapshot_coverage") or {}
+                latest_expected = raw_cov.get("latest_expected_open_date") or "-"
+                if raw_complete_day:
+                    st.metric("raw审计完整日", str(raw_complete_day))
+                elif raw_cov.get("checked"):
+                    missing_latest = int(raw_cov.get("missing_required_latest_expected_total") or 0)
+                    st.metric("raw审计完整日", "-", delta=f"{latest_expected} 缺 {missing_latest} 类")
+                else:
+                    st.metric("raw审计完整日", "-")
+
+            with col4:
                 update_time = today_status.get("update_time")
                 if update_time:
                     st.metric(
@@ -498,10 +510,16 @@ def render_simplified_download_tab() -> None:
                     st.session_state["daily_update_request_id"] = rid
 
                     st.success(f"✅ 已提交当日更新请求（request_id={rid}）")
-                    st.caption("说明：实际下载在独立 scheduler 容器后台执行；本页展示 download_status.db 的真实落盘状态。")
+                    st.caption(
+                        "说明：实际下载在独立 scheduler 容器后台执行；本页同时展示 download_status.db "
+                        "任务状态和 raw 审计事实。"
+                    )
                     st.rerun()
 
             # 显示详细信息
+            if today_status.get("db_status_overridden_by_raw_coverage"):
+                st.info("DB 明细仍保留失败记录；raw 审计显示该日必需快照已完整。")
+
             if status == "completed" and today_status.get("details"):
                 with st.expander("查看更新详情"):
                     details = today_status["details"]
@@ -650,21 +668,30 @@ def render_simplified_download_tab() -> None:
                     date = record.get("date", "未知")
                     status = record.get("status", "unknown")
                     updated = record.get("updated", False)
+                    effective_status = record.get("effective_data_status") or status
+                    effective_updated = bool(record.get("effective_updated"))
 
-                    status_icon = "✅" if updated else "⏰"
+                    status_icon = "✅" if effective_updated else "⏰"
 
                     with st.expander(f"{status_icon} {date}", expanded=False):
-                        col1, col2 = st.columns(2)
+                        col1, col2, col3 = st.columns(3)
 
                         with col1:
-                            st.write(f"**状态**: {status}")
-                            st.write(f"**已更新**: {'是' if updated else '否'}")
+                            st.write(f"**DB任务状态**: {status}")
+                            st.write(f"**DB已更新**: {'是' if updated else '否'}")
 
                         with col2:
                             trigger_type = record.get("trigger_type", "未知")
                             update_time = record.get("update_time", "未知")
                             st.write(f"**触发方式**: {trigger_type}")
                             st.write(f"**更新时间**: {update_time}")
+
+                        with col3:
+                            raw_day = record.get("raw_audit_complete_day") or "-"
+                            st.write(f"**有效数据状态**: {effective_status}")
+                            st.write(f"**raw审计完整日**: {raw_day}")
+                            if record.get("db_status_overridden_by_raw_coverage"):
+                                st.caption("DB 失败明细已保留；raw 文件事实已完整。")
 
                         # 显示详情
                         details = record.get("details", [])

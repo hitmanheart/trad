@@ -232,6 +232,30 @@ def _manifest_compare(manifest: dict) -> dict:
     return compare
 
 
+def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_path: Path) -> None:
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
+        extra_metadata={
+            "enable_market_env_features": True,
+            "enable_market_env_raw_facts": True,
+            "enable_stock_behavior_features": True,
+            "enable_distribution_risk_candidate_features": True,
+        },
+    )
+
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    contract = dict(meta.get("observation_contract") or {})
+    signature = dict(meta.get("model_compatibility_signature") or {})
+
+    assert str(meta.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert "__drisk6__" in str(meta.get("feature_set_id") or "")
+    assert str(signature.get("feature_set_id") or "") == str(meta.get("feature_set_id") or "")
+    assert bool(contract.get("enable_distribution_risk_candidate_features")) is True
+    assert int((contract.get("feature_group_counts") or {}).get("distribution_risk_candidate") or 0) == 6
+    assert "distribution_risk_score" in list((contract.get("feature_groups") or {}).get("distribution_risk_candidate") or [])
+
+
 def _build_incumbent_registry_row(
     *,
     trader_type: str,
@@ -2845,6 +2869,7 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
             'vf_coef': 0.7,
             'max_grad_norm': 0.8,
             'clip_range': 0.15,
+            'n_epochs': 8,
             'n_steps': 1024,
             'batch_size': 128,
         }
@@ -2860,11 +2885,13 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert abs(float(algo_cfg2['vf_coef']) - 0.7) < 1e-9
     assert abs(float(algo_cfg2['max_grad_norm']) - 0.8) < 1e-9
     assert abs(float(algo_cfg2['clip_range']) - 0.15) < 1e-9
+    assert int(algo_cfg2['n_epochs']) == 8
     assert int(algo_cfg2['n_steps']) == 1024
     assert int(algo_cfg2['batch_size']) == 128
     contract2 = meta2.get("algo_override_contract") if isinstance(meta2.get("algo_override_contract"), dict) else {}
     assert str(contract2.get("status") or "") == "all_accepted"
     assert "clip_range" in list(contract2.get("accepted_keys") or [])
+    assert "n_epochs" in list(contract2.get("accepted_keys") or [])
 
     meta3 = {
         'algo_overrides': {
@@ -2875,6 +2902,7 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
             'vf_coef': -1,
             'max_grad_norm': 0.0,
             'clip_range': 2.0,
+            'n_epochs': 0,
             'n_steps': 1,
             'batch_size': 2,
             'policy_kwargs': {'net_arch': [64, 64]},
@@ -2891,6 +2919,7 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert 'vf_coef' not in algo_cfg3
     assert 'max_grad_norm' not in algo_cfg3
     assert 'clip_range' not in algo_cfg3
+    assert 'n_epochs' not in algo_cfg3
     assert 'n_steps' not in algo_cfg3
     assert 'batch_size' not in algo_cfg3
     contract3 = meta3.get("algo_override_contract") if isinstance(meta3.get("algo_override_contract"), dict) else {}

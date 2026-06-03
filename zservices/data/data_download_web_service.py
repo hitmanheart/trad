@@ -231,7 +231,7 @@ class DataDownloadWebService:
             状态字典
         """
         today = datetime.now().strftime('%Y-%m-%d')
-        return self.status_manager.get_today_status(today)
+        return self.status_manager.get_today_status(today, include_raw_audit=True)
 
     def get_metadata_status_summary(
         self,
@@ -1849,7 +1849,7 @@ class DataDownloadWebService:
             下载历史列表（列表元素为 dict；出错时返回单条 error 记录）
         """
         try:
-            return self.status_manager.get_download_history(days=days)
+            return self.status_manager.get_download_history(days=days, include_raw_audit=True)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获取下载历史失败: {e}", exc_info=True)
             now = datetime.now()

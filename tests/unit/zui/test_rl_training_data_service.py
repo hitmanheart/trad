@@ -35,10 +35,10 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert stable["收益均值"] == "3.10%"
-    assert stable["近似20日窗口收益"] == "1.01%"
-    assert stable["近似窗口说明"] == "18-22日邻域平均（近似20日）"
+    assert stable["滚动20日真钱能力（中位）"] == "-"
+    assert stable["滚动20日真钱能力（均值）"] == "-"
     assert stable["最大回撤均值"] == "-8.20%"
-    assert stable["compare_score"] == "0.1234"
+    assert stable["训练晋级综合分（仅同trader横向比较）"] == "0.1234"
     assert trend["状态"] == "缺失"
 
 
@@ -102,6 +102,21 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
                 "generated_at": "2026-04-09T10:00:00Z",
                 "as_of_date": "2026-04-08",
                 "window_end": "2026-04-08",
+                "scene_context": {
+                    "training_tool": "run_rl_training_from_schedule",
+                    "trader_types": ["stable"],
+                    "completed_traders": ["stable"],
+                    "training_review_target": {
+                        "source_boundary": "formal_training_batch_latest",
+                        "source_path": "runtime_data/tmp/rl_training_batch_last.json",
+                    },
+                    "latest_research_training_hint": {
+                        "generated_at": "2026-04-09T11:00:00Z",
+                        "source_path": "runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_result_readout_last.json",
+                        "completed_traders": ["stable", "trend", "opportunistic", "explorer"],
+                        "is_newer_than_reviewed_training": True,
+                    },
+                },
                 "primary_cause": {"summary": "训练方向需要先补正式证据"},
                 "recommendations": ["先看offline_eval", "再看promotion_evidence"],
             },
@@ -118,6 +133,15 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
     assert training_post_eval["status"] == "ok"
     assert training_post_eval["primary_cause"] == "训练方向需要先补正式证据"
     assert training_post_eval["recommendations"] == ["先看offline_eval", "再看promotion_evidence"]
+    assert training_post_eval["training_source_boundary"] == "formal_training_batch_latest"
+    assert training_post_eval["training_report_path"] == "runtime_data/tmp/rl_training_batch_last.json"
+    assert training_post_eval["completed_traders"] == ["stable"]
+    assert training_post_eval["latest_research_training_hint"]["completed_traders"] == [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    ]
 
 
 def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp_path: Path, monkeypatch) -> None:
@@ -144,12 +168,10 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
                             "challenger_summary": {
                                 "profitability_mean": 0.45,
                                 "profitability_after_fee": 0.24,
-                                "approx_window_profitability_after_fee_20d": 0.014,
-                                "approx_window_profitability_after_fee_20d_window_min_days": 18,
-                                "approx_window_profitability_after_fee_20d_window_max_days": 22,
-                                "recent_horizon_window_days": 120,
-                                "recent_profitability_mean": 0.11,
-                                "recent_profitability_after_fee": 0.06,
+                                "rolling_20d_profitability_after_fee_p50": 0.014,
+                                "rolling_20d_profitability_after_fee_mean": 0.022,
+                                "rolling_20d_profitability_after_fee": {"sample_count": 7},
+                                "position_holding_days": {"p50": 6.0, "mean": 7.5},
                             }
                         }
                     },
@@ -184,17 +206,15 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
 
     row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
     latest_row = next(item for item in view["latest_training_rows"] if item["交易员"] == "stable")
-    assert latest_row["近似20日窗口收益"] == "1.40%"
-    assert latest_row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
-    assert row["近似20日窗口收益"] == "1.40%"
-    assert row["近似窗口范围"] == "18-22"
-    assert row["近似窗口说明"] == "18-22日邻域平均（近似20日）"
-    assert row["正式离线评估20交易日收益"] == "3.00%"
+    assert latest_row["滚动20日真钱能力（中位）"] == "1.40%"
+    assert latest_row["滚动20日真钱能力（均值）"] == "2.20%"
+    assert row["滚动20日真钱能力（中位）"] == "1.40%"
+    assert row["滚动20日真钱能力（均值）"] == "2.20%"
+    assert row["最近20交易日正式离线收益"] == "3.00%"
     assert row["离线评估窗口"] == 20
-    assert "730天收益" not in row
-    assert "120天收益" not in row
-    assert "长期窗口" not in row
-    assert "近期窗口" not in row
+    assert "近似20日窗口收益" not in row
+    assert "近似窗口范围" not in row
+    assert "近似窗口说明" not in row
 
 
 def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tmp_path: Path, monkeypatch) -> None:

@@ -130,6 +130,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES
     from strategies.ai_traders.trader_stable import (
         D1_CYQ_FEATURE_NAMES,
+        D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         D1_SECTOR_FEATURE_NAMES,
         FUNDAMENTAL_FEATURE_NAMES,
@@ -211,6 +212,14 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "market_env_transition_axis_score_candidate",
         "market_env_confidence_stability_axis_score_candidate",
     )
+    assert D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES == (
+        "distribution_risk_score",
+        "confidence_score",
+        "rolling_3d_distribution_risk_score_mean",
+        "rolling_3d_distribution_risk_score_max",
+        "rolling_3d_confidence_score_mean",
+        "rolling_3d_high_or_critical_days",
+    )
     assert PORTFOLIO_FEATURE_NAMES == (
         "has_position",
         "position_ratio",
@@ -246,6 +255,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
             "cyq": list(D1_CYQ_FEATURE_NAMES),
             "market_env": list(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES),
             "stock_behavior": [],
+            "distribution_risk_candidate": [],
             "portfolio": list(PORTFOLIO_FEATURE_NAMES),
         },
         "feature_group_counts": {
@@ -255,6 +265,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
             "cyq": 4,
             "market_env": 9,
             "stock_behavior": 0,
+            "distribution_risk_candidate": 0,
             "portfolio": 5,
         },
         "enable_sector_features": True,
@@ -265,6 +276,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
         "enable_market_env_raw_facts": False,
         "enable_market_env_raw_breadth": False,
         "enable_stock_behavior_features": False,
+        "enable_distribution_risk_candidate_features": False,
     }
 
 
@@ -294,6 +306,44 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
     assert contract["feature_groups"]["stock_behavior"] == list(D1_STOCK_BEHAVIOR_FEATURE_NAMES)
     assert contract["enable_sector_weak_moneyflow_features"] is False
     assert contract["enable_stock_behavior_features"] is True
+    assert contract["enable_distribution_risk_candidate_features"] is False
+
+
+def test_trading_env_feature_contract_includes_distribution_risk_candidate_when_enabled() -> None:
+    from strategies.ai_traders.trader_stable import (
+        D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
+        build_trading_env_feature_set_id,
+        build_trading_env_observation_contract,
+    )
+
+    contract = build_trading_env_observation_contract(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_stock_behavior_features=True,
+        enable_distribution_risk_candidate_features=True,
+    )
+
+    assert build_trading_env_feature_set_id(
+        enable_sector_features=True,
+        enable_cyq_features=True,
+        enable_market_env_features=True,
+        enable_market_env_raw_facts=True,
+        enable_stock_behavior_features=True,
+        enable_distribution_risk_candidate_features=True,
+    ) == (
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
+        "__tech23__fund0__sector13__cyq4__market16__behavior5__drisk6__portfolio5"
+    )
+    assert contract["schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert contract["feature_group_counts"]["distribution_risk_candidate"] == len(
+        D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES
+    )
+    assert contract["feature_groups"]["distribution_risk_candidate"] == list(
+        D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES
+    )
+    assert contract["enable_distribution_risk_candidate_features"] is True
 
 
 def test_trading_env_feature_contract_uses_raw_env_facts_profile_when_enabled() -> None:

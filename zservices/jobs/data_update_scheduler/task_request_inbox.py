@@ -55,6 +55,7 @@ class TaskRequestPaths:
 
 _ALLOWED_REQUEST_TYPES: set[str] = {
     "data_download",
+    "daily_workflow",
     "trader_plan_export",
     "trading_plan_offline_eval",
     "trade_gate_offline_compare",
@@ -631,6 +632,65 @@ def process_task_request_inbox(
                     )
                 )
 
+            elif rtype == "daily_workflow":
+                as_of_date = str(payload.get("as_of_date") or payload.get("date") or "").strip()
+                if not as_of_date:
+                    as_of_date = datetime.now().date().isoformat()
+                try:
+                    parsed_day = datetime.strptime(as_of_date, "%Y-%m-%d").date()
+                except ValueError as exc:
+                    raise RuntimeError(f"invalid_as_of_date:{as_of_date}") from exc
+
+                workflow_id = str(payload.get("workflow_id") or "").strip()
+                if not workflow_id:
+                    workflow_id = (
+                        f"daily_workflow_{parsed_day.strftime('%Y%m%d')}_"
+                        f"manual_{rid[:8]}"
+                    )
+
+                active_downloads = list_active_data_download_tasks(limit=50)
+                conflicting_downloads: list[dict[str, Any]] = []
+                for active in active_downloads:
+                    active_md = active.get("metadata")
+                    if not isinstance(active_md, dict):
+                        active_md = {}
+                    conflicting_downloads.append(
+                        {
+                            "task_id": str(active.get("task_id") or ""),
+                            "status": str(active.get("status") or ""),
+                            "download_mode": str(active_md.get("download_mode") or ""),
+                            "request_id": str(active_md.get("request_id") or ""),
+                        }
+                    )
+
+                if conflicting_downloads:
+                    skipped += 1
+                    _write_receipt(
+                        p,
+                        rid,
+                        {
+                            **norm,
+                            "status": "skipped",
+                            "reasons": ["active_data_download_conflict"],
+                            "resolved": {
+                                "as_of_date": as_of_date,
+                                "active_conflicts": conflicting_downloads,
+                            },
+                            "processed_at": _utc_now_iso(),
+                            "processed_at_ts": now_ts,
+                        },
+                    )
+                    _move_file_best_effort(req_path, _processed_marker_path(p, rid))
+                    continue
+
+                created_workflow_id = scheduler._create_daily_workflow(
+                    as_of_date=as_of_date,
+                    workflow_id=workflow_id,
+                )
+                created_task_ids.append(str(created_workflow_id or workflow_id))
+                resolved["as_of_date"] = as_of_date
+                resolved["workflow_id"] = str(created_workflow_id or workflow_id)
+
             elif rtype == "trader_plan_export":
                 as_of_mode = str(payload.get("as_of_date_mode") or "latest_snapshot").strip()
                 as_of_date = (
@@ -732,7 +792,7 @@ def process_task_request_inbox(
                 # force regeneration, do not create a duplicate scheduler task.
                 if plan_mode == "generate_if_missing":
                     plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
-                    needed = ["trading_plan_default.json"] + [
+                    needed = ["trading_plan_final.json", "trading_plan_baseline.json"] + [
                         f"trading_plan_{tt}.json" for tt in trader_types_norm
                     ]
                     missing = [name for name in needed if not (plan_dir / name).exists()]

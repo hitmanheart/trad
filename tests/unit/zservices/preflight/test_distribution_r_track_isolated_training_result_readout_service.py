@@ -25,8 +25,16 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 def _completed_manifest(*, trader: str, isolated_root: Path, quality_gate_passed: bool) -> dict[str, Any]:
     return {
         "status": "completed",
+        "feature_set_id": (
+            "d1_observation_v10_3_raw_env_sector_facts__tech23__fund0__sector13__cyq4__market16__"
+            "behavior5__drisk6__portfolio5__envseat_portfolio_v1__slots8__slotctx7__summary13__tb5"
+        ),
         "metadata": {
             "training_mode": "scratch",
+            "distribution_risk_candidate_features": {
+                "enabled_requested": True,
+                "enabled_effective": True,
+            },
             "compare_score": 0.12,
             "compare_summary": {
                 "quality_gate_passed": quality_gate_passed,
@@ -185,6 +193,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_reads_co
     assert stable["metrics"]["profitability_after_fee"] == 0.018
     assert stable["metrics"]["win_rate_mean"] == 0.58
     assert stable["metrics"]["recent_horizon_window_days"] == 120
+    assert stable["candidate_application"]["candidate_applied_as_expected"] is True
     assert stable["registry_write_skip_reason"] == "registry_write_disabled"
     assert stable["serving_model_snapshots"]["status"] == "skipped"
     assert (
@@ -400,3 +409,71 @@ def test_generate_distribution_r_track_isolated_training_result_readout_merges_c
         "opportunistic",
         "explorer",
     ]
+
+
+def test_generate_distribution_r_track_isolated_training_result_readout_blocks_when_candidate_not_applied(
+    tmp_path: Path,
+) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    _write_json(
+        runtime_root
+        / "research"
+        / "distribution_r_track"
+        / "distribution_r_track_isolated_training_spec_review_last.json",
+        {
+            "status": "isolated_training_spec_ready",
+            "shadow_run_preflight_readiness": {
+                "status": "manual_isolated_run_approval_prereqs_ready",
+            },
+        },
+    )
+
+    manifest_path = isolated_root / "training_runs" / "rl_stable_demo" / "manifest.json"
+    manifest_payload = _completed_manifest(
+        trader="stable",
+        isolated_root=isolated_root,
+        quality_gate_passed=True,
+    )
+    manifest_payload["feature_set_id"] = "d1_observation_v10_3_raw_env_sector_facts__tech23__fund0"
+    manifest_payload["metadata"]["distribution_risk_candidate_features"] = {
+        "enabled_requested": False,
+        "enabled_effective": False,
+    }
+    _write_json(manifest_path, manifest_payload)
+    _write_json(
+        isolated_root / "distribution_r_track_isolated_training_run_last.json",
+        {
+            "status": "completed",
+            "as_of_date": "2026-05-30",
+            "requested_traders": ["stable"],
+            "isolated_output_root": isolated_root.as_posix(),
+            "model_artifact_root": (isolated_root / "model_artifacts").as_posix(),
+            "run_receipt_root": (isolated_root / "tmp" / "run_receipts").as_posix(),
+            "formal_boundary": {
+                "registry_write_enabled": False,
+                "disable_incumbent_resolution": True,
+            },
+            "results_by_trader": {
+                "stable": {
+                    "success": True,
+                    "run_id": "rl_stable_demo",
+                    "manifest_path": manifest_path.as_posix(),
+                    "history_path": (isolated_root / "training_history.json").as_posix(),
+                }
+            },
+        },
+    )
+
+    out = generate_distribution_r_track_isolated_training_result_readout(
+        runtime_root=runtime_root,
+        output_root=runtime_root / "research" / "distribution_r_track",
+        isolated_output_root=isolated_root,
+        as_of_date="2026-05-30",
+        write=False,
+    )
+
+    assert out["status"] == "isolated_training_run_blocked_or_incomplete"
+    assert "isolated_training_candidate_not_applied_as_expected" in out["review_summary"]["blocking_reasons"]
+    assert out["first_pass_result_summary"]["candidate_not_applied_traders"] == ["stable"]
+    assert out["by_trader"]["stable"]["candidate_application"]["candidate_applied_as_expected"] is False

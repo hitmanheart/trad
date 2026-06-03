@@ -33,7 +33,6 @@ from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerat
 from zservices.trading.trading_plan_generation_shared import (
     _attach_contract_validation as _attach_contract_validation,
     _attach_snapshot_universe_exclusions_to_plan_diagnostics as _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-    _baseline_plan_path_for as _baseline_plan_path_for,
     _build_cost_model_snapshot as _build_cost_model_snapshot,
     _build_plan_summary as _build_plan_summary,
     _build_signals_summary as _build_signals_summary,

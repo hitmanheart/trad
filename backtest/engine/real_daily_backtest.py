@@ -12,7 +12,7 @@ Core policy (no ambiguity):
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +186,14 @@ class RealDailyBacktestEngine:
         except (TypeError, ValueError, AttributeError):
             cash_events_by_date = {}
 
+        initial_account_snapshot: dict[str, Any] | None = None
+        try:
+            raw_snapshot = esc.get("initial_account_snapshot") if isinstance(esc, dict) else None
+            if isinstance(raw_snapshot, dict):
+                initial_account_snapshot = dict(raw_snapshot)
+        except (TypeError, ValueError, AttributeError):
+            initial_account_snapshot = None
+
         universe = self._resolve_universe(config)
         default_symbol = str(getattr(config, "symbol", "") or "").strip()
         if not default_symbol and universe:
@@ -297,6 +305,11 @@ class RealDailyBacktestEngine:
             name=f"real_daily_backtest:{default_symbol}",
             config=self._build_venue_config(config),
         )
+        if isinstance(initial_account_snapshot, dict):
+            self._seed_portfolio_from_account_snapshot(
+                venue=venue,
+                snapshot=initial_account_snapshot,
+            )
 
         portfolio_history: list[dict[str, Any]] = []
         trade_history: list[dict[str, Any]] = []
@@ -772,6 +785,108 @@ class RealDailyBacktestEngine:
             "fee": {"model": "ConstantFeeModel", "params": {"fee_rate": commission}},
             "slippage": {"model": "ConstantSlippageModel", "params": {"slippage_bps": slippage * 10000.0}},
         }
+
+    def _seed_portfolio_from_account_snapshot(
+        self,
+        *,
+        venue: PaperTradingVenue,
+        snapshot: dict[str, Any],
+    ) -> None:
+        cash = self._safe_float(snapshot.get("cash"))
+        total_value = self._safe_float(snapshot.get("current_portfolio_value"))
+        seed_capital = total_value if total_value > 0.0 else cash
+        venue.portfolio.reset(seed_capital)
+        venue.portfolio.set_cash(cash)
+
+        as_of_date = self._parse_snapshot_date(snapshot.get("as_of_date"))
+        positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+        for symbol, row in positions.items():
+            symbol_text = str(symbol or "").strip()
+            if not symbol_text:
+                continue
+            lots = self._extract_position_lots_from_snapshot_row(
+                row=row,
+                as_of_date=as_of_date,
+            )
+            if lots:
+                for lot in lots:
+                    venue.portfolio.add_position_lot(
+                        asset_id=symbol_text,
+                        quantity=float(lot["quantity"]),
+                        cost_price=float(lot["cost_price"]),
+                        purchase_date=lot["purchase_date"],
+                    )
+                continue
+
+            if not isinstance(row, dict):
+                qty = self._safe_float(row)
+                cost_price = 0.0
+            else:
+                qty = max(
+                    self._safe_float(row.get("shares")),
+                    self._safe_float(row.get("shares_total")),
+                )
+                cost_price = self._safe_float(row.get("cost_price"))
+            if qty <= 0.0:
+                continue
+            venue.portfolio.add_position_lot(
+                asset_id=symbol_text,
+                quantity=float(qty),
+                cost_price=float(cost_price),
+                purchase_date=as_of_date,
+            )
+
+    def _extract_position_lots_from_snapshot_row(
+        self,
+        *,
+        row: Any,
+        as_of_date: date,
+    ) -> list[dict[str, Any]]:
+        if not isinstance(row, dict):
+            return []
+        seat_holdings = row.get("seat_holdings") if isinstance(row.get("seat_holdings"), list) else []
+        out: list[dict[str, Any]] = []
+        for holding in seat_holdings:
+            if not isinstance(holding, dict):
+                continue
+            purchase_lots = (
+                holding.get("purchase_lots") if isinstance(holding.get("purchase_lots"), list) else []
+            )
+            for lot in purchase_lots:
+                if not isinstance(lot, dict):
+                    continue
+                qty = self._safe_float(lot.get("quantity"))
+                if qty <= 0.0:
+                    continue
+                cost_price = self._safe_float(lot.get("cost_price"))
+                purchase_date = self._parse_snapshot_date(lot.get("buy_date"), default=as_of_date)
+                out.append(
+                    {
+                        "quantity": float(qty),
+                        "cost_price": float(cost_price),
+                        "purchase_date": purchase_date,
+                    }
+                )
+        return out
+
+    def _parse_snapshot_date(self, value: Any, *, default: date | None = None) -> date:
+        text = str(value or "").strip()
+        if text:
+            try:
+                return date.fromisoformat(text[:10])
+            except ValueError:
+                pass
+        if default is not None:
+            return default
+        return date(1970, 1, 1)
+
+    def _safe_float(self, value: Any) -> float:
+        try:
+            if value in {None, ""}:
+                return 0.0
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
 
     def _make_order_from_request(
         self,

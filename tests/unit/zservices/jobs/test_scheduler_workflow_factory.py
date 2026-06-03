@@ -97,6 +97,22 @@ def test_workflow_factory_builds_daily_workflow_structure() -> None:
     )
 
 
+def test_workflow_factory_daily_workflow_uses_explicit_as_of_date() -> None:
+    host = _Host()
+    factory = SchedulerWorkflowFactory(host=host)
+
+    workflow_id = factory.create_daily_workflow(
+        as_of_date="2026-06-01",
+        workflow_id="daily_workflow_20260601_manual_test",
+    )
+
+    assert workflow_id == "daily_workflow_20260601_manual_test"
+    assert host.queued[0].metadata["date"] == "2026-06-01"
+    for task in host.pending_workflow_tasks.values():
+        if "as_of_date" in task.metadata:
+            assert task.metadata["as_of_date"] == "2026-06-01"
+
+
 def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:
     host = _Host()
     factory = SchedulerWorkflowFactory(host=host)

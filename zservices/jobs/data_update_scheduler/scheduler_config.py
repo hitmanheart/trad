@@ -14,6 +14,7 @@ from .defaults import (
     DEFAULT_QUEUE_CHECK_INTERVAL,
     DEFAULT_RETRY_DELAY,
     DEFAULT_SCHEDULE_CONFIG,
+    DEFAULT_SCHEDULE_MISFIRE_GRACE_TIME,
     DEFAULT_TASK_TIMEOUT,
 )
 
@@ -31,6 +32,7 @@ class DataUpdateSchedulerConfig:
         enable_retry: bool = True,
         retry_delay: int = DEFAULT_RETRY_DELAY,
         history_retention_days: int = DEFAULT_HISTORY_RETENTION_DAYS,
+        schedule_misfire_grace_time: int = DEFAULT_SCHEDULE_MISFIRE_GRACE_TIME,
     ) -> None:
         self.max_concurrent_tasks = max_concurrent_tasks
         self.history_dir = history_dir
@@ -42,3 +44,4 @@ class DataUpdateSchedulerConfig:
         self.enable_retry = enable_retry
         self.retry_delay = retry_delay
         self.history_retention_days = history_retention_days
+        self.schedule_misfire_grace_time = schedule_misfire_grace_time

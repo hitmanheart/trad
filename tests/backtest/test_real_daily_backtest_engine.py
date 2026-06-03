@@ -214,3 +214,54 @@ def test_real_daily_backtest_requires_open_high_low_close_columns() -> None:
         raise AssertionError("expected ValueError for missing required columns")
     except ValueError as exc:
         assert "missing required columns" in str(exc).lower()
+
+
+def test_real_daily_backtest_supports_initial_account_snapshot_seed() -> None:
+    engine = RealDailyBacktestEngine()
+    symbol = "000001.SZ"
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol=symbol,
+        initial_capital=100000.0,
+        commission=0.0,
+        slippage=0.0,
+        evaluator_specific_config={
+            "initial_account_snapshot": {
+                "as_of_date": "2024-01-01",
+                "cash": 50000.0,
+                "current_portfolio_value": 60000.0,
+                "positions": {
+                    "000001.SZ": {
+                        "shares": 1000.0,
+                        "cost_price": 10.0,
+                        "seat_holdings": [
+                            {
+                                "purchase_lots": [
+                                    {
+                                        "buy_date": "2023-12-29",
+                                        "quantity": 1000.0,
+                                        "cost_price": 10.0,
+                                    }
+                                ]
+                            }
+                        ],
+                    }
+                },
+            }
+        },
+    )
+    strat = _BuyAndHoldStrategy(symbol=symbol)
+    df = _make_market_data()
+
+    out = engine.run_backtest(cfg, strategy_instance=strat, market_data=df)
+
+    portfolio_history = out.get("portfolio_history")
+    assert isinstance(portfolio_history, list)
+    assert portfolio_history
+    day1 = portfolio_history[0]
+    assert isinstance(day1, dict)
+    positions = day1.get("positions")
+    assert isinstance(positions, dict)
+    assert float(positions.get(symbol) or 0.0) == 1000.0
+    assert float(day1.get("cash") or 0.0) == 50000.0

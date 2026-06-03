@@ -7,9 +7,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+import pytest
+
+from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 from zservices.training.stock_selection_quality_weekly_rollup_service import (
     generate_stock_selection_quality_weekly_rollup,
 )
@@ -81,6 +86,8 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     assert any(row["lane"] == "replay_weekly" for row in payload["weekly_rows"])
     assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
     assert any(item["lane"] == "replay_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
+    assert str(payload["summary"]["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
+    assert payload["summary"]["pandera_validation_strictness"] == "warning-only"
     assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()
     assert list((runtime_dir / "stock_selection_quality_weekly_rollup_history").glob("*.json"))
 
@@ -94,3 +101,140 @@ def test_generate_stock_selection_quality_weekly_rollup_handles_missing_history(
     assert payload["weekly_rows"] == []
     assert payload["window_summaries"] == []
     assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()
+
+
+def test_generate_stock_selection_quality_weekly_rollup_emits_readonly_pandera_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    _write_json(
+        history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
+        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+    )
+
+    call_contracts: list[str] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        call_contracts.append(str(data_type))
+        if str(data_type) == "stock_selection_quality_weekly_rollup_rows":
+            return ValidationReport(
+                total_files=1,
+                passed_files=0,
+                warning_files=0,
+                error_files=1,
+                issues=[
+                    ValidationIssue(
+                        severity=ValidationSeverity.ERROR,
+                        message="Pandera schema 校验失败：positive_rate",
+                        file_path="",
+                        details={"data_type": data_type, "enabled": enabled},
+                    )
+                ],
+                summary={"validator": "pandera"},
+            )
+        return None
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_weekly_rollup_service.validate_dataframe_contract",
+        _fake_validate,
+    )
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_weekly_rollup_service.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    caplog.set_level(logging.WARNING)
+    payload = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=False)
+
+    assert payload["status"] == "ok"
+    assert "只读告警" in caplog.text
+    assert "runtime_data/tmp/pandera_readonly_alerts.jsonl" in caplog.text
+    assert call_contracts == [
+        "stock_selection_quality_weekly_rollup_rows",
+        "stock_selection_quality_weekly_rollup_window_summaries",
+    ]
+
+
+def test_generate_stock_selection_quality_weekly_rollup_can_disable_pandera_validation_per_call(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    _write_json(
+        history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
+        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+    )
+
+    calls: list[tuple[str, bool | None]] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        calls.append((str(data_type), enabled))
+        return None
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_weekly_rollup_service.validate_dataframe_contract",
+        _fake_validate,
+    )
+
+    payload = generate_stock_selection_quality_weekly_rollup(
+        runtime_dir=runtime_dir,
+        write=False,
+        pandera_enabled=False,
+    )
+
+    assert payload["status"] == "ok"
+    assert calls == [
+        ("stock_selection_quality_weekly_rollup_rows", False),
+        ("stock_selection_quality_weekly_rollup_window_summaries", False),
+    ]
+
+
+def test_generate_stock_selection_quality_weekly_rollup_can_fail_fast_on_pandera_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    history_dir = runtime_dir / "stock_selection_quality_history"
+    _write_json(
+        history_dir / "2026-03-07_stock_selection_quality__candidate_live_a.json",
+        _snapshot(as_of_date="2026-03-07", source="candidate_history_live_scores", execution_mode="candidate_history_backfill", rank_ic=0.3),
+    )
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        if str(data_type) == "stock_selection_quality_weekly_rollup_rows":
+            return ValidationReport(
+                total_files=1,
+                passed_files=0,
+                warning_files=0,
+                error_files=1,
+                issues=[
+                    ValidationIssue(
+                        severity=ValidationSeverity.ERROR,
+                        message="Pandera schema 校验失败：positive_rate",
+                        file_path="",
+                        details={"data_type": data_type, "enabled": enabled},
+                    )
+                ],
+                summary={"validator": "pandera"},
+            )
+        return None
+
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_weekly_rollup_service.validate_dataframe_contract",
+        _fake_validate,
+    )
+    monkeypatch.setattr(
+        "zservices.training.stock_selection_quality_weekly_rollup_service.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    with pytest.raises(ValueError, match="fail-fast"):
+        generate_stock_selection_quality_weekly_rollup(
+            runtime_dir=runtime_dir,
+            write=False,
+            pandera_strictness="fail-fast",
+        )

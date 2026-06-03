@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -15,6 +16,11 @@ from typing import Any
 
 import pandas as pd
 
+from share.validation import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+    validate_dataframe_contract,
+)
 import zservices.trading.trading_plan_offline_evaluation_service as svc
 
 # NOTE: 禁止在 internal module 顶层使用 from canonical import name（会导致静态绑定与 monkeypatch drift）。
@@ -31,6 +37,96 @@ OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS = (
     AttributeError,
     OverflowError,
 )
+_PANDERA_WARNING_ONLY = "warning-only"
+_PANDERA_FAIL_FAST = "fail-fast"
+logger = logging.getLogger(__name__)
+
+
+def _normalize_pandera_strictness(strictness: str | None) -> str:
+    raw = str(strictness or _PANDERA_WARNING_ONLY).strip().lower()
+    if raw in {"fail-fast", "fail_fast", "error", "raise"}:
+        return _PANDERA_FAIL_FAST
+    return _PANDERA_WARNING_ONLY
+
+
+def _build_offline_eval_result_rows(results: dict[str, Any]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for result_key, payload in results.items():
+        if not isinstance(payload, dict):
+            continue
+        rows.append(
+            {
+                "result_key": str(result_key),
+                "trader_type": str(payload.get("trader_type") or ""),
+                "horizon": int(payload.get("horizon") or 0),
+                "window_start": str(payload.get("window_start") or ""),
+                "window_end": str(payload.get("window_end") or ""),
+                "plan_days_expected": int(payload.get("plan_days_expected") or 0),
+                "plan_days_present": int(payload.get("plan_days_present") or 0),
+                "plan_missing_days_count": int(payload.get("plan_missing_days_count") or 0),
+                "plan_coverage_ratio": float(payload.get("plan_coverage_ratio") or 0.0),
+                "universe_size": int(payload.get("universe_size") or 0),
+                "universe_dropped_count": int(payload.get("universe_dropped_count") or 0),
+                "universe_drop_ratio": float(payload.get("universe_drop_ratio") or 0.0),
+                "governed_days_present": int(payload.get("governed_days_present") or 0),
+                "held_add_experiment_days_present": int(payload.get("held_add_experiment_days_present") or 0),
+                "held_add_experiment_coverage_ratio": (
+                    float(payload.get("held_add_experiment_coverage_ratio"))
+                    if payload.get("held_add_experiment_coverage_ratio") is not None
+                    else None
+                ),
+            }
+        )
+    return rows
+
+
+def _emit_offline_eval_pandera_alert(
+    *,
+    window_end: str,
+    results: dict[str, Any],
+    enabled: bool | None = None,
+    strictness: str = _PANDERA_WARNING_ONLY,
+) -> str | None:
+    rows = _build_offline_eval_result_rows(results)
+    if not rows:
+        return None
+    report = validate_dataframe_contract(
+        pd.DataFrame(rows),
+        "trading_plan_offline_eval_result_rows",
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return None
+    runtime_root = svc.OUT_LAST.parent
+    report_path = append_pandera_readonly_alert(
+        source="zservices.trading.trading_plan_offline_evaluation_service",
+        data_type="trading_plan_offline_eval_result_rows",
+        contract_name="trading_plan_offline_eval_result_rows",
+        report=report,
+        extra={
+            "module": "trading_plan_offline_evaluation_service_report_generators",
+            "window_end": str(window_end or ""),
+            "result_row_count": int(len(rows)),
+            "strictness": str(strictness),
+        },
+        runtime_root=runtime_root,
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    if strictness == _PANDERA_FAIL_FAST:
+        raise ValueError(
+            "trading_plan_offline_eval Pandera 契约校验失败并按 fail-fast 中止 "
+            f"[window_end={window_end}, errors={int(report.error_files)}, preview={preview}, report_path={report_path or ''}]"
+        )
+    logger.warning(
+        "trading_plan offline_eval Pandera 契约校验发现问题，但当前保持只读告警 "
+        "[window_end=%s, errors=%s, preview=%s, report_path=%s]",
+        str(window_end or ""),
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
+    return str(report_path or "")
 
 
 def generate_paper_trading_last_report(
@@ -41,6 +137,8 @@ def generate_paper_trading_last_report(
     horizon: int = 60,
     retention_days: int = 90,
     apply_epoch_reset: bool = True,
+    initial_account_snapshot_path: str | None = None,
+    initial_account_snapshot: dict[str, Any] | None = None,
     write: bool = True,
 ) -> dict[str, Any]:
     """Generate paper_trading replay artifacts from trading plans (monitoring-only).
@@ -107,6 +205,7 @@ def generate_paper_trading_last_report(
             "trader_type": str(trader_type),
             "horizon": int(hz),
             "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
+            "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
             "commission": float(cost.commission),
             "slippage": float(cost.slippage),
             "cost_model_source": str(cost.source),
@@ -157,6 +256,20 @@ def generate_paper_trading_last_report(
         days2 = list(plan_days_iso)
     else:
         out["inputs"]["window_mode"] = "calendar_trading_days"
+
+    initial_snapshot_payload: dict[str, Any] | None = None
+    if isinstance(initial_account_snapshot, dict):
+        initial_snapshot_payload = dict(initial_account_snapshot)
+    else:
+        snapshot_path_text = str(initial_account_snapshot_path or "").strip()
+        if snapshot_path_text:
+            snapshot_payload = svc._try_read_json_dict(Path(snapshot_path_text))
+            if isinstance(snapshot_payload, dict):
+                initial_snapshot_payload = dict(snapshot_payload)
+                out["inputs"]["initial_account_snapshot_loaded"] = True
+            else:
+                out["inputs"]["initial_account_snapshot_loaded"] = False
+                out["inputs"]["initial_account_snapshot_load_error"] = "snapshot_not_found_or_invalid"
 
     window_start = days2[0]
     window_end2 = days2[-1]
@@ -287,6 +400,16 @@ def generate_paper_trading_last_report(
         last_known_raw_signals = list(sig_list)
 
     universe = svc._dedup_keep_order([s for s in uni_syms if s])
+    if isinstance(initial_snapshot_payload, dict):
+        positions = (
+            initial_snapshot_payload.get("positions")
+            if isinstance(initial_snapshot_payload.get("positions"), dict)
+            else {}
+        )
+        snapshot_symbols = [str(sym).strip() for sym in positions.keys() if str(sym).strip()]
+        if snapshot_symbols:
+            universe = svc._dedup_keep_order([*universe, *snapshot_symbols])
+            out["inputs"]["initial_account_snapshot_position_symbols"] = list(snapshot_symbols)
     out["missing_days"] = list(missing_days)
     # Plan coverage (facts-only): missing_days here means missing *plan files*,
     # not missing market data. This is critical for interpreting metrics.
@@ -460,6 +583,7 @@ def generate_paper_trading_last_report(
                 start_date=str(window_start),
                 end_date=str(window_end2),
             ),
+            "initial_account_snapshot": dict(initial_snapshot_payload) if isinstance(initial_snapshot_payload, dict) else {},
         },
         metadata={
             "source": "zservices.trading.trading_plan_offline_evaluation_service",
@@ -731,6 +855,8 @@ def generate_trading_plan_offline_evaluation_report(
     write_history: bool = True,
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
+    pandera_enabled: bool | None = None,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> dict[str, Any]:
     plan_root_path = Path(plan_root)
     days_all = svc._list_plan_days(plan_root_path)
@@ -796,6 +922,10 @@ def generate_trading_plan_offline_evaluation_report(
             "plan_root": str(plan_root_path).replace("\\", "/"),
             "available_days": [d.isoformat() for d in days],
             "window_end_resolution": dict(window_end_resolution),
+            "pandera_readonly_alerts_path": str(
+                get_pandera_readonly_alerts_path(runtime_root=svc.OUT_LAST.parent)
+            ).replace("\\", "/"),
+            "pandera_validation_strictness": _normalize_pandera_strictness(pandera_strictness),
         },
         "config": {
             "initial_capital": float(initial_capital),
@@ -816,6 +946,7 @@ def generate_trading_plan_offline_evaluation_report(
         },
         "results": {},
     }
+    pandera_mode = _normalize_pandera_strictness(pandera_strictness)
 
     # --- Team/default arbitration weight policy snapshot (facts-only) ---
     #
@@ -1264,6 +1395,12 @@ def generate_trading_plan_offline_evaluation_report(
 
             out["results"][key] = per
 
+    _emit_offline_eval_pandera_alert(
+        window_end=str(window_end or ""),
+        results=out.get("results") if isinstance(out.get("results"), dict) else {},
+        enabled=pandera_enabled,
+        strictness=pandera_mode,
+    )
     out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(out.get('results') or {})}"
 
     if write:

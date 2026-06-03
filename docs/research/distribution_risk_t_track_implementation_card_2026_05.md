@@ -13,7 +13,7 @@
 ## 0. 文档关系
 
 - 总方案：
-  - `fix-yj-1.md`
+  - `docs/archive/fix-yj-1-summary-archive.md`
 - 对应工作项：
   - `P2-T1`
   - `P3-M1`
@@ -136,10 +136,10 @@
   - `2026-05-31` 起已补最小 `formal pre-review` 只读产物：
     - `runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json`
     - 只读模拟 `formal_candidate / formal_active`
-    - 只回答“当前是否具备进入 `formal_candidate` 的人工复核条件”
+    - 只回答“手动受控入口当前是否具备进入 `formal_candidate` 的条件”
     - 不自动切 `default`
-    - 不替代人工签出
-    - 已接入人工审核中心 pending 提示，避免只在交易计划页里才能看到待签出状态
+    - 不替代手动入口签出
+    - 已接入人工审核中心 pending 提示，但该提示只服务手动入口，不服务 `09:00` 自动正式入口
   - `2026-05-31` 已补 `TRADER_PLAN_EXPORT` 执行端 `formal_active` 护栏：
     - 请求 `formal_active` 时必须同时满足：
       - `distribution_t_track_formal_pre_review_last.review_status = ready_for_manual_formal_candidate_review`
@@ -156,17 +156,21 @@
 
 ## 6. 推荐实施顺序
 
-1. 先盯住 `09:00` 自动 `formal_active` 入口的稳定性，确认它在预检 ready 时确实会切到 `default = final`。
-2. 第一阶段默认先在 `watch_list` 范围内观察：
+1. 先统一页面与读板文案，明确 3 件事：
+   - `09:00` 自动正式修订入口已经在生产链运行；
+   - `formal pre-review` 只服务手动受控入口；
+   - 手动入口不等于可以绕过护栏直接切正式。
+2. 再盯住 `09:00` 自动 `formal_active` 入口的稳定性，确认它在预检 ready 时确实会切到 `default = final`。
+3. 第一阶段默认先在 `watch_list` 范围内观察：
    - 当前持仓；
    - 当前候选池；
    - 必要人工观察票。
-3. 再补差异历史与对照评估。
-4. 继续用 backfill / replay 补齐真实样本，优先提升 `actionable_window_count`。
-5. 再扩长窗样本，逼近最近 `6` 个月 / 至少 `120` 个交易日回放。
-6. 继续保留 `formal_candidate` 作为 fail-closed 回退档。
-7. 预检不 ready 时继续只读，不要误切 `default = final`。
-8. 后续若要放开更多自动入口，再单独补边界与回退测试。
+4. 再补差异历史与对照评估。
+5. 继续用 backfill / replay 补齐真实样本，优先提升 `actionable_window_count`。
+6. 再扩长窗样本，逼近最近 `6` 个月 / 至少 `120` 个交易日回放。
+7. 继续保留 `formal_candidate` 作为 fail-closed 回退档。
+8. 预检不 ready 时继续只读，不要误切 `default = final`。
+9. 后续若要放开更多自动入口，再单独补边界与回退测试。
 
 ## 7. 验证口径
 
@@ -189,7 +193,7 @@
 
 ## 9. 完成后回写
 
-- 回写 `fix-yj-1.md` 的：
+- 回写 `docs/archive/fix-yj-1-summary-archive.md` 的：
   - `P2-T1`
   - `P3-M1`
   - `Phase 2`

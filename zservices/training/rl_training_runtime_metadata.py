@@ -1029,8 +1029,11 @@ def _apply_algo_overrides(
     _apply_float_override("max_grad_norm", min_exclusive=0.0, max_inclusive=10.0)
     if str(algo_name or "").upper() == "PPO":
         _apply_float_override("clip_range", min_exclusive=0.0, max_exclusive=1.0)
+        _apply_int_override("n_epochs", min_inclusive=1, max_inclusive=128)
     elif "clip_range" in overrides:
         _reject_override("clip_range", reason="algo_not_supported", requested_value=overrides.get("clip_range"))
+    elif "n_epochs" in overrides:
+        _reject_override("n_epochs", reason="algo_not_supported", requested_value=overrides.get("n_epochs"))
     _apply_int_override("n_steps", min_inclusive=8, max_inclusive=8192)
     _apply_int_override("batch_size", min_inclusive=8, max_inclusive=8192)
 

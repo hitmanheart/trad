@@ -48,7 +48,10 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
-from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
+from zservices.trading.trading_plan_generation_shared import (
+    _describe_workflow_plan_file,
+    _resolve_existing_formal_team_plan_path,
+)
 
 SCHEMA_VERSION = "review_case_pack_v1"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
@@ -658,7 +661,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and (p / FORMAL_DEFAULT_PLAN_FILE).exists()
+                if p.is_dir() and _resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
             ]
         )
         if plan_root.exists()
@@ -667,6 +670,12 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
     if not candidates:
         raise FileNotFoundError(f"trader_plan_root_empty:{plan_root}")
     return str(candidates[-1])
+
+
+def _formal_plan_path(plan_root: Path, as_of_date: str) -> Path:
+    plan_dir = plan_root / str(as_of_date)
+    resolved = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
 def _pick_preferred_horizon(results: dict[str, Any]) -> int:
@@ -854,10 +863,11 @@ def generate_review_case_pack_report(
     out_hist_dir = review_root / "review_case_pack_history"
 
     resolved_as_of = _resolve_as_of_date(plan_root=plan_root, as_of_date=as_of_date)
-    plan_path = plan_root / resolved_as_of / "trading_plan_default.json"
+    plan_path = _formal_plan_path(plan_root, resolved_as_of)
     plan_payload = _try_read_json(plan_path)
     if not isinstance(plan_payload, dict):
-        raise FileNotFoundError(f"trading_plan_default_missing:{plan_path}")
+        raise FileNotFoundError(f"formal_team_plan_missing:{plan_path}")
+    plan_desc = _describe_workflow_plan_file(plan_path.name)
 
     brief = _try_read_runtime_json(
         relative_path=Path("trading_plan_brief_last.json"),
@@ -1090,6 +1100,9 @@ def generate_review_case_pack_report(
             "facts_only": True,
         },
         "input_sources": {
+            "formal_team_plan": plan_path.as_posix(),
+            "formal_team_plan_role": str(plan_desc.get("role") or ""),
+            "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
             "trading_plan_default": plan_path.as_posix(),
             "trading_plan_brief_last": (Path("runtime_data") / "trading_plan_brief_last.json").as_posix() if brief else None,
             "market_env_regime_similarity_last": (Path("runtime_data") / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,

@@ -22,11 +22,22 @@ from zservices.jobs.data_update_scheduler.task_request_inbox import (
 class _FakeScheduler:
     def __init__(self) -> None:
         self.created: list[tuple[Any, Any, dict[str, Any]]] = []
+        self.daily_workflows: list[dict[str, Any]] = []
 
     def create_task(self, task_type: Any, *, priority: Any, metadata: dict[str, Any] | None = None, **_: Any) -> str:
         tid = f"task_{len(self.created) + 1}"
         self.created.append((task_type, priority, dict(metadata or {})))
         return tid
+
+    def _create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str:
+        resolved = str(workflow_id or f"daily_workflow_{len(self.daily_workflows) + 1}")
+        self.daily_workflows.append({"as_of_date": as_of_date, "workflow_id": resolved})
+        return resolved
 
 
 def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type_metadata(
@@ -77,6 +88,44 @@ def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type
     )
     assert receipt and receipt.get("status") == "accepted"
     assert receipt.get("created_task_ids") == [task.task_id]
+
+
+def test_task_request_inbox_daily_workflow_creates_explicit_date_workflow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="daily_workflow",
+        payload={"as_of_date": "2026-06-01"},
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert scheduler.daily_workflows == [
+        {
+            "as_of_date": "2026-06-01",
+            "workflow_id": f"daily_workflow_20260601_manual_{str(req['request_id'])[:8]}",
+        }
+    ]
+
+    receipt = try_read_task_request_receipt(
+        request_id=str(req.get("request_id") or ""),
+        paths=paths,
+    )
+    assert receipt and receipt.get("status") == "accepted"
+    assert receipt.get("resolved", {}).get("as_of_date") == "2026-06-01"
 
 
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,6 +546,8 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_p
     resolved = receipt.get('resolved') or {}
     assert resolved.get('already_satisfied') is False
     assert resolved.get('missing_plan_files') == [
+        'trading_plan_final.json',
+        'trading_plan_baseline.json',
         'trading_plan_stable.json',
         'trading_plan_trend.json',
         'trading_plan_opportunistic.json',

@@ -13,14 +13,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
+import sys
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import zservices.training.rl_training_runtime as rl_training_runtime_module
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.preflight.distribution_r_track_isolated_training_result_readout_service import (
@@ -94,6 +98,18 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=DEFAULT_REPEAT_SEED_STRIDE,
         help="重复运行时 seed 步进（默认：1000）。",
+    )
+    parser.add_argument(
+        "--max-parallel-traders",
+        type=int,
+        default=1,
+        help="外层 trader 并行度（默认：1；传 4 表示 4 trader 并行拉起独立隔离子任务）。",
+    )
+    parser.add_argument(
+        "--parent-approved-scope",
+        choices=["", "first_pass", "expansion"],
+        default="",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument("--dry-run", action="store_true", help="只打印本次计划，不实际启动训练。")
     return parser
@@ -335,6 +351,7 @@ def _build_run_metadata(
     run_receipt_root: Path,
     candidate_snapshot_path: str,
 ) -> dict[str, Any]:
+    # R轨候选当前只增量打开 drisk6；主 observation schema 仍保持正式 d1 语义。
     return {
         "trace_id": f"manual_distribution_r_track_isolated_training_{run_id}",
         "as_of_date": str(args.as_of_date or "").strip(),
@@ -350,8 +367,9 @@ def _build_run_metadata(
         "mode": "formal",
         "schedule_mode": "formal",
         "runtime_dir": str(isolated_output_root.as_posix()),
-        "observation_schema_version": str(candidate_observation_schema_version),
-        "observation_profile": str(candidate_observation_schema_version),
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "enable_distribution_risk_candidate_features": True,
         "registry_write_enabled": False,
         "disable_incumbent_resolution": True,
         "disable_incumbent_continue": True,
@@ -359,6 +377,9 @@ def _build_run_metadata(
         "request_purpose": "distribution_r_track_isolated_research_only",
         "distribution_r_track_isolated_training": True,
         "distribution_r_track_isolated_run_id": str(run_id),
+        "distribution_r_track_candidate_observation_schema_version_draft": str(
+            candidate_observation_schema_version
+        ),
         "distribution_r_track_candidate_feature_set_id": str(candidate_feature_set_id),
         "candidate_snapshot_path": str(candidate_snapshot_path or ""),
         "distribution_r_track_isolated_receipt_root": str(run_receipt_root.as_posix()),
@@ -392,6 +413,181 @@ def _build_stdout_summary(
             f"manifest={str(node.get('manifest_path') or '')}"
         )
     return lines
+
+
+def _build_repeat_result_node(
+    *,
+    result: dict[str, Any],
+    repeat_index: int,
+    pass_seed: int,
+) -> dict[str, Any]:
+    enrichment = _extract_manifest_enrichment(str(_safe_dict(result).get("manifest_path") or ""))
+    return {
+        "repeat_index": int(repeat_index),
+        "seed": int(pass_seed),
+        "success": bool(_safe_dict(result).get("success")),
+        "run_id": str(_safe_dict(result).get("run_id") or ""),
+        "manifest_path": str(_safe_dict(result).get("manifest_path") or ""),
+        "history_path": str(_safe_dict(result).get("history_path") or ""),
+        "manifest_status": str(enrichment.get("manifest_status") or ""),
+        "training_mode": str(enrichment.get("training_mode") or _safe_dict(result).get("training_mode") or ""),
+        "compare_baseline_run_id": str(_safe_dict(result).get("compare_baseline_run_id") or ""),
+        "promotion_decision": _safe_dict(enrichment.get("promotion_decision"))
+        or _safe_dict(_safe_dict(result).get("promotion_decision")),
+        "evidence_gate": _safe_dict(_safe_dict(result).get("evidence_gate")),
+        "quality_gate": _safe_dict(enrichment.get("quality_gate")) or _safe_dict(_safe_dict(result).get("quality_gate")),
+        "compare_summary": _safe_dict(enrichment.get("compare_summary")),
+        "serving_model_snapshots": _safe_dict(enrichment.get("serving_model_snapshots")),
+        "registry_write_skip_reason": str(enrichment.get("registry_write_skip_reason") or ""),
+        "registry_write_gate": _safe_dict(enrichment.get("registry_write_gate")),
+        "metrics": _safe_dict(enrichment.get("metrics")),
+        "error": str(_safe_dict(result).get("error") or ""),
+    }
+
+
+def _run_trader_serial(
+    *,
+    trader: str,
+    args: argparse.Namespace,
+    run_id: str,
+    first_pass_only: bool,
+    isolated_output_root: Path,
+    candidate_observation_schema_version: str,
+    candidate_feature_set_id: str,
+    spec_review: dict[str, Any],
+    budget: dict[str, int],
+    run_receipt_root: Path,
+    candidate_snapshot_path: str,
+    repeat_runs: int,
+    repeat_seed_stride: int,
+) -> dict[str, Any]:
+    repeat_nodes: list[dict[str, Any]] = []
+    latest_node: dict[str, Any] = {}
+    all_success = True
+    for repeat_index in range(int(repeat_runs)):
+        pass_seed = int(args.seed) + int(repeat_index * repeat_seed_stride)
+        try:
+            result = run_scheduled_trader_rl_training_job(
+                trader_type=str(trader),
+                window_days=int(args.window_days),
+                trigger_source="manual_distribution_r_track_isolated_training",
+                extra_metadata=_build_run_metadata(
+                    args=args,
+                    run_id=run_id,
+                    trader_type=str(trader),
+                    pass_seed=pass_seed,
+                    repeat_index=int(repeat_index),
+                    repeat_runs=int(repeat_runs),
+                    repeat_seed_stride=int(repeat_seed_stride),
+                    first_pass_only=bool(first_pass_only),
+                    isolated_output_root=isolated_output_root,
+                    candidate_observation_schema_version=candidate_observation_schema_version,
+                    candidate_feature_set_id=candidate_feature_set_id,
+                    spec_review=spec_review,
+                    budget=budget,
+                    run_receipt_root=run_receipt_root,
+                    candidate_snapshot_path=candidate_snapshot_path,
+                ),
+            )
+        except Exception as exc:  # noqa: BLE001
+            result = {
+                "success": False,
+                "error": str(exc),
+                "trader_type": str(trader),
+            }
+        node = _build_repeat_result_node(
+            result=_safe_dict(result),
+            repeat_index=int(repeat_index),
+            pass_seed=int(pass_seed),
+        )
+        repeat_nodes.append(node)
+        latest_node = dict(node)
+        if not node["success"]:
+            all_success = False
+    return {
+        **latest_node,
+        "repeat_runs_planned": int(repeat_runs),
+        "repeat_seed_stride": int(repeat_seed_stride),
+        "seed_list": [int(item.get("seed") or 0) for item in repeat_nodes],
+        "runs": repeat_nodes,
+        "success": bool(all_success),
+    }
+
+
+def _child_output_root(*, isolated_output_root: Path, trader: str) -> Path:
+    return isolated_output_root / "per_trader" / str(trader)
+
+
+def _build_child_command(
+    *,
+    args: argparse.Namespace,
+    trader: str,
+    child_output_root: Path,
+    scope_kind: str,
+) -> list[str]:
+    command = [
+        sys.executable,
+        str(Path(__file__).as_posix()),
+        "--as-of-date",
+        str(args.as_of_date or "").strip(),
+        "--runtime-root",
+        str(args.runtime_root),
+        "--isolated-output-root",
+        str(child_output_root.as_posix()),
+        "--trader-types",
+        str(trader),
+        "--device",
+        str(args.device),
+        "--seed",
+        str(int(args.seed)),
+        "--window-days",
+        str(int(args.window_days)),
+        "--stage1-timesteps",
+        str(int(args.stage1_timesteps or 0)),
+        "--stage2-timesteps",
+        str(int(args.stage2_timesteps or 0)),
+        "--eval-episodes",
+        str(int(args.eval_episodes or 0)),
+        "--repeat-runs",
+        str(int(args.repeat_runs or DEFAULT_REPEAT_RUNS)),
+        "--repeat-seed-stride",
+        str(int(args.repeat_seed_stride or DEFAULT_REPEAT_SEED_STRIDE)),
+        "--max-parallel-traders",
+        "1",
+        "--parent-approved-scope",
+        str(scope_kind),
+    ]
+    if bool(args.allow_expansion):
+        command.append("--allow-expansion")
+    return command
+
+
+def _run_parallel_child(
+    *,
+    command: list[str],
+    trader: str,
+    child_output_root: Path,
+) -> dict[str, Any]:
+    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    child_last_path = child_output_root / "distribution_r_track_isolated_training_run_last.json"
+    child_payload = _read_json(child_last_path) if child_last_path.exists() else {}
+    child_results = _safe_dict(child_payload.get("results_by_trader"))
+    child_trader_node = _safe_dict(child_results.get(str(trader)))
+    return {
+        "trader": str(trader),
+        "returncode": int(completed.returncode),
+        "stdout": str(completed.stdout or ""),
+        "stderr": str(completed.stderr or ""),
+        "child_output_root": str(child_output_root.as_posix()),
+        "child_last_path": str(child_last_path.as_posix()),
+        "child_payload": child_payload,
+        "child_trader_node": child_trader_node,
+    }
+
+
+def _chunked(items: list[str], chunk_size: int) -> list[list[str]]:
+    size = max(1, int(chunk_size))
+    return [list(items[idx : idx + size]) for idx in range(0, len(items), size)]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -443,39 +639,47 @@ def main(argv: list[str] | None = None) -> int:
     for trader in expansion_traders:
         if trader not in expanded_scope:
             expanded_scope.append(trader)
-    first_pass_requested = requested_traders == first_pass_traders
-    expansion_requested = requested_traders != first_pass_traders
-    if expansion_requested:
-        if not bool(args.allow_expansion):
-            print("distribution_r_track_isolated_training error")
-            print("expansion_scope_requires_allow_expansion")
-            return 4
-        invalid_traders = [tt for tt in requested_traders if tt not in expanded_scope]
-        if invalid_traders:
-            print("distribution_r_track_isolated_training error")
-            print(f"requested_traders_outside_expansion_scope:{','.join(invalid_traders)}")
-            return 4
-        prior_readout = _read_last_result_readout_status(runtime_root=runtime_root)
-        expansion_scope_ready = _expansion_scope_ready_for_run(
-            prior_readout=prior_readout,
-            requested_traders=requested_traders,
-            expanded_scope=expanded_scope,
-        )
-        missing_first_pass = [tt for tt in first_pass_traders if tt not in requested_traders]
-        if missing_first_pass and not expansion_scope_ready:
-            print("distribution_r_track_isolated_training error")
-            print(f"expansion_scope_must_include_first_pass:{','.join(missing_first_pass)}")
-            return 4
-        if not expansion_scope_ready:
-            print("distribution_r_track_isolated_training error")
-            print("expansion_scope_not_ready_from_first_pass")
-            return 4
+    scope_kind = str(args.parent_approved_scope or "").strip()
+    if scope_kind == "first_pass":
+        first_pass_requested = True
+        expansion_requested = False
+    elif scope_kind == "expansion":
+        first_pass_requested = False
+        expansion_requested = True
     else:
-        invalid_traders = [tt for tt in requested_traders if tt not in first_pass_traders]
-        if invalid_traders:
-            print("distribution_r_track_isolated_training error")
-            print(f"first_pass_only_supports_stable_trend:{','.join(invalid_traders)}")
-            return 4
+        first_pass_requested = requested_traders == first_pass_traders
+        expansion_requested = requested_traders != first_pass_traders
+        if expansion_requested:
+            if not bool(args.allow_expansion):
+                print("distribution_r_track_isolated_training error")
+                print("expansion_scope_requires_allow_expansion")
+                return 4
+            invalid_traders = [tt for tt in requested_traders if tt not in expanded_scope]
+            if invalid_traders:
+                print("distribution_r_track_isolated_training error")
+                print(f"requested_traders_outside_expansion_scope:{','.join(invalid_traders)}")
+                return 4
+            prior_readout = _read_last_result_readout_status(runtime_root=runtime_root)
+            expansion_scope_ready = _expansion_scope_ready_for_run(
+                prior_readout=prior_readout,
+                requested_traders=requested_traders,
+                expanded_scope=expanded_scope,
+            )
+            missing_first_pass = [tt for tt in first_pass_traders if tt not in requested_traders]
+            if missing_first_pass and not expansion_scope_ready:
+                print("distribution_r_track_isolated_training error")
+                print(f"expansion_scope_must_include_first_pass:{','.join(missing_first_pass)}")
+                return 4
+            if not expansion_scope_ready:
+                print("distribution_r_track_isolated_training error")
+                print("expansion_scope_not_ready_from_first_pass")
+                return 4
+        else:
+            invalid_traders = [tt for tt in requested_traders if tt not in first_pass_traders]
+            if invalid_traders:
+                print("distribution_r_track_isolated_training error")
+                print(f"first_pass_only_supports_stable_trend:{','.join(invalid_traders)}")
+                return 4
 
     candidate_versions = _safe_dict(spec.get("candidate_versions"))
     candidate_observation_schema_version = str(
@@ -512,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
         "expanded_scope_enabled": bool(expansion_requested),
         "repeat_runs": int(repeat_runs),
         "repeat_seed_stride": int(repeat_seed_stride),
+        "max_parallel_traders": int(max(int(args.max_parallel_traders or 1), 1)),
         "isolated_output_root": str(isolated_output_root.as_posix()),
         "model_artifact_root": str(model_artifact_root.as_posix()),
         "run_receipt_root": str(run_receipt_root.as_posix()),
@@ -550,74 +755,104 @@ def main(argv: list[str] | None = None) -> int:
         root_dir=str(run_receipt_root),
     )
 
-    with _isolated_model_store(model_artifact_root), _patched_rl_runtime_receipts(run_receipt_root):
-        all_success = True
-        for trader in requested_traders:
-            repeat_nodes: list[dict[str, Any]] = []
-            latest_node: dict[str, Any] = {}
-            for repeat_index in range(int(repeat_runs)):
-                pass_seed = int(args.seed) + int(repeat_index * repeat_seed_stride)
-                try:
-                    result = run_scheduled_trader_rl_training_job(
-                        trader_type=str(trader),
-                        window_days=int(args.window_days),
-                        trigger_source="manual_distribution_r_track_isolated_training",
-                        extra_metadata=_build_run_metadata(
-                            args=args,
-                            run_id=run_id,
-                            trader_type=str(trader),
-                            pass_seed=pass_seed,
-                            repeat_index=int(repeat_index),
-                            repeat_runs=int(repeat_runs),
-                            repeat_seed_stride=int(repeat_seed_stride),
-                            first_pass_only=bool(first_pass_requested),
-                            isolated_output_root=isolated_output_root,
-                            candidate_observation_schema_version=candidate_observation_schema_version,
-                            candidate_feature_set_id=candidate_feature_set_id,
-                            spec_review=spec_review,
-                            budget=budget,
-                            run_receipt_root=run_receipt_root,
-                            candidate_snapshot_path=candidate_snapshot_path,
-                        ),
+    max_parallel_traders = max(int(args.max_parallel_traders or 1), 1)
+    use_parallel_parent = len(requested_traders) > 1 and max_parallel_traders > 1
+    all_success = True
+    if use_parallel_parent:
+        payload["parallel_execution"] = {
+            "enabled": True,
+            "requested_max_parallel_traders": int(max_parallel_traders),
+            "effective_max_parallel_traders": int(min(max_parallel_traders, len(requested_traders))),
+            "child_mode": "single_trader_isolated_subrun",
+            "child_output_root": str((isolated_output_root / "per_trader").as_posix()),
+            "waves": [],
+        }
+        child_scope_kind = "first_pass" if first_pass_requested else "expansion"
+        for wave_index, wave_traders in enumerate(
+            _chunked(requested_traders, int(min(max_parallel_traders, len(requested_traders)))),
+            start=1,
+        ):
+            wave_nodes: list[dict[str, Any]] = []
+            with ThreadPoolExecutor(max_workers=len(wave_traders)) as pool:
+                future_map = {}
+                for trader in wave_traders:
+                    child_output_root = _child_output_root(
+                        isolated_output_root=isolated_output_root,
+                        trader=str(trader),
                     )
-                except Exception as exc:  # noqa: BLE001
-                    result = {
-                        "success": False,
-                        "error": str(exc),
-                        "trader_type": str(trader),
-                    }
-                enrichment = _extract_manifest_enrichment(str(_safe_dict(result).get("manifest_path") or ""))
-                node = {
-                    "repeat_index": int(repeat_index),
-                    "seed": int(pass_seed),
-                    "success": bool(_safe_dict(result).get("success")),
-                    "run_id": str(_safe_dict(result).get("run_id") or ""),
-                    "manifest_path": str(_safe_dict(result).get("manifest_path") or ""),
-                    "history_path": str(_safe_dict(result).get("history_path") or ""),
-                    "manifest_status": str(enrichment.get("manifest_status") or ""),
-                    "training_mode": str(enrichment.get("training_mode") or _safe_dict(result).get("training_mode") or ""),
-                    "compare_baseline_run_id": str(_safe_dict(result).get("compare_baseline_run_id") or ""),
-                    "promotion_decision": _safe_dict(enrichment.get("promotion_decision")) or _safe_dict(_safe_dict(result).get("promotion_decision")),
-                    "evidence_gate": _safe_dict(_safe_dict(result).get("evidence_gate")),
-                    "quality_gate": _safe_dict(enrichment.get("quality_gate")) or _safe_dict(_safe_dict(result).get("quality_gate")),
-                    "compare_summary": _safe_dict(enrichment.get("compare_summary")),
-                    "serving_model_snapshots": _safe_dict(enrichment.get("serving_model_snapshots")),
-                    "registry_write_skip_reason": str(enrichment.get("registry_write_skip_reason") or ""),
-                    "registry_write_gate": _safe_dict(enrichment.get("registry_write_gate")),
-                    "metrics": _safe_dict(enrichment.get("metrics")),
-                    "error": str(_safe_dict(result).get("error") or ""),
+                    command = _build_child_command(
+                        args=args,
+                        trader=str(trader),
+                        child_output_root=child_output_root,
+                        scope_kind=str(child_scope_kind),
+                    )
+                    future = pool.submit(
+                        _run_parallel_child,
+                        command=command,
+                        trader=str(trader),
+                        child_output_root=child_output_root,
+                    )
+                    future_map[future] = (str(trader), child_output_root, command)
+                for future in as_completed(future_map):
+                    trader, child_output_root, command = future_map[future]
+                    child_result = future.result()
+                    child_payload = _safe_dict(child_result.get("child_payload"))
+                    trader_node = _safe_dict(child_result.get("child_trader_node"))
+                    if not trader_node:
+                        trader_node = {
+                            "success": False,
+                            "error": (
+                                f"child_run_missing_result:returncode={int(child_result.get('returncode') or 0)}"
+                            ),
+                            "manifest_path": "",
+                            "history_path": "",
+                            "run_id": "",
+                            "repeat_runs_planned": int(repeat_runs),
+                            "repeat_seed_stride": int(repeat_seed_stride),
+                            "seed_list": [],
+                            "runs": [],
+                        }
+                    payload["results_by_trader"][str(trader)] = trader_node
+                    wave_nodes.append(
+                        {
+                            "trader": str(trader),
+                            "returncode": int(child_result.get("returncode") or 0),
+                            "success": bool(trader_node.get("success")),
+                            "child_output_root": str(child_output_root.as_posix()),
+                            "child_last_path": str(child_result.get("child_last_path") or ""),
+                            "child_status": str(child_payload.get("status") or ""),
+                            "command": command,
+                        }
+                    )
+                    if int(child_result.get("returncode") or 0) != 0 or not bool(trader_node.get("success")):
+                        all_success = False
+            _safe_dict(payload.get("parallel_execution")).setdefault("waves", []).append(
+                {
+                    "wave_index": int(wave_index),
+                    "traders": list(wave_traders),
+                    "children": wave_nodes,
                 }
-                repeat_nodes.append(node)
-                latest_node = dict(node)
-                if not node["success"]:
+            )
+    else:
+        with _isolated_model_store(model_artifact_root), _patched_rl_runtime_receipts(run_receipt_root):
+            for trader in requested_traders:
+                payload["results_by_trader"][str(trader)] = _run_trader_serial(
+                    trader=str(trader),
+                    args=args,
+                    run_id=run_id,
+                    first_pass_only=bool(first_pass_requested),
+                    isolated_output_root=isolated_output_root,
+                    candidate_observation_schema_version=candidate_observation_schema_version,
+                    candidate_feature_set_id=candidate_feature_set_id,
+                    spec_review=spec_review,
+                    budget=budget,
+                    run_receipt_root=run_receipt_root,
+                    candidate_snapshot_path=candidate_snapshot_path,
+                    repeat_runs=int(repeat_runs),
+                    repeat_seed_stride=int(repeat_seed_stride),
+                )
+                if not bool(_safe_dict(payload["results_by_trader"]).get(str(trader), {}).get("success")):
                     all_success = False
-            payload["results_by_trader"][str(trader)] = {
-                **latest_node,
-                "repeat_runs_planned": int(repeat_runs),
-                "repeat_seed_stride": int(repeat_seed_stride),
-                "seed_list": [int(item.get("seed") or 0) for item in repeat_nodes],
-                "runs": repeat_nodes,
-            }
 
     payload["finished_at_utc"] = _utc_now_iso()
     payload["status"] = "completed" if all_success else "partially_failed"

@@ -3,9 +3,9 @@
 文件名：distribution_t_track_plan_adjustment_service.py
 文件职责：
 - 为 `fix-yj-1 -> P2-T1 / P3-M1` 生成 `T轨` 盘前修订结果；
-- 读取 baseline/default 计划、`distribution_risk_fact` 与龙虎榜到齐状态，生成 `final_candidate`；
-- 支持 `research_only / formal_candidate / formal_active` 三种使用边界；
-- 仅在 `formal_active` 时允许把 `default` 切到 `final`，其余边界保持 fail-closed 到 baseline。
+- 读取 baseline/历史兼容计划、`distribution_risk_fact` 与龙虎榜到齐状态，生成 `final`；
+- 正式语义只保留 `baseline -> final` 两层：baseline 保留原稿，final 表示今日最终计划；
+- 历史 `default` 只允许作为兼容读取来源，不再参与正式入口切换。
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
+    _resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "distribution_t_track_adjustment_report_v1"
@@ -91,12 +92,21 @@ def _normalize_adjustment_usage_boundary(value: str | None) -> DistributionAdjus
 
 def _resolve_baseline_paths(plan_dir: Path) -> tuple[Path | None, Path | None]:
     baseline = plan_dir / FORMAL_BASELINE_PLAN_FILE
-    default = plan_dir / FORMAL_DEFAULT_PLAN_FILE
     if baseline.exists():
         return baseline, None
-    if default.exists():
-        return default, baseline
+    legacy_formal = _resolve_existing_formal_team_plan_path(plan_dir)
+    if legacy_formal is not None:
+        return legacy_formal, baseline
     return None, baseline
+
+
+def _resolve_default_entry_paths(
+    *,
+    plan_dir: Path,
+    baseline_plan_path: str,
+) -> tuple[str, str]:
+    default_plan_file_path = (plan_dir / FORMAL_DEFAULT_PLAN_FILE).as_posix()
+    return default_plan_file_path, baseline_plan_path
 
 
 def _load_plan(path: Path | None) -> dict[str, Any] | None:
@@ -552,8 +562,11 @@ def generate_distribution_t_track_plan_adjustment(
         if baseline_copy_path is not None or baseline_source_path is not None
         else ""
     )
-    default_plan_file_path = (plan_dir / FORMAL_DEFAULT_PLAN_FILE).as_posix()
     final_plan_path = (plan_dir / FORMAL_FINAL_PLAN_FILE).as_posix()
+    default_plan_file_path, default_plan_path_after_apply = _resolve_default_entry_paths(
+        plan_dir=plan_dir,
+        baseline_plan_path=baseline_plan_path,
+    )
     adjustment_last = runtime_root_path / "distribution_plan_adjustment_last.json"
     adjustment_hist_dir = runtime_root_path / "distribution_plan_adjustment_history"
     history_stamp = utc_now_stamp()
@@ -584,7 +597,7 @@ def generate_distribution_t_track_plan_adjustment(
             as_of_date=plan_date,
             baseline_plan_path=baseline_plan_path,
             final_plan_path="",
-            default_plan_path_after_apply=baseline_plan_path,
+            default_plan_path_after_apply=default_plan_path_after_apply,
             adjustment_status="failed_closed_to_baseline",
             generated_at=generated_at,
             dragon_tiger_data_ready=bool(dragon_tiger.get("ready")),
@@ -614,7 +627,7 @@ def generate_distribution_t_track_plan_adjustment(
             "plan_paths": {
                 "baseline_plan_path": baseline_plan_path,
                 "final_plan_path": "",
-                "default_plan_path_after_apply": baseline_plan_path,
+                "default_plan_path_after_apply": default_plan_path_after_apply,
                 "default_plan_file_path": default_plan_file_path,
             },
             "dragon_tiger_readiness": dragon_tiger,
@@ -664,7 +677,7 @@ def generate_distribution_t_track_plan_adjustment(
             as_of_date=plan_date,
             baseline_plan_path=baseline_plan_path,
             final_plan_path="",
-            default_plan_path_after_apply=baseline_plan_path,
+            default_plan_path_after_apply=default_plan_path_after_apply,
             adjustment_status="failed_closed_to_baseline",
             generated_at=generated_at,
             dragon_tiger_data_ready=bool(dragon_tiger.get("ready")),
@@ -694,7 +707,7 @@ def generate_distribution_t_track_plan_adjustment(
             "plan_paths": {
                 "baseline_plan_path": baseline_plan_path,
                 "final_plan_path": "",
-                "default_plan_path_after_apply": baseline_plan_path,
+                "default_plan_path_after_apply": default_plan_path_after_apply,
                 "default_plan_file_path": default_plan_file_path,
             },
             "dragon_tiger_readiness": dragon_tiger,
@@ -724,8 +737,6 @@ def generate_distribution_t_track_plan_adjustment(
             }
             adjustment.metadata["distribution_risk_fact_snapshot_path"] = fact_snapshot_path
             payload["distribution_plan_adjustment"] = adjustment.to_dict()
-            if boundary_flags["apply_default_switch"]:
-                safe_write_json(Path(default_plan_file_path), baseline_plan)
             payload["artifacts"] = {
                 "last_path": adjustment_last.as_posix(),
                 "history_dir": adjustment_hist_dir.as_posix(),
@@ -746,29 +757,24 @@ def generate_distribution_t_track_plan_adjustment(
     adjusted_symbols = list(summary.get("adjusted_symbols") or [])
     no_adjustment_diagnostics = dict(summary.get("no_adjustment_diagnostics") or {})
     changed = bool(adjusted_symbols)
-    default_plan_path_after_apply = baseline_plan_path
     contract_issues = _attach_contract_validation(final_plan)
-    adjustment_status = (
-        "final_applied_formal"
-        if changed and boundary_flags["apply_default_switch"]
-        else "final_generated_research_only"
-        if changed
-        else "baseline_only"
+    adjustment_status = "final_applied_formal" if resolved_usage_boundary == "formal_active" else "final_generated_research_only"
+    written_final_plan_path = final_plan_path if changed else ""
+    effective_default_plan_path_after_apply = (
+        final_plan_path if resolved_usage_boundary == "formal_active" and changed else baseline_plan_path
     )
-    if changed and boundary_flags["apply_default_switch"]:
-        default_plan_path_after_apply = final_plan_path
+    if not changed:
+        adjustment_status = "baseline_only"
     if write and changed:
         safe_write_json(Path(final_plan_path), final_plan)
-        if boundary_flags["apply_default_switch"]:
-            safe_write_json(Path(default_plan_file_path), final_plan)
-    elif write and boundary_flags["apply_default_switch"]:
-        safe_write_json(Path(default_plan_file_path), baseline_plan)
+    if write and resolved_usage_boundary == "formal_active":
+        safe_write_json(Path(default_plan_file_path), final_plan if changed else baseline_plan)
 
     adjustment = DistributionPlanAdjustment(
         as_of_date=plan_date,
         baseline_plan_path=baseline_plan_path,
-        final_plan_path=final_plan_path if changed else "",
-        default_plan_path_after_apply=default_plan_path_after_apply,
+        final_plan_path=written_final_plan_path,
+        default_plan_path_after_apply=effective_default_plan_path_after_apply,
         adjustment_status=adjustment_status,
         generated_at=generated_at,
         dragon_tiger_data_ready=True,
@@ -797,7 +803,7 @@ def generate_distribution_t_track_plan_adjustment(
             "distribution_risk_fact_path": fact_path,
             "dragon_tiger_status": dragon_tiger,
             "baseline_source_role": "baseline" if baseline_copy_path is None else "default_fallback_copied_to_baseline",
-            "default_switch_applied": bool(changed and boundary_flags["apply_default_switch"]),
+            "default_switch_applied": bool(resolved_usage_boundary == "formal_active"),
             "default_plan_file_path": default_plan_file_path,
         },
     )
@@ -813,8 +819,8 @@ def generate_distribution_t_track_plan_adjustment(
         "usage_boundary": resolved_usage_boundary,
         "plan_paths": {
             "baseline_plan_path": baseline_plan_path,
-            "final_plan_path": final_plan_path if changed else "",
-            "default_plan_path_after_apply": default_plan_path_after_apply,
+            "final_plan_path": written_final_plan_path,
+            "default_plan_path_after_apply": effective_default_plan_path_after_apply,
             "default_plan_file_path": default_plan_file_path,
         },
         "dragon_tiger_readiness": dragon_tiger,

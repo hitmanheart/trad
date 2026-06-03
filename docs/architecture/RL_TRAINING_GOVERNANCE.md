@@ -307,6 +307,32 @@
   - 人话：
     - 这是“冒烟和候选输入验证”，不是业务训练。
 
+- 7）Optuna research-only 窄试点
+  - 入口：`tools/run_optuna_research_once.py`
+  - 周期：手动按需
+  - 正式身份：否（研究态参数搜索）
+  - 是否允许写正式冠军链：不允许
+  - 推荐容器：
+    - 最小验证：`app`
+    - 后续较重 research smoke：`scheduler_iofast`
+  - 当前业务意义：
+    - 复用现有 RL smoke 训练入口做最小 research-only 参数搜索；
+    - 只产出候选参数包、trial 摘要和研究态留痕；
+    - 不复活旧 `--generate-strategy / --hpo-config` 断链入口。
+  - 当前第一试点边界：
+    - 只允许读取 `config/hpo_config.json::param_space.ppo_train_config`
+    - 默认只开放 `learning_rate / batch_size / n_epochs`
+    - 默认研究隔离元数据固定包含：
+      - `schedule_mode=smoke`
+      - `registry_write_enabled=False`
+      - `disable_incumbent_continue=True`
+      - `training_release_lane=research_only`
+  - 当前产物路径：
+    - `runtime_data/experiments/optuna/...`
+    - `reports/research/optuna/...`
+  - 人话：
+    - 这是“研究态自动找候选训练参数”的外挂，不是正式周训，也不是新的 RL 正式训练家族。
+
 <a id="6-3-1-new-standard-precheck"></a>
 
 ### 6.3.1 new standard precheck
@@ -440,6 +466,29 @@
   - 不新增第二套正式 reward 主线；
   - 不让塑形信号压过主收益信号；
   - 后续若要调整，应先走隔离 `reward regression` 或诊断训练，再决定是否进入正式默认。
+
+### 9.2A algo_overrides 白名单纪律
+
+- 当前正式口径：
+  - training runtime 若显式传入 `algo_overrides`，正式允许的最小超参覆盖范围为：
+    - `gamma`
+    - `ent_coef`
+    - `learning_rate`
+    - `gae_lambda`
+    - `vf_coef`
+    - `max_grad_norm`
+    - `n_epochs`
+    - `n_steps`
+    - `batch_size`
+    - `clip_range`（PPO 专属）
+- 当前新增事实：
+  - 自当前 `Optuna research-only` 窄试点起，`n_epochs` 已进入受控 allowlist。
+- 当前纪律：
+  - 允许 research-only runner 或 training schedule 在白名单内做小步 override；
+  - 仍必须继续稳定留痕 `metadata.algo_override_contract / algo_overrides_requested / algo_overrides_effective / algo_cfg_effective`；
+  - 不允许把 research-only override 静默抬成正式默认训练配置。
+- 人话：
+  - 现在 research-only 参数搜索可以合法调 `n_epochs`，但仍只允许在白名单里小步调，不能借这个入口偷改正式主链默认值。
 
 ### 9.3 RL runtime 大文件治理边界
 

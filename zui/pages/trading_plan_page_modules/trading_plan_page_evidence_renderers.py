@@ -497,6 +497,7 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
         "shrink_by_low_bucket_p10": "该分数桶保守收益偏弱，所以额外缩仓",
         "boost_by_high_posterior": "Bayes 后验偏强，所以允许适度放大",
         "cap_by_volatility": "波动率过高，单票仓位被上限压回",
+        "learning_intent_governed_apply_guard_blocked": "原始学习意图没有直接放行，必须先经过正式控仓/预算/执行约束后才能落到最终仓位",
     }
     return mapping.get(key, key or "未知")
 
@@ -920,42 +921,81 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
 
 def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
+    def _rows_to_map(rows: Any) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if not isinstance(rows, list):
+            return out
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            key = str(row.get("字段") or "").strip()
+            if not key:
+                continue
+            out[key] = str(row.get("值") or "未知")
+        return out
+
     sheet = _build_position_sizing_reason_sheet(full_plan)
     st.markdown("### 📏 仓位原因解释")
-    st.caption("人话：这块回答今天为什么是这个单票仓位、Bayes/Kelly 为什么上或没上、后面还有哪些层继续把仓位压回去。")
+    st.caption("这块只解释今天最终仓位为什么是这样，不解释为什么选中这只股票。先看结论，再按需展开细节。")
     st.write(str(sheet.get("headline") or "今天没有可解释的仓位证据"))
 
-    if sheet.get("decision_rows"):
-        st.markdown("**今日最终结论**")
-        st.table(sheet.get("decision_rows"))
-    if sheet.get("auto_rows"):
-        st.markdown("**auto 模式怎么判的**")
-        st.table(sheet.get("auto_rows"))
-    if sheet.get("market_regime_rows"):
-        st.markdown("**市场仓位状态（facts-only）**")
-        st.caption("人话：这里只解释 PositionSizing 今天为什么给这个单票上限；它不是低置信 MarketEnv，也不是新增选股条件。")
-        st.table(sheet.get("market_regime_rows"))
-    if sheet.get("bayes_rows"):
-        st.markdown("**Bayes 门禁**")
-        st.table(sheet.get("bayes_rows"))
-    if sheet.get("governance_rows"):
-        st.markdown("**本周自动复评结果**")
-        st.table(sheet.get("governance_rows"))
-    if sheet.get("downstream_rows"):
-        st.markdown("**后面还有哪些层继续压仓**")
-        st.table(sheet.get("downstream_rows"))
+    decision_map = _rows_to_map(sheet.get("decision_rows"))
+    bayes_map = _rows_to_map(sheet.get("bayes_rows"))
+    governance_map = _rows_to_map(sheet.get("governance_rows"))
+    downstream_rows = sheet.get("downstream_rows") if isinstance(sheet.get("downstream_rows"), list) else []
+    downstream_layers = "、".join(
+        [str(row.get("层") or "").strip() for row in downstream_rows if isinstance(row, dict) and str(row.get("层") or "").strip()]
+    )
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric("最终模式", decision_map.get("实际模式", "未知"))
+    with c2:
+        st.metric("Bayes 门禁", bayes_map.get("Bayes 门禁状态", "未知"))
+    with c3:
+        st.metric("后续压仓层", str(len(downstream_rows)))
+
+    reason_line = decision_map.get("今日原因", "未知")
+    auto_status = governance_map.get("本周自动复评状态", "未知")
+    downstream_line = downstream_layers or "无"
+    st.write(f"今天仓位为什么这样定：{reason_line}")
+    st.write(f"本周自动复评：{auto_status}；后续仍可能继续压仓的层：{downstream_line}")
+
+    if sheet.get("decision_rows") or sheet.get("auto_rows") or sheet.get("market_regime_rows") or sheet.get("bayes_rows") or sheet.get("governance_rows") or downstream_rows:
+        with st.expander("查看规则判断与门禁细节", expanded=False):
+            if sheet.get("decision_rows"):
+                st.markdown("**今日最终结论**")
+                st.table(sheet.get("decision_rows"))
+            if sheet.get("auto_rows"):
+                st.markdown("**auto 模式怎么判的**")
+                st.table(sheet.get("auto_rows"))
+            if sheet.get("market_regime_rows"):
+                st.markdown("**市场仓位状态（facts-only）**")
+                st.caption("这里只解释 PositionSizing 今天为什么给这个单票上限，不代表新增选股条件。")
+                st.table(sheet.get("market_regime_rows"))
+            if sheet.get("bayes_rows"):
+                st.markdown("**Bayes 门禁**")
+                st.table(sheet.get("bayes_rows"))
+            if sheet.get("governance_rows"):
+                st.markdown("**本周自动复评结果**")
+                st.table(sheet.get("governance_rows"))
+            if downstream_rows:
+                st.markdown("**后面还有哪些层继续压仓**")
+                st.table(downstream_rows)
+
     if sheet.get("rl_signal_rows"):
-        st.markdown("**今天每条 RL 信号为什么是这个仓位**")
-        if sheet.get("rl_signal_summary_line"):
-            st.caption(str(sheet.get("rl_signal_summary_line") or ""))
-        st.table(sheet.get("rl_signal_rows"))
+        with st.expander("查看单票缩放与 RL 细节", expanded=False):
+            st.markdown("**今天每条 RL 信号为什么是这个仓位**")
+            if sheet.get("rl_signal_summary_line"):
+                st.caption(str(sheet.get("rl_signal_summary_line") or ""))
+            st.table(sheet.get("rl_signal_rows"))
     portfolio_context_guard = sheet.get("portfolio_context_guard") if isinstance(sheet.get("portfolio_context_guard"), dict) else {}
     step_c_shadow_readout = sheet.get("step_c_shadow_readout") if isinstance(sheet.get("step_c_shadow_readout"), dict) else {}
     if portfolio_context_guard or step_c_shadow_readout:
         st.caption("RL 输入边界 / Step C 局部 shadow 已迁往 `RL研究专项`，不再混在仓位原因解释里。")
     if sheet.get("per_symbol_rows"):
-        st.markdown("**单票缩放过程（最多 12 只）**")
-        st.table(sheet.get("per_symbol_rows"))
+        with st.expander("查看单票缩放过程（最多 12 只）", expanded=False):
+            st.table(sheet.get("per_symbol_rows"))
 
 
 

@@ -1,0 +1,221 @@
+"""
+文件路径：tests/unit/share/validation/test_pandera_report_adapter.py
+文件名：test_pandera_report_adapter.py
+文件职责：
+- 验证共享 Pandera 契约层的最小 PoC 行为；
+- 锁定统一验证入口对已注册 / 未注册 data_type 的保守接线语义；
+- 确保未安装 Pandera 时不会误伤正式交易链。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from share.types import ValidationIssue, ValidationReport, ValidationSeverity
+from share.validation.pandera_observability import append_pandera_readonly_alert, get_pandera_readonly_alerts_path
+from share.validation.pandera_report_adapter import validate_dataframe_contract, validate_feature_matrix_contract
+from share.validation.pandera_runtime import is_pandera_validation_enabled
+from zservices.validation.validation_service import UnifiedDataValidationService
+
+_HAS_PANDERA = importlib.util.find_spec("pandera") is not None
+
+
+def _stock_ohlcv_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "open": [10.0, 10.5],
+            "high": [10.8, 10.9],
+            "low": [9.9, 10.2],
+            "close": [10.4, 10.7],
+            "volume": [1000.0, 1200.0],
+        }
+    )
+
+
+def _fina_indicator_pit_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "symbol": ["000001.SZ", "000002.SZ"],
+            "pit_date": ["20240201", "20240201"],
+            "ann_date": ["20240131", "20240115"],
+            "end_date": ["20231231", "20231231"],
+        }
+    )
+
+
+def _invalid_report() -> ValidationReport:
+    return ValidationReport(
+        total_files=1,
+        passed_files=0,
+        warning_files=0,
+        error_files=1,
+        issues=[
+            ValidationIssue(
+                severity=ValidationSeverity.ERROR,
+                message="Pandera schema 校验失败：close",
+                file_path="",
+                details={"column": "close"},
+            )
+        ],
+        summary={"validator": "pandera"},
+    )
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_validate_dataframe_contract_accepts_valid_stock_ohlcv() -> None:
+    report = validate_dataframe_contract(_stock_ohlcv_df(), "stock_ohlcv")
+
+    assert report is not None
+    assert report.is_valid is True
+    assert report.error_files == 0
+    assert report.summary["validator"] == "pandera"
+    assert report.summary["contract_name"] == "stock_ohlcv"
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_validate_dataframe_contract_rejects_invalid_stock_ohlcv_volume_and_range() -> None:
+    df = _stock_ohlcv_df()
+    df.loc[0, "volume"] = -1.0
+    df.loc[1, "high"] = 10.6
+
+    report = validate_dataframe_contract(df, "stock_ohlcv")
+
+    assert report is not None
+    assert report.is_valid is False
+    assert report.error_files == 1
+    assert report.summary["contract_name"] == "stock_ohlcv"
+    assert len(report.issues) >= 1
+    assert any("Pandera schema 校验失败" in issue.message for issue in report.issues)
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_validate_dataframe_contract_rejects_future_ann_date_in_pit_snapshot() -> None:
+    df = _fina_indicator_pit_df()
+    df.loc[0, "ann_date"] = "20240202"
+
+    report = validate_dataframe_contract(df, "fina_indicator_pit")
+
+    assert report is not None
+    assert report.is_valid is False
+    assert report.error_files == 1
+    assert report.summary["contract_name"] == "fina_indicator_pit"
+    assert len(report.issues) >= 1
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_validate_feature_matrix_contract_accepts_numeric_feature_frame() -> None:
+    report = validate_feature_matrix_contract(
+        pd.DataFrame({"f1": [1.0, None], "f2": [2.0, 3.0]}),
+        ["f1", "f2"],
+    )
+
+    assert report is not None
+    assert report.is_valid is True
+    assert report.summary["contract_name"] == "stock_selection_feature_matrix"
+    assert report.summary["feature_count"] == 2
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_validate_feature_matrix_contract_rejects_non_numeric_feature_column() -> None:
+    report = validate_feature_matrix_contract(
+        pd.DataFrame({"f1": [1.0, 2.0], "f2": ["bad", "3.0"]}),
+        ["f1", "f2"],
+    )
+
+    assert report is not None
+    assert report.is_valid is False
+    assert report.summary["contract_name"] == "stock_selection_feature_matrix"
+    assert report.error_files == 1
+
+
+def test_validate_dataframe_contract_returns_none_when_pandera_support_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("share.validation.pandera_report_adapter.has_pandera_support", lambda: False)
+
+    report = validate_dataframe_contract(_stock_ohlcv_df(), "stock_ohlcv")
+
+    assert report is None
+
+
+def test_validate_dataframe_contract_returns_none_when_explicitly_disabled() -> None:
+    report = validate_dataframe_contract(_stock_ohlcv_df(), "stock_ohlcv", enabled=False)
+
+    assert report is None
+
+
+def test_is_pandera_validation_enabled_defaults_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TRAD_PANDERA_VALIDATION_ENABLED", raising=False)
+
+    assert is_pandera_validation_enabled() is True
+
+
+def test_is_pandera_validation_enabled_respects_env_false(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRAD_PANDERA_VALIDATION_ENABLED", "false")
+
+    assert is_pandera_validation_enabled() is False
+
+
+def test_append_pandera_readonly_alert_writes_jsonl(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+
+    out = append_pandera_readonly_alert(
+        source="demo.source",
+        data_type="stock_ohlcv",
+        contract_name="stock_ohlcv",
+        report=_invalid_report(),
+        extra={"demo": True},
+        runtime_root=runtime_root,
+    )
+
+    assert out is not None
+    path = get_pandera_readonly_alerts_path(runtime_root=runtime_root)
+    lines = path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["mode"] == "readonly_warning"
+    assert payload["source"] == "demo.source"
+    assert payload["data_type"] == "stock_ohlcv"
+    assert payload["contract_name"] == "stock_ohlcv"
+    assert payload["extra"]["demo"] is True
+
+
+def test_unified_validation_service_keeps_unregistered_data_type_on_legacy_pass_path() -> None:
+    service = UnifiedDataValidationService()
+
+    report = service.validate_dataframe(_stock_ohlcv_df(), "stock")
+
+    assert report.is_valid is True
+    assert report.error_files == 0
+    assert report.summary == {}
+
+
+def test_unified_validation_service_can_disable_pandera_per_call() -> None:
+    service = UnifiedDataValidationService()
+    df = _stock_ohlcv_df()
+    df.loc[0, "volume"] = -1.0
+
+    report = service.validate_dataframe(df, "stock_ohlcv", pandera_enabled=False)
+
+    assert report.is_valid is True
+    assert report.error_files == 0
+    assert report.summary == {}
+
+
+@pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
+def test_unified_validation_service_uses_pandera_for_registered_data_type() -> None:
+    service = UnifiedDataValidationService()
+    df = _stock_ohlcv_df()
+    df.loc[0, "volume"] = -1.0
+
+    report = service.validate_dataframe(df, "stock_ohlcv")
+
+    assert report.is_valid is False
+    assert report.error_files == 1
+    assert report.summary["validator"] == "pandera"
+    assert report.summary["contract_name"] == "stock_ohlcv"

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 from zservices.market_env.model_feature_contract import MARKET_ENV_ACTIVE_FEATURE_PROFILE, get_market_env_model_feature_names
 
 MARKET_ENV_DAILY_FACTS_SCHEMA_VERSION = "market_env_daily_facts_v2"
@@ -34,6 +36,8 @@ MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
     "market_env_prediction_source",
     "market_env_probability_distribution_json",
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:
@@ -106,10 +110,69 @@ def _build_active_context_from_pointer_payload(pointer_payload: dict[str, Any]) 
     }
 
 
+def _log_index_ohlcv_pandera_validation_result(
+    data: pd.DataFrame,
+    *,
+    enabled: bool | None = None,
+) -> None:
+    report = validate_dataframe_contract(
+        data,
+        "stock_ohlcv",
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return
+    report_path = append_pandera_readonly_alert(
+        source="zservices.market_env.daily_facts_runtime",
+        data_type="stock_ohlcv",
+        contract_name="stock_ohlcv",
+        report=report,
+        extra={"module": "market_env_daily_facts"},
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    logger.warning(
+        "market_env index daily OHLCV Pandera 契约校验发现问题，但当前保持只读告警 [errors=%s, preview=%s, report_path=%s]",
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
+
+
+def _log_market_env_daily_facts_pandera_validation_result(
+    data: pd.DataFrame,
+    *,
+    enabled: bool | None = None,
+) -> None:
+    report = validate_dataframe_contract(
+        data,
+        "market_env_daily_facts",
+        enabled=enabled,
+    )
+    if report is None or report.is_valid:
+        return
+    report_path = append_pandera_readonly_alert(
+        source="zservices.market_env.daily_facts_runtime",
+        data_type="market_env_daily_facts",
+        contract_name="market_env_daily_facts",
+        report=report,
+        extra={"module": "market_env_daily_facts_output"},
+    )
+    messages = [str(getattr(issue, "message", "")).strip() for issue in report.issues[:5]]
+    preview = "; ".join(msg for msg in messages if msg) or "unknown validation error"
+    logger.warning(
+        "market_env daily facts Pandera 契约校验发现问题，但当前保持只读告警 [errors=%s, preview=%s, report_path=%s]",
+        int(report.error_files),
+        preview,
+        str(report_path or ""),
+    )
+
+
 def _sanitize_index_daily_ohlcv_frame(
     frame: pd.DataFrame,
     *,
     date_column: str = "date",
+    pandera_enabled: bool | None = None,
 ) -> pd.DataFrame:
     work = frame.copy()
     if date_column not in work.columns:
@@ -141,15 +204,25 @@ def _sanitize_index_daily_ohlcv_frame(
             finite_mask &= high >= low
         work = work.loc[finite_mask].copy()
     work = work.sort_values(date_column).reset_index(drop=True)
+    _log_index_ohlcv_pandera_validation_result(work, enabled=pandera_enabled)
     return work
 
 
-def _load_index_daily_csv(symbol: str, *, as_of_date: str | None = None) -> pd.DataFrame:
+def _load_index_daily_csv(
+    symbol: str,
+    *,
+    as_of_date: str | None = None,
+    pandera_enabled: bool | None = None,
+) -> pd.DataFrame:
     path = Path("trad_data") / "unified" / "raw" / "index" / "daily" / f"{symbol}_daily.csv"
     if not path.exists():
         raise FileNotFoundError(f"index daily csv not found: {path}")
     df = pd.read_csv(path)
-    df = _sanitize_index_daily_ohlcv_frame(df, date_column="date")
+    df = _sanitize_index_daily_ohlcv_frame(
+        df,
+        date_column="date",
+        pandera_enabled=pandera_enabled,
+    )
     if as_of_date:
         df = df[df["date"] <= pd.Timestamp(str(as_of_date))].reset_index(drop=True)
     return df
@@ -429,6 +502,7 @@ def refresh_market_env_daily_facts_for_model(
     model_feature_profile: str,
     model_feature_count: int,
     pointer_path: str | Path | None = None,
+    pandera_enabled: bool | None = None,
 ) -> dict[str, Any]:
     from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 
@@ -578,6 +652,7 @@ def refresh_market_env_daily_facts_for_model(
         coverage_ready = bool(actual_trade_date_max) and (
             not str(target_trade_date_max or "") or str(actual_trade_date_max) >= str(target_trade_date_max)
         )
+        _log_market_env_daily_facts_pandera_validation_result(frame, enabled=pandera_enabled)
         out_path = MARKET_ENV_DAILY_FACTS_DIR / f"market_env_daily_facts__{symbol}__{model_version_id}.csv"
         frame.to_csv(out_path, index=False, encoding="utf-8")
         files_by_index_symbol[str(symbol)] = {
@@ -749,6 +824,7 @@ def write_market_env_daily_facts_artifacts(
     model_feature_profile: str,
     model_feature_count: int,
     pointer_path: str | Path | None = None,
+    pandera_enabled: bool | None = None,
 ) -> dict[str, Any]:
     return refresh_market_env_daily_facts_for_model(
         model_version_id=str(model_version_id),
@@ -759,6 +835,7 @@ def write_market_env_daily_facts_artifacts(
         model_feature_profile=str(model_feature_profile),
         model_feature_count=int(model_feature_count),
         pointer_path=pointer_path,
+        pandera_enabled=pandera_enabled,
     )
 
 

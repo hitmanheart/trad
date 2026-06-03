@@ -15,7 +15,10 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from zservices.trading.trading_plan_generation_shared import FORMAL_DEFAULT_PLAN_FILE
+from zservices.trading.trading_plan_generation_shared import (
+    _formal_team_plan_file_candidates,
+    _resolve_existing_formal_team_plan_path,
+)
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .defaults import (
@@ -257,28 +260,29 @@ class DataUpdateSchedulerSelectionMixin:
                 pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
-            default_plan_path = os.path.join(plan_dir, FORMAL_DEFAULT_PLAN_FILE)
-            if not os.path.exists(default_plan_path):
-                msg = f"missing {FORMAL_DEFAULT_PLAN_FILE}: {default_plan_path}"
+            formal_plan_path = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            if formal_plan_path is None:
+                msg = f"missing formal_team_plan: {plan_dir}"
                 logger.error(f"[{trace_id}] {msg}")
-                task.error_message = "missing_trading_plan_default"
+                task.error_message = "missing_formal_team_plan"
                 task.metadata["signal_generation"] = {
                     "generated": False,
-                    "reason": "missing_trading_plan_default",
-                    "plan_path": str(default_plan_path).replace("\\", "/"),
+                    "reason": "missing_formal_team_plan",
+                    "plan_dir": str(plan_dir).replace("\\", "/"),
                 }
                 return False
 
             try:
-                with open(default_plan_path, encoding="utf-8") as f:
-                    default_plan = json.load(f)
+                with open(formal_plan_path, encoding="utf-8") as f:
+                    formal_plan = json.load(f)
             except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
-                msg = f"load {FORMAL_DEFAULT_PLAN_FILE} failed: {exc}"
+                msg = f"load formal_team_plan failed: {exc}"
                 logger.error(f"[{trace_id}] {msg}", exc_info=True)
-                task.error_message = "load_trading_plan_default_failed"
+                task.error_message = "load_formal_team_plan_failed"
                 task.metadata["signal_generation"] = {
                     "generated": False,
-                    "reason": "load_trading_plan_default_failed",
+                    "reason": "load_formal_team_plan_failed",
+                    "plan_path": str(formal_plan_path).replace("\\", "/"),
                 }
                 return False
 
@@ -297,7 +301,7 @@ class DataUpdateSchedulerSelectionMixin:
                     analysis_date=str(as_of_date),
                 )
 
-            signals_df = _signals_df_from_plan(default_plan)
+            signals_df = _signals_df_from_plan(formal_plan)
             selected_symbols = (
                 [str(s) for s in signals_df["symbol"].tolist()]
                 if "symbol" in signals_df.columns
@@ -327,7 +331,7 @@ class DataUpdateSchedulerSelectionMixin:
                 for name in sorted(os.listdir(plan_dir)):
                     if not (name.startswith("trading_plan_") and name.endswith(".json")):
                         continue
-                    if name == FORMAL_DEFAULT_PLAN_FILE:
+                    if name in _formal_team_plan_file_candidates(include_baseline=True):
                         continue
                     if name.startswith("trading_plan_baseline_") or name.startswith(
                         "trading_plan_governed_"

@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V5_NO_RSI_5D_CHANGE_SHADOW,
@@ -1182,6 +1183,272 @@ def test_market_env_daily_facts_parses_mixed_timestamp_like_index_dates() -> Non
         "2026-04-29",
         "2026-04-30",
     ]
+
+
+def test_market_env_daily_facts_pandera_validation_is_readonly_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+
+    frame = pd.DataFrame(
+        {
+            "date": ["2026-04-17", "2026-04-18"],
+            "open": [1.0, 2.0],
+            "high": [1.1, 2.1],
+            "low": [0.9, 1.9],
+            "close": [1.0, 2.0],
+            "volume": [100.0, 200.0],
+        }
+    )
+
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.validate_dataframe_contract",
+        lambda data, data_type, enabled=None: ValidationReport(
+            total_files=1,
+            passed_files=0,
+            warning_files=0,
+            error_files=1,
+            issues=[
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="Pandera schema 校验失败：close",
+                    file_path="",
+                    details={"data_type": data_type, "enabled": enabled},
+                )
+            ],
+            summary={"validator": "pandera"},
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    caplog.set_level("WARNING")
+    out = _sanitize_index_daily_ohlcv_frame(frame, date_column="date")
+
+    assert len(out) == 2
+    assert "只读告警" in caplog.text
+    assert "runtime_data/tmp/pandera_readonly_alerts.jsonl" in caplog.text
+
+
+def test_market_env_daily_facts_can_disable_pandera_validation_per_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame
+
+    frame = pd.DataFrame(
+        {
+            "date": ["2026-04-17", "2026-04-18"],
+            "open": [1.0, 2.0],
+            "high": [1.1, 2.1],
+            "low": [0.9, 1.9],
+            "close": [1.0, 2.0],
+            "volume": [100.0, 200.0],
+        }
+    )
+
+    calls: list[bool | None] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        calls.append(enabled)
+        return None
+
+    monkeypatch.setattr("zservices.market_env.daily_facts_runtime.validate_dataframe_contract", _fake_validate)
+
+    out = _sanitize_index_daily_ohlcv_frame(
+        frame,
+        date_column="date",
+        pandera_enabled=False,
+    )
+
+    assert len(out) == 2
+    assert calls == [False]
+
+
+def test_market_env_daily_facts_output_pandera_validation_is_readonly_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import zservices.market_env.daily_facts_runtime as mod
+
+    monkeypatch.chdir(tmp_path)
+
+    class _FakeService:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def load_model(self, *args, **kwargs) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _FakeService,
+    )
+    monkeypatch.setattr(mod, "_load_pointer_payload", lambda pointer_path=None: {})
+    monkeypatch.setattr(
+        mod,
+        "_load_index_daily_csv",
+        lambda symbol, as_of_date=None: pd.DataFrame(
+            {
+                "date": ["2026-04-01", "2026-04-02"],
+                "open": [1.0, 1.1],
+                "high": [1.1, 1.2],
+                "low": [0.9, 1.0],
+                "close": [1.0, 1.1],
+                "volume": [1000.0, 1100.0],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-04-01", "2026-04-02"],
+                "market_env_model_version_id": ["demo", "demo"],
+                "market_env_confidence": [0.6, 0.7],
+                "market_env_confidence_semantics": ["direction_volatility_axis_combined"] * 2,
+                "market_env_legacy_cross_axis_confidence": [0.6, 0.7],
+                "market_env_direction_confidence": [0.5, 0.6],
+                "market_env_direction_top2_margin": [0.3, 0.4],
+                "market_env_volatility_confidence": [0.5, 0.6],
+                "market_env_volatility_top2_margin": [0.2, 0.3],
+                "market_env_axis_combined_state": ["trend_up+low_volatility"] * 2,
+                "market_env_axis_combined_confidence": [0.6, 0.7],
+                "market_env_axis_combined_margin": [0.2, 0.3],
+                "market_env_axis_uncertain_flag": [0.0, 0.0],
+                "market_env_prediction_source": ["model_predict_proba"] * 2,
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
+                "market_trend_direction": ["trend_up"] * 2,
+                "market_trend_strength": [0.4, 0.5],
+                "market_volatility_state": ["low_volatility"] * 2,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.validate_dataframe_contract",
+        lambda data, data_type, enabled=None: ValidationReport(
+            total_files=1,
+            passed_files=0,
+            warning_files=0,
+            error_files=1,
+            issues=[
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message="Pandera schema 校验失败：market_env_probability_distribution_json",
+                    file_path="",
+                    details={"data_type": data_type, "enabled": enabled},
+                )
+            ],
+            summary={"validator": "pandera"},
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.market_env.daily_facts_runtime.append_pandera_readonly_alert",
+        lambda **kwargs: "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+    )
+
+    caplog.set_level("WARNING")
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="market_env_v_test",
+        model_path="models/registry/models/market_env_v_test.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-04-02",
+        lookback_days=120,
+        model_feature_profile="index_core_v5",
+        model_feature_count=16,
+    )
+
+    assert out["status"] == "ready"
+    assert "只读告警" in caplog.text
+    assert "runtime_data/tmp/pandera_readonly_alerts.jsonl" in caplog.text
+
+
+def test_market_env_daily_facts_output_can_disable_pandera_validation_per_call(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zservices.market_env.daily_facts_runtime as mod
+
+    monkeypatch.chdir(tmp_path)
+
+    class _FakeService:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def load_model(self, *args, **kwargs) -> bool:
+            return True
+
+    monkeypatch.setattr(
+        "zservices.market_env.market_env_judge_service.MarketEnvJudgeService",
+        _FakeService,
+    )
+    monkeypatch.setattr(mod, "_load_pointer_payload", lambda pointer_path=None: {})
+    monkeypatch.setattr(
+        mod,
+        "_load_index_daily_csv",
+        lambda symbol, as_of_date=None: pd.DataFrame(
+            {
+                "date": ["2026-04-01", "2026-04-02"],
+                "open": [1.0, 1.1],
+                "high": [1.1, 1.2],
+                "low": [0.9, 1.0],
+                "close": [1.0, 1.1],
+                "volume": [1000.0, 1100.0],
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "build_market_env_daily_facts_frame",
+        lambda **kwargs: pd.DataFrame(
+            {
+                "trade_date": ["2026-04-01", "2026-04-02"],
+                "market_env_model_version_id": ["demo", "demo"],
+                "market_env_confidence": [0.6, 0.7],
+                "market_env_confidence_semantics": ["direction_volatility_axis_combined"] * 2,
+                "market_env_legacy_cross_axis_confidence": [0.6, 0.7],
+                "market_env_direction_confidence": [0.5, 0.6],
+                "market_env_direction_top2_margin": [0.3, 0.4],
+                "market_env_volatility_confidence": [0.5, 0.6],
+                "market_env_volatility_top2_margin": [0.2, 0.3],
+                "market_env_axis_combined_state": ["trend_up+low_volatility"] * 2,
+                "market_env_axis_combined_confidence": [0.6, 0.7],
+                "market_env_axis_combined_margin": [0.2, 0.3],
+                "market_env_axis_uncertain_flag": [0.0, 0.0],
+                "market_env_prediction_source": ["model_predict_proba"] * 2,
+                "market_env_probability_distribution_json": [_MARKET_ENV_PROBABILITY_JSON] * 2,
+                "market_trend_direction": ["trend_up"] * 2,
+                "market_trend_strength": [0.4, 0.5],
+                "market_volatility_state": ["low_volatility"] * 2,
+            }
+        ),
+    )
+
+    calls: list[bool | None] = []
+
+    def _fake_validate(data: pd.DataFrame, data_type: str, enabled: bool | None = None) -> ValidationReport | None:
+        calls.append(enabled)
+        return None
+
+    monkeypatch.setattr("zservices.market_env.daily_facts_runtime.validate_dataframe_contract", _fake_validate)
+
+    out = mod.refresh_market_env_daily_facts_for_model(
+        model_version_id="market_env_v_test",
+        model_path="models/registry/models/market_env_v_test.pkl",
+        index_symbols=["000001.SH"],
+        as_of_date="2026-04-02",
+        lookback_days=120,
+        model_feature_profile="index_core_v5",
+        model_feature_count=16,
+        pandera_enabled=False,
+    )
+
+    assert out["status"] == "ready"
+    assert calls[-1] is False
 
 
 def test_market_env_training_runtime_forwards_candidate_pointer_path(tmp_path: Path, monkeypatch) -> None:

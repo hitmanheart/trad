@@ -45,12 +45,26 @@ class SchedulerWorkflowFactory:
             self._host.pending_workflow_tasks = pending
         return pending
 
-    def create_daily_workflow(self) -> None:
+    def create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str:
         logger.info("=" * 60)
         logger.info("创建每日工作流DAG任务链")
         logger.info("=" * 60)
 
-        workflow_id = f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        effective_as_of_date = (
+            str(as_of_date).strip()
+            if isinstance(as_of_date, str) and str(as_of_date).strip()
+            else datetime.date.today().isoformat()
+        )
+        workflow_id = (
+            str(workflow_id).strip()
+            if isinstance(workflow_id, str) and str(workflow_id).strip()
+            else f"daily_workflow_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        )
 
         task_data_collection = DataUpdateTask(
             task_id=f"{workflow_id}_data_collection",
@@ -63,6 +77,7 @@ class SchedulerWorkflowFactory:
                 "step_name": "数据采集",
                 "estimated_duration_minutes": 10,
                 "download_mode": "daily",
+                "date": effective_as_of_date,
             },
             depends_on=[],
             dependent_tasks=[],
@@ -81,7 +96,7 @@ class SchedulerWorkflowFactory:
                 "facts_refresh_only": True,
                 "market_env_lookback_days": 120,
                 "index_universe": ["000300.SH", "000905.SH", "000001.SH", "000852.SH"],
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "training_chain_source": "daily_workflow_market_env_daily_facts",
             },
             depends_on=[task_data_collection.task_id],
@@ -98,7 +113,7 @@ class SchedulerWorkflowFactory:
                 "step": 21,
                 "step_name": "历史相似环境检索",
                 "estimated_duration_minutes": 1,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "index_symbol": "000001.SH",
                 "top_k": 5,
             },
@@ -132,7 +147,7 @@ class SchedulerWorkflowFactory:
                 "step": 5,
                 "step_name": "智能选股",
                 "estimated_duration_minutes": 5,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "max_selections": 20,
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "max_selections_by_trader": {
@@ -168,7 +183,7 @@ class SchedulerWorkflowFactory:
                 "step": 6,
                 "step_name": "Trader计划导出",
                 "estimated_duration_minutes": 5,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "plan_output_root": "reports/trader_plans",
                 "plan_generation": {"mode": "force_regenerate"},
                 "trade_executability_snapshot_gate_enabled": True,
@@ -188,7 +203,7 @@ class SchedulerWorkflowFactory:
                 "step": 61,
                 "step_name": "每日交易简报",
                 "estimated_duration_minutes": 1,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "top_n": 3,
             },
             depends_on=[task_trader_plan.task_id],
@@ -205,7 +220,7 @@ class SchedulerWorkflowFactory:
                 "step": 7,
                 "step_name": "D1/D2证据链护栏",
                 "estimated_duration_minutes": 1,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "plan_root": "reports/trader_plans",
                 "offline_eval_last": "runtime_data/trading_plan_offline_eval_last.json",
             },
@@ -223,7 +238,7 @@ class SchedulerWorkflowFactory:
                 "step": 8,
                 "step_name": "信号导出(基于计划)",
                 "estimated_duration_minutes": 5,
-                "as_of_date": datetime.date.today().isoformat(),
+                "as_of_date": effective_as_of_date,
                 "plan_output_root": "reports/trader_plans",
                 "output_path": "runtime_data/daily_signals",
             },
@@ -268,6 +283,7 @@ class SchedulerWorkflowFactory:
         logger.info("  - 任务7: D1/D2证据链护栏 [依赖: Trader计划导出]")
         logger.info("  - 任务8: 信号导出(基于计划) [依赖: D1/D2证据链护栏]")
         logger.info("=" * 60)
+        return workflow_id
 
     def create_training_schedule_tasks(
         self,

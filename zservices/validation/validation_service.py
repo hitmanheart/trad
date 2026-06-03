@@ -9,6 +9,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
 from share.interfaces.i_unified_data_validation_service import (
     IUnifiedDataValidationService,
     ValidationRule,
@@ -19,6 +21,7 @@ from share.interfaces.i_validation_framework import (
     ValidationReport,
 )
 from share.types import ValidationSeverity
+from share.validation import validate_dataframe_contract
 
 
 class UnifiedDataValidationService(IUnifiedDataValidationService):
@@ -70,6 +73,15 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                     )
                 )
                 return ValidationReport(1, 0, 0, 1, issues, 0.0)
+
+            if isinstance(data, pd.DataFrame):
+                pandera_report = validate_dataframe_contract(
+                    data,
+                    data_type,
+                    enabled=kwargs.get("pandera_enabled"),
+                )
+                if pandera_report is not None:
+                    return pandera_report
 
             return ValidationReport(1, 1, 0, 0, issues, 0.0)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
