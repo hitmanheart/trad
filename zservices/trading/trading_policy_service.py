@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/trading_policy_service.py
 文件名：trading_policy_service.py
-主要功能/职责：TradingPolicy（赚钱语义基线）——将“现金比例/最大换手/入场阈值/止盈分批卖”等约束统一为可回放、可审计的 policy，
+主要功能/职责：TradingPolicy（赚钱语义基线）——将“现金比例/最大换手/止盈分批卖/止损分级减仓”等约束统一为可回放、可审计的 policy，
 并输出 facts-only 证据到 trading_plan.diagnostics.trading_policy（默认仅对 default/team plan 生效）。
 """
 
@@ -829,13 +829,13 @@ def _build_continuation_policy_v1(
         ),
         "status": "ready",
         "as_of_date": str(as_of_date or ""),
-        "used_for_behavior": True,
-        "no_behavior_change": False,
+        "used_for_behavior": False,
+        "no_behavior_change": True,
         "research_only": False,
-        "formal_use_allowed": True,
-        "formal_use_scope": CONTINUATION_POLICY_FORMAL_USE_SCOPE,
+        "formal_use_allowed": False,
+        "formal_use_scope": CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE,
         "protected_behavior_scope": {
-            "allowed": ["take_profit_slowdown_for_strong_confirmed_held_symbols"],
+            "allowed": [],
             "forbidden": [
                 "new_buy",
                 "increase_position",
@@ -956,6 +956,7 @@ def _build_continuation_policy_v1(
             tier=tier,
             take_profit_slowdown_signal=take_profit_slowdown,
         )
+        candidate_formal_behavior_eligible = bool(formal_behavior_eligible)
         out["per_symbol"][sym] = {
             "symbol": str(sym),
             "hold_extension_policy_signal": bool(hold_extension),
@@ -966,10 +967,12 @@ def _build_continuation_policy_v1(
             "continuation_policy_tier": str(tier),
             "continuation_policy_tier_label": str(tier_label),
             "continuation_policy_tier_thresholds": dict(tier_thresholds or {}),
-            "formal_behavior_eligible": bool(formal_behavior_eligible),
-            "formal_behavior_scope": (
+            "formal_behavior_eligible": False,
+            "formal_behavior_scope": CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE,
+            "candidate_formal_behavior_eligible": bool(candidate_formal_behavior_eligible),
+            "candidate_formal_behavior_scope": (
                 CONTINUATION_POLICY_TAKE_PROFIT_SCOPE
-                if formal_behavior_eligible
+                if candidate_formal_behavior_eligible
                 else CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE
             ),
             # Legacy names retained for existing UI/research consumers.
@@ -1244,9 +1247,12 @@ def apply_trading_policy(
             continue
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
 
-    # Build desired target weights: hold-by-default for current holdings, overlay accepted targets.
+    # Build desired target weights:
+    # - missing held rows may still carry forward;
+    # - explicit upstream exits (sell or target_position=0) must not be re-grown by account-level carry-forward;
+    # - entry threshold remains diagnostics-only so formal behavior preserves upstream new-buy intent.
     desired: dict[str, float] = dict(cur_w)
-    entry_rejected = 0
+    entry_threshold_candidate_reject_symbols: list[str] = []
     explicit_force_sell_symbols: set[str] = set()
     for sym, meta in (signals or {}).items():
         s = _safe_str(sym)
@@ -1256,7 +1262,8 @@ def apply_trading_policy(
         raw_tp = _safe_float((row or {}).get("target_position"), 0.0)
         signal_action = _safe_str((row or {}).get("signal_action"), "").lower()
         is_held = s in cur_w and cur_w.get(s, 0.0) > 0.0
-        if signal_action == "sell":
+        explicit_target_zero = bool("target_position" in row and raw_tp <= 0.0)
+        if signal_action == "sell" or (is_held and explicit_target_zero):
             desired[s] = 0.0
             explicit_force_sell_symbols.add(str(s))
             continue
@@ -1265,8 +1272,7 @@ def apply_trading_policy(
 
         cand_score = float(scores.get(s, 0.0))
         if (not is_held) and cand_score < entry_threshold:
-            entry_rejected += 1
-            continue
+            entry_threshold_candidate_reject_symbols.append(str(s))
 
         desired[s] = float(raw_tp)
 
@@ -1276,8 +1282,18 @@ def apply_trading_policy(
         float(entry_threshold_raw) > float(POLICY_ENTRY_SCORE_CEILING) + 1e-12
     )
     out_diag["thresholds"]["entry_threshold_effective"] = float(entry_threshold)
+    out_diag["thresholds"]["entry_threshold_behavior"] = {
+        "status": "diagnostic_only",
+        "reason": "formal_behavior_retired",
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "candidate_reject_count": int(len(entry_threshold_candidate_reject_symbols)),
+        "candidate_reject_symbols": sorted(entry_threshold_candidate_reject_symbols),
+    }
     out_diag["effects"] = {
-        "entry_rejected": int(entry_rejected),
+        "entry_rejected": 0,
+        "entry_threshold_candidate_rejected": int(len(entry_threshold_candidate_reject_symbols)),
+        "entry_threshold_candidate_reject_symbols": sorted(entry_threshold_candidate_reject_symbols),
         "held_symbols": int(len(cur_w)),
         "signal_symbols": int(len(signals)),
     }
@@ -1290,11 +1306,11 @@ def apply_trading_policy(
     for sym in list(desired.keys()):
         desired[sym] = float(min(float(desired.get(sym, 0.0)), float(max_pos)))
 
-    # Take-profit ladder (rule-based).
+    # Take-profit ladder is diagnostics-only: preserve candidate readback, but do
+    # not let the account layer rewrite held winners via a generic sell-wins rule.
     missing_cost = 0
-    tp_applied = 0
-    tp_slowdown_applied = 0
-    tp_slowdown_symbols: list[str] = []
+    tp_candidate_reduce_symbols: list[str] = []
+    tp_candidate_slowdown_symbols: list[str] = []
     cp_map = cost_price_by_symbol or {}
     for sym, cur_weight in cur_w.items():
         if not params.take_profit_ladder:
@@ -1327,12 +1343,15 @@ def apply_trading_policy(
                 continuation_row.get("take_profit_slowdown_shadow"),
             )
         )
-        formal_behavior_eligible = bool(
+        candidate_formal_behavior_eligible = bool(
             continuation_row.get(
-                "formal_behavior_eligible",
-                _is_continuation_take_profit_slowdown_eligible(
-                    tier=continuation_tier,
-                    take_profit_slowdown_signal=take_profit_slowdown_signal,
+                "candidate_formal_behavior_eligible",
+                continuation_row.get(
+                    "formal_behavior_eligible",
+                    _is_continuation_take_profit_slowdown_eligible(
+                        tier=continuation_tier,
+                        take_profit_slowdown_signal=take_profit_slowdown_signal,
+                    ),
                 ),
             )
         )
@@ -1340,22 +1359,34 @@ def apply_trading_policy(
         if (
             continuation_tier == CONTINUATION_POLICY_STRONG_TIER
             and take_profit_slowdown_signal
-            and formal_behavior_eligible
+            and candidate_formal_behavior_eligible
         ):
             best_sf_effective = float(max(0.0, min(best_sf, best_sf * 0.5)))
         desired_target = float(desired.get(sym, cur_weight))
         reduced = float(cur_weight) * float(max(0.0, 1.0 - best_sf_effective))
         if reduced < desired_target - 1e-12:
-            desired[sym] = float(max(0.0, reduced))
-            tp_applied += 1
+            tp_candidate_reduce_symbols.append(str(sym))
             if best_sf_effective < best_sf - 1e-12:
-                tp_slowdown_applied += 1
-                tp_slowdown_symbols.append(str(sym))
+                tp_candidate_slowdown_symbols.append(str(sym))
 
-    out_diag["effects"]["take_profit_applied_symbols"] = int(tp_applied)
+    out_diag["thresholds"]["take_profit_ladder_behavior"] = {
+        "status": "diagnostic_only",
+        "reason": "formal_behavior_retired",
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "candidate_reduce_symbols": sorted(tp_candidate_reduce_symbols),
+        "candidate_reduce_count": int(len(tp_candidate_reduce_symbols)),
+        "candidate_slowdown_symbols": sorted(tp_candidate_slowdown_symbols),
+        "candidate_slowdown_count": int(len(tp_candidate_slowdown_symbols)),
+    }
+    out_diag["effects"]["take_profit_applied_symbols"] = 0
     out_diag["effects"]["take_profit_missing_cost_price_symbols"] = int(missing_cost)
-    out_diag["effects"]["take_profit_slowdown_applied_symbols"] = int(tp_slowdown_applied)
-    out_diag["effects"]["take_profit_slowdown_symbol_list"] = sorted(tp_slowdown_symbols)
+    out_diag["effects"]["take_profit_candidate_reduced_symbols"] = sorted(tp_candidate_reduce_symbols)
+    out_diag["effects"]["take_profit_candidate_reduced_count"] = int(len(tp_candidate_reduce_symbols))
+    out_diag["effects"]["take_profit_slowdown_applied_symbols"] = 0
+    out_diag["effects"]["take_profit_slowdown_symbol_list"] = []
+    out_diag["effects"]["take_profit_slowdown_candidate_symbols"] = sorted(tp_candidate_slowdown_symbols)
+    out_diag["effects"]["take_profit_slowdown_candidate_count"] = int(len(tp_candidate_slowdown_symbols))
 
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
@@ -1517,20 +1548,22 @@ def apply_trading_policy(
         "risk_level": str(params.risk_level),
         "extra_gross_exposure_cap": float(reserve_release_extra_cap),
         "extra_gross_exposure_applied": 0.0,
+        "extra_gross_exposure_candidate": 0.0,
         "min_score": float(reserve_release_min_score),
         "min_buy_signals": int(reserve_release_min_buy_signals),
         "best_buy_score": float(best_buy_score),
         "qualified_buy_signals": int(qualified_buy_signals),
+        "used_for_behavior": False,
+        "no_behavior_change": True,
     }
     if reserve_release_extra_cap <= 1e-12:
         reserve_release_diag["reason"] = "risk_level_not_allowed"
     elif qualified_buy_signals < reserve_release_min_buy_signals:
         reserve_release_diag["reason"] = "not_enough_high_quality_buy_signals"
     else:
-        reserve_release_extra = float(reserve_release_extra_cap)
-        reserve_release_diag["status"] = "applied"
-        reserve_release_diag["reason"] = "high_quality_buy_signals_release_cash_buffer"
-        reserve_release_diag["extra_gross_exposure_applied"] = float(reserve_release_extra)
+        reserve_release_diag["status"] = "diagnostic_only"
+        reserve_release_diag["reason"] = "formal_behavior_retired"
+        reserve_release_diag["extra_gross_exposure_candidate"] = float(reserve_release_extra_cap)
 
     cash_floor_cap = float(max(0.0, 1.0 - float(target_cash_ratio_effective) + float(reserve_release_extra)))
     risk_exposure_cap = float(min(1.0, float(exposure_cap_by_risk) + float(reserve_release_extra)))

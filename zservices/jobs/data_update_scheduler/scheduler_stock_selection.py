@@ -1650,7 +1650,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
     - 使用 `zservices.trading.stock_selection_service.run_stock_selection` 执行选股（selector 为策略层实现）；
     - 将选股结果摘要写入 task.metadata['stock_selection']。
 
-    生产约束（见 fix-shuli-11）：
+    生产约束（见 docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md）：
     - 本方法只允许通过 StockPoolManager → UnifiedSymbolService → StockSelectionService
       获取股票 universe，不得在此处手写 symbol 列表或绕过选股官；
     - 如需在特定任务中覆盖 universe，必须通过上游配置/contract 显式传入。

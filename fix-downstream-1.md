@@ -462,6 +462,16 @@
     - 缺价格/缺流动性时不下不可信订单
     - 订单可执行性与分批推进
 
+- 为了避免新人实施时再次长出“第二策略脑”，这里再补 4 条硬边界：
+  1. `formal` 不得新增 `raw` 没选中的股票
+  2. `formal` 不得把 `raw` 的 `0 -> 正值 target` 改成新开仓
+  3. `formal` 不得把同一 trader 的想法改写成账户层新的方向判断
+  4. `formal` 若保留“少卖一点 / 晚卖一点”，也只能发生在：
+     - 已持仓标的
+     - 已触发正式签字的续航/止盈节奏规则
+     - 不抬高账户总目标暴露
+     - 不覆盖显式 `sell / stop_loss / risk_hard_limits`
+
 ### 4.1A 什么才算“有益补充”
 
 - `light formal` 不是“凡是能让计划更像人工直觉就都可以保留”。
@@ -525,6 +535,8 @@
     - 应优先收窄：
       - `desired` 持仓 carry-forward
       - 账户级 `target_position` 重写
+      - `entry_threshold` 对新开仓的统一二次筛选
+      - 通用 `take_profit_ladder`
       - `idle_cash_deployment`
       - `exposure entry score curve`
       - 其它非硬风控日的大面积策略性改写
@@ -543,9 +555,41 @@
     - 应收窄：
       - `_LEARNING_INTENT_TRADER_STYLE_PROFILES`
       - 执行层里按 trader 再次缩放 `target/urgency` 的行为
+- `有条件保留（必须写清正式边界，否则继续降级）`
+  - `trading_policy_service.py` 中的 `idle_cash_deployment`
+    - 只允许作为 `日内买入换手上限放松器`
+    - 前提必须同时满足：
+      - `raw` 当天本来就已经有买入意图
+      - 不新增股票
+      - 不提高单票 `target_position`
+      - 不提高 `target_gross_exposure_after_policy_cash`
+    - 人话：
+      - 它可以决定“今天把已有想买的票多推进一点”，
+      - 不能决定“今天应该因为现金多而额外更看多”
+  - `trading_policy_service.py` 中的 `continuation_policy_v1`
+    - 只允许保留 `take_profit_slowdown_only`
+    - 不允许升级成：
+      - 新开仓
+      - 加仓
+      - 提高仓位上限
+      - 覆盖显式卖出/止损/硬风控
+- `待证据审计后决定保留还是降级`
+  - `trading_policy_service.py` 中的 `entry_threshold`
+    - 当前更像“统一二次入场裁决”，不是纯预算/执行约束
+    - 若不能证明它主要减少不可执行订单或极差入场质量，而不是吃掉 RAW alpha：
+      - 应降级为 `shadow / diagnostics-only`
+  - `trading_policy_service.py` 中的通用 `take_profit_ladder`
+    - 当前更像“账户层统一卖赢规则”
+    - 它不是硬风控，也不是预算层
+    - 若不能证明它确实降低真钱伤害、且没有系统性卖飞赢家：
+      - 应降级，正式只保留 `stop_loss + continuation_slowdown`
 - `降级为 shadow / research-only / diagnostics-only`
   - `trading_policy_service.py` 中的 `market_fact_shadow_advice*`
     - 只保留证据说明，不直接驱动正式 apply
+  - `trading_policy_service.py` 中的 `reserve_release_extra_gross_exposure_by_risk`
+    - 已退出正式行为路径；继续只保留 diagnostics/readback
+  - `trading_policy_service.py` 中的 `exposure_entry_score_curve_by_risk`
+    - 已退出正式行为路径；继续只保留 diagnostics/readback
   - `trading_plan_generation_service_position_sizing.py` 中的 `bayes_kelly_sizing_overlay_v0`
     - 继续保留为研究/对比模式，不作为正式默认行为
   - 不能稳定证明收益/回撤改善的 apply 候选
@@ -576,6 +620,43 @@
   - 结论：
     - 这是 `P3` 第一优先级；
     - 不是先修成“更聪明的 TradingPolicy”，而是先修成“更窄、更少管闲事的 TradingPolicy”。
+
+- `A.1 TradingPolicy 的 idle_cash_deployment`
+  - 当前判断：`可以保留，但只能做 turnover relax，不得继续长成 exposure/target 重写器`
+  - 代码现实已经支持的正确方向：
+    - 目前它主要放松的是 `max_daily_turnover_buy`
+    - `reserve_release_extra_gross_exposure_by_risk` 已退回 diagnostics-only
+  - 文档口径必须同步钉死：
+    - 允许它“把已有 raw 买入意图多执行一点”
+    - 不允许它“因为现金多，所以正式层替 raw 再次决定更激进”
+  - 结论：
+    - 这是 `保留但限权`，不是下一刀直接物理删除的对象
+
+- `A.2 TradingPolicy 的 entry_threshold`
+  - 当前判断：`边界不清，偏像第二次入场裁决`
+  - 原因：
+    - 它会对 `raw` 已给出的新开仓目标再做统一门槛筛掉
+    - 这更接近“该不该买”而不是“预算够不够、能不能执行”
+  - 当前推荐：
+    - 先把它列入 `P3-PR1` 审计清单；
+    - 若缺少强证据证明它主要减少的是真实执行伤害，就降级为 `shadow / diagnostics-only`
+  - 结论：
+    - 它不应再被默认视为 light formal 天然保留项
+
+- `A.3 TradingPolicy 的通用 take_profit_ladder`
+  - 当前判断：`边界也不清，且有较大概率直接伤害 RAW 持赢能力`
+  - 原因：
+    - 它是账户层统一卖赢规则
+    - 它不是硬风控，也不是预算器
+    - 现有 2 年主证据没有证明 heavy formal 因此换来更好回撤
+  - 当前推荐：
+    - 正式优先保留 `stop_loss`
+    - `take_profit_ladder` 进入专项审计
+    - 若证据不足，则把正式保留范围收窄成：
+      - `stop_loss`
+      - `continuation_policy_v1.take_profit_slowdown_only`
+  - 结论：
+    - 这是方案里此前最容易被忽略、但对保留 RAW alpha 很关键的一刀
 
 - `B. PositionSizing 有时退化成 shadow`
   - 当前判断：`这不是简单 bug，而是当前职责设计本身不稳；不建议强修现状，应改职责`
@@ -1064,9 +1145,17 @@
 - `[已完成]` 输出多市场状态分层首版结论
 - `[已完成]` 输出极端回撤期首版结论
 - `[已完成]` 输出按 trader 的计划层改写画像
+- `[已完成]` `P3-PR1` 首刀：`exposure_entry_score_curve_by_risk` 退出正式行为路径，只保留 diagnostics/readback
+- `[已完成]` `P3-PR1` 第二刀：显式 `target_position=0` 的 held 退出意图不再被 `TradingPolicy` carry-forward 续持
+- `[已完成]` `P3-PR1` 第三刀：`reserve_release_extra_gross_exposure_by_risk` 退出正式行为路径，只保留 diagnostics/readback
+- `[已完成]` `P3-PR1` 第四刀：`entry_threshold` 退出正式阻断行为，只保留 diagnostics/readback，正式不再把 upstream 新买入直接清零
+- `[已完成]` `P3-PR1` 第五刀：`take_profit_ladder` 退出正式行为路径，只保留 diagnostics/readback，正式不再用统一账户层规则提前卖赢家
 - `[待完成]` 补一版“离线 compare 已覆盖的执行成本 / 尚未覆盖的 live execution 风险”短审计
 - `[已完成]` 输出现有 downstream 模块的保留/减重/降级首版清单
-- `[待完成]` 设计并补齐 `light formal boundary guard` 测试
+- `[已完成]` 设计并补齐 `light formal boundary guard` 首版测试（已覆盖 exposure curve 退役、显式 zero-target 不得被续持、reserve_release 不得抬高正式仓位）
+- `[已完成]` 明确 `idle_cash_deployment` 的正式边界只剩“turnover relax”，不得再抬高正式 target exposure
+- `[已完成]` 审计 `entry_threshold` 属于第二次入场裁决，并已降级为 diagnostics-only
+- `[已完成]` 审计通用 `take_profit_ladder` 属于账户层统一卖赢规则，并已降级为 diagnostics-only
 - `[待完成]` 依据分层证据决定哪些 `TradingPolicy` 行为降级为 shadow 或删除
 - `[待完成]` 同步 README / PROJECT_CONTRACTS / evaluation entrypoints 的新口径
 
@@ -1079,6 +1168,7 @@
     - `desired` 持仓 carry-forward
     - `exposure entry score curve`
     - 非极端日的账户级 `target_position` 重写
+    - `entry_threshold` / `take_profit_ladder` 的去正式化审计
   - 不推荐从：
     - 同时改 `budget + position_sizing + rebalance_scheduler + order_builder`
 - 优先项 3：补 `light formal boundary guard` 测试

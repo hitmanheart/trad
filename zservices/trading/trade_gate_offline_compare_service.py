@@ -855,7 +855,7 @@ def generate_trade_gate_offline_compare_report(
     }
 
     # Simple recommendation (does not auto-switch): pick best among candidates that satisfy hard constraints.
-    # Hard constraints are recorded in fix-gate.md and should remain aligned:
+    # Hard constraints are recorded in docs/architecture/TRADE_GATE_GOVERNANCE.md and should remain aligned:
     #   mdd_improve >= 0.03 and return_not_worse_than -0.03.
     recommended: dict[str, Any] = {"status": "needs_review", "recommended_candidate": None}
     if bm.get("success"):

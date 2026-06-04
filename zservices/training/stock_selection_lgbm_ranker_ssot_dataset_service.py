@@ -8,7 +8,7 @@
 
 设计约束（反脑裂）：
 - 不引入新数据源；只读本地 SSOT；
- - 训练 split 规则由上游传入（遵守 `my/fix-xuangu-2-archived-20260217.md` 的 K7 时间切分规则）；
+- 训练 split 规则由上游传入（遵守 `docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md` 的 K7 时间切分规则）；
 - relevance 编码策略由上游传入（避免在此处复制/分叉训练语义）。
 """
 

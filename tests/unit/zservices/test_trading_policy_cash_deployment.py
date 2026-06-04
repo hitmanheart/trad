@@ -94,6 +94,7 @@ def test_trading_policy_idle_cash_deployment_supports_tuned_low_risk_cap() -> No
         cfg=_DummyCfg(),
         signals=signals,
         market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "strong", "used_for_behavior": True}},
         portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
         shares_by_symbol={},
         policy_config_override=policy_config,
@@ -143,6 +144,7 @@ def test_trading_policy_idle_cash_deployment_keeps_minimum_cash_buffer() -> None
         cfg=_DummyCfg(),
         signals=signals,
         market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "strong", "used_for_behavior": True}},
         portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
         shares_by_symbol={},
         policy_config_override=policy_config,
@@ -191,6 +193,7 @@ def test_trading_policy_idle_cash_deployment_releases_buffer_for_high_quality_lo
         cfg=_DummyCfg(),
         signals=signals,
         market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "strong", "used_for_behavior": True}},
         portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
         shares_by_symbol={},
         policy_config_override=policy_config,
@@ -198,11 +201,15 @@ def test_trading_policy_idle_cash_deployment_releases_buffer_for_high_quality_lo
 
     total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
     reserve_release = diag["budgets"]["reserve_release"]
-    assert reserve_release["status"] == "applied"
-    assert abs(float(reserve_release["extra_gross_exposure_applied"]) - 0.05) < 1e-9
-    assert abs(float(diag["budgets"]["target_cash_ratio_effective"]) - 0.05) < 1e-9
-    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.95) < 1e-9
-    assert 0.94 <= total_target <= 0.9500001
+    assert reserve_release["status"] == "diagnostic_only"
+    assert reserve_release["reason"] == "formal_behavior_retired"
+    assert reserve_release["used_for_behavior"] is False
+    assert reserve_release["no_behavior_change"] is True
+    assert abs(float(reserve_release["extra_gross_exposure_candidate"]) - 0.05) < 1e-9
+    assert abs(float(reserve_release["extra_gross_exposure_applied"]) - 0.0) < 1e-9
+    assert abs(float(diag["budgets"]["target_cash_ratio_effective"]) - 0.1) < 1e-9
+    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.9) < 1e-9
+    assert 0.89 <= total_target <= 0.9000001
 
 
 def test_trading_policy_exposure_score_curve_is_diagnostics_only_in_formal_path() -> None:
@@ -250,6 +257,7 @@ def test_trading_policy_exposure_score_curve_is_diagnostics_only_in_formal_path(
         cfg=_DummyCfg(),
         signals=signals,
         market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "strong", "used_for_behavior": True}},
         portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
         shares_by_symbol={},
         policy_config_override=policy_config,
@@ -302,6 +310,9 @@ def test_trading_policy_idle_cash_deployment_downgrades_high_risk_buy_cap() -> N
         cfg=_DummyCfg(),
         signals=signals,
         market_env_evidence={"risk_level": "high"},
+        market_regime_evidence={
+            "position_cap_4_state_read": {"bucket_4_state": "extreme_risk", "used_for_behavior": True}
+        },
         portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
         shares_by_symbol={},
         policy_config_override=policy_config,

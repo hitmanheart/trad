@@ -615,6 +615,9 @@
     - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：cap；默认 enforce 生效；如需先观测可设为 shadow）
     - `trading_plan_default.json.diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
     - `trading_plan_default.json.diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
+    - `trading_plan_default.json.diagnostics.trading_policy.thresholds.entry_threshold_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会挡掉哪些新买入”，但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：这条入场门槛现在只旁观留痕，不再直接替正式计划卡买入。
+    - `trading_plan_default.json.diagnostics.trading_policy.thresholds.take_profit_ladder_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会对哪些浮盈持仓做统一减仓”，但不得再据此改写 held winner 的正式 `target_position`。人话：这条统一止盈分批卖现在只旁观留痕，不再直接替正式计划提前卖赢家。
+    - `trading_plan_default.json.diagnostics.trading_policy.budgets.reserve_release` 当前只允许作为 diagnostics/readback 预览；即使研究配置里还带历史 `reserve_release_extra_gross_exposure_by_risk`，正式 `apply_trading_policy` 也不得再用它抬高正式 `target_gross_exposure_after_policy_cash`。人话：最后一档现金缓冲释放现在只允许旁观留痕，不再直接替正式计划加仓。
     - `trading_plan_default.json.diagnostics.trading_policy.budgets.exposure_entry_score_curve` 当前只允许作为 diagnostics/readback 预览；即使配置里还带历史 `exposure_entry_score_curve_by_risk`，正式 `apply_trading_policy` 也不得再用它改写 `target_position`。人话：这条高仓位买入门槛曲线现在只允许旁观留痕，不再直接卡正式买入。
     - 离线对照（facts-only；不改生产配置）：`tools/submit_phase0_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的“数字化原因”：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`

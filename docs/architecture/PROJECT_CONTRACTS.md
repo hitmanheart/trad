@@ -7,8 +7,7 @@
 >
 > 文档分层补充（2026-04-01）：
 > - 当前正式入口优先级：`README.md` → `docs/architecture/PROJECT_CONTRACTS.md` → README 明确点名的当前阶段文档/正式 howto。
-> - `my/` 目录默认按历史归档/研究草稿理解；除 README 明确点名者外，不得默认视为当前正式实施入口。
-> - `my/` 目录阅读规则固定为 `my/MY_DOCS_READING_RULES.md` + `my/MY_DOCS_ARCHIVE_INDEX_20260420.md`；禁止恢复 `my/README.md`，避免与根 `README.md` 混淆。
+> - 历史长文统一归入 `docs/archive/`；除 README 明确点名者外，不得默认视为当前正式实施入口。
 > - 若历史文档与 README / 本文件冲突，以 README / 本文件 / 代码事实为准。
 > - 配置层治理、缓存治理与逐文件清单入口：`docs/architecture/CONFIG_GOVERNANCE.md`。
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
@@ -16,22 +15,19 @@
 
 ---
 
-0.0 `my/` 文档治理口径（2026-04-21，强约束）
+0.0 历史归档文档治理口径（2026-06-04，强约束）
 
 - 当前正式语义
-  - `my/` 固定为历史规划 / 研究草稿 / 阶段归档目录，不是第二套项目契约入口。
-  - `my/` 下不得恢复 `README.md`；目录阅读规则只看 `my/MY_DOCS_READING_RULES.md`，归档判断只看 `my/MY_DOCS_ARCHIVE_INDEX_20260420.md`。
-  - 除根 README 明确点名外，`my/*.md` 不得作为当前正式实施入口，避免过期口径误改训练、选股、Team Gate 或回放主链。
+  - 历史阶段长文统一迁入 `docs/archive/`，不再保留 `my/` 作为长期文档入口。
+  - 除根 README 明确点名外，`docs/archive/*.md` 不得作为当前正式实施入口，避免过期口径误改训练、选股、Team Gate 或回放主链。
 
 - 当前正式规则
-  - `my/MY_DOCS_READING_RULES.md`：只说明 `my/` 目录如何阅读。
-  - `my/MY_DOCS_ARCHIVE_INDEX_20260420.md`：只说明历史文档保留/删除/谨慎复用判断。
-  - `my/fix-xuangu-3.md`：当前仍被根 README 点名为当前阶段文档；其正式契约若与本文件冲突，以本文件为准。
-  - 其他 `my/*.md`：默认历史归档或研究草稿；其中的 `SSOT / canonical / 当前 / 已完成 / 必须` 只按当时阶段语境理解。
+  - `docs/architecture/TEAM_DECISION_FUSION_GUIDE.md`：当前 Team 决策融合正式说明入口。
+  - `docs/archive/*.md`：只保留历史背景、阶段判断与迁移来路；其中的 `SSOT / canonical / 当前 / 已完成 / 必须` 只按当时阶段语境理解。
 
 - 禁止事项
-  - 禁止恢复 `my/README.md`。
-  - 禁止把 `my/*.md` 中的旧待办直接当当前开发任务。
+  - 禁止恢复 `my/README.md` 或重新把 `my/` 作为长期文档入口。
+  - 禁止把 `docs/archive/*.md` 中的旧待办直接当当前开发任务。
   - 禁止从已删除或已退役文档名继续推导当前入口，例如 `fix-ai-moe.md`、`fix-shuli-1-2.md`、`fix-xunlian-1.md`、`fix-metric1.md`。
   - 若历史文档仍有长期有效契约，必须先迁入根 README、本文件或 README 点名的正式专题文档，再允许进入实现。
 
@@ -1239,19 +1235,21 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
           - `turnover_definition`: `daily_turnover = trade_value / nav`（买入/卖出分别计入 budgets）
           - `inputs`: market_env 摘要 + 账户快照摘要（cash/total_value/positions_count）+ signals 摘要
           - `budgets`: `target_cash_ratio`, `max_daily_turnover_buy`, `max_daily_turnover_sell`（可选 `max_daily_turnover_total`）
-            - 现金闲置部署（2026-05-11 起）：TradingPolicy 允许在 `idle_cash_deployment.enabled=true`、账户现金显著高于目标留现且存在通过入场阈值的买入信号时，把有效买入上限从基础 `max_daily_turnover_buy` 有界抬高到 `max_daily_turnover_buy_cap` 以内；必须在 `diagnostics.trading_policy.budgets/effects.cash_deployment` 落盘基础上限、有效上限、现金占比、目标现金占比、触发原因。人话：空仓且有合格机会时，不应因为低换手规则长期只买一点点；但仍不能越过风险预算和单票上限。
+            - 入场阈值只读留痕（2026-06-04 起）：`entry_delta_score / entry_threshold_effective` 只允许保留 diagnostics/readback。正式 `apply_trading_policy` 可以继续计算“按旧规则本会挡掉哪些新买入”，并把结果写入 `thresholds.entry_threshold_behavior` 与 `effects.entry_threshold_candidate_*`；但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：账户层可以旁观记录“旧规则会卡掉谁”，但不能继续替 RAW 二次决定“这只该不该买”。
+            - 统一止盈分批卖只读留痕（2026-06-04 起）：`take_profit_ladder` 只允许保留 diagnostics/readback。正式 `apply_trading_policy` 可以继续计算“按旧规则本会对哪些浮盈持仓做统一减仓”，并把结果写入 `thresholds.take_profit_ladder_behavior` 与 `effects.take_profit_candidate_*`；但不得再据此改写 held winner 的正式 `target_position`。人话：账户层可以旁观记录“旧规则本会卖谁”，但不能继续替 RAW 提前卖赢家。
+            - 现金闲置部署（2026-05-11 起）：TradingPolicy 允许在 `idle_cash_deployment.enabled=true`、账户现金显著高于目标留现且存在 upstream 已给出的买入意图时，把有效买入上限从基础 `max_daily_turnover_buy` 有界抬高到 `max_daily_turnover_buy_cap` 以内；必须在 `diagnostics.trading_policy.budgets/effects.cash_deployment` 落盘基础上限、有效上限、现金占比、目标现金占比、触发原因。它当前只允许放松当日买入换手，不得新增股票、不得提高单票 `target_position`、不得抬高 `target_gross_exposure_after_policy_cash`。人话：空仓且已有想买标的时，不应因为低换手规则长期只买一点点；但仍不能越过风险预算和单票上限，更不能因为现金多就让正式层自己变得更看多。
             - 防满仓安全线（2026-05-11 起）：`idle_cash_deployment.min_cash_buffer_ratio` 是最低留现金比例，`idle_cash_deployment.max_gross_exposure_by_risk` 是 low/medium/high 风险档总仓位上限，`idle_cash_deployment.max_daily_turnover_buy_cap_by_risk` 是分风险档的当日买入上限；必须在 `diagnostics.trading_policy.budgets` 落盘 `target_cash_ratio_effective / min_cash_buffer_ratio / max_gross_exposure_cap_by_risk / target_gross_exposure_after_policy_cash`，在 `budgets/effects.cash_deployment` 落盘分风险档有效买入 cap。人话：现金闲置时允许加仓，但不能连续自然推到满仓；高风险状态下即使有买入信号，也要降速扩仓。
-            - 现金缓冲动态释放（2026-05-11 起；2026-05-22 退出正式默认配置）：`idle_cash_deployment.reserve_release_extra_gross_exposure_by_risk` 曾用于在高质量买入信号出现时小幅释放额外总仓位；由于正式主链证据显示其性价比低、且最终订单贡献弱，当前已从 `config/system/trading_policy_config.json` 正式默认配置移除。现阶段只允许保留历史 diagnostics/readback 兼容，不得再把它解释为当前正式默认行为；若未来重启，只能走隔离候选配置与独立验证任务。
+            - 现金缓冲动态释放（2026-05-11 起；现已退出正式行为路径）：`idle_cash_deployment.reserve_release_extra_gross_exposure_by_risk` 曾用于在高质量买入信号出现时小幅释放额外总仓位；由于正式主链证据显示其性价比低、且最终订单贡献弱，当前已从 `config/system/trading_policy_config.json` 正式默认配置移除，`apply_trading_policy` 也不得再让它抬高正式 `target_gross_exposure_after_policy_cash`。现阶段只允许保留历史 diagnostics/readback 兼容；若未来重启，只能走隔离候选配置与独立验证任务。
             - 高仓位买入门槛曲线（2026-05-11 起；2026-05-22 退出正式行为路径）：`idle_cash_deployment.exposure_entry_score_curve_by_risk` 曾用于按仓位区间抬高新增买入的 `policy_entry_score` 门槛；由于正式主链证据显示它主要停留在中间层、对最终订单贡献弱，当前已从正式默认配置移除，`apply_trading_policy` 也不得再让它改写正式 `target_position`。现阶段只允许保留历史 diagnostics/readback 兼容；若未来重启，只能走隔离候选配置与独立验证任务。
             - 高置信市场事实 shadow（2026-05-14 起）：`diagnostics.trading_policy.market_fact_shadow_advice`、`market_fact_shadow_advice_v2` 与 `market_fact_attack_quality_shadow_v3` 只允许记录基于 `market_index_risk_facts` 的多指数收益、回撤、波动、成交额分位 facts-only 建议，不得消费低置信 MarketEnv 五轴语义标签，不得改变订单、正式仓位、RL observation、selector registry 或正式计划。`market_fact_shadow_advice_v2` 是更保守研究版：`caution` 只诊断，极端共振时才给轻量降低新增买入预算的 shadow 建议；`market_fact_attack_quality_shadow_v3` 从“弱势减风险”改为“进攻质量许可”，只评估高成交额确认下是否值得释放额外买入加速，`extreme_risk` 默认观察且不得直接抄底或减仓。50 周 pilot 已证明初版行为模拟收益与回撤均略差，禁止正式接线；V3.1 “短促许可 + 冷却 / 去追高”网格仍未通过，最佳候选平均收益约 `-0.1057pp`，因此禁止把市场事实直接接成买入加速；后续若继续，只能研究“持仓续航 / 止盈节奏 shadow”，并重新通过 50 周收益、回撤、闲置现金和换手综合验证。
-            - `continuation_policy_v1`（2026-05-15 起；2026-05-22 命名收口）允许作为 `diagnostics.trading_policy` 下的续航 / 止盈节奏正式策略证据；旧 `continuation_shadow_v1` 仅作为兼容别名保留给既有 UI/研究消费者。当前业务版本统一定义为 `v3.2`：即 `v3.1` 的高置信字段从“买入加速”重定向到“仓位管理 / 持仓续航 / 止盈节奏”的收敛版。它固定读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 的同日 `symbol_readout_map[*].structure_scores`、`runtime_data/market_breadth_daily_last.json` 的 breadth 事实，以及正式 `position_cap_4_state_read` 的四档上下文。当前采用双层稳定阈值：实现状态：`v3.2 strong-only` 已在 `trading_policy_service` 正式接线并通过 Docker/app 测试；当前只允许止盈减速，不扩新行为。
+            - `continuation_policy_v1`（2026-05-15 起；2026-05-22 命名收口）当前保留为 `diagnostics.trading_policy` 下的续航 / 止盈节奏候选证据；旧 `continuation_shadow_v1` 仅作为兼容别名保留给既有 UI/研究消费者。当前业务版本统一定义为 `v3.2`：即 `v3.1` 的高置信字段从“买入加速”重定向到“仓位管理 / 持仓续航 / 止盈节奏”的收敛版。它固定读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 的同日 `symbol_readout_map[*].structure_scores`、`runtime_data/market_breadth_daily_last.json` 的 breadth 事实，以及正式 `position_cap_4_state_read` 的四档上下文。当前采用双层稳定阈值：实现状态：自 `2026-06-04` 起，由于 `take_profit_ladder` 已退出正式行为路径，`continuation_policy_v1` 也同步退回 diagnostics-only，只保留“按旧行为本可正式生效”的候选读法，不再直接改变正式计划。
               - `strong_confirmed_continuation`：`pullback_quality >= 0.45`、`distribution_risk_score <= 0.30`、`breadth >= 0.72`
               - `candidate_continuation_watch`：`pullback_quality >= 0.45`、`distribution_risk_score <= 0.30`、`breadth >= 0.70`
               - 当前正式行为只允许 `strong_confirmed_continuation` 生效：它可降低已持仓的“过早止盈 / 过早减仓”倾向，业务语义必须与前期正向验证口径一致。`candidate_continuation_watch` 当前只允许作为诊断和后续候选证据，不得接正式行为。
               - 正式生效边界（强约束）：`strong_confirmed_continuation` 不得覆盖显式 `sell` 信号、`stop_loss_policy`、`risk_hard_limits`、`exit_policy` 或其他更高优先级正式减仓裁决；它只能在“原本会部分止盈/减仓”的情况下保留更多持仓续航，不得放大买入、不得提高仓位上限、不得直接变成市场 4 档参数开关。
               - 2026-05-15 只读统计复核（本地真实历史数据；来源：`runtime_data/tmp/structure_intent_report_last.json + market_breadth_daily_history + trad_data/unified/raw/stock/stock_daily/symbol`）：20 个 structure windows、全市场 `108,988` 条样本中，`strong_confirmed_continuation` 命中 `1,223` 条（约 `1.12%`），属于低频强过滤。5 日前瞻画像：`avg_return=+5.05% / avg_max_drawdown=-3.64% / win_rate=66.34%`，优于非命中样本的 `+1.52% / -3.76% / 54.38%`；10 日画像：`+3.17% / -6.95% / 55.58%`，收益优势收敛且回撤加深。更贴近真实候选/持仓语境的 `trader_hit` 子样本仅 `59` 条，但 5 日画像为 `+9.18% / -4.12% / 72.88%`。结论固定为：当前证据足以支持 `strong-only -> take_profit slowdown`，不足以支持自动加仓、显著延长持仓或按市场四档拆正式参数。
-              允许输出 `hold_extension_policy_signal / take_profit_slowdown_policy_signal / continuation_policy_status / continuation_policy_tier / formal_behavior_eligible / formal_behavior_scope / structure_readout / market_breadth_read / market_regime_4state_context`，并允许继续保留旧 `*_shadow` 字段作为兼容读法。顶层必须标明 `used_for_behavior=true / formal_use_allowed=true / formal_use_scope=strong_confirmed_continuation_take_profit_slowdown_only`；`candidate_continuation_watch` 只能输出 `formal_behavior_scope=diagnostic_only`。正式四档 `strong / normal / short_risk / extreme_risk` 当前只允许作为上下文和后续参数分层候选证据，不得直接拆成四套不同阈值；若未来要做市场环境适配参数，必须重新证明跨年份收益、胜率、回撤和样本稳定性。
-          - `thresholds`: `entry_delta_score`, `take_profit_ladder`（规则版止盈分批卖）
+              允许输出 `hold_extension_policy_signal / take_profit_slowdown_policy_signal / continuation_policy_status / continuation_policy_tier / formal_behavior_eligible / formal_behavior_scope / structure_readout / market_breadth_read / market_regime_4state_context`，并允许继续保留旧 `*_shadow` 字段作为兼容读法。自 `2026-06-04` 起，顶层必须标明 `used_for_behavior=false / formal_use_allowed=false / formal_use_scope=diagnostic_only`；若要判断“按旧行为它本来能否正式生效”，统一读取每票 `candidate_formal_behavior_eligible / candidate_formal_behavior_scope`。正式四档 `strong / normal / short_risk / extreme_risk` 当前只允许作为上下文和后续参数分层候选证据，不得直接拆成四套不同阈值；若未来要做市场环境适配参数，必须重新证明跨年份收益、胜率、回撤和样本稳定性。
+          - `thresholds`: `entry_delta_score`（当前只读留痕，不再正式阻断新买入）, `take_profit_ladder`（当前只读留痕，不再正式分批止盈）
           - `signals[*].policy_entry_score`（强约束，口径防脑裂）：
             - TradingPolicy 的入场阈值比较必须优先使用 `policy_entry_score`（可比较、稳定标尺；通常在 `[0,1]`）。
             - 禁止把 `selection_score/raw_strength/team_score` 这类 **量级约 1e-3~1e-2** 的分数直接用于入场阈值比较（会导致 default/team 计划长期 `no_signals`）。
@@ -2860,6 +2858,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - A-share long-only: `target_position >= 0` 且不得产生做空语义
   - CandidatePool is NOT an order list: 禁止把候选 symbol 列表静默等权变订单
   - Default/team plan rebalance (execution semantics): order builder must not emit sell-to-zero orders merely because a holding is absent from the new target. Holding liquidation must come from explicit upstream sell/reduce intent, such as `signal_action=sell` or `target_position=0`; explicit sell-to-zero orders may use simulated sell proceeds for subsequent buy sizing. Per-trader artifacts keep this same explicit-intent boundary to avoid duplicated liquidation.
+  - TradingPolicy explicit-exit boundary: when upstream has already given an explicit held exit target (for example `signal_action=sell` or a held symbol with `target_position=0`), TradingPolicy MUST NOT re-grow that position via account-level carry-forward. Carry-forward is only allowed for holdings that truly have no upstream exit target that day.
   - 影响交易行为的 gate enforce 必须先有离线对照证据(参见 TradeGate 进化路径); Phase B3 默认仍以 facts/preview 为主
 
 - B3-2 实施约束(强约束, 防脑裂)

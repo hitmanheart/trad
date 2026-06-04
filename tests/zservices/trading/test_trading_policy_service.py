@@ -2,8 +2,8 @@
 文件路径: tests/zservices/trading/test_trading_policy_service.py
 文件名: test_trading_policy_service.py
 主要功能/职责: 验证 TradingPolicy 的赚钱语义基线：
-- 不机械清仓：持仓默认可 carry-forward，仅在预算/约束触发时卖出
-- 买入更严格：入场阈值 + 买入换手预算
+- 不机械清仓：未入选持仓默认可 carry-forward，但显式 sell / target_position=0 必须被尊重
+- 买入表达默认保留：入场阈值只做 diagnostics，正式买入仍受预算/执行约束
 - 卖出稍宽松：卖出预算独立于买入
 - 规则版止盈分批卖：根据成本价与最新价下调目标仓位
 '''
@@ -22,7 +22,7 @@ class _Cfg:
     target_gross_exposure: float = 1.0
 
 
-def test_policy_carry_forward_holdings_and_entry_threshold() -> None:
+def test_policy_carry_forward_holdings_and_entry_threshold_diagnostics_only() -> None:
     cfg = _Cfg()
 
     portfolio = {
@@ -73,13 +73,84 @@ def test_policy_carry_forward_holdings_and_entry_threshold() -> None:
     assert diag.get('status') == 'success'
 
     assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('CCC', {}).get('target_position') or 0.0) == 0.0
+    assert float(adjusted.get('CCC', {}).get('target_position') or 0.0) > 0.0
     assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
-    assert str((adjusted.get('CCC') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
 
     bud = diag.get('budgets') if isinstance(diag.get('budgets'), dict) else {}
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    thr_behavior = thr.get('entry_threshold_behavior') if isinstance(thr.get('entry_threshold_behavior'), dict) else {}
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     assert float(bud.get('max_daily_turnover_buy') or 0.0) <= float(bud.get('max_daily_turnover_sell') or 0.0)
+    assert thr_behavior.get('status') == 'diagnostic_only'
+    assert thr_behavior.get('reason') == 'formal_behavior_retired'
+    assert thr_behavior.get('used_for_behavior') is False
+    assert thr_behavior.get('no_behavior_change') is True
+    assert thr_behavior.get('candidate_reject_symbols') == ['CCC']
+    assert int(effects.get('entry_rejected') or 0) == 0
+    assert int(effects.get('entry_threshold_candidate_rejected') or 0) == 1
+
+
+def test_policy_explicit_zero_target_must_not_be_carried_forward() -> None:
+    cfg = _Cfg()
+
+    portfolio = {
+        'cash': 20000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4, 'BBB': 0.2},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+            'DDD': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {'target_position': 0.0, 'policy_entry_score': 0.90},
+        'DDD': {'target_position': 0.1, 'policy_entry_score': 0.95},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': True,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={'position_cap_4_state_read': {'bucket_4_state': 'strong', 'used_for_behavior': True}},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'BBB': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'BBB': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert float(adjusted.get('AAA', {}).get('target_position') if adjusted.get('AAA', {}).get('target_position') is not None else 1.0) == 0.0
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
+    assert float(adjusted.get('DDD', {}).get('target_position') or 0.0) > 0.0
+
+    turnover = diag.get('effects', {}).get('turnover_estimated', {})
+    assert float(turnover.get('sell_forced') or 0.0) >= 0.39
 
 
 def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
@@ -128,10 +199,14 @@ def test_policy_entry_threshold_prefers_policy_entry_score_contract() -> None:
     )
 
     assert diag.get('status') == 'success'
-    assert float((diag.get('thresholds') or {}).get('entry_threshold_effective') or 0.0) == 0.07
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    thr_behavior = thr.get('entry_threshold_behavior') if isinstance(thr.get('entry_threshold_behavior'), dict) else {}
+    assert float(thr.get('entry_threshold_effective') or 0.0) == 0.07
 
     assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
+    assert thr_behavior.get('status') == 'diagnostic_only'
+    assert thr_behavior.get('candidate_reject_symbols') == ['BBB']
 
 
 def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
@@ -194,10 +269,10 @@ def test_policy_entry_threshold_clamps_to_score_ceiling() -> None:
     assert float(thr.get('entry_threshold_ceiling') or 0.0) == 1.0
     assert thr.get('entry_threshold_ceiling_applied') is True
     assert float(thr.get('entry_threshold_effective') or 0.0) == 1.0
+    assert ((thr.get('entry_threshold_behavior') or {}).get('candidate_reject_symbols') or []) == ['BBB']
 
     assert float(adjusted.get('AAA', {}).get('target_position') or 0.0) > 0.0
-    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
+    assert float(adjusted.get('BBB', {}).get('target_position') or 0.0) > 0.0
 
 
 def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() -> None:
@@ -256,11 +331,11 @@ def test_policy_entry_threshold_skips_held_symbols_without_comparable_score() ->
 
     thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
     assert float(thr.get('entry_threshold_effective') or 0.0) == 0.8
-    assert float(adjusted.get('NEW', {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('NEW') or {}).get('override_reason') or '') == 'trading_policy_target_zeroed'
+    assert ((thr.get('entry_threshold_behavior') or {}).get('candidate_reject_symbols') or []) == ['NEW']
+    assert float(adjusted.get('NEW', {}).get('target_position') or 0.0) > 0.0
 
 
-def test_policy_take_profit_ladder_reduces_target() -> None:
+def test_policy_take_profit_ladder_is_diagnostics_only() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -300,10 +375,17 @@ def test_policy_take_profit_ladder_reduces_target() -> None:
     assert isinstance(diag, dict)
     assert diag.get('status') == 'success'
 
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    tp_behavior = thr.get('take_profit_ladder_behavior') if isinstance(thr.get('take_profit_ladder_behavior'), dict) else {}
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
-    assert tgt < 0.6
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_reduced'
+    assert abs(tgt - 0.6) < 1e-6
+    assert tp_behavior.get('status') == 'diagnostic_only'
+    assert tp_behavior.get('reason') == 'formal_behavior_retired'
+    assert tp_behavior.get('used_for_behavior') is False
+    assert tp_behavior.get('candidate_reduce_symbols') == ['AAA']
+    assert int(effects.get('take_profit_applied_symbols') or 0) == 0
+    assert effects.get('take_profit_candidate_reduced_symbols') == ['AAA']
 
 
 def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monkeypatch) -> None:
@@ -394,11 +476,15 @@ def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monke
     )
 
     tgt = float(adjusted.get('AAA', {}).get('target_position') or 0.0)
-    # Base ladder would reduce 0.6 -> 0.4; v3.2 strong-only keeps more continuation (sell fraction halved).
-    assert abs(tgt - 0.5) < 1e-6
+    thr = diag.get('thresholds') if isinstance(diag.get('thresholds'), dict) else {}
+    tp_behavior = thr.get('take_profit_ladder_behavior') if isinstance(thr.get('take_profit_ladder_behavior'), dict) else {}
+    assert abs(tgt - 0.6) < 1e-6
     effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
-    assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 1
-    assert effects.get('take_profit_slowdown_symbol_list') == ['AAA']
+    assert tp_behavior.get('candidate_reduce_symbols') == ['AAA']
+    assert tp_behavior.get('candidate_slowdown_symbols') == ['AAA']
+    assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 0
+    assert effects.get('take_profit_slowdown_symbol_list') == []
+    assert effects.get('take_profit_slowdown_candidate_symbols') == ['AAA']
 
 
 def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, monkeypatch) -> None:
@@ -492,6 +578,7 @@ def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, m
     assert tgt == 0.0
     effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     assert int(effects.get('take_profit_slowdown_applied_symbols') or 0) == 0
+    assert effects.get('take_profit_slowdown_symbol_list') == []
 
 
 def test_policy_stop_loss_caps_to_mild_without_trend_evidence() -> None:
@@ -688,7 +775,7 @@ def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> No
     assert params.target_cash_ratio == 0.20
     gate = diag.get('market_env_behavior_gate') or {}
     assert gate.get('allowed') is False
-    assert gate.get('probability_top2_margin_scope') == 'legacy_cross_axis_five_label_compatibility'
+    assert gate.get('probability_top2_margin_scope') == 'direction_volatility_axis_combined'
     axis_read = gate.get('probability_axis_read') or {}
     assert axis_read.get('direction_top1') == 'trend_up'
     assert axis_read.get('volatility_top1') == 'high_volatility'
@@ -789,7 +876,7 @@ def test_policy_keeps_behavior_gate_fallback_when_market_regime_4state_missing()
     assert params.risk_level == 'medium'
     assert diag.get('risk_level_source') == 'market_env_behavior_gate_fallback'
     gate = diag.get('market_env_behavior_gate') or {}
-    assert gate.get('probability_top2_margin_scope') == 'legacy_cross_axis_five_label_compatibility'
+    assert gate.get('probability_top2_margin_scope') == 'direction_volatility_axis_combined'
 
 
 def test_policy_keeps_conservative_default_when_market_regime_and_behavior_gate_missing() -> None:
@@ -1344,10 +1431,10 @@ def test_policy_records_continuation_policy_v1_with_legacy_shadow_alias(tmp_path
     assert '买入加速重定向到仓位管理' in str(shadow.get('business_strategy_definition') or '')
     assert shadow.get('canonical_diagnostic_key') == 'continuation_policy_v1'
     assert shadow.get('legacy_diagnostic_key') == 'continuation_shadow_v1'
-    assert shadow.get('used_for_behavior') is True
-    assert shadow.get('no_behavior_change') is False
-    assert shadow.get('formal_use_allowed') is True
-    assert shadow.get('formal_use_scope') == 'strong_confirmed_continuation_take_profit_slowdown_only'
+    assert shadow.get('used_for_behavior') is False
+    assert shadow.get('no_behavior_change') is True
+    assert shadow.get('formal_use_allowed') is False
+    assert shadow.get('formal_use_scope') == 'diagnostic_only'
     assert shadow.get('parameterization_mode') == 'stable_not_market_4state_specific'
     thresholds = shadow.get('thresholds') or {}
     assert (thresholds.get('strong_confirmed_continuation') or {}).get('breadth_gte') == 0.72
@@ -1367,8 +1454,10 @@ def test_policy_records_continuation_policy_v1_with_legacy_shadow_alias(tmp_path
     assert aaa.get('continuation_policy_status') == 'ready'
     assert aaa.get('continuation_policy_tier') == 'strong_confirmed_continuation'
     assert aaa.get('continuation_policy_tier_label') == 'strong_confirmed'
-    assert aaa.get('formal_behavior_eligible') is True
-    assert aaa.get('formal_behavior_scope') == 'take_profit_slowdown_only'
+    assert aaa.get('formal_behavior_eligible') is False
+    assert aaa.get('formal_behavior_scope') == 'diagnostic_only'
+    assert aaa.get('candidate_formal_behavior_eligible') is True
+    assert aaa.get('candidate_formal_behavior_scope') == 'take_profit_slowdown_only'
     assert bbb.get('continuation_shadow_status') == 'blocked'
     assert bbb.get('continuation_shadow_tier') == 'not_ready'
     assert ccc.get('continuation_shadow_status') == 'ready'
@@ -1486,6 +1575,7 @@ def test_policy_records_continuation_policy_v1_candidate_watch_as_diagnostic_onl
     assert aaa.get('continuation_policy_tier') == 'normal_watch_continuation'
     assert aaa.get('formal_behavior_eligible') is False
     assert aaa.get('formal_behavior_scope') == 'diagnostic_only'
+    assert aaa.get('candidate_formal_behavior_eligible') is False
     summary = shadow.get('summary') or {}
     assert summary.get('strong_confirmed_count') == 0
     assert summary.get('candidate_watch_count') == 1
