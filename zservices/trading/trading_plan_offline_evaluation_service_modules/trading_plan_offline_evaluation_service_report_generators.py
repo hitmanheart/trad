@@ -140,6 +140,7 @@ def generate_paper_trading_last_report(
     initial_account_snapshot_path: str | None = None,
     initial_account_snapshot: dict[str, Any] | None = None,
     market_data_min_bars: int | None = None,
+    available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
@@ -154,7 +155,15 @@ def generate_paper_trading_last_report(
     - runtime_data/paper_trading_last.json (+ history)
     """
     plan_root_path = Path(plan_root)
-    days = svc._list_plan_days(plan_root_path)
+    if isinstance(available_plan_days, list):
+        days: list[svc.date] = []
+        for raw_day in available_plan_days:
+            parsed_day = raw_day if isinstance(raw_day, svc.date) else svc._try_parse_iso_date(raw_day)
+            if parsed_day is not None:
+                days.append(parsed_day)
+        days = sorted(days)
+    else:
+        days = svc._list_plan_days(plan_root_path)
     if window_end is not None:
         wed = svc._try_parse_iso_date(window_end)
         if wed is None:

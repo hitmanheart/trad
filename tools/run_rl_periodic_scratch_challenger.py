@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from tools.export_rl_optuna_batch_algo_overrides import export_algo_overrides_from_batch_summary
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 
 _TMP_ROOT = Path("runtime_data/tmp/rl_periodic_scratch_challenger")
@@ -67,6 +68,49 @@ def _load_algo_overrides_by_trader(path: Path | None) -> dict[str, dict[str, Any
             continue
         out[str(trader_type).strip()] = dict(node)
     return out
+
+
+def _resolve_algo_overrides_input(
+    *,
+    algo_overrides_json: str,
+    optuna_batch_summary_path: str,
+    traders: list[str],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    direct_path = Path(str(algo_overrides_json)).resolve() if str(algo_overrides_json or "").strip() else None
+    if direct_path is not None:
+        return _load_algo_overrides_by_trader(direct_path), {
+            "source_type": "algo_overrides_json",
+            "algo_overrides_json": str(direct_path.as_posix()),
+        }
+
+    batch_summary_path = (
+        Path(str(optuna_batch_summary_path)).resolve() if str(optuna_batch_summary_path or "").strip() else None
+    )
+    if batch_summary_path is None:
+        return {}, {
+            "source_type": "none",
+            "algo_overrides_json": "",
+        }
+
+    export_payload = export_algo_overrides_from_batch_summary(
+        summary_path=batch_summary_path,
+        required_traders=list(traders),
+    )
+    algo_overrides = export_payload.get("algo_overrides_by_trader")
+    artifacts = export_payload.get("artifacts") if isinstance(export_payload.get("artifacts"), dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    if isinstance(algo_overrides, dict):
+        for trader_type, node in algo_overrides.items():
+            if isinstance(trader_type, str) and isinstance(node, dict) and node:
+                out[str(trader_type).strip()] = dict(node)
+    return out, {
+        "source_type": "optuna_batch_summary",
+        "optuna_batch_summary_path": str(batch_summary_path.as_posix()),
+        "algo_overrides_json": str(artifacts.get("algo_overrides_path") or ""),
+        "algo_overrides_export_report_path": str(artifacts.get("report_path") or ""),
+        "optuna_source_batch_id": str(export_payload.get("source_batch_id") or ""),
+        "optuna_source_study_tag": str(export_payload.get("source_study_tag") or ""),
+    }
 
 
 def _build_periodic_scratch_challenger_schedule(
@@ -148,6 +192,11 @@ def main() -> int:
     parser.add_argument("--expected-container", default="scheduler_iofast")
     parser.add_argument("--cycle-id", default="")
     parser.add_argument("--algo-overrides-json", default="", help="可选：per-trader algo_overrides JSON，供 Optuna 结果接入正式 scratch challenger")
+    parser.add_argument(
+        "--optuna-batch-summary-path",
+        default="",
+        help="可选：直接传 RL Optuna batch summary.json；脚本会自动提炼 per-trader algo_overrides",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -156,10 +205,12 @@ def main() -> int:
     run_dir = _TMP_ROOT / batch_id
     report_path = _TMP_ROOT / f"{batch_id}.json"
     base_schedule = _read_json(Path(str(args.base_schedule_path)))
-    algo_overrides_by_trader = _load_algo_overrides_by_trader(
-        Path(str(args.algo_overrides_json)).resolve() if str(args.algo_overrides_json or "").strip() else None
-    )
     traders = _resolve_selected_traders(str(args.trader_types or ""), base_schedule=base_schedule)
+    algo_overrides_by_trader, algo_overrides_source = _resolve_algo_overrides_input(
+        algo_overrides_json=str(args.algo_overrides_json or ""),
+        optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
+        traders=traders,
+    )
     derived_schedule = _build_periodic_scratch_challenger_schedule(
         base_schedule=base_schedule,
         traders=traders,
@@ -214,7 +265,12 @@ def main() -> int:
             "observation_schema_version": str(args.observation_schema_version or ""),
             "max_parallel_traders": int(args.max_parallel_traders),
             "expected_container": str(args.expected_container),
-            "algo_overrides_json": str(args.algo_overrides_json or ""),
+            "algo_overrides_json": str(algo_overrides_source.get("algo_overrides_json") or ""),
+            "optuna_batch_summary_path": str(algo_overrides_source.get("optuna_batch_summary_path") or ""),
+            "algo_overrides_source_type": str(algo_overrides_source.get("source_type") or "none"),
+            "algo_overrides_export_report_path": str(algo_overrides_source.get("algo_overrides_export_report_path") or ""),
+            "optuna_source_batch_id": str(algo_overrides_source.get("optuna_source_batch_id") or ""),
+            "optuna_source_study_tag": str(algo_overrides_source.get("optuna_source_study_tag") or ""),
             "algo_overrides_trader_count": int(len([x for x in algo_overrides_by_trader.values() if isinstance(x, dict) and x])),
         },
     }

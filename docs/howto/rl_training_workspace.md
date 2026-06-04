@@ -110,6 +110,11 @@
   - 默认训练量：`1000000 + 400000`
   - 默认 repeat：`formal_repeat_runs=1`
   - 默认行为：`disable_incumbent_continue=true`
+  - 若前一步刚完成 RL Optuna batch，可二选一：
+    - 把 `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json` 传给 `--algo-overrides-json`
+    - 或直接传 `--optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
+  - 跑完后先读：`python tools/show_rl_training_batch_summary.py`
+  - 需要换人 / 换窗口交接时，再补：`python tools/write_rl_training_handoff.py`
   - 人话：这是每 6 周一次的零启动挑战者车道，主要作用是防冠军高原。
 
 ## 4）阅读顺序（人类 / AI 都一样）

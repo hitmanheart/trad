@@ -1,5 +1,11 @@
+import json
+from pathlib import Path
+
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
-from tools.run_rl_periodic_scratch_challenger import _build_periodic_scratch_challenger_schedule
+from tools.run_rl_periodic_scratch_challenger import (
+    _build_periodic_scratch_challenger_schedule,
+    _resolve_algo_overrides_input,
+)
 
 
 def test_build_periodic_scratch_challenger_schedule_marks_release_lane_and_scratch_mode() -> None:
@@ -72,3 +78,54 @@ def test_build_periodic_scratch_challenger_schedule_attaches_algo_overrides() ->
     assert out["stable"]["algo_overrides"] == {"learning_rate": 0.0002, "gamma": 0.995}
     assert out["trend"]["algo_overrides"] == {"batch_size": 128}
     assert int(out["__schedule_meta__"]["algo_overrides_trader_count"]) == 2
+
+
+def test_resolve_algo_overrides_input_supports_optuna_batch_summary(tmp_path: Path) -> None:
+    batch_dir = tmp_path / "runtime_data" / "experiments" / "optuna_batch" / "optuna_batch_demo"
+    summary_path = batch_dir / "summary.json"
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    summary_path.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "batch_id": "optuna_batch_demo",
+                "study_tag": "rl4_demo",
+                "trader_types": ["stable", "trend"],
+                "artifacts": {
+                    "experiment_root": str(batch_dir).replace("\\", "/"),
+                },
+                "trader_runs": [
+                    {
+                        "trader_type": "stable",
+                        "returncode": 0,
+                        "status": "completed",
+                        "best_params": {"learning_rate": 0.0002},
+                    },
+                    {
+                        "trader_type": "trend",
+                        "returncode": 0,
+                        "status": "completed",
+                        "best_params": {"batch_size": 128},
+                    },
+                ],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    algo_overrides, source = _resolve_algo_overrides_input(
+        algo_overrides_json="",
+        optuna_batch_summary_path=str(summary_path),
+        traders=["stable", "trend"],
+    )
+
+    assert algo_overrides == {
+        "stable": {"learning_rate": 0.0002},
+        "trend": {"batch_size": 128},
+    }
+    assert source["source_type"] == "optuna_batch_summary"
+    assert source["optuna_source_batch_id"] == "optuna_batch_demo"
+    assert str(source["algo_overrides_json"]).endswith("algo_overrides_by_trader.json")

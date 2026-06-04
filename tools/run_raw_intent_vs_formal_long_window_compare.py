@@ -14,9 +14,11 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import shutil
 from collections import Counter
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,7 @@ from zservices.trading.production_aligned_replay_service import (
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_paper_trading_last_report,
 )
+from zinfra.utils.process_lock import try_acquire_process_lock
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -64,6 +67,10 @@ def _sha1_12(payload: dict[str, Any]) -> str:
     return hashlib.sha1(raw).hexdigest()[:12]
 
 
+def _sha1_12_text(value: str) -> str:
+    return hashlib.sha1(str(value).encode("utf-8")).hexdigest()[:12]
+
+
 def _dict_or_empty(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -87,6 +94,90 @@ def _delta(left: Any, right: Any) -> float | None:
     if left_value is None or right_value is None:
         return None
     return float(left_value - right_value)
+
+
+def _parse_iso_day_name(value: str) -> str | None:
+    try:
+        normalized = str(value).strip()
+        datetime.strptime(normalized, "%Y-%m-%d")
+        return normalized
+    except ValueError:
+        return None
+
+
+def _normalize_path_for_lock(path: Path) -> str:
+    try:
+        return path.resolve(strict=False).as_posix()
+    except OSError:
+        return path.absolute().as_posix()
+
+
+def _sanitize_lock_label(value: str) -> str:
+    cleaned = "".join(ch if ch.isalnum() else "_" for ch in str(value).strip().lower()).strip("_")
+    return cleaned[:48] or "sandbox"
+
+
+def _build_compare_lock_path(*, sandbox_root: Path) -> Path:
+    normalized_root = _normalize_path_for_lock(sandbox_root)
+    lock_suffix = _sha1_12_text(normalized_root)
+    lock_label = _sanitize_lock_label(sandbox_root.name)
+    return Path("runtime_data") / "locks" / (
+        f"raw_intent_vs_formal_long_window_compare__{lock_label}__{lock_suffix}.lock"
+    )
+
+
+def _build_runtime_status_path(*, sandbox_root: Path) -> Path:
+    return sandbox_root / "raw_intent_vs_formal_long_window_compare_runtime.json"
+
+
+def _persist_runtime_state(
+    *,
+    runtime_status_path: Path,
+    runtime_state: dict[str, Any],
+    updates: dict[str, Any] | None = None,
+) -> None:
+    if isinstance(updates, dict):
+        runtime_state.update(updates)
+    _safe_write_json(runtime_status_path, runtime_state)
+
+
+def _has_plan_days(root: Path) -> bool:
+    return bool(_list_plan_days_iso_cached(root.as_posix()))
+
+
+def _resolve_existing_stage_plan_root(*, sandbox_root: Path, stage_label: str) -> Path:
+    prepared_root = sandbox_root / stage_label / "prepared_plans"
+    if _has_plan_days(prepared_root):
+        return prepared_root
+
+    generated_root = sandbox_root / stage_label / "generated_plans"
+    direct_candidates = [
+        path
+        for path in sorted(generated_root.iterdir())
+        if path.is_dir() and _has_plan_days(path)
+    ] if generated_root.exists() else []
+    if len(direct_candidates) == 1:
+        return direct_candidates[0]
+    if len(direct_candidates) > 1:
+        raise RuntimeError(f"{stage_label}_generated_plan_root_ambiguous")
+
+    raise RuntimeError(f"{stage_label}_generated_plan_root_missing")
+
+
+@lru_cache(maxsize=64)
+def _list_plan_days_iso_cached(plan_root_text: str) -> tuple[str, ...]:
+    plan_root = Path(plan_root_text)
+    if not plan_root.exists():
+        return ()
+    days: list[str] = []
+    for day_dir in sorted([path for path in plan_root.iterdir() if path.is_dir()]):
+        parsed_day = _parse_iso_day_name(day_dir.name)
+        if parsed_day is None:
+            continue
+        has_plan = any(child.is_file() and child.name.startswith("trading_plan") and child.suffix == ".json" for child in day_dir.iterdir())
+        if has_plan:
+            days.append(parsed_day)
+    return tuple(days)
 
 
 def _extract_metrics(report: dict[str, Any]) -> dict[str, Any]:
@@ -686,6 +777,7 @@ def _build_snapshot_aligned_segment(
     snapshot_path: Path,
     plan_day: str,
     settle_day: str,
+    available_plan_days: list[str] | None = None,
 ) -> dict[str, Any]:
     snapshot_payload = _try_read_json_dict(snapshot_path)
     if not isinstance(snapshot_payload, dict):
@@ -707,6 +799,7 @@ def _build_snapshot_aligned_segment(
         apply_epoch_reset=False,
         initial_account_snapshot_path=snapshot_path.as_posix(),
         market_data_min_bars=2,
+        available_plan_days=available_plan_days,
         lightweight=True,
         write=False,
     )
@@ -850,6 +943,8 @@ def _build_snapshot_aligned_chunk_payload(
     round2_snapshot_root: Path,
     trading_days: list[str],
 ) -> dict[str, Any]:
+    formal_plan_days = list(_list_plan_days_iso_cached(formal_resolved_root.as_posix()))
+    raw_plan_days = list(_list_plan_days_iso_cached(raw_root.as_posix()))
     formal_segments: list[dict[str, Any]] = []
     raw_segments: list[dict[str, Any]] = []
     missing_snapshot_days: list[str] = []
@@ -888,6 +983,7 @@ def _build_snapshot_aligned_chunk_payload(
                 snapshot_path=snapshot_path,
                 plan_day=str(plan_day),
                 settle_day=str(settle_day),
+                available_plan_days=formal_plan_days,
             )
         )
         raw_segments.append(
@@ -897,6 +993,7 @@ def _build_snapshot_aligned_chunk_payload(
                 snapshot_path=snapshot_path,
                 plan_day=str(plan_day),
                 settle_day=str(settle_day),
+                available_plan_days=raw_plan_days,
             )
         )
 
@@ -1178,6 +1275,8 @@ def _run_single_seed_compare(
         snapshot_root=round2_snapshot_root,
         start_date=str(start_date),
     )
+    formal_plan_days = list(_list_plan_days_iso_cached(formal_resolved_root.as_posix()))
+    raw_plan_days = list(_list_plan_days_iso_cached(raw_root.as_posix()))
     formal_report = generate_paper_trading_last_report(
         plan_root=str(formal_resolved_root),
         trader_type="default",
@@ -1186,6 +1285,7 @@ def _run_single_seed_compare(
         retention_days=9999,
         apply_epoch_reset=False,
         initial_account_snapshot_path=initial_account_snapshot_path,
+        available_plan_days=formal_plan_days,
         write=False,
     )
     raw_report = generate_paper_trading_last_report(
@@ -1196,6 +1296,7 @@ def _run_single_seed_compare(
         retention_days=9999,
         apply_epoch_reset=False,
         initial_account_snapshot_path=initial_account_snapshot_path,
+        available_plan_days=raw_plan_days,
         write=False,
     )
     formal_metrics = _extract_metrics(formal_report if isinstance(formal_report, dict) else {})
@@ -1450,6 +1551,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="round1/round2 prepare_only 每段最多包含多少个交易日；0 表示仅按分段模式切块",
     )
     parser.add_argument("--initial-cash", type=float, default=100000.0, help="研究链初始资金")
+    parser.add_argument(
+        "--resume-mode",
+        default="none",
+        choices=["none", "compare_only"],
+        help="失败后续跑模式；compare_only 复用已有 round1/round2 产物，只重跑 raw adapter + compare",
+    )
     parser.add_argument("--request-source", default="cli:raw_intent_vs_formal_long_window_compare", help="请求来源标签")
     return parser
 
@@ -1494,6 +1601,7 @@ def main() -> int:
         "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "initial_cash": float(args.initial_cash),
     }
+    resume_mode = str(args.resume_mode)
     fp_sha12 = _sha1_12(compare_identity)
     run_identity = {
         **compare_identity,
@@ -1502,211 +1610,380 @@ def main() -> int:
         "run_started_at": _utc_now_iso(),
     }
     trace_id = f"raw_intent_vs_formal_{_sha1_12(run_identity)}"
+    lock_path = _build_compare_lock_path(sandbox_root=sandbox_root)
+    runtime_status_path = _build_runtime_status_path(sandbox_root=sandbox_root)
 
-    research_accounts = _build_research_account_snapshots(
-        days=list(snapshot_days),
-        initial_cash=float(args.initial_cash),
-        fp_sha12=str(fp_sha12),
-        base_dir=sandbox_root / "_research_accounts",
-    )
-    research_account_root = str(research_accounts.get("account_snapshot_root") or "").strip()
-    if not research_account_root:
-        raise RuntimeError("research_account_snapshot_root_missing")
+    lock = try_acquire_process_lock(path=lock_path.as_posix())
+    if lock is None:
+        out = {
+            "status": "busy",
+            "reason": "sandbox_root_already_running",
+            "generated_at": _utc_now_iso(),
+            "trace_id": trace_id,
+            "inputs": {
+                "start_date": str(args.start_date),
+                "end_date": str(args.end_date),
+                "snapshot_root": snapshot_root.as_posix(),
+                "sandbox_root": sandbox_root.as_posix(),
+                "trader_types": list(trader_types),
+                "compare_mode": str(args.compare_mode),
+                "resume_mode": resume_mode,
+                "request_source": str(args.request_source),
+                "compare_fingerprint": str(fp_sha12),
+            },
+            "diagnostics": {
+                "lock_path": lock_path.as_posix(),
+                "runtime_status_path": runtime_status_path.as_posix(),
+                "busy_runtime_state": _try_read_json_dict(runtime_status_path),
+            },
+            "facts_only": True,
+        }
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
 
-    round1 = _run_prepare_only_replay_segments(
-        stage_label="round1",
-        sandbox_root=sandbox_root,
-        trading_days=list(trading_days),
-        segment_mode=str(args.prepare_segment_mode),
-        segment_plan_day_limit=int(args.prepare_segment_plan_days),
-        replay_kwargs={
-            "start_date": str(args.start_date),
-            "end_date": str(args.end_date),
-            "trader_types": list(trader_types),
-            "replay_mode": "rebuild_all_with_current_incumbents",
-            "window_sampling": "latest_only",
-            "plan_root": "reports/trader_plans",
-            "snapshot_root": str(snapshot_root),
-            "account_snapshot_root": research_account_root,
-            "generated_plan_root_base": str(sandbox_root / "round1" / "generated_plans"),
-            "prepare_only": True,
-            "write_reports": False,
-            "write_last": False,
-            "write_history": False,
-            "runtime_channel": f"{trace_id}_r1",
-            "request_source": str(args.request_source),
-            "trace_id": f"{trace_id}__round1",
-            "alignment_mode": "formal-current",
-        },
-    )
-    _ensure_replay_prepare_ready(report=round1, stage="round1")
-    round1_plan_root = _extract_effective_plan_root(round1)
-
-    horizon = int(len(trading_days))
-    round1_paper = generate_paper_trading_last_report(
-        plan_root=str(round1_plan_root),
-        trader_type="default",
-        window_end=str(args.end_date),
-        horizon=horizon,
-        retention_days=9999,
-        apply_epoch_reset=False,
-        write=False,
-    )
-    round1_paper_path = sandbox_root / "round1" / "paper_trading_last.json"
-    _safe_write_json(round1_paper_path, round1_paper if isinstance(round1_paper, dict) else {"status": "error"})
-
-    round2_snapshot_root = sandbox_root / "round2" / "accounting" / "account_snapshot_history"
-    round2_snapshot_root.parent.mkdir(parents=True, exist_ok=True)
-    round2_snapshot_build = build_isolated_account_snapshots_from_portfolio_history(
-        portfolio_history=_extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {}),
-        order_history=_extract_order_history(round1_paper if isinstance(round1_paper, dict) else {}),
-        snapshot_root=round2_snapshot_root,
-        trace_id=trace_id,
-        paper_payload_path=round1_paper_path.as_posix(),
-        owner_trader="default",
-    )
-
-    round2 = _run_prepare_only_replay_segments(
-        stage_label="round2",
-        sandbox_root=sandbox_root,
-        trading_days=list(trading_days),
-        segment_mode=str(args.prepare_segment_mode),
-        segment_plan_day_limit=int(args.prepare_segment_plan_days),
-        replay_kwargs={
-            "start_date": str(args.start_date),
-            "end_date": str(args.end_date),
-            "trader_types": list(trader_types),
-            "replay_mode": "rebuild_all_with_current_incumbents",
-            "window_sampling": "latest_only",
-            "plan_root": "reports/trader_plans",
-            "snapshot_root": str(snapshot_root),
-            "account_snapshot_root": str(round2_snapshot_root),
-            "generated_plan_root_base": str(sandbox_root / "round2" / "generated_plans"),
-            "prepare_only": True,
-            "write_reports": False,
-            "write_last": False,
-            "write_history": False,
-            "runtime_channel": f"{trace_id}_r2",
-            "request_source": str(args.request_source),
-            "trace_id": f"{trace_id}__round2",
-            "alignment_mode": "formal-current",
-        },
-    )
-    _ensure_replay_prepare_ready(report=round2, stage="round2")
-    round2_plan_root = _extract_effective_plan_root(round2)
-
-    formal_resolved_root = sandbox_root / "compare" / "formal_resolved"
-    raw_root = sandbox_root / "compare" / "raw_intent"
-    adapter_summary = build_raw_trader_plan_sandbox(
-        source_plan_root=str(round2_plan_root),
-        sandbox_plan_root=str(raw_root),
-        formal_resolved_plan_root=str(formal_resolved_root),
-        start_date=str(args.start_date),
-        end_date=str(args.end_date),
-    )
-
-    compare_mode = str(args.compare_mode)
-    if compare_mode == "single_seed":
-        compare_result = _run_single_seed_compare(
-            formal_resolved_root=formal_resolved_root,
-            raw_root=raw_root,
-            round2_snapshot_root=round2_snapshot_root,
-            start_date=str(args.start_date),
-            end_date=str(args.end_date),
-            horizon=horizon,
-            trading_days=list(trading_days),
-        )
-    else:
-        compare_result = _run_snapshot_aligned_compare(
-            formal_resolved_root=formal_resolved_root,
-            raw_root=raw_root,
-            round2_snapshot_root=round2_snapshot_root,
-            trading_days=list(trading_days),
-            initial_cash=float(args.initial_cash),
-            compare_cache_root=sandbox_root / "compare" / "snapshot_aligned_chunks",
-            segment_mode=str(args.snapshot_aligned_segment_mode),
-            segment_plan_day_limit=int(args.snapshot_aligned_segment_plan_days),
-        )
-
-    formal_metrics = compare_result["formal_metrics"]
-    raw_metrics = compare_result["raw_metrics"]
-    compare = compare_result["compare"]
-    blocker_summary = _summarize_formal_generation_blockers(
-        plan_root=round2_plan_root,
-        trading_days=list(trading_days),
-    )
-    round1_portfolio_history = _extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {})
-    snapshot_build_monitor = _summarize_snapshot_build_monitor(
-        portfolio_history=round1_portfolio_history,
-        snapshot_root=round2_snapshot_root,
-    )
-
-    out = {
-        "status": "ok",
-        "generated_at": _utc_now_iso(),
+    runtime_state: dict[str, Any] = {
+        "status": "running",
+        "phase": "initializing",
+        "started_at": _utc_now_iso(),
         "trace_id": trace_id,
+        "pid": int(os.getpid()),
+        "lock_path": lock_path.as_posix(),
+        "sandbox_root": sandbox_root.as_posix(),
+        "snapshot_root": snapshot_root.as_posix(),
+        "compare_fingerprint": str(fp_sha12),
         "inputs": {
             "start_date": str(args.start_date),
             "end_date": str(args.end_date),
-            "snapshot_root": snapshot_root.as_posix(),
-            "sandbox_root": sandbox_root.as_posix(),
-            "trader_types": list(trader_types),
-            "compare_mode": compare_mode,
+            "compare_mode": str(args.compare_mode),
+            "resume_mode": resume_mode,
             "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
             "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
             "prepare_segment_mode": str(args.prepare_segment_mode),
             "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
-            "initial_cash": float(args.initial_cash),
             "request_source": str(args.request_source),
-            "compare_fingerprint": str(fp_sha12),
-        },
-        "window": {
-            "calendar_trading_day_count": int(len(trading_days)),
-            "calendar_first_day": trading_days[0],
-            "calendar_last_day": trading_days[-1],
-            "snapshot_day_count": int(len(snapshot_days)),
-            "snapshot_first_day": snapshot_days[0],
-            "snapshot_last_day": snapshot_days[-1],
-        },
-        "research_account_bootstrap": research_accounts,
-        "round1": {
-            "replay": round1,
-            "plan_root": str(round1_plan_root).replace("\\", "/"),
-            "paper_metrics": _extract_metrics(round1_paper if isinstance(round1_paper, dict) else {}),
-            "paper_payload_path": round1_paper_path.as_posix(),
-        },
-        "round2": {
-            "snapshot_build": round2_snapshot_build,
-            "replay": round2,
-            "plan_root": str(round2_plan_root).replace("\\", "/"),
-        },
-        "compare_plan_roots": {
-            "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
-            "raw_root": str(raw_root).replace("\\", "/"),
-            "adapter_summary": adapter_summary,
-            "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
-        },
-        "formal": {
-            "metrics": formal_metrics,
-            "report": compare_result.get("formal_report") if isinstance(compare_result.get("formal_report"), dict) else {"status": "error"},
-        },
-        "raw": {
-            "metrics": raw_metrics,
-            "report": compare_result.get("raw_report") if isinstance(compare_result.get("raw_report"), dict) else {"status": "error"},
-        },
-        "compare": compare,
-        "diagnostics": {
-            "formal_generation_blockers": blocker_summary,
-            "round2_snapshot_build_monitor": snapshot_build_monitor,
-            **(_dict_or_empty(compare_result.get("diagnostics"))),
         },
         "facts_only": True,
     }
-    output_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"
-    _safe_write_json(output_path, out)
-    out["artifacts"] = {"last": output_path.as_posix()}
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    _persist_runtime_state(runtime_status_path=runtime_status_path, runtime_state=runtime_state)
+
+    try:
+        horizon = int(len(trading_days))
+        round1_paper_path = sandbox_root / "round1" / "paper_trading_last.json"
+        round2_snapshot_root = sandbox_root / "round2" / "accounting" / "account_snapshot_history"
+        round2_snapshot_root.parent.mkdir(parents=True, exist_ok=True)
+        if resume_mode == "compare_only":
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "resume_compare_only"},
+            )
+            round1_plan_root = (
+                _resolve_existing_stage_plan_root(sandbox_root=sandbox_root, stage_label="round1")
+                if (sandbox_root / "round1").exists()
+                else Path()
+            )
+            round2_plan_root = _resolve_existing_stage_plan_root(sandbox_root=sandbox_root, stage_label="round2")
+            round1_paper = _try_read_json_dict(round1_paper_path)
+            if not isinstance(round1_paper, dict):
+                raise RuntimeError("round1_paper_payload_missing_for_compare_only_resume")
+            initial_snapshot_path = round2_snapshot_root / f"{str(args.start_date)}_account_snapshot.json"
+            if not initial_snapshot_path.exists():
+                raise RuntimeError("round2_initial_account_snapshot_missing_for_compare_only_resume")
+            round2 = {
+                "status": "reused",
+                "reason": "resume_compare_only",
+                "results": {"effective_plan_root": round2_plan_root.as_posix()},
+            }
+            round2_snapshot_build = {
+                "status": "reused",
+                "reason": "resume_compare_only",
+                "snapshot_root": round2_snapshot_root.as_posix(),
+            }
+            research_accounts = {
+                "status": "reused",
+                "reason": "resume_compare_only",
+                "account_snapshot_root": "",
+            }
+            round1 = {
+                "status": "reused",
+                "reason": "resume_compare_only",
+                "results": {
+                    "effective_plan_root": round1_plan_root.as_posix() if round1_plan_root else "",
+                },
+            }
+        else:
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "build_research_accounts"},
+            )
+            research_accounts = _build_research_account_snapshots(
+                days=list(snapshot_days),
+                initial_cash=float(args.initial_cash),
+                fp_sha12=str(fp_sha12),
+                base_dir=sandbox_root / "_research_accounts",
+            )
+            research_account_root = str(research_accounts.get("account_snapshot_root") or "").strip()
+            if not research_account_root:
+                raise RuntimeError("research_account_snapshot_root_missing")
+
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "round1_prepare"},
+            )
+            round1 = _run_prepare_only_replay_segments(
+                stage_label="round1",
+                sandbox_root=sandbox_root,
+                trading_days=list(trading_days),
+                segment_mode=str(args.prepare_segment_mode),
+                segment_plan_day_limit=int(args.prepare_segment_plan_days),
+                replay_kwargs={
+                    "start_date": str(args.start_date),
+                    "end_date": str(args.end_date),
+                    "trader_types": list(trader_types),
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "plan_root": "reports/trader_plans",
+                    "snapshot_root": str(snapshot_root),
+                    "account_snapshot_root": research_account_root,
+                    "generated_plan_root_base": str(sandbox_root / "round1" / "generated_plans"),
+                    "prepare_only": True,
+                    "write_reports": False,
+                    "write_last": False,
+                    "write_history": False,
+                    "runtime_channel": f"{trace_id}_r1",
+                    "request_source": str(args.request_source),
+                    "trace_id": f"{trace_id}__round1",
+                    "alignment_mode": "formal-current",
+                },
+            )
+            _ensure_replay_prepare_ready(report=round1, stage="round1")
+            round1_plan_root = _extract_effective_plan_root(round1)
+
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "round1_paper"},
+            )
+            round1_paper = generate_paper_trading_last_report(
+                plan_root=str(round1_plan_root),
+                trader_type="default",
+                window_end=str(args.end_date),
+                horizon=horizon,
+                retention_days=9999,
+                apply_epoch_reset=False,
+                available_plan_days=list(_list_plan_days_iso_cached(round1_plan_root.as_posix())),
+                write=False,
+            )
+            _safe_write_json(round1_paper_path, round1_paper if isinstance(round1_paper, dict) else {"status": "error"})
+
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "round2_snapshot_build"},
+            )
+            round2_snapshot_build = build_isolated_account_snapshots_from_portfolio_history(
+                portfolio_history=_extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {}),
+                order_history=_extract_order_history(round1_paper if isinstance(round1_paper, dict) else {}),
+                snapshot_root=round2_snapshot_root,
+                trace_id=trace_id,
+                paper_payload_path=round1_paper_path.as_posix(),
+                owner_trader="default",
+            )
+
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "round2_prepare"},
+            )
+            round2 = _run_prepare_only_replay_segments(
+                stage_label="round2",
+                sandbox_root=sandbox_root,
+                trading_days=list(trading_days),
+                segment_mode=str(args.prepare_segment_mode),
+                segment_plan_day_limit=int(args.prepare_segment_plan_days),
+                replay_kwargs={
+                    "start_date": str(args.start_date),
+                    "end_date": str(args.end_date),
+                    "trader_types": list(trader_types),
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "plan_root": "reports/trader_plans",
+                    "snapshot_root": str(snapshot_root),
+                    "account_snapshot_root": str(round2_snapshot_root),
+                    "generated_plan_root_base": str(sandbox_root / "round2" / "generated_plans"),
+                    "prepare_only": True,
+                    "write_reports": False,
+                    "write_last": False,
+                    "write_history": False,
+                    "runtime_channel": f"{trace_id}_r2",
+                    "request_source": str(args.request_source),
+                    "trace_id": f"{trace_id}__round2",
+                    "alignment_mode": "formal-current",
+                },
+            )
+            _ensure_replay_prepare_ready(report=round2, stage="round2")
+            round2_plan_root = _extract_effective_plan_root(round2)
+
+        formal_resolved_root = sandbox_root / "compare" / "formal_resolved"
+        raw_root = sandbox_root / "compare" / "raw_intent"
+        _persist_runtime_state(
+            runtime_status_path=runtime_status_path,
+            runtime_state=runtime_state,
+            updates={"phase": "build_raw_adapter"},
+        )
+        adapter_summary = build_raw_trader_plan_sandbox(
+            source_plan_root=str(round2_plan_root),
+            sandbox_plan_root=str(raw_root),
+            formal_resolved_plan_root=str(formal_resolved_root),
+            start_date=str(args.start_date),
+            end_date=str(args.end_date),
+        )
+
+        compare_mode = str(args.compare_mode)
+        _persist_runtime_state(
+            runtime_status_path=runtime_status_path,
+            runtime_state=runtime_state,
+            updates={"phase": "compare"},
+        )
+        if compare_mode == "single_seed":
+            compare_result = _run_single_seed_compare(
+                formal_resolved_root=formal_resolved_root,
+                raw_root=raw_root,
+                round2_snapshot_root=round2_snapshot_root,
+                start_date=str(args.start_date),
+                end_date=str(args.end_date),
+                horizon=horizon,
+                trading_days=list(trading_days),
+            )
+        else:
+            compare_result = _run_snapshot_aligned_compare(
+                formal_resolved_root=formal_resolved_root,
+                raw_root=raw_root,
+                round2_snapshot_root=round2_snapshot_root,
+                trading_days=list(trading_days),
+                initial_cash=float(args.initial_cash),
+                compare_cache_root=sandbox_root / "compare" / "snapshot_aligned_chunks",
+                segment_mode=str(args.snapshot_aligned_segment_mode),
+                segment_plan_day_limit=int(args.snapshot_aligned_segment_plan_days),
+            )
+
+        formal_metrics = compare_result["formal_metrics"]
+        raw_metrics = compare_result["raw_metrics"]
+        compare = compare_result["compare"]
+        blocker_summary = _summarize_formal_generation_blockers(
+            plan_root=round2_plan_root,
+            trading_days=list(trading_days),
+        )
+        round1_portfolio_history = _extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {})
+        snapshot_build_monitor = _summarize_snapshot_build_monitor(
+            portfolio_history=round1_portfolio_history,
+            snapshot_root=round2_snapshot_root,
+        )
+
+        out = {
+            "status": "ok",
+            "generated_at": _utc_now_iso(),
+            "trace_id": trace_id,
+            "inputs": {
+                "start_date": str(args.start_date),
+                "end_date": str(args.end_date),
+                "snapshot_root": snapshot_root.as_posix(),
+                "sandbox_root": sandbox_root.as_posix(),
+                "trader_types": list(trader_types),
+                "compare_mode": compare_mode,
+                "resume_mode": resume_mode,
+                "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+                "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+                "prepare_segment_mode": str(args.prepare_segment_mode),
+                "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+                "initial_cash": float(args.initial_cash),
+                "request_source": str(args.request_source),
+                "compare_fingerprint": str(fp_sha12),
+            },
+            "window": {
+                "calendar_trading_day_count": int(len(trading_days)),
+                "calendar_first_day": trading_days[0],
+                "calendar_last_day": trading_days[-1],
+                "snapshot_day_count": int(len(snapshot_days)),
+                "snapshot_first_day": snapshot_days[0],
+                "snapshot_last_day": snapshot_days[-1],
+            },
+            "research_account_bootstrap": research_accounts,
+            "round1": {
+                "replay": round1,
+                "plan_root": str(round1_plan_root).replace("\\", "/"),
+                "paper_metrics": _extract_metrics(round1_paper if isinstance(round1_paper, dict) else {}),
+                "paper_payload_path": round1_paper_path.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": round2_snapshot_build,
+                "replay": round2,
+                "plan_root": str(round2_plan_root).replace("\\", "/"),
+            },
+            "compare_plan_roots": {
+                "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
+                "raw_root": str(raw_root).replace("\\", "/"),
+                "adapter_summary": adapter_summary,
+                "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
+            },
+            "formal": {
+                "metrics": formal_metrics,
+                "report": compare_result.get("formal_report") if isinstance(compare_result.get("formal_report"), dict) else {"status": "error"},
+            },
+            "raw": {
+                "metrics": raw_metrics,
+                "report": compare_result.get("raw_report") if isinstance(compare_result.get("raw_report"), dict) else {"status": "error"},
+            },
+            "compare": compare,
+            "diagnostics": {
+                "resume_mode": resume_mode,
+                "formal_generation_blockers": blocker_summary,
+                "round2_snapshot_build_monitor": snapshot_build_monitor,
+                "lock_path": lock_path.as_posix(),
+                "runtime_status_path": runtime_status_path.as_posix(),
+                **(_dict_or_empty(compare_result.get("diagnostics"))),
+            },
+            "facts_only": True,
+        }
+        output_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"
+        _safe_write_json(output_path, out)
+        out["artifacts"] = {
+            "last": output_path.as_posix(),
+            "runtime_status": runtime_status_path.as_posix(),
+        }
+        _persist_runtime_state(
+            runtime_status_path=runtime_status_path,
+            runtime_state=runtime_state,
+            updates={
+                "status": "completed",
+                "phase": "done",
+                "finished_at": _utc_now_iso(),
+                "result_status": "ok",
+                "result_path": output_path.as_posix(),
+            },
+        )
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+    except Exception as exc:
+        _persist_runtime_state(
+            runtime_status_path=runtime_status_path,
+            runtime_state=runtime_state,
+            updates={
+                "status": "error",
+                "phase": "failed",
+                "failed_at": _utc_now_iso(),
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+            },
+        )
+        raise
+    finally:
+        try:
+            lock.release()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

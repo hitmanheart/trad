@@ -1132,6 +1132,7 @@
   - Pandera 容器运行时验真：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_capability_status.py --capability pandera_dataframe_validation --json"`
   - RL Optuna runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
   - RL Optuna 4-trader 批量 runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - RL Optuna batch 结果导出为 challenger overrides：`docker compose exec -T app sh -lc "cd /app && python tools/export_rl_optuna_batch_algo_overrides.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --json"`
   - LGBM Optuna runner：`docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
   - LGBM Optuna 最小真实 smoke：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
   - 使用顺序建议：
@@ -1143,9 +1144,16 @@
   - RL Optuna 结果读法：
     - 当前 runner 默认 `objective_mode=formal_anchor_v1`，优先读 `rolling_20d_profitability_after_fee_p50 / mean`，其次回退 `band_20d.profitability_after_fee`
     - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_band_guard_v1`；若同一轮里存在持仓风格对齐的 trial，会优先把它选成 `best_trial`
+    - 若你已经确认“当前研究结果回撤偏大”，下一轮可显式改用 `--secondary-acceptance-mode holding_drawdown_guard_v1`；这会在持仓风格对齐之外，额外要求回撤门通过，优先挑“赚钱锚点还行、但回撤不过线”的 trial
     - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
     - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示“当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent”
     - 重要边界：`research-only` RL Optuna 只负责找候选参数，不等于“已经生成可直接替换当前冠军的新模型”；若要真正挑战/替换当前冠军，后续必须走正式训练入口，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
+    - 已完成的 batch 目录现在会直接落：`algo_overrides_by_trader.json` 与 `algo_overrides_export_report.json`；前者可直接喂给 `tools/run_rl_periodic_scratch_challenger.py --algo-overrides-json ...`
+    - 若你手上只有某个 batch 的 `summary.json`，可以二选一：
+      - 先导出：`python tools/export_rl_optuna_batch_algo_overrides.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --json`
+      - 或直接让 challenger 吃 batch summary：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
+    - formal challenger 跑完后，首屏结论优先看：`python tools/show_rl_training_batch_summary.py`
+    - 若要给新人 / 新 AI 交接完整证据，再补：`python tools/write_rl_training_handoff.py`
     - 当前正式 / promotion-oriented 链路已补护栏：若训练 runtime 发现自己不是接着 registry current，而是想偷偷从 `fallback_best_eligible` 续训，会直接失败并留痕 `fallback_incumbent_guard`；research-only / diagnostic lane 仍允许把 fallback 当历史对照
     - 外挂能力看板 / 最新 summary 现在会额外展示 `incumbent_alignment.status / incumbent_candidate_source / mismatch_keys`，回答“这次研究到底是不是直接对着正式冠军比，还是已经退回兼容 fallback；若没对齐，具体卡在哪几个签名键上”
     - `manifest.metrics.compare.challenger_score` 已退到 fallback 口径，不再是默认研究目标

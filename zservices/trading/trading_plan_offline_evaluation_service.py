@@ -2353,6 +2353,7 @@ def generate_paper_trading_last_report(
     initial_account_snapshot_path: str | None = None,
     initial_account_snapshot: dict[str, Any] | None = None,
     market_data_min_bars: int | None = None,
+    available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
@@ -2371,6 +2372,7 @@ def generate_paper_trading_last_report(
         initial_account_snapshot_path=initial_account_snapshot_path,
         initial_account_snapshot=initial_account_snapshot,
         market_data_min_bars=market_data_min_bars,
+        available_plan_days=available_plan_days,
         lightweight=lightweight,
         write=write,
     )

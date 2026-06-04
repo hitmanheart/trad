@@ -19,6 +19,10 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from tools.rl_formal_batch_runner import run_trader_batches
+from tools.export_rl_optuna_batch_algo_overrides import (
+    build_algo_overrides_export,
+    write_algo_overrides_export,
+)
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -366,6 +370,19 @@ def run_optuna_research_batch(
         },
         "followup_hints": _build_followup_hints(),
     }
+    if status == "completed":
+        try:
+            export_payload = build_algo_overrides_export(
+                batch_summary=summary,
+                source_summary_path=summary_path,
+                required_traders=list(normalized_traders),
+                require_batch_completed=True,
+            )
+            export_artifacts = write_algo_overrides_export(export_payload=export_payload, output_root=experiment_root)
+            summary["artifacts"]["algo_overrides_path"] = str(export_artifacts.get("algo_overrides_path") or "")
+            summary["artifacts"]["algo_overrides_report_path"] = str(export_artifacts.get("report_path") or "")
+        except ValueError as exc:
+            summary["algo_overrides_export_error"] = str(exc)
 
     manifest = {
         "schema_version": _BATCH_MANIFEST_VERSION,
@@ -387,6 +404,8 @@ def run_optuna_research_batch(
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
         "report_summary_path": _normalize_path(report_summary_path),
+        "algo_overrides_path": str((summary.get("artifacts") or {}).get("algo_overrides_path") or ""),
+        "algo_overrides_report_path": str((summary.get("artifacts") or {}).get("algo_overrides_report_path") or ""),
         "notes": [
             "research_only",
             "batch_runs_isolated_single_trader_studies",
@@ -440,7 +459,7 @@ def main() -> int:
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="当前默认 holding_band_guard_v1",
+        help="当前默认 holding_band_guard_v1；也支持 holding_drawdown_guard_v1 作为下一轮回撤友好研究模式",
     )
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 batch 目录与 history，不覆盖 optuna_batch_last.json")

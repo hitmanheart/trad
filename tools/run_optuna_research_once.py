@@ -240,6 +240,127 @@ def _resolve_holding_alignment(compare_summary: dict[str, Any], trader_type: str
     }
 
 
+def _resolve_drawdown_guard(
+    *,
+    promotion_decision: dict[str, Any],
+    challenger_summary: dict[str, Any],
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    model_gate_breakdown = (
+        promotion_decision.get("model_gate_metric_breakdown")
+        if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
+        else {}
+    )
+    model_gate = (
+        model_gate_breakdown.get("max_drawdown_gate")
+        if isinstance(model_gate_breakdown.get("max_drawdown_gate"), dict)
+        else {}
+    )
+    if isinstance(model_gate, dict) and "passed" in model_gate:
+        return {
+            "available": True,
+            "accepted": bool(model_gate.get("passed")),
+            "status": "passed" if bool(model_gate.get("passed")) else "failed",
+            "reason": str(model_gate.get("reason") or ("drawdown_gate_passed" if bool(model_gate.get("passed")) else "drawdown_gate_failed")),
+            "source": "promotion_decision.model_gate_metric_breakdown.max_drawdown_gate",
+            "details": dict(model_gate),
+        }
+
+    incumbent_summary = (
+        promotion_decision.get("incumbent_compare_summary")
+        if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
+        else {}
+    )
+    challenger_drawdown = challenger_summary.get("max_drawdown_mean")
+    incumbent_drawdown = incumbent_summary.get("max_drawdown_mean")
+    if not isinstance(challenger_drawdown, (int, float)) or not isinstance(incumbent_drawdown, (int, float)):
+        return {
+            "available": False,
+            "accepted": False,
+            "status": "missing",
+            "reason": "drawdown_summary_missing",
+            "source": "promotion_decision.incumbent_compare_summary.max_drawdown_mean",
+            "details": {},
+        }
+    soft_tol = float(meta.get("optuna_drawdown_soft_tol") or 0.0)
+    degradation = max(0.0, float(incumbent_drawdown) - float(challenger_drawdown))
+    accepted = bool(degradation <= soft_tol)
+    return {
+        "available": True,
+        "accepted": bool(accepted),
+        "status": "passed" if accepted else "failed",
+        "reason": "drawdown_not_worse_than_incumbent" if accepted else "drawdown_degraded_vs_incumbent",
+        "source": "promotion_decision.incumbent_compare_summary.max_drawdown_mean",
+        "details": {
+            "challenger_max_drawdown_mean": float(challenger_drawdown),
+            "incumbent_max_drawdown_mean": float(incumbent_drawdown),
+            "degradation": float(degradation),
+            "soft_tol": float(soft_tol),
+        },
+    }
+
+
+def _resolve_secondary_acceptance(
+    *,
+    secondary_acceptance_mode: str,
+    holding_alignment: dict[str, Any],
+    drawdown_guard: dict[str, Any],
+) -> dict[str, Any]:
+    holding_status = str(holding_alignment.get("status") or "")
+    holding_aligned = bool(holding_status == "aligned")
+    normalized_mode = str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+    if normalized_mode == "holding_band_guard_v1":
+        return {
+            "mode": normalized_mode,
+            "accepted": bool(holding_aligned),
+            "status": (
+                "aligned"
+                if holding_aligned
+                else ("holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch")
+            ),
+            "selection_reason": (
+                "holding_within_primary_style_band"
+                if holding_aligned
+                else (
+                    "holding_alignment_missing_or_unknown"
+                    if holding_status in {"", "unknown"}
+                    else "holding_outside_primary_style_band"
+                )
+            ),
+            "holding_alignment": dict(holding_alignment),
+            "drawdown_guard": dict(drawdown_guard),
+        }
+    if normalized_mode == "holding_drawdown_guard_v1":
+        drawdown_available = bool(drawdown_guard.get("available"))
+        drawdown_passed = bool(drawdown_guard.get("accepted"))
+        accepted = bool(holding_aligned and drawdown_available and drawdown_passed)
+        if not holding_aligned:
+            status = "holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch"
+            reason = (
+                "holding_alignment_missing_or_unknown"
+                if holding_status in {"", "unknown"}
+                else "holding_outside_primary_style_band"
+            )
+        elif not drawdown_available:
+            status = "drawdown_guard_missing"
+            reason = "drawdown_guard_missing"
+        elif not drawdown_passed:
+            status = "drawdown_guard_failed"
+            reason = str(drawdown_guard.get("reason") or "drawdown_guard_failed")
+        else:
+            status = "aligned_and_drawdown_passed"
+            reason = "holding_and_drawdown_guard_passed"
+        return {
+            "mode": normalized_mode,
+            "accepted": bool(accepted),
+            "status": str(status),
+            "selection_reason": str(reason),
+            "holding_alignment": dict(holding_alignment),
+            "drawdown_guard": dict(drawdown_guard),
+        }
+    raise ValueError(f"unsupported_secondary_acceptance_mode:{secondary_acceptance_mode}")
+
+
 def _extract_objective_snapshot(
     *,
     result: dict[str, Any],
@@ -311,33 +432,24 @@ def _extract_objective_snapshot(
         raise RuntimeError("objective_metric_missing")
 
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
+    drawdown_guard = _resolve_drawdown_guard(
+        promotion_decision=dict(promotion_decision or {}),
+        challenger_summary=dict(challenger_summary or {}),
+        meta=dict(meta or {}),
+    )
     normalized_secondary_acceptance_mode = (
         str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
         or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
     )
-    if normalized_secondary_acceptance_mode != "holding_band_guard_v1":
-        raise ValueError(f"unsupported_secondary_acceptance_mode:{secondary_acceptance_mode}")
-    holding_status = str(holding_alignment.get("status") or "")
-    secondary_acceptance = {
-        "mode": normalized_secondary_acceptance_mode,
-        "accepted": bool(holding_status == "aligned"),
-        "status": (
-            "aligned"
-            if holding_status == "aligned"
-            else ("holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch")
-        ),
-        "selection_reason": (
-            "holding_within_primary_style_band"
-            if holding_status == "aligned"
-            else (
-                "holding_alignment_missing_or_unknown"
-                if holding_status in {"", "unknown"}
-                else "holding_outside_primary_style_band"
-            )
-        ),
-        "holding_alignment": dict(holding_alignment),
-    }
+    secondary_acceptance = _resolve_secondary_acceptance(
+        secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+        holding_alignment=dict(holding_alignment),
+        drawdown_guard=dict(drawdown_guard),
+    )
     return {
         "objective_value": float(objective_value),
         "objective_source": str(objective_source),
@@ -350,6 +462,7 @@ def _extract_objective_snapshot(
         "manifest_metrics_compare": dict(compare),
         "result_eval_metrics": dict(eval_metrics),
         "holding_alignment": holding_alignment,
+        "drawdown_guard": drawdown_guard,
         "secondary_acceptance": secondary_acceptance,
     }
 
@@ -694,7 +807,7 @@ def main() -> int:
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="research-only 二级验收口径；holding_band_guard_v1 会优先选择持仓风格 band 对齐的 trial",
+        help="research-only 二级验收口径；holding_band_guard_v1 只看风格 band，holding_drawdown_guard_v1 额外要求回撤门通过",
     )
     parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 experiments/optuna/optuna_research_last.json")

@@ -132,6 +132,7 @@
   - 推荐 Docker/app 口径：
     - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
     - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/export_rl_optuna_batch_algo_overrides.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --json"`
   - 研究隔离补充：
     - `--study-tag <tag>`：把 tag 写进 `study_id`，避免多个研究目录肉眼难区分
     - `--skip-last-pointer`：只写本次 study 目录与 history，不覆盖 `optuna_research_last.json`
@@ -149,9 +150,11 @@
     - 一条可复用的高预算示例命令：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 365 --stage1-timesteps 800000 --stage2-timesteps 320000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_hb --json"`
     - 人话：先让训练量、股票池、评估轮次接近正式口径，再用更合适的参数空间去搜，之后再看“为什么赚钱/为什么不赚钱”才更有意义
-- 当前产物路径：
-  - `runtime_data/experiments/optuna/...`
-  - `reports/research/optuna/...`
+  - 当前产物路径：
+    - `runtime_data/experiments/optuna/...`
+    - `reports/research/optuna/...`
+    - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json`
+    - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_export_report.json`
   - 典型产物包括：
     - `runtime_data/experiments/optuna/<study_id>/manifest.json`
     - `runtime_data/experiments/optuna/<study_id>/summary.json`
@@ -185,6 +188,9 @@
     - `holding_alignment.status`
     - `holding_alignment.primary_style_band`
     - `holding_alignment.position_holding_days_p50 / mean`
+  - 若你已经确认“当前 RL Optuna 结果回撤偏大”，下一轮 research 可显式改用：
+    - `--secondary-acceptance-mode holding_drawdown_guard_v1`
+    - 人话：主 objective 还是先看赚钱，但二级验收不再只看风格 band，还会额外要求回撤门通过，尽量把“收益还行但回撤更收敛”的 trial 提到前面
   - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
   - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名查 incumbent；若 metadata / manifest 里看到：
     - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
@@ -192,6 +198,10 @@
   - 重要边界补充：
     - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
+    - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
+    - 若手头只有 batch `summary.json`，也可以直接走：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
+    - formal challenger 真正跑完后，建议先读：`python tools/show_rl_training_batch_summary.py`
+    - 若要把“是否优于当前冠军、证据在哪”整理成交接材料，再跑：`python tools/write_rl_training_handoff.py`
     - 2026-06-04 起，formal / promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`
   - 外挂能力看板 / 最新 summary 现在会额外展示：
     - `incumbent_alignment.status`

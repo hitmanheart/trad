@@ -305,6 +305,79 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
     assert out["inputs"]["market_data_min_bars"] == 2
 
 
+def test_generate_paper_trading_last_report_uses_available_plan_days_without_rescanning(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+    from zinfra.utils import offline_mode as offline_mode_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_json(
+        plan_root / "2025-01-02" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 1.0}]},
+    )
+    _write_json(
+        plan_root / "2025-01-03" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+    )
+
+    def _fail_list_plan_days(_root):
+        raise AssertionError("should_not_rescan_plan_root_when_available_plan_days_is_provided")
+
+    monkeypatch.setattr(svc, "_list_plan_days", _fail_list_plan_days)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(
+        svc,
+        "_plan_path_for",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+    )
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda p: json.loads(Path(p).read_text(encoding="utf-8")) if Path(p).exists() else None,
+    )
+    monkeypatch.setattr(svc, "compute_basic_metrics", lambda _res: {"success": True, "final_value": 100500.0})
+    monkeypatch.setattr(svc, "_compute_periodic_return_summaries_from_portfolio_history", lambda _ph: {"facts_only": True})
+    monkeypatch.setattr(svc, "_extract_execution_diagnostics", lambda **_kw: {"facts_only": True, "hints": []})
+    monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
+    monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
+    monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
+
+    class _DummyResult:
+        portfolio_history = [
+            {"date": "2025-01-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
+            {"date": "2025-01-03", "portfolio_value": 100500.0, "cash": 100500.0, "positions": {}},
+        ]
+        trade_history: list[dict[str, object]] = []
+        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.005]}}
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", lambda *_args, **_kwargs: _DummyResult())
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2025-01-03",
+        horizon=2,
+        retention_days=3,
+        available_plan_days=["2025-01-02", "2025-01-03"],
+        write=False,
+    )
+
+    assert out["status"] == "ok"
+    assert out["inputs"]["plan_root"].endswith("reports/trader_plans")
+
+
 def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_calendar_start(
     tmp_path: Path,
     monkeypatch,

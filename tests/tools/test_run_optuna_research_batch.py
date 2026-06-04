@@ -130,10 +130,19 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
     assert history_path.exists() is True
     assert last_path.exists() is True
     assert stdout_path.exists() is True
+    algo_overrides_path = Path(str(artifacts["algo_overrides_path"]))
+    algo_overrides_report_path = Path(str(artifacts["algo_overrides_report_path"]))
+    assert algo_overrides_path.exists() is True
+    assert algo_overrides_report_path.exists() is True
+    assert json.loads(algo_overrides_path.read_text(encoding="utf-8")) == {
+        "stable": {"learning_rate": 0.0003},
+        "trend": {"learning_rate": 0.0003},
+    }
 
     persisted = json.loads(summary_path.read_text(encoding="utf-8"))
     assert persisted["aggregate"]["aligned_best_trial_count"] == 1
     assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
+    assert str((persisted.get("artifacts") or {}).get("algo_overrides_path") or "").endswith("algo_overrides_by_trader.json")
 
 
 def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:
