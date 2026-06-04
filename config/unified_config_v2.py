@@ -240,7 +240,6 @@ class UnifiedConfigManagerV2:
         "strategies.configs",
         "visualization",
         "evolution_enhancement",
-        "hpo",
     )
 
     def __new__(cls) -> "UnifiedConfigManagerV2":
@@ -353,13 +352,6 @@ class UnifiedConfigManagerV2:
                 logger.warning("读取策略配置文件失败: %s", e)
             except (OSError, yaml.YAMLError) as e:
                 logger.warning("读取策略配置文件失败: %s", e)
-
-        # 合并HPO配置
-        hpo_config = config_dir / "hpo_config.json"
-        if hpo_config.exists():
-            hpo_data = self._load_json_config(hpo_config)
-            if hpo_data:
-                config_data["hpo"] = hpo_data
 
         # 合并系统可视化配置
         system_viz_config = config_dir / "system" / "visualization_config.yaml"

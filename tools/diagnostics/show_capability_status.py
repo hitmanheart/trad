@@ -139,12 +139,12 @@ def _build_legacy_hpo_physical_delete_candidates(hpo_config_path: Path) -> dict[
     keep_for_research_reuse: list[str] = []
     if "direction" in hpo_settings:
         keep_for_research_reuse.append(
-            "config/hpo_config.json::hpo_settings.direction 当前仍被 Optuna research-only runner 用来决定 maximize/minimize。"
+            "config/optuna_research_config.json::hpo_settings.direction 当前仍被 Optuna research-only runner 用来决定 maximize/minimize。"
         )
     kept_training_keys = [key for key in _ACTIVE_OPTUNA_ALLOWED_KEYS if key in ppo_train_config]
     if kept_training_keys:
         keep_for_research_reuse.append(
-            "config/hpo_config.json::param_space.ppo_train_config."
+            "config/optuna_research_config.json::param_space.ppo_train_config."
             + " / ".join(kept_training_keys)
             + " 当前仍是 Optuna research-only 第一试点实际消费的训练域参数空间。"
         )
@@ -155,7 +155,7 @@ def _build_legacy_hpo_physical_delete_candidates(hpo_config_path: Path) -> dict[
     ]
     if kept_supported_research_keys:
         keep_for_research_reuse.append(
-            "config/hpo_config.json::param_space.ppo_train_config."
+            "config/optuna_research_config.json::param_space.ppo_train_config."
             + " / ".join(kept_supported_research_keys)
             + " 当前属于 RL training runtime 正式白名单内的 research-only 可扩展参数；默认 runner 不会自动放开，需显式传 allowed-keys。"
         )
@@ -168,26 +168,26 @@ def _build_legacy_hpo_physical_delete_candidates(hpo_config_path: Path) -> dict[
     ]
     if unused_hpo_setting_keys:
         candidate_config_field_cleanup.append(
-            "config/hpo_config.json::hpo_settings."
+            "config/optuna_research_config.json::hpo_settings."
             + " / ".join(unused_hpo_setting_keys)
             + " 当前未被 run_optuna_research_once.py 消费，可在确认无人依赖后清理。"
         )
     if "strategy_to_optimize" in payload:
         candidate_config_field_cleanup.append(
-            "config/hpo_config.json::strategy_to_optimize 当前未被 Optuna research-only runner 消费，可列为物理删除候选。"
+            "config/optuna_research_config.json::strategy_to_optimize 当前未被 Optuna research-only runner 消费，可列为物理删除候选。"
         )
     if isinstance(param_space.get("env_config"), dict):
         candidate_config_field_cleanup.append(
-            "config/hpo_config.json::param_space.env_config 当前未接入 Optuna 研究链，可列为物理删除候选。"
+            "config/optuna_research_config.json::param_space.env_config 当前未接入 Optuna 研究链，可列为物理删除候选。"
         )
     if isinstance(param_space.get("action_discretization"), dict):
         candidate_config_field_cleanup.append(
-            "config/hpo_config.json::param_space.action_discretization 当前未接入 Optuna 研究链，可列为物理删除候选。"
+            "config/optuna_research_config.json::param_space.action_discretization 当前未接入 Optuna 研究链，可列为物理删除候选。"
         )
     unused_training_keys = [key for key in ppo_train_config.keys() if key not in _SUPPORTED_OPTUNA_RESEARCH_KEYS]
     if unused_training_keys:
         candidate_config_field_cleanup.append(
-            "config/hpo_config.json::param_space.ppo_train_config."
+            "config/optuna_research_config.json::param_space.ppo_train_config."
             + " / ".join(unused_training_keys)
             + " 当前不在 Optuna research-only allowlist 内，可在确认研究边界后决定是否清理。"
         )
@@ -210,7 +210,7 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
     zinfra_interfaces_path = repo_root / "zinfra" / "interfaces" / "__init__.py"
     zcore_interface_path = repo_root / "zcore" / "interfaces" / "i_strategy_service.py"
     unified_config_path = repo_root / "config" / "unified_config_v2.py"
-    hpo_config_path = repo_root / "config" / "hpo_config.json"
+    hpo_config_path = repo_root / "config" / "optuna_research_config.json"
     guard_path = repo_root / "tests" / "unit" / "zservices" / "test_production_import_surface_guard.py"
     physical_delete_candidates = _build_legacy_hpo_physical_delete_candidates(hpo_config_path)
     cli_entrypoint_exists = bool(_contains(app_path, "--generate-strategy"))
@@ -263,7 +263,7 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
     if cli_entrypoint_exists:
         still_referenced.append("app.py --generate-strategy / --hpo-config CLI 暴露仍在")
     if bool(_contains(unified_config_path, 'config_data["hpo"] = hpo_data')):
-        still_referenced.append("config/unified_config_v2.py 仍会合并 config/hpo_config.json")
+        still_referenced.append("config/unified_config_v2.py 仍会合并 config/optuna_research_config.json，这属于待清理旧兼容面")
 
     retired_but_retained = []
     if retired_marker_detected and cli_entrypoint_exists:
@@ -328,14 +328,15 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
             ),
             "retired_but_retained": retired_but_retained,
             "retained_for_research_reuse": [
-                "config/hpo_config.json 仍通过 unified_config_v2.py 暴露为历史 HPO 配置面，但当前已收口为仅供 Optuna research-only runner 复用",
+                "config/optuna_research_config.json 当前只保留给 Optuna research-only runner 直接读取",
             ],
             "delete_now": [],
         },
         "physical_delete_candidates": physical_delete_candidates,
         "guidance": (
-            "旧 HPO 当前应按已退役历史入口理解：app.py 旧 CLI 兼容面已可清理或已清理，"
-            "config/hpo_config.json 只保留为 Optuna research-only 参数空间来源。"
+            "旧 HPO 当前应按已退役历史入口理解：app.py 旧 CLI 已删除或已退役；"
+            "config/optuna_research_config.json 只保留给 Optuna research-only runner 直接读取；"
+            "若 unified_config 仍合并它，应视为待清理旧兼容面。"
         ),
     }
 
@@ -396,7 +397,7 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             ],
             "allowed_scenarios": [
                 "research-only 参数搜索",
-                "第一试点仅限 config/hpo_config.json::param_space.ppo_train_config 训练域参数",
+                "第一试点仅限 config/optuna_research_config.json::param_space.ppo_train_config 训练域参数",
                 "runner 默认只放开 learning_rate / batch_size / n_epochs；若要做更接近正式训练默认值的研究，可显式扩到 gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps",
             ],
             "forbidden_scenarios": [

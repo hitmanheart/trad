@@ -298,11 +298,19 @@ def test_main_supports_json_output(monkeypatch, capsys) -> None:
         "artifacts": {"summary_path": "/tmp/demo/summary.json"},
         "smoke_profile": "readonly_minimal",
     }
-    monkeypatch.setattr(m, "run_optuna_lgbm_research_once", lambda **kwargs: out_payload)
+    captured: dict[str, object] = {}
+
+    def _fake_run_optuna_lgbm_research_once(**kwargs):
+        captured.update(kwargs)
+        return out_payload
+
+    monkeypatch.setattr(m, "run_optuna_lgbm_research_once", _fake_run_optuna_lgbm_research_once)
     monkeypatch.setattr(
         "sys.argv",
         [
             "run_optuna_lgbm_research_once.py",
+            "--optuna-config",
+            "/tmp/lgbm-optuna-config.json",
             "--json",
         ],
     )
@@ -312,6 +320,7 @@ def test_main_supports_json_output(monkeypatch, capsys) -> None:
 
     assert rc == 0
     assert payload["study_id"] == "optuna_lgbm_stable_demo"
+    assert str(captured["config_path"]) == str(Path("/tmp/lgbm-optuna-config.json").resolve())
 
 
 def test_run_optuna_lgbm_research_once_skip_last_pointer_does_not_overwrite_global_last(

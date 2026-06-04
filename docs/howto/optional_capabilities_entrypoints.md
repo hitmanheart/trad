@@ -37,33 +37,33 @@
   - `app.py` 已不再暴露 `--generate-strategy / --hpo-config`；
   - 旧 CLI 兼容函数 `start_strategy_generation` 已完成物理清理。
 - 阶段 5 当前收口决定：
-  - `config/hpo_config.json`：继续保留，但只保留为 Optuna research-only 参数空间来源；
+  - `config/optuna_research_config.json`：继续保留，但只保留为 Optuna research-only 参数空间来源；
   - `app.py` 旧 CLI 兼容面：已完成物理删除；
   - 当前不建议再恢复旧 CLI 入口。
 - 已核实事实：
   - `app.py` 当前已不再暴露 `--generate-strategy` 与 `--hpo-config`
   - `zinfra/interfaces/__init__.py` 当前未导出 `IStrategyService`
-  - `config/hpo_config.json` 仍会被 `config/unified_config_v2.py` 合并
-  - `requirements.txt` 虽声明 `optuna`，但当前仓库没有真实 `import optuna` 接线
+  - `config/optuna_research_config.json` 当前由 Optuna research-only runner 直接读取，不再通过 `config/unified_config_v2.py` 合并
+  - `requirements.txt` 声明了 `optuna`，且 `tools/run_optuna_research_once.py` / `tools/run_optuna_lgbm_research_once.py` 内存在真实 `import optuna` 接线
 - 当前分类：
-  - `仍有消费者`
-    - `config/unified_config_v2.py` 的 `hpo` 合并
-  - `可降级候选`
-    - `config/hpo_config.json` 仍是统一配置中的历史 HPO 面，但当前只应被 Optuna research-only runner 复用
+  - `现役 research-only 消费者`
+    - `tools/run_optuna_research_once.py`
+    - `tools/run_optuna_research_batch.py`
+  - `保留给 Optuna 研究复用`
+    - `config/optuna_research_config.json` 当前只应被 Optuna research-only runner 直接读取
   - `当前不直接删除`
-    - `config/hpo_config.json`
+    - `config/optuna_research_config.json`
 - 当前“旧 HPO 物理删除候选清单”口径：
   - `应继续保留给 Optuna research 复用`
-    - `config/hpo_config.json::hpo_settings.direction`
-    - `config/hpo_config.json::param_space.ppo_train_config.learning_rate / batch_size / n_epochs`
+    - `config/optuna_research_config.json::hpo_settings.direction`
+    - `config/optuna_research_config.json::param_space.ppo_train_config`（默认 runner 先放开 `learning_rate / batch_size / n_epochs`；显式 `--allowed-keys` 时可扩展到正式白名单内的 `gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps`）
   - `配置侧低风险清理（已完成）`
-    - 已从项目默认 `config/hpo_config.json` 移除：
+    - 已从项目默认 `config/optuna_research_config.json` 移除：
       - `hpo_settings.study_name / storage / n_trials / timeout / n_jobs / load_if_exists / results_path`
       - `strategy_to_optimize`
       - `param_space.env_config`
       - `param_space.action_discretization`
-      - `param_space.ppo_train_config.n_steps`
-    - 人话：当前默认配置面已经缩到“Optuna research-only 第一试点真实在用的最小集合”。
+    - 人话：旧 HPO 噪音字段已经删除；当前配置文件保留的是 Optuna 研究默认参数域和正式白名单内的可扩展研究键，其中包括 `n_steps`。
   - `CLI 侧清理（已完成）`
     - `app.py` 中旧 `--generate-strategy / --hpo-config` 参数声明已删除
     - `app.py::start_strategy_generation` 兼容函数已删除
@@ -71,7 +71,9 @@
   - `python tools/diagnostics/show_capability_status.py --json`
   - UI：`系统工具 -> 外挂能力看板`
 - 人话：
-  - 旧 HPO 的 CLI 壳子已经拆掉了，但历史审计语义还在。
+  - 旧 HPO 的 CLI 壳子已经拆掉了，`unified_config` 里的历史兼容面也已经清掉，但历史审计语义还在。
+  - RL Optuna research runner 现只接受 `--optuna-config`；旧 `--hpo-config` 兼容别名已退役。
+  - LGBM Optuna research runner 也已统一到同一口径：只接受 `--optuna-config`，旧 `--hpo-config` 兼容别名已退役。
   - 所以后续若接 `Optuna`，必须走新的 `research-only` runner，不能再恢复旧 CLI 入口继续当正式能力。
 
 ## 2. 能力索引
@@ -119,7 +121,7 @@
   - 当前只允许显式 CLI / research-only runner 触发
 - 什么时候该用：
   - `research-only` 参数搜索
-  - 第一试点只看 `config/hpo_config.json::param_space.ppo_train_config`
+  - 第一试点只看 `config/optuna_research_config.json::param_space.ppo_train_config`
   - 当前 runner 默认只开放 `learning_rate / batch_size / n_epochs`
   - 若要做更接近正式训练默认值的研究，可显式传 `--allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
 - 什么时候不能用：

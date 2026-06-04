@@ -1152,8 +1152,8 @@
     - `5d / 10d / 20d / 60d` 更适合作风格解释，不应再被读成“固定持有 N 天”；窗口解释优先参考 `band_10d=8-12d / band_20d=18-22d / band_60d=55-65d`
     - 当前 summary / 看板会额外展示 `holding_alignment`、`secondary_acceptance_status`、`best_trial_selection_reason`，帮助判断“这次最优 trial 是不是既更赚钱、又没跑偏 trader 风格”
     - 人话：RL Optuna 现在更像“帮你找候选训练参数”，不是直接替你下最终赚钱结论
-  - 旧 HPO 读法：`app.py` 已不再暴露 `--generate-strategy / --hpo-config`；`config/hpo_config.json` 当前只作为 Optuna research-only 参数空间来源。runner 默认仍只放开 `learning_rate / batch_size / n_epochs`，但在显式传 `--allowed-keys` 时，可扩展到正式白名单内的 `gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps`
-  - LGBM Optuna 读法：当前只允许 `research-only` 调参，研究产物固定写到 `runtime_data/experiments/optuna_lgbm/...` 与 `reports/research/optuna_lgbm/...`，不能自动写正式 selector current。
+  - 旧 HPO 读法：`app.py` 已不再暴露 `--generate-strategy / --hpo-config`；`config/optuna_research_config.json` 当前只供 Optuna research-only runner 直接读取，不再通过 `unified_config_v2.py` 暴露。RL Optuna research runner 现只接受 `--optuna-config`。runner 默认仍只放开 `learning_rate / batch_size / n_epochs`，但在显式传 `--allowed-keys` 时，可扩展到正式白名单内的 `gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps`
+  - LGBM Optuna 读法：当前只允许 `research-only` 调参，研究产物固定写到 `runtime_data/experiments/optuna_lgbm/...` 与 `reports/research/optuna_lgbm/...`，不能自动写正式 selector current。LGBM Optuna runner 现也只接受 `--optuna-config`。
   - LGBM Optuna 结果读法：
     - 当前主 objective 仍是 `models[].ranking_metrics.val_ndcg@10_mean`
     - runner / 看板会额外给出 `secondary_acceptance_mode=bend_proxy_v1` 的二级验收摘要，按 trader 风格优先看 `20d` 或 `10d` 的 `future_return_diagnostics`

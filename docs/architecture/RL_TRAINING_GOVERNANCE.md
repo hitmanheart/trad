@@ -320,7 +320,7 @@
     - 只产出候选参数包、trial 摘要和研究态留痕；
     - 不复活旧 `--generate-strategy / --hpo-config` 断链入口。
   - 当前第一试点边界：
-    - 只允许读取 `config/hpo_config.json::param_space.ppo_train_config`
+    - 只允许读取 `config/optuna_research_config.json::param_space.ppo_train_config`
     - 默认只开放 `learning_rate / batch_size / n_epochs`
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`

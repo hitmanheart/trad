@@ -78,7 +78,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "hpo_config.json").write_text(
+    (config_root / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {"direction": "maximize"},
@@ -215,7 +215,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
 
     summary = m.run_optuna_research_once(
-        config_path=config_root / "hpo_config.json",
+        config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
         data_root=data_root,
         trader_type="stable",
@@ -300,7 +300,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "hpo_config.json").write_text(
+    (config_root / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {"direction": "maximize"},
@@ -360,7 +360,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
     monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
 
     summary = m.run_optuna_research_once(
-        config_path=config_root / "hpo_config.json",
+        config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
         data_root=data_root,
         trader_type="stable",
@@ -397,7 +397,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "hpo_config.json").write_text(
+    (config_root / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {"direction": "maximize"},
@@ -496,7 +496,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
     monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
 
     summary = m.run_optuna_research_once(
-        config_path=config_root / "hpo_config.json",
+        config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
         data_root=data_root,
         trader_type="stable",
@@ -535,11 +535,19 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
         "best_params": {"learning_rate": 0.0003},
         "artifacts": {"summary_path": "/tmp/demo/summary.json"},
     }
-    monkeypatch.setattr(m, "run_optuna_research_once", lambda **kwargs: out_payload)
+    captured: dict[str, object] = {}
+
+    def _fake_run_optuna_research_once(**kwargs):
+        captured.update(kwargs)
+        return out_payload
+
+    monkeypatch.setattr(m, "run_optuna_research_once", _fake_run_optuna_research_once)
     monkeypatch.setattr(
         "sys.argv",
         [
             "run_optuna_research_once.py",
+            "--optuna-config",
+            "/tmp/optuna-config.json",
             "--json",
         ],
     )
@@ -549,6 +557,7 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
 
     assert rc == 0
     assert payload["study_id"] == "optuna_stable_demo"
+    assert str(captured["config_path"]) == str(Path("/tmp/optuna-config.json").resolve())
 
 
 def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptance_available(
@@ -563,7 +572,7 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "hpo_config.json").write_text(
+    (config_root / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {"direction": "maximize"},
@@ -656,7 +665,7 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
     monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
 
     summary = m.run_optuna_research_once(
-        config_path=config_root / "hpo_config.json",
+        config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
         data_root=data_root,
         trader_type="stable",
@@ -698,7 +707,7 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
     runtime_root.mkdir(parents=True, exist_ok=True)
     config_root.mkdir(parents=True, exist_ok=True)
 
-    (config_root / "hpo_config.json").write_text(
+    (config_root / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {"direction": "maximize"},
@@ -757,7 +766,7 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
     monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
 
     summary = m.run_optuna_research_once(
-        config_path=config_root / "hpo_config.json",
+        config_path=config_root / "optuna_research_config.json",
         base_runtime_root=runtime_root,
         data_root=data_root,
         trader_type="stable",
@@ -819,7 +828,7 @@ def test_seed_trial_runtime_registry_files_copies_formal_incumbent_inputs(tmp_pa
 
 
 def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> None:
-    config_path = Path(__file__).resolve().parents[2] / "config" / "hpo_config.json"
+    config_path = Path(__file__).resolve().parents[2] / "config" / "optuna_research_config.json"
 
     payload = json.loads(config_path.read_text(encoding="utf-8"))
     assert payload == {

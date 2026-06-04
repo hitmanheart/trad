@@ -3,7 +3,7 @@
 文件路径：tools/run_optuna_research_once.py
 文件名：run_optuna_research_once.py
 文件职责：
-- 以 research-only 方式运行 Optuna 参数搜索，当前只接 `config/hpo_config.json::param_space.ppo_train_config`；
+- 以 research-only 方式运行 Optuna 参数搜索，当前只接 `config/optuna_research_config.json::param_space.ppo_train_config`；
 - 每个 trial 复用现有 RL smoke 训练入口，但把运行态隔离到 `runtime_data/experiments/optuna/...`；
 - 产出 summary / trials / manifest / history / last，供新人或新 AI 复核，不写正式 latest/history/manifest。
 """
@@ -70,7 +70,7 @@ def _load_optuna_module() -> Any:
         ) from exc
 
 
-def _load_hpo_config(config_path: Path) -> dict[str, Any]:
+def _load_optuna_config(config_path: Path) -> dict[str, Any]:
     payload = _read_json(config_path)
     if not isinstance(payload, dict):
         raise ValueError("hpo_config_must_be_json_object")
@@ -381,7 +381,7 @@ def run_optuna_research_once(
     write_last_pointer: bool = True,
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    config_payload = _load_hpo_config(config_path)
+    config_payload = _load_optuna_config(config_path)
     param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
     direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
     if direction not in {"maximize", "minimize"}:
@@ -665,7 +665,11 @@ def _parse_extra_metadata(path_str: str) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="运行 Optuna research-only 参数搜索（当前只接 PPO 训练域参数）")
     parser.add_argument("--trader-type", default="stable", help="目标 trader，默认 stable")
-    parser.add_argument("--hpo-config", default=str((_REPO_ROOT / "config" / "hpo_config.json").as_posix()), help="默认读取 config/hpo_config.json")
+    parser.add_argument(
+        "--optuna-config",
+        default=str((_REPO_ROOT / "config" / "optuna_research_config.json").as_posix()),
+        help="默认读取 config/optuna_research_config.json",
+    )
     parser.add_argument("--param-section", default="ppo_train_config", help="当前默认 ppo_train_config")
     parser.add_argument("--allowed-keys", default="learning_rate,batch_size,n_epochs", help="默认只开放训练域 learning_rate,batch_size,n_epochs")
     parser.add_argument("--n-trials", type=int, default=3, help="默认跑 3 个 research-only trial")
@@ -701,7 +705,7 @@ def main() -> int:
 
     symbols = [str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()]
     summary = run_optuna_research_once(
-        config_path=Path(str(args.hpo_config)).resolve(),
+        config_path=Path(str(args.optuna_config)).resolve(),
         base_runtime_root=Path(str(args.runtime_root)).resolve(),
         data_root=Path(str(args.data_root)).resolve(),
         trader_type=str(args.trader_type).strip().lower() or "stable",

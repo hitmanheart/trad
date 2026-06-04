@@ -43,7 +43,7 @@ def _child_summary(*, trader: str, best_value: float, aligned: bool, quality_gat
 def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
-    config_path = repo_root / "config" / "hpo_config.json"
+    config_path = repo_root / "config" / "optuna_research_config.json"
     data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
     runtime_root.mkdir(parents=True, exist_ok=True)
     data_root.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,7 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
 def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
-    config_path = repo_root / "config" / "hpo_config.json"
+    config_path = repo_root / "config" / "optuna_research_config.json"
     data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
     runtime_root.mkdir(parents=True, exist_ok=True)
     data_root.mkdir(parents=True, exist_ok=True)

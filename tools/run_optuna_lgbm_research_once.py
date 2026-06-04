@@ -65,7 +65,7 @@ def _load_optuna_module() -> Any:
         ) from exc
 
 
-def _load_hpo_config(config_path: Path) -> dict[str, Any]:
+def _load_optuna_config(config_path: Path) -> dict[str, Any]:
     payload = _read_json(config_path)
     if not isinstance(payload, dict):
         raise ValueError("lgbm_optuna_config_must_be_json_object")
@@ -336,7 +336,7 @@ def run_optuna_lgbm_research_once(
     study_tag: str = "",
     write_last_pointer: bool = True,
 ) -> dict[str, Any]:
-    config_payload = _load_hpo_config(config_path)
+    config_payload = _load_optuna_config(config_path)
     param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
     direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
     if direction not in {"maximize", "minimize"}:
@@ -569,7 +569,7 @@ def main() -> int:
     parser.add_argument("--as-of-date", default=str(date.today().isoformat()), help="默认今天")
     parser.add_argument("--trader-types", default="stable", help="逗号分隔：stable,trend,opportunistic,explorer")
     parser.add_argument(
-        "--hpo-config",
+        "--optuna-config",
         default=str((_REPO_ROOT / "config" / "lgbm_optuna_research_config.json").as_posix()),
         help="默认读取 config/lgbm_optuna_research_config.json",
     )
@@ -619,7 +619,7 @@ def main() -> int:
 
     trader_types = [str(item).strip().lower() for item in str(args.trader_types or "").split(",") if str(item).strip()]
     summary = run_optuna_lgbm_research_once(
-        config_path=Path(str(args.hpo_config)).resolve(),
+        config_path=Path(str(args.optuna_config)).resolve(),
         base_runtime_root=Path(str(args.runtime_root)).resolve(),
         trader_types=trader_types or ["stable"],
         as_of_date=str(args.as_of_date).strip() or str(date.today().isoformat()),

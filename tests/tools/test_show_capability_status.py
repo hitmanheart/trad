@@ -52,7 +52,7 @@ def _build_min_repo(tmp_path: Path) -> Path:
         'config_data["hpo"] = hpo_data\n',
         encoding="utf-8",
     )
-    (tmp_path / "config" / "hpo_config.json").write_text(
+    (tmp_path / "config" / "optuna_research_config.json").write_text(
         json.dumps(
             {
                 "hpo_settings": {
@@ -108,8 +108,11 @@ def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(tmp_path: 
     assert out["legacy_hpo_audit"]["facts"]["optuna_declared_in_requirements"] is True
     assert out["legacy_hpo_audit"]["facts"]["guard_mentions_hyperparameter_optimizer"] is False
     assert out["legacy_hpo_audit"]["classification"]["retained_for_research_reuse"] == [
-        "config/hpo_config.json 仍通过 unified_config_v2.py 暴露为历史 HPO 配置面，但当前已收口为仅供 Optuna research-only runner 复用",
+        "config/optuna_research_config.json 当前只保留给 Optuna research-only runner 直接读取",
     ]
+    assert "config/unified_config_v2.py 仍会合并 config/optuna_research_config.json" in "\n".join(
+        out["legacy_hpo_audit"]["classification"]["still_referenced"]
+    )
     delete_candidates = out["legacy_hpo_audit"]["physical_delete_candidates"]
     assert any("hpo_settings.direction" in item for item in delete_candidates["keep_for_research_reuse"])
     assert any("ppo_train_config.n_steps" in item for item in delete_candidates["keep_for_research_reuse"])

@@ -216,7 +216,7 @@ def run_optuna_research_batch(
         "tools/run_optuna_research_once.py",
         "--trader-type",
         "stable",
-        "--hpo-config",
+        "--optuna-config",
         str(config_path),
         "--param-section",
         str(section),
@@ -408,9 +408,9 @@ def main() -> int:
     parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer", help="逗号分隔 trader 列表")
     parser.add_argument("--max-parallel-traders", type=int, default=4, help="最多并行几个 trader")
     parser.add_argument(
-        "--hpo-config",
-        default=str((_REPO_ROOT / "config" / "hpo_config.json").as_posix()),
-        help="默认读取 config/hpo_config.json",
+        "--optuna-config",
+        default=str((_REPO_ROOT / "config" / "optuna_research_config.json").as_posix()),
+        help="默认读取 config/optuna_research_config.json",
     )
     parser.add_argument("--param-section", default="ppo_train_config", help="当前默认 ppo_train_config")
     parser.add_argument("--allowed-keys", default="learning_rate,batch_size,n_epochs", help="当前默认 RL Optuna allowlist")
@@ -450,7 +450,7 @@ def main() -> int:
     args = parser.parse_args()
 
     summary = run_optuna_research_batch(
-        config_path=Path(str(args.hpo_config)).resolve(),
+        config_path=Path(str(args.optuna_config)).resolve(),
         base_runtime_root=Path(str(args.runtime_root)).resolve(),
         data_root=Path(str(args.data_root)).resolve(),
         trader_types=_normalize_trader_types(str(args.trader_types)),

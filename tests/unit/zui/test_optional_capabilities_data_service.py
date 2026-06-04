@@ -422,7 +422,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
                 "classification": {
                     "still_referenced": ["app.py CLI 暴露仍在"],
                     "retired_but_retained": ["旧入口已改成 fail-fast"],
-                    "retained_for_research_reuse": ["config/hpo_config.json 仅供 Optuna research 复用"],
+                    "retained_for_research_reuse": ["config/optuna_research_config.json 仅供 Optuna research 复用"],
                 },
                 "physical_delete_candidates": {
                     "keep_for_research_reuse": ["hpo_settings.direction 继续保留"],

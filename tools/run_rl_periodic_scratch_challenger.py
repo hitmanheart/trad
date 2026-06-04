@@ -57,6 +57,18 @@ def _resolve_selected_traders(raw: str, *, base_schedule: dict[str, Any]) -> lis
     return traders
 
 
+def _load_algo_overrides_by_trader(path: Path | None) -> dict[str, dict[str, Any]]:
+    if path is None:
+        return {}
+    payload = _read_json(path)
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type, node in payload.items():
+        if not isinstance(trader_type, str) or not isinstance(node, dict) or not node:
+            continue
+        out[str(trader_type).strip()] = dict(node)
+    return out
+
+
 def _build_periodic_scratch_challenger_schedule(
     *,
     base_schedule: dict[str, Any],
@@ -66,10 +78,12 @@ def _build_periodic_scratch_challenger_schedule(
     stage1_timesteps: int | None,
     stage2_timesteps: int | None,
     eval_episodes: int | None,
+    algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     requested_max_parallel_traders: int,
     expected_container: str,
 ) -> dict[str, Any]:
     out = deepcopy(base_schedule)
+    overrides_map = dict(algo_overrides_by_trader or {})
     for trader in traders:
         node = out.get(str(trader))
         if not isinstance(node, dict):
@@ -97,12 +111,16 @@ def _build_periodic_scratch_challenger_schedule(
             node["eval_episodes"] = int(eval_episodes)
         if str(observation_schema_version or "").strip():
             node["observation_schema_version"] = str(observation_schema_version).strip()
+        trader_overrides = overrides_map.get(str(trader))
+        if isinstance(trader_overrides, dict) and trader_overrides:
+            node["algo_overrides"] = dict(trader_overrides)
     out["__schedule_meta__"] = {
         "tool": "run_rl_periodic_scratch_challenger",
         "training_release_lane": "periodic_scratch_challenger",
         "scratch_challenger_cycle_id": str(cycle_id),
         "requested_max_parallel_traders": int(requested_max_parallel_traders),
         "expected_container": str(expected_container),
+        "algo_overrides_trader_count": int(len([x for x in overrides_map.values() if isinstance(x, dict) and x])),
         "note": "正式 scratch challenger：从零训练后与 incumbent 比较，是否替换取决于 release gate，不单看 compare score。",
     }
     out["__periodic_scratch_challenger__"] = {
@@ -129,6 +147,7 @@ def main() -> int:
     parser.add_argument("--max-parallel-traders", type=int, default=4)
     parser.add_argument("--expected-container", default="scheduler_iofast")
     parser.add_argument("--cycle-id", default="")
+    parser.add_argument("--algo-overrides-json", default="", help="可选：per-trader algo_overrides JSON，供 Optuna 结果接入正式 scratch challenger")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -137,6 +156,9 @@ def main() -> int:
     run_dir = _TMP_ROOT / batch_id
     report_path = _TMP_ROOT / f"{batch_id}.json"
     base_schedule = _read_json(Path(str(args.base_schedule_path)))
+    algo_overrides_by_trader = _load_algo_overrides_by_trader(
+        Path(str(args.algo_overrides_json)).resolve() if str(args.algo_overrides_json or "").strip() else None
+    )
     traders = _resolve_selected_traders(str(args.trader_types or ""), base_schedule=base_schedule)
     derived_schedule = _build_periodic_scratch_challenger_schedule(
         base_schedule=base_schedule,
@@ -146,6 +168,7 @@ def main() -> int:
         stage1_timesteps=(int(args.stage1_timesteps) if int(args.stage1_timesteps or 0) > 0 else None),
         stage2_timesteps=(int(args.stage2_timesteps) if int(args.stage2_timesteps or 0) > 0 else None),
         eval_episodes=(int(args.eval_episodes) if int(args.eval_episodes or 0) > 0 else None),
+        algo_overrides_by_trader=algo_overrides_by_trader,
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
     )
@@ -191,6 +214,8 @@ def main() -> int:
             "observation_schema_version": str(args.observation_schema_version or ""),
             "max_parallel_traders": int(args.max_parallel_traders),
             "expected_container": str(args.expected_container),
+            "algo_overrides_json": str(args.algo_overrides_json or ""),
+            "algo_overrides_trader_count": int(len([x for x in algo_overrides_by_trader.values() if isinstance(x, dict) and x])),
         },
     }
     _write_json(report_path, report)

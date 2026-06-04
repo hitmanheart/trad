@@ -28,9 +28,10 @@
 - 当前统一配置主链（明确由 `UnifiedConfigManagerV2` merge / 管理）主要包括：
   - `config/config.json`
   - `config/strategies.yml`
-  - `config/hpo_config.json`
   - `config/system/visualization_config.yaml`
   - `config/system/evolution_enhancement_config.yaml`
+- 当前 research-only 直读配置（不再并入统一配置主链）：
+  - `config/optuna_research_config.json`
 - 当前大量调用方直接依赖：
   - `config.unified_config_v2.get_system_config`
   - `config.unified_config_v2.get_training_config`

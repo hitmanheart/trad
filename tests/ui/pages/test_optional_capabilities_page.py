@@ -38,7 +38,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             "hpo_config_declared": True,
             "still_referenced": ["app.py CLI 暴露仍在"],
             "retired_but_retained": ["旧入口已改成 fail-fast"],
-            "retained_for_research_reuse": ["config/hpo_config.json 仅供 Optuna research 复用"],
+            "retained_for_research_reuse": ["config/optuna_research_config.json 仅供 Optuna research 复用"],
             "physical_delete_keep_for_research_reuse": ["hpo_settings.direction 继续保留"],
             "physical_delete_keep_as_retired_compat_surface": ["旧 CLI 当前仍是兼容面"],
             "physical_delete_candidate_config_field_cleanup": ["param_space.env_config 可列为删除候选"],
