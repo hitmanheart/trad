@@ -60,26 +60,26 @@ def try_load_trading_policy_config_ssot(
     # Keep a deterministic fallback aligned with trading_policy_service.py
     return {
         "schema_version": 1,
-        "policy_version": "tp_policy_v1",
+        "policy_version": "tp_policy_v1_formal_20260522",
         "turnover_definition": "daily_turnover = trade_value / nav",
         "risk_level_defaults": {
             "low": {
-                "target_cash_ratio": 0.10,
+                "target_cash_ratio": 0.0,
                 "max_daily_turnover_buy": 0.20,
                 "max_daily_turnover_sell": 0.25,
-                "entry_delta_score": 0.05,
+                "entry_delta_score": 0.0,
             },
             "medium": {
-                "target_cash_ratio": 0.20,
+                "target_cash_ratio": 0.10,
                 "max_daily_turnover_buy": 0.15,
                 "max_daily_turnover_sell": 0.20,
-                "entry_delta_score": 0.07,
+                "entry_delta_score": 0.01,
             },
             "high": {
-                "target_cash_ratio": 0.35,
+                "target_cash_ratio": 0.25,
                 "max_daily_turnover_buy": 0.10,
                 "max_daily_turnover_sell": 0.15,
-                "entry_delta_score": 0.10,
+                "entry_delta_score": 0.04,
             },
         },
         "take_profit_ladder": [

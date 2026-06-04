@@ -111,26 +111,26 @@ def _default_policy_config() -> dict[str, Any]:
     """In-code fallback (must remain deterministic)."""
     return {
         "schema_version": 1,
-        "policy_version": "tp_policy_v1",
+        "policy_version": "tp_policy_v1_formal_20260522",
         "turnover_definition": "daily_turnover = trade_value / nav",
         "risk_level_defaults": {
             "low": {
-                "target_cash_ratio": 0.10,
+                "target_cash_ratio": 0.0,
                 "max_daily_turnover_buy": 0.20,
                 "max_daily_turnover_sell": 0.25,
-                "entry_delta_score": 0.05,
+                "entry_delta_score": 0.0,
             },
             "medium": {
-                "target_cash_ratio": 0.20,
+                "target_cash_ratio": 0.10,
                 "max_daily_turnover_buy": 0.15,
                 "max_daily_turnover_sell": 0.20,
-                "entry_delta_score": 0.07,
+                "entry_delta_score": 0.01,
             },
             "high": {
-                "target_cash_ratio": 0.35,
+                "target_cash_ratio": 0.25,
                 "max_daily_turnover_buy": 0.10,
                 "max_daily_turnover_sell": 0.15,
-                "entry_delta_score": 0.10,
+                "entry_delta_score": 0.04,
             },
         },
         "take_profit_ladder": [
@@ -152,31 +152,6 @@ def _default_policy_config() -> dict[str, Any]:
                 "low": 0.90,
                 "medium": 0.80,
                 "high": 0.50,
-            },
-            "reserve_release_extra_gross_exposure_by_risk": {
-                "low": 0.05,
-                "medium": 0.00,
-                "high": 0.00,
-            },
-            "reserve_release_min_score": 0.90,
-            "reserve_release_min_buy_signals": 3,
-            "exposure_entry_score_curve_by_risk": {
-                "low": [
-                    {"from": 0.00, "to": 0.60, "min_score": 0.00},
-                    {"from": 0.60, "to": 0.80, "min_score": 0.70},
-                    {"from": 0.80, "to": 0.90, "min_score": 0.85},
-                    {"from": 0.90, "to": 0.95, "min_score": 0.90},
-                ],
-                "medium": [
-                    {"from": 0.00, "to": 0.40, "min_score": 0.00},
-                    {"from": 0.40, "to": 0.60, "min_score": 0.75},
-                    {"from": 0.60, "to": 0.80, "min_score": 0.90},
-                ],
-                "high": [
-                    {"from": 0.00, "to": 0.25, "min_score": 0.00},
-                    {"from": 0.25, "to": 0.40, "min_score": 0.85},
-                    {"from": 0.40, "to": 0.50, "min_score": 0.95},
-                ],
             },
         },
     }
@@ -1043,7 +1018,7 @@ def derive_policy_params(
         cfg_diag = {"status": "success", "reason": "override"}
     else:
         cfg, cfg_diag = _load_policy_config()
-    policy_version = _safe_str(cfg.get("policy_version"), "tp_policy_v1")
+    policy_version = _safe_str(cfg.get("policy_version"), "tp_policy_v1_formal_20260522")
     behavior_gate = evaluate_market_env_behavior_gate(market_env_evidence)
     risk_level, risk_level_source, market_regime_diag = _infer_risk_level(
         market_env_evidence,
@@ -1188,7 +1163,7 @@ def apply_trading_policy(
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "schema_version": 1,
-        "policy_version": "tp_policy_v1",
+        "policy_version": "tp_policy_v1_formal_20260522",
     }
 
     if not isinstance(signals, dict) or not signals:
@@ -1612,6 +1587,7 @@ def apply_trading_policy(
         weights: dict[str, float],
         *,
         cap: float,
+        apply_behavior: bool,
     ) -> tuple[dict[str, float], dict[str, Any]]:
         bands = _parse_exposure_entry_score_bands(
             idle_cfg_for_budget.get("exposure_entry_score_curve_by_risk"),
@@ -1622,6 +1598,8 @@ def apply_trading_policy(
             "reason": "missing_bands",
             "risk_level": str(params.risk_level),
             "bands": list(bands),
+            "used_for_behavior": bool(apply_behavior),
+            "no_behavior_change": bool(not apply_behavior),
             "base_exposure_after_sells": None,
             "final_exposure_after_curve": None,
             "requested_buy_delta": 0.0,
@@ -1688,8 +1666,8 @@ def apply_trading_policy(
         out_weights = {sym2: float(w) for sym2, w in base.items()}
         diag_curve.update(
             {
-                "status": "applied",
-                "reason": "score_curve_applied",
+                "status": "applied" if apply_behavior else "diagnostic_only",
+                "reason": "score_curve_applied" if apply_behavior else "formal_behavior_retired",
                 "base_exposure_after_sells": float(base_exposure),
                 "final_exposure_after_curve": float(sum(float(v) for v in out_weights.values())),
                 "requested_buy_delta": float(requested_buy_delta),
@@ -1697,10 +1675,18 @@ def apply_trading_policy(
                 "blocked_buy_delta": float(blocked_buy_delta),
             }
         )
+        if not apply_behavior:
+            return weights, diag_curve
         return out_weights, diag_curve
 
     desired = _reduce_exposure_by_score(dict(desired), cap=target_exposure)
-    desired, exposure_curve_diag = _apply_exposure_entry_score_curve(dict(desired), cap=float(target_exposure))
+    # `exposure_entry_score_curve_by_risk` has been retired from the formal behavior path.
+    # Keep the preview diagnostics for readback, but do not let it rewrite formal targets.
+    desired, exposure_curve_diag = _apply_exposure_entry_score_curve(
+        dict(desired),
+        cap=float(target_exposure),
+        apply_behavior=False,
+    )
     out_diag["budgets"]["exposure_entry_score_curve"] = dict(exposure_curve_diag)
 
     # Turnover budgets vs current weights.

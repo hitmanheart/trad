@@ -205,7 +205,7 @@ def test_trading_policy_idle_cash_deployment_releases_buffer_for_high_quality_lo
     assert 0.94 <= total_target <= 0.9500001
 
 
-def test_trading_policy_exposure_score_curve_blocks_ordinary_signals_at_high_exposure() -> None:
+def test_trading_policy_exposure_score_curve_is_diagnostics_only_in_formal_path() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 
     signals = {
@@ -259,9 +259,12 @@ def test_trading_policy_exposure_score_curve_blocks_ordinary_signals_at_high_exp
     curve = diag["budgets"]["exposure_entry_score_curve"]
     reserve_release = diag["budgets"]["reserve_release"]
     assert reserve_release["status"] == "skipped"
-    assert curve["status"] == "applied"
+    assert curve["status"] == "diagnostic_only"
+    assert curve["reason"] == "formal_behavior_retired"
+    assert curve["used_for_behavior"] is False
+    assert curve["no_behavior_change"] is True
     assert float(curve["blocked_buy_delta"]) > 0.0
-    assert 0.59 <= total_target <= 0.6000001
+    assert 0.89 <= total_target <= 0.9000001
 
 
 def test_trading_policy_idle_cash_deployment_downgrades_high_risk_buy_cap() -> None:

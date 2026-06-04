@@ -615,6 +615,7 @@
     - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：cap；默认 enforce 生效；如需先观测可设为 shadow）
     - `trading_plan_default.json.diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
     - `trading_plan_default.json.diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
+    - `trading_plan_default.json.diagnostics.trading_policy.budgets.exposure_entry_score_curve` 当前只允许作为 diagnostics/readback 预览；即使配置里还带历史 `exposure_entry_score_curve_by_risk`，正式 `apply_trading_policy` 也不得再用它改写 `target_position`。人话：这条高仓位买入门槛曲线现在只允许旁观留痕，不再直接卡正式买入。
     - 离线对照（facts-only；不改生产配置）：`tools/submit_phase0_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的“数字化原因”：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的“模块是否真的触发”：`artifacts.phase0_effects_on_window_end_plan.position_sizing|rebalance_scheduler`
