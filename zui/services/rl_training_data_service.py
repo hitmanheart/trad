@@ -137,7 +137,7 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
         if not isinstance(node, dict):
             rows.append(
                 {
-                    "交易员": trader_type,
+                    "Trader": trader_type,
                     "状态": "缺失",
                     "观察版本": "-",
                     "收益均值": "-",
@@ -156,7 +156,7 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
         summary = node.get("summary") if isinstance(node.get("summary"), dict) else {}
         rows.append(
             {
-                "交易员": trader_type,
+                "Trader": trader_type,
                 "状态": str(summary.get("status") or "未知"),
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
@@ -195,7 +195,7 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
         compare_summary = _extract_compare_summary_from_training_entry(node)
         rows.append(
             {
-                "交易员": trader_type,
+                "Trader": trader_type,
                 "状态": str((node or {}).get("status") or "缺失"),
                 "时间": _normalize_iso_text((node or {}).get("timestamp")),
                 "run_id": str((node or {}).get("run_id") or "-"),
@@ -315,7 +315,7 @@ def _build_training_window_rows(
             data_status = "训练有记录但窗口结果缺失"
         rows.append(
             {
-                "交易员": trader_type,
+                "Trader": trader_type,
                 "数据状态": data_status,
                 "run_id": str((entry or {}).get("run_id") or "-"),
                 "观察版本": str(metadata.get("observation_schema_version") or "-"),
@@ -370,7 +370,7 @@ def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> lis
         delta = (cand_ret - eq_ret) if cand_ret is not None and eq_ret is not None else None
         rows.append(
             {
-                "交易员": trader_type,
+                "Trader": trader_type,
                 "窗口": horizon if horizon is not None else "-",
                 "计划收益": _format_pct(cand_ret),
                 "等权收益": _format_pct(eq_ret),
@@ -413,7 +413,7 @@ def _build_rl_trader_hint_rows(rl_attribution_payload: dict[str, Any] | None) ->
         node = by_trader.get(trader_type) if isinstance(by_trader, dict) and isinstance(by_trader.get(trader_type), dict) else {}
         rows.append(
             {
-                "交易员": trader_type,
+                "Trader": trader_type,
                 "当前根因": str(node.get("root_cause_code") or "-"),
                 "下一步": str(node.get("recommended_next_focus") or "-"),
                 "结论边界": str(node.get("claim_boundary") or "-"),
@@ -432,7 +432,7 @@ def _build_active_training_rows(active_tasks: list[dict[str, Any]]) -> list[dict
                 "任务": str(node.get("job_key") or "-"),
                 "状态": str(node.get("status") or "-"),
                 "对象": ",".join(str(item) for item in list(node.get("targets") or []) if str(item).strip()) or "-",
-                "活跃交易员": ",".join(str(item) for item in list(node.get("active_traders") or []) if str(item).strip()) or "-",
+                "活跃 Trader": ",".join(str(item) for item in list(node.get("active_traders") or []) if str(item).strip()) or "-",
                 "进度": f"{float(node.get('progress_pct')):.1f}%" if node.get("progress_pct") is not None else "-",
                 "ETA": _format_eta_compact(node.get("eta_seconds")),
                 "开始时间": _normalize_iso_text(node.get("started_at_utc")),

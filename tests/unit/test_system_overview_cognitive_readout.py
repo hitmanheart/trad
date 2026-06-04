@@ -9,6 +9,7 @@ from __future__ import annotations
 from zui.pages.system_overview_page import (
     _build_cognitive_readout_display_blocks,
     _build_cognitive_readout_summary,
+    _status_text,
 )
 
 
@@ -89,6 +90,13 @@ def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_fo
     assert str(out["cloud_review_path"]).endswith("cloud_review_last.json")
 
 
+def test_system_overview_status_text_humanizes_common_codes() -> None:
+    assert _status_text("completed") == "已完成"
+    assert _status_text("running") == "运行中"
+    assert _status_text("missing") == "暂缺"
+    assert _status_text("") == "暂缺"
+
+
 def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None:
     display = _build_cognitive_readout_display_blocks(
         {
@@ -147,7 +155,7 @@ def test_build_cognitive_readout_display_blocks_locks_user_facing_copy() -> None
     assert display["rl_attribution_priority_lines"] == [
         "  - 上游选股质量偏弱｜权重=50%｜更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     ]
-    assert display["rl_attribution_trader_header"] == "- RL 按 trader 提示："
+    assert display["rl_attribution_trader_header"] == "- RL 按 Trader 提示："
     assert display["rl_attribution_trader_lines"] == [
         "  - stable：上游选股质量偏弱｜下一步=先回看 `stable` 的 ICIR / 因子治理。"
     ]

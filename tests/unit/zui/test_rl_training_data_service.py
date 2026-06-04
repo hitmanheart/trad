@@ -29,8 +29,8 @@ def test_build_incumbent_rows_reads_core_registry_fields() -> None:
         }
     )
 
-    stable = next(row for row in rows if row["交易员"] == "stable")
-    trend = next(row for row in rows if row["交易员"] == "trend")
+    stable = next(row for row in rows if row["Trader"] == "stable")
+    trend = next(row for row in rows if row["Trader"] == "trend")
 
     assert stable["状态"] == "ready"
     assert stable["观察版本"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
@@ -58,8 +58,8 @@ def test_build_offline_eval_rows_prefers_60d_then_20d_then_5d() -> None:
         }
     )
 
-    stable = next(row for row in rows if row["交易员"] == "stable")
-    trend = next(row for row in rows if row["交易员"] == "trend")
+    stable = next(row for row in rows if row["Trader"] == "stable")
+    trend = next(row for row in rows if row["Trader"] == "trend")
 
     assert stable["窗口"] == 20
     assert stable["超额收益"] == "3.00%"
@@ -204,8 +204,8 @@ def test_build_rl_training_workspace_view_model_exposes_training_window_rows(tmp
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    row = next(item for item in view["training_window_rows"] if item["交易员"] == "stable")
-    latest_row = next(item for item in view["latest_training_rows"] if item["交易员"] == "stable")
+    row = next(item for item in view["training_window_rows"] if item["Trader"] == "stable")
+    latest_row = next(item for item in view["latest_training_rows"] if item["Trader"] == "stable")
     assert latest_row["滚动20日真钱能力（中位）"] == "1.40%"
     assert latest_row["滚动20日真钱能力（均值）"] == "2.20%"
     assert row["滚动20日真钱能力（中位）"] == "1.40%"

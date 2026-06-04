@@ -65,7 +65,15 @@ def test_page_factory_keeps_system_overview_first_in_system_tools() -> None:
     system_tool_keys = [key for key, info in pages.items() if info.get("category") == "系统工具"]
 
     assert system_tool_keys[0] == "system_overview"
-    assert system_tool_keys[-2:] == ["tools_catalog", "background_service"]
+    assert system_tool_keys[-3:] == ["tools_catalog", "optional_capabilities", "background_service"]
+
+
+def test_page_factory_exposes_optional_capabilities_in_system_tools() -> None:
+    factory = _factory()
+    pages = factory.get_available_pages()
+
+    assert pages["optional_capabilities"]["title"] == "外挂能力看板"
+    assert pages["optional_capabilities"]["category"] == "系统工具"
 
 
 def test_page_factory_renames_cloud_review_settings_to_cloud_review() -> None:

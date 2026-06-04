@@ -2,7 +2,7 @@
 文件路径：tests/tools/test_show_capability_status.py
 文件名：test_show_capability_status.py
 文件职责：
-- 验证能力状态工具能输出 Pandera / Optuna / QuantStats 的固定入口；
+- 验证能力状态工具能输出 Pandera / RL Optuna / LGBM Optuna / QuantStats 的固定入口；
 - 验证旧 HPO 审计能识别断链导入面；
 - 验证状态摘要可写入 runtime_data/tmp，不污染正式 latest/history/manifest。
 """
@@ -21,7 +21,10 @@ def _build_min_repo(tmp_path: Path) -> Path:
     (tmp_path / "config").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tests" / "unit" / "zservices").mkdir(parents=True, exist_ok=True)
 
-    (tmp_path / "requirements.txt").write_text("optuna>=3.0.0\npandas>=2.0.0\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text(
+        "optuna>=3.0.0\nlightgbm>=4.0.0\npandas>=2.0.0\n",
+        encoding="utf-8",
+    )
     (tmp_path / "app.py").write_text(
         "\n".join(
             [
@@ -49,7 +52,37 @@ def _build_min_repo(tmp_path: Path) -> Path:
         'config_data["hpo"] = hpo_data\n',
         encoding="utf-8",
     )
-    (tmp_path / "config" / "hpo_config.json").write_text('{"hpo_settings": {"n_trials": 10}}\n', encoding="utf-8")
+    (tmp_path / "config" / "hpo_config.json").write_text(
+        json.dumps(
+            {
+                "hpo_settings": {
+                    "study_name": "demo",
+                    "storage": "sqlite:///demo.db",
+                    "direction": "maximize",
+                    "n_trials": 10,
+                    "timeout": None,
+                    "n_jobs": 1,
+                    "load_if_exists": True,
+                    "results_path": "hpo_results/demo",
+                },
+                "strategy_to_optimize": "trader_opportunistic",
+                "param_space": {
+                    "env_config": {"window_size": {"type": "int", "low": 5, "high": 30}},
+                    "ppo_train_config": {
+                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-3},
+                        "batch_size": {"type": "categorical", "values": [32, 64]},
+                        "n_epochs": {"type": "int", "low": 5, "high": 20},
+                        "n_steps": {"type": "int", "low": 1024, "high": 4096},
+                    },
+                    "action_discretization": {"buy_threshold": {"type": "float", "low": 0.1, "high": 0.5}},
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     (tmp_path / "tests" / "unit" / "zservices" / "test_production_import_surface_guard.py").write_text(
         'forbidden = ["optuna", "quantstats"]\n',
         encoding="utf-8",
@@ -69,7 +102,7 @@ def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(tmp_path: 
     out = m.build_capability_status(repo_root=repo_root, runtime_root=runtime_root)
 
     assert out["status"] == "ok"
-    assert out["capability_count"] == 3
+    assert out["capability_count"] == 4
     assert out["legacy_hpo_audit"]["status"] == "broken_surface_detected"
     assert out["legacy_hpo_audit"]["facts"]["zinfra_exports_istrategyservice"] is False
     assert out["legacy_hpo_audit"]["facts"]["optuna_declared_in_requirements"] is True
@@ -77,13 +110,25 @@ def test_build_capability_status_reports_legacy_hpo_and_fixed_entries(tmp_path: 
     assert out["legacy_hpo_audit"]["classification"]["retained_for_research_reuse"] == [
         "config/hpo_config.json 仍通过 unified_config_v2.py 暴露为历史 HPO 配置面，但当前已收口为仅供 Optuna research-only runner 复用",
     ]
+    delete_candidates = out["legacy_hpo_audit"]["physical_delete_candidates"]
+    assert any("hpo_settings.direction" in item for item in delete_candidates["keep_for_research_reuse"])
+    assert any("ppo_train_config.n_steps" in item for item in delete_candidates["keep_for_research_reuse"])
+    assert any("param_space.env_config" in item for item in delete_candidates["candidate_config_field_cleanup"])
+    assert any("--generate-strategy / --hpo-config" in item for item in delete_candidates["candidate_cli_cleanup_after_confirmation"])
 
     by_id = {item["capability_id"]: item for item in out["capabilities"]}
     assert by_id["pandera_dataframe_validation"]["default_enabled"] is True
     assert by_id["optuna_research_hpo"]["default_enabled"] is False
     assert by_id["optuna_research_hpo"]["status"] == "available_research_only"
     assert by_id["optuna_research_hpo"]["dependency_available"] is True
+    assert "check_rl_optuna_batch_readiness.py" in "\n".join(by_id["optuna_research_hpo"]["view_commands"])
     assert "run_optuna_research_once.py" in "\n".join(by_id["optuna_research_hpo"]["view_commands"])
+    assert "run_optuna_research_batch.py" in "\n".join(by_id["optuna_research_hpo"]["view_commands"])
+    assert by_id["optuna_lgbm_research_hpo"]["default_enabled"] is False
+    assert by_id["optuna_lgbm_research_hpo"]["status"] == "available_research_only"
+    assert by_id["optuna_lgbm_research_hpo"]["dependency_declared"] is True
+    assert by_id["optuna_lgbm_research_hpo"]["dependency_available"] is False
+    assert "run_optuna_lgbm_research_once.py" in "\n".join(by_id["optuna_lgbm_research_hpo"]["view_commands"])
     assert by_id["quantstats_readonly_report"]["status"] == "available_readonly_only"
     assert by_id["quantstats_readonly_report"]["dependency_declared"] is False
 
@@ -155,4 +200,5 @@ def test_build_capability_status_marks_retired_legacy_entrypoint_when_marker_pre
 
     assert out["legacy_hpo_audit"]["status"] == "retired_entrypoint"
     assert out["legacy_hpo_audit"]["facts"]["retired_marker_detected"] is True
-    assert "CLI flag 只保留 fail-fast 提示" in out["legacy_hpo_audit"]["guidance"]
+    assert "已退役历史入口" in out["legacy_hpo_audit"]["guidance"]
+    assert "physical_delete_candidates" in out["legacy_hpo_audit"]

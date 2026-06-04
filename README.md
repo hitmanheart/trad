@@ -8,6 +8,8 @@
     - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
     - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
     - 仓位 / 日志治理：`docs/architecture/POSITION_GOVERNANCE.md`、`docs/architecture/LOGGING_GOVERNANCE.md`
+  - `runtime_data/` 目录口径入口：`runtime_data/readme-runtime.md`（先看正式/研究/临时目录怎么分，再决定新功能往哪写）
+  - downstream 收口与 `light formal` 实施入口：`fix-downstream-1.md`（先看 raw vs formal 最新证据、两年验证路线、测试防回流和安全清理，再决定是否动正式主链）
   - 模型主线入口：
     - RL 正式主线：`docs/architecture/RL_MAINLINE_GUIDE.md`
     - RL 训练治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
@@ -20,6 +22,11 @@
   - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 已从新 LGBM 训练默认特征、v7 候选特征、v10 RL 输入和交易计划主读板退役，只保留旧模型/历史诊断兼容。
   - RL 职责迁移状态核对表（先看诊断/影子/正式边界）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
   - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
+  - 外挂能力统一入口（Pandera / RL Optuna / LGBM Optuna / QuantStats）：
+    - 文档入口：`docs/howto/optional_capabilities_entrypoints.md`
+    - 固定状态命令：`python tools/diagnostics/show_capability_status.py --json`
+    - UI 入口：侧边栏 `系统工具 -> 外挂能力看板`
+    - 人话：如果新窗口想知道这些外挂能力在哪、默认开没开、最近一次研究/报告在哪里，先看这里，不要从 README 后面翻命令碎片开始猜。
   - Pandera DataFrame 契约外挂层入口：
     - 设计文档：`docs/architecture/PANDERA_ROLLOUT_DESIGN.md`
     - 评估入口读法：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
@@ -1111,12 +1118,49 @@
 - 数据与 SSOT：`trad_data/`
   - 统一数据目录 SSOT：`trad_data/unified/raw/DATA_CATALOG.md`
 - 根目录入口与文件职责（避免误删）：`docs/architecture/repo_entrypoints.md`
-- 可插拔外挂能力入口（Pandera / Optuna / QuantStats）：`docs/howto/optional_capabilities_entrypoints.md`
+- 可插拔外挂能力入口（Pandera / RL Optuna / LGBM Optuna / QuantStats）：`docs/howto/optional_capabilities_entrypoints.md`
   - 固定状态命令：`python tools/diagnostics/show_capability_status.py --json`
+  - 高预算 4-trader 开跑前的 readiness 预检：`python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
   - 只读状态产物：`runtime_data/tmp/capability_status_overview.json`
+  - readiness 只读产物：`runtime_data/tmp/rl_optuna_batch_readiness.json`
+  - 2026-06-04 当前 RL Optuna readiness：
+    - 最近一次 4-trader 对齐 smoke：`optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
+    - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
+    - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`，避免把 `R轨 / drisk6` 的 research-only observation 候选误当正式训练默认值
+    - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；容器仍有冲突长跑在跑，暂不应启动高预算 4-trader RL Optuna batch
+  - UI 入口：侧边栏 `系统工具 -> 外挂能力看板`
   - Pandera 容器运行时验真：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_capability_status.py --capability pandera_dataframe_validation --json"`
-  - 旧 HPO 读法：`--generate-strategy / --hpo-config` 当前只保留 fail-fast 退役提示面；`config/hpo_config.json` 当前只保留为 Optuna research-only 参数空间来源
-  - 人话：以后若不确定某个外挂能力是不是已经正式接入、默认开还是关、应该去哪里看，先跑这个命令，不要自己猜。
+  - RL Optuna runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
+  - RL Optuna 4-trader 批量 runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - LGBM Optuna runner：`docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
+  - LGBM Optuna 最小真实 smoke：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+  - 使用顺序建议：
+    - 先看 `python tools/diagnostics/show_capability_status.py --json` 或 UI `系统工具 -> 外挂能力看板`
+    - 要开高预算 4-trader research-only batch 前，先跑 `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
+    - 只想验链路，用 smoke / `readonly_minimal`
+    - 要做正式研究，不要直接沿 runner 默认小预算；先显式提高预算，再对候选结果做后续正式证据复核
+    - 要做更接近正式训练默认值的 RL Optuna 研究，建议显式传更宽的 `--allowed-keys`，例如：`learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
+  - RL Optuna 结果读法：
+    - 当前 runner 默认 `objective_mode=formal_anchor_v1`，优先读 `rolling_20d_profitability_after_fee_p50 / mean`，其次回退 `band_20d.profitability_after_fee`
+    - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_band_guard_v1`；若同一轮里存在持仓风格对齐的 trial，会优先把它选成 `best_trial`
+    - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
+    - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示“当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent”
+    - 重要边界：`research-only` RL Optuna 只负责找候选参数，不等于“已经生成可直接替换当前冠军的新模型”；若要真正挑战/替换当前冠军，后续必须走正式训练入口，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
+    - 当前正式 / promotion-oriented 链路已补护栏：若训练 runtime 发现自己不是接着 registry current，而是想偷偷从 `fallback_best_eligible` 续训，会直接失败并留痕 `fallback_incumbent_guard`；research-only / diagnostic lane 仍允许把 fallback 当历史对照
+    - 外挂能力看板 / 最新 summary 现在会额外展示 `incumbent_alignment.status / incumbent_candidate_source / mismatch_keys`，回答“这次研究到底是不是直接对着正式冠军比，还是已经退回兼容 fallback；若没对齐，具体卡在哪几个签名键上”
+    - `manifest.metrics.compare.challenger_score` 已退到 fallback 口径，不再是默认研究目标
+    - `5d / 10d / 20d / 60d` 更适合作风格解释，不应再被读成“固定持有 N 天”；窗口解释优先参考 `band_10d=8-12d / band_20d=18-22d / band_60d=55-65d`
+    - 当前 summary / 看板会额外展示 `holding_alignment`、`secondary_acceptance_status`、`best_trial_selection_reason`，帮助判断“这次最优 trial 是不是既更赚钱、又没跑偏 trader 风格”
+    - 人话：RL Optuna 现在更像“帮你找候选训练参数”，不是直接替你下最终赚钱结论
+  - 旧 HPO 读法：`app.py` 已不再暴露 `--generate-strategy / --hpo-config`；`config/hpo_config.json` 当前只作为 Optuna research-only 参数空间来源。runner 默认仍只放开 `learning_rate / batch_size / n_epochs`，但在显式传 `--allowed-keys` 时，可扩展到正式白名单内的 `gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps`
+  - LGBM Optuna 读法：当前只允许 `research-only` 调参，研究产物固定写到 `runtime_data/experiments/optuna_lgbm/...` 与 `reports/research/optuna_lgbm/...`，不能自动写正式 selector current。
+  - LGBM Optuna 结果读法：
+    - 当前主 objective 仍是 `models[].ranking_metrics.val_ndcg@10_mean`
+    - runner / 看板会额外给出 `secondary_acceptance_mode=bend_proxy_v1` 的二级验收摘要，按 trader 风格优先看 `20d` 或 `10d` 的 `future_return_diagnostics`
+    - 若你关心真实赚钱效果，不能只看 `ndcg`，还要继续看 `future_return_diagnostics` 的主风格锚点及其相邻窗口
+    - `readonly_minimal` 只是最小真实 smoke；它会把过小窗口自动抬到 `7/2/1`，这个口径是 runner 的 smoke 保护，不是业务默认配置
+  - 容器边界提醒：常规 LGBM Optuna research 建议仍放在 `scheduler`；若要在 `scheduler_iofast` 做真实 smoke，必须显式加 `--smoke-profile readonly_minimal`，它会排除 `stock_behavior_daily_frame` 并把窗口自动抬到已验真的 `7/2/1`（训练 7 个月 / 验证 2 个月 / 测试 1 个月），从而绕开 `stock_behavior` 的 derived 写盘。
+  - 人话：以后若不确定某个外挂能力是不是已经正式接入、默认开还是关、应该去哪里看，先跑这个命令，不要自己猜；想看最近一次调参结果，就去 `外挂能力看板`、`optuna_research_last.json` 或 `optuna_lgbm_research_last.json`。
 
 ---
 

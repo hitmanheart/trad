@@ -1,0 +1,43 @@
+{
+  "hpo_settings": {
+    "direction": "maximize"
+  },
+  "param_space": {
+    "ranker_train_config": {
+      "learning_rate": {
+        "type": "float",
+        "low": 0.01,
+        "high": 0.2,
+        "log": true
+      },
+      "num_leaves": {
+        "type": "int",
+        "low": 15,
+        "high": 127,
+        "step": 16
+      },
+      "max_depth": {
+        "type": "categorical",
+        "values": [
+          -1,
+          4,
+          6,
+          8,
+          10
+        ]
+      },
+      "min_child_samples": {
+        "type": "int",
+        "low": 10,
+        "high": 80,
+        "step": 10
+      },
+      "feature_fraction": {
+        "type": "float",
+        "low": 0.6,
+        "high": 1.0,
+        "step": 0.1
+      }
+    }
+  }
+}

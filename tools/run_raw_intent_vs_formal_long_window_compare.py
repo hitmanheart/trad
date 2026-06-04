@@ -5,7 +5,7 @@
 文件职责：
 - 提供“raw-intent vs formal 长窗只读对比”的正式 CLI 入口；
 - 先在隔离研究链重建两轮 historical formal 计划，再从同一批 formal 计划导出 raw-intent 历史计划；
-- 复用现有 production_aligned_replay / paper_trading / isolated_account_snapshot 基础设施，输出长期收益与回撤差异。
+- 支持单初始 seed 与逐日账户快照对齐两种研究 compare 口径，避免把失真的长路径 replay 误当成真实账户对比。
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
+import shutil
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +47,16 @@ def _utc_now_iso() -> str:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload if isinstance(payload, dict) else None
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
 
 
 def _sha1_12(payload: dict[str, Any]) -> str:
@@ -177,6 +189,16 @@ def _resolve_initial_account_snapshot_path(*, snapshot_root: Path, start_date: s
     candidate = snapshot_root / f"{str(start_date)}_account_snapshot.json"
     if candidate.exists():
         return candidate.as_posix()
+    return None
+
+
+def _resolve_snapshot_value(snapshot: dict[str, Any]) -> float | None:
+    total_value = _to_float(snapshot.get("current_portfolio_value"))
+    if total_value is not None and total_value > 0.0:
+        return float(total_value)
+    cash_value = _to_float(snapshot.get("cash"))
+    if cash_value is not None and cash_value >= 0.0:
+        return float(cash_value)
     return None
 
 
@@ -640,6 +662,752 @@ def _summarize_formal_generation_blockers(*, plan_root: Path, trading_days: list
     }
 
 
+def _find_portfolio_row_by_date(report: dict[str, Any], day: str) -> dict[str, Any] | None:
+    for row in _extract_portfolio_history(report):
+        if str(row.get("date") or "").strip() == str(day):
+            return row
+    return None
+
+
+def _extract_row_cash_and_value(row: dict[str, Any] | None) -> tuple[float | None, float | None]:
+    if not isinstance(row, dict):
+        return None, None
+    return _to_float(row.get("cash")), _to_float(row.get("portfolio_value"))
+
+
+def _extract_report_reasons(report: dict[str, Any]) -> list[str]:
+    return [str(item).strip() for item in _list_or_empty(report.get("reasons")) if str(item).strip()]
+
+
+def _build_snapshot_aligned_segment(
+    *,
+    label: str,
+    plan_root: Path,
+    snapshot_path: Path,
+    plan_day: str,
+    settle_day: str,
+) -> dict[str, Any]:
+    snapshot_payload = _try_read_json_dict(snapshot_path)
+    if not isinstance(snapshot_payload, dict):
+        return {
+            "label": str(label),
+            "plan_day": str(plan_day),
+            "settle_day": str(settle_day),
+            "status": "error",
+            "reason": "snapshot_missing_or_invalid",
+            "snapshot_path": snapshot_path.as_posix(),
+        }
+
+    report = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end=str(settle_day),
+        horizon=2,
+        retention_days=9999,
+        apply_epoch_reset=False,
+        initial_account_snapshot_path=snapshot_path.as_posix(),
+        market_data_min_bars=2,
+        lightweight=True,
+        write=False,
+    )
+    report_status = str(report.get("status") or "").strip().lower()
+    if report_status not in {"ok", "partial_data"}:
+        return {
+            "label": str(label),
+            "plan_day": str(plan_day),
+            "settle_day": str(settle_day),
+            "status": "error",
+            "reason": "paper_report_not_ready",
+            "report_status": report_status or "unknown",
+            "report_reasons": _extract_report_reasons(report),
+            "snapshot_path": snapshot_path.as_posix(),
+        }
+
+    start_row = _find_portfolio_row_by_date(report, str(plan_day))
+    end_row = _find_portfolio_row_by_date(report, str(settle_day))
+    start_cash, start_value = _extract_row_cash_and_value(start_row)
+    end_cash, end_value = _extract_row_cash_and_value(end_row)
+
+    snapshot_value = _resolve_snapshot_value(snapshot_payload)
+    if start_value is None:
+        start_value = snapshot_value
+    if start_cash is None:
+        start_cash = _to_float(snapshot_payload.get("cash"))
+    if start_value is None or start_value <= 0.0 or end_value is None or end_value <= 0.0:
+        return {
+            "label": str(label),
+            "plan_day": str(plan_day),
+            "settle_day": str(settle_day),
+            "status": "error",
+            "reason": "segment_value_unavailable",
+            "report_status": report_status,
+            "report_reasons": _extract_report_reasons(report),
+            "snapshot_path": snapshot_path.as_posix(),
+            "start_value": start_value,
+            "end_value": end_value,
+        }
+
+    result = _dict_or_empty(report.get("result"))
+    execution = _dict_or_empty(result.get("execution_diagnostics"))
+    cash_utilization = _dict_or_empty(execution.get("cash_utilization"))
+    return {
+        "label": str(label),
+        "plan_day": str(plan_day),
+        "settle_day": str(settle_day),
+        "status": "ok",
+        "snapshot_path": snapshot_path.as_posix(),
+        "report_status": report_status,
+        "report_window_end": str(report.get("window_end") or ""),
+        "report_reasons": _extract_report_reasons(report),
+        "start_cash": float(start_cash) if start_cash is not None else None,
+        "start_value": float(start_value),
+        "end_cash": float(end_cash) if end_cash is not None else None,
+        "end_value": float(end_value),
+        "value_delta": float(end_value - start_value),
+        "segment_return": float((end_value / start_value) - 1.0),
+        "trade_count": int(_to_float(_dict_or_empty(result.get("metrics_basic")).get("trade_count")) or 0.0),
+        "order_count": int(len(_extract_order_history(report))),
+        "avg_invested_ratio": _to_float(cash_utilization.get("avg_invested_ratio")),
+        "avg_cash_ratio": _to_float(cash_utilization.get("avg_cash_ratio")),
+        "start_positions": _extract_snapshot_position_qty_map(snapshot_payload),
+        "end_positions": _extract_position_qty_map(end_row or {}),
+    }
+
+
+def _snapshot_aligned_quarter_bucket(day: str) -> str:
+    month = max(1, min(12, int(str(day)[5:7])))
+    quarter = ((month - 1) // 3) + 1
+    return f"{str(day)[:4]}Q{quarter}"
+
+
+def _split_plan_day_chunks(
+    *,
+    trading_days: list[str],
+    segment_mode: str,
+    segment_plan_day_limit: int,
+) -> list[list[str]]:
+    if not trading_days:
+        return []
+
+    normalized_mode = str(segment_mode or "quarter").strip().lower()
+    if normalized_mode == "none":
+        return [list(trading_days)]
+
+    chunks: list[list[str]] = []
+    start_idx = 0
+    while start_idx < len(trading_days):
+        end_idx = start_idx
+        start_bucket = _snapshot_aligned_quarter_bucket(trading_days[start_idx])
+        while end_idx + 1 < len(trading_days):
+            next_idx = end_idx + 1
+            next_day = trading_days[next_idx]
+            if normalized_mode == "quarter" and _snapshot_aligned_quarter_bucket(next_day) != start_bucket:
+                break
+            if int(segment_plan_day_limit) > 0 and (next_idx - start_idx + 1) > int(segment_plan_day_limit):
+                break
+            end_idx = next_idx
+        chunks.append(list(trading_days[start_idx : end_idx + 1]))
+        start_idx = end_idx + 1
+    return chunks
+
+
+def _split_snapshot_aligned_chunk_days(
+    *,
+    trading_days: list[str],
+    segment_mode: str,
+    segment_plan_day_limit: int,
+) -> list[list[str]]:
+    if len(trading_days) < 2:
+        return [list(trading_days)] if trading_days else []
+
+    normalized_mode = str(segment_mode or "quarter").strip().lower()
+    plan_days = list(trading_days[:-1])
+    if normalized_mode == "none":
+        return [list(trading_days)]
+
+    chunks: list[list[str]] = []
+    start_idx = 0
+    while start_idx < len(plan_days):
+        end_idx = start_idx
+        start_bucket = _snapshot_aligned_quarter_bucket(plan_days[start_idx])
+        while end_idx + 1 < len(plan_days):
+            next_idx = end_idx + 1
+            next_day = plan_days[next_idx]
+            if normalized_mode == "quarter" and _snapshot_aligned_quarter_bucket(next_day) != start_bucket:
+                break
+            if int(segment_plan_day_limit) > 0 and (next_idx - start_idx + 1) > int(segment_plan_day_limit):
+                break
+            end_idx = next_idx
+        chunks.append(list(trading_days[start_idx : end_idx + 2]))
+        start_idx = end_idx + 1
+    return chunks
+
+
+def _build_snapshot_aligned_chunk_payload(
+    *,
+    formal_resolved_root: Path,
+    raw_root: Path,
+    round2_snapshot_root: Path,
+    trading_days: list[str],
+) -> dict[str, Any]:
+    formal_segments: list[dict[str, Any]] = []
+    raw_segments: list[dict[str, Any]] = []
+    missing_snapshot_days: list[str] = []
+    expected_segment_days = 0
+    for idx, plan_day in enumerate(trading_days[:-1]):
+        settle_day = trading_days[idx + 1]
+        snapshot_path = round2_snapshot_root / f"{str(plan_day)}_account_snapshot.json"
+        expected_segment_days += 1
+        if not snapshot_path.exists():
+            missing_snapshot_days.append(str(plan_day))
+            formal_segments.append(
+                {
+                    "label": "formal",
+                    "plan_day": str(plan_day),
+                    "settle_day": str(settle_day),
+                    "status": "error",
+                    "reason": "snapshot_missing",
+                    "snapshot_path": snapshot_path.as_posix(),
+                }
+            )
+            raw_segments.append(
+                {
+                    "label": "raw",
+                    "plan_day": str(plan_day),
+                    "settle_day": str(settle_day),
+                    "status": "error",
+                    "reason": "snapshot_missing",
+                    "snapshot_path": snapshot_path.as_posix(),
+                }
+            )
+            continue
+        formal_segments.append(
+            _build_snapshot_aligned_segment(
+                label="formal",
+                plan_root=formal_resolved_root,
+                snapshot_path=snapshot_path,
+                plan_day=str(plan_day),
+                settle_day=str(settle_day),
+            )
+        )
+        raw_segments.append(
+            _build_snapshot_aligned_segment(
+                label="raw",
+                plan_root=raw_root,
+                snapshot_path=snapshot_path,
+                plan_day=str(plan_day),
+                settle_day=str(settle_day),
+            )
+        )
+
+    evaluated = int(
+        len([row for row in formal_segments if str(row.get("status") or "").strip().lower() == "ok"])
+    )
+    return {
+        "status": "ok",
+        "trading_days": list(trading_days),
+        "formal_segments": formal_segments,
+        "raw_segments": raw_segments,
+        "window": {
+            "segment_days_expected": int(expected_segment_days),
+            "segment_days_evaluated": int(evaluated),
+            "missing_snapshot_days_count": int(len(missing_snapshot_days)),
+            "missing_snapshot_days_sample": list(missing_snapshot_days[:20]),
+            "last_plan_day_without_next_settlement": str(trading_days[-1]) if trading_days else "",
+        },
+        "facts_only": True,
+    }
+
+
+def _load_or_build_snapshot_aligned_chunk(
+    *,
+    compare_cache_root: Path,
+    cache_identity: dict[str, Any],
+    formal_resolved_root: Path,
+    raw_root: Path,
+    round2_snapshot_root: Path,
+    trading_days: list[str],
+) -> tuple[dict[str, Any], bool]:
+    cache_sha12 = _sha1_12(cache_identity)
+    cache_path = compare_cache_root / f"{trading_days[0]}__{trading_days[-1]}__{cache_sha12}.json"
+    cached = _try_read_json_dict(cache_path)
+    if isinstance(cached, dict) and str(cached.get("status") or "").strip().lower() == "ok":
+        return cached, True
+
+    payload = _build_snapshot_aligned_chunk_payload(
+        formal_resolved_root=formal_resolved_root,
+        raw_root=raw_root,
+        round2_snapshot_root=round2_snapshot_root,
+        trading_days=trading_days,
+    )
+    payload["cache_identity"] = dict(cache_identity)
+    payload["cache_path"] = cache_path.as_posix()
+    _safe_write_json(cache_path, payload)
+    return payload, False
+
+
+def _merge_generated_plan_days(*, source_root: Path, target_root: Path) -> None:
+    for day_dir in sorted([path for path in source_root.iterdir() if path.is_dir()]):
+        dst_day_dir = target_root / day_dir.name
+        dst_day_dir.mkdir(parents=True, exist_ok=True)
+        for item in day_dir.iterdir():
+            dst = dst_day_dir / item.name
+            if item.is_dir():
+                shutil.copytree(item, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dst)
+
+
+def _run_prepare_only_replay_segments(
+    *,
+    stage_label: str,
+    sandbox_root: Path,
+    trading_days: list[str],
+    segment_mode: str,
+    segment_plan_day_limit: int,
+    replay_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    chunks = _split_plan_day_chunks(
+        trading_days=list(trading_days),
+        segment_mode=str(segment_mode),
+        segment_plan_day_limit=int(segment_plan_day_limit),
+    )
+    if len(chunks) <= 1:
+        return generate_production_aligned_replay_report(**replay_kwargs)
+
+    merged_plan_root = sandbox_root / stage_label / "prepared_plans"
+    merged_plan_root.mkdir(parents=True, exist_ok=True)
+    segment_reports: list[dict[str, Any]] = []
+    for segment_index, chunk_days in enumerate(chunks, start=1):
+        segment_kwargs = dict(replay_kwargs)
+        segment_kwargs["start_date"] = str(chunk_days[0])
+        segment_kwargs["end_date"] = str(chunk_days[-1])
+        segment_kwargs["generated_plan_root_base"] = str(
+            sandbox_root / stage_label / "segment_generated_plans" / f"segment_{segment_index:03d}"
+        )
+        request_source = str(replay_kwargs.get("request_source") or "")
+        if request_source:
+            segment_kwargs["request_source"] = f"{request_source}:{stage_label}:seg{segment_index:03d}"
+        trace_id = str(replay_kwargs.get("trace_id") or "")
+        if trace_id:
+            segment_kwargs["trace_id"] = f"{trace_id}__seg{segment_index:03d}"
+        runtime_channel = str(replay_kwargs.get("runtime_channel") or "")
+        if runtime_channel:
+            segment_kwargs["runtime_channel"] = f"{runtime_channel}_s{segment_index:03d}"[:64]
+
+        report = generate_production_aligned_replay_report(**segment_kwargs)
+        _ensure_replay_prepare_ready(report=report, stage=f"{stage_label}_seg{segment_index:03d}")
+        effective_plan_root = _extract_effective_plan_root(report)
+        _merge_generated_plan_days(source_root=effective_plan_root, target_root=merged_plan_root)
+        segment_reports.append(
+            {
+                "segment_index": int(segment_index),
+                "start_date": str(chunk_days[0]),
+                "end_date": str(chunk_days[-1]),
+                "trading_day_count": int(len(chunk_days)),
+                "status": str(report.get("status") or ""),
+                "reason": str(report.get("reason") or ""),
+                "effective_plan_root": effective_plan_root.as_posix(),
+            }
+        )
+
+    return {
+        "status": "prepare_only",
+        "reason": "prepare_only_segmented_merge_complete",
+        "results": {
+            "effective_plan_root": merged_plan_root.as_posix(),
+            "prepare_segments": {
+                "status": "ok",
+                "stage_label": str(stage_label),
+                "segment_mode": str(segment_mode),
+                "segment_plan_day_limit": int(segment_plan_day_limit),
+                "segment_count": int(len(segment_reports)),
+                "segments": segment_reports,
+            },
+        },
+    }
+
+
+def _mean(values: list[float]) -> float | None:
+    if not values:
+        return None
+    return float(sum(values) / float(len(values)))
+
+
+def _compute_sharpe_from_segment_returns(values: list[float]) -> float | None:
+    if len(values) < 2:
+        return None
+    mean_value = _mean(values)
+    if mean_value is None:
+        return None
+    variance = sum((float(v) - mean_value) ** 2 for v in values) / float(len(values) - 1)
+    if variance <= 0.0:
+        return None
+    std = math.sqrt(variance)
+    if std <= 1e-12:
+        return None
+    return float((mean_value / std) * math.sqrt(252.0))
+
+
+def _summarize_snapshot_aligned_metrics(
+    *,
+    label: str,
+    segments: list[dict[str, Any]],
+    notional_initial_cash: float,
+) -> dict[str, Any]:
+    ok_segments = [row for row in segments if str(row.get("status") or "").strip().lower() == "ok"]
+    segment_returns = [
+        float(value)
+        for value in (_to_float(row.get("segment_return")) for row in ok_segments)
+        if value is not None
+    ]
+    compounded_value = float(notional_initial_cash)
+    peak_value = float(notional_initial_cash)
+    max_drawdown = 0.0
+    for ret in segment_returns:
+        compounded_value *= 1.0 + float(ret)
+        if compounded_value > peak_value:
+            peak_value = compounded_value
+        if peak_value > 0.0:
+            drawdown = (compounded_value / peak_value) - 1.0
+            if drawdown < max_drawdown:
+                max_drawdown = float(drawdown)
+
+    invested_values = [value for value in (_to_float(row.get("avg_invested_ratio")) for row in ok_segments) if value is not None]
+    cash_values = [value for value in (_to_float(row.get("avg_cash_ratio")) for row in ok_segments) if value is not None]
+    start_values = [value for value in (_to_float(row.get("start_value")) for row in ok_segments) if value is not None]
+    end_values = [value for value in (_to_float(row.get("end_value")) for row in ok_segments) if value is not None]
+    delta_values = [value for value in (_to_float(row.get("value_delta")) for row in ok_segments) if value is not None]
+    trade_count_total = int(sum(int(_to_float(row.get("trade_count")) or 0.0) for row in ok_segments))
+    order_count_total = int(sum(int(_to_float(row.get("order_count")) or 0.0) for row in ok_segments))
+    positive_days = int(sum(1 for ret in segment_returns if ret > 0.0))
+    negative_days = int(sum(1 for ret in segment_returns if ret < 0.0))
+    flat_days = int(sum(1 for ret in segment_returns if abs(ret) <= 1e-12))
+    return {
+        "label": str(label),
+        "compare_mode": "snapshot_aligned",
+        "status": "ok" if ok_segments else "no_data",
+        "segment_days_expected": int(len(segments)),
+        "segment_days_evaluated": int(len(ok_segments)),
+        "segment_days_error": int(max(0, len(segments) - len(ok_segments))),
+        "total_return": float((compounded_value / float(notional_initial_cash)) - 1.0) if notional_initial_cash > 0.0 and ok_segments else None,
+        "final_value": float(compounded_value) if ok_segments else None,
+        "final_value_basis": "notional_compounded_from_daily_snapshot_aligned_returns",
+        "max_drawdown": float(max_drawdown) if ok_segments else None,
+        "sharpe_ratio": _compute_sharpe_from_segment_returns(segment_returns),
+        "trade_count": trade_count_total,
+        "order_count": order_count_total,
+        "avg_invested_ratio": _mean(invested_values),
+        "avg_cash_ratio": _mean(cash_values),
+        "plan_coverage_ratio": float(len(ok_segments) / float(len(segments))) if segments else 0.0,
+        "plan_window_start": str(ok_segments[0].get("plan_day") or "") if ok_segments else "",
+        "plan_window_end": str(ok_segments[-1].get("plan_day") or "") if ok_segments else "",
+        "avg_actual_start_value": _mean(start_values),
+        "avg_actual_end_value": _mean(end_values),
+        "actual_value_delta_sum": float(sum(delta_values)) if delta_values else None,
+        "positive_segment_days": positive_days,
+        "negative_segment_days": negative_days,
+        "flat_segment_days": flat_days,
+    }
+
+
+def _summarize_snapshot_aligned_pairs(
+    *,
+    formal_segments: list[dict[str, Any]],
+    raw_segments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    formal_by_day = {str(row.get("plan_day") or ""): row for row in formal_segments}
+    raw_by_day = {str(row.get("plan_day") or ""): row for row in raw_segments}
+    shared_days = sorted(set(formal_by_day).intersection(raw_by_day))
+    raw_better = 0
+    formal_better = 0
+    equal_days = 0
+    compared_days = 0
+    samples: list[dict[str, Any]] = []
+    for day in shared_days:
+        formal_row = formal_by_day.get(day) or {}
+        raw_row = raw_by_day.get(day) or {}
+        formal_ret = _to_float(formal_row.get("segment_return"))
+        raw_ret = _to_float(raw_row.get("segment_return"))
+        if (
+            str(formal_row.get("status") or "").strip().lower() != "ok"
+            or str(raw_row.get("status") or "").strip().lower() != "ok"
+            or formal_ret is None
+            or raw_ret is None
+        ):
+            continue
+        compared_days += 1
+        delta = float(raw_ret - formal_ret)
+        if delta > 1e-12:
+            raw_better += 1
+        elif delta < -1e-12:
+            formal_better += 1
+        else:
+            equal_days += 1
+        if len(samples) < 20:
+            samples.append(
+                {
+                    "plan_day": day,
+                    "settle_day": str(raw_row.get("settle_day") or formal_row.get("settle_day") or ""),
+                    "raw_segment_return": float(raw_ret),
+                    "formal_segment_return": float(formal_ret),
+                    "segment_return_delta_raw_minus_formal": delta,
+                }
+            )
+    return {
+        "status": "ok" if compared_days > 0 else "no_data",
+        "compared_days": int(compared_days),
+        "raw_better_days": int(raw_better),
+        "formal_better_days": int(formal_better),
+        "equal_days": int(equal_days),
+        "sample": samples,
+    }
+
+
+def _run_single_seed_compare(
+    *,
+    formal_resolved_root: Path,
+    raw_root: Path,
+    round2_snapshot_root: Path,
+    start_date: str,
+    end_date: str,
+    horizon: int,
+    trading_days: list[str],
+) -> dict[str, Any]:
+    initial_account_snapshot_path = _resolve_initial_account_snapshot_path(
+        snapshot_root=round2_snapshot_root,
+        start_date=str(start_date),
+    )
+    formal_report = generate_paper_trading_last_report(
+        plan_root=str(formal_resolved_root),
+        trader_type="default",
+        window_end=str(end_date),
+        horizon=horizon,
+        retention_days=9999,
+        apply_epoch_reset=False,
+        initial_account_snapshot_path=initial_account_snapshot_path,
+        write=False,
+    )
+    raw_report = generate_paper_trading_last_report(
+        plan_root=str(raw_root),
+        trader_type="default",
+        window_end=str(end_date),
+        horizon=horizon,
+        retention_days=9999,
+        apply_epoch_reset=False,
+        initial_account_snapshot_path=initial_account_snapshot_path,
+        write=False,
+    )
+    formal_metrics = _extract_metrics(formal_report if isinstance(formal_report, dict) else {})
+    raw_metrics = _extract_metrics(raw_report if isinstance(raw_report, dict) else {})
+    compare = _build_compare_summary(raw_metrics=raw_metrics, formal_metrics=formal_metrics)
+    diagnostics = {
+        "formal_replay_positions": _summarize_replay_positions(formal_report if isinstance(formal_report, dict) else {}),
+        "raw_replay_positions": _summarize_replay_positions(raw_report if isinstance(raw_report, dict) else {}),
+        "formal_account_update_monitor": _summarize_account_update_monitor(
+            report=formal_report if isinstance(formal_report, dict) else {},
+            label="formal",
+        ),
+        "raw_account_update_monitor": _summarize_account_update_monitor(
+            report=raw_report if isinstance(raw_report, dict) else {},
+            label="raw",
+        ),
+        "formal_vs_round2_snapshot_drift": _summarize_replay_vs_snapshot_drift(
+            report=formal_report if isinstance(formal_report, dict) else {},
+            snapshot_root=round2_snapshot_root,
+            label="formal_vs_round2_snapshot",
+        ),
+        "known_limitations": [
+            "long_window_compare_still_replays_plan_series_from_a_single_initial_account_seed",
+            "when_round2_daily_account_context_and_compare_replay_path_diverge_further_work_is_still_needed",
+        ],
+    }
+    return {
+        "formal_metrics": formal_metrics,
+        "raw_metrics": raw_metrics,
+        "formal_report": formal_report if isinstance(formal_report, dict) else {"status": "error"},
+        "raw_report": raw_report if isinstance(raw_report, dict) else {"status": "error"},
+        "compare": compare,
+        "diagnostics": diagnostics,
+        "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
+    }
+
+
+def _run_snapshot_aligned_compare(
+    *,
+    formal_resolved_root: Path,
+    raw_root: Path,
+    round2_snapshot_root: Path,
+    trading_days: list[str],
+    initial_cash: float,
+    compare_cache_root: Path,
+    segment_mode: str,
+    segment_plan_day_limit: int,
+) -> dict[str, Any]:
+    if len(trading_days) < 2:
+        empty_metrics = _summarize_snapshot_aligned_metrics(
+            label="formal",
+            segments=[],
+            notional_initial_cash=float(initial_cash),
+        )
+        empty_raw = _summarize_snapshot_aligned_metrics(
+            label="raw",
+            segments=[],
+            notional_initial_cash=float(initial_cash),
+        )
+        return {
+            "formal_metrics": empty_metrics,
+            "raw_metrics": empty_raw,
+            "formal_report": {
+                "status": "no_data",
+                "mode": "snapshot_aligned",
+                "reason": "insufficient_trading_days",
+                "segments": [],
+            },
+            "raw_report": {
+                "status": "no_data",
+                "mode": "snapshot_aligned",
+                "reason": "insufficient_trading_days",
+                "segments": [],
+            },
+            "compare": _build_compare_summary(raw_metrics=empty_raw, formal_metrics=empty_metrics),
+            "diagnostics": {
+                "compare_execution": {
+                    "chunking_mode": str(segment_mode),
+                    "segment_plan_day_limit": int(segment_plan_day_limit),
+                    "chunk_count": 0,
+                    "chunk_cache_hits": 0,
+                    "chunk_cache_misses": 0,
+                    "chunks": [],
+                },
+                "snapshot_aligned_pairs": {"status": "no_data", "compared_days": 0, "raw_better_days": 0, "formal_better_days": 0, "equal_days": 0, "sample": []},
+                "snapshot_aligned_window": {
+                    "status": "warning",
+                    "segment_days_expected": 0,
+                    "insufficient_trading_days": True,
+                },
+                "known_limitations": [
+                    "snapshot_aligned_compare_measures_day_d_snapshot_to_day_d_plus_1_close_effect_only",
+                ],
+            },
+            "initial_account_snapshot_path": "",
+        }
+
+    compare_cache_root.mkdir(parents=True, exist_ok=True)
+    chunk_days_list = _split_snapshot_aligned_chunk_days(
+        trading_days=list(trading_days),
+        segment_mode=str(segment_mode),
+        segment_plan_day_limit=int(segment_plan_day_limit),
+    )
+    formal_segments: list[dict[str, Any]] = []
+    raw_segments: list[dict[str, Any]] = []
+    missing_snapshot_days: list[str] = []
+    expected_segment_days = 0
+    chunk_cache_hits = 0
+    chunk_summaries: list[dict[str, Any]] = []
+    for chunk_index, chunk_days in enumerate(chunk_days_list, start=1):
+        if len(chunk_days) < 2:
+            continue
+        plan_days = list(chunk_days[:-1])
+        cache_identity = {
+            "cache_schema": "snapshot_aligned_chunk_v1",
+            "chunk_index": int(chunk_index),
+            "segment_mode": str(segment_mode),
+            "segment_plan_day_limit": int(segment_plan_day_limit),
+            "formal_resolved_root": formal_resolved_root.as_posix(),
+            "raw_root": raw_root.as_posix(),
+            "round2_snapshot_root": round2_snapshot_root.as_posix(),
+            "plan_days": list(plan_days),
+        }
+        chunk_payload, cache_hit = _load_or_build_snapshot_aligned_chunk(
+            compare_cache_root=compare_cache_root,
+            cache_identity=cache_identity,
+            formal_resolved_root=formal_resolved_root,
+            raw_root=raw_root,
+            round2_snapshot_root=round2_snapshot_root,
+            trading_days=list(chunk_days),
+        )
+        if cache_hit:
+            chunk_cache_hits += 1
+        chunk_formal = [row for row in _list_or_empty(chunk_payload.get("formal_segments")) if isinstance(row, dict)]
+        chunk_raw = [row for row in _list_or_empty(chunk_payload.get("raw_segments")) if isinstance(row, dict)]
+        formal_segments.extend(chunk_formal)
+        raw_segments.extend(chunk_raw)
+        chunk_window = _dict_or_empty(chunk_payload.get("window"))
+        missing_snapshot_days.extend(
+            [str(day) for day in _list_or_empty(chunk_window.get("missing_snapshot_days_sample")) if str(day).strip()]
+        )
+        expected_segment_days += int(chunk_window.get("segment_days_expected") or max(0, len(chunk_days) - 1))
+        chunk_summaries.append(
+            {
+                "chunk_index": int(chunk_index),
+                "cache_hit": bool(cache_hit),
+                "plan_day_start": plan_days[0] if plan_days else "",
+                "plan_day_end": plan_days[-1] if plan_days else "",
+                "settle_day_end": chunk_days[-1],
+                "segment_days_expected": int(chunk_window.get("segment_days_expected") or max(0, len(chunk_days) - 1)),
+                "segment_days_evaluated": int(chunk_window.get("segment_days_evaluated") or 0),
+                "missing_snapshot_days_count": int(chunk_window.get("missing_snapshot_days_count") or 0),
+                "cache_path": str(chunk_payload.get("cache_path") or ""),
+            }
+        )
+
+    formal_metrics = _summarize_snapshot_aligned_metrics(
+        label="formal",
+        segments=formal_segments,
+        notional_initial_cash=float(initial_cash),
+    )
+    raw_metrics = _summarize_snapshot_aligned_metrics(
+        label="raw",
+        segments=raw_segments,
+        notional_initial_cash=float(initial_cash),
+    )
+    return {
+        "formal_metrics": formal_metrics,
+        "raw_metrics": raw_metrics,
+        "formal_report": {
+            "status": str(formal_metrics.get("status") or ""),
+            "mode": "snapshot_aligned",
+            "segments": formal_segments,
+        },
+        "raw_report": {
+            "status": str(raw_metrics.get("status") or ""),
+            "mode": "snapshot_aligned",
+            "segments": raw_segments,
+        },
+        "compare": _build_compare_summary(raw_metrics=raw_metrics, formal_metrics=formal_metrics),
+        "diagnostics": {
+            "compare_execution": {
+                "chunking_mode": str(segment_mode),
+                "segment_plan_day_limit": int(segment_plan_day_limit),
+                "chunk_count": int(len(chunk_summaries)),
+                "chunk_cache_hits": int(chunk_cache_hits),
+                "chunk_cache_misses": int(max(0, len(chunk_summaries) - chunk_cache_hits)),
+                "chunks": chunk_summaries,
+            },
+            "snapshot_aligned_window": {
+                "status": "ok" if not missing_snapshot_days else "warning",
+                "segment_days_expected": int(expected_segment_days),
+                "segment_days_evaluated": int(
+                    len([row for row in formal_segments if str(row.get("status") or "").strip().lower() == "ok"])
+                ),
+                "missing_snapshot_days_count": int(len(missing_snapshot_days)),
+                "missing_snapshot_days_sample": list(missing_snapshot_days[:20]),
+                "last_plan_day_without_next_settlement": str(trading_days[-1]),
+            },
+            "snapshot_aligned_pairs": _summarize_snapshot_aligned_pairs(
+                formal_segments=formal_segments,
+                raw_segments=raw_segments,
+            ),
+            "known_limitations": [
+                "snapshot_aligned_compare_measures_day_d_snapshot_to_day_d_plus_1_close_effect_only",
+                "segment_returns_are_compounded_on_a_notional_base_for_long_window_summary",
+            ],
+        },
+        "initial_account_snapshot_path": "",
+    }
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="隔离研究链：raw-intent vs formal 长窗只读对比")
     parser.add_argument("--start-date", required=True, help="研究窗口开始日（YYYY-MM-DD）")
@@ -650,6 +1418,36 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--trader-types",
         default="default,stable,trend,opportunistic,explorer",
         help="逗号分隔的 trader 列表",
+    )
+    parser.add_argument(
+        "--compare-mode",
+        default="snapshot_aligned",
+        choices=["snapshot_aligned", "single_seed"],
+        help="研究 compare 口径：默认按逐日账户快照对齐；single_seed 仅保留为诊断旧口径",
+    )
+    parser.add_argument(
+        "--snapshot-aligned-segment-mode",
+        default="quarter",
+        choices=["none", "quarter", "fixed_days"],
+        help="snapshot_aligned compare 的切块方式；默认按季度切块并汇总",
+    )
+    parser.add_argument(
+        "--snapshot-aligned-segment-plan-days",
+        type=int,
+        default=0,
+        help="snapshot_aligned compare 每块最多包含多少个 plan day；0 表示仅按分段模式切块",
+    )
+    parser.add_argument(
+        "--prepare-segment-mode",
+        default="quarter",
+        choices=["none", "quarter", "fixed_days"],
+        help="round1/round2 prepare_only 的切块方式；默认按季度分段，降低长进程状态污染风险",
+    )
+    parser.add_argument(
+        "--prepare-segment-plan-days",
+        type=int,
+        default=0,
+        help="round1/round2 prepare_only 每段最多包含多少个交易日；0 表示仅按分段模式切块",
     )
     parser.add_argument("--initial-cash", type=float, default=100000.0, help="研究链初始资金")
     parser.add_argument("--request-source", default="cli:raw_intent_vs_formal_long_window_compare", help="请求来源标签")
@@ -689,38 +1487,57 @@ def main() -> int:
         "end_date": str(args.end_date),
         "snapshot_root": snapshot_root.as_posix(),
         "trader_types": list(trader_types),
+        "compare_mode": str(args.compare_mode),
+        "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+        "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+        "prepare_segment_mode": str(args.prepare_segment_mode),
+        "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "initial_cash": float(args.initial_cash),
     }
     fp_sha12 = _sha1_12(compare_identity)
-    trace_id = f"raw_intent_vs_formal_{fp_sha12}"
+    run_identity = {
+        **compare_identity,
+        "sandbox_root": sandbox_root.as_posix(),
+        "request_source": str(args.request_source),
+        "run_started_at": _utc_now_iso(),
+    }
+    trace_id = f"raw_intent_vs_formal_{_sha1_12(run_identity)}"
 
     research_accounts = _build_research_account_snapshots(
         days=list(snapshot_days),
         initial_cash=float(args.initial_cash),
         fp_sha12=str(fp_sha12),
+        base_dir=sandbox_root / "_research_accounts",
     )
     research_account_root = str(research_accounts.get("account_snapshot_root") or "").strip()
     if not research_account_root:
         raise RuntimeError("research_account_snapshot_root_missing")
 
-    round1 = generate_production_aligned_replay_report(
-        start_date=str(args.start_date),
-        end_date=str(args.end_date),
-        trader_types=list(trader_types),
-        replay_mode="rebuild_all_with_current_incumbents",
-        window_sampling="latest_only",
-        plan_root="reports/trader_plans",
-        snapshot_root=str(snapshot_root),
-        account_snapshot_root=research_account_root,
-        generated_plan_root_base=str(sandbox_root / "round1" / "generated_plans"),
-        prepare_only=True,
-        write_reports=False,
-        write_last=False,
-        write_history=False,
-        runtime_channel=f"{trace_id}_r1",
-        request_source=str(args.request_source),
-        trace_id=f"{trace_id}__round1",
-        alignment_mode="formal-current",
+    round1 = _run_prepare_only_replay_segments(
+        stage_label="round1",
+        sandbox_root=sandbox_root,
+        trading_days=list(trading_days),
+        segment_mode=str(args.prepare_segment_mode),
+        segment_plan_day_limit=int(args.prepare_segment_plan_days),
+        replay_kwargs={
+            "start_date": str(args.start_date),
+            "end_date": str(args.end_date),
+            "trader_types": list(trader_types),
+            "replay_mode": "rebuild_all_with_current_incumbents",
+            "window_sampling": "latest_only",
+            "plan_root": "reports/trader_plans",
+            "snapshot_root": str(snapshot_root),
+            "account_snapshot_root": research_account_root,
+            "generated_plan_root_base": str(sandbox_root / "round1" / "generated_plans"),
+            "prepare_only": True,
+            "write_reports": False,
+            "write_last": False,
+            "write_history": False,
+            "runtime_channel": f"{trace_id}_r1",
+            "request_source": str(args.request_source),
+            "trace_id": f"{trace_id}__round1",
+            "alignment_mode": "formal-current",
+        },
     )
     _ensure_replay_prepare_ready(report=round1, stage="round1")
     round1_plan_root = _extract_effective_plan_root(round1)
@@ -749,31 +1566,34 @@ def main() -> int:
         owner_trader="default",
     )
 
-    round2 = generate_production_aligned_replay_report(
-        start_date=str(args.start_date),
-        end_date=str(args.end_date),
-        trader_types=list(trader_types),
-        replay_mode="rebuild_all_with_current_incumbents",
-        window_sampling="latest_only",
-        plan_root="reports/trader_plans",
-        snapshot_root=str(snapshot_root),
-        account_snapshot_root=str(round2_snapshot_root),
-        generated_plan_root_base=str(sandbox_root / "round2" / "generated_plans"),
-        prepare_only=True,
-        write_reports=False,
-        write_last=False,
-        write_history=False,
-        runtime_channel=f"{trace_id}_r2",
-        request_source=str(args.request_source),
-        trace_id=f"{trace_id}__round2",
-        alignment_mode="formal-current",
+    round2 = _run_prepare_only_replay_segments(
+        stage_label="round2",
+        sandbox_root=sandbox_root,
+        trading_days=list(trading_days),
+        segment_mode=str(args.prepare_segment_mode),
+        segment_plan_day_limit=int(args.prepare_segment_plan_days),
+        replay_kwargs={
+            "start_date": str(args.start_date),
+            "end_date": str(args.end_date),
+            "trader_types": list(trader_types),
+            "replay_mode": "rebuild_all_with_current_incumbents",
+            "window_sampling": "latest_only",
+            "plan_root": "reports/trader_plans",
+            "snapshot_root": str(snapshot_root),
+            "account_snapshot_root": str(round2_snapshot_root),
+            "generated_plan_root_base": str(sandbox_root / "round2" / "generated_plans"),
+            "prepare_only": True,
+            "write_reports": False,
+            "write_last": False,
+            "write_history": False,
+            "runtime_channel": f"{trace_id}_r2",
+            "request_source": str(args.request_source),
+            "trace_id": f"{trace_id}__round2",
+            "alignment_mode": "formal-current",
+        },
     )
     _ensure_replay_prepare_ready(report=round2, stage="round2")
     round2_plan_root = _extract_effective_plan_root(round2)
-    initial_account_snapshot_path = _resolve_initial_account_snapshot_path(
-        snapshot_root=round2_snapshot_root,
-        start_date=str(args.start_date),
-    )
 
     formal_resolved_root = sandbox_root / "compare" / "formal_resolved"
     raw_root = sandbox_root / "compare" / "raw_intent"
@@ -785,53 +1605,40 @@ def main() -> int:
         end_date=str(args.end_date),
     )
 
-    formal_report = generate_paper_trading_last_report(
-        plan_root=str(formal_resolved_root),
-        trader_type="default",
-        window_end=str(args.end_date),
-        horizon=horizon,
-        retention_days=9999,
-        apply_epoch_reset=False,
-        initial_account_snapshot_path=initial_account_snapshot_path,
-        write=False,
-    )
-    raw_report = generate_paper_trading_last_report(
-        plan_root=str(raw_root),
-        trader_type="default",
-        window_end=str(args.end_date),
-        horizon=horizon,
-        retention_days=9999,
-        apply_epoch_reset=False,
-        initial_account_snapshot_path=initial_account_snapshot_path,
-        write=False,
-    )
+    compare_mode = str(args.compare_mode)
+    if compare_mode == "single_seed":
+        compare_result = _run_single_seed_compare(
+            formal_resolved_root=formal_resolved_root,
+            raw_root=raw_root,
+            round2_snapshot_root=round2_snapshot_root,
+            start_date=str(args.start_date),
+            end_date=str(args.end_date),
+            horizon=horizon,
+            trading_days=list(trading_days),
+        )
+    else:
+        compare_result = _run_snapshot_aligned_compare(
+            formal_resolved_root=formal_resolved_root,
+            raw_root=raw_root,
+            round2_snapshot_root=round2_snapshot_root,
+            trading_days=list(trading_days),
+            initial_cash=float(args.initial_cash),
+            compare_cache_root=sandbox_root / "compare" / "snapshot_aligned_chunks",
+            segment_mode=str(args.snapshot_aligned_segment_mode),
+            segment_plan_day_limit=int(args.snapshot_aligned_segment_plan_days),
+        )
 
-    formal_metrics = _extract_metrics(formal_report if isinstance(formal_report, dict) else {})
-    raw_metrics = _extract_metrics(raw_report if isinstance(raw_report, dict) else {})
-    compare = _build_compare_summary(raw_metrics=raw_metrics, formal_metrics=formal_metrics)
+    formal_metrics = compare_result["formal_metrics"]
+    raw_metrics = compare_result["raw_metrics"]
+    compare = compare_result["compare"]
     blocker_summary = _summarize_formal_generation_blockers(
         plan_root=round2_plan_root,
         trading_days=list(trading_days),
     )
-    formal_replay_positions = _summarize_replay_positions(formal_report if isinstance(formal_report, dict) else {})
-    raw_replay_positions = _summarize_replay_positions(raw_report if isinstance(raw_report, dict) else {})
     round1_portfolio_history = _extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {})
     snapshot_build_monitor = _summarize_snapshot_build_monitor(
         portfolio_history=round1_portfolio_history,
         snapshot_root=round2_snapshot_root,
-    )
-    formal_account_monitor = _summarize_account_update_monitor(
-        report=formal_report if isinstance(formal_report, dict) else {},
-        label="formal",
-    )
-    raw_account_monitor = _summarize_account_update_monitor(
-        report=raw_report if isinstance(raw_report, dict) else {},
-        label="raw",
-    )
-    formal_vs_round2_snapshot_drift = _summarize_replay_vs_snapshot_drift(
-        report=formal_report if isinstance(formal_report, dict) else {},
-        snapshot_root=round2_snapshot_root,
-        label="formal_vs_round2_snapshot",
     )
 
     out = {
@@ -844,8 +1651,14 @@ def main() -> int:
             "snapshot_root": snapshot_root.as_posix(),
             "sandbox_root": sandbox_root.as_posix(),
             "trader_types": list(trader_types),
+            "compare_mode": compare_mode,
+            "snapshot_aligned_segment_mode": str(args.snapshot_aligned_segment_mode),
+            "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
+            "prepare_segment_mode": str(args.prepare_segment_mode),
+            "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
             "initial_cash": float(args.initial_cash),
             "request_source": str(args.request_source),
+            "compare_fingerprint": str(fp_sha12),
         },
         "window": {
             "calendar_trading_day_count": int(len(trading_days)),
@@ -871,29 +1684,21 @@ def main() -> int:
             "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
             "raw_root": str(raw_root).replace("\\", "/"),
             "adapter_summary": adapter_summary,
-            "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
+            "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
         },
         "formal": {
             "metrics": formal_metrics,
-            "report": formal_report if isinstance(formal_report, dict) else {"status": "error"},
+            "report": compare_result.get("formal_report") if isinstance(compare_result.get("formal_report"), dict) else {"status": "error"},
         },
         "raw": {
             "metrics": raw_metrics,
-            "report": raw_report if isinstance(raw_report, dict) else {"status": "error"},
+            "report": compare_result.get("raw_report") if isinstance(compare_result.get("raw_report"), dict) else {"status": "error"},
         },
         "compare": compare,
         "diagnostics": {
             "formal_generation_blockers": blocker_summary,
             "round2_snapshot_build_monitor": snapshot_build_monitor,
-            "formal_replay_positions": formal_replay_positions,
-            "raw_replay_positions": raw_replay_positions,
-            "formal_account_update_monitor": formal_account_monitor,
-            "raw_account_update_monitor": raw_account_monitor,
-            "formal_vs_round2_snapshot_drift": formal_vs_round2_snapshot_drift,
-            "known_limitations": [
-                "long_window_compare_still_replays_plan_series_from_a_single_initial_account_seed",
-                "when_round2_daily_account_context_and_compare_replay_path_diverge_further_work_is_still_needed",
-            ],
+            **(_dict_or_empty(compare_result.get("diagnostics"))),
         },
         "facts_only": True,
     }

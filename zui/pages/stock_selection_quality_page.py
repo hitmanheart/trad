@@ -16,6 +16,107 @@ from zui.pages.structure_intent_display import render_structure_intent_summary
 from zui.services.system_tools_data_service import build_stock_selection_quality_view_model
 
 
+DISPLAY_COLUMN_MAP = {
+    "rank": "排名",
+    "weighted_total_score": "综合得分",
+    "weighted_top10_avg_return": "加权Top10平均收益",
+    "weighted_status": "收益层状态",
+    "breadth_status": "广度状态",
+    "pool_status": "股票池状态",
+    "weighted_money_layer_status": "收益层状态",
+    "pool_health_layer_status": "股票池状态",
+    "scope_id": "范围方案",
+    "excluded_group_count": "排除特征组数",
+    "excluded_feature_count": "排除特征数",
+    "fit_reason": "适配原因",
+    "expected_money_improvement": "预期收益改善",
+    "risk_guardrail": "风险护栏",
+    "cache_key": "缓存键",
+    "size_gb": "缓存大小GB",
+    "size_bytes": "缓存大小字节",
+    "horizon": "持有窗口",
+    "rank_ic_mean": "排序IC均值",
+    "ic_ir": "IC稳定度",
+    "positive_rate": "正向占比",
+    "coverage": "覆盖率",
+    "sample_days": "样本天数",
+    "decile_spread": "十档收益差",
+    "topk_avg_return": "TopK平均收益",
+    "topk_q10_return": "TopK较差分位收益",
+    "topk_max_loss": "TopK最大亏损",
+    "group_name": "特征组",
+    "feature_count": "特征数",
+    "lane_label": "样本通道",
+    "weeks_requested": "请求周数",
+    "weeks_used": "实际使用周数",
+    "avg_rank_ic_mean": "平均排序IC(avg_rank_ic_mean)",
+    "avg_ic_ir": "平均IC稳定度(avg_ic_ir)",
+    "avg_decile_spread": "平均十档收益差(avg_decile_spread)",
+    "avg_topk_avg_return": "平均TopK收益(avg_topk_avg_return)",
+    "avg_topk_q10_return": "平均较差分位收益(avg_topk_q10_return)",
+    "worst_topk_max_loss": "最差TopK最大亏损(worst_topk_max_loss)",
+    "total_sample_days": "总样本天数",
+    "latest_week_end": "最近周结束日",
+    "week_key": "周标识",
+    "snapshot_count": "快照数",
+    "sample_days_total": "样本天数合计",
+    "latest_as_of_date": "最近快照日期",
+    "slice_kind_label": "切片维度",
+    "slice_value_count": "切片取值数",
+    "row_count": "行数",
+    "slice_values": "切片取值",
+    "slice_value": "切片取值",
+    "detail_row_count": "明细行数",
+    "avg_latest_rank_ic_mean": "最近排序IC均值(avg_latest_rank_ic_mean)",
+    "registry_feature_count_total": "登记特征总数",
+    "registry_enabled_by_default_count": "默认启用特征数",
+    "readonly_governance_code": "治理代码",
+    "readonly_governance_advice": "治理建议",
+}
+
+
+def _text_or_dash(value: object) -> str:
+    text = str(value or "").strip()
+    return text if text else "-"
+
+
+def _bool_text(value: object) -> str:
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    key = str(value or "").strip().lower()
+    if key in {"true", "1", "yes", "y", "是"}:
+        return "是"
+    if key in {"false", "0", "no", "n", "否", "-", ""}:
+        return "否"
+    return "是" if bool(value) else "否"
+
+
+def _status_text(value: object) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "ready": "就绪",
+        "ok": "正常",
+        "missing": "缺失",
+        "unknown": "未知",
+        "review_required": "需复核",
+        "weighted_money_ready": "加权收益层已就绪",
+        "history_only": "仅历史回放",
+    }
+    return mapping.get(key, _text_or_dash(value))
+
+
+def _rename_trader_column(df: pd.DataFrame) -> pd.DataFrame:
+    if "trader_type" in df.columns:
+        return df.rename(columns={"trader_type": "Trader"})
+    return df
+
+
+def _display_df(df: pd.DataFrame) -> pd.DataFrame:
+    renamed = _rename_trader_column(df)
+    mapping = {col: DISPLAY_COLUMN_MAP[col] for col in renamed.columns if col in DISPLAY_COLUMN_MAP}
+    return renamed.rename(columns=mapping)
+
+
 class StockSelectionQualityPage(ZBasePage):
     def __init__(self) -> None:
         super().__init__(page_name="stock_selection_quality", title="🧪 ICIR 选股质量")
@@ -35,28 +136,28 @@ class StockSelectionQualityPage(ZBasePage):
         )
         view = build_stock_selection_quality_view_model()
         status = str(view.get("status") or "")
-        st.write(f"- **状态**：`{status}`")
-        st.write(f"- **来源文件**：`{str(view.get('path') or '')}`")
-        st.write(f"- **周度汇总文件**：`{str(view.get('weekly_rollup_path') or '')}`")
-        st.write(f"- **市场环境切片文件**：`{str(view.get('regime_slice_path') or '')}`")
-        st.write(f"- **因子治理文件**：`{str(view.get('factor_governance_path') or '')}`")
-        st.write(f"- **选股修复报告文件**：`{str(view.get('selector_quality_repair_path') or '')}`")
+        st.write(f"- **状态**：`{_status_text(status)}`")
+        st.write(f"- **来源文件**：`{_text_or_dash(view.get('path'))}`")
+        st.write(f"- **周度汇总文件**：`{_text_or_dash(view.get('weekly_rollup_path'))}`")
+        st.write(f"- **市场环境切片文件**：`{_text_or_dash(view.get('regime_slice_path'))}`")
+        st.write(f"- **因子治理文件**：`{_text_or_dash(view.get('factor_governance_path'))}`")
+        st.write(f"- **选股修复报告文件**：`{_text_or_dash(view.get('selector_quality_repair_path'))}`")
 
         if status != "ready":
             st.warning("当前还没有可展示的 `ICIR` 结果快照。先完成一次正式 LGBM 训练后，再回来看这里。")
             return
 
-        st.write(f"- **快照日期**：`{str(view.get('as_of_date') or '')}`")
-        st.write(f"- **窗口范围**：`{str(view.get('window_start') or '')}` → `{str(view.get('window_end') or '')}`")
-        st.write(f"- **训练 profile**：`{str(view.get('training_profile_id') or '')}`")
-        st.write(f"- **特征版本**：`{str(view.get('feature_set_version') or '')}`")
+        st.write(f"- **快照日期**：`{_text_or_dash(view.get('as_of_date'))}`")
+        st.write(f"- **窗口范围**：`{_text_or_dash(view.get('window_start'))}` → `{_text_or_dash(view.get('window_end'))}`")
+        st.write(f"- **训练档案**：`{_text_or_dash(view.get('training_profile_id'))}`")
+        st.write(f"- **特征版本**：`{_text_or_dash(view.get('feature_set_version'))}`")
         st.write(
-            f"- **特征版本属性**：`{str(view.get('feature_set_lifecycle') or 'unknown')}`"
-            f"（history_only={bool(view.get('feature_set_history_only'))}）"
+            f"- **特征版本属性**：`{_status_text(view.get('feature_set_lifecycle') or 'unknown')}`"
+            f"（仅历史回放专用 history_only={_bool_text(view.get('feature_set_history_only'))}）"
         )
-        st.write(f"- **标签版本**：`{str(view.get('label_family_version') or '')}`")
-        st.write(f"- **快照来源**：`{str(view.get('source') or '')}`")
-        st.write(f"- **执行方式**：`{str(view.get('execution_mode') or '')}`")
+        st.write(f"- **标签版本**：`{_text_or_dash(view.get('label_family_version'))}`")
+        st.write(f"- **快照来源**：`{_text_or_dash(view.get('source'))}`")
+        st.write(f"- **执行方式**：`{_text_or_dash(view.get('execution_mode'))}`")
         source_human_summary = dict(view.get("source_human_summary") or {})
         canonical_horizons = list(view.get("canonical_horizons") or [])
         available_horizons = list(view.get("available_horizons") or [])
@@ -71,9 +172,9 @@ class StockSelectionQualityPage(ZBasePage):
                 f"\n- Horizon 边界：{str(source_human_summary.get('horizon_hint') or '')}"
             )
         if canonical_horizons:
-            st.write(f"- **正式 horizon**：`{', '.join(str(x) for x in canonical_horizons)}`")
+            st.write(f"- **正式持有窗口**：`{', '.join(str(x) for x in canonical_horizons)}`")
         if available_horizons:
-            st.write(f"- **本次实际有样本的 horizon**：`{', '.join(str(x) for x in available_horizons)}`")
+            st.write(f"- **本次实际有样本的持有窗口**：`{', '.join(str(x) for x in available_horizons)}`")
         if missing_horizons:
             st.warning(
                 "本次 latest 暂缺部分 horizon："
@@ -130,7 +231,7 @@ class StockSelectionQualityPage(ZBasePage):
             st.write(f"- **验收摘要**：{str(selector_acceptance_summary.get('summary_line') or '')}")
             if selector_acceptance_protocol:
                 st.write(
-                    "这块回答的是：这轮 selector 改动对哪个 trader 真有帮助。"
+                    "这块回答的是：这轮 selector 改动对哪个 Trader 真有帮助。"
                     f" 当前协议：`{str(selector_acceptance_protocol.get('version') or '')}`"
                 )
             final_score_layer = (
@@ -142,7 +243,7 @@ class StockSelectionQualityPage(ZBasePage):
                 st.write(f"- **综合总分摘要**：{str(final_score_layer.get('summary_line') or '')}")
                 overall_mean_score = final_score_layer.get("overall_mean_score")
                 if overall_mean_score is not None:
-                    st.write(f"- **4类 trader 综合均分**：`{float(overall_mean_score):+.4f}`")
+                    st.write(f"- **4类 Trader 综合均分**：`{float(overall_mean_score):+.4f}`")
                 final_score_rows = list(final_score_layer.get("by_trader") or [])
                 if final_score_rows:
                     final_score_df = pd.DataFrame(final_score_rows)
@@ -156,7 +257,7 @@ class StockSelectionQualityPage(ZBasePage):
                         "pool_status",
                     ]
                     cols = [c for c in preferred_cols if c in final_score_df.columns]
-                    st.dataframe(final_score_df[cols], use_container_width=True, hide_index=True)
+                    st.dataframe(_display_df(final_score_df[cols]), use_container_width=True, hide_index=True)
             if selector_acceptance_rows:
                 acceptance_df = pd.DataFrame(selector_acceptance_rows)
                 if not acceptance_df.empty:
@@ -184,19 +285,19 @@ class StockSelectionQualityPage(ZBasePage):
                         "pool_health_layer_status",
                     ]
                     cols = [c for c in preferred_cols if c in acceptance_df.columns]
-                    st.dataframe(acceptance_df[cols], use_container_width=True, hide_index=True)
+                    st.dataframe(_display_df(acceptance_df[cols]), use_container_width=True, hide_index=True)
 
         if selector_scope_summary or selector_scope_rows:
-            st.markdown("### Selector Scope / 配对实验")
+            st.markdown("### Selector 范围 / 配对实验")
             st.write(f"- **参考类型**：`{str(selector_scope_summary.get('reference_kind') or '')}`")
             st.write(f"- **配对角色**：`{str(selector_scope_summary.get('paired_control_role') or '')}`")
             st.write(f"- **配对批次**：`{str(selector_scope_summary.get('paired_control_run_id') or '')}`")
             target_trader = str(selector_scope_summary.get("target_trader") or "").strip()
             target_traders = [str(item) for item in list(selector_scope_summary.get("target_traders") or []) if str(item).strip()]
             if target_trader:
-                st.write(f"- **目标 trader**：`{target_trader}`")
+                st.write(f"- **目标 Trader**：`{target_trader}`")
             elif target_traders:
-                st.write(f"- **目标 traders**：`{', '.join(target_traders)}`")
+                st.write(f"- **目标 Trader 列表**：`{', '.join(target_traders)}`")
             scope_decision_note = str(selector_scope_summary.get("scope_decision_note") or "").strip()
             if scope_decision_note:
                 st.write(f"- **Scope 决策说明**：{scope_decision_note}")
@@ -215,9 +316,9 @@ class StockSelectionQualityPage(ZBasePage):
                     "risk_guardrail",
                 ]
                 cols = [c for c in preferred_cols if c in scope_df.columns]
-                st.dataframe(scope_df[cols], use_container_width=True, hide_index=True)
+                st.dataframe(_display_df(scope_df[cols]), use_container_width=True, hide_index=True)
         if selector_cache_summary:
-            st.markdown("### Shared Build Cache")
+            st.markdown("### 共享构建缓存")
             st.write(f"- **缓存根目录**：`{str(selector_cache_summary.get('cache_root') or '')}`")
             st.write(f"- **默认保留组数**：`{int(selector_cache_summary.get('keep_run_count') or 0)}`")
             st.write(f"- **当前缓存目录数**：`{int(selector_cache_summary.get('cache_dir_count') or 0)}`")
@@ -239,12 +340,12 @@ class StockSelectionQualityPage(ZBasePage):
                     )
                 preferred_cols = ["cache_key", "size_gb", "size_bytes"]
                 cols = [c for c in preferred_cols if c in cache_df.columns]
-                st.dataframe(cache_df[cols], use_container_width=True, hide_index=True)
+                st.dataframe(_display_df(cache_df[cols]), use_container_width=True, hide_index=True)
 
         if homogeneity_summary:
             st.markdown("### Trader 风格差异收口")
             st.write(
-                "这块回答的是：4 个 trader 到正式计划层是否还保留了差异。"
+                "这块回答的是：4 个 Trader 到正式计划层是否还保留了差异。"
                 "这里只要确认“有一定差异”即可，不追求把重合度压到极低。"
             )
             st.write(f"- **根因读板文件**：`{str(homogeneity_summary.get('path') or '')}`")
@@ -265,14 +366,14 @@ class StockSelectionQualityPage(ZBasePage):
             trader_count = int(homogeneity_summary.get("trader_count") or 0)
             if trader_count > 0:
                 st.write(
-                    f"- **latest 样本平均重合度**：`{avg_pairwise_jaccard:.4f}`（trader_count=`{trader_count}`）"
+                    f"- **最近样本平均重合度**：`{avg_pairwise_jaccard:.4f}`（Trader 数=`{trader_count}`）"
                 )
             next_focus = str(homogeneity_summary.get("next_focus") or "").strip()
             if next_focus:
                 st.info(f"下一步建议：{next_focus}")
 
         if structure_intent_summary:
-            st.markdown("### Structure Intent / 结构意图（research-only）")
+            st.markdown("### 结构意图（Structure Intent，研究态）")
             render_structure_intent_summary(
                 structure_intent_summary,
                 source_label="structure_intent_report",
@@ -280,8 +381,8 @@ class StockSelectionQualityPage(ZBasePage):
             )
 
         if traders:
-            st.markdown("### Trader 摘要")
-            st.dataframe(pd.DataFrame(traders), use_container_width=True, hide_index=True)
+            st.markdown("### 各 Trader 摘要")
+            st.dataframe(_display_df(pd.DataFrame(traders)), use_container_width=True, hide_index=True)
 
         if horizons:
             st.markdown("### Horizon 摘要")
@@ -300,7 +401,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "topk_max_loss",
             ]
             cols = [c for c in preferred_cols if c in horizon_df.columns]
-            st.dataframe(horizon_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(horizon_df[cols]), use_container_width=True, hide_index=True)
 
         if feature_groups:
             st.markdown("### 特征组 IC")
@@ -315,7 +416,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "positive_rate",
             ]
             cols = [c for c in preferred_cols if c in group_df.columns]
-            st.dataframe(group_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(group_df[cols]), use_container_width=True, hide_index=True)
         else:
             reason = str(metadata.get("feature_group_ic_unavailable_reason") or "").strip()
             if reason:
@@ -350,7 +451,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_week_end",
             ]
             cols = [c for c in preferred_cols if c in window_df.columns]
-            st.dataframe(window_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(window_df[cols]), use_container_width=True, hide_index=True)
         if weekly_rollup_rows:
             st.markdown("#### 周度明细")
             weekly_df = pd.DataFrame(weekly_rollup_rows)
@@ -369,7 +470,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in weekly_df.columns]
-            st.dataframe(weekly_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(weekly_df[cols]), use_container_width=True, hide_index=True)
 
         st.markdown("### 市场环境切片")
         st.write(f"- **切片状态**：`{str(view.get('regime_slice_status') or 'missing')}`")
@@ -389,7 +490,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "slice_values",
             ]
             cols = [c for c in preferred_cols if c in kind_df.columns]
-            st.dataframe(kind_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(kind_df[cols]), use_container_width=True, hide_index=True)
         if regime_slice_rows:
             st.markdown("#### 切片明细")
             regime_df = pd.DataFrame(regime_slice_rows)
@@ -409,7 +510,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in regime_df.columns]
-            st.dataframe(regime_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(regime_df[cols]), use_container_width=True, hide_index=True)
 
         st.markdown("### 因子治理只读")
         st.write(f"- **治理状态**：`{str(view.get('factor_governance_status') or 'missing')}`")
@@ -455,7 +556,7 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in group_df.columns]
-            st.dataframe(group_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(group_df[cols]), use_container_width=True, hide_index=True)
         if factor_governance_details:
             st.markdown("#### 特征组治理明细")
             detail_df = pd.DataFrame(factor_governance_details)
@@ -473,9 +574,9 @@ class StockSelectionQualityPage(ZBasePage):
                 "latest_as_of_date",
             ]
             cols = [c for c in preferred_cols if c in detail_df.columns]
-            st.dataframe(detail_df[cols], use_container_width=True, hide_index=True)
+            st.dataframe(_display_df(detail_df[cols]), use_container_width=True, hide_index=True)
 
-        with st.expander("查看原始快照 JSON", expanded=False):
+        with st.expander("查看原始快照（只读 JSON）", expanded=False):
             st.json(view.get("raw") or {})
 
 

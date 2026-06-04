@@ -1,0 +1,219 @@
+"""
+文件路径：tests/tools/test_run_optuna_research_batch.py
+文件名：test_run_optuna_research_batch.py
+文件职责：验证 RL Optuna 批量研究 runner 会复用统一并发外壳、聚合 child summary，并把 batch 产物隔离写到 optuna_batch 目录。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tools import run_optuna_research_batch as m
+
+
+def _child_summary(*, trader: str, best_value: float, aligned: bool, quality_gate_passed: bool = True) -> dict:
+    holding_status = "aligned" if aligned else "shorter_than_style_band"
+    return {
+        "status": "completed",
+        "study_id": f"optuna_{trader}_demo",
+        "objective_mode": "formal_anchor_v1",
+        "secondary_acceptance_mode": "holding_band_guard_v1",
+        "best_value": best_value,
+        "best_params": {"learning_rate": 0.0003},
+        "completed_trial_count": 2,
+        "failed_trial_count": 0,
+        "best_trial_selection_reason": "secondary_acceptance_preferred" if aligned else "objective_only_no_secondary_acceptance_pass",
+        "artifacts": {
+            "summary_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/summary.json",
+            "manifest_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/manifest.json",
+            "trials_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/trials.json",
+        },
+        "best_trial": {
+            "quality_gate_passed": quality_gate_passed,
+            "evidence_gate_passed": True,
+            "holding_alignment": {
+                "status": holding_status,
+                "primary_style_band": "band_20d",
+            },
+        },
+    }
+
+
+def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "hpo_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+
+    def _fake_run_trader_batches(**kwargs):
+        assert kwargs["trader_arg"] == "--trader-type"
+        assert kwargs["residual_process_prefix"] == "python tools/run_optuna_research_once.py"
+        assert kwargs["max_parallel_traders"] == 2
+        base_command = list(kwargs["base_command"])
+        assert "--skip-last-pointer" in base_command
+        assert "--json" in base_command
+        assert "--study-tag" in base_command
+        return {
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["stable", "trend"], "returncodes": {"stable": 0, "trend": 0}}],
+            "wall_seconds": 12.5,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="stable", best_value=0.11, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 5.2,
+                },
+                "trend": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="trend", best_value=0.07, aligned=False), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 5.8,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["stable", "trend"],
+        max_parallel_traders=2,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=3,
+        timeout_sec=None,
+        schedule_mode="smoke",
+        stage1_timesteps=32,
+        stage2_timesteps=16,
+        eval_episodes=2,
+        window_days=120,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=3,
+        max_fine_symbols=2,
+        base_seed=321,
+        symbols=["000001.SZ"],
+        study_tag="rl_batch",
+    )
+
+    assert summary["status"] == "completed"
+    assert summary["completed_trader_count"] == 2
+    assert summary["failed_trader_count"] == 0
+    assert summary["aggregate"]["aligned_best_trial_count"] == 1
+    assert summary["aggregate"]["quality_gate_passed_count"] == 2
+    assert summary["aggregate"]["best_value_by_trader"]["stable"] == 0.11
+    assert summary["aggregate"]["holding_alignment_status_by_trader"]["trend"] == "shorter_than_style_band"
+    assert "rl_batch" in summary["batch_id"]
+    assert len(summary["trader_runs"]) == 2
+
+    artifacts = dict(summary["artifacts"] or {})
+    summary_path = Path(str(artifacts["summary_path"]))
+    manifest_path = Path(str(artifacts["manifest_path"]))
+    history_path = Path(str(artifacts["history_path"]))
+    last_path = Path(str(artifacts["last_path"]))
+    stdout_path = Path(str(summary["trader_runs"][0]["stdout_path"]))
+    assert summary_path.exists() is True
+    assert manifest_path.exists() is True
+    assert history_path.exists() is True
+    assert last_path.exists() is True
+    assert stdout_path.exists() is True
+
+    persisted = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert persisted["aggregate"]["aligned_best_trial_count"] == 1
+    assert persisted["trader_runs"][0]["requested_child_study_tag"] == persisted["study_tag"]
+
+
+def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "hpo_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        m,
+        "run_trader_batches",
+        lambda **kwargs: {
+            "effective_max_parallel_traders": 1,
+            "serial_fallback": True,
+            "wave_count": 1,
+            "waves": [{"wave_index": 1, "traders": ["stable"], "returncodes": {"stable": 1}}],
+            "wall_seconds": 1.2,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": "training_failed",
+                    "wall_seconds": 1.2,
+                }
+            },
+        },
+    )
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["stable"],
+        max_parallel_traders=1,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="smoke",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        write_last_pointer=False,
+    )
+
+    assert summary["status"] == "failed"
+    assert summary["failed_trader_count"] == 1
+    assert summary["trader_runs"][0]["stdout_parse_ok"] is False
+    assert "pandera_readonly_alerts.jsonl" in "\n".join(summary["followup_hints"])
+    assert Path(str(summary["artifacts"]["last_path"])).exists() is False
+    assert Path(str(summary["trader_runs"][0]["stderr_path"])).read_text(encoding="utf-8") == "training_failed"
+
+
+def test_main_supports_batch_json_output(monkeypatch, capsys) -> None:
+    payload = {
+        "status": "completed",
+        "batch_id": "optuna_batch_demo",
+        "completed_trader_count": 4,
+        "failed_trader_count": 0,
+        "artifacts": {"summary_path": "/tmp/demo/summary.json"},
+    }
+    monkeypatch.setattr(m, "run_optuna_research_batch", lambda **kwargs: payload)
+    monkeypatch.setattr("sys.argv", ["run_optuna_research_batch.py", "--json"])
+
+    rc = m.main()
+    out = json.loads(capsys.readouterr().out)
+
+    assert rc == 0
+    assert out["batch_id"] == "optuna_batch_demo"

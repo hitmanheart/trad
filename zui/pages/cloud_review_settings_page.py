@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from zservices.preflight.cloud_review_payload_service import (
@@ -125,6 +126,56 @@ _AUTO_SEND_SCENES: tuple[str, ...] = (
     "paper_trading_window",
 )
 
+_PROFILE_COLUMN_LABELS: dict[str, str] = {
+    "当前使用": "当前使用",
+    "profile_id": "Profile ID",
+    "标签": "标签",
+    "provider_kind": "接口类型",
+    "模型": "模型名称",
+    "已启用": "已启用",
+    "密钥来源": "密钥来源",
+    "密钥": "密钥掩码",
+}
+
+_SCENE_HISTORY_COLUMN_LABELS: dict[str, str] = {
+    "generated_at": "生成时间",
+    "as_of_date": "归因日期",
+    "window_end": "窗口终点",
+    "status": "状态",
+    "guard_grade": "保护等级",
+    "primary_cause": "主因摘要",
+    "path": "来源文件",
+}
+
+_PROFILE_KIND_LABELS: dict[str, str] = {
+    "openai_responses": "OpenAI Responses",
+    "anthropic_messages": "Anthropic Messages",
+}
+
+_API_KEY_SOURCE_LABELS: dict[str, str] = {
+    "env_ref": "来自环境变量引用",
+    "env_ref_missing": "环境变量未解析到真实值",
+    "env_ref_invalid": "环境变量名非法",
+    "legacy_inline_secret": "旧版明文密钥",
+    "unknown": "未知",
+}
+
+_CLOUD_STATUS_LABELS: dict[str, str] = {
+    "ok": "成功",
+    "auto_send_disabled": "自动发送关闭，已跳过",
+    "profile_disabled": "当前 Profile 被禁用",
+    "duplicate_source_skipped": "同一来源已处理，自动跳过",
+    "provider_request_failed": "云端请求失败",
+    "provider_response_parse_failed": "云端返回无法解析",
+    "missing_required_inputs": "上游材料不完整",
+    "invalid_cloud_review_response": "云端返回格式不符合约定",
+    "success": "成功",
+    "completed": "已完成",
+    "failed": "失败",
+    "error": "错误",
+    "unknown": "未知",
+}
+
 
 def _format_status_value(key: str, value: Any) -> str:
     if value is None:
@@ -142,19 +193,30 @@ def _format_status_value(key: str, value: Any) -> str:
     if key == "review_scene":
         return f"{text}（{_humanize_scene(text)}）"
     if key == "status":
-        human_map = {
-            "ok": "成功",
-            "auto_send_disabled": "自动发送关闭，已跳过",
-            "profile_disabled": "当前 profile 被禁用",
-            "duplicate_source_skipped": "同一来源已处理，自动跳过",
-            "provider_request_failed": "云端请求失败",
-            "provider_response_parse_failed": "云端返回无法解析",
-            "missing_required_inputs": "上游材料不完整",
-            "invalid_cloud_review_response": "云端返回格式不符合约定",
-        }
-        human = human_map.get(text)
+        human = _CLOUD_STATUS_LABELS.get(text)
         return f"{text}（{human}）" if human else text
     return text
+
+
+def _humanize_cloud_status(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "-"
+    return _CLOUD_STATUS_LABELS.get(text, text)
+
+
+def _humanize_provider_kind(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "-"
+    return _PROFILE_KIND_LABELS.get(text, text)
+
+
+def _humanize_api_key_source(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "-"
+    return _API_KEY_SOURCE_LABELS.get(text, text)
 
 
 def _build_delivery_status_rows(payload: dict[str, Any] | None) -> list[dict[str, str]]:
@@ -326,7 +388,7 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
             payload = _read_json(path)
         status = str((payload or {}).get("status") or "")
         return {
-            "label": "最近正式训练批次结果（非R轨research-only）",
+            "label": "最近正式训练批次结果",
             "path": path,
             "payload": payload,
             "display_time": _first_present(payload, "finished_at_utc", "started_at_utc"),
@@ -402,12 +464,12 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
         latest_summary = "暂无"
         if isinstance(scene_last, dict):
             latest_summary = (
-                f"{scene_last_status or '-'} / "
+                f"{_humanize_cloud_status(scene_last_status)} / "
                 f"{_format_time_like(scene_last_time)}"
             )
         elif isinstance(receipt, dict):
             latest_summary = (
-                f"{str(receipt.get('result_status') or '-')}"
+                f"{_humanize_cloud_status(receipt.get('result_status'))}"
                 f" / {_format_time_like(receipt.get('result_window_end') or receipt.get('generated_at'))}"
             )
 
@@ -456,12 +518,12 @@ class CloudReviewSettingsPage(ZBasePage):
         st.subheader("全局最近一次正式云端归因")
         if isinstance(formal_cloud_review, dict):
             st.write(
-                " / ".join(
+                "；".join(
                     [
-                        f"scene={_humanize_scene(str(formal_cloud_review.get('review_scene') or ''))}",
-                        f"evidence={str(formal_cloud_review.get('evidence_level') or '-')}",
-                        f"guard={str(formal_cloud_review.get('guard_grade') or '-')}",
-                        f"as_of={str(formal_cloud_review.get('as_of_date') or '-')}",
+                        f"场景={_humanize_scene(str(formal_cloud_review.get('review_scene') or ''))}",
+                        f"证据级别={str(formal_cloud_review.get('evidence_level') or '-')}",
+                        f"保护等级={str(formal_cloud_review.get('guard_grade') or '-')}",
+                        f"归因日期={_format_time_like(formal_cloud_review.get('as_of_date'))}",
                     ]
                 )
             )
@@ -476,7 +538,7 @@ class CloudReviewSettingsPage(ZBasePage):
                     continue
                 st.write(
                     f"- 归因：{str(item.get('summary') or item.get('code') or '')}"
-                    f"（weight={str(item.get('weight') or '-')})"
+                    f"（权重={str(item.get('weight') or '-')}）"
                 )
             for rec in list(formal_cloud_review.get("recommendations") or [])[:3]:
                 if str(rec).strip():
@@ -526,9 +588,11 @@ class CloudReviewSettingsPage(ZBasePage):
         if manual_trigger_scene and isinstance(manual_trigger_result, dict):
             status = str(manual_trigger_result.get("status") or "unknown")
             if status == "ok":
-                st.success(f"场景 `{manual_trigger_scene}` 手动触发成功。")
+                st.success(f"场景“{_humanize_scene(manual_trigger_scene)}”手动触发成功。")
             else:
-                st.warning(f"场景 `{manual_trigger_scene}` 手动触发状态：{status}")
+                st.warning(
+                    f"场景“{_humanize_scene(manual_trigger_scene)}”手动触发状态：{_humanize_cloud_status(status)}"
+                )
             st.json(manual_trigger_result)
 
         st.subheader("按场景查看最近历史（给未来 AI 连续看演化）")
@@ -546,12 +610,12 @@ class CloudReviewSettingsPage(ZBasePage):
         if isinstance(scene_last, dict):
             st.write(
                 "- 当前 latest："
-                + " / ".join(
+                + "；".join(
                     [
-                        f"status={str(scene_last.get('status') or '-')}",
-                        f"as_of={str(scene_last.get('as_of_date') or '-')}",
-                        f"window_end={str(scene_last.get('window_end') or '-')}",
-                        f"guard={str(scene_last.get('guard_grade') or '-')}",
+                        f"状态={_humanize_cloud_status(scene_last.get('status'))}",
+                        f"归因日期={_format_time_like(scene_last.get('as_of_date'))}",
+                        f"窗口终点={_format_time_like(scene_last.get('window_end'))}",
+                        f"保护等级={str(scene_last.get('guard_grade') or '-')}",
                     ]
                 )
             )
@@ -564,10 +628,10 @@ class CloudReviewSettingsPage(ZBasePage):
             if selected_history_scene == "training_post_eval" and target:
                 st.write(
                     "- 复盘对象："
-                    + " / ".join(
+                    + "；".join(
                         [
-                            f"boundary={str(target.get('source_boundary') or '-')}",
-                            f"path=`{str(target.get('source_path') or '')}`",
+                            f"来源边界={str(target.get('source_boundary') or '-')}",
+                            f"来源文件=`{str(target.get('source_path') or '')}`",
                         ]
                     )
                 )
@@ -579,8 +643,8 @@ class CloudReviewSettingsPage(ZBasePage):
             if selected_history_scene == "training_post_eval" and bool(research_hint.get("is_newer_than_reviewed_training")):
                 st.warning(
                     "该 training_post_eval 复盘没有覆盖更新的 research-only 训练："
-                    f"traders={','.join(str(x) for x in list(research_hint.get('completed_traders') or []) if str(x).strip()) or '-'}；"
-                    f"path=`{str(research_hint.get('source_path') or '')}`"
+                    f"Trader={','.join(str(x) for x in list(research_hint.get('completed_traders') or []) if str(x).strip()) or '-'}；"
+                    f"来源文件=`{str(research_hint.get('source_path') or '')}`"
                 )
         else:
             st.info("该场景还没有 latest 结果。")
@@ -588,7 +652,13 @@ class CloudReviewSettingsPage(ZBasePage):
         scene_history_rows = _list_scene_history_rows(review_root=review_root, scene=selected_history_scene, limit=5)
         if scene_history_rows:
             st.write("最近 5 次场景归因摘要")
-            st.dataframe(scene_history_rows, use_container_width=True, hide_index=True)
+            scene_history_df = pd.DataFrame(scene_history_rows).rename(columns=_SCENE_HISTORY_COLUMN_LABELS)
+            if "状态" in scene_history_df.columns:
+                scene_history_df["状态"] = scene_history_df["状态"].map(_humanize_cloud_status)
+            for column in ["生成时间", "归因日期", "窗口终点"]:
+                if column in scene_history_df.columns:
+                    scene_history_df[column] = scene_history_df[column].map(_format_time_like)
+            st.dataframe(scene_history_df, use_container_width=True, hide_index=True)
         else:
             st.info("该场景还没有历史记录。")
 
@@ -596,11 +666,11 @@ class CloudReviewSettingsPage(ZBasePage):
         if isinstance(receipt, dict):
             st.write(
                 "自动触发回执："
-                + " / ".join(
+                + "；".join(
                     [
-                        f"source_signature={str(receipt.get('source_signature') or '-')}",
-                        f"result_status={str(receipt.get('result_status') or '-')}",
-                        f"result_window_end={str(receipt.get('result_window_end') or '-')}",
+                        f"来源签名={str(receipt.get('source_signature') or '-')}",
+                        f"结果状态={_humanize_cloud_status(receipt.get('result_status'))}",
+                        f"结果窗口终点={_format_time_like(receipt.get('result_window_end'))}",
                     ]
                 )
             )
@@ -623,6 +693,7 @@ class CloudReviewSettingsPage(ZBasePage):
         )
         active_index = profile_ids.index(selected_default) if selected_default in profile_ids else 0
         st.subheader("已保存的云端 AI")
+        st.caption("人话：这里先看当前正式用的是谁、每个 Profile 是否启用、密钥是不是已正确从环境变量解析出来。")
         rows: list[dict[str, Any]] = []
         summary_profiles = summary.get("profiles") if isinstance(summary.get("profiles"), dict) else {}
         for profile_id in profile_ids:
@@ -634,14 +705,18 @@ class CloudReviewSettingsPage(ZBasePage):
                     "当前使用": "是" if profile_id == active_profile else "",
                     "profile_id": profile_id,
                     "标签": str(payload.get("label") or profile_id),
-                    "provider_kind": str(payload.get("provider_kind") or ""),
+                    "provider_kind": _humanize_provider_kind(payload.get("provider_kind")),
                     "模型": str(payload.get("model") or ""),
                     "已启用": "是" if bool(payload.get("enabled", False)) else "否",
-                    "密钥来源": str(summary_profile.get("api_key_source") or ""),
+                    "密钥来源": _humanize_api_key_source(summary_profile.get("api_key_source")),
                     "密钥": str(masked or ""),
                 }
             )
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.dataframe(
+            pd.DataFrame(rows).rename(columns=_PROFILE_COLUMN_LABELS),
+            use_container_width=True,
+            hide_index=True,
+        )
         governance_warnings: list[str] = []
         for profile_id in profile_ids:
             summary_profile = (summary_profiles.get(profile_id) or {}) if isinstance(summary_profiles.get(profile_id), dict) else {}
@@ -657,7 +732,7 @@ class CloudReviewSettingsPage(ZBasePage):
             st.warning("密钥治理提示：\n- " + "\n- ".join(governance_warnings))
 
         selected_profile_id = st.selectbox(
-            "当前编辑的 profile",
+            "当前编辑的 Profile",
             options=profile_ids,
             index=active_index,
             format_func=lambda x: str(((profiles.get(x) or {}) if isinstance(profiles.get(x), dict) else {}).get("label") or x),
@@ -669,15 +744,15 @@ class CloudReviewSettingsPage(ZBasePage):
         with mg1:
             if st.button("设为当前正式使用", use_container_width=True, disabled=selected_profile_id == active_profile):
                 saved = set_active_cloud_review_provider_profile(profile_id=selected_profile_id)
-                st.success(f"已切换 active_profile -> {saved.get('active_profile')}")
+                st.success(f"已切换当前正式 Profile：{saved.get('active_profile')}")
                 st.rerun()
         with mg2:
-            new_profile_id = st.text_input("新增 profile_id", value="", key="cloud_review_new_profile_id")
+            new_profile_id = st.text_input("新增 Profile ID", value="", key="cloud_review_new_profile_id")
         with mg3:
-            new_profile_label = st.text_input("新增 profile 标签", value="", key="cloud_review_new_profile_label")
+            new_profile_label = st.text_input("新增 Profile 标签", value="", key="cloud_review_new_profile_label")
         mg4, mg5 = st.columns(2)
         with mg4:
-            if st.button("新增空白 profile", use_container_width=True):
+            if st.button("新增空白 Profile", use_container_width=True):
                 try:
                     saved = create_cloud_review_provider_profile(
                         profile_id=new_profile_id,
@@ -685,12 +760,12 @@ class CloudReviewSettingsPage(ZBasePage):
                     )
                     profile_ids_new = list((saved.get("profiles") or {}).keys()) if isinstance(saved.get("profiles"), dict) else []
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
-                    st.success("已新增空白 profile。")
+                    st.success("已新增空白 Profile。")
                     st.rerun()
                 except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"新增失败：{exc}")
         with mg5:
-            if st.button("复制当前 profile", use_container_width=True):
+            if st.button("复制当前 Profile", use_container_width=True):
                 try:
                     saved = create_cloud_review_provider_profile(
                         profile_id=new_profile_id,
@@ -699,14 +774,14 @@ class CloudReviewSettingsPage(ZBasePage):
                     )
                     profile_ids_new = list((saved.get("profiles") or {}).keys()) if isinstance(saved.get("profiles"), dict) else []
                     st.session_state[state_key] = profile_ids_new[-1] if profile_ids_new else selected_profile_id
-                    st.success("已复制当前 profile。")
+                    st.success("已复制当前 Profile。")
                     st.rerun()
                 except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"复制失败：{exc}")
         mg6, mg7 = st.columns(2)
         with mg6:
             can_delete_current = len(profile_ids) > 1
-            if st.button("删除当前 profile", use_container_width=True, disabled=not can_delete_current):
+            if st.button("删除当前 Profile", use_container_width=True, disabled=not can_delete_current):
                 try:
                     deleted = delete_cloud_review_provider_profile(profile_id=selected_profile_id)
                     next_profile_ids = (
@@ -715,21 +790,21 @@ class CloudReviewSettingsPage(ZBasePage):
                         else []
                     )
                     st.session_state[state_key] = str(deleted.get("active_profile") or (next_profile_ids[0] if next_profile_ids else ""))
-                    st.success(f"已删除 profile：{selected_profile_id}")
+                    st.success(f"已删除 Profile：{selected_profile_id}")
                     st.rerun()
                 except CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"删除失败：{exc}")
         with mg7:
             if not len(profile_ids) > 1:
-                st.write("至少保留 1 个 provider profile，最后一个不能删除。")
+                st.write("至少保留 1 个 Provider Profile，最后一个不能删除。")
             elif selected_profile_id == active_profile:
-                st.write("删除当前正式使用的 profile 后，会自动切换到其余可用 profile。")
+                st.write("删除当前正式使用的 Profile 后，会自动切换到其余可用 Profile。")
             else:
-                st.write("删除非当前正式 profile，不影响 active_profile。")
+                st.write("删除非当前正式 Profile，不影响 active_profile。")
 
         st.write(
             f"当前正式使用：`{active_profile}`；当前编辑：`{selected_profile_id}`。"
-            " 保存编辑不会自动切换正式使用的 provider。"
+            " 保存编辑不会自动切换正式使用的 Provider。"
         )
 
         c1, c2, c3 = st.columns(3)
@@ -739,7 +814,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 value=bool(config.get("auto_send_enabled", False)),
                 help=_build_auto_send_help_text(),
             )
-            st.write(_build_auto_send_help_text())
+            st.caption(_build_auto_send_help_text())
         with c2:
             history_keep_limit = st.number_input(
                 "归因历史保留条数",
@@ -753,23 +828,24 @@ class CloudReviewSettingsPage(ZBasePage):
             st.code(str(summary.get("config_path") or CONFIG_PATH.as_posix()))
 
         enabled = st.checkbox(
-            "当前 profile 可用",
+            "当前 Profile 可用",
             value=bool(selected_profile.get("enabled", False)),
             key=f"cloud_review_enabled_{selected_profile_id}",
         )
         provider_kind = st.selectbox(
-            "provider_kind",
+            "接口类型（provider_kind）",
             options=["openai_responses", "anthropic_messages"],
             index=0 if str(selected_profile.get("provider_kind") or "") != "anthropic_messages" else 1,
+            format_func=_humanize_provider_kind,
             key=f"cloud_review_kind_{selected_profile_id}",
         )
         label = st.text_input(
-            "profile 标签",
+            "Profile 标签",
             value=str(selected_profile.get("label") or ""),
             key=f"cloud_review_label_{selected_profile_id}",
         )
         base_url = st.text_input(
-            "Base URL",
+            "Base URL（接口根地址）",
             value=str(selected_profile.get("base_url") or ""),
             key=f"cloud_review_base_url_{selected_profile_id}",
         )
@@ -805,7 +881,7 @@ class CloudReviewSettingsPage(ZBasePage):
         source = str(summary_profile.get("api_key_source") or "")
         if source == "env_ref_missing" and str(api_key_env or "").strip():
             st.warning(
-                f"当前 profile 只保存了环境变量名 `{str(api_key_env).strip()}`，"
+                f"当前 Profile 只保存了环境变量名 `{str(api_key_env).strip()}`，"
                 "但运行时还没解析到真实值。请把真实 API Key 放到 `.env` 或容器环境变量。"
             )
         elif source == "env_ref_invalid" and str(api_key_env or "").strip():
@@ -835,7 +911,10 @@ class CloudReviewSettingsPage(ZBasePage):
                 },
             )
             st.success("当前 profile 配置已保存。")
-            st.write(f"active_profile={saved.get('active_profile')} auto_send_enabled={saved.get('auto_send_enabled')}")
+            st.write(
+                f"当前正式 Profile=`{saved.get('active_profile')}`；"
+                f"自动发送开关=`{_format_status_value('auto_send_enabled', saved.get('auto_send_enabled'))}`"
+            )
 
         tc1, tc2 = st.columns(2)
         scene_values = _scene_options()
@@ -853,7 +932,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 if str(result.get("status") or "") == "ok":
                     st.success("测试连接成功。")
                 else:
-                    st.error(f"测试连接失败：{str(result.get('status') or 'unknown')}")
+                    st.error(f"测试连接失败：{_humanize_cloud_status(result.get('status'))}")
                 st.json(result)
         with tc2:
             if st.button("测试一次完整云端归因", use_container_width=True):
@@ -866,7 +945,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 if str(result.get("status") or "") == "ok":
                     st.success("测试态完整云端归因成功。")
                 else:
-                    st.warning(f"测试态完整云端归因状态：{str(result.get('status') or 'unknown')}")
+                    st.warning(f"测试态完整云端归因状态：{_humanize_cloud_status(result.get('status'))}")
                 st.json(result)
 
         st.subheader("正式结果入口（给未来 AI 继续读）")

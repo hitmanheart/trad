@@ -48,13 +48,18 @@ def _normalize_max_parallel_traders(*, requested: int, trader_count: int) -> int
     return max(1, min(int(requested), int(trader_count)))
 
 
-def _replace_trader_types_arg(*, base_command: list[str], trader: str) -> list[str]:
+def _replace_named_arg(*, base_command: list[str], flag_name: str, value: str) -> list[str]:
     command = list(base_command)
     for idx, token in enumerate(command):
-        if token == "--trader-types" and idx + 1 < len(command):
-            command[idx + 1] = str(trader)
+        if token == str(flag_name) and idx + 1 < len(command):
+            command[idx + 1] = str(value)
             return command
-    command.extend(["--trader-types", str(trader)])
+    command.extend([str(flag_name), str(value)])
+    return command
+
+
+def _replace_trader_types_arg(*, base_command: list[str], trader: str) -> list[str]:
+    command = _replace_named_arg(base_command=base_command, flag_name="--trader-types", value=str(trader))
     return command
 
 
@@ -65,10 +70,11 @@ def _ensure_allow_diagnostic_schedule_flag(*, base_command: list[str]) -> list[s
     return command
 
 
-def list_residual_training_processes(
+def list_residual_processes(
     *,
     proc_root: Path = Path("/proc"),
     ignore_pids: set[int] | None = None,
+    command_prefix: str,
 ) -> list[dict[str, Any]]:
     residuals: list[dict[str, Any]] = []
     ignored = set(ignore_pids or set())
@@ -84,9 +90,37 @@ def list_residual_training_processes(
             raw = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
         except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
             continue
-        if raw.startswith("python tools/run_rl_training_from_schedule.py"):
+        if raw.startswith(str(command_prefix)):
             residuals.append({"pid": int(item.name), "cmdline": raw})
     return sorted(residuals, key=lambda node: int(node.get("pid") or 0))
+
+
+def list_residual_training_processes(
+    *,
+    proc_root: Path = Path("/proc"),
+    ignore_pids: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    return list_residual_processes(
+        proc_root=proc_root,
+        ignore_pids=ignore_pids,
+        command_prefix="python tools/run_rl_training_from_schedule.py",
+    )
+
+
+def ensure_clean_process_room(
+    *,
+    proc_root: Path = Path("/proc"),
+    ignore_pids: set[int] | None = None,
+    command_prefix: str,
+) -> list[dict[str, Any]]:
+    residuals = list_residual_processes(
+        proc_root=proc_root,
+        ignore_pids=ignore_pids,
+        command_prefix=str(command_prefix),
+    )
+    if residuals:
+        raise ResidualTrainingProcessesError(residuals=residuals)
+    return residuals
 
 
 def ensure_clean_training_room(
@@ -94,10 +128,11 @@ def ensure_clean_training_room(
     proc_root: Path = Path("/proc"),
     ignore_pids: set[int] | None = None,
 ) -> list[dict[str, Any]]:
-    residuals = list_residual_training_processes(proc_root=proc_root, ignore_pids=ignore_pids)
-    if residuals:
-        raise ResidualTrainingProcessesError(residuals=residuals)
-    return residuals
+    return ensure_clean_process_room(
+        proc_root=proc_root,
+        ignore_pids=ignore_pids,
+        command_prefix="python tools/run_rl_training_from_schedule.py",
+    )
 
 
 def _emit_progress_event(
@@ -152,12 +187,20 @@ def run_trader_batches(
     max_parallel_traders: int,
     progress_callback: Any = None,
     ignore_pids: set[int] | None = None,
+    trader_arg: str = "--trader-types",
+    residual_process_prefix: str = "python tools/run_rl_training_from_schedule.py",
 ) -> dict[str, Any]:
     normalized_parallel = _normalize_max_parallel_traders(
         requested=int(max_parallel_traders),
         trader_count=len(list(traders or [])),
     )
-    residuals_before = ensure_clean_training_room(ignore_pids=ignore_pids)
+    if str(residual_process_prefix) == "python tools/run_rl_training_from_schedule.py":
+        residuals_before = ensure_clean_training_room(ignore_pids=ignore_pids)
+    else:
+        residuals_before = ensure_clean_process_room(
+            ignore_pids=ignore_pids,
+            command_prefix=str(residual_process_prefix),
+        )
     started = time.monotonic()
     waves: list[dict[str, Any]] = []
     results_by_trader: dict[str, dict[str, Any]] = {}
@@ -182,7 +225,7 @@ def run_trader_batches(
         parallel_results: dict[str, dict[str, Any]] = {}
         parallel_results_lock = threading.Lock()
         for trader in wave_traders:
-            command = _replace_trader_types_arg(base_command=base_command, trader=trader)
+            command = _replace_named_arg(base_command=base_command, flag_name=str(trader_arg), value=str(trader))
             if normalized_parallel <= 1:
                 completed = subprocess.run(command, capture_output=True, text=True, check=False)
                 results_by_trader[str(trader)] = {
@@ -281,7 +324,13 @@ def run_trader_batches(
         if any(int((results_by_trader.get(str(trader)) or {}).get("returncode") or 0) != 0 for trader in wave_traders):
             break
 
-    residuals_after = list_residual_training_processes(ignore_pids=ignore_pids)
+    if str(residual_process_prefix) == "python tools/run_rl_training_from_schedule.py":
+        residuals_after = list_residual_training_processes(ignore_pids=ignore_pids)
+    else:
+        residuals_after = list_residual_processes(
+            ignore_pids=ignore_pids,
+            command_prefix=str(residual_process_prefix),
+        )
     return {
         "requested_max_parallel_traders": int(max_parallel_traders),
         "effective_max_parallel_traders": int(normalized_parallel),

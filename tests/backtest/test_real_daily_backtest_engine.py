@@ -57,6 +57,20 @@ class _PortfolioAwareBuyAndHoldStrategy:
         return {"target_position": 1.0}
 
 
+@dataclass(frozen=True)
+class _TwoAssetHoldStrategy:
+    """最小多标的策略：收盘后把两个标的各配 50%。"""
+
+    def generate_signals(
+        self,
+        ts: datetime,
+        market_snapshot: dict[str, dict[str, object]],
+        market_data: pd.DataFrame,
+    ) -> dict[str, float]:
+        _ = (ts, market_snapshot, market_data)
+        return {"AAA": 0.5, "BBB": 0.5}
+
+
 def _make_market_data() -> pd.DataFrame:
     # 3 天数据：确保至少会产生一次 T+1 开盘成交
     dates = pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"])
@@ -265,3 +279,81 @@ def test_real_daily_backtest_supports_initial_account_snapshot_seed() -> None:
     assert isinstance(positions, dict)
     assert float(positions.get(symbol) or 0.0) == 1000.0
     assert float(day1.get("cash") or 0.0) == 50000.0
+
+
+def test_real_daily_backtest_ignores_empty_initial_account_snapshot() -> None:
+    engine = RealDailyBacktestEngine()
+    symbol = "000001.SZ"
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol=symbol,
+        initial_capital=100000.0,
+        commission=0.0,
+        slippage=0.0,
+        evaluator_specific_config={"initial_account_snapshot": {}},
+    )
+    strat = _BuyAndHoldStrategy(symbol=symbol)
+    df = _make_market_data()
+
+    out = engine.run_backtest(cfg, strategy_instance=strat, market_data=df)
+
+    portfolio_history = out.get("portfolio_history")
+    assert isinstance(portfolio_history, list)
+    assert portfolio_history
+    day1 = portfolio_history[0]
+    assert isinstance(day1, dict)
+    assert float(day1.get("cash") or 0.0) == 100000.0
+    assert float(day1.get("portfolio_value") or 0.0) == 100000.0
+
+
+def test_real_daily_backtest_allows_multi_asset_market_data_min_bars_override(monkeypatch) -> None:
+    engine = RealDailyBacktestEngine()
+    captured: dict[str, object] = {}
+
+    dates = pd.to_datetime(["2024-01-02", "2024-01-03"])
+    df = pd.DataFrame(
+        {
+            "date": dates,
+            "open": [10.0, 10.5],
+            "high": [10.2, 10.7],
+            "low": [9.8, 10.3],
+            "close": [10.1, 10.6],
+            "volume": [1000, 1100],
+        }
+    ).set_index("date")
+
+    def _fake_ensure_market_data_ready_for_range(**kwargs):
+        captured["min_bars"] = kwargs.get("min_bars")
+        return {"AAA": df.copy(), "BBB": df.copy()}
+
+    monkeypatch.setattr(
+        "backtest.engine.real_daily_backtest.ensure_market_data_ready_for_range",
+        _fake_ensure_market_data_ready_for_range,
+    )
+    monkeypatch.setattr(
+        "backtest.engine.real_daily_backtest.ensure_trading_calendar_ready",
+        lambda **kwargs: ["2024-01-02", "2024-01-03"],
+    )
+
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol="AAA",
+        start_date="2024-01-02",
+        end_date="2024-01-03",
+        initial_capital=100000.0,
+        commission=0.0,
+        slippage=0.0,
+        evaluator_specific_config={
+            "universe": ["AAA", "BBB"],
+            "market_data_min_bars": 2,
+        },
+    )
+
+    out = engine.run_backtest(cfg, strategy_instance=_TwoAssetHoldStrategy())
+
+    assert captured["min_bars"] == 2
+    portfolio_history = out.get("portfolio_history")
+    assert isinstance(portfolio_history, list)
+    assert len(portfolio_history) == 2

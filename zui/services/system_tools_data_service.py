@@ -604,7 +604,7 @@ def _build_stock_selection_intervention_summary(
     if weak_traders or risk_groups:
         reasons: list[str] = []
         if weak_traders:
-            reasons.append("这些 trader 最近排序和 TopK 收益同时偏弱：" + "、".join(weak_traders[:4]) + "。")
+            reasons.append("这些 Trader 最近排序和 TopK 收益同时偏弱：" + "、".join(weak_traders[:4]) + "。")
         if risk_groups:
             reasons.append("这些特征组被标成拖后腿候选：" + "、".join(risk_groups[:4]) + "。")
         return {

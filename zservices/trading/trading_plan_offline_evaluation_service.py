@@ -2352,6 +2352,8 @@ def generate_paper_trading_last_report(
     apply_epoch_reset: bool = True,
     initial_account_snapshot_path: str | None = None,
     initial_account_snapshot: dict[str, Any] | None = None,
+    market_data_min_bars: int | None = None,
+    lightweight: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
@@ -2368,6 +2370,8 @@ def generate_paper_trading_last_report(
         apply_epoch_reset=apply_epoch_reset,
         initial_account_snapshot_path=initial_account_snapshot_path,
         initial_account_snapshot=initial_account_snapshot,
+        market_data_min_bars=market_data_min_bars,
+        lightweight=lightweight,
         write=write,
     )
 

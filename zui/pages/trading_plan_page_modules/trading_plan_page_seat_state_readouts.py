@@ -27,7 +27,7 @@ def _label_non_buy_reason(reason: Any) -> str:
     key = str(reason or "").strip().lower()
     mapping = {
         "seat_blocked": "席位限制阻断新买入",
-        "filter_out": "标的未通过当前 trader 过滤",
+        "filter_out": "标的未通过当前 Trader 过滤",
         "held_keep_minimal": "已有持仓继续观察",
         "held_reduce_minimal": "已有持仓触发最小减仓判断",
         "held_exit_minimal": "已有持仓触发最小卖出判断",
@@ -104,7 +104,7 @@ def _build_held_reasoning_summary_line(summary: dict[str, Any] | None) -> str:
     ]
     if not parts:
         return ""
-    return "held原因=" + "、".join(parts)
+    return "持仓原因=" + "、".join(parts)
 
 
 def _build_held_reasoning_examples_note(summary: dict[str, Any] | None) -> str:
@@ -146,7 +146,7 @@ def _build_held_reasoning_examples_note(summary: dict[str, Any] | None) -> str:
             rendered.append(f"{prefix} {reason_label}")
     if not rendered:
         return ""
-    return "结构化样例=" + "；".join(rendered)
+    return "样例=" + "；".join(rendered)
 
 
 def _build_single_trader_held_reasoning_rows(summary: dict[str, Any] | None) -> list[dict[str, str]]:
@@ -252,7 +252,7 @@ def _build_single_trader_seat_state_action_readout(
     elif limited_buy_count > 0:
         headline = f"席位限制缩买 {limited_buy_count} 次"
     elif held_add_count > 0:
-        headline = f"已出现已持仓后保守加仓 {held_add_count} 次"
+        headline = f"已出现持仓后谨慎加仓 {held_add_count} 次"
     elif held_reduce_count > 0:
         headline = f"已出现最小减仓判断 {held_reduce_count} 次"
     elif sell_signal_count > 0:
@@ -284,7 +284,7 @@ def _build_single_trader_seat_state_action_readout(
     if sell_signal_count > 0:
         bits.append(f"卖出信号={sell_signal_count}")
     if held_add_count > 0:
-        bits.append(f"持仓保守加仓={held_add_count}")
+        bits.append(f"持仓谨慎加仓={held_add_count}")
     if held_reduce_count > 0:
         bits.append(f"持仓减仓判断={held_reduce_count}")
     if held_exit_count > 0:
@@ -460,7 +460,7 @@ def _build_team_trader_held_reasoning_comparison_summary_line(
             parts.append(f"{trader}={action}")
     if not parts:
         return ""
-    return "4席位 held 对比：" + "；".join(parts)
+    return "4个席位持仓动作对比：" + "；".join(parts)
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
@@ -494,4 +494,4 @@ def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] |
     if not held_add_rows:
         return ""
     parts = [f"{trader} {count} 次" for trader, count in held_add_rows[:3]]
-    return "本轮已观察到持仓后保守加仓：" + "；".join(parts)
+    return "本轮已观察到持仓后谨慎加仓：" + "；".join(parts)

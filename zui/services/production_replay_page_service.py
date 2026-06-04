@@ -42,7 +42,7 @@ def validate_production_replay_request(
     if start_day is not None and end_day is not None and start_day > end_day:
         issues.append("开始日期不能晚于结束日期。")
     if not trader_types:
-        issues.append("至少要选择一个 trader。")
+        issues.append("至少要选择一个 Trader。")
     if not horizons:
         issues.append("至少要选择一个 horizon。")
 

@@ -51,10 +51,6 @@ class EvolutionVisualizationEnhancedHeavyMixin:
         def _calculate_improvement_rate(self, window_fitness: list[float]) -> float: ...
         def _calculate_convergence_score(self, window_fitness: list[float]) -> float: ...
 
-        def _get_diversity_data(self, generations: int, diversity_metrics: list[str]) -> pd.DataFrame: ...
-        def _render_diversity_heatmap(self, df: pd.DataFrame) -> None: ...
-        def _show_diversity_statistics(self, df: pd.DataFrame, diversity_metrics: list[str]) -> None: ...
-
         def _get_generation_comparison_data(
             self,
             generation_list: list[int],
@@ -234,71 +230,6 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 st.error(f"渲染收敛分析失败: {e}")
         return fig
 
-    def render_diversity_tracking(
-        self, generations: int = 50, diversity_metrics: list[str] | None = None
-    ) -> go.Figure:
-        """渲染多样性追踪
-
-        Args:
-            generations: 追踪的代数
-            diversity_metrics: 多样性指标列表
-
-        """
-        fig = go.Figure()
-        st: Any | None = None
-        try:
-            st = self._refresh_streamlit_module()
-            st.subheader("🌈 多样性追踪")
-
-            if not self.evolution_monitor:
-                st.warning("未找到进化监控器数据")
-                return fig
-
-            if diversity_metrics is None:
-                diversity_metrics = ["novelty_score", "strategy_diversity", "performance_spread"]
-
-            # 获取多样性数据
-            diversity_data = self._get_diversity_data(generations, diversity_metrics)
-
-            if diversity_data.empty:
-                st.info("暂无多样性追踪数据")
-                return fig
-
-            for metric in diversity_metrics:
-                if metric in diversity_data.columns:
-                    fig.add_trace(
-                        go.Scatter(
-                            x=diversity_data["generation"],
-                            y=diversity_data[metric],
-                            mode="lines+markers",
-                            name=metric.replace("_", " ").title(),
-                            line=dict(width=2),
-                            marker=dict(size=4),
-                        )
-                    )
-
-            fig.update_layout(
-                title="多样性指标趋势",
-                xaxis_title="代数",
-                yaxis_title="多样性指数",
-                height=self.chart_config["height"],
-                hovermode="x unified",
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-            # 多样性热力图
-            self._render_diversity_heatmap(diversity_data)
-
-            # 多样性统计
-            self._show_diversity_statistics(diversity_data, diversity_metrics)
-
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染多样性追踪失败: {e}")
-            if st is not None:
-                st.error(f"渲染多样性追踪失败: {e}")
-        return fig
-
     def render_generation_comparison(
         self, generation_list: list[int], comparison_metrics: list[str] | None = None
     ) -> go.Figure:
@@ -354,7 +285,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
         self,
         generation_range: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
-        """获取部落KPI数据"""
+        """获取 Trader KPI 数据"""
         try:
             monitor = self.evolution_monitor
             if monitor is None:
@@ -374,19 +305,19 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             if not hasattr(monitor, "tribe_kpis"):
                 return {}
 
-            # 如果有DataFrame格式的KPI数据
+            # 如果有 DataFrame 格式的 Trader KPI 数据
             if hasattr(monitor.tribe_kpis, "to_dict"):
                 kpi_dict = monitor.tribe_kpis.to_dict("records")
                 return {record["trader_type"]: record for record in kpi_dict}
 
-            # 否则从performance_archive计算KPI
+            # 否则从 performance_archive 计算 Trader KPI
             kpi_data = {}
             for trader_type in TraderType:
                 type_key = trader_type.value
                 if type_key in monitor.performance_archive:
                     type_data = monitor.performance_archive[type_key]
 
-                    # 计算KPI指标
+                    # 计算 KPI 指标
                     all_fitness = []
                     all_returns = []
                     generations = []
@@ -421,7 +352,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             return kpi_data
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取部落KPI数据失败: {e}")
+            self.logger.error(f"获取 Trader KPI 数据失败: {e}")
             return {}
 
     def _get_convergence_data(
@@ -438,7 +369,74 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             if hasattr(monitor, "get_fitness_history"):
                 data = monitor.get_fitness_history()
                 if isinstance(data, pd.DataFrame):
-                    return data.copy()
+                    if data.empty:
+                        return pd.DataFrame()
+
+                    expected_cols = {
+                        "generation",
+                        "avg_fitness",
+                        "fitness_variance",
+                        "improvement_rate",
+                        "convergence_score",
+                    }
+                    if expected_cols.issubset(set(data.columns)):
+                        display = data.copy()
+                        if trader_type is not None and "trader_type" in display.columns:
+                            display = display[
+                                display["trader_type"].astype(str).str.lower() == trader_type.value
+                            ]
+                        return display.reset_index(drop=True)
+
+                    required_raw_cols = {"generation", "fitness"}
+                    if not required_raw_cols.issubset(set(data.columns)):
+                        return pd.DataFrame()
+
+                    raw = data.copy()
+                    raw["generation"] = pd.to_numeric(raw["generation"], errors="coerce")
+                    raw["fitness"] = pd.to_numeric(raw["fitness"], errors="coerce")
+                    raw = raw.dropna(subset=["generation", "fitness"])
+                    if raw.empty:
+                        return pd.DataFrame()
+                    raw["generation"] = raw["generation"].astype(int)
+
+                    if "trader_type" in raw.columns:
+                        raw["trader_type"] = raw["trader_type"].astype(str).str.lower()
+                    else:
+                        raw["trader_type"] = "all"
+
+                    target_types = (
+                        [trader_type.value]
+                        if trader_type is not None
+                        else sorted({str(x) for x in raw["trader_type"].dropna().tolist() if str(x).strip()})
+                    )
+                    convergence_records: list[dict[str, Any]] = []
+                    for type_key in target_types:
+                        type_df = raw[raw["trader_type"] == type_key]
+                        if type_df.empty:
+                            continue
+                        generations = sorted({int(x) for x in type_df["generation"].tolist()})
+                        for i, gen in enumerate(generations):
+                            window_start = max(0, i - analysis_window + 1)
+                            window_gens = generations[window_start : i + 1]
+                            window_df = type_df[type_df["generation"].isin(window_gens)]
+                            window_fitness = pd.to_numeric(window_df["fitness"], errors="coerce").dropna().tolist()
+                            if not window_fitness:
+                                continue
+                            convergence_records.append(
+                                {
+                                    "generation": gen,
+                                    "trader_type": type_key,
+                                    "avg_fitness": float(np.mean(window_fitness)),
+                                    "fitness_variance": float(np.var(window_fitness)),
+                                    "improvement_rate": float(
+                                        self._calculate_improvement_rate(window_fitness)
+                                    ),
+                                    "convergence_score": float(
+                                        self._calculate_convergence_score(window_fitness)
+                                    ),
+                                }
+                            )
+                    return pd.DataFrame(convergence_records)
 
             # 实现收敛数据获取逻辑
             # 这里需要根据实际的EvolutionMonitor数据结构来实现

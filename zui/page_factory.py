@@ -99,6 +99,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "tools_catalog", "zui.pages.page_renders", "render_tools_catalog_page"
         )
         self._register_lazy_page(
+            "optional_capabilities", "zui.pages.page_renders", "render_optional_capabilities_page"
+        )
+        self._register_lazy_page(
             "production_replay", "zui.pages.page_renders", "render_production_replay_page"
         )
         self._register_lazy_page(
@@ -319,6 +322,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             # 系统工具
             "system_overview": {"title": "系统概览", "icon": "🖥️", "category": "系统工具"},
             "tools_catalog": {"title": "系统工具", "icon": "🧰", "category": "系统工具"},
+            "optional_capabilities": {"title": "外挂能力看板", "icon": "🧩", "category": "系统工具"},
             "background_service": {"title": "后台服务", "icon": "⚙️", "category": "系统工具"},
         }
 
@@ -339,6 +343,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             "系统工具": [
                 "system_overview",
                 "tools_catalog",
+                "optional_capabilities",
                 "background_service",
             ],
             "诊断": [

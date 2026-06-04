@@ -2,7 +2,7 @@
 文件路径：tools/diagnostics/show_capability_status.py
 文件名：show_capability_status.py
 文件职责：
-- 汇总 Pandera / Optuna / QuantStats 三类可插拔能力的当前状态、边界与查看入口；
+- 汇总 Pandera / RL Optuna / LGBM Optuna / QuantStats 可插拔能力的当前状态、边界与查看入口；
 - 输出旧 HPO 入口的只读审计结论，帮助新人或新 AI 窗口先判断“旧入口还能不能用”；
 - 可选把状态摘要写入 runtime_data/tmp/capability_status_overview.json，不写正式 latest/history/manifest。
 """
@@ -25,6 +25,20 @@ from share.validation.pandera_observability import get_pandera_readonly_alerts_p
 from share.validation.pandera_runtime import is_pandera_validation_enabled
 
 _STATUS_ARTIFACT_NAME = "capability_status_overview.json"
+_ACTIVE_OPTUNA_PARAM_SECTION = "ppo_train_config"
+_ACTIVE_OPTUNA_ALLOWED_KEYS = ("learning_rate", "batch_size", "n_epochs")
+_SUPPORTED_OPTUNA_RESEARCH_KEYS = (
+    "learning_rate",
+    "batch_size",
+    "n_epochs",
+    "gamma",
+    "ent_coef",
+    "gae_lambda",
+    "vf_coef",
+    "max_grad_norm",
+    "clip_range",
+    "n_steps",
+)
 
 
 def _utc_now_iso() -> str:
@@ -40,6 +54,14 @@ def _read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def _contains(path: Path, needle: str) -> bool:
@@ -104,6 +126,80 @@ def _module_available(module_name: str) -> bool:
         return False
 
 
+def _build_legacy_hpo_physical_delete_candidates(hpo_config_path: Path) -> dict[str, list[str]]:
+    payload = _read_json_object(hpo_config_path)
+    hpo_settings = payload.get("hpo_settings") if isinstance(payload.get("hpo_settings"), dict) else {}
+    param_space = payload.get("param_space") if isinstance(payload.get("param_space"), dict) else {}
+    ppo_train_config = (
+        param_space.get(_ACTIVE_OPTUNA_PARAM_SECTION)
+        if isinstance(param_space.get(_ACTIVE_OPTUNA_PARAM_SECTION), dict)
+        else {}
+    )
+
+    keep_for_research_reuse: list[str] = []
+    if "direction" in hpo_settings:
+        keep_for_research_reuse.append(
+            "config/hpo_config.json::hpo_settings.direction 当前仍被 Optuna research-only runner 用来决定 maximize/minimize。"
+        )
+    kept_training_keys = [key for key in _ACTIVE_OPTUNA_ALLOWED_KEYS if key in ppo_train_config]
+    if kept_training_keys:
+        keep_for_research_reuse.append(
+            "config/hpo_config.json::param_space.ppo_train_config."
+            + " / ".join(kept_training_keys)
+            + " 当前仍是 Optuna research-only 第一试点实际消费的训练域参数空间。"
+        )
+    kept_supported_research_keys = [
+        key
+        for key in ppo_train_config.keys()
+        if key in _SUPPORTED_OPTUNA_RESEARCH_KEYS and key not in _ACTIVE_OPTUNA_ALLOWED_KEYS
+    ]
+    if kept_supported_research_keys:
+        keep_for_research_reuse.append(
+            "config/hpo_config.json::param_space.ppo_train_config."
+            + " / ".join(kept_supported_research_keys)
+            + " 当前属于 RL training runtime 正式白名单内的 research-only 可扩展参数；默认 runner 不会自动放开，需显式传 allowed-keys。"
+        )
+
+    candidate_config_field_cleanup: list[str] = []
+    unused_hpo_setting_keys = [
+        key
+        for key in ("study_name", "storage", "n_trials", "timeout", "n_jobs", "load_if_exists", "results_path")
+        if key in hpo_settings
+    ]
+    if unused_hpo_setting_keys:
+        candidate_config_field_cleanup.append(
+            "config/hpo_config.json::hpo_settings."
+            + " / ".join(unused_hpo_setting_keys)
+            + " 当前未被 run_optuna_research_once.py 消费，可在确认无人依赖后清理。"
+        )
+    if "strategy_to_optimize" in payload:
+        candidate_config_field_cleanup.append(
+            "config/hpo_config.json::strategy_to_optimize 当前未被 Optuna research-only runner 消费，可列为物理删除候选。"
+        )
+    if isinstance(param_space.get("env_config"), dict):
+        candidate_config_field_cleanup.append(
+            "config/hpo_config.json::param_space.env_config 当前未接入 Optuna 研究链，可列为物理删除候选。"
+        )
+    if isinstance(param_space.get("action_discretization"), dict):
+        candidate_config_field_cleanup.append(
+            "config/hpo_config.json::param_space.action_discretization 当前未接入 Optuna 研究链，可列为物理删除候选。"
+        )
+    unused_training_keys = [key for key in ppo_train_config.keys() if key not in _SUPPORTED_OPTUNA_RESEARCH_KEYS]
+    if unused_training_keys:
+        candidate_config_field_cleanup.append(
+            "config/hpo_config.json::param_space.ppo_train_config."
+            + " / ".join(unused_training_keys)
+            + " 当前不在 Optuna research-only allowlist 内，可在确认研究边界后决定是否清理。"
+        )
+
+    return {
+        "keep_for_research_reuse": keep_for_research_reuse,
+        "keep_as_retired_compat_surface": [],
+        "candidate_config_field_cleanup": candidate_config_field_cleanup,
+        "candidate_cli_cleanup_after_confirmation": [],
+    }
+
+
 def get_capability_status_artifact_path(*, runtime_root: Path | None = None) -> Path:
     root = Path(runtime_root) if runtime_root is not None else (_REPO_ROOT / "runtime_data")
     return root / "tmp" / _STATUS_ARTIFACT_NAME
@@ -116,6 +212,9 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
     unified_config_path = repo_root / "config" / "unified_config_v2.py"
     hpo_config_path = repo_root / "config" / "hpo_config.json"
     guard_path = repo_root / "tests" / "unit" / "zservices" / "test_production_import_surface_guard.py"
+    physical_delete_candidates = _build_legacy_hpo_physical_delete_candidates(hpo_config_path)
+    cli_entrypoint_exists = bool(_contains(app_path, "--generate-strategy"))
+    legacy_entry_function_exists = bool(_contains(app_path, "def start_strategy_generation("))
 
     iservice_hits = _find_text_hits(
         repo_root,
@@ -150,21 +249,55 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
         and not _contains(zinfra_interfaces_path, "IStrategyService")
     )
     broken_surface_detected = bool(
-        _contains(app_path, "--generate-strategy")
+        cli_entrypoint_exists
         and interface_export_missing
     )
 
     status = "retired_entrypoint" if retired_marker_detected else "needs_manual_review"
     if broken_surface_detected:
         status = "broken_surface_detected"
-    if not _contains(app_path, "--generate-strategy"):
+    if not cli_entrypoint_exists:
         status = "retired_entrypoint"
+
+    still_referenced = []
+    if cli_entrypoint_exists:
+        still_referenced.append("app.py --generate-strategy / --hpo-config CLI 暴露仍在")
+    if bool(_contains(unified_config_path, 'config_data["hpo"] = hpo_data')):
+        still_referenced.append("config/unified_config_v2.py 仍会合并 config/hpo_config.json")
+
+    retired_but_retained = []
+    if retired_marker_detected and cli_entrypoint_exists:
+        retired_but_retained.append(
+            "app.py::start_strategy_generation 已改为 fail-fast 退役提示，但 CLI flag 仍保留以防旧调用静默失效"
+        )
+
+    keep_as_retired_compat_surface = []
+    if cli_entrypoint_exists:
+        keep_as_retired_compat_surface.append(
+            "app.py::--generate-strategy / --hpo-config CLI flag 当前只保留 fail-fast 退役兼容面，先不要直接硬删。"
+        )
+    if legacy_entry_function_exists:
+        keep_as_retired_compat_surface.append(
+            "app.py::start_strategy_generation 当前承担旧入口 fail-fast 提示职责，仍属于兼容面。"
+        )
+
+    candidate_cli_cleanup_after_confirmation = []
+    if cli_entrypoint_exists:
+        candidate_cli_cleanup_after_confirmation.append(
+            "app.py::--generate-strategy / --hpo-config 参数声明可在确认无旧脚本、无外部调用后物理删除。"
+        )
+    if legacy_entry_function_exists:
+        candidate_cli_cleanup_after_confirmation.append(
+            "app.py::start_strategy_generation fail-fast 兼容函数可在确认无 CLI 消费者后物理删除。"
+        )
+    physical_delete_candidates["keep_as_retired_compat_surface"] = keep_as_retired_compat_surface
+    physical_delete_candidates["candidate_cli_cleanup_after_confirmation"] = candidate_cli_cleanup_after_confirmation
 
     return {
         "status": status,
         "entrypoint_kind": "legacy_cli_generate_strategy",
         "facts": {
-            "cli_entrypoint_exists": bool(_contains(app_path, "--generate-strategy")),
+            "cli_entrypoint_exists": cli_entrypoint_exists,
             "retired_marker_detected": retired_marker_detected,
             "app_imports_zinfra_interface": bool(
                 _contains(app_path, "from zinfra.interfaces import IStrategyService")
@@ -185,10 +318,7 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
             ),
         },
         "classification": {
-            "still_referenced": [
-                "app.py --generate-strategy / --hpo-config CLI 暴露仍在",
-                "config/unified_config_v2.py 仍会合并 config/hpo_config.json",
-            ],
+            "still_referenced": still_referenced,
             "broken_but_retained": (
                 [
                     "app.py::start_strategy_generation 仍从 zinfra.interfaces 导入 IStrategyService，但当前导出面缺失",
@@ -196,18 +326,16 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
                 if broken_surface_detected
                 else []
             ),
-            "retired_but_retained": [
-                "app.py::start_strategy_generation 已改为 fail-fast 退役提示，但 CLI flag 仍保留以防旧调用静默失效",
-            ]
-            if retired_marker_detected
-            else [],
+            "retired_but_retained": retired_but_retained,
             "retained_for_research_reuse": [
                 "config/hpo_config.json 仍通过 unified_config_v2.py 暴露为历史 HPO 配置面，但当前已收口为仅供 Optuna research-only runner 复用",
             ],
             "delete_now": [],
         },
+        "physical_delete_candidates": physical_delete_candidates,
         "guidance": (
-            "旧 HPO 当前应按显式退役兼容面理解：CLI flag 只保留 fail-fast 提示，config/hpo_config.json 只保留为 Optuna research-only 参数空间来源。"
+            "旧 HPO 当前应按已退役历史入口理解：app.py 旧 CLI 兼容面已可清理或已清理，"
+            "config/hpo_config.json 只保留为 Optuna research-only 参数空间来源。"
         ),
     }
 
@@ -215,6 +343,7 @@ def _build_legacy_hpo_audit(repo_root: Path) -> dict[str, Any]:
 def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, Any]]:
     pandera_alerts_path = get_pandera_readonly_alerts_path(runtime_root=runtime_root)
     optuna_declared = _requirements_declares(repo_root, "optuna")
+    lightgbm_declared = _requirements_declares(repo_root, "lightgbm")
     quantstats_declared = _requirements_declares(repo_root, "quantstats")
 
     return [
@@ -268,6 +397,7 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             "allowed_scenarios": [
                 "research-only 参数搜索",
                 "第一试点仅限 config/hpo_config.json::param_space.ppo_train_config 训练域参数",
+                "runner 默认只放开 learning_rate / batch_size / n_epochs；若要做更接近正式训练默认值的研究，可显式扩到 gamma / ent_coef / gae_lambda / vf_coef / max_grad_norm / clip_range / n_steps",
             ],
             "forbidden_scenarios": [
                 "直接改正式交易计划阈值",
@@ -276,20 +406,62 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             ],
             "artifact_paths": [
                 "runtime_data/experiments/optuna/...",
+                "runtime_data/experiments/optuna_batch/...",
                 "reports/research/optuna/...",
+                "reports/research/optuna_batch/...",
             ],
             "view_commands": [
                 "python tools/diagnostics/show_capability_status.py --capability optuna_research_hpo --json",
+                "python tools/diagnostics/check_rl_optuna_batch_readiness.py --json",
                 "python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json",
+                "python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json",
             ],
             "formal_consumers": [
                 "无；当前不得接入正式主链",
             ],
             "research_consumers": [
                 "tools/run_optuna_research_once.py",
+                "tools/run_optuna_research_batch.py",
                 "人工复核候选参数包",
             ],
-            "newcomer_hint": "先看旧 HPO 审计结论；当前应使用 run_optuna_research_once.py，仍不要复用 --generate-strategy 旧入口。",
+            "newcomer_hint": "先看旧 HPO 审计结论；高预算 4-trader batch 前先跑 check_rl_optuna_batch_readiness.py，再决定是否开跑。",
+        },
+        {
+            "capability_id": "optuna_lgbm_research_hpo",
+            "status": "available_research_only",
+            "default_enabled": False,
+            "current_effective_enabled": False,
+            "dependency_declared": bool(optuna_declared and lightgbm_declared),
+            "dependency_available": bool(_module_available("optuna") and _module_available("lightgbm")),
+            "switches": [
+                "默认关闭；只允许显式 CLI / research-only runner 触发",
+            ],
+            "allowed_scenarios": [
+                "LGBM research-only 参数搜索",
+                "当前第一试点只开放 learning_rate / num_leaves / max_depth / min_child_samples / feature_fraction",
+            ],
+            "forbidden_scenarios": [
+                "直接改正式 selector registry/current",
+                "自动 adopt 候选模型",
+                "绕过 stock_selection_quality / paired-control / 正式证据链",
+            ],
+            "artifact_paths": [
+                "runtime_data/experiments/optuna_lgbm/...",
+                "reports/research/optuna_lgbm/...",
+            ],
+            "view_commands": [
+                "python tools/diagnostics/show_capability_status.py --capability optuna_lgbm_research_hpo --json",
+                "python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json",
+                "docker compose exec -T scheduler_iofast sh -lc \"cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json\"",
+            ],
+            "formal_consumers": [
+                "无；当前不得接入正式 selector registry/current",
+            ],
+            "research_consumers": [
+                "tools/run_optuna_lgbm_research_once.py",
+                "人工复核 stock_selection_quality 与 paired-control 证据后再决定是否 adopt",
+            ],
+            "newcomer_hint": "LGBM Optuna 当前只允许 research-only 调参；常规研究建议在 scheduler 容器执行。若只想做 scheduler_iofast 真实 smoke，使用 readonly_minimal，它会排除 stock_behavior_daily_frame 并把窗口自动抬到 7/2/1。",
         },
         {
             "capability_id": "quantstats_readonly_report",
@@ -389,6 +561,9 @@ def _print_human_summary(summary: dict[str, Any]) -> None:
     print(f"  - optuna_declared_in_requirements: {facts.get('optuna_declared_in_requirements')}")
     print(f"  - optuna_import_hits: {len(_as_list(facts.get('optuna_import_hits')))}")
     print(f"  - additional_python_hits_outside_known_surface: {len(_as_list(facts.get('additional_python_hits_outside_known_surface')))}")
+    candidate_groups = _as_dict(audit.get("physical_delete_candidates"))
+    print(f"  - candidate_config_field_cleanup: {len(_as_list(candidate_groups.get('candidate_config_field_cleanup')))}")
+    print(f"  - candidate_cli_cleanup_after_confirmation: {len(_as_list(candidate_groups.get('candidate_cli_cleanup_after_confirmation')))}")
 
     print("capabilities:")
     for item in _as_list(summary.get("capabilities")):

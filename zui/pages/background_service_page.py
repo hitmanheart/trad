@@ -21,6 +21,42 @@ from zui.services.system_tools_data_service import (
 
 logger = get_logger(__name__)
 
+_STATUS_LABELS: dict[str, str] = {
+    "running": "运行中",
+    "ready": "就绪",
+    "ok": "正常",
+    "healthy": "健康",
+    "stopped": "已停止",
+    "error": "错误",
+    "failed": "失败",
+    "missing": "缺失",
+    "unknown": "未知",
+}
+
+_SERVICE_COLUMN_LABELS: dict[str, str] = {
+    "service_id": "服务标识",
+    "display_name": "服务名称",
+    "status": "状态",
+    "service_type": "服务类型",
+    "restart_count": "重启次数",
+    "last_start_time": "最近启动时间",
+    "last_stop_time": "最近停止时间",
+    "auto_start": "是否自动启动",
+    "restart_policy": "重启策略",
+    "error_message": "错误信息",
+}
+
+
+def _humanize_status(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        return "-"
+    return _STATUS_LABELS.get(key, str(value))
+
+
+def _yes_no_text(value: object) -> str:
+    return "是" if bool(value) else "否"
+
 
 def get_service_manager():
     """UI 侧仅做“可用性探测/只读展示”的入口。
@@ -54,8 +90,8 @@ class BackgroundServicePage(BasePage):
         st.markdown("---")
 
         # 约束：本页只展示真实状态（SSOT/探活）；不提供“启动/停止/重启”等操作按钮，
-        # 避免对 docker 容器/调度器产生“可控幻觉”。
-        tab_status, tab_system, tab_logs = st.tabs(["🔍 状态", "💾 磁盘(/app)", "📄 日志"])
+        # 避免对容器和调度进程产生“可控幻觉”。
+        tab_status, tab_system, tab_logs = st.tabs(["🔍 状态", "💾 磁盘占用（/app）", "📄 日志"])
 
         with tab_status:
             self._render_status_tab()
@@ -71,7 +107,7 @@ class BackgroundServicePage(BasePage):
 
         rows = get_background_services_status()
         if not rows:
-            st.info("暂无后台服务状态数据（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
+            st.info("暂无后台服务状态数据（可能还没读取到正式后台服务配置，或服务状态读取器当前不可用）。")
             return
 
         df = pd.DataFrame(rows)
@@ -88,9 +124,14 @@ class BackgroundServicePage(BasePage):
             "error_message",
         ]
         cols = [c for c in preferred_cols if c in df.columns]
-        st.dataframe(df[cols], use_container_width=True)
+        display_df = df[cols].copy()
+        if "status" in display_df.columns:
+            display_df["status"] = display_df["status"].map(_humanize_status)
+        if "auto_start" in display_df.columns:
+            display_df["auto_start"] = display_df["auto_start"].map(_yes_no_text)
+        st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), use_container_width=True)
 
-        if st.button("🔄 刷新状态"):
+        if st.button("🔄 刷新状态", help="重新读取最新后台服务状态。"):
             st.rerun()
 
     def _render_system_tab(self) -> None:
@@ -104,9 +145,9 @@ class BackgroundServicePage(BasePage):
             total_gb = snap.disk_total_bytes / (1024**3)
             disk_value = f"{used_gb:.2f}GB / {total_gb:.2f}GB"
         else:
-            disk_value = "N/A"
+            disk_value = "暂时不可用"
 
-        st.metric("磁盘(/app)", str(disk_value))
+        st.metric("磁盘占用（/app）", str(disk_value))
 
         st.info("说明：这里只展示可从系统实时采集到的指标；不展示任何随机/模拟曲线。")
 
@@ -119,11 +160,11 @@ class BackgroundServicePage(BasePage):
         try:
             _ = get_service_manager()
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as e:
-            st.error(f"服务管理器不可用: {e!s}")
-            st.caption("提示：请先确认 scheduler / docker 服务已启动，或检查 DI/注册流程。")
+            st.error(f"后台服务管理器当前不可用：{e!s}")
+            st.caption("提示：请先确认调度进程和容器服务已启动，再检查依赖注入和注册流程。")
             return
 
-        st.info("说明：本页不提供启停按钮，请使用 scheduler 或 docker compose 管理进程。")
+        st.info("说明：本页不提供启停按钮；如需真正启动、停止或重启，请到调度进程或容器侧处理。")
 
     def _render_logs_tab(self) -> None:
         st.subheader("📄 日志（只读）")
@@ -154,7 +195,7 @@ class BackgroundServicePage(BasePage):
         text = _tail_text(path, max_lines=max_lines)
         st.code(text, language="text")
 
-        if st.button("🔄 刷新日志"):
+        if st.button("🔄 刷新日志", help="重新读取当前日志文件尾部内容。"):
             st.rerun()
 
 

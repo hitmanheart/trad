@@ -23,6 +23,107 @@ from zui.services.system_tools_data_service import (
 
 logger = get_logger(__name__)
 
+_ENV_COLUMN_LABELS: dict[str, str] = {
+    "key": "项目项",
+    "value": "当前值",
+}
+
+_ENV_KEY_LABELS: dict[str, str] = {
+    "git_ref": "Git 分支 / 标签",
+    "git_commit": "Git 提交",
+    "python": "Python 版本",
+    "platform": "运行平台",
+    "pid": "进程 PID",
+    "cwd": "当前工作目录",
+    "now_utc": "当前时间（UTC）",
+    "process_create_time_utc": "进程启动时间（UTC）",
+    "process_num_threads": "线程数",
+}
+
+_SERVICE_COLUMN_LABELS: dict[str, str] = {
+    "service_id": "服务编号",
+    "display_name": "显示名称",
+    "status": "状态",
+    "service_type": "服务类型",
+    "restart_count": "重启次数",
+    "last_start_time": "最近启动时间",
+    "last_stop_time": "最近停止时间",
+    "auto_start": "是否自动启动",
+    "restart_policy": "重启策略",
+    "error_message": "错误信息",
+}
+
+_SCHEDULE_COLUMN_LABELS: dict[str, str] = {
+    "task": "任务类型",
+    "cron": "Cron 表达式",
+}
+
+_HISTORY_COLUMN_LABELS: dict[str, str] = {
+    "_file": "来源文件",
+    "task_type": "任务类型",
+    "status": "状态",
+    "created_at": "创建时间",
+    "started_at": "开始时间",
+    "completed_at": "完成时间",
+    "error": "错误摘要",
+    "error_message": "错误详情",
+}
+
+_CONFIG_COLUMN_LABELS: dict[str, str] = {
+    "key": "配置项",
+    "value": "当前值",
+}
+
+_ROLE_COLUMN_LABELS: dict[str, str] = {
+    "name": "角色名",
+    "role_type": "角色类型",
+    "status": "状态",
+    "ml_enabled": "启用机器学习",
+    "evolution_support": "支持进化",
+    "version": "版本",
+    "class_name": "类名",
+    "implementation_file": "实现文件",
+    "impl_exists": "实现文件存在",
+}
+
+_DIR_CHECK_COLUMN_LABELS: dict[str, str] = {
+    "label": "目录",
+    "status": "状态",
+    "note": "说明",
+}
+
+_STATUS_LABELS: dict[str, str] = {
+    "running": "运行中",
+    "ready": "就绪",
+    "ok": "正常",
+    "healthy": "健康",
+    "degraded": "降级",
+    "stopped": "已停止",
+    "deprecated": "已废弃",
+    "missing": "缺失",
+    "error": "错误",
+    "failed": "失败",
+    "unknown": "未知",
+}
+
+
+def _humanize_status(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        return "-"
+    return _STATUS_LABELS.get(key, str(value))
+
+
+def _yes_no_text(value: object) -> str:
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    key = str(value or "").strip().lower()
+    if key in {"true", "1", "yes", "y", "是"}:
+        return "是"
+    if key in {"false", "0", "no", "n", "否", "-", ""}:
+        return "否"
+    return "是" if bool(value) else "否"
+
 
 class SystemIntrospectionPage(ZBasePage):
     """系统内省页面（真实信息优先）。"""
@@ -41,6 +142,7 @@ class SystemIntrospectionPage(ZBasePage):
         pass
 
     def render_content(self) -> None:
+        st.info("这页是系统内省工具。人话：主要用来确认当前环境、后台服务、关键目录和 AI 角色注册状态，不直接代表正式交易链是否赚钱。")
         st.markdown("---")
 
         tab_env, tab_services, tab_config, tab_roles = st.tabs(
@@ -64,6 +166,7 @@ class SystemIntrospectionPage(ZBasePage):
 
     def _render_env_tab(self) -> None:
         st.subheader("🧾 环境 / 版本")
+        st.caption("先看这里，确认你现在看到的是哪套代码、哪个进程、哪个运行目录。")
 
         runtime = get_runtime_info()
         git = get_git_info()
@@ -82,6 +185,8 @@ class SystemIntrospectionPage(ZBasePage):
                     {"key": "process_num_threads", "value": runtime.get("process_num_threads")},
                 ]
             )
+            .replace({"key": _ENV_KEY_LABELS})
+            .rename(columns=_ENV_COLUMN_LABELS)
         )
 
     def _render_services_tab(self) -> None:
@@ -104,7 +209,12 @@ class SystemIntrospectionPage(ZBasePage):
                 "error_message",
             ]
             cols = [c for c in preferred if c in df.columns]
-            st.dataframe(df[cols], use_container_width=True)
+            display_df = df[cols].copy()
+            if "status" in display_df.columns:
+                display_df["status"] = display_df["status"].map(_humanize_status)
+            if "auto_start" in display_df.columns:
+                display_df["auto_start"] = display_df["auto_start"].map(_yes_no_text)
+            st.dataframe(display_df.rename(columns=_SERVICE_COLUMN_LABELS), use_container_width=True)
         else:
             st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
 
@@ -117,7 +227,12 @@ class SystemIntrospectionPage(ZBasePage):
 
         schedule = get_data_update_schedule_config()
         if schedule:
-            st.dataframe(pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()]), use_container_width=True)
+            st.dataframe(
+                pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()]).rename(
+                    columns=_SCHEDULE_COLUMN_LABELS
+                ),
+                use_container_width=True,
+            )
             st.caption(
                 "补充说明：这里展示的是 DEFAULT_SCHEDULE_CONFIG 的配置事实。"
                 "未出现在这里的任务，不代表系统完全没有对应 handler，"
@@ -131,12 +246,16 @@ class SystemIntrospectionPage(ZBasePage):
         if history:
             dfh = pd.DataFrame(history)
             show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
-            st.dataframe(dfh[show_cols], use_container_width=True)
+            display_df = dfh[show_cols].copy()
+            if "status" in display_df.columns:
+                display_df["status"] = display_df["status"].map(_humanize_status)
+            st.dataframe(display_df.rename(columns=_HISTORY_COLUMN_LABELS), use_container_width=True)
         else:
             st.info("暂无任务历史文件。")
 
     def _render_config_tab(self) -> None:
         st.subheader("🧩 配置 / 目录")
+        st.caption("这里只展示关键配置解析结果和核心目录是否存在，不展示敏感密钥明文。")
 
         # SSOT 解析（只展示关键字段；不展示敏感信息）
         try:
@@ -157,23 +276,29 @@ class SystemIntrospectionPage(ZBasePage):
                         {"key": "redis_port", "value": redis_port},
                         {"key": "redis_db", "value": redis_db},
                     ]
-                )
+                ).rename(columns=_CONFIG_COLUMN_LABELS)
             )
         except (ImportError, ValueError) as e:
             st.warning(f"SSOT 配置读取失败：{e!s}")
 
         st.divider()
         st.markdown("#### 目录巡检")
+        dir_rows: list[dict[str, str]] = []
         for label, path in [("/app", Path("/app")), ("/app/trad_data", Path("/app/trad_data")), ("/app/data_cache", Path("/app/data_cache")), ("/app/runtime_data", Path("/app/runtime_data"))]:
-            if path.exists():
-                st.write(f"- ✅ {label}: exists")
-            else:
-                st.write(f"- ❌ {label}: missing")
+            exists = path.exists()
+            dir_rows.append(
+                {
+                    "label": label,
+                    "status": "存在" if exists else "缺失",
+                    "note": "正式运行常用目录" if exists else "当前环境未发现该目录",
+                }
+            )
+        st.dataframe(pd.DataFrame(dir_rows).rename(columns=_DIR_CHECK_COLUMN_LABELS), use_container_width=True, hide_index=True)
 
     def _render_ai_roles_tab(self) -> None:
         st.subheader("🤖 AI 角色 / 模块（registry，仅供调研；非 SSOT）")
         st.caption(
-            "只读展示 strategies/ai_role_registry.py 注册信息；生产主链路以调用点与落盘 SSOT 为准。"
+            "只读展示 strategies/ai_role_registry.py 注册信息；生产主链路以调用点与落盘 SSOT 为准。人话：这里更像“注册清单”，不是正式生效证明。"
         )
         try:
             from strategies.ai_role_registry import ai_role_registry
@@ -229,10 +354,20 @@ class SystemIntrospectionPage(ZBasePage):
         cols = [c for c in preferred if c in df.columns]
         active_df = df[df["status"] != "deprecated"].copy() if "status" in df.columns else df.copy()
         deprecated_df = df[df["status"] == "deprecated"].copy() if "status" in df.columns else pd.DataFrame()
+        for node in (active_df, deprecated_df):
+            if not node.empty:
+                if "status" in node.columns:
+                    node["status"] = node["status"].map(_humanize_status)
+                if "ml_enabled" in node.columns:
+                    node["ml_enabled"] = node["ml_enabled"].map(_yes_no_text)
+                if "evolution_support" in node.columns:
+                    node["evolution_support"] = node["evolution_support"].map(_yes_no_text)
+                if "impl_exists" in node.columns:
+                    node["impl_exists"] = node["impl_exists"].map(_yes_no_text)
 
         if not active_df.empty:
             st.markdown("#### 当前角色")
-            st.dataframe(active_df[cols], use_container_width=True)
+            st.dataframe(active_df[cols].rename(columns=_ROLE_COLUMN_LABELS), use_container_width=True)
         else:
             st.info("未发现当前角色条目。")
 
@@ -241,7 +376,7 @@ class SystemIntrospectionPage(ZBasePage):
             st.caption(
                 "这些条目只用于历史可发现性 / 兼容检索，不代表当前正式现役模块。"
             )
-            st.dataframe(deprecated_df[cols], use_container_width=True)
+            st.dataframe(deprecated_df[cols].rename(columns=_ROLE_COLUMN_LABELS), use_container_width=True)
 
         try:
             summary = ai_role_registry.get_registry_summary()

@@ -729,6 +729,8 @@ def _rebuild_all_plans_with_current_incumbents(
     skipped_complete_days = 0
     generated_days = 0
     missing_files_by_trader: dict[str, int] = {str(trader): 0 for trader in trader_types}
+    error_type_counts: dict[str, int] = {}
+    error_samples: list[dict[str, Any]] = []
 
     total_days = int(len(trading_days))
     for index, trading_day in enumerate(trading_days, start=1):
@@ -819,8 +821,18 @@ def _rebuild_all_plans_with_current_incumbents(
                     files_written += 1
                 else:
                     missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
-        except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS:
+        except RECOVERABLE_PRODUCTION_ALIGNED_REPLAY_EXCEPTIONS as exc:
             errors += 1
+            error_type = type(exc).__name__
+            error_type_counts[error_type] = int(error_type_counts.get(error_type, 0) or 0) + 1
+            if len(error_samples) < 20:
+                error_samples.append(
+                    {
+                        "day": str(trading_day),
+                        "error_type": str(error_type),
+                        "error_message": str(exc),
+                    }
+                )
             for trader_type in trader_types:
                 missing_files_by_trader[str(trader_type)] = int(missing_files_by_trader.get(str(trader_type), 0) or 0) + 1
 
@@ -834,6 +846,8 @@ def _rebuild_all_plans_with_current_incumbents(
             "days_with_missing_snapshot": int(days_with_missing_snapshot),
             "days_with_missing_account_snapshot": int(days_with_missing_account_snapshot),
             "errors": int(errors),
+            "error_samples": list(error_samples[-3:]),
+            "error_type_counts": dict(error_type_counts),
             "eta_seconds": _estimate_eta_seconds(started_monotonic=started_monotonic, completed=index, total=total_days),
         }
         _write_runtime_state(runtime_state)
@@ -850,6 +864,8 @@ def _rebuild_all_plans_with_current_incumbents(
         "errors": int(errors),
         "generated_days": int(generated_days),
         "skipped_complete_days": int(skipped_complete_days),
+        "error_samples": list(error_samples),
+        "error_type_counts": dict(error_type_counts),
         "readonly_candidate_shadow_field": _normalize_readonly_candidate_shadow_field(
             readonly_candidate_shadow_field
         ),

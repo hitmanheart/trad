@@ -787,6 +787,79 @@ def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_
     assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 1
 
 
+def test_production_aligned_replay_rebuild_all_records_error_samples(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05", "2026-01-06"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    _write_valid_account_snapshots(runtime_dir, trading_days)
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: {
+            "stock_selector": {"status": "ok", "model_paths": {"stable": "ok"}},
+            "rl_incumbents": {"status": "ok", "by_trader": {}},
+        },
+    )
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+
+    def _fake_generate_plan(**kwargs):
+        out_dir = Path(str(kwargs["output_dir"]))
+        if out_dir.name == "2026-01-06":
+            raise RuntimeError("demo_plan_generation_failed")
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {}},
+    )
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-06",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    backfill = report["results"]["backfill"]
+    assert backfill["errors"] == 1
+    assert backfill["error_type_counts"] == {"RuntimeError": 1}
+    assert backfill["error_samples"] == [
+        {
+            "day": "2026-01-06",
+            "error_type": "RuntimeError",
+            "error_message": "demo_plan_generation_failed",
+        }
+    ]
+
+
 def test_production_aligned_replay_rebuild_all_with_current_incumbents_supports_custom_account_snapshot_root(
     tmp_path: Path,
     monkeypatch,

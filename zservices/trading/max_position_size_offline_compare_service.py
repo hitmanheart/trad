@@ -321,6 +321,7 @@ def _build_research_account_snapshots(
     days: list[str],
     initial_cash: float | None,
     fp_sha12: str,
+    base_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     if initial_cash is None:
         return {
@@ -336,11 +337,12 @@ def _build_research_account_snapshots(
     if not unique_days:
         raise RuntimeError("research_account_snapshot_days_empty")
 
-    account_root = (
-        RUNTIME_DIR
-        / "max_position_size_compare_research_accounts"
-        / f"cash_{int(round(cash))}_{str(fp_sha12)}"
+    account_root_base = (
+        Path(str(base_dir))
+        if base_dir is not None and str(base_dir).strip()
+        else RUNTIME_DIR / "max_position_size_compare_research_accounts"
     )
+    account_root = account_root_base / f"cash_{int(round(cash))}_{str(fp_sha12)}"
     hist_dir = account_root / "account_snapshot_history"
     seat_hist_dir = account_root / "seat_ledger_history"
     hist_dir.mkdir(parents=True, exist_ok=True)

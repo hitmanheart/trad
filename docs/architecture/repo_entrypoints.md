@@ -29,10 +29,10 @@
 ## 可再生产物（不应留在根目录）
 
 - 覆盖率产物已统一到 `reports/coverage/`
-  - `reports/coverage/.coverage`
-  - 本地默认 `pytest` 并发隔离分片：`reports/coverage/.coverage.pytest.*`
-  - `reports/coverage/coverage.xml`
-  - `reports/coverage/htmlcov/`
+  - 聚合结果：`reports/coverage/coverage.xml`
+  - HTML 报告：`reports/coverage/htmlcov/`
+  - 宿主机 / 非 Docker 默认原始库：`reports/coverage/.coverage`
+  - Docker 内默认 `pytest` 并发隔离分片：`/tmp/trad_coverage/.coverage.pytest.*`
 
 ## 根目录清爽策略（约定）
 

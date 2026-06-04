@@ -129,6 +129,10 @@ def _safe_float_text(value: Any, *, digits: int = 2) -> str:
         return "N/A"
 
 
+def _yes_no_text(value: Any) -> str:
+    return "是" if bool(value) else "否"
+
+
 _SELECTOR_CONFIG_LABELS = {
     "lgbm_ranker_enabled": "启用 LGBM 排序器",
     "max_stocks": "最多输出股票数",
@@ -199,10 +203,10 @@ def _build_selector_config_rows(config: dict[str, Any]) -> list[dict[str, str]]:
 def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     trader_name_map = {
-        "stable": "stable 稳健",
-        "trend": "trend 趋势",
-        "opportunistic": "opportunistic 进攻",
-        "explorer": "explorer 修复探索",
+        "stable": "stable",
+        "trend": "trend",
+        "opportunistic": "opportunistic",
+        "explorer": "explorer",
     }
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         for item in top_candidates_by_trader.get(trader_type, []):
@@ -265,7 +269,7 @@ class StockSelectionInfoPage(ZBasePage):
                 str(int(meta_universe.get("stock_count") or 0)) if meta_universe else "N/A",
             )
             if meta_universe.get("generated_at"):
-                st.caption(f"generated_at: `{meta_universe.get('generated_at')}`")
+                st.caption(f"生成时间：`{meta_universe.get('generated_at')}`")
         with c2:
             snapshot_day = (
                 str(meta_universe.get("local_stock_daily_snapshot_yyyymmdd") or "N/A")
@@ -277,13 +281,13 @@ class StockSelectionInfoPage(ZBasePage):
             st.metric("正式选股版本", str(eff_selector_cfg.get("_version_id") or "N/A"))
             updated_at = str(current.get("updated_at") or "").strip()
             if updated_at:
-                st.caption(f"updated_at: `{updated_at}`")
+                st.caption(f"更新时间：`{updated_at}`")
         with c4:
             stock_by_trader = selection_last.get("stock_selection_by_trader")
             trader_count = len(stock_by_trader) if isinstance(stock_by_trader, dict) else 0
-            st.metric("最近选股快照(trader数)", str(trader_count) if trader_count else "N/A")
+            st.metric("最近选股快照(Trader数)", str(trader_count) if trader_count else "N/A")
             if selection_last.get("_snapshot_path"):
-                st.caption(f"path: `{selection_last.get('_snapshot_path')}`")
+                st.caption(f"来源文件：`{selection_last.get('_snapshot_path')}`")
 
         t1, t2, t3, t4 = st.columns(4)
         with t1:
@@ -295,8 +299,8 @@ class StockSelectionInfoPage(ZBasePage):
             st.metric("特征集版本", feature_set_version)
             lifecycle = get_stock_selection_feature_set_lifecycle(current_meta.get("feature_set_version"))
             st.caption(
-                f"生命周期: `{str(lifecycle.get('lifecycle') or 'unknown')}`"
-                f" / history_only={bool(lifecycle.get('history_only'))}"
+                f"生命周期：`{str(lifecycle.get('lifecycle') or 'unknown')}`；"
+                f"仅历史回放专用(history_only)={_yes_no_text(lifecycle.get('history_only'))}"
             )
         with t4:
             st.metric("标签族版本", str(current_meta.get("label_family_version") or "N/A"))
@@ -312,7 +316,7 @@ class StockSelectionInfoPage(ZBasePage):
             st.metric("风格影子标签版", _safe_metric_text(current_meta.get("style_fit_shadow_label_version")))
             refreshed_at = _safe_metric_text(current_meta.get("style_fit_shadow_refreshed_at"), default="")
             if refreshed_at:
-                st.caption(f"refreshed_at: `{refreshed_at}`")
+                st.caption(f"刷新时间：`{refreshed_at}`")
 
         st.write(
             "人话：当前正式选股已经把监督式 style_fit 以小权重混入 LGBM 主分；"
@@ -326,7 +330,7 @@ class StockSelectionInfoPage(ZBasePage):
         )
         style_fit_artifact_path = _safe_metric_text(current_meta.get("style_fit_shadow_artifact_path"), default="")
         if style_fit_artifact_path:
-            st.caption(f"style_fit_shadow_report: `{style_fit_artifact_path}`")
+            st.caption(f"风格影子报告（style_fit_shadow_report）：`{style_fit_artifact_path}`")
         artifact_summary = _load_style_fit_artifact_summary(current_meta)
         if artifact_summary:
             successful_traders = list(artifact_summary.get("successful_traders") or [])
@@ -338,20 +342,20 @@ class StockSelectionInfoPage(ZBasePage):
             if successful_traders:
                 st.caption(
                     "当前正式 artifact 说明："
-                    f"已绑定 `{len(successful_traders)}/4` 个 trader 模型，当前文件为 "
+                    f"已绑定 `{len(successful_traders)}/4` 个 Trader 模型，当前文件为 "
                     f"`{str(artifact_summary.get('artifact_path') or '')}`。"
                 )
             explorer_weight_policy = str(sample_weight_policy_by_trader.get("explorer") or "").strip()
             if explorer_weight_policy:
                 st.caption(
-                    "当前 trader 训练权重说明："
+                    "当前 Trader 训练权重说明："
                     f"`stable/trend/opportunistic=uniform_v1`；"
                     f"`explorer={explorer_weight_policy}`。"
                     "人话：修复探索型现在会更重点学习“错杀后修复”的历史样本。"
                 )
 
         structure_intent = _load_structure_intent_summary()
-        st.subheader("🧠 结构意图 / Structure Intent（research-only）")
+        st.subheader("🧠 结构意图（Structure Intent，研究态）")
         if structure_intent:
             render_structure_intent_summary(
                 structure_intent,
@@ -360,46 +364,48 @@ class StockSelectionInfoPage(ZBasePage):
             )
         else:
             st.caption(
-                "结构意图 / Structure Intent：当前还没有 latest research-only 快照。"
-                "人话：通常表示今天的 canonical 选股快照还没触发自动刷新，或本地尚未手动生成过这份研究结果。"
+                "结构意图（Structure Intent，研究态）：当前还没有最新研究快照。"
+                "人话：通常表示今天的正式选股快照还没触发自动刷新，或本地还没手动生成这份研究结果。"
             )
 
-        st.subheader("🔎 候选结构解释 / Candidate Structure Readout（research-only）")
+        st.subheader("🔎 候选结构解释（Candidate Structure Readout，研究态）")
         top_candidates_by_trader = _load_style_fit_shadow_candidates()
         candidate_rows = _build_structure_candidate_rows(top_candidates_by_trader)
         if candidate_rows:
             st.write(
-                "人话：这里把 `style_fit`（像不像某个 trader 风格）和 `structure_intent`（当前结构更像启动、回踩还是派发风险）放在一起看。"
+                "人话：这里把 `style_fit`（像不像某个 Trader 风格）和 `structure_intent`"
+                "（当前结构更像启动、回踩还是派发风险）放在一起看。"
                 "它只用于候选解释，不改变正式排序、不改变下单。"
             )
             st.write(
-                "读法：`高质量回踩(pullback_quality)` 越高越像强趋势中的健康回踩；"
-                "`派发风险(distribution_risk_score)` 越高越像高位资金出货；"
-                "`置信度(confidence)` 越高表示这次结构判断更有把握。"
+                "读法：`高质量回踩（pullback_quality）` 越高越像强趋势中的健康回踩；"
+                "`派发风险（distribution_risk_score）` 越高越像高位资金出货；"
+                "`置信度（confidence）` 越高表示这次结构判断更有把握。"
             )
             show_rows: list[dict[str, Any]] = []
             for row in candidate_rows:
                 show_rows.append(
                     {
-                        "交易员(trader)": row["trader"],
-                        "股票(symbol)": row["symbol"],
-                        "风格贴合(style_fit_bucket)": row["style_fit_bucket"],
-                        "风格分(style_fit_score_0_1)": _safe_float_text(row["style_fit_score_0_1"]),
-                        "结构标签(structure_label)": row["structure_label"] or "N/A",
-                        "回踩质量(pullback_quality)": _safe_float_text(row["pullback_quality"]),
-                        "启动强度(startup_strength)": _safe_float_text(row["startup_strength"]),
-                        "派发风险(distribution_risk_score)": _safe_float_text(row["distribution_risk_score"]),
-                        "破位风险(breakdown_risk_score)": _safe_float_text(row["breakdown_risk_score"]),
-                        "候选读法(candidate_readout)": row["candidate_readout"] or "N/A",
-                        "标签置信度(label_confidence)": _safe_float_text(row["label_confidence"]),
-                        "分数置信度(score_confidence)": _safe_float_text(row["score_confidence"]),
-                        "风险标记(risk_flags)": row["risk_flags"] or "N/A",
-                        "结构样本日(source_trade_date)": row["source_trade_date"] or "N/A",
+                        "Trader": row["trader"],
+                        "股票代码（symbol）": row["symbol"],
+                        "风格贴合档位（style_fit_bucket）": row["style_fit_bucket"],
+                        "风格贴合分（style_fit_score_0_1）": _safe_float_text(row["style_fit_score_0_1"]),
+                        "结构标签（structure_label）": row["structure_label"] or "N/A",
+                        "高质量回踩（pullback_quality）": _safe_float_text(row["pullback_quality"]),
+                        "启动强度（startup_strength）": _safe_float_text(row["startup_strength"]),
+                        "派发风险（distribution_risk_score）": _safe_float_text(row["distribution_risk_score"]),
+                        "破位风险（breakdown_risk_score）": _safe_float_text(row["breakdown_risk_score"]),
+                        "候选解释（candidate_readout）": row["candidate_readout"] or "N/A",
+                        "标签置信度（label_confidence）": _safe_float_text(row["label_confidence"]),
+                        "分数置信度（score_confidence）": _safe_float_text(row["score_confidence"]),
+                        "风险标记（risk_flags）": row["risk_flags"] or "N/A",
+                        "结构样本日期（source_trade_date）": row["source_trade_date"] or "N/A",
                     }
                 )
             st.dataframe(pd.DataFrame(show_rows), use_container_width=True, hide_index=True)
             st.caption(
-                "研究边界：`structure_intent_research_only=true`、`structure_intent_formal_use_allowed=false`。"
+                "研究边界：`结构研究仅研究态(structure_intent_research_only)=true`、"
+                "`允许正式使用(structure_intent_formal_use_allowed)=false`。"
                 "人话：这是解释层，不是正式交易裁判。"
             )
         else:
@@ -422,7 +428,11 @@ class StockSelectionInfoPage(ZBasePage):
                     }
                 )
             if rows:
-                st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                st.dataframe(
+                    pd.DataFrame(rows).rename(columns={"trader_type": "Trader", "selected_count": "选股数量"}),
+                    use_container_width=True,
+                    hide_index=True,
+                )
         else:
             st.info("当前还没有最近选股快照。人话：这通常表示今天的选股结果还没生成，或本地还没有对应落盘文件。")
 
@@ -432,10 +442,10 @@ class StockSelectionInfoPage(ZBasePage):
         )
         cfg1, cfg2 = st.columns(2)
         with cfg1:
-            st.metric("env_tag", str(eff_selector_cfg.get("_env_tag") or "global"))
+            st.metric("环境标签（env_tag）", str(eff_selector_cfg.get("_env_tag") or "global"))
         with cfg2:
             st.metric(
-                "version_id",
+                "版本标识（version_id）",
                 str(eff_selector_cfg.get("_version_id") or "lgbm_ranker_formal_default"),
             )
         show = dict(eff_selector_cfg)

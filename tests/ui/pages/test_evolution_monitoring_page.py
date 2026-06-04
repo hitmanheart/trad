@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
+
 from zui.pages.evolution_monitoring_page import EvolutionMonitoringPage
 
 
@@ -103,7 +105,7 @@ class TestEvolutionMonitoringPageMetrics:
             assert len(help_text) > 10
             assert any(
                 keyword in help_text
-                for keyword in ["进化", "代数", "适应度", "部落", "收敛", "算法", "优化"]
+                for keyword in ["进化", "代数", "适应度", "Trader", "收敛", "算法", "优化"]
             )
 
     @patch("zui.pages.evolution_monitoring_page.EvolutionMonitoringPage._render_metrics_grid")
@@ -138,17 +140,51 @@ class TestEvolutionMonitoringPageMetrics:
             patch("zui.pages.evolution_monitoring_page.st.radio", return_value="overview"),
             patch.object(self.page, "_render_overview_dashboard") as mock_overview,
             patch.object(self.page, "_render_fitness_trends") as mock_fitness,
-            patch.object(self.page, "_render_tribe_comparison") as mock_tribe,
             patch.object(self.page, "_render_convergence_analysis") as mock_conv,
-            patch.object(self.page, "_render_diversity_tracking") as mock_div,
         ):
             self.page._render_enhanced_tabs()
 
         mock_overview.assert_called_once()
         mock_fitness.assert_not_called()
-        mock_tribe.assert_not_called()
         mock_conv.assert_not_called()
-        mock_div.assert_not_called()
+
+    def test_monitor_sections_no_longer_expose_tribe_comparison(self):
+        self.page.evolution_monitor = _StubEvolutionMonitor()
+        self.page.visualization_enhanced = MagicMock()
+        self.page.enhanced_features_available = True
+
+        captured_options: list[str] = []
+
+        def _fake_radio(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            captured_options.extend(kwargs.get("options", []))
+            return "overview"
+
+        with (
+            patch("zui.pages.evolution_monitoring_page.st.radio", side_effect=_fake_radio),
+            patch.object(self.page, "_render_overview_dashboard"),
+        ):
+            self.page._render_monitor_sections()
+
+        assert "tribe_comparison" not in captured_options
+
+    def test_enhanced_tabs_no_longer_expose_diversity_tracking(self):
+        self.page.evolution_monitor = _StubEvolutionMonitor()
+        self.page.visualization_enhanced = MagicMock()
+        self.page.enhanced_features_available = True
+
+        captured_options: list[str] = []
+
+        def _fake_radio(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            captured_options.extend(kwargs.get("options", []))
+            return "overview"
+
+        with (
+            patch("zui.pages.evolution_monitoring_page.st.radio", side_effect=_fake_radio),
+            patch.object(self.page, "_render_overview_dashboard"),
+        ):
+            self.page._render_enhanced_tabs()
+
+        assert "diversity_tracking" not in captured_options
 
     def test_render_content_without_enhanced_component_still_renders_formal_sections(self):
         self.page.evolution_monitor = _StubEvolutionMonitor()
@@ -166,3 +202,35 @@ class TestEvolutionMonitoringPageMetrics:
             self.page.render_content()
 
         mock_overview.assert_called_once()
+
+    def test_render_kpi_report_uses_chinese_headers_and_human_caption(self):
+        class _StubKpiMonitor:
+            def get_kpi_report(self):  # noqa: ANN201
+                return pd.DataFrame(
+                    [
+                        {
+                            "trader_type": "stable",
+                            "avg_fitness": 0.82,
+                            "best_fitness": 0.91,
+                            "worst_fitness": 0.63,
+                            "fitness_std": 0.07,
+                            "generations_tracked": 24,
+                            "improvement_rate": 0.12,
+                            "stability_score": 0.93,
+                        }
+                    ]
+                )
+
+        self.page.evolution_monitor = _StubKpiMonitor()
+
+        with (
+            patch("zui.pages.evolution_monitoring_page.st.caption") as mock_caption,
+            patch("zui.pages.evolution_monitoring_page.st.dataframe") as mock_dataframe,
+        ):
+            self.page._render_kpi_report()
+
+        assert any("训练进化监控" in str(call.args[0]) for call in mock_caption.call_args_list if call.args)
+        shown = mock_dataframe.call_args.args[0]
+        assert "Trader" in shown.columns
+        assert "平均适应度" in shown.columns
+        assert "稳定度" in shown.columns

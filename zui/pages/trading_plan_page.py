@@ -761,6 +761,59 @@ def _humanize_sector_state_code(value: Any) -> str:
     return str(value or "N/A")
 
 
+def _display_text_or_dash(value: Any) -> str:
+    text = str(value or "").strip()
+    return text if text else "-"
+
+
+def _humanize_yes_no(value: Any) -> str:
+    if value is None:
+        return "-"
+    return "是" if bool(value) else "否"
+
+
+def _humanize_common_status(value: Any) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "ok": "正常",
+        "success": "成功",
+        "ready": "就绪",
+        "active": "启用中",
+        "blocked": "阻断",
+        "failed": "失败",
+        "error": "异常",
+        "missing": "缺失",
+        "unknown": "未知",
+        "research_only": "仅研究态",
+    }
+    return mapping.get(key, _display_text_or_dash(value))
+
+
+def _humanize_trade_gate_decision(value: Any) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "allow": "允许交易",
+        "enabled": "允许交易",
+        "block": "禁止交易",
+        "disabled": "禁止交易",
+        "review": "需人工确认",
+        "shadow": "仅观察",
+    }
+    return mapping.get(key, _display_text_or_dash(value))
+
+
+def _humanize_t_track_review_status(value: Any) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "ready_for_manual_formal_candidate_review": "可放开手动候选入口",
+        "ready_for_manual_formal_active_review": "可申请手动正式入口",
+        "blocked": "当前不可放开",
+        "missing": "未生成",
+        "unknown": "未知",
+    }
+    return mapping.get(key, _display_text_or_dash(value))
+
+
 def _load_current_holdings_readout() -> dict[str, Any]:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
     snap = _try_read_json_dict(snap_path) or {}
@@ -1153,11 +1206,15 @@ def _format_readonly_source_caption(payload: dict[str, Any], *, label: str) -> s
         or payload.get("window_end")
         or payload.get("generated_at")
         or payload.get("generated_at_utc")
-        or "N/A"
+        or "-"
     )
-    source_path = str(payload.get("source_path") or "N/A")
+    source_path = str(payload.get("source_path") or "-")
     no_behavior_change = payload.get("no_behavior_change", True)
-    return f"{label}来源={source_date}；no_behavior_change={no_behavior_change}；SSOT={source_path}"
+    return (
+        f"{label}来源日期={source_date}；"
+        f"不改变交易行为={_humanize_yes_no(no_behavior_change)}；"
+        f"事实来源文件={source_path}"
+    )
 
 
 def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
@@ -1749,7 +1806,7 @@ class TradingPlanPage(ZBasePage):
                 default_plan_date = datetime.now().date()
 
             plan_date = st.date_input(
-                "📅 as_of_date（最新快照）",
+                "📅 计划快照日（最新快照）",
                 value=default_plan_date,
                 help=(
                     "生产口径：计划生成以最新 stock_selection 快照日期为准；"
@@ -1765,18 +1822,18 @@ class TradingPlanPage(ZBasePage):
 
         self._render_today_workflow_plan_status(today=datetime.now().date())
 
-        # Paper lane 状态（只读事实）：帮助解释“为何资金/参数会变化”。
-        with st.expander("🧬 Paper lane 状态（只读事实）", expanded=False):
+        # Paper 通道状态（只读事实）：帮助解释“为何资金/参数会变化”。
+        with st.expander("🧬 Paper 通道状态（只读事实）", expanded=False):
             pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
 
             c1 = st.columns(1)[0]
             with c1:
-                st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+                st.metric("Paper 自动进化状态", _humanize_common_status(pae.get("status")))
                 if pae.get("window_end"):
-                    st.caption(f"window_end: `{pae.get('window_end')}`")
+                    st.caption(f"窗口终点：`{pae.get('window_end')}`")
 
             st.caption(
-                "说明：paper lane 的自动演进只影响 runtime_data/paper_active/；"
+                "说明：Paper 通道（paper lane）的自动演进只影响 runtime_data/paper_active/；"
                 "不改写 git 跟踪配置，也不影响生产 enforce。"
             )
 
@@ -1815,7 +1872,7 @@ class TradingPlanPage(ZBasePage):
                 key="distribution_t_track_usage_boundary_ui",
                 disabled=not adjustment_enabled,
                 format_func=_humanize_distribution_usage_boundary,
-                help="如果选 formal_active，仍要满足 pre-review 和手动签出；否则执行端会自动降级为 formal_candidate。",
+                help="如果选 formal_active，仍要满足预检(pre-review)和手动签出；否则执行端会自动降级为 formal_candidate。",
             )
             st.caption(
                 "边界说明：只做研究对照=只生成研究对照，不动正式入口；"
@@ -1825,14 +1882,14 @@ class TradingPlanPage(ZBasePage):
             c1, c2 = st.columns(2)
             with c1:
                 st.checkbox(
-                    "修订后刷新 trading_plan_brief",
+                    "修订后刷新交易计划摘要(trading_plan_brief)",
                     key="distribution_t_track_refresh_trading_plan_brief_ui",
                     value=bool(st.session_state.get("distribution_t_track_refresh_trading_plan_brief_ui", False)),
                     disabled=not adjustment_enabled,
                 )
             with c2:
                 st.checkbox(
-                    "修订后刷新 daily_signals",
+                    "修订后刷新每日信号(daily_signals)",
                     key="distribution_t_track_refresh_daily_signals_ui",
                     value=bool(st.session_state.get("distribution_t_track_refresh_daily_signals_ui", False)),
                     disabled=not adjustment_enabled,
@@ -1840,8 +1897,8 @@ class TradingPlanPage(ZBasePage):
             if adjustment_enabled:
                 selected_boundary = str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only")
                 st.caption(
-                    "这次页面请求会复用既有 trader_plan_export 主链，不会重跑全链。"
-                    "formal_candidate 只生成手动候选结果；formal_active 若缺 pre-review 或手动签出，会被执行端自动降级。"
+                    "这次页面请求会复用既有交易计划导出主链(trader_plan_export)，不会重跑全链。"
+                    "formal_candidate 只生成手动候选结果；formal_active 若缺预检(pre-review)或手动签出，会被执行端自动降级。"
                 )
                 if selected_boundary in {"formal_candidate", "formal_active"}:
                     pre_review_payload = _load_distribution_t_track_formal_pre_review_snapshot(as_of_date=str(plan_date))
@@ -1853,7 +1910,7 @@ class TradingPlanPage(ZBasePage):
                     if bool(pre_review.get("available")):
                         pc1, pc2, pc3, pc4 = st.columns(4)
                         with pc1:
-                            st.metric("复核状态", str(pre_review.get("review_status") or "未知"))
+                            st.metric("复核状态", _humanize_t_track_review_status(pre_review.get("review_status")))
                         with pc2:
                             st.metric(
                                 "推荐边界",
@@ -1862,12 +1919,12 @@ class TradingPlanPage(ZBasePage):
                         with pc3:
                             st.metric(
                                 "正式候选可用",
-                                str(bool(pre_review.get("formal_candidate_ready"))).lower(),
+                                _humanize_yes_no(pre_review.get("formal_candidate_ready")),
                             )
                         with pc4:
                             st.metric(
                                 "自动入口护栏满足",
-                                str(bool(pre_review.get("formal_active_ready"))).lower(),
+                                _humanize_yes_no(pre_review.get("formal_active_ready")),
                             )
                         st.caption(str(pre_review.get("human_read_focus") or ""))
                         st.caption(f"摘要：{pre_review.get('summary_line') or '无'}")
@@ -1880,15 +1937,15 @@ class TradingPlanPage(ZBasePage):
                             f"/`{pre_review.get('active_preview_adjustment_status') or '-'}`"
                         )
                         st.caption(
-                            f"手动入口需要签出：{str(bool(pre_review.get('manual_signoff_required'))).lower()}；"
+                            f"手动入口需要签出：{_humanize_yes_no(pre_review.get('manual_signoff_required'))}；"
                             f"阻断原因：{pre_review.get('blocking_reasons_text') or '无'}"
                         )
                         st.caption(
                             f"生成时间：{pre_review.get('generated_at') or '生成时间缺失'}；"
-                            f"来源：`{pre_review.get('snapshot_path') or ''}`"
+                            f"来源文件：`{pre_review.get('snapshot_path') or ''}`"
                         )
                     else:
-                        st.info(str(pre_review.get("status_reason") or "当前未读到 T轨 formal pre-review。"))
+                        st.info(str(pre_review.get("status_reason") or "当前未读到 T轨 手动入口预检(pre-review)。"))
                 if selected_boundary == "formal_active":
                     st.checkbox(
                         "确认本次手动补跑已完成 formal_active 签出",
@@ -1899,9 +1956,9 @@ class TradingPlanPage(ZBasePage):
                                 False,
                             )
                         ),
-                        help="这里只提交本次页面手动补跑的签出字段；09:00 自动入口不需要你手工签字，执行端仍会继续检查 pre-review。",
+                        help="这里只提交本次页面手动补跑的签出字段；09:00 自动入口不需要你手工签字，执行端仍会继续检查预检(pre-review)。",
                     )
-                    st.warning("当前选择正式入口（formal_active）：执行端仍会检查 pre-review 和手动签出；缺失时会自动降级为 formal_candidate。")
+                    st.warning("当前选择正式入口（formal_active）：执行端仍会检查预检(pre-review)和手动签出；缺失时会自动降级为 formal_candidate。")
 
         col1, col2, col3 = st.columns([1, 2, 1])
 
@@ -1959,15 +2016,15 @@ class TradingPlanPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("as_of_date（计划日）", inferred_as_of_date)
+            st.metric("计划日", inferred_as_of_date)
         with c2:
-            st.metric("账户快照状态", status.upper() if status else "N/A")
+            st.metric("账户快照状态", _humanize_common_status(status))
         with c3:
-            st.metric("现金", _format_money_metric(snap.get("cash")) if status == "ok" else "N/A")
+            st.metric("现金", _format_money_metric(snap.get("cash")) if status == "ok" else "-")
         with c4:
             st.metric(
                 "组合总资产",
-                _format_money_metric(snap.get("current_portfolio_value")) if status == "ok" else "N/A",
+                _format_money_metric(snap.get("current_portfolio_value")) if status == "ok" else "-",
             )
 
         st.caption(
@@ -1976,11 +2033,12 @@ class TradingPlanPage(ZBasePage):
 
         if snap_as_of and snap_as_of != inferred_as_of_date:
             st.info(
-                f"账户快照日期({snap_as_of})与当前计划日({inferred_as_of_date})不一致。"
+                f"账户快照日期（{snap_as_of}）与当前计划日（{inferred_as_of_date}）不一致。"
                 "说明：它会在 scheduler 执行 TRADER_PLAN_EXPORT 时自动刷新。"
             )
         if status != "ok":
-            st.warning(f"当前账户快照不可用：status={status} reasons={reasons}")
+            reasons_text = "、".join([str(item) for item in reasons if str(item).strip()]) or "未提供"
+            st.warning(f"当前账户快照不可用：状态={_humanize_common_status(status)}；原因={reasons_text}")
 
         with st.expander("资金操作（SSOT：出入金/初始化重置）", expanded=False):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
@@ -2286,14 +2344,14 @@ class TradingPlanPage(ZBasePage):
     def _render_today_workflow_plan_status(self, *, today: date | None = None) -> None:
         status = _build_today_workflow_plan_status(plan_root=self._workflow_plan_root(), today=today)
         st.markdown("### 🗂️ 今日计划状态")
-        st.caption("业务主读法只保留两层：baseline=前夜基础计划；final=今日最终交易计划。")
+        st.caption("业务主读法只保留两层：基础计划(baseline)=前夜计划；最终计划(final)=今日正式计划。")
 
         col1, col2 = st.columns(2)
         with col1:
-            st.metric("基础计划（baseline）", "已生成" if status.get("baseline_exists") else "未生成")
+            st.metric("基础计划(baseline)", "已生成" if status.get("baseline_exists") else "未生成")
             st.caption(f"生成时间：{status.get('baseline_generated_at') or '未生成'}")
         with col2:
-            st.metric("最终计划（final）", "已生成" if status.get("final_exists") else "未生成")
+            st.metric("最终计划(final)", "已生成" if status.get("final_exists") else "未生成")
             st.caption(f"生成时间：{status.get('final_generated_at') or '未生成'}")
 
         if status.get("baseline_exists"):
@@ -2352,14 +2410,14 @@ class TradingPlanPage(ZBasePage):
             + _humanize_distribution_usage_boundary(
                 readout.get("usage_boundary") or ("research_only" if bool(readout.get("research_only", True)) else "formal")
             )
-            + ("；formal_use_allowed=true" if bool(readout.get("formal_use_allowed")) else "；formal_use_allowed=false")
+            + ("；允许正式生效=是" if bool(readout.get("formal_use_allowed")) else "；允许正式生效=否")
         )
         st.caption(
-            "计划路径："
-            f"baseline=`{readout.get('baseline_plan_path') or ''}`；"
-            f"final=`{readout.get('final_plan_path') or ''}`；"
-            f"default入口=`{readout.get('default_plan_file_path') or ''}`；"
-            f"apply后指向=`{readout.get('default_plan_path_after_apply') or ''}`"
+            "相关计划文件："
+            f"基础计划=`{readout.get('baseline_plan_path') or ''}`；"
+            f"最终计划=`{readout.get('final_plan_path') or ''}`；"
+            f"正式入口文件(default)=`{readout.get('default_plan_file_path') or ''}`；"
+            f"修订后正式入口指向=`{readout.get('default_plan_path_after_apply') or ''}`"
         )
 
         blocked_rows = readout.get("blocked_rows") if isinstance(readout.get("blocked_rows"), list) else []
@@ -2395,7 +2453,7 @@ class TradingPlanPage(ZBasePage):
                 st.markdown("#### 同日基础/修订/正式对照")
             else:
                 st.markdown("#### 同日基础/正式对照")
-                st.caption("该日期未发现 final 文件，下面的差异由正式入口 default 做兼容对照。")
+                st.caption("该日期未发现最终计划(final)文件，下面的差异改用正式入口文件(default)做兼容对照。")
             st.table(
                 [
                     {
@@ -2788,7 +2846,9 @@ class TradingPlanPage(ZBasePage):
         with left:
             st.markdown(f"#### 当前持仓-{holdings_count}只")
             if holdings.get("status") != "ok":
-                st.warning(f"当前持仓快照不可用：status={holdings.get('status') or 'missing'}")
+                st.warning(
+                    f"当前持仓快照不可用：状态={_humanize_common_status(holdings.get('status') or 'missing')}"
+                )
             elif holdings_rows:
                 st.dataframe(
                     [
@@ -2900,11 +2960,11 @@ class TradingPlanPage(ZBasePage):
                 st.markdown("#### 正式采用层")
                 f1, f2, f3 = st.columns(3)
                 with f1:
-                    st.metric("账户总资产", _format_money_metric(formal_layer.get("total_value")) if portfolio_snapshot_available else "N/A")
+                    st.metric("账户总资产", _format_money_metric(formal_layer.get("total_value")) if portfolio_snapshot_available else "-")
                 with f2:
-                    st.metric("当前现金余额", _format_money_metric(formal_layer.get("available_cash")) if portfolio_snapshot_available else "N/A")
+                    st.metric("当前现金余额", _format_money_metric(formal_layer.get("available_cash")) if portfolio_snapshot_available else "-")
                 with f3:
-                    st.metric("持仓市值", _format_money_metric(formal_layer.get("position_value")) if portfolio_snapshot_available else "N/A")
+                    st.metric("持仓市值", _format_money_metric(formal_layer.get("position_value")) if portfolio_snapshot_available else "-")
                 formal_ratio = float(formal_layer.get("position_ratio") or 0.0)
                 if portfolio_snapshot_available:
                     st.progress(formal_ratio, text=f"最终计划仓位: {formal_ratio:.1%}")
@@ -2958,23 +3018,23 @@ class TradingPlanPage(ZBasePage):
 
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric("总资产", _format_money_metric(portfolio.get("total_value")) if portfolio_snapshot_available else "N/A")
+            st.metric("总资产", _format_money_metric(portfolio.get("total_value")) if portfolio_snapshot_available else "-")
         with col2:
             st.metric(
                 "当前现金余额",
-                _format_money_metric(portfolio.get("available_cash")) if portfolio_snapshot_available else "N/A",
+                _format_money_metric(portfolio.get("available_cash")) if portfolio_snapshot_available else "-",
             )
         with col3:
             st.metric(
                 "持仓市值",
-                _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "N/A",
+                _format_money_metric(portfolio.get("position_value")) if portfolio_snapshot_available else "-",
             )
 
         current_ratio = portfolio.get("current_position_ratio", 0)
         if portfolio_snapshot_available:
             st.progress(current_ratio, text=f"当前仓位: {current_ratio:.1%}")
         else:
-            st.warning("当前仓位：N/A。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
+            st.warning("当前仓位暂缺。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
 
     def _render_plan(self, full_plan: dict[str, Any]):
         """渲染完整的交易计划
@@ -3033,7 +3093,7 @@ class TradingPlanPage(ZBasePage):
         trader_rows = readout.get("trader_rows") if isinstance(readout.get("trader_rows"), list) else []
 
         st.markdown("### 🧭 开盘前总览")
-        st.info("先看这块：快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 trader 席位是否受限。")
+        st.info("先看这块：快速判断今天市场强弱、板块共振、整体还能用多少仓位，以及各 Trader 席位是否受限。")
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
@@ -3049,27 +3109,27 @@ class TradingPlanPage(ZBasePage):
             st.metric("板块共振", _humanize_sector_resonance(market.get("sector_resonance")))
 
         st.write(
-            "市场方向(index/sector/stock)="
+            "市场方向（指数/行业/个股）="
             + str(market.get("directions") or "-/-/-")
             + "；个股上涨占比="
-            + str(market.get("breadth") or "N/A")
+            + str(market.get("breadth") or "-")
         )
         market_status = str(market.get("status") or "").strip().lower()
         market_reason = str(market.get("reason") or "").strip()
         if market_status and market_status != "success":
             st.warning(
-                f"市场环境主证据不可用：status={market_status}"
-                + (f"；reason={market_reason}" if market_reason else "")
+                f"市场环境主证据不可用：状态={_humanize_common_status(market_status)}"
+                + (f"；原因={market_reason}" if market_reason else "")
                 + "。这不是震荡/中性，而是缺证据或失败。"
             )
 
         b1, b2, b3 = st.columns(3)
         with b1:
-            st.metric("计划目标仓位", str(budget.get("target_gross_exposure") or "N/A"))
+            st.metric("计划目标仓位", str(budget.get("target_gross_exposure") or "-"))
         with b2:
-            st.metric("计划预算后仓位", str(budget.get("total_exposure_after") or "N/A"))
+            st.metric("计划预算后仓位", str(budget.get("total_exposure_after") or "-"))
         with b3:
-            st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "N/A"))
+            st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "-"))
         st.caption(
             "说明：这里的仓位是“今天计划想把组合调到多少”，不是“当前已经持有多少”。"
             "当前真实持仓请看上面的“当前持仓”区块。"
@@ -3079,7 +3139,7 @@ class TradingPlanPage(ZBasePage):
             st.markdown("**Trader 今日可用席位**")
             st.table(trader_rows)
         else:
-            st.info("当前计划未提供 trader 席位快照；请展开下方证据区查看 team_seat_budget / seat_state_snapshot 是否缺失。")
+            st.info("当前计划未提供 Trader 席位快照；请展开下方证据区查看 team_seat_budget / seat_state_snapshot 是否缺失。")
 
     def _render_experience_readout(self, full_plan: dict[str, Any]) -> None:
         """渲染长期记忆提醒与滚动质量摘要（只读）。"""
@@ -3111,7 +3171,12 @@ class TradingPlanPage(ZBasePage):
             with c2:
                 st.metric("高频问题类型", int(summary.get("issue_type_count") or 0))
             with c3:
-                st.metric("当前首要修复点", str(summary.get("primary_focus_code") or "N/A"))
+                st.metric(
+                    "当前首要修复点",
+                    _display_text_or_dash(
+                        summary.get("primary_focus_summary") or summary.get("primary_focus_code")
+                    ),
+                )
         if str(display.get("lane_priority_line") or "").strip():
             st.write(str(display.get("lane_priority_line") or ""))
         if str(display.get("primary_focus_line") or "").strip():
@@ -3146,12 +3211,12 @@ class TradingPlanPage(ZBasePage):
                     else {}
                 )
                 with s1:
-                    st.metric("影子状态", str(shadow.get("stable_env_shadow_hint") or "N/A"))
+                    st.metric("影子结论", _display_text_or_dash(shadow.get("stable_env_shadow_hint")))
                 with s2:
-                    st.metric("resonance连续分", str(sector_resonance.get("sector_heat_resonance_score") or "N/A"))
+                    st.metric("板块共振连续分", _display_text_or_dash(sector_resonance.get("sector_heat_resonance_score")))
                 with s3:
-                    st.metric("no_behavior_change", str(shadow.get("no_behavior_change", True)))
-                st.write("S3 只给人工复盘看，不改变订单、仓位、权重、selector 或 RL 输入。")
+                    st.metric("不改变交易行为", _humanize_yes_no(shadow.get("no_behavior_change", True)))
+                st.write("S3 只给人工复盘看，不改变订单、仓位、权重、选股器(selector)或 RL 输入。")
                 st.caption(_format_readonly_source_caption(shadow, label="S3"))
             if has_experience:
                 self._render_experience_readout(full_plan)
@@ -3395,91 +3460,11 @@ class TradingPlanPage(ZBasePage):
 
         return _impl(full_plan)
 
-    def _save_to_history(self, full_plan: dict[str, Any]) -> None:
-        """保存“手动生成”的计划到会话历史（session_state）。
-
-        说明：
-        - 本页点击按钮生成的计划属于“手动计划”；
-        - 每日工作流生成的计划属于“落盘计划”，位于 reports/trader_plans/（在历史Tab单独展示）。
-        """
-        try:
-            # backward compat: 如果旧键存在且新键不存在，迁移一次
-            if "manual_trading_plan_history" not in st.session_state and "trading_plan_history" in st.session_state:
-                st.session_state.manual_trading_plan_history = list(st.session_state.trading_plan_history)
-
-            if "manual_trading_plan_history" not in st.session_state:
-                st.session_state.manual_trading_plan_history = []
-
-            st.session_state.manual_trading_plan_history.insert(0, full_plan)
-            if len(st.session_state.manual_trading_plan_history) > 30:
-                st.session_state.manual_trading_plan_history = st.session_state.manual_trading_plan_history[:30]
-
-            logger.info(
-                "手动计划已保存到历史记录，当前共%d条",
-                len(st.session_state.manual_trading_plan_history),
-            )
-        except Exception as e:
-            logger.error(f"保存计划到历史记录失败: {e}", exc_info=True)
-
     def _render_history_tab(self) -> None:
-        """渲染历史计划tab（手动生成 vs 每日工作流落盘分别展示）。"""
+        """渲染历史计划 tab，只保留正式每日工作流落盘历史。"""
         st.markdown("### 📚 历史交易计划")
-
-        selected = st.radio(
-            "历史计划分区",
-            options=["workflow_history", "manual_history"],
-            format_func=lambda key: {
-                "manual_history": "🧑‍💻 手动生成（本页）",
-                "workflow_history": "🤖 每日工作流（落盘）",
-            }.get(str(key), str(key)),
-            index=0,
-            horizontal=True,
-            key="trading_plan_history_section",
-            label_visibility="collapsed",
-        )
-
-        if selected == "manual_history":
-            self._render_manual_history_section()
-        else:
-            self._render_workflow_history_section()
-
-    def _render_manual_history_section(self) -> None:
-        history = st.session_state.get("manual_trading_plan_history", st.session_state.get("trading_plan_history", []))
-        if not history:
-            st.info("暂无手动生成的历史计划记录。")
-            return
-
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("历史记录数", f"{len(history)}条")
-        with col2:
-            latest_date = history[0].get("date", "无")
-            st.metric("最新计划日期", str(latest_date))
-        with col3:
-            avg_orders = sum(len(plan.get("trading_plan", {}).get("orders", [])) for plan in history) / len(history)
-            st.metric("平均操作数", f"{avg_orders:.1f}只")
-
-        st.markdown("---")
-        all_dates = [plan.get("date", "") for plan in history if plan.get("date")]
-        selected_date = st.selectbox("选择日期", options=["全部"] + all_dates)
-
-        if st.button("🗑️ 清空手动历史记录", use_container_width=True):
-            st.session_state.manual_trading_plan_history = []
-            st.session_state.trading_plan_history = []
-            st.success("✅ 已清空")
-            st.rerun()
-
-        filtered = history if selected_date == "全部" else [p for p in history if p.get("date") == selected_date]
-        if not filtered:
-            st.warning("没有找到符合条件的手动计划")
-            return
-
-        for i, plan in enumerate(filtered):
-            with st.expander(
-                f"📋 {plan.get('date','未知日期')}（生成于 {plan.get('generated_at','未知')}）",
-                expanded=(i == 0),
-            ):
-                self._render_plan(plan)
+        st.caption("这里仅保留正式每日工作流落盘历史；本页会话内临时手动历史已退役，避免和正式口径混淆。")
+        self._render_workflow_history_section()
 
     def _render_workflow_history_section(self) -> None:
         st.caption(
@@ -3557,8 +3542,9 @@ class TradingPlanPage(ZBasePage):
     def _render_trade_gate_pre_execution_summary(self) -> None:
         """Render latest TradeGate pre-execution snapshot (facts-only)."""
         snapshot = _load_trade_gate_pre_execution_snapshot()
-        st.subheader("TradeGate（执行前门禁快照）")
-        st.caption("数据来源：runtime_data/trade_gate_pre_execution.json（只读事实 / facts-only）。")
+        st.subheader("执行前门禁快照（TradeGate）")
+        st.caption("这里先看今天计划在执行前有没有被门禁挡住，以及挡住的直接原因是什么。")
+        st.caption("数据来源：runtime_data/trade_gate_pre_execution.json（只读事实）。")
 
         if snapshot is None:
             st.info(
@@ -3580,39 +3566,40 @@ class TradingPlanPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("as_of_date（计划日）", str(as_of_date) if as_of_date else "N/A")
+            st.metric("计划日", str(as_of_date) if as_of_date else "-")
         with c2:
-            st.metric("gate_version_id（门禁版本）", str(gate_version_id) if gate_version_id else "N/A")
+            st.metric("门禁版本", str(gate_version_id) if gate_version_id else "-")
         with c3:
-            st.metric("decision（决策）", str(decision_code) if decision_code else "N/A")
+            st.metric("门禁决策", _humanize_trade_gate_decision(decision_code))
         with c4:
             st.metric(
-                "trade_enabled（是否允许交易）",
-                str(bool(trade_enabled)) if trade_enabled is not None else "N/A",
+                "是否允许交易",
+                _humanize_yes_no(trade_enabled),
             )
 
         if workflow_id:
-            st.caption(f"workflow_id：{workflow_id}")
+            st.caption(f"工作流 ID：{workflow_id}")
         if snapshot_path:
-            st.caption(f"文件：{snapshot_path}")
+            st.caption(f"来源文件：{snapshot_path}")
         if reason:
-            st.write(f"原因：{reason}")
+            st.write(f"阻断或放行原因：{reason}")
 
         evidence_raw = decision.get("evidence")
         evidence: dict[str, Any] = evidence_raw if isinstance(evidence_raw, dict) else {}
         rec_raw = evidence.get("recommendation")
         rec: dict[str, Any] = rec_raw if isinstance(rec_raw, dict) else {}
         if rec:
-            st.markdown("**建议（仅作为证据展示，不直接绑定执行）**")
+            st.markdown("**建议摘要（只作证据展示，不直接绑定执行）**")
             st.json(rec)
 
-        with st.expander("原始快照（raw snapshot）", expanded=False):
+        with st.expander("原始快照（只读 JSON）", expanded=False):
             st.json(snapshot)
 
     def _render_latest_stock_selection_summary(self) -> None:
         """展示“最近一次每日工作流选股落盘摘要”（只读，不触发计算）。"""
         snapshot = _load_latest_stock_selection_snapshot()
         st.subheader("🎯 每日工作流选股落盘摘要（最近一次）")
+        st.caption("这里先看今天 4 个 Trader 有没有产出候选，再看各自产出了多少。")
         st.caption("数据来源：runtime_data/stock_selection_history/*_stock_selection_by_trader.json（只读事实）。")
 
         if snapshot is None:
@@ -3629,11 +3616,11 @@ class TradingPlanPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("as_of_date（快照日）", str(as_of_date) if as_of_date else "N/A")
+            st.metric("快照日", str(as_of_date) if as_of_date else "-")
         with c2:
-            st.metric("generated_at（生成时间）", str(generated_at) if generated_at else "N/A")
+            st.metric("生成时间", str(generated_at) if generated_at else "-")
         with c3:
-            st.metric("trader 数", str(len(by_trader)) if by_trader else "0")
+            st.metric("已产出 Trader 数", str(len(by_trader)) if by_trader else "0")
         with c4:
             total_selected = 0
             for tt in _EXPECTED_TRADER_TYPES:
@@ -3643,12 +3630,12 @@ class TradingPlanPage(ZBasePage):
                 cnt = item.get("selection_count")
                 if isinstance(cnt, int):
                     total_selected += cnt
-            st.metric("总选中数", str(total_selected))
+            st.metric("合计入选数", str(total_selected))
 
         if snapshot_path:
-            st.caption(f"文件：{snapshot_path}")
+            st.caption(f"来源文件：{snapshot_path}")
         if trace_id:
-            st.caption(f"trace_id：{trace_id}")
+            st.caption(f"跟踪 ID：{trace_id}")
 
         rows: list[dict[str, Any]] = []
         for tt in _EXPECTED_TRADER_TYPES:
@@ -3679,12 +3666,12 @@ class TradingPlanPage(ZBasePage):
             with cols[i]:
                 st.metric(label=str(row.get("trader_type") or ""), value=str(row.get("selected_count") or 0))
                 if row.get("selection_kind"):
-                    st.caption(f"选股口径：{row['selection_kind']}")
+                    st.caption(f"产出口径：{row['selection_kind']}")
 
         if all(int(r.get("selected_count") or 0) == 0 for r in rows):
-            st.warning("本次快照中所有 trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")
+            st.warning("本次快照中所有 Trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")
 
-        with st.expander("查看摘要表格与样例（只读）", expanded=False):
+        with st.expander("查看摘要表与入选样例（只读）", expanded=False):
             st.table(rows)
 
             name_map = _load_stock_name_map_for_ui()
@@ -3709,8 +3696,12 @@ class TradingPlanPage(ZBasePage):
                         }
                     )
             if top20_rows:
-                st.markdown("**4 个 trader 正式选股 top20（只读）**")
-                st.dataframe(pd.DataFrame(top20_rows), use_container_width=True, hide_index=True)
+                st.markdown("**4 个 Trader 最近一次入选前 20（只读）**")
+                st.dataframe(
+                    pd.DataFrame(top20_rows).rename(columns={"trader_type": "Trader", "score": "分数"}),
+                    use_container_width=True,
+                    hide_index=True,
+                )
                 if not name_map:
                     st.caption("提示：未读取到 stock_basic 名称映射，本表仅展示代码。")
 

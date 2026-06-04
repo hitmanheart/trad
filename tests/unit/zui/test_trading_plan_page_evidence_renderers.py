@@ -187,7 +187,7 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(
     assert any("派发风险（distribution_risk_score）" in item for item in fake_st.writes)
     assert fake_st.tables == []
     assert fake_st.dataframes
-    assert any("research_only=True" in item for item in fake_st.captions)
+    assert any("仅研究态(research_only)=是" in item for item in fake_st.captions)
 
 
 def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> None:

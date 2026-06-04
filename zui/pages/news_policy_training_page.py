@@ -8,6 +8,19 @@ from zui.base import ZBasePage
 
 logger = get_logger(__name__)
 
+_MODEL_STATUS_LABELS: dict[str, str] = {
+    "available": "可用",
+    "unavailable": "不可用",
+    "unknown": "未知",
+}
+
+
+def _humanize_model_status(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        return "未知"
+    return _MODEL_STATUS_LABELS.get(key, str(value))
+
 
 class NewsPolicyTrainingPage(ZBasePage):
     """新闻政策训练页面"""
@@ -113,9 +126,12 @@ class NewsPolicyTrainingPage(ZBasePage):
             model_info = self.training_models[model_id]
             status = model_info.get("status", "unknown")
             reason = model_info.get("reason")
-            st.info(f"模型类型: {model_info['type']} | 状态: {status}")
+            st.info(
+                f"模型类型：{model_info['type']}；"
+                f"当前状态：{_humanize_model_status(status)}。"
+            )
             if status != "available" and reason:
-                st.warning(f"训练不可用: {reason}")
+                st.warning(f"当前不能开始真实训练：{reason}")
 
         # 训练参数配置数据
         st.subheader("⚙️ 训练参数")
@@ -287,7 +303,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         # 约束：真实训练未接入前，loss/accuracy 等指标必须为 N/A（fail-fast，不造假）。
         status = self.current_training_task.get("status", "unknown")
         error = self.current_training_task.get("error")
-        st.info(f"状态: {status}")
+        st.info(f"当前状态：{status}")
         if error:
             st.error(str(error))
 
@@ -523,7 +539,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 保存配置按钮
         if st.button("💾 保存配置", type="primary"):
-            st.success("训练配置已保存")
+            st.success("配置已保存到当前页面状态。注意：真实训练后端尚未接入，本页仍不会启动正式训练。")
 
     def _get_model_config_ui(self, model_id: str) -> dict:
         """获取特定模型的配置UI"""

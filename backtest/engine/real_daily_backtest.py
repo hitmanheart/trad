@@ -194,6 +194,15 @@ class RealDailyBacktestEngine:
         except (TypeError, ValueError, AttributeError):
             initial_account_snapshot = None
 
+        multi_asset_min_bars = 3
+        try:
+            raw_min_bars = esc.get("market_data_min_bars") if isinstance(esc, dict) else None
+            parsed_min_bars = int(raw_min_bars) if raw_min_bars is not None else 3
+            if parsed_min_bars >= 2:
+                multi_asset_min_bars = int(parsed_min_bars)
+        except (TypeError, ValueError, AttributeError):
+            multi_asset_min_bars = 3
+
         universe = self._resolve_universe(config)
         default_symbol = str(getattr(config, "symbol", "") or "").strip()
         if not default_symbol and universe:
@@ -212,7 +221,7 @@ class RealDailyBacktestEngine:
                     start_date=start_date,
                     end_date=end_date,
                     require_calendar_alignment=True,
-                    min_bars=3,
+                    min_bars=int(multi_asset_min_bars),
                     context={"engine": "RealDailyBacktestEngine", "universe_size": len(universe)},
                 )
             except DataReadinessError:
@@ -305,7 +314,7 @@ class RealDailyBacktestEngine:
             name=f"real_daily_backtest:{default_symbol}",
             config=self._build_venue_config(config),
         )
-        if isinstance(initial_account_snapshot, dict):
+        if isinstance(initial_account_snapshot, dict) and initial_account_snapshot:
             self._seed_portfolio_from_account_snapshot(
                 venue=venue,
                 snapshot=initial_account_snapshot,

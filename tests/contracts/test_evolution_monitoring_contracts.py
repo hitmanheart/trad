@@ -28,7 +28,6 @@ class TestEvolutionMonitoringContracts:
         assert hasattr(EvolutionVisualizationType, "GENERATION_COMPARISON")
         assert hasattr(EvolutionVisualizationType, "TRIBE_PERFORMANCE")
         assert hasattr(EvolutionVisualizationType, "CONVERGENCE_ANALYSIS")
-        assert hasattr(EvolutionVisualizationType, "DIVERSITY_TRACKING")
 
         # 验证枚举值类型        assert isinstance(EvolutionVisualizationType.FITNESS_TREND, EvolutionVisualizationType)
         assert isinstance(
@@ -38,7 +37,6 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(
             EvolutionVisualizationType.CONVERGENCE_ANALYSIS, EvolutionVisualizationType
         )
-        assert isinstance(EvolutionVisualizationType.DIVERSITY_TRACKING, EvolutionVisualizationType)
 
     def test_evolution_time_range_enum(self) -> None:
         """测试进化时间范围枚举"""
@@ -106,7 +104,7 @@ class TestEvolutionMonitoringContracts:
         assert isinstance(record.timestamp, datetime)
 
     def test_evolution_tribe_kpi_structure(self) -> None:
-        """测试进化部落KPI数据结构"""
+        """测试进化 Trader KPI 数据结构"""
         # 创建测试数据
         kpi = EvolutionTribeKPI(
             trader_type="momentum",

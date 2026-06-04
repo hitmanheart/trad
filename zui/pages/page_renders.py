@@ -167,6 +167,19 @@ def render_tools_catalog_page() -> None:
     page.render()
 
 
+def render_optional_capabilities_page() -> None:
+    """渲染外挂能力看板页面"""
+    from zui.pages.optional_capabilities_page import OptionalCapabilitiesPage
+
+    cache_key = "page_instance_optional_capabilities"
+    if cache_key not in st.session_state:
+        logger.info("初始化 外挂能力看板 页面实例")
+        st.session_state[cache_key] = OptionalCapabilitiesPage()
+
+    page = st.session_state[cache_key]
+    page.render()
+
+
 def render_production_replay_page() -> None:
     """渲染生产对齐回放页面"""
     from zui.pages.production_replay_page import ProductionReplayPage

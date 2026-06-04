@@ -2166,6 +2166,7 @@ def _build_lgbm_training_parameter_snapshot(
     excluded_feature_groups: list[str] | None,
     excluded_features: list[str] | None,
     feature_scope_tracking: dict[str, Any],
+    lgbm_ranker_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     resolved_excluded_feature_names: list[str] = []
     seen_resolved_excluded: set[str] = set()
@@ -2205,7 +2206,66 @@ def _build_lgbm_training_parameter_snapshot(
         "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
         "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
         "label_spec_overrides_by_trader": {},
+        "lgbm_ranker_overrides": dict(lgbm_ranker_overrides or {}),
     }
+
+
+def _default_lgbm_ranker_hyperparams() -> dict[str, Any]:
+    return {
+        "objective": "lambdarank",
+        "n_estimators": 400,
+        "learning_rate": 0.05,
+        "num_leaves": 63,
+        "subsample": 0.9,
+        "colsample_bytree": 0.9,
+        "random_state": 42,
+    }
+
+
+def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    params = _default_lgbm_ranker_hyperparams()
+    overrides = dict(raw_overrides or {})
+    normalized: dict[str, Any] = {}
+
+    def _read_float(key: str, *, min_inclusive: float | None = None, max_inclusive: float | None = None) -> None:
+        if key not in overrides:
+            return
+        try:
+            value = float(overrides.get(key))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"invalid_lgbm_ranker_override:{key}") from exc
+        if min_inclusive is not None and value < float(min_inclusive):
+            raise ValueError(f"invalid_lgbm_ranker_override_range:{key}")
+        if max_inclusive is not None and value > float(max_inclusive):
+            raise ValueError(f"invalid_lgbm_ranker_override_range:{key}")
+        normalized[key] = value
+
+    def _read_int(key: str, *, min_inclusive: int | None = None, allow_negative_one: bool = False) -> None:
+        if key not in overrides:
+            return
+        try:
+            value = int(overrides.get(key))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"invalid_lgbm_ranker_override:{key}") from exc
+        if allow_negative_one and value == -1:
+            normalized[key] = value
+            return
+        if min_inclusive is not None and value < int(min_inclusive):
+            raise ValueError(f"invalid_lgbm_ranker_override_range:{key}")
+        normalized[key] = value
+
+    _read_float("learning_rate", min_inclusive=1e-6, max_inclusive=1.0)
+    _read_int("num_leaves", min_inclusive=2)
+    _read_int("max_depth", min_inclusive=1, allow_negative_one=True)
+    _read_int("min_child_samples", min_inclusive=1)
+    _read_float("feature_fraction", min_inclusive=0.05, max_inclusive=1.0)
+
+    if "feature_fraction" in normalized:
+        params["colsample_bytree"] = float(normalized["feature_fraction"])
+    for key in ("learning_rate", "num_leaves", "max_depth", "min_child_samples"):
+        if key in normalized:
+            params[key] = normalized[key]
+    return params
 
 
 def _apply_lgbm_label_spec_overrides(
@@ -2361,6 +2421,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     max_date_yyyymmdd_override: str | None = None,
     feature_set_version_override: str | None = None,
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
+    lgbm_ranker_overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -2499,6 +2560,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         excluded_feature_groups=excluded_feature_groups,
         excluded_features=excluded_features,
         feature_scope_tracking=feature_scope_tracking,
+        lgbm_ranker_overrides=lgbm_ranker_overrides,
     )
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
@@ -3058,15 +3120,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "val_group_count": int(len(g_val)),
             }
         )
-        model = LGBMRanker(
-            objective="lambdarank",
-            n_estimators=400,
-            learning_rate=0.05,
-            num_leaves=63,
-            subsample=0.9,
-            colsample_bytree=0.9,
-            random_state=42,
-        )
+        model = LGBMRanker(**_resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides))
         model.fit(
             X_train,
             y_train,

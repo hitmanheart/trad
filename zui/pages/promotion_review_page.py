@@ -41,6 +41,25 @@ STOCK_SELECTOR_AUTO_PROMOTION_LAST = Path("runtime_data/stock_selector_auto_prom
 TRADING_PLAN_OFFLINE_EVAL_LAST = Path("runtime_data/trading_plan_offline_eval_last.json")
 REVIEW_ROOT = Path("runtime_data") / "review"
 
+_STATUS_LABELS: dict[str, str] = {
+    "ok": "正常",
+    "ready": "已就绪",
+    "success": "成功",
+    "completed": "已完成",
+    "pass": "通过",
+    "passed": "通过",
+    "fail": "失败",
+    "failed": "失败",
+    "warn": "需关注",
+    "warning": "需关注",
+    "pending": "等待中",
+    "pending_review": "等待人工审核",
+    "error": "错误",
+    "missing": "暂缺",
+    "unknown": "未知",
+    "partial": "部分完成",
+}
+
 
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
@@ -51,6 +70,18 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _status_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "暂缺"
+    return _STATUS_LABELS.get(text.lower(), text)
+
+
+def _text_or_dash(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "-"
 
 
 def _load_review_artifact_snapshot(
@@ -335,11 +366,11 @@ def _format_review_warning_line(item: dict[str, Any]) -> str:
     research_candidate = bool(item.get("research_candidate"))
     return (
         f"  - {str(item.get('summary') or '暂无摘要')}"
-        f"｜范围={str(item.get('scope') or 'scope=unknown')}"
-        f"｜来源={_humanize_cognitive_source_lane(source_lane)}"
-        f"｜性质={'研究候选' if research_candidate else '正式优先'}"
-        f"｜命中={int(item.get('hit_count') or 0)}"
-        + (f"｜最近={str(item.get('last_hit_date') or '')}" if str(item.get('last_hit_date') or '').strip() else "")
+        f"｜影响范围：{str(item.get('scope') or 'scope=unknown')}"
+        f"｜来源：{_humanize_cognitive_source_lane(source_lane)}"
+        f"｜性质：{'研究候选' if research_candidate else '正式优先'}"
+        f"｜命中次数：{int(item.get('hit_count') or 0)}"
+        + (f"｜最近命中：{str(item.get('last_hit_date') or '')}" if str(item.get('last_hit_date') or '').strip() else "")
     )
 
 
@@ -410,7 +441,7 @@ def _build_rl_attribution_trader_lines(
         label = _humanize_rl_root_cause_code(root_cause_code)
         line = f"  - {trader_type}：{label}"
         if next_focus:
-            line += f"｜下一步={next_focus}"
+            line += f"｜下一步：{next_focus}"
         lines.append(line)
     return lines
 
@@ -433,13 +464,13 @@ def _describe_cloud_review_scene(scene: str) -> str:
 def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) -> dict[str, Any]:
     case_bits: list[str] = []
     if str(cognitive_summary.get("as_of_date") or "").strip():
-        case_bits.append(f"as_of={str(cognitive_summary.get('as_of_date') or '')}")
+        case_bits.append(f"复盘日期={str(cognitive_summary.get('as_of_date') or '')}")
     if str(cognitive_summary.get("source_lane") or "").strip():
         lane = str(cognitive_summary.get("source_lane") or "")
-        case_bits.append(f"lane={_humanize_cognitive_source_lane(lane)}")
+        case_bits.append(f"来源链路={_humanize_cognitive_source_lane(lane)}")
         case_bits.append(f"性质={'研究候选' if lane in {'backfill', 'replay'} else '正式优先'}")
     if int(cognitive_summary.get("local_hypothesis_count") or 0) > 0:
-        case_bits.append(f"候选原因={int(cognitive_summary.get('local_hypothesis_count') or 0)}")
+        case_bits.append(f"候选原因数={int(cognitive_summary.get('local_hypothesis_count') or 0)}")
 
     hypothesis_codes = (
         cognitive_summary.get("local_hypothesis_codes")
@@ -486,7 +517,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         weight_label = f"{float(weight) * 100:.0f}%" if isinstance(weight, (int, float)) else "-"
         humanized = _humanize_rl_root_cause_code(code)
         if summary or humanized:
-            rl_priority_lines.append(f"  - {humanized}｜权重={weight_label}｜{summary or code}")
+            rl_priority_lines.append(f"  - {humanized}｜权重：{weight_label}｜{summary or code}")
     rl_trader_lines = _build_rl_attribution_trader_lines(
         priority_items=[item for item in rl_root_cause_priority if isinstance(item, dict)],
         by_trader=rl_by_trader,
@@ -502,14 +533,14 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     if governance_market_env_profile:
         if governance_market_env_feature_count is not None:
             governance_market_env_bits.append(
-                f"profile={governance_market_env_profile}/{int(governance_market_env_feature_count)}维"
+                f"特征画像={governance_market_env_profile}/{int(governance_market_env_feature_count)}维"
             )
         else:
-            governance_market_env_bits.append(f"profile={governance_market_env_profile}")
+            governance_market_env_bits.append(f"特征画像={governance_market_env_profile}")
     if governance_market_env_as_of:
-        governance_market_env_bits.append(f"as_of={governance_market_env_as_of}")
+        governance_market_env_bits.append(f"数据日期={governance_market_env_as_of}")
     if governance_market_env_model_version:
-        governance_market_env_bits.append(f"model={governance_market_env_model_version}")
+        governance_market_env_bits.append(f"模型版本={governance_market_env_model_version}")
 
     governance_metric_bits: list[str] = []
     semantic_agreement = cognitive_summary.get("governance_market_env_semantic_agreement_rate_mean")
@@ -579,9 +610,9 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
             "- 云端归因场景："
             + "；".join(
                 [
-                    f"scene={_humanize_cloud_review_scene(cloud_scene)}" if cloud_scene else "",
-                    f"evidence={cloud_evidence}" if cloud_evidence else "",
-                    f"window_end={cloud_window_end}" if cloud_window_end else "",
+                    f"场景={_humanize_cloud_review_scene(cloud_scene)}" if cloud_scene else "",
+                    f"证据等级={cloud_evidence}" if cloud_evidence else "",
+                    f"窗口终点={cloud_window_end}" if cloud_window_end else "",
                 ]
             ).strip("；")
             if cloud_scene or cloud_evidence or cloud_window_end
@@ -593,7 +624,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         if any(isinstance(item, dict) for item in cloud_attribution_breakdown[:3])
         else "",
         "cloud_attribution_lines": [
-            f"  - {str(item.get('summary') or item.get('code') or '')}｜weight={str(item.get('weight') or '-')}"
+            f"  - {str(item.get('summary') or item.get('code') or '')}｜权重={str(item.get('weight') or '-')}"
             for item in cloud_attribution_breakdown[:3]
             if isinstance(item, dict) and str(item.get("summary") or item.get("code") or "").strip()
         ],
@@ -626,8 +657,8 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         "governance_market_env_source_line": "- 数据来源："
         + "；".join(
             [
-                f"pointer={governance_market_env_pointer}" if governance_market_env_pointer else "",
-                f"generated_at={governance_market_env_generated_at}" if governance_market_env_generated_at else "",
+                f"指针文件={governance_market_env_pointer}" if governance_market_env_pointer else "",
+                f"生成时间={governance_market_env_generated_at}" if governance_market_env_generated_at else "",
             ]
         ).strip("；")
         if governance_market_env_pointer or governance_market_env_generated_at
@@ -647,8 +678,8 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         "distribution_phase5_summary_line": "- Phase 5 当前结论："
         + "；".join(
             [
-                f"status={phase5_status}" if phase5_status else "",
-                f"decision_hint={phase5_decision_hint}" if phase5_decision_hint else "",
+                f"状态={phase5_status}" if phase5_status else "",
+                f"决策提示={phase5_decision_hint}" if phase5_decision_hint else "",
                 phase5_summary_line,
             ]
         ).strip("；")
@@ -659,10 +690,10 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
             [
                 item
                 for item in [
-                    f"positive={phase5_positive_tracks}" if phase5_positive_tracks else "",
-                    f"blocker={phase5_blocker_tracks}" if phase5_blocker_tracks else "",
-                    f"caution={phase5_caution_tracks}" if phase5_caution_tracks else "",
-                    f"ready_for_manual_review={phase5_ready_tracks}" if phase5_ready_tracks else "",
+                    f"正向轨道={phase5_positive_tracks}" if phase5_positive_tracks else "",
+                    f"阻塞轨道={phase5_blocker_tracks}" if phase5_blocker_tracks else "",
+                    f"谨慎观察轨道={phase5_caution_tracks}" if phase5_caution_tracks else "",
+                    f"可进人工复核轨道={phase5_ready_tracks}" if phase5_ready_tracks else "",
                 ]
                 if item
             ]
@@ -685,17 +716,17 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
                     "- T轨 formal pre-review："
                     + "；".join(
                         [
-                            f"status={t_track_review_status}" if t_track_review_status else "",
-                            f"recommended={t_track_boundary}" if t_track_boundary else "",
-                            "formal_candidate_ready=true"
+                            f"状态={t_track_review_status}" if t_track_review_status else "",
+                            f"建议边界={t_track_boundary}" if t_track_boundary else "",
+                            "已满足正式候选=true"
                             if bool(cognitive_summary.get("governance_t_track_formal_candidate_ready"))
                             else "",
-                            "manual_signoff_required=true"
+                            "需要人工签收=true"
                             if bool(cognitive_summary.get("governance_t_track_manual_signoff_required"))
                             else "",
                             t_track_summary_line,
                             (
-                                "blocking_reasons=" + "、".join(t_track_blockers)
+                                "阻塞原因=" + "、".join(t_track_blockers)
                                 if t_track_blockers
                                 else ""
                             ),
@@ -715,17 +746,17 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
                     "- D轨 formal pre-review："
                     + "；".join(
                         [
-                            f"status={d_track_review_status}" if d_track_review_status else "",
-                            f"recommended={d_track_boundary}" if d_track_boundary else "",
-                            "ready_for_manual_formal_review=true"
+                            f"状态={d_track_review_status}" if d_track_review_status else "",
+                            f"建议边界={d_track_boundary}" if d_track_boundary else "",
+                            "可进人工正式复核=true"
                             if bool(cognitive_summary.get("governance_d_track_ready_for_manual_formal_review"))
                             else "",
-                            "manual_signoff_required=true"
+                            "需要人工签收=true"
                             if bool(cognitive_summary.get("governance_d_track_manual_signoff_required"))
                             else "",
                             d_track_summary_line,
                             (
-                                "blocking_reasons=" + "、".join(d_track_blockers)
+                                "阻塞原因=" + "、".join(d_track_blockers)
                                 if d_track_blockers
                                 else ""
                             ),
@@ -752,22 +783,22 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         "rl_attribution_next_focus_line": f"  - 下一步：{rl_next_focus}" if rl_next_focus else "",
         "rl_attribution_priority_header": "- RL 根因优先级：" if rl_priority_lines else "",
         "rl_attribution_priority_lines": rl_priority_lines,
-        "rl_attribution_trader_header": "- RL 按 trader 提示：" if rl_trader_lines else "",
+        "rl_attribution_trader_header": "- RL 按 Trader 提示：" if rl_trader_lines else "",
         "rl_attribution_trader_lines": rl_trader_lines,
         "source_caption": "",
     }
 
     path_bits = []
     if str(cognitive_summary.get("review_case_pack_path") or "").strip():
-        path_bits.append(f"case=`{str(cognitive_summary.get('review_case_pack_path') or '')}`")
+        path_bits.append(f"案卷=`{str(cognitive_summary.get('review_case_pack_path') or '')}`")
     if str(cognitive_summary.get("review_memory_path") or "").strip():
-        path_bits.append(f"memory=`{str(cognitive_summary.get('review_memory_path') or '')}`")
+        path_bits.append(f"长期记忆=`{str(cognitive_summary.get('review_memory_path') or '')}`")
     if str(cognitive_summary.get("strategy_quality_path") or "").strip():
-        path_bits.append(f"quality=`{str(cognitive_summary.get('strategy_quality_path') or '')}`")
+        path_bits.append(f"策略质量=`{str(cognitive_summary.get('strategy_quality_path') or '')}`")
     if str(cognitive_summary.get("cloud_review_path") or "").strip():
-        path_bits.append(f"cloud=`{str(cognitive_summary.get('cloud_review_path') or '')}`")
+        path_bits.append(f"云端归因=`{str(cognitive_summary.get('cloud_review_path') or '')}`")
     if str(cognitive_summary.get("rl_attribution_path") or "").strip():
-        path_bits.append(f"rl=`{str(cognitive_summary.get('rl_attribution_path') or '')}`")
+        path_bits.append(f"RL归因=`{str(cognitive_summary.get('rl_attribution_path') or '')}`")
     if path_bits:
         blocks["source_caption"] = "来源：" + "；".join(path_bits)
     return blocks
@@ -788,17 +819,21 @@ def _load_team_seat_feedback_review() -> dict[str, Any] | None:
 def _fmt_float(x: Any) -> str:
     try:
         if x is None:
-            return "N/A"
+            return "-"
         return f"{float(x):.4f}"
     except (TypeError, ValueError, OverflowError):
-        return "N/A"
+        return "-"
+
+
+def _yes_no_text(value: Any) -> str:
+    return "是" if bool(value) else "否"
 
 
 def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None) -> None:
     st.subheader("LGBM 自动晋级通知（已生效）")
     if not isinstance(payload, dict) or not payload:
         st.info("尚未生成 LGBM 自动晋级通知。")
-        st.caption(f"期望路径: `{STOCK_SELECTOR_AUTO_PROMOTION_LAST.as_posix()}`")
+        st.caption(f"期望文件：`{STOCK_SELECTOR_AUTO_PROMOTION_LAST.as_posix()}`")
         return
 
     decision = payload.get("decision") if isinstance(payload.get("decision"), dict) else {}
@@ -810,10 +845,10 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
     cleanup = payload.get("artifact_cleanup") if isinstance(payload.get("artifact_cleanup"), dict) else {}
 
     cols = st.columns(4)
-    cols[0].metric("status", str(payload.get("status") or "N/A"))
-    cols[1].metric("auto_adopted", str(bool(decision.get("auto_adopted"))))
-    cols[2].metric("version_after", str(decision.get("version_id_after") or current_after.get("version_id") or "N/A"))
-    cols[3].metric("recent_8w_days", str(recent_window.get("history_days_found") or 0))
+    cols[0].metric("通知状态", _status_text(payload.get("status")))
+    cols[1].metric("是否已自动采用", _yes_no_text(decision.get("auto_adopted")))
+    cols[2].metric("采用后版本", _text_or_dash(decision.get("version_id_after") or current_after.get("version_id")))
+    cols[3].metric("最近8周样本天数", str(recent_window.get("history_days_found") or 0))
 
     if notice.get("summary"):
         st.caption(str(notice.get("summary") or ""))
@@ -822,29 +857,29 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         st.write("- 版本变化：" + "、".join([str(x) for x in changed_fields if str(x).strip()]))
     st.write(
         "- 结构门禁："
-        f"required={len(gate.get('required_traders') or [])}，"
-        f"success={len(gate.get('successful_traders') or [])}，"
-        f"missing={len(gate.get('missing_traders') or [])}"
+        f"要求覆盖 Trader 数={len(gate.get('required_traders') or [])}，"
+        f"已成功={len(gate.get('successful_traders') or [])}，"
+        f"缺失={len(gate.get('missing_traders') or [])}"
     )
     if recent_window:
         st.caption(
             "最近 8 周上下文："
-            f"status={recent_window.get('status')}，"
-            f"days={recent_window.get('history_days_found')}，"
-            f"latest={recent_window.get('latest_history_as_of_date')}"
+            f"状态={_status_text(recent_window.get('status'))}，"
+            f"样本天数={recent_window.get('history_days_found')}，"
+            f"最新日期={recent_window.get('latest_history_as_of_date')}"
         )
     if cleanup:
         st.caption(
             "旧模型清理："
-            f"status={cleanup.get('status')}，"
-            f"deleted={len(cleanup.get('deleted_model_files') or [])}"
+            f"状态={_status_text(cleanup.get('status'))}，"
+            f"已删文件数={len(cleanup.get('deleted_model_files') or [])}"
         )
 
     item_id = stock_selector_auto_promotion_item_id(payload)
     acked = bool(is_acknowledged(item_id=item_id))
     ack_info = get_ack_info(item_id=item_id) or {}
     ack_at = str(ack_info.get("ack_at") or "").strip()
-    st.write(f"item_id: `{item_id}`")
+    st.write(f"记录ID：`{item_id}`")
     st.caption(format_ack_status_caption(acked=acked, ack_at=ack_at))
     note = st.text_input("备注(可选)-LGBM 自动晋级", value="", key="ack_note_stock_selector_auto_promotion")
     if st.button("记录 LGBM 自动晋级通知为已知悉", type="primary", use_container_width=True, key="ack_btn_stock_selector_auto_promotion"):
@@ -852,9 +887,9 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         if ok:
             st.success("已记录 LGBM 自动晋级通知为已知悉。")
         else:
-            st.error("写入知悉记录失败(请检查 runtime_data 是否可写)。")
+            st.error("写入知悉记录失败（请检查 runtime_data 是否可写）。")
 
-    with st.expander("查看 LGBM 自动晋级通知全文（facts-only）", expanded=False):
+    with st.expander("查看 LGBM 自动晋级通知全文（只读）", expanded=False):
         st.json(payload)
 
 
@@ -865,7 +900,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
 
     st.subheader("执行可交易性/成本（只读摘要）")
     st.caption(describe_execution_sanity_scope_caption())
-    status = str(ex.get("status") or "N/A")
+    status = str(ex.get("status") or "")
     summ = ex.get("summary") if isinstance(ex.get("summary"), dict) else {}
     orders_total = summ.get("orders_total")
     orders_rejected = summ.get("orders_rejected")
@@ -873,15 +908,15 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
 
     c1, c2, c3 = st.columns(3)
     with c1:
-        st.metric("execution_sanity", status)
+        st.metric("执行可交易性状态", _status_text(status))
     with c2:
-        st.metric("orders_total", str(orders_total) if orders_total is not None else "N/A")
+        st.metric("订单总数", str(orders_total) if orders_total is not None else "-")
     with c3:
-        st.metric("rejected / cash_partial", f"{orders_rejected or 0} / {cash_partial or 0}")
+        st.metric("拒单数 / 现金不足部分成交", f"{orders_rejected or 0} / {cash_partial or 0}")
 
-    if status == "fail":
+    if str(status).strip().lower() == "fail":
         st.warning("建议：先排查拒单原因/可交易性口径/成本模型，再考虑晋升（本页不自动切换）。")
-    elif status == "warn":
+    elif str(status).strip().lower() == "warn":
         st.info("提示：存在少量拒单，请重点关注拒单原因是否来自口径/数据/市场状态。")
 
     top_cat = summ.get("top_rejection_reason_categories") if isinstance(summ.get("top_rejection_reason_categories"), list) else []
@@ -907,18 +942,18 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
                 top_cat = humanize_rejection_reason_category(str(top_cats[0].get("key") or ""))
             rows.append(
                 {
-                    "trader": tt,
-                    "status": str(info.get("status") or "N/A"),
-                    "reason": str(info.get("reason") or ""),
-                    "orders_total": orders.get("total"),
-                    "rejected": orders.get("rejected"),
-                    "rejected_ratio": orders.get("rejected_ratio"),
-                    "cash_partial": orders.get("cash_constrained_partial_fill"),
-                    "top_reason": top_reason,
-                    "top_reason_category": top_cat,
-                    "turnover": cost.get("turnover"),
-                    "fees_total": cost.get("fees_total"),
-                    "slippage_cost_abs": cost.get("slippage_cost_abs"),
+                    "Trader": tt,
+                    "执行状态": _status_text(info.get("status")),
+                    "执行原因": str(info.get("reason") or ""),
+                    "订单总数": orders.get("total"),
+                    "拒单数": orders.get("rejected"),
+                    "拒单占比": orders.get("rejected_ratio"),
+                    "现金不足部分成交": orders.get("cash_constrained_partial_fill"),
+                    "主要拒单原因": top_reason,
+                    "主要拒单分类": top_cat,
+                    "换手率": cost.get("turnover"),
+                    "总费用": cost.get("fees_total"),
+                    "滑点成本": cost.get("slippage_cost_abs"),
                 }
             )
         if rows:
@@ -936,12 +971,12 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
         thr = calib.get("thresholds_current") if isinstance(calib.get("thresholds_current"), dict) else {}
         cc1, cc2, cc3 = st.columns(3)
         with cc1:
-            st.metric("reports_seen", str(obs.get("reports_seen") if obs else "N/A"))
+            st.metric("已观测报告数", str(obs.get("reports_seen") if obs else "-"))
         with cc2:
-            st.metric("samples_with_diag", str(obs.get("samples_with_execution_diagnostics") if obs else "N/A"))
+            st.metric("含执行诊断样本数", str(obs.get("samples_with_execution_diagnostics") if obs else "-"))
         with cc3:
             st.metric(
-                "thresholds",
+                "当前阈值",
                 f"ratio_fail={thr.get('rejected_ratio_fail')}, min_total={thr.get('min_total_orders_for_ratio')}",
             )
         top_cat2 = obs.get("top_rejection_reason_categories") if isinstance(obs.get("top_rejection_reason_categories"), list) else []
@@ -956,21 +991,21 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
     if not summary:
         return
 
-    st.subheader("统一评分（FitnessPolicy，monitoring-only）")
+    st.subheader("统一评分（FitnessPolicy，只读监控）")
     avg_ret = summary.get("avg_gov_minus_cand_ret")
     avg_fit = summary.get("avg_gov_minus_cand_fitness")
     c1, c2 = st.columns(2)
     with c1:
-        st.metric("avg_gov_minus_cand_ret", _fmt_float(avg_ret))
+        st.metric("平均收益差(governed-candidate)", _fmt_float(avg_ret))
     with c2:
-        st.metric("avg_gov_minus_cand_fitness", _fmt_float(avg_fit))
+        st.metric("平均评分差(governed-candidate)", _fmt_float(avg_fit))
 
     inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
     fp = inputs.get("fitness_policy") if isinstance(inputs.get("fitness_policy"), dict) else {}
     if fp:
         st.caption(
-            "fitness_policy（只读快照）: "
-            f"version={fp.get('policy_version_id')}, mode={fp.get('mode')}"
+            "统一评分策略(fitness_policy，只读快照): "
+            f"版本(version)={fp.get('policy_version_id')}, 模式(mode)={fp.get('mode')}"
         )
 
     rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
@@ -982,14 +1017,14 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
         if not isinstance(r, dict):
             continue
         view.append(
-            {
-                "trader_type": r.get("trader_type"),
-                "horizon_used": r.get("horizon_used"),
-                "gov_minus_cand_ret": r.get("gov_minus_cand_ret"),
-                "gov_minus_cand_fitness": r.get("gov_minus_cand_fitness"),
-                "reason": r.get("reason"),
-            }
-        )
+                {
+                    "Trader": r.get("trader_type"),
+                    "持有窗口": r.get("horizon_used"),
+                    "收益差(governed-candidate)": r.get("gov_minus_cand_ret"),
+                    "评分差(governed-candidate)": r.get("gov_minus_cand_fitness"),
+                    "原因": r.get("reason"),
+                }
+            )
     if view:
         st.caption("分 Trader 对照（只读）")
         st.dataframe(pd.DataFrame(view), use_container_width=True, hide_index=True)
@@ -1010,11 +1045,11 @@ class PromotionReviewPage(ZBasePage):
 
     def render_content(self) -> None:
         st.caption(
-            "说明：本页展示 TradingPlan 晋升/切换证据（facts-only），并记录人工 ack；"
-            "不在此处自动切换/不启用 enforce。"
+            "说明：本页展示 TradingPlan 晋升/切换证据（只读事实），并记录人工确认（ack）；"
+            "不在这里自动切换，也不会启用 enforce。"
         )
 
-        st.subheader("操作")
+        st.subheader("页面操作")
         if st.button("返回人工审核中心", use_container_width=True):
             st.session_state.current_page = "manual_review"
             st.rerun()
@@ -1023,7 +1058,7 @@ class PromotionReviewPage(ZBasePage):
         auto_promotion_payload = _read_json(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
         if payload is None:
             st.info("尚未生成晋升证据。")
-            st.caption(f"期望路径: `{Path(OUT_LAST).as_posix()}`")
+            st.caption(f"期望文件：`{Path(OUT_LAST).as_posix()}`")
             _render_stock_selector_auto_promotion_notice(auto_promotion_payload)
             return
 
@@ -1032,34 +1067,36 @@ class PromotionReviewPage(ZBasePage):
         st.subheader("摘要（只读）")
         cols = st.columns(3)
         rec = payload.get("recommendation") if isinstance(payload.get("recommendation"), dict) else {}
-        cols[0].metric("decision", str(rec.get("decision") or "N/A"))
-        cols[1].metric("status", str(rec.get("status") or "N/A"))
-        cols[2].metric("generated_at(UTC)", str(payload.get("generated_at") or "N/A"))
+        cols[0].metric("晋升建议", _text_or_dash(rec.get("decision")))
+        cols[1].metric("晋升状态", _status_text(rec.get("status")))
+        cols[2].metric("生成时间（UTC）", _text_or_dash(payload.get("generated_at")))
 
         if rec.get("reason"):
-            st.write(f"reason: `{rec.get('reason')}`")
+            st.write(f"建议原因：`{rec.get('reason')}`")
 
         inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
         pg = inputs.get("profitability_gate") if isinstance(inputs.get("profitability_gate"), dict) else {}
         if pg:
             st.caption(
-                "profitability_gate（只读阈值快照）: "
-                f"min_weeks={pg.get('min_weeks')}, horizons={pg.get('horizons')}, epsilon_ret={pg.get('epsilon_ret')}"
+                "赚钱门槛(profitability_gate，只读阈值快照): "
+                f"最少周数(min_weeks)={pg.get('min_weeks')}, "
+                f"窗口(horizons)={pg.get('horizons')}, "
+                f"最小收益差(epsilon_ret)={pg.get('epsilon_ret')}"
             )
         pg_obj = payload.get("profitability_gate") if isinstance(payload.get("profitability_gate"), dict) else {}
         if pg_obj:
             pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
             st.caption(
-                "profitability_gate（只读结果）: "
-                f"status={pg_obj.get('status')}, reason={pg_obj.get('reason')}, "
-                f"history_total={pg_inputs.get('history_reports_total')}, "
-                f"unique_window_ends={pg_inputs.get('history_reports_unique_window_ends')}"
+                "赚钱门槛(profitability_gate，只读结果): "
+                f"状态(status)={pg_obj.get('status')}，原因(reason)={pg_obj.get('reason')}，"
+                f"历史样本数(history_total)={pg_inputs.get('history_reports_total')}，"
+                f"去重窗口数(unique_window_ends)={pg_inputs.get('history_reports_unique_window_ends')}"
             )
         if "trader_evidence_complete" in inputs:
             missing = inputs.get("trader_evidence_missing_traders")
             st.caption(
-                "trader_evidence（只读完整性）: "
-                f"complete={inputs.get('trader_evidence_complete')}, missing={missing}"
+                "Trader 证据（只读完整性）: "
+                f"完整齐备(complete)={inputs.get('trader_evidence_complete')}，缺失席位(missing)={missing}"
             )
 
         _render_execution_sanity_summary(payload)
@@ -1067,14 +1104,14 @@ class PromotionReviewPage(ZBasePage):
         team_review = _load_team_seat_feedback_review()
         if isinstance(team_review, dict) and team_review:
             st.subheader("团队席位反馈（只读验收卡片）")
-            st.caption("这块用于辅助晋升/切换复核：最近一轮离线评估对应的团队计划里，哪些 trader 当天已受限、原因是什么。")
+            st.caption("这块用于辅助晋升/切换复核：最近一轮离线评估对应的团队计划里，哪些 Trader 当天已受限、原因是什么。")
             rows = team_review.get("trader_feedback_rows") if isinstance(team_review.get("trader_feedback_rows"), list) else []
             if rows:
                 st.dataframe(
                     pd.DataFrame([
                         {
-                            "trader": str(r.get("trader") or ""),
-                            "今日状态": str(r.get("status") or ""),
+                            "Trader": str(r.get("trader") or ""),
+                            "今日状态": _status_text(r.get("status")),
                             "限制原因": str(r.get("constraints") or ""),
                             "可动现金": str(r.get("deployable_cash") or ""),
                             "表现证据": str(r.get("performance") or ""),
@@ -1087,11 +1124,11 @@ class PromotionReviewPage(ZBasePage):
                 )
             action_rows = team_review.get("seat_state_action_rows") if isinstance(team_review.get("seat_state_action_rows"), list) else []
             if action_rows:
-                st.caption("这块补充回答：今天少买/不买，到底是 trader 自己过滤，还是席位预算/冻结在起作用。")
+                st.caption("这块补充回答：今天少买/不买，到底是 Trader 自己过滤，还是席位预算/冻结在起作用。")
                 st.dataframe(
                     pd.DataFrame([
                         {
-                            "trader": str(r.get("trader") or ""),
+                            "Trader": str(r.get("trader") or ""),
                             "今日动作结论": str(r.get("headline") or ""),
                             "动作摘要": str(r.get("summary_line") or ""),
                             "非买入主因": str(r.get("note") or ""),
@@ -1108,8 +1145,8 @@ class PromotionReviewPage(ZBasePage):
                 st.dataframe(
                     pd.DataFrame([
                         {
-                            "trader": str(r.get("trader") or ""),
-                            "今日状态": str(r.get("status") or ""),
+                            "Trader": str(r.get("trader") or ""),
+                            "今日状态": _status_text(r.get("status")),
                             "今日可批新增": str(r.get("approved_buying_power") or ""),
                             "可动现金": str(r.get("deployable_cash") or ""),
                             "已占用资本": str(r.get("committed_capital") or ""),
@@ -1137,7 +1174,7 @@ class PromotionReviewPage(ZBasePage):
             comparison_summary_line = str(team_review.get("seat_state_action_comparison_summary_line") or "").strip()
             alert_summary_line = str(team_review.get("seat_state_action_alert_summary_line") or "").strip()
             if comparison_rows:
-                st.caption("4 个 trader 并排对比：更适合快速看出谁偏保守、谁预算更紧。")
+                st.caption("4 个 Trader 并排对比：更适合快速看出谁偏保守、谁预算更紧。")
                 if comparison_summary_line:
                     st.write("- Held 动作对比：" + comparison_summary_line)
                 if alert_summary_line:
@@ -1164,10 +1201,10 @@ class PromotionReviewPage(ZBasePage):
                 st.caption("证据来源：" + evidence_status_line)
             order_policy_scope_summary = team_review.get("order_policy_scope_summary") if isinstance(team_review.get("order_policy_scope_summary"), dict) else {}
             if order_policy_scope_summary:
-                st.caption("这块补充回答：今天下单到底主要是 trader 自主，还是被全局护栏/覆盖改过。")
+                st.caption("这块补充回答：今天下单到底主要是 Trader 自主，还是被全局护栏/覆盖改过。")
                 bits = [
-                    f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
-                    f"global={int(order_policy_scope_summary.get('global_count') or 0)}",
+                    f"席位自主(seat)={int(order_policy_scope_summary.get('seat_count') or 0)}",
+                    f"全局覆盖(global)={int(order_policy_scope_summary.get('global_count') or 0)}",
                 ]
                 if int(order_policy_scope_summary.get('missing_count') or 0) > 0:
                     bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
@@ -1260,7 +1297,7 @@ class PromotionReviewPage(ZBasePage):
             if seat_state_summary_line:
                 st.caption("批准后席位状态口径：" + seat_state_summary_line)
             if team_review.get("window_end"):
-                st.caption(f"window_end: `{team_review.get('window_end')}`")
+                st.caption(f"评估窗口终点：`{team_review.get('window_end')}`")
 
         review_as_of_date = str(payload.get("window_end") or "").strip() or None
         review_case_pack = _load_review_case_pack_snapshot(as_of_date=review_as_of_date)
@@ -1288,13 +1325,13 @@ class PromotionReviewPage(ZBasePage):
         else:
             cc1, cc2, cc3, cc4 = st.columns(4)
             with cc1:
-                st.metric("案卷ID", str(cognitive_summary.get("case_id") or "N/A"))
+                st.metric("案卷ID", _text_or_dash(cognitive_summary.get("case_id")))
             with cc2:
                 st.metric("活跃经验提醒", int(cognitive_summary.get("warning_count") or 0))
             with cc3:
-                st.metric("当前首要修复点", str(cognitive_summary.get("primary_focus_code") or "N/A"))
+                st.metric("当前首要修复点", _text_or_dash(cognitive_summary.get("primary_focus_code")))
             with cc4:
-                st.metric("云端结论等级", str(cognitive_summary.get("cloud_guard_grade") or "N/A"))
+                st.metric("云端结论等级", _text_or_dash(cognitive_summary.get("cloud_guard_grade")))
             display_blocks = _build_review_cognitive_display_blocks(cognitive_summary)
             if str(display_blocks.get("lane_priority_line") or "").strip():
                 st.write(str(display_blocks.get("lane_priority_line") or ""))
@@ -1368,11 +1405,11 @@ class PromotionReviewPage(ZBasePage):
         pae = _read_json(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
         c5 = st.columns(1)[0]
         with c5:
-            st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+            st.metric("Paper 自动进化状态", _status_text(pae.get("status")))
             if pae.get("window_end"):
-                st.caption(f"window_end: `{pae.get('window_end')}`")
+                st.caption(f"窗口终点：`{pae.get('window_end')}`")
 
-        with st.expander("查看 paper 回执全文（facts-only）", expanded=False):
+        with st.expander("查看 Paper 回执全文（只读）", expanded=False):
             st.write(
                 {
                     "paper_auto_evolution_last": str(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"),
@@ -1381,18 +1418,18 @@ class PromotionReviewPage(ZBasePage):
             if pae:
                 st.json(pae)
 
-        st.subheader("证据正文(只读)")
+        st.subheader("证据正文（只读 JSON）")
         st.json(payload)
 
-        st.subheader("人工确认(ack)")
-        st.write("ack 只记录“人已审核/已知悉”，不会触发任何自动切换或晋升。")
+        st.subheader("人工确认（ack）")
+        st.write("人工确认只记录“人已审核 / 已知悉”，不会触发任何自动切换或晋升。")
 
         c1, c2 = st.columns(2)
         with c1:
             acked = bool(is_acknowledged(item_id=item_id))
             ack_info = get_ack_info(item_id=item_id) or {}
             ack_at = str(ack_info.get("ack_at") or "").strip()
-            st.write(f"主线晋升证据 item_id: `{item_id}`")
+            st.write(f"主线晋升证据记录ID：`{item_id}`")
             st.write(format_ack_status_caption(acked=acked, ack_at=ack_at))
             note = st.text_input("备注(可选)-主线", value="", key="ack_note_promotion_main")
             if st.button("记录主线为已审核", type="primary", use_container_width=True, key="ack_btn_promotion_main"):
@@ -1400,7 +1437,7 @@ class PromotionReviewPage(ZBasePage):
                 if ok:
                     st.success("已记录主线审核确认。")
                 else:
-                    st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
+                    st.error("写入审核确认失败（请检查 runtime_data 是否可写）。")
 
         with c2:
             st.info("本次仅保留主线晋升证据审核。")
@@ -1421,9 +1458,9 @@ class PromotionReviewPage(ZBasePage):
                 acked_pae = bool(is_acknowledged(item_id=pae_item_id))
                 ack_info_pae = get_ack_info(item_id=pae_item_id) or {}
                 ack_at_pae = str(ack_info_pae.get("ack_at") or "").strip()
-                st.write(f"item_id: `{pae_item_id}`")
+                st.write(f"记录ID：`{pae_item_id}`")
                 st.caption(format_ack_status_caption(acked=acked_pae, ack_at=ack_at_pae))
-                st.caption(f"事实文件: `{PAPER_AUTO_EVOLUTION_LAST.as_posix()}`")
+                st.caption(f"来源文件：`{PAPER_AUTO_EVOLUTION_LAST.as_posix()}`")
                 note_pae = st.text_input("备注(可选)-Paper 自动进化", value="", key="ack_note_paper_auto_evolution")
                 if st.button(
                     "记录 Paper 自动进化为已审核",
@@ -1435,7 +1472,7 @@ class PromotionReviewPage(ZBasePage):
                     if ok:
                         st.success("已记录 Paper 自动进化审核确认。")
                     else:
-                        st.error("写入审核确认失败(请检查 runtime_data 是否可写)。")
+                        st.error("写入审核确认失败（请检查 runtime_data 是否可写）。")
             else:
                 st.info("当前没有待审核的 Paper 自动进化建议（或尚未生成）。")
         else:

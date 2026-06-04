@@ -1,9 +1,7 @@
-"""Alert Center Page (facts-only).
-
-Notes:
-- This page must NOT show demo/mock alerts.
-- It aggregates existing SSOT/artifacts for now (Plan A). A future Plan B will
-  migrate to a unified alert SSOT and remove aggregation glue.
+"""\
+文件路径：zui/pages/alert_center_page_v2.py
+文件名：alert_center_page_v2.py
+文件职责：告警中心页面，只读展示已有告警事实与证据，不生成演示数据。
 """
 
 from __future__ import annotations
@@ -18,6 +16,22 @@ from zui.services.alert_ssot_data_service import load_alert_facts
 
 logger = get_logger(__name__)
 
+_ALERT_LEVEL_LABELS: dict[str, str] = {
+    "error": "错误",
+    "warning": "警告",
+    "info": "提示",
+}
+
+
+def _humanize_alert_level(level: Any) -> str:
+    text = str(level or "").strip().lower()
+    return _ALERT_LEVEL_LABELS.get(text, text or "未知")
+
+
+def _text_or_dash(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "-"
+
 
 class AlertCenterPageV2(BasePage):
     def __init__(self, metadata: dict[str, Any] | None = None) -> None:
@@ -28,7 +42,7 @@ class AlertCenterPageV2(BasePage):
         return {
             "page_name": "alert_center",
             "page_title": "\u544a\u8b66\u4e2d\u5fc3",
-            "description": "\u7cfb\u7edf\u544a\u8b66\u76d1\u63a7\u4e0e\u5b9a\u4f4d\uff08facts-only\uff09",
+            "description": "\u7cfb\u7edf\u544a\u8b66\u76d1\u63a7\u4e0e\u5b9a\u4f4d\uff08\u53ea\u8bfb\u4e8b\u5b9e\uff09",
             "version": "2.0.0",
         }
 
@@ -87,8 +101,8 @@ class AlertCenterPageV2(BasePage):
 
         meta = snap.get("meta") if isinstance(snap, dict) else None
         if isinstance(meta, dict):
-            st.write(
-                f"\u5feb\u7167\u751f\u6210\u65f6\u95f4\uff1a{meta.get('generated_at')} \uff1b\u7a97\u53e3\uff1a{meta.get('window_hours')}h"
+            st.caption(
+                f"快照生成时间：{_text_or_dash(meta.get('generated_at'))}；回看窗口：{_text_or_dash(meta.get('window_hours'))} 小时"
             )
 
         alerts = snap.get("alerts") if isinstance(snap, dict) else None
@@ -112,7 +126,7 @@ class AlertCenterPageV2(BasePage):
         st.markdown("---")
 
         if alerts:
-            st.subheader("关键告警（facts-only）")
+            st.subheader("关键告警（只读事实）")
             for a in alerts[:50]:
                 if not isinstance(a, dict):
                     continue
@@ -122,7 +136,7 @@ class AlertCenterPageV2(BasePage):
                 src = str(a.get("source") or "")
                 ts = a.get("event_time")
 
-                header = f"[{level.upper()}] {title}"
+                header = f"{_humanize_alert_level(level)}｜{title or '未命名告警'}"
                 if level == "error":
                     st.error(header)
                 elif level == "warning":
@@ -131,17 +145,20 @@ class AlertCenterPageV2(BasePage):
                     st.info(header)
 
                 st.write(msg)
-                st.write(f"source={src}" + (f" | event_time={ts}" if ts else ""))
+                st.caption(
+                    f"来源模块：{_text_or_dash(src)}"
+                    + (f"｜事件时间：{_text_or_dash(ts)}" if ts else "")
+                )
                 ev = a.get("evidence")
                 if isinstance(ev, dict) and ev:
-                    with st.expander("\u67e5\u770b\u8bc1\u636e\uff08evidence\uff09", expanded=False):
+                    with st.expander("查看证据详情（只读）", expanded=False):
                         st.json(ev)
                 st.markdown("---")
         else:
             st.success("\u2705 \u5f53\u524d\u7a97\u53e3\u5185\u672a\u53d1\u73b0\u5931\u8d25/\u5f02\u5e38\u8bb0\u5f55\uff08\u4ee5\u73b0\u6709\u4e8b\u5b9e\u6765\u6e90\u4e3a\u51c6\uff09\u3002")
 
         st.subheader("原始事实（SSOT 文件）")
-        st.write("\u8be5\u9875\u4ec5\u4ece runtime_data/alerts \u8bfb\u53d6\u4e8b\u5b9e\u6587\u4ef6\uff0c\u4e0d\u76f4\u63a5\u805a\u5408\u5176\u4ed6\u76ee\u5f55\u6216\u63a2\u6d3b\u3002")
+        st.caption("这里仅展示 `runtime_data/alerts` 里的落盘事实，便于核对来源文件与事件时间。")
         if alerts:
             rows = []
             for a in alerts[:100]:
@@ -149,11 +166,11 @@ class AlertCenterPageV2(BasePage):
                     continue
                 rows.append(
                     {
-                        "level": a.get("level"),
-                        "source": a.get("source"),
-                        "event_time_utc": a.get("event_time_utc"),
-                        "title": a.get("title"),
-                        "_ssot_path": a.get("_ssot_path"),
+                        "告警级别": _humanize_alert_level(a.get("level")),
+                        "来源模块": _text_or_dash(a.get("source")),
+                        "事件时间（UTC）": _text_or_dash(a.get("event_time_utc")),
+                        "标题": _text_or_dash(a.get("title")),
+                        "来源文件": _text_or_dash(a.get("_ssot_path")),
                     }
                 )
             if rows:

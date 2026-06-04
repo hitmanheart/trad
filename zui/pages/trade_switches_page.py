@@ -88,7 +88,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             switch_id="trading_plan_generation.market_env_weight_policy_mode",
             current_value=str(_v("trading_plan_generation.market_env_weight_policy_mode", "shadow")),
             configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_mode"),
-            effect="是否将“市场环境→trader权重策略”应用到 default/team 的信号融合：off=不用；shadow=只记录诊断不改行为；apply=会影响默认团队计划的融合权重，但不直接等于最终仓位/席位预算",
+            effect="是否将“市场环境→Trader 权重策略”应用到 default/team 的信号融合：off=不用；shadow=只记录诊断不改行为；apply=会影响默认团队计划的融合权重，但不直接等于最终仓位/席位预算",
             notes="当前生产固定路线=apply；off/shadow 仅保留给离线回放/测试对照。已内置门禁：样本不足/过旧会自动 no-op；仍建议周度治理报告关注长期是否变差。",
         )
     )
@@ -155,7 +155,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             switch_id="stock_selector.lgbm_ranker_enabled",
             current_value=str(_v("stock_selector.lgbm_ranker_enabled", False)),
             configured=_has_key(raw_cfg, "stock_selector.lgbm_ranker_enabled"),
-            effect="选股是否启用 LGBM Ranker（会影响 stock_selection_snapshot 与下游 trader 的候选输入）",
+            effect="选股是否启用 LGBM Ranker（会影响 stock_selection_snapshot 与下游 Trader 的候选输入）",
             notes="选股对比/冻结由 fix-xuangu-2/3 管理；不作为交易计划生产运行时开关，此处只展示当前配置。",
         )
     )
@@ -243,12 +243,54 @@ def _humanize_runtime_status(status: Any) -> str:
         "ready": "已就绪",
         "success": "成功",
         "completed": "已完成",
+        "applied": "已应用",
+        "apply": "已应用",
+        "pass": "通过",
+        "passed": "通过",
+        "skip": "已跳过",
+        "skipped": "已跳过",
+        "noop": "未生效（保持原样）",
+        "blocked": "被阻止",
+        "warning": "需关注",
         "missing": "缺失",
         "failed": "失败",
         "error": "错误",
     }
     text = str(status or "").strip()
     return mapping.get(text, text or "未知")
+
+
+def _humanize_team_scope(scope: Any) -> str:
+    mapping = {
+        "default_team": "默认团队计划",
+        "default": "默认团队计划",
+        "team": "团队计划",
+        "formal_team": "正式团队计划",
+    }
+    text = str(scope or "").strip()
+    return mapping.get(text, text or "-")
+
+
+def _humanize_weights_source_mode(mode: Any) -> str:
+    mapping = {
+        "offline_eval_applied": "离线评估权重已接入",
+        "market_env_policy": "市场环境权重策略",
+        "static": "固定权重",
+        "fallback": "回退权重",
+        "default": "默认权重",
+    }
+    text = str(mode or "").strip()
+    return mapping.get(text, text or "-")
+
+
+def _humanize_market_env_mode(mode: Any) -> str:
+    mapping = {
+        "apply": "正式应用",
+        "shadow": "只记诊断，不改计划",
+        "off": "关闭",
+    }
+    text = str(mode or "").strip()
+    return mapping.get(text, text or "-")
 
 
 def _build_runtime_fact_rows(
@@ -265,7 +307,7 @@ def _build_runtime_fact_rows(
                 "状态": _humanize_runtime_status(policy.get("status")),
                 "关键日期/窗口": str(policy.get("window_end_latest") or policy.get("window_end") or "-"),
                 "生成时间": str(policy.get("generated_at") or "-"),
-                "人话说明": "市场环境对各 trader 融合权重的建议来源；过旧或样本不足时应自动 no-op。",
+                "人话说明": "市场环境对各 Trader 融合权重的建议来源；过旧或样本不足时应自动 no-op。",
                 "SSOT": "runtime_data/market_env_trader_weight_policy_last.json",
             }
         )
@@ -354,9 +396,9 @@ def _build_default_plan_readable_snapshot(
         },
         {
             "项目": "计划状态",
-            "当前事实": _humanize_plan_status(status_raw),
-            "人话说明": f"原始状态码：{status_raw or '-'}。",
-        },
+                "当前事实": _humanize_plan_status(status_raw),
+                "人话说明": f"原始状态码：{status_raw or '-'}。",
+            },
         {
             "项目": "订单数量",
             "当前事实": f"{len([row for row in orders if isinstance(row, dict)])} 条",
@@ -369,23 +411,23 @@ def _build_default_plan_readable_snapshot(
         },
         {
             "项目": "Team Gate 作用范围",
-            "当前事实": str(team_gate.get("scope") or "-"),
-            "人话说明": "Team Gate 主要约束团队席位/融合口径，不等同于最终收益保证。",
+            "当前事实": _humanize_team_scope(team_gate.get("scope")),
+            "人话说明": f"Team Gate 主要约束团队席位和信号融合口径；原始字段：{team_gate.get('scope') or '-'}。",
         },
         {
             "项目": "权重来源模式",
-            "当前事实": str(team_gate.get("weights_source_mode") or "-"),
-            "人话说明": "说明本次正式团队计划融合权重的主来源；offline_eval_applied 表示来自离线评估权重。",
+            "当前事实": _humanize_weights_source_mode(team_gate.get("weights_source_mode")),
+            "人话说明": f"说明本次正式团队计划融合权重的主来源；原始字段：{team_gate.get('weights_source_mode') or '-'}。",
         },
         {
             "项目": "Trader 权重",
             "当前事实": weights_text,
-            "人话说明": "各 trader 在正式团队计划信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
+            "人话说明": "各 Trader 在正式团队计划信号融合中的相对权重；当前权重先由离线评估表现生成，再做平滑和单次变化上限约束。",
         },
         {
             "项目": "Trade Gate",
-            "当前事实": str(trade_gate.get("status") or trade_gate.get("decision") or "-"),
-            "人话说明": "交易执行前的门禁状态；缺失表示当前计划未提供该摘要字段。",
+            "当前事实": _humanize_runtime_status(trade_gate.get("status") or trade_gate.get("decision")),
+            "人话说明": f"交易执行前的门禁状态；原始字段：{trade_gate.get('status') or trade_gate.get('decision') or '-'}。",
         },
     ]
     market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
@@ -396,8 +438,11 @@ def _build_default_plan_readable_snapshot(
         summary_rows.append(
             {
                 "项目": "MarketEnv 是否改权重",
-                "当前事实": f"mode={mode}；status={status}",
-                "人话说明": f"MarketEnv 权重策略当前只在 apply 且门禁通过时才会改权重；本次原因：{reason}。",
+                "当前事实": f"{_humanize_market_env_mode(mode)}；{_humanize_runtime_status(status)}",
+                "人话说明": (
+                    "MarketEnv 权重策略只有在正式应用且门禁通过时才会改权重；"
+                    f"原始字段：mode={mode or '-'}，status={status or '-'}；本次原因：{reason}。"
+                ),
             }
         )
 
@@ -465,10 +510,10 @@ class TradeSwitchesPage(ZBasePage):
         df = pd.DataFrame(
             [
                 {
-                    "开关ID": r.switch_id,
+                    "配置路径（底层字段）": r.switch_id,
                     "当前值": r.current_value,
                     "是否显式配置": "是" if r.configured else "否（使用默认值）",
-                    "影响（易懂）": r.effect,
+                    "作用范围（人话）": r.effect,
                     "备注/风险": r.notes,
                 }
                 for r in rows

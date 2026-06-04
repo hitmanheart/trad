@@ -51,9 +51,8 @@ class EvolutionVisualizationType(Enum):
 
     FITNESS_TREND = "fitness_trend"  # 适应度趋势图
     GENERATION_COMPARISON = "generation_comparison"  # 代际对比
-    TRIBE_PERFORMANCE = "tribe_performance"  # 部落性能对比
+    TRIBE_PERFORMANCE = "tribe_performance"  # Trader 性能对比
     CONVERGENCE_ANALYSIS = "convergence_analysis"  # 收敛分析
-    DIVERSITY_TRACKING = "diversity_tracking"  # 多样性追踪
 
 
 class EvolutionTimeRange(Enum, metaclass=EvolutionTimeRangeMeta):
@@ -114,7 +113,7 @@ class EvolutionGenerationRecord:
 
 @dataclass
 class EvolutionTribeKPI:
-    """部落KPI数据"""
+    """Trader KPI 数据"""
 
     trader_type: str
     avg_fitness: float
@@ -206,7 +205,7 @@ class EvolutionDataAdapterProtocol(Protocol):
         ...
 
     def get_tribe_kpis(self) -> list[EvolutionTribeKPI]:
-        """获取部落KPI"""
+        """获取 Trader KPI"""
         ...
 
     def get_summary_stats(self) -> EvolutionSummaryStats:
@@ -219,14 +218,6 @@ class EvolutionDataAdapterProtocol(Protocol):
         generations: int = 50,
     ) -> pd.DataFrame:
         """获取适应度趋势数据"""
-        ...
-
-    def get_diversity_tracking_data(
-        self,
-        generations: int = 50,
-        trader_types: list[TraderType] | None = None,
-    ) -> pd.DataFrame:
-        """获取多样性追踪数据"""
         ...
 
 
@@ -254,7 +245,7 @@ class EvolutionVisualizationComponentProtocol(Protocol):
         kpis: list[EvolutionTribeKPI],
         config: dict[str, Any],
     ) -> Any:
-        """渲染部落性能雷达图"""
+        """渲染 Trader 性能雷达图"""
         ...
 
     def render_convergence_analysis(
@@ -263,14 +254,6 @@ class EvolutionVisualizationComponentProtocol(Protocol):
         config: dict[str, Any],
     ) -> Any:
         """渲染收敛分析图"""
-        ...
-
-    def render_diversity_tracking(
-        self,
-        data: pd.DataFrame,
-        config: dict[str, Any],
-    ) -> Any:
-        """渲染多样性追踪图"""
         ...
 
 
@@ -286,7 +269,7 @@ class EvolutionMonitoringPageProtocol(Protocol):
         ...
 
     def render_tribe_comparison(self) -> None:
-        """渲染部落对比"""
+        """渲染 Trader 对比"""
         ...
 
     def render_historical_trends(self) -> None:
@@ -435,16 +418,5 @@ EVOLUTION_VISUALIZATION_CONFIGS = {
         "secondary_metrics": ["diversity_index", "novelty_score"],
         "dual_y_axis": True,
         "trend_lines": True,
-    },
-    EvolutionVisualizationType.DIVERSITY_TRACKING: {
-        "chart_type": "multi_line",
-        "x_axis": "generation",
-        "y_axis": ["diversity_index", "novelty_score", "population_variance"],
-        "color_scheme": "plasma",
-        "show_markers": True,
-        "smooth_line": True,
-        "annotations": ["diversity_peaks", "convergence_warnings"],
-        "dual_y_axis": False,
-        "normalize_metrics": True,
     },
 }

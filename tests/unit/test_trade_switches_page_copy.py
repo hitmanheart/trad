@@ -73,9 +73,13 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
     assert "正式团队计划日期" in next(row for row in summary if row["项目"] == "计划日期")["人话说明"]
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
     assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
-    assert "离线评估" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "市场环境权重策略"
+    assert "原始字段：market_env_policy" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    assert next(row for row in summary if row["项目"] == "Team Gate 作用范围")["当前事实"] == "默认团队计划"
+    assert next(row for row in summary if row["项目"] == "Trade Gate")["当前事实"] == "通过"
     market_env_row = next(row for row in summary if row["项目"] == "MarketEnv 是否改权重")
-    assert market_env_row["当前事实"] == "mode=shadow；status=skipped"
+    assert market_env_row["当前事实"] == "只记诊断，不改计划；已跳过"
+    assert "mode=shadow" in market_env_row["人话说明"]
     assert "market_env_low_confidence_noop" in market_env_row["人话说明"]
     assert out["order_rows"][0]["股票代码"] == "000001.SZ"
     assert out["order_rows"][0]["股票名称"] == "平安银行"

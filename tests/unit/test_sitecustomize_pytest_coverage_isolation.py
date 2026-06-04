@@ -23,7 +23,16 @@ def test_sitecustomize_builds_unique_pytest_coverage_file(tmp_path: Path) -> Non
     path1 = sitecustomize._build_pytest_coverage_file(tmp_path, pid=123, host="host-1")
     path2 = sitecustomize._build_pytest_coverage_file(tmp_path, pid=123, host="host-1")
 
-    assert path1.parent == tmp_path / "reports" / "coverage"
+    assert path1.parent == sitecustomize._default_pytest_coverage_dir(tmp_path)
     assert path1.name.startswith(".coverage.pytest.host-1.pid123.")
     assert path2.name.startswith(".coverage.pytest.host-1.pid123.")
     assert path1 != path2
+
+
+def test_sitecustomize_default_pytest_coverage_dir_uses_tmp_inside_docker(tmp_path: Path) -> None:
+    import sitecustomize
+
+    assert sitecustomize._default_pytest_coverage_dir(tmp_path, in_docker=True) == Path("/tmp/trad_coverage")
+    assert sitecustomize._default_pytest_coverage_dir(tmp_path, in_docker=False) == (
+        tmp_path / "reports" / "coverage"
+    )

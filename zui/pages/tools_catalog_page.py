@@ -16,10 +16,52 @@ from zui.services.system_tools_data_service import (
     get_tools_readme_snapshot,
 )
 
+_STATUS_LABELS: dict[str, str] = {
+    "missing": "缺失",
+    "ready": "就绪",
+    "completed": "已完成",
+    "success": "成功",
+    "error": "错误",
+    "failed": "失败",
+    "unknown": "未知",
+}
+
+_REPLAY_MODE_LABELS: dict[str, str] = {
+    "historical_artifacts_only": "历史原始工件直读",
+    "rebuild_missing_artifacts": "只补缺失工件后重放",
+    "rebuild_all_with_current_incumbents": "按当前正式主链整段重放",
+}
+
+_WINDOW_SAMPLING_LABELS: dict[str, str] = {
+    "latest_only": "每段只取最新窗口",
+    "weekly": "按周抽样窗口",
+}
+
 
 def _compact_value(value: object, *, default: str = "未知") -> str:
     text = str(value or "").strip()
     return text or default
+
+
+def _humanize_status(value: object) -> str:
+    key = str(value or "").strip().lower()
+    if not key:
+        return "未知"
+    return _STATUS_LABELS.get(key, str(value))
+
+
+def _humanize_replay_mode(value: object) -> str:
+    key = str(value or "").strip()
+    if not key:
+        return "未知"
+    return _REPLAY_MODE_LABELS.get(key, key)
+
+
+def _humanize_window_sampling(value: object) -> str:
+    key = str(value or "").strip()
+    if not key:
+        return "未知"
+    return _WINDOW_SAMPLING_LABELS.get(key, key)
 
 
 class ToolsCatalogPage(ZBasePage):
@@ -55,18 +97,19 @@ class ToolsCatalogPage(ZBasePage):
 
         c1, c2, c3, c4 = st.columns(4)
         with c1:
-            st.metric("状态", status)
+            st.metric("状态", _humanize_status(status))
         with c2:
-            st.metric("窗口采样", _compact_value(request.get("window_sampling")))
+            st.metric("窗口采样", _humanize_window_sampling(request.get("window_sampling")))
         with c3:
-            st.metric("耗时(秒)", _compact_value(last_payload.get("duration_seconds")))
+            st.metric("耗时（秒）", _compact_value(last_payload.get("duration_seconds")))
         with c4:
-            st.metric("Resume命中", str(int(replay.get("resume_hits") or 0)))
+            st.metric("断点续跑命中", str(int(replay.get("resume_hits") or 0)))
 
-        replay_mode = _compact_value(request.get("replay_mode"))
+        replay_mode = _humanize_replay_mode(request.get("replay_mode"))
         start_date = _compact_value(request.get("start_date"))
         end_date = _compact_value(request.get("end_date"))
-        st.caption(f"模式：`{replay_mode}` ｜ 时间范围：`{start_date}` → `{end_date}`")
+        st.caption(f"回放模式：`{replay_mode}`；时间范围：`{start_date}` → `{end_date}`")
+        st.write("这块是快捷读板：不用进入回放页，也能先看最近一次生产对齐回放是不是成功、跑了多长、是不是命中过断点续跑。")
 
         result_path = str(artifacts.get("history") or view.get("last_path") or "").strip()
         if result_path:
@@ -94,11 +137,11 @@ class ToolsCatalogPage(ZBasePage):
         status = str(snapshot.get("status") or "")
         m1, m2, m3 = st.columns(3)
         with m1:
-            st.metric("工具目录状态", _compact_value(status))
+            st.metric("工具目录状态", _humanize_status(status))
         with m2:
             st.metric("来源文件", "tools/readme-tools.md" if snapshot.get("path") else "未知")
         with m3:
-            st.metric("最近修改(UTC)", _compact_value(snapshot.get("last_modified_utc")))
+            st.metric("最近修改时间（UTC）", _compact_value(snapshot.get("last_modified_utc")))
 
         source_path = str(snapshot.get("path") or "").strip()
         if source_path:

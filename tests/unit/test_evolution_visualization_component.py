@@ -97,7 +97,7 @@ class TestEvolutionVisualizationComponent:
             mock_plotly_chart.assert_called_once()
 
     def test_render_tribe_performance_chart(self, component):
-        """测试渲染部落性能图表"""
+        """测试渲染 Trader 性能图表"""
         # 使用实际存在的方法 render_tribe_performance_comparison
         with (
             patch("streamlit.plotly_chart"),
@@ -153,8 +153,7 @@ class TestEvolutionVisualizationComponent:
             mock_plotly_chart.assert_called_once()
 
     def test_create_tribe_performance_figure(self, component):
-        """测试创建部落性能图形 - 改为测试实际存在的方法"""
-        # 使用实际存在的方法 render_diversity_tracking
+        """测试创建 Trader 性能图形 - 改为测试实际存在的方法"""
         with (
             patch("streamlit.plotly_chart"),
             patch("streamlit.subheader"),
@@ -164,7 +163,7 @@ class TestEvolutionVisualizationComponent:
             component.evolution_monitor = None
 
             # 调用实际存在的方法
-            component.render_diversity_tracking(generations=10, diversity_metrics=["fitness_std"])
+            component.render_tribe_performance_comparison()
 
             # 验证调用了warning方法（因为evolution_monitor为None）
             mock_warning.assert_called_once_with("未找到进化监控器数据")
@@ -210,6 +209,35 @@ class TestEvolutionVisualizationComponent:
 
             # 验证调用了columns
             mock_columns.assert_called_once()
+
+    def test_get_convergence_data_builds_expected_columns_from_raw_fitness_history(self, component):
+        """收敛分析应从原始适应度历史聚合出收敛统计列，而不是直接返回原始表。"""
+
+        class _StubMonitor:
+            def get_fitness_history(self):  # noqa: ANN201
+                return pd.DataFrame(
+                    {
+                        "generation": [1, 2, 3, 1, 2, 3],
+                        "trader_type": ["stable", "stable", "stable", "trend", "trend", "trend"],
+                        "fitness": [0.1, 0.2, 0.3, 0.4, 0.35, 0.5],
+                    }
+                )
+
+        component.evolution_monitor = _StubMonitor()
+
+        out = component._get_convergence_data(trader_type=None, analysis_window=2)
+
+        assert not out.empty
+        assert {
+            "generation",
+            "trader_type",
+            "avg_fitness",
+            "fitness_variance",
+            "improvement_rate",
+            "convergence_score",
+        }.issubset(set(out.columns))
+        assert "fitness" not in out.columns
+        assert set(out["trader_type"].tolist()) == {"stable", "trend"}
 
     def test_render_data_quality_indicator(self, component):
         """测试渲染数据质量指示器 - 改为测试实际存在的方法"""
@@ -442,7 +470,7 @@ class TestEvolutionVisualizationComponent:
         colors = component.evolution_colors
         assert len(colors) > 0
 
-        # 测试部落颜色映射
+        # 测试 Trader 颜色映射
         tribe_colors = component.tribe_colors
         assert len(tribe_colors) > 0
 

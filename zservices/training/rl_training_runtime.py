@@ -153,6 +153,7 @@ from zservices.training.rl_training_runtime_finalization import (
     _write_training_run_manifest as _finalization_write_training_run_manifest,
 )
 from zservices.training.rl_training_runtime_incumbent import (
+    _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
@@ -5046,6 +5047,11 @@ def run_scheduled_trader_rl_training_job(
             "continue_stage1_scale": float(continue_stage1_scale),
             "continue_stage2_scale": float(continue_stage2_scale),
         }
+        fallback_incumbent_guard = _incumbent_evaluate_fallback_incumbent_continue_guard(
+            meta=meta,
+            incumbent_source=str(incumbent_source),
+            disable_incumbent_continue=bool(disable_incumbent_continue),
+        )
         stable_shadow_reset_guard = {
             "applicable": bool(str(tt) == "stable" and bool(incumbent_artifact_id_before_run)),
             "explicit_opt_in": bool(meta.get("allow_stable_shadow_reset", False)),
@@ -5053,6 +5059,7 @@ def run_scheduled_trader_rl_training_job(
             "reason": "",
             "shadow_reset_reasons": list(shadow_reset_policy.get("reasons") or []),
         }
+        meta["fallback_incumbent_guard"] = dict(fallback_incumbent_guard)
         algo_cfg_effective = dict(algo_cfg)
         if bool(smoke_mode):
             stage1_steps = int(stage1_steps_requested)
@@ -5085,6 +5092,20 @@ def run_scheduled_trader_rl_training_job(
                 self_bootstrap["disabled_reason"] = "incumbent_continue_disabled"
                 self_bootstrap["candidate_source"] = str(incumbent_source)
             else:
+                if bool(fallback_incumbent_guard.get("blocked")):
+                    self_bootstrap["disabled_reason"] = str(
+                        fallback_incumbent_guard.get("reason") or "formal_lane_requires_registry_current_incumbent"
+                    )
+                    meta["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
+                    meta["incumbent_candidate_source"] = str(incumbent_source)
+                    meta["self_bootstrap"] = dict(self_bootstrap)
+                    manifest.metadata = dict(meta)
+                    raise RuntimeError(
+                        "formal_fallback_incumbent_continue_blocked:"
+                        f" trader={tt}; source={incumbent_source}; "
+                        "formal promotion-oriented lanes must continue from current registry incumbent "
+                        "or run scratch/disable incumbent continue explicitly"
+                    )
                 training_mode = "self_bootstrap_continue"
                 parent_artifact_id = str(incumbent_artifact_id_before_run)
                 parent_trader_type = str(((incumbent_candidate or {}).get("signature") or {}).get("trader_type") or tt)

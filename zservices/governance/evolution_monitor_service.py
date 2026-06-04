@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,19 @@ class EvolutionMonitorServiceConfig:
 
 def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    """将输入稳健收敛为 float，异常值回退到默认值。"""
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return float(default)
+    if math.isnan(parsed) or math.isinf(parsed):
+        return float(default)
+    return parsed
+
+
 class EvolutionMonitorService:
     """进化监控服务（canonical）。
 

@@ -16,9 +16,23 @@ import streamlit as st
 
 def _metric_text(value: Any) -> str:
     if value is None:
-        return "N/A"
+        return "-"
     text = str(value).strip()
-    return text if text else "N/A"
+    return text if text else "-"
+
+
+def _status_text(value: Any) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "success": "成功",
+        "ready": "就绪",
+        "ok": "正常",
+        "failed": "失败",
+        "error": "异常",
+        "missing": "缺失",
+        "unknown": "未知",
+    }
+    return mapping.get(key, str(value or "-"))
 
 
 def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
@@ -34,7 +48,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     if status != "success":
         reason = str(market_env.get("reason") or "").strip() or "未提供"
         st.caption(
-            f"当前市场环境证据不可用：status={status}；reason={reason}。"
+            f"当前市场环境证据不可用：状态={_status_text(status)}；原因={reason}。"
             "这不是“中性/震荡”，而是“未知/失败”。"
         )
         return
@@ -45,15 +59,15 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     except (TypeError, ValueError, OverflowError):
         confidence = None
 
-    idx = str(market_env.get("index_symbol") or "").strip() or "N/A"
+    idx = str(market_env.get("index_symbol") or "").strip() or "-"
     rows = market_env.get("input_rows")
     try:
-        rows_s = str(int(rows)) if rows is not None else "N/A"
+        rows_s = str(int(rows)) if rows is not None else "-"
     except (TypeError, ValueError, OverflowError):
-        rows_s = "N/A"
+        rows_s = "-"
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "N/A")
+    c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "-")
     c2.metric("市场环境状态", _metric_text(market_env.get("environment")))
     c3.metric("指数样本", idx)
     c4.metric("输入行数", rows_s)
@@ -137,13 +151,16 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
         return
 
     if status != "success":
-        st.error(f"本地行情覆盖预检失败：status={status}" + (f"；reason={reason}" if reason else ""))
+        st.error(
+            f"本地行情覆盖预检失败：状态={_status_text(status)}"
+            + (f"；原因={reason}" if reason else "")
+        )
         st.caption(
             "解释：这是为了保证计划/离线评估基于本地 SSOT 可回放。失败通常代表本地数据缺口过大，"
             "继续生成计划会产生误导性产物，因此链路选择 fail-fast。"
         )
     else:
-        st.caption("状态：success（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
+        st.caption("状态：成功（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
 
     excluded = preflight.get("excluded") if isinstance(preflight.get("excluded"), dict) else {}
     pre = preflight.get("preflight") if isinstance(preflight.get("preflight"), dict) else {}
@@ -151,13 +168,13 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("as_of_date", as_of or "N/A")
+        st.metric("计划日期", as_of or "-")
     with c2:
         st.metric("候选检查数", _metric_text(preflight.get("candidate_symbols_checked")))
     with c3:
         st.metric(
-            "剔除(总)",
-            _metric_text((excluded or {}).get("total")) if (excluded or {}).get("total") is not None else "N/A",
+            "剔除总数",
+            _metric_text((excluded or {}).get("total")) if (excluded or {}).get("total") is not None else "-",
         )
     with c4:
         st.metric("缺文件", _metric_text(pre.get("missing_files")))

@@ -1,0 +1,170 @@
+"""
+文件路径：tests/tools/test_check_rl_optuna_batch_readiness.py
+文件名：test_check_rl_optuna_batch_readiness.py
+文件职责：
+- 验证 RL Optuna 高预算批次 readiness 工具会汇总最近 batch 对齐状态与 scheduler_iofast 占用结论；
+- 确保该工具只写 runtime_data/tmp 只读产物，不改正式 latest/history/manifest。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tools.diagnostics import check_rl_optuna_batch_readiness as m
+
+
+def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_scheduler(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        m,
+        "build_optional_capabilities_view_model",
+        lambda **kwargs: {
+            "optuna_batch_latest": {
+                "status": "completed",
+                "batch_id": "optuna_batch_demo",
+                "study_tag": "demo",
+                "headline": "最近一次 RL Optuna 批量研究：optuna_batch_demo",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_demo/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_demo/manifest.json",
+                "diagnostics": {
+                    "objective_mode": "formal_anchor_v1",
+                    "secondary_acceptance_mode": "holding_band_guard_v1",
+                    "schedule_mode": "smoke",
+                    "n_trials_requested": 1,
+                    "stage1_timesteps": 24,
+                    "stage2_timesteps": 12,
+                    "eval_episodes": 1,
+                    "requested_max_parallel_traders": 4,
+                    "effective_max_parallel_traders": 4,
+                    "incumbent_alignment_rows": [
+                        {
+                            "trader_type": "stable",
+                            "status": "registry_signature_mismatch",
+                            "incumbent_candidate_source": "registry_signature_mismatch_fallback_best_eligible",
+                            "mismatch_keys": ["feature_set_id", "observation_feature_count"],
+                            "root_cause_hints": [
+                                "training_manifest_enables_distribution_risk_candidate_features_but_current_registry_incumbent_does_not"
+                            ],
+                        },
+                        {
+                            "trader_type": "trend",
+                            "status": "aligned_to_registry",
+                            "incumbent_candidate_source": "registry",
+                            "mismatch_keys": [],
+                        },
+                        {
+                            "trader_type": "opportunistic",
+                            "status": "aligned_to_registry",
+                            "incumbent_candidate_source": "registry",
+                            "mismatch_keys": [],
+                        },
+                        {
+                            "trader_type": "explorer",
+                            "status": "aligned_to_registry",
+                            "incumbent_candidate_source": "registry",
+                            "mismatch_keys": [],
+                        },
+                    ],
+                },
+            }
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_scan_scheduler_iofast_conflicts",
+        lambda repo_root: {
+            "status": "busy",
+            "returncode": 0,
+            "conflicting_processes": ["python -m tools.run_raw_intent_vs_formal_long_window_compare"],
+            "stderr": "",
+        },
+    )
+
+    out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+
+    assert out["status"] == "not_ready"
+    assert "scheduler_iofast_busy_with_conflicting_tasks" in out["blockers"]
+    assert any("rl_optuna_alignment_not_ready:stable" in item for item in out["blockers"])
+    assert any(
+        "root_cause_hints=training_manifest_enables_distribution_risk_candidate_features_but_current_registry_incumbent_does_not"
+        in item
+        for item in out["blockers"]
+    )
+    assert out["scheduler_iofast_scan"]["status"] == "busy"
+    assert out["latest_optuna_batch"]["batch_id"] == "optuna_batch_demo"
+
+
+def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        m,
+        "build_optional_capabilities_view_model",
+        lambda **kwargs: {
+            "optuna_batch_latest": {
+                "status": "completed",
+                "batch_id": "optuna_batch_ready",
+                "study_tag": "ready",
+                "headline": "最近一次 RL Optuna 批量研究：optuna_batch_ready",
+                "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                "completed_trader_count": 4,
+                "failed_trader_count": 0,
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready/manifest.json",
+                "diagnostics": {
+                    "objective_mode": "formal_anchor_v1",
+                    "secondary_acceptance_mode": "holding_band_guard_v1",
+                    "schedule_mode": "smoke",
+                    "n_trials_requested": 1,
+                    "stage1_timesteps": 24,
+                    "stage2_timesteps": 12,
+                    "eval_episodes": 1,
+                    "requested_max_parallel_traders": 4,
+                    "effective_max_parallel_traders": 4,
+                    "incumbent_alignment_rows": [
+                        {
+                            "trader_type": trader,
+                            "status": "aligned_to_registry",
+                            "incumbent_candidate_source": "registry",
+                            "mismatch_keys": [],
+                        }
+                        for trader in ("stable", "trend", "opportunistic", "explorer")
+                    ],
+                },
+            }
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "_scan_scheduler_iofast_conflicts",
+        lambda repo_root: {
+            "status": "ok",
+            "returncode": 0,
+            "conflicting_processes": [],
+            "stderr": "",
+        },
+    )
+
+    out = m.build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+    path = m.write_rl_optuna_batch_readiness_artifact(out, runtime_root=runtime_root)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
+    assert out["status"] == "ready"
+    assert out["blockers"] == []
+    assert path == runtime_root / "tmp" / "rl_optuna_batch_readiness.json"
+    assert payload["status"] == "ready"

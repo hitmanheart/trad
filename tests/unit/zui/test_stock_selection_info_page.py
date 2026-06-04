@@ -211,7 +211,7 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     metric_map = dict(fake_st.metric_calls)
     assert metric_map["Universe 最近规模"] == "321"
     assert metric_map["正式选股版本"] == "lgbm_ranker_formal_v6"
-    assert metric_map["最近选股快照(trader数)"] == "2"
+    assert metric_map["最近选股快照(Trader数)"] == "2"
     assert metric_map["正式选股引擎"] == "lgbm_ranker"
     assert metric_map["特征集版本"] == "stock_selection_features_v6_sector_top3"
     assert metric_map["标签族版本"] == "label_v7"
@@ -219,15 +219,15 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     assert metric_map["风格影子状态"] == "supervised_shadow_trained"
     assert metric_map["风格影子版本"] == "supervised_shadow::lgbm_ranker_formal_v6"
     assert metric_map["风格影子标签版"] == "style_fit_shadow_label_trader_aligned_v1"
-    assert metric_map["env_tag"] == "global"
+    assert metric_map["环境标签（env_tag）"] == "global"
     assert fake_st.dataframes
     assert fake_st.json_payloads[0]["lgbm_ranker_enabled"] is True
     rendered_text = fake_st.captions + fake_st.write_messages
-    assert any("refreshed_at" in item for item in rendered_text)
+    assert any("刷新时间" in item for item in rendered_text)
     assert any("style_fit_shadow_report" in item for item in rendered_text)
     assert any("监督学习影子证据" in item for item in rendered_text)
     assert any("监督式影子模型已训练完成" in item for item in rendered_text)
-    assert any("已绑定 `4/4` 个 trader 模型" in item for item in rendered_text)
+    assert any("已绑定 `4/4` 个 Trader 模型" in item for item in rendered_text)
     assert any("explorer=explorer_repair_focus_v1" in item for item in rendered_text)
     assert any("结构意图（Structure Intent）" in item and "状态 `ready`" in item for item in rendered_text)
     assert any("窗口 `12/16`" in item for item in rendered_text)
@@ -239,9 +239,9 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
     score_df = next(df for df in fake_st.dataframes if "中文名" in df.to_dict(orient="records")[0])
     score_records = score_df.to_dict(orient="records")
     assert score_records[0]["中文名"] == "高质量回踩"
-    assert score_records[0]["英文字段"] == "pullback_quality"
-    candidate_df = next(df for df in fake_st.dataframes if "股票(symbol)" in df.to_dict(orient="records")[0])
+    assert score_records[0]["英文键名"] == "pullback_quality"
+    candidate_df = next(df for df in fake_st.dataframes if "股票代码（symbol）" in df.to_dict(orient="records")[0])
     records = candidate_df.to_dict(orient="records")
-    assert records[0]["股票(symbol)"] == "000001.SZ"
-    assert records[0]["结构标签(structure_label)"] == "pullback_continuation"
-    assert records[1]["风险标记(risk_flags)"] == "distribution_risk"
+    assert records[0]["股票代码（symbol）"] == "000001.SZ"
+    assert records[0]["结构标签（structure_label）"] == "pullback_continuation"
+    assert records[1]["风险标记（risk_flags）"] == "distribution_risk"

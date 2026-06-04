@@ -182,6 +182,11 @@ def _yes_no(value: Any) -> str:
     return "是" if bool(value) else "否"
 
 
+def _text_or_dash(value: Any) -> str:
+    text = str(value or "").strip()
+    return text if text else "-"
+
+
 def _label_trader(trader: Any) -> str:
     key = str(trader or "").strip()
     return _TRADER_LABELS.get(key, key or "未知席位")
@@ -792,11 +797,11 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     if auto_mode_resolution:
         auto_rows = [
             {"字段": "auto 解析状态", "值": str(auto_mode_resolution.get("status") or "未知")},
-            {"字段": "policy 选中的模式", "值": str(auto_mode_resolution.get("selected_mode_by_policy") or "未知")},
+            {"字段": "策略选中的模式", "值": str(auto_mode_resolution.get("selected_mode_by_policy") or "未知")},
             {"字段": "最终应用模式", "值": str(auto_mode_resolution.get("selected_mode_applied") or "未知")},
-            {"字段": "policy 是否正式可用", "值": str(auto_mode_resolution.get("policy_ready_for_governed_enforce"))},
-            {"字段": "policy 最新窗口", "值": str(auto_mode_resolution.get("policy_window_end_max") or "未知")},
-            {"字段": "policy 相对今天天数", "值": str(auto_mode_resolution.get("policy_age_days_vs_as_of") or "未知")},
+            {"字段": "策略是否允许正式生效", "值": _yes_no(auto_mode_resolution.get("policy_ready_for_governed_enforce"))},
+            {"字段": "策略最新窗口", "值": str(auto_mode_resolution.get("policy_window_end_max") or "未知")},
+            {"字段": "策略距今天数", "值": str(auto_mode_resolution.get("policy_age_days_vs_as_of") or "未知")},
             {"字段": "auto 说明", "值": _humanize_position_sizing_reason(auto_mode_resolution.get("reason"))},
         ]
 
@@ -811,9 +816,9 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             {"字段": "Bayes 门禁状态", "值": str(bayes_gate.get("status") or "未知")},
             {"字段": "Bayes 被请求模式", "值": str(bayes_gate.get("selected_mode") or "未知")},
             {"字段": "Bayes 未通过原因", "值": _humanize_position_sizing_reason(bayes_gate.get("reason"))},
-            {"字段": "校准 ready", "值": str(cal.get("ready_for_governed_enforce"))},
+            {"字段": "校准是否允许正式生效", "值": _yes_no(cal.get("ready_for_governed_enforce"))},
             {"字段": "校准样本总量", "值": str(cal.get("n_samples_total") or "未知")},
-            {"字段": "后验 ready", "值": str(post.get("ready_for_governed_enforce"))},
+            {"字段": "后验是否允许正式生效", "值": _yes_no(post.get("ready_for_governed_enforce"))},
             {"字段": "后验证据最新窗口", "值": str(post.get("window_end_latest") or "未知")},
         ]
 
@@ -826,11 +831,11 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
         )
         governance_rows = [
             {"字段": "本周自动复评状态", "值": str(auto_review.get("status") or "未知")},
-            {"字段": "compare 刷新状态", "值": str(compare_refresh.get("status") or "未知")},
-            {"字段": "compare 最新窗口", "值": str(reason_metrics.get("window_end_max") or "未知")},
-            {"字段": "本周 policy 结论", "值": str(auto_policy.get("mode_selected") or "未知")},
-            {"字段": "本周 policy 原因", "值": str(auto_policy.get("reason") or "未知")},
-            {"字段": "是否发生切换", "值": str(promotion.get("changed"))},
+            {"字段": "对比结果刷新状态", "值": str(compare_refresh.get("status") or "未知")},
+            {"字段": "对比结果最新窗口", "值": str(reason_metrics.get("window_end_max") or "未知")},
+            {"字段": "本周策略结论", "值": str(auto_policy.get("mode_selected") or "未知")},
+            {"字段": "本周策略原因", "值": str(auto_policy.get("reason") or "未知")},
+            {"字段": "是否发生切换", "值": _yes_no(promotion.get("changed"))},
             {"字段": "从", "值": str(promotion.get("from_mode") or "无历史")},
             {"字段": "到", "值": str(promotion.get("to_mode") or "未知")},
         ]
@@ -844,8 +849,8 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             {
                 "层": "交易政策",
                 "说明": (
-                    f"market_regime_4state={((trading_policy.get('market_regime_position') or {}).get('bucket_4_state') or '未知')}；"
-                    f"target_cash_ratio={_fmt_pct_text(trading_policy.get('target_cash_ratio'))}"
+                    f"市场四态={((trading_policy.get('market_regime_position') or {}).get('bucket_4_state') or '未知')}；"
+                    f"目标现金比例={_fmt_pct_text(trading_policy.get('target_cash_ratio'))}"
                     + (
                         f"；{str(trading_policy.get('continuation_summary_line') or '').strip()}"
                         if str(trading_policy.get("continuation_summary_line") or "").strip()
@@ -856,22 +861,22 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             {
                 "层": "生成上限",
                 "说明": (
-                    "target_gross_exposure="
+                    "目标总仓位上限="
                     f"{_fmt_pct_text(generation_limits_derived.get('target_gross_exposure_effective'))}"
                 ),
             },
             {
                 "层": "仓位预算",
                 "说明": (
-                    f"budget_after={_fmt_pct_text(position_budget.get('total_exposure_after'))}；"
-                    f"remaining={_fmt_pct_text(position_budget.get('remaining_unallocated'))}"
+                    f"预算后总仓位={_fmt_pct_text(position_budget.get('total_exposure_after'))}；"
+                    f"剩余未分配={_fmt_pct_text(position_budget.get('remaining_unallocated'))}"
                 ),
             },
             {
                 "层": "分批执行",
                 "说明": (
-                    f"mode={rs.get('mode_effective') or '未知'}；"
-                    f"status={rs.get('status') or '未知'}；reason={rs.get('reason') or '未知'}"
+                    f"模式={rs.get('mode_effective') or '未知'}；"
+                    f"状态={rs.get('status') or '未知'}；原因={rs.get('reason') or '未知'}"
                 ),
             },
         ]
@@ -883,17 +888,17 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             continue
         per_symbol_rows.append(
             {
-                "symbol": str(sym),
-                "base": _fmt_pct_text(row.get("base_target_position")),
-                "kelly_cap": _fmt_pct_text(row.get("kelly_cap")),
-                "posterior_scale": (f"{float(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
-                "posterior_shrink": (f"{float(row.get('posterior_shrink')):.3f}" if row.get("posterior_shrink") is not None else "未知"),
-                "bucket_shrink": (f"{float(row.get('bucket_shrink')):.3f}" if row.get("bucket_shrink") is not None else "未知"),
-                "final": _fmt_pct_text(row.get("final_target_position")),
+                "标的": str(sym),
+                "原始目标仓位": _fmt_pct_text(row.get("base_target_position")),
+                "Kelly 上限": _fmt_pct_text(row.get("kelly_cap")),
+                "后验放大系数": (f"{float(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
+                "后验收缩系数": (f"{float(row.get('posterior_shrink')):.3f}" if row.get("posterior_shrink") is not None else "未知"),
+                "分桶收缩系数": (f"{float(row.get('bucket_shrink')):.3f}" if row.get("bucket_shrink") is not None else "未知"),
+                "最终目标仓位": _fmt_pct_text(row.get("final_target_position")),
                 "原因": "；".join([_humanize_position_sizing_reason(x) for x in (row.get("reasons") or []) if str(x)]) or "无",
             }
         )
-    per_symbol_rows.sort(key=lambda r: (0 if r.get("base") != r.get("final") else 1, str(r.get("symbol") or "")))
+    per_symbol_rows.sort(key=lambda r: (0 if r.get("原始目标仓位") != r.get("最终目标仓位") else 1, str(r.get("标的") or "")))
     rl_signal_rows, rl_signal_summary_line = _build_rl_position_reason_rows(payload)
     portfolio_context_guard = _build_portfolio_context_guard_readout(payload)
     step_c_shadow_readout = _build_step_c_shadow_readout(payload)
@@ -1048,15 +1053,15 @@ def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -
     source_versions = summary.get("source_versions") if isinstance(summary.get("source_versions"), dict) else {}
     summary_line_bits: list[str] = []
     if summary.get("as_of_date"):
-        summary_line_bits.append(f"as_of={summary.get('as_of_date')}")
+        summary_line_bits.append(f"计划日={summary.get('as_of_date')}")
     if summary.get("seat_count") is not None:
-        summary_line_bits.append(f"seat_count={int(summary.get('seat_count') or 0)}")
+        summary_line_bits.append(f"席位数={int(summary.get('seat_count') or 0)}")
     budget_version = str(source_versions.get("budget_version") or "").strip()
     if budget_version:
-        summary_line_bits.append(f"budget={budget_version}")
+        summary_line_bits.append(f"预算版本={budget_version}")
     exposure_version = str(source_versions.get("exposure_version") or "").strip()
     if exposure_version:
-        summary_line_bits.append(f"exposure={exposure_version}")
+        summary_line_bits.append(f"暴露版本={exposure_version}")
 
     return {
         "summary": dict(summary),
@@ -1629,9 +1634,9 @@ def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> di
         else:
             missing_count += 1
     if global_count > 0:
-        headline = f"今天有 {global_count} 条全局覆盖订单，不能全部算 trader 自主动作"
+        headline = f"今天有 {global_count} 条全局覆盖订单，不能全部算 Trader 自主动作"
     elif seat_count > 0:
-        headline = f"今天订单以 trader 自主动作 为主（seat={seat_count}）"
+        headline = f"今天订单以 Trader 自主动作 为主（seat={seat_count}）"
     else:
         headline = "今天订单缺少清晰动作归因"
     bits = [f"seat={seat_count}", f"global={global_count}"]
@@ -2118,7 +2123,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         with c2:
             st.metric("契约问题数", issue_count)
         with c3:
-            st.metric("Signals 条数", int(len(signals)))
+            st.metric("信号条数", int(len(signals)))
 
         if issues:
             st.write("契约问题（最多展示前 5 条）：")
@@ -2137,11 +2142,11 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             st.code(plan_path)
         meta_rows: list[tuple[str, str]] = []
         if generator_id:
-            meta_rows.append(("生成器（generator_id）", generator_id))
+            meta_rows.append(("生成器", generator_id))
         if workflow_id:
-            meta_rows.append(("工作流ID（workflow_id）", workflow_id))
+            meta_rows.append(("工作流 ID", workflow_id))
         if gate_version_id:
-            meta_rows.append(("门禁版本（gate_version_id）", gate_version_id))
+            meta_rows.append(("门禁版本", gate_version_id))
         if meta_rows:
             st.table([{"字段": k, "值": v} for k, v in meta_rows])
 
@@ -2166,7 +2171,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     top.append((dict(row), float(tp)))
             top.sort(key=lambda x: x[1], reverse=True)
 
-            st.markdown("**Signals 摘要（回放 SSOT 输入）**")
+            st.markdown("**信号摘要（回放输入，只读）**")
             st.write(f"正仓位条数：{pos}｜目标总敞口（粗略）：{gross:.3f}")
             if top:
                 st.write("Top 5（按计划目标仓位排序）：")
@@ -2208,22 +2213,22 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         structure_intent = _load_structure_intent_research_summary_for_display()
         if isinstance(structure_intent, dict) and structure_intent:
-            st.markdown("**结构意图 / Structure Intent（research-only）**")
+            st.markdown("**结构意图（Structure Intent，研究态）**")
             render_structure_intent_summary(
                 structure_intent,
                 source_label="structure_intent_summary",
                 source_path_key="source_path",
             )
             st.caption(
-                f"research_only={bool(structure_intent.get('research_only', True))}；"
-                f"formal_use_allowed={bool(structure_intent.get('formal_use_allowed', False))}；"
-                f"SSOT={str(structure_intent.get('source_path') or 'runtime_data/trading_plan_brief_last.json')}"
+                f"仅研究态(research_only)={_yes_no(structure_intent.get('research_only', True))}；"
+                f"允许正式使用(formal_use_allowed)={_yes_no(structure_intent.get('formal_use_allowed', False))}；"
+                f"事实来源文件={str(structure_intent.get('source_path') or 'runtime_data/trading_plan_brief_last.json')}"
             )
 
         # --- Exposure / cash utilization summary (facts-only, human readable)
         gl = diagnostics.get("generation_limits")
         if isinstance(gl, dict) and gl:
-            st.markdown("**资金利用率与仓位上限（facts-only）**")
+            st.markdown("**资金利用率与仓位上限（只读事实）**")
             st.caption("解释：这里展示的是“本次计划生成使用的有效上限/参数”，不直接等同于最终会下单多少。")
 
             gl_status = str(gl.get("status") or "").strip().lower()
@@ -2231,9 +2236,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             derived = gl.get("derived") if isinstance(gl.get("derived"), dict) else {}
 
             if gl_status != "success":
-                msg = f"generation_limits 状态：{gl_status or 'unknown'}"
+                msg = f"生成上限状态：{gl_status or '未知'}"
                 if gl_reason:
-                    msg += f"（{gl_reason}）"
+                    msg += f"（原因：{gl_reason}）"
                 st.info(msg)
             else:
                 c1, c2, c3 = st.columns(3)
@@ -2243,7 +2248,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     st.metric("目标现金比例", _fmt_pct(derived.get("target_cash_ratio")))
                 with c3:
                     st.metric(
-                        "单 Trader 最大订单数(有效)",
+                        "单 Trader 最大订单数（有效）",
                         int(derived.get("max_orders_per_trader_effective") or 0),
                     )
 
@@ -2253,9 +2258,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 bucket_4_state = str(market_regime.get("bucket_4_state") or "").strip() or "unknown"
                 if pv or risk:
                     st.write(
-                        f"- policy_version: `{pv or 'unknown'}`；"
-                        f"market_regime_4state: `{bucket_4_state}`；"
-                        f"legacy_risk_level: `{risk or 'unknown'}`"
+                        f"- 策略版本：`{pv or 'unknown'}`；"
+                        f"市场四态：`{bucket_4_state}`；"
+                        f"旧风险分层：`{risk or 'unknown'}`"
                     )
 
         pb = diagnostics.get("position_budget")
@@ -2284,13 +2289,13 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             st.markdown("**仓位上限（PositionSizer）**")
             st.caption("人话：计划目标会先过“上限/风险 cap”形成 sizing 后目标；shadow 模式仅展示不影响订单。")
             st.write(
-                f"- mode: `{ps.get('mode_effective')}`（requested={ps.get('mode_requested')}）"
-                f"｜apply: `{ps.get('apply_mode_effective')}`（requested={ps.get('apply_mode_requested')}）"
-                f"｜status: `{ps.get('status')}`｜reason: `{ps.get('reason')}`"
+                f"- 实际模式：`{ps.get('mode_effective')}`（请求=`{ps.get('mode_requested')}`）"
+                f"｜实际应用方式：`{ps.get('apply_mode_effective')}`（请求=`{ps.get('apply_mode_requested')}`）"
+                f"｜状态：`{ps.get('status')}`｜原因：`{ps.get('reason')}`"
             )
             market_regime_rows = _build_market_regime_position_overlay_rows(ps)
             if market_regime_rows:
-                st.markdown("**市场仓位状态（facts-only）**")
+                st.markdown("**市场仓位状态（只读事实）**")
                 st.caption("人话：当前只使用指数价格事实解释单票上限；不读取低置信 MarketEnv，不新增选股条件。")
                 st.table(market_regime_rows)
             per = ps.get("per_symbol") if isinstance(ps.get("per_symbol"), dict) else {}
@@ -2301,19 +2306,19 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         continue
                     rows.append(
                         {
-                            "symbol": str(sym),
-                            "输入目标": row.get("base_target_position"),
-                            "cap": row.get("kelly_cap"),
-                            "sizing后目标": row.get("final_target_position"),
-                            "vol": row.get("volatility_annualized"),
-                            "reasons": ",".join([str(x) for x in (row.get("reasons") or []) if str(x)])[:60],
+                            "标的": str(sym),
+                            "原始目标仓位": row.get("base_target_position"),
+                            "仓位上限": row.get("kelly_cap"),
+                            "调整后目标仓位": row.get("final_target_position"),
+                            "波动率": row.get("volatility_annualized"),
+                            "原因": ",".join([str(x) for x in (row.get("reasons") or []) if str(x)])[:60],
                         }
                     )
                 # Top display: capped ones first, then by base weight desc.
                 rows.sort(
                     key=lambda r: (
-                        0 if (r.get("输入目标") != r.get("sizing后目标")) else 1,
-                        -float(r.get("输入目标") or 0.0),
+                        0 if (r.get("原始目标仓位") != r.get("调整后目标仓位")) else 1,
+                        -float(r.get("原始目标仓位") or 0.0),
                     )
                 )
                 st.table(rows[:10])
@@ -2321,16 +2326,16 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         rs = diagnostics.get("rebalance_scheduler")
         if isinstance(rs, dict) and rs:
             st.markdown("**分批执行（RebalanceScheduler）**")
-            st.caption("人话：scheduler 只把上游有效目标拆成今日阶段目标，减少换手/手续费冲击；shadow 模式仅展示不影响订单。")
+            st.caption("人话：scheduler 只把上游有效目标拆成今日阶段目标，减少换手和手续费冲击；shadow 模式仅展示不影响订单。")
             st.write(
-                f"- mode: `{rs.get('mode_effective')}`（requested={rs.get('mode_requested')}）"
-                f"｜apply: `{rs.get('apply_mode_effective')}`（requested={rs.get('apply_mode_requested')}）"
-                f"｜status: `{rs.get('status')}`｜reason: `{rs.get('reason')}`"
+                f"- 实际模式：`{rs.get('mode_effective')}`（请求=`{rs.get('mode_requested')}`）"
+                f"｜实际应用方式：`{rs.get('apply_mode_effective')}`（请求=`{rs.get('apply_mode_requested')}`）"
+                f"｜状态：`{rs.get('status')}`｜原因：`{rs.get('reason')}`"
             )
             constraints = rs.get("constraints") if isinstance(rs.get("constraints"), dict) else {}
             if constraints:
                 try:
-                    st.write(f"- max_trade_fraction_per_day: `{constraints.get('max_trade_fraction_per_day')}`")
+                    st.write(f"- 每日最大成交占比：`{constraints.get('max_trade_fraction_per_day')}`")
                 except (TypeError, ValueError, OverflowError):
                     pass
             per = rs.get("per_symbol") if isinstance(rs.get("per_symbol"), dict) else {}
@@ -2341,13 +2346,13 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         continue
                     rows.append(
                         {
-                            "symbol": str(sym),
+                            "标的": str(sym),
                             "当前仓位": row.get("current_position"),
                             "上游有效目标": row.get("final_target_position"),
                             "推进速度": row.get("local_urgency_before_rebalance_scheduler"),
                             "今日阶段目标": row.get("scheduled_target_today"),
                             "今日推进量": row.get("scheduled_delta_today"),
-                            "blocked": ",".join([str(x) for x in (row.get("blocked_reasons") or []) if str(x)])[:60],
+                            "阻断原因": ",".join([str(x) for x in (row.get("blocked_reasons") or []) if str(x)])[:60],
                         }
                     )
                 rows.sort(key=lambda r: abs(float(r.get("今日推进量") or 0.0)), reverse=True)
@@ -2362,47 +2367,47 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             )
             st.caption(
                 "规则（当前高性价比版本，便于解释）："
-                "样本足够时，若 p10<=-3% 则建议 exit；否则若 mean<=0 则建议 reduce(减半)；否则 keep。"
-                "若该 bucket 样本太少，则默认 keep（避免被噪声骗去频繁卖）。"
+                "样本足够时，若 p10<=-3% 则建议卖出；否则若均值<=0 则建议减仓（减半）；否则继续持有。"
+                "若该分桶样本太少，则默认继续持有（避免被噪声骗去频繁卖）。"
             )
             st.write(
-                f"- apply: `{ep.get('apply_mode_effective')}`（requested={ep.get('apply_mode_requested')}）"
-                f"｜status: `{ep.get('status')}`｜reason: `{ep.get('reason')}`"
+                f"- 实际应用方式：`{ep.get('apply_mode_effective')}`（请求=`{ep.get('apply_mode_requested')}`）"
+                f"｜状态：`{ep.get('status')}`｜原因：`{ep.get('reason')}`"
             )
             st.write(
-                f"- horizon_days: `{ep.get('horizon_days')}`"
-                f"｜cal.window: `{ep.get('calibration_window_start')}` → `{ep.get('calibration_window_end')}`"
-                f"｜cal.ready: `{ep.get('ready_for_governed_enforce')}`"
-                f"｜cal.n_windows: `{ep.get('calibration_n_windows')}`"
-                f"｜cal.n_samples_total: `{ep.get('calibration_n_samples_total')}`"
+                f"- 观察窗口天数：`{ep.get('horizon_days')}`"
+                f"｜校准窗口：`{ep.get('calibration_window_start')}` → `{ep.get('calibration_window_end')}`"
+                f"｜校准可正式生效：`{ep.get('ready_for_governed_enforce')}`"
+                f"｜窗口数：`{ep.get('calibration_n_windows')}`"
+                f"｜总样本数：`{ep.get('calibration_n_samples_total')}`"
             )
             rd = ep.get("reason_details") if isinstance(ep.get("reason_details"), dict) else {}
             if rd:
                 # Keep it readable: show a compact numeric summary, raw JSON remains in the plan file.
                 st.write(
-                    "- reason_details(数字化): "
+                    "- 数字化原因摘要："
                     + ", ".join(
                         [
-                            f"cal_ready={rd.get('calibration_ready_for_governed_enforce')}",
-                            f"age_days={rd.get('calibration_age_days')}",
-                            f"n_windows={rd.get('calibration_n_windows')}",
-                            f"n_samples={rd.get('calibration_n_samples_total')}",
-                            f"horizon_overall_n={rd.get('horizon_overall_n_samples')}",
-                            f"min_bucket_n={rd.get('min_samples_per_bucket')}",
+                            f"校准可正式生效={rd.get('calibration_ready_for_governed_enforce')}",
+                            f"距今交易日={rd.get('calibration_age_days')}",
+                            f"窗口数={rd.get('calibration_n_windows')}",
+                            f"总样本数={rd.get('calibration_n_samples_total')}",
+                            f"当前周期样本数={rd.get('horizon_overall_n_samples')}",
+                            f"最小桶样本数={rd.get('min_samples_per_bucket')}",
                         ]
                     )
                 )
             if ep.get("ack_required") or ep.get("ack_item_id"):
                 st.write(
-                    f"- ack_required: `{ep.get('ack_required')}`"
-                    f"｜pending_ack: `{ep.get('pending_ack')}`"
-                    f"｜ack_item_id: `{ep.get('ack_item_id')}`"
+                    f"- 需要确认：`{ep.get('ack_required')}`"
+                    f"｜待确认：`{ep.get('pending_ack')}`"
+                    f"｜确认项编号：`{ep.get('ack_item_id')}`"
                 )
             sbh = ep.get("calibration_samples_by_horizon")
             if isinstance(sbh, dict) and sbh:
                 try:
                     items = sorted([(int(k), int(v or 0)) for k, v in sbh.items()], key=lambda x: x[0])
-                    st.write("- cal.samples_by_horizon: " + ", ".join([f"{k}d={v}" for k, v in items]))
+                    st.write("- 各周期样本数：" + ", ".join([f"{k}天={v}" for k, v in items]))
                 except (TypeError, ValueError, OverflowError):
                     pass
 
@@ -2412,9 +2417,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 ex = summ.get("examples") if isinstance(summ.get("examples"), dict) else {}
                 c1, c2, c3 = st.columns(3)
                 with c1:
-                    st.metric("keep/reduce/exit", f"{int(ac.get('keep', 0) or 0)}/{int(ac.get('reduce', 0) or 0)}/{int(ac.get('exit', 0) or 0)}")
+                    st.metric("保持/减仓/卖出", f"{int(ac.get('keep', 0) or 0)}/{int(ac.get('reduce', 0) or 0)}/{int(ac.get('exit', 0) or 0)}")
                 with c2:
-                    st.metric("skipped(无分数/无桶)", int(ac.get("skipped", 0) or 0))
+                    st.metric("跳过(无分数/无桶)", int(ac.get("skipped", 0) or 0))
                 with c3:
                     st.metric("本次真实变更票数", int(summ.get("changed_symbols_count", 0) or 0))
                 if ex:
@@ -2423,9 +2428,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         "- 示例(最多各 5 只)："
                         + "｜".join(
                             [
-                                f"exit={','.join([str(x) for x in (ex.get('exit') or []) if str(x)])}",
-                                f"reduce={','.join([str(x) for x in (ex.get('reduce') or []) if str(x)])}",
-                                f"keep={','.join([str(x) for x in (ex.get('keep') or []) if str(x)])}",
+                                f"卖出={','.join([str(x) for x in (ex.get('exit') or []) if str(x)])}",
+                                f"减仓={','.join([str(x) for x in (ex.get('reduce') or []) if str(x)])}",
+                                f"保持={','.join([str(x) for x in (ex.get('keep') or []) if str(x)])}",
                             ]
                         )
                     )
@@ -2438,30 +2443,30 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         continue
                     rows.append(
                         {
-                            "symbol": str(sym),
-                            "score": row.get("score"),
-                            "bucket": row.get("bucket_id"),
-                            "n": row.get("n_samples_bucket"),
-                            "mean": row.get("expected_net_return_mean"),
+                            "标的": str(sym),
+                            "分数": row.get("score"),
+                            "分桶": row.get("bucket_id"),
+                            "样本数": row.get("n_samples_bucket"),
+                            "平均收益": row.get("expected_net_return_mean"),
                             "p10": row.get("expected_net_return_p10"),
                             "p90": row.get("expected_net_return_p90"),
-                            "action": row.get("action_recommendation"),
-                            "tp_before": row.get("target_position_before"),
-                            "tp_after": row.get("target_position_after"),
-                            "status": row.get("status"),
+                            "建议动作": row.get("action_recommendation"),
+                            "调整前仓位": row.get("target_position_before"),
+                            "调整后仓位": row.get("target_position_after"),
+                            "状态": row.get("status"),
                         }
                     )
                 # Show most "risky-looking" first: lowest mean, then by sample count.
                 def _key(r: dict[str, Any]) -> tuple[float, int]:
                     try:
-                        m = float(r.get("mean")) if r.get("mean") is not None else 9.0
+                        m = float(r.get("平均收益")) if r.get("平均收益") is not None else 9.0
                     except (TypeError, ValueError, OverflowError):
                         m = 9.0
                     try:
-                        n = int(r.get("n") or 0)
+                        n = int(r.get("样本数") or 0)
                     except (TypeError, ValueError, OverflowError):
                         n = 0
-                    act = str(r.get("action") or "")
+                    act = str(r.get("建议动作") or "")
                     # Prefer to surface exit/reduce first (most impactful), then by low mean.
                     act_rank = 0 if act == "exit" else 1 if act == "reduce" else 2 if act == "keep" else 3
                     return (act_rank, m, -n)
@@ -2523,10 +2528,10 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
             with st.expander("查看团队席位管理原始证据（只读）", expanded=False):
                 if isinstance(team_readout.get("raw_exposure"), dict) and team_readout.get("raw_exposure"):
-                    st.markdown("**team_account_exposure**")
+                    st.markdown("**团队账户暴露原始快照(team_account_exposure)**")
                     st.json(team_readout.get("raw_exposure"))
                 if isinstance(team_readout.get("raw_budget"), dict) and team_readout.get("raw_budget"):
-                    st.markdown("**team_seat_budget**")
+                    st.markdown("**团队席位预算原始快照(team_seat_budget)**")
                     st.json(team_readout.get("raw_budget"))
 
         # --- Team arbitration / contributions (facts-only, human readable)
@@ -2548,17 +2553,17 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
             summary_rows: list[dict[str, Any]] = []
             if mode:
-                summary_rows.append({"字段": "mode", "值": mode})
+                summary_rows.append({"字段": "采用模式", "值": mode})
             if reason:
-                summary_rows.append({"字段": "reason", "值": reason})
+                summary_rows.append({"字段": "原因", "值": reason})
             if window_end:
-                summary_rows.append({"字段": "window_end", "值": window_end})
+                summary_rows.append({"字段": "窗口终点", "值": window_end})
             if generated_at:
-                summary_rows.append({"字段": "generated_at", "值": generated_at})
+                summary_rows.append({"字段": "生成时间", "值": generated_at})
             if gap is not None:
-                summary_rows.append({"字段": "staleness_trading_days", "值": str(gap)})
+                summary_rows.append({"字段": "距今交易日", "值": str(gap)})
             if report_path:
-                summary_rows.append({"字段": "report_path", "值": report_path})
+                summary_rows.append({"字段": "报告文件", "值": report_path})
             if summary_rows:
                 st.table(summary_rows)
 
@@ -2571,23 +2576,23 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                         ordered.append(k)
                 st.table(
                     [
-                        {"trader": t, "weight": float(weights.get(t) or 0.0)}
+                        {"Trader": t, "采用权重": float(weights.get(t) or 0.0)}
                         for t in ordered
                     ]
                 )
 
         tc = diagnostics.get("team_contributions")
         if isinstance(tc, dict) and tc:
-            st.markdown("**Trader 观点贡献（只解释来源，不等于最终预算）**")
+            st.markdown("**各 Trader 观点贡献（只解释来源，不等于最终预算）**")
             rows = tc.get("by_trader") if isinstance(tc.get("by_trader"), list) else []
             if rows:
                 st.table(
                     [
                         {
-                            "trader": str(r.get("trader") or ""),
-                            "weight_used": float(r.get("weight_used") or 0.0),
-                            "contribution_pct": _fmt_pct(r.get("contribution_pct")),
-                            "symbol_count": int(r.get("symbol_count") or 0),
+                            "Trader": str(r.get("trader") or ""),
+                            "采用权重": float(r.get("weight_used") or 0.0),
+                            "贡献占比": _fmt_pct(r.get("contribution_pct")),
+                            "入选标的数": int(r.get("symbol_count") or 0),
                         }
                         for r in rows
                         if isinstance(r, dict)
@@ -2596,14 +2601,14 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         trader_feedback_rows = _build_trader_team_seat_feedback_rows(diagnostics)
         if trader_feedback_rows:
-            st.markdown("**Trader 今日席位反馈（只读，不等于最终自动调仓）**")
+            st.markdown("**各 Trader 今日席位反馈（只读，不等于最终自动调仓）**")
             st.table(
-                [
-                    {
-                        "trader": str(r.get("trader") or ""),
-                        "今日状态": str(r.get("status") or ""),
-                        "限制原因": str(r.get("constraints") or ""),
-                        "可动现金": str(r.get("deployable_cash") or ""),
+                    [
+                        {
+                            "Trader": str(r.get("trader") or ""),
+                            "今日状态": str(r.get("status") or ""),
+                            "限制原因": str(r.get("constraints") or ""),
+                            "可动现金": str(r.get("deployable_cash") or ""),
                         "持仓数": int(r.get("positions") or 0),
                         "表现证据": str(r.get("performance") or ""),
                     }
@@ -2644,11 +2649,11 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         seat_state_readout = _build_seat_state_snapshot_readout(trader_evidence)
         if isinstance(seat_state_readout, dict) and (seat_state_readout.get("rows") or []):
-            st.markdown("**团队批准后席位状态摘要（只读，不等于 trader 已真正消费）**")
+            st.markdown("**团队批准后席位状态摘要（只读，不等于各 Trader 已真正消费）**")
             st.table(
                 [
                     {
-                        "trader": str(r.get("trader") or ""),
+                        "Trader": str(r.get("trader") or ""),
                         "今日状态": str(r.get("status") or ""),
                         "今日可批新增": str(r.get("approved_buying_power") or ""),
                         "可动现金": str(r.get("deployable_cash") or ""),
@@ -2680,7 +2685,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     st.metric("最大重合度", "未知")
             with c3:
                 st.metric(
-                    "平均共识(trader数)",
+                    "平均共识（参与 Trader 数）",
                     f"{float(cs.get('avg')):.2f}" if cs.get("avg") is not None else "未知",
                 )
             if max_pair and max_pair.get("a") and max_pair.get("b"):
@@ -2691,11 +2696,11 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 st.table(
                     [
                         {
-                            "a": str(p.get("a") or ""),
-                            "b": str(p.get("b") or ""),
-                            "intersection": int(p.get("intersection") or 0),
-                            "union": int(p.get("union") or 0),
-                            "jaccard": f"{float(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
+                            "Trader A": str(p.get("a") or ""),
+                            "Trader B": str(p.get("b") or ""),
+                            "重合数": int(p.get("intersection") or 0),
+                            "并集数": int(p.get("union") or 0),
+                            "重合度(Jaccard)": f"{float(p.get('jaccard')):.3f}" if p.get("jaccard") is not None else "未知",
                         }
                         for p in pairs
                         if isinstance(p, dict)
@@ -2703,7 +2708,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 )
 
         # --- Diagnostics highlights (facts-only)
-        st.markdown("**Diagnostics 摘要（只读事实，不改变交易行为）**")
+        st.markdown("**诊断摘要（只读事实，不改变交易行为）**")
         highlights: list[tuple[str, Any]] = []
         for key in (
             "universe_exclusions",
@@ -2739,7 +2744,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 "position_sizing_preview": "仓位/波动率证据预览",
                 "data_freshness": "本地数据新鲜度/覆盖证据",
                 "market_env": "市场环境证据",
-                "market_env_trader_suggestion": "市场环境对 trader 建议",
+                "market_env_trader_suggestion": "市场环境对 Trader 建议",
                 "fallback_mode": "回退模式",
                 "evolution_monitor": "进化监控（monitoring-only）",
             }
@@ -2776,12 +2781,12 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                             tr = summ.get("gross_turnover_ratio_of_decision_value")
                             try:
                                 if br is not None:
-                                    extra_bits.append(f"buy_ratio={float(br):.2%}")
+                                    extra_bits.append(f"买入金额占比={float(br):.2%}")
                             except (TypeError, ValueError, OverflowError):
                                 pass
                             try:
                                 if tr is not None:
-                                    extra_bits.append(f"turnover_ratio={float(tr):.2%}")
+                                    extra_bits.append(f"换手占比={float(tr):.2%}")
                             except (TypeError, ValueError, OverflowError):
                                 pass
 
@@ -2795,7 +2800,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         # Optional: show structured details with larger fonts (avoid tiny caption noise).
         if diagnostics:
-            with st.expander("查看 Diagnostics 详情（按模块）", expanded=False):
+            with st.expander("查看诊断详情（按模块）", expanded=False):
                 for k, v in highlights:
                     label = str(k)
                     if isinstance(v, dict):
@@ -2809,9 +2814,9 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 with st.expander("原始：计划来源", expanded=False):
                     st.json(src)
             if signals:
-                with st.expander("原始：Signals", expanded=False):
+                with st.expander("原始：信号", expanded=False):
                     st.json(signals)
             if diagnostics:
-                with st.expander("原始：Diagnostics", expanded=False):
+                with st.expander("原始：诊断", expanded=False):
                     st.json(diagnostics)
 

@@ -65,7 +65,7 @@ class RlResearchPage(ZBasePage):
         with c3:
             st.metric(
                 "R轨结论",
-                "4个交易员真实训练后均 keep_incumbent",
+                "4个 Trader 真实训练后均 keep_incumbent",
             )
             if r_result_card:
                 st.caption(str(r_result_card.get("summary_line") or ""))
@@ -79,7 +79,7 @@ class RlResearchPage(ZBasePage):
 
         if r_result_card:
             st.info(
-                "R轨当前结论：4 个 trader 修复后真实隔离训练都没有证成可上线收益，当前应冻结在 research-only。"
+                "R轨当前结论：4 个 Trader 修复后真实隔离训练都没有证成可上线收益，当前应冻结在 research-only。"
             )
         if t_track_card:
             st.info(
@@ -113,28 +113,28 @@ class RlResearchPage(ZBasePage):
         else:
             st.info("当前没有可展示的四轨总结表。")
 
-        st.write(f"- **状态**：`{str(view.get('status') or '-')}`")
-        st.write(f"- **生成时间**：`{str(view.get('generated_at') or '-')}`")
+        st.write(f"- **页面状态**：`{str(view.get('status') or '-')}`")
+        st.write(f"- **页面生成时间**：`{str(view.get('generated_at') or '-')}`")
         st.write(f"- **案例日期**：`{str(case_meta.get('as_of_date') or '-')}`")
         st.write(f"- **来源车道**：`{str(case_meta.get('source_lane') or '-')}`")
-        st.write(f"- **facts_only**：`{str(bool(case_meta.get('facts_only'))).lower()}`")
+        st.write(f"- **只读事实模式(facts_only)**：`{_bool_text(case_meta.get('facts_only'))}`")
 
         with st.expander("当前重点之外的研究上下文（需要时再看）", expanded=False):
             st.caption("下面这些是研究来源、影子上下文和历史排查入口，不是当前主页面要你先做决策的内容。")
 
-            st.markdown("#### offline compare 只读对照")
+            st.markdown("#### 历史同窗对照（offline compare，只读）")
             offline_compare_cards = list(view.get("offline_compare_cards") or [])
             if offline_compare_cards:
                 for card in offline_compare_cards:
                     st.markdown(f"#### {str(card.get('label') or '-')}")
                     c1, c2, c3, c4 = st.columns(4)
                     with c1:
-                        st.metric("状态", str(card.get("status") or "-"))
+                        st.metric("读板状态", str(card.get("status") or "-"))
                     with c2:
-                        st.metric("scope", str(card.get("scope") or "-"))
+                        st.metric("适用范围", str(card.get("scope") or "-"))
                     with c3:
                         st.metric(
-                            "formal_apply_candidate_allowed",
+                            "可进入正式候选",
                             _bool_text(card.get("formal_apply_candidate_allowed")),
                         )
                     with c4:
@@ -151,12 +151,12 @@ class RlResearchPage(ZBasePage):
                         f"｜**新增回撤回归**：`{_bool_text(card.get('new_drawdown_regression'))}`"
                         f"｜**新增换手成本回归**：`{_bool_text(card.get('new_turnover_cost_regression'))}`"
                     )
-                    st.write(f"- **warning_flags**：{str(card.get('warning_flags') or '-')}")
-                    st.write(f"- **dominant_loss_layers**：{str(card.get('dominant_loss_layers') or '-')}")
-                    st.write(f"- **允许消费者**：{str(card.get('allowed_consumers') or '-')}")
-                    st.write(f"- **禁止消费者**：{str(card.get('forbidden_consumers') or '-')}")
+                    st.write(f"- **风险提示(warning_flags)**：{str(card.get('warning_flags') or '-')}")
+                    st.write(f"- **主要亏损层**：{str(card.get('dominant_loss_layers') or '-')}")
+                    st.write(f"- **允许使用方**：{str(card.get('allowed_consumers') or '-')}")
+                    st.write(f"- **禁止使用方**：{str(card.get('forbidden_consumers') or '-')}")
                     st.caption(
-                        f"next_stage={str(card.get('next_stage') or '-')}｜source={str(card.get('source_path') or '-')}"
+                        f"下一阶段(next_stage)={str(card.get('next_stage') or '-')}｜来源文件(source)={str(card.get('source_path') or '-')}"
                     )
             else:
                 st.info("当前没有接入研究页的 offline compare 只读对照。")
@@ -212,7 +212,7 @@ class RlResearchPage(ZBasePage):
             else:
                 st.info("当前没有接入研究页的 Phase 5 分轨门槛读板。")
 
-            st.markdown("#### R轨 isolated ablation pre-review（只读）")
+            st.markdown("#### R轨 隔离消融预检（isolated ablation pre-review，只读）")
             r_pre_review_cards = list(view.get("distribution_r_track_pre_review_cards") or [])
             if r_pre_review_cards:
                 for card in r_pre_review_cards:
@@ -222,7 +222,7 @@ class RlResearchPage(ZBasePage):
                     with c2:
                         st.metric(
                             "可进入隔离设计",
-                            str(card.get("ready_for_isolated_ablation_design") or False).lower(),
+                            _bool_text(card.get("ready_for_isolated_ablation_design")),
                         )
                     with c3:
                         st.metric("状态", str(card.get("status") or "-"))
@@ -244,9 +244,9 @@ class RlResearchPage(ZBasePage):
                         for item in next_actions:
                             st.write(f"- {item}")
             else:
-                st.info("当前没有接入研究页的 R轨 isolated ablation pre-review。")
+                st.info("当前没有接入研究页的 R轨 隔离消融预检读板。")
 
-            st.markdown("#### R轨 no-write ablation 代理读板（只读）")
+            st.markdown("#### R轨 不落盘消融代理读板（no-write ablation，只读）")
             r_no_write_cards = list(view.get("distribution_r_track_no_write_ablation_cards") or [])
             if r_no_write_cards:
                 for card in r_no_write_cards:
@@ -256,12 +256,12 @@ class RlResearchPage(ZBasePage):
                     with c2:
                         st.metric(
                             "值得隔离训练",
-                            str(card.get("worth_isolated_training_experiment") or False).lower(),
+                            _bool_text(card.get("worth_isolated_training_experiment")),
                         )
                     with c3:
                         st.metric(
                             "正式消融结果",
-                            str(card.get("readout_is_formal_ablation_result") or False).lower(),
+                            _bool_text(card.get("readout_is_formal_ablation_result")),
                         )
                     if str(card.get("summary_line") or "").strip():
                         st.write(f"- **摘要**：{str(card.get('summary_line') or '')}")
@@ -272,9 +272,9 @@ class RlResearchPage(ZBasePage):
                     if str(card.get("blocking_reasons") or "-") != "-":
                         st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
                     st.write(
-                        f"- **训练已启动**：`{str(card.get('training_started') or False).lower()}`"
-                        f"｜**运行画像已注册**：`{str(card.get('runtime_profile_registered') or False).lower()}`"
-                        f"｜**正式观测已变化**：`{str(card.get('formal_observation_changed') or False).lower()}`"
+                        f"- **训练已启动**：`{_bool_text(card.get('training_started'))}`"
+                        f"｜**运行画像已注册**：`{_bool_text(card.get('runtime_profile_registered'))}`"
+                        f"｜**正式观测已变化**：`{_bool_text(card.get('formal_observation_changed'))}`"
                     )
                     if str(card.get("metrics_text") or "-") != "-":
                         st.caption(f"指标: {str(card.get('metrics_text') or '')}")
@@ -286,51 +286,51 @@ class RlResearchPage(ZBasePage):
                         for item in next_actions:
                             st.write(f"- {item}")
             else:
-                st.info("当前没有接入研究页的 R轨 no-write ablation 代理读板。")
+                st.info("当前没有接入研究页的 R轨 不落盘消融代理读板。")
 
-            st.markdown("#### R轨 isolated training spec review（只读）")
+            st.markdown("#### R轨 隔离训练方案预检（isolated training spec review，只读）")
             r_spec_cards = list(view.get("distribution_r_track_isolated_training_spec_cards") or [])
             if r_spec_cards:
                 for card in r_spec_cards:
                     c1, c2, c3 = st.columns(3)
                     with c1:
-                        st.metric("status", str(card.get("status") or "-"))
+                        st.metric("方案状态", str(card.get("status") or "-"))
                     with c2:
-                        st.metric("preflight_status", str(card.get("preflight_status") or "-"))
+                        st.metric("预检状态", str(card.get("preflight_status") or "-"))
                     with c3:
                         st.metric(
-                            "ready_for_training_run",
-                            str(card.get("ready_for_training_run") or False).lower(),
+                            "可启动训练",
+                            _bool_text(card.get("ready_for_training_run")),
                         )
                     st.write(
-                        f"- **ready_for_isolated_training_spec**：`{str(card.get('ready_for_isolated_training_spec') or False).lower()}`"
-                        f"｜**candidate_implementation_ready**：`{str(card.get('candidate_implementation_ready') or False).lower()}`"
+                        f"- **训练方案已就绪**：`{_bool_text(card.get('ready_for_isolated_training_spec'))}`"
+                        f"｜**候选实现已就绪**：`{_bool_text(card.get('candidate_implementation_ready'))}`"
                     )
-                    st.write(f"- **candidate_contract_name**：{str(card.get('candidate_contract_name') or '-')}")
+                    st.write(f"- **候选契约名**：{str(card.get('candidate_contract_name') or '-')}")
                     st.write(
-                        f"- **candidate_observation_schema_version_draft**："
+                        f"- **候选观测Schema草案**："
                         f"`{str(card.get('candidate_observation_schema_version_draft') or '-')}`"
                     )
-                    st.write(f"- **added_feature_names**：{str(card.get('added_feature_names') or '-')}")
+                    st.write(f"- **新增特征名**：{str(card.get('added_feature_names') or '-')}")
                     st.write(
-                        f"- **first_pass_traders**：{str(card.get('first_pass_traders') or '-')}"
-                        f"｜**expansion_traders**：{str(card.get('expansion_traders') or '-')}"
+                        f"- **首轮Trader**：{str(card.get('first_pass_traders') or '-')}"
+                        f"｜**扩圈Trader**：{str(card.get('expansion_traders') or '-')}"
                     )
                     if str(card.get("budget_text") or "-") != "-":
-                        st.caption(f"budget: {str(card.get('budget_text') or '')}")
+                        st.caption(f"训练预算: {str(card.get('budget_text') or '')}")
                     if str(card.get("blocking_reasons") or "-") != "-":
-                        st.write(f"- **blocking_reasons**：{str(card.get('blocking_reasons') or '-')}")
+                        st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
                     if str(card.get("candidate_implementation_blocking_reason") or "-") != "-":
                         st.write(
-                            f"- **candidate_implementation_blocking_reason**："
+                            f"- **候选实现阻塞原因**："
                             f"{str(card.get('candidate_implementation_blocking_reason') or '-')}"
                         )
                     if str(card.get("recommended_next_step") or "").strip():
-                        st.write(f"- **recommended_next_step**：{str(card.get('recommended_next_step') or '')}")
+                        st.write(f"- **推荐下一步**：{str(card.get('recommended_next_step') or '')}")
             else:
-                st.info("当前没有接入研究页的 R轨 isolated training spec review。")
+                st.info("当前没有接入研究页的 R轨 隔离训练方案预检读板。")
 
-            st.markdown("#### R轨 isolated training result readout（只读）")
+            st.markdown("#### R轨 隔离训练结果读板（isolated training result readout，只读）")
             r_result_cards = list(view.get("distribution_r_track_isolated_training_result_cards") or [])
             if r_result_cards:
                 for card in r_result_cards:
@@ -340,35 +340,35 @@ class RlResearchPage(ZBasePage):
                     with c2:
                         st.metric(
                             "可人工复核",
-                            str(card.get("ready_for_manual_result_review") or False).lower(),
+                            _bool_text(card.get("ready_for_manual_result_review")),
                         )
                     with c3:
                         st.metric(
                             "可讨论扩圈",
-                            str(card.get("ready_for_expansion_discussion") or False).lower(),
+                            _bool_text(card.get("ready_for_expansion_discussion")),
                         )
                     with c4:
-                        st.metric("允许正式使用", str(card.get("formal_use_allowed") or False).lower())
+                        st.metric("允许进入正式链", _bool_text(card.get("formal_use_allowed")))
                     if str(card.get("summary_line") or "").strip():
                         st.write(f"- **摘要**：{str(card.get('summary_line') or '')}")
                     st.write(
-                        f"- **使用边界**：`{str(card.get('usage_boundary') or '-')}`"
-                        f"｜**声明边界**：`{str(card.get('claim_boundary') or '-')}`"
+                        f"- **可使用范围**：`{str(card.get('usage_boundary') or '-')}`"
+                        f"｜**结论边界**：`{str(card.get('claim_boundary') or '-')}`"
                         f"｜**复核状态**：`{str(card.get('review_status') or '-')}`"
                     )
                     st.write(
-                        f"- **请求交易员**：{str(card.get('requested_traders') or '-')}"
-                        f"｜**已完成交易员**：{str(card.get('completed_traders') or '-')}"
-                        f"｜**失败交易员**：{str(card.get('failed_traders') or '-')}"
+                        f"- **请求 Trader**：{str(card.get('requested_traders') or '-')}"
+                        f"｜**已完成 Trader**：{str(card.get('completed_traders') or '-')}"
+                        f"｜**失败 Trader**：{str(card.get('failed_traders') or '-')}"
                     )
                     st.write(
-                        f"- **最低通过交易员**：{str(card.get('minimum_pass_traders') or '-')}"
-                        f"｜**隔离破坏交易员**：{str(card.get('isolation_breach_traders') or '-')}"
+                        f"- **最低通过 Trader**：{str(card.get('minimum_pass_traders') or '-')}"
+                        f"｜**隔离破坏 Trader**：{str(card.get('isolation_breach_traders') or '-')}"
                     )
                     st.caption(
-                        f"completed={str(card.get('completed_trader_count') or '0')}"
-                        f"｜failed={str(card.get('failed_trader_count') or '0')}"
-                        f"｜minimum_pass={str(card.get('minimum_pass_trader_count') or '0')}"
+                        f"已完成={str(card.get('completed_trader_count') or '0')}"
+                        f"｜失败={str(card.get('failed_trader_count') or '0')}"
+                        f"｜达到最低通过={str(card.get('minimum_pass_trader_count') or '0')}"
                     )
                     if str(card.get("blocking_reasons") or "-") != "-":
                         st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
@@ -383,9 +383,9 @@ class RlResearchPage(ZBasePage):
                         for item in next_actions:
                             st.write(f"- {item}")
             else:
-                st.info("当前没有接入研究页的 R轨 isolated training result readout。")
+                st.info("当前没有接入研究页的 R轨 隔离训练结果读板。")
 
-            st.markdown("#### R轨 baseline vs candidate 同窗对比（只读）")
+            st.markdown("#### R轨 基线 vs 候选同窗对比（baseline vs candidate，只读）")
             r_compare_cards = list(view.get("distribution_r_track_baseline_compare_cards") or [])
             if r_compare_cards:
                 for card in r_compare_cards:
@@ -395,7 +395,7 @@ class RlResearchPage(ZBasePage):
                     with c2:
                         st.metric(
                             "可人工复核",
-                            str(card.get("ready_for_manual_review") or False).lower(),
+                            _bool_text(card.get("ready_for_manual_review")),
                         )
                     with c3:
                         st.metric("候选更好数", str(card.get("candidate_better_count") or "0"))
@@ -414,15 +414,15 @@ class RlResearchPage(ZBasePage):
                         f"｜**更好 / 更差 / 混合**："
                         f"`{str(card.get('candidate_better_count') or '0')} / {str(card.get('candidate_worse_count') or '0')} / {str(card.get('candidate_mixed_count') or '0')}`"
                     )
-                    st.write(f"- **所有交易员都有基线**：`{str(card.get('all_baseline_available') or '-')}`")
+                    st.write(f"- **所有 Trader 都有可比基线**：`{_bool_text(card.get('all_baseline_available'))}`")
                     if str(card.get("blocking_reasons") or "-") != "-":
                         st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
                     if str(card.get("candidate_readout_path") or "").strip():
-                        st.caption(f"候选读板路径: {str(card.get('candidate_readout_path') or '')}")
+                        st.caption(f"候选读板文件: {str(card.get('candidate_readout_path') or '')}")
                     if str(card.get("baseline_registry_path") or "").strip():
-                        st.caption(f"基线注册表: {str(card.get('baseline_registry_path') or '')}")
+                        st.caption(f"基线注册表文件: {str(card.get('baseline_registry_path') or '')}")
                     if str(card.get("bootstrap_registry_path") or "").strip():
-                        st.caption(f"启动注册表: {str(card.get('bootstrap_registry_path') or '')}")
+                        st.caption(f"启动注册表文件: {str(card.get('bootstrap_registry_path') or '')}")
                     compare_rows = list(card.get("compare_rows") or [])
                     if compare_rows:
                         st.dataframe(_build_r_compare_dataframe(compare_rows), use_container_width=True, hide_index=True)
@@ -432,7 +432,7 @@ class RlResearchPage(ZBasePage):
                         for item in next_actions:
                             st.write(f"- {item}")
             else:
-                st.info("当前没有接入研究页的 R轨 baseline vs candidate 同窗对比。")
+                st.info("当前没有接入研究页的 R轨 基线 vs 候选同窗对比读板。")
 
             st.markdown("#### D轨人工解释复核边界（只读）")
             d_pre_review_cards = list(view.get("distribution_d_track_formal_pre_review_cards") or [])
@@ -444,12 +444,12 @@ class RlResearchPage(ZBasePage):
                     with c2:
                         st.metric(
                             "可人工正式复核",
-                            str(card.get("ready_for_manual_formal_review") or False).lower(),
+                            _bool_text(card.get("ready_for_manual_formal_review")),
                         )
                     with c3:
                         st.metric(
                             "本次需要人工签出",
-                            str(card.get("manual_signoff_required") or False).lower(),
+                            _bool_text(card.get("manual_signoff_required")),
                         )
                     with c4:
                         st.metric("推荐边界", _humanize_usage_boundary(card.get("recommended_usage_boundary")))
@@ -483,12 +483,12 @@ class RlResearchPage(ZBasePage):
                     with c3:
                         st.metric(
                             "正式候选可用",
-                            str(card.get("formal_candidate_ready") or False).lower(),
+                            _bool_text(card.get("formal_candidate_ready")),
                         )
                     with c4:
                         st.metric(
                             "本次手动入口需要签出",
-                            str(card.get("manual_signoff_required") or False).lower(),
+                            _bool_text(card.get("manual_signoff_required")),
                         )
                     if str(card.get("human_read_focus") or "").strip():
                         st.write(f"- **当前定位**：{str(card.get('human_read_focus') or '')}")
@@ -500,7 +500,7 @@ class RlResearchPage(ZBasePage):
                     if str(card.get("human_read_boundary") or "").strip():
                         st.write(f"- **边界说明**：{str(card.get('human_read_boundary') or '')}")
                     st.write(
-                        f"- **自动入口护栏满足**：`{str(card.get('formal_active_ready') or False).lower()}`"
+                        f"- **自动入口护栏满足**：`{_bool_text(card.get('formal_active_ready'))}`"
                         f"｜**候选预览状态**：`{str(card.get('candidate_preview_status') or '-')}`"
                         f"｜**候选预览调整状态**：`{str(card.get('candidate_preview_adjustment_status') or '-')}`"
                     )
@@ -510,13 +510,13 @@ class RlResearchPage(ZBasePage):
                         f"｜**正式生效调整状态**：`{str(card.get('active_preview_adjustment_status') or '-')}`"
                     )
                     if str(card.get("candidate_preview_fact_path") or "").strip():
-                        st.write(f"- **候选预览 fact 路径**：`{str(card.get('candidate_preview_fact_path') or '')}`")
+                        st.write(f"- **候选预览事实文件**：`{str(card.get('candidate_preview_fact_path') or '')}`")
                     if str(card.get("candidate_preview_fact_snapshot_path") or "").strip():
-                        st.write(f"- **候选预览快照路径**：`{str(card.get('candidate_preview_fact_snapshot_path') or '')}`")
+                        st.write(f"- **候选预览快照文件**：`{str(card.get('candidate_preview_fact_snapshot_path') or '')}`")
                     if str(card.get("active_preview_fact_path") or "").strip():
-                        st.write(f"- **正式生效 fact 路径**：`{str(card.get('active_preview_fact_path') or '')}`")
+                        st.write(f"- **正式生效事实文件**：`{str(card.get('active_preview_fact_path') or '')}`")
                     if str(card.get("active_preview_fact_snapshot_path") or "").strip():
-                        st.write(f"- **正式生效快照路径**：`{str(card.get('active_preview_fact_snapshot_path') or '')}`")
+                        st.write(f"- **正式生效快照文件**：`{str(card.get('active_preview_fact_snapshot_path') or '')}`")
                     if str(card.get("blocking_reasons") or "-") != "-":
                         st.write(f"- **阻塞原因**：{str(card.get('blocking_reasons') or '-')}")
                     if str(card.get("thresholds_text") or "-") != "-":
@@ -570,12 +570,12 @@ class RlResearchPage(ZBasePage):
             with s2:
                 st.metric("影子提示", str(stable_shadow.get("hint") or "-"))
             with s3:
-                st.metric("no_behavior_change", _bool_text(stable_shadow.get("no_behavior_change")))
+                st.metric("不改变行为", _bool_text(stable_shadow.get("no_behavior_change")))
             st.write(
-                f"- **facts_only**：`{_bool_text(stable_shadow.get('facts_only'))}`"
-                f"｜**formal_consumers_changed**：`{_bool_text(stable_shadow.get('formal_consumers_changed'))}`"
+                f"- **只读事实模式(facts_only)**：`{_bool_text(stable_shadow.get('facts_only'))}`"
+                f"｜**正式消费者已变化**：`{_bool_text(stable_shadow.get('formal_consumers_changed'))}`"
             )
-            st.write(f"- **使用边界**：{str(stable_shadow.get('usage_boundary') or '-')}")
+            st.write(f"- **当前使用边界**：{str(stable_shadow.get('usage_boundary') or '-')}")
 
             st.markdown("#### Step C 下一步候选")
             next_apply = (
@@ -589,26 +589,33 @@ class RlResearchPage(ZBasePage):
             with n2:
                 st.metric("状态", str(next_apply.get("status") or "-"))
             with n3:
-                st.metric("应用路径", str(next_apply.get("apply_path") or "-"))
+                st.metric("建议接入路径", str(next_apply.get("apply_path") or "-"))
             with n4:
-                st.metric("路径状态", str(next_apply.get("apply_path_status") or "-"))
+                st.metric("接入状态", str(next_apply.get("apply_path_status") or "-"))
             if str(next_apply.get("headline") or "").strip():
                 st.write(f"- **摘要**：{str(next_apply.get('headline') or '')}")
             if str(next_apply.get("path_human_read") or "").strip():
                 st.write(f"- **边界说明**：{str(next_apply.get('path_human_read') or '')}")
             if str(next_apply.get("source_of_truth") or "").strip():
-                st.caption(f"原始来源: {str(next_apply.get('source_of_truth') or '')}")
+                st.caption(f"来源文件: {str(next_apply.get('source_of_truth') or '')}")
 
-            st.markdown("#### Step C 局部 shadow / system review 摘要")
+            st.markdown("#### Step C 局部影子/系统复核摘要")
             step_c_rows = list(view.get("step_c_review_rows") or [])
             if step_c_rows:
                 st.dataframe(pd.DataFrame(step_c_rows), use_container_width=True, hide_index=True)
             else:
-                st.info("当前没有 Step C system review 可读。")
+                st.info("当前没有 Step C 局部影子/系统复核结果。")
 
 
 def _bool_text(value: object) -> str:
-    return "true" if bool(value) else "false"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    key = str(value or "").strip().lower()
+    if key in {"true", "1", "yes", "y", "是"}:
+        return "是"
+    if key in {"false", "0", "no", "n", "否", "-", ""}:
+        return "否"
+    return "是" if bool(value) else "否"
 
 
 def _yes_no_text(value: object) -> str:
@@ -672,7 +679,7 @@ def _r_compare_summary_text(card: dict[str, object]) -> str:
     better = _cn_or_na(card.get("candidate_better_count"))
     worse = _cn_or_na(card.get("candidate_worse_count"))
     mixed = _cn_or_na(card.get("candidate_mixed_count"))
-    return f"4个交易员里，候选 {better} 个更好、{worse} 个更差、{mixed} 个混合。"
+    return f"4个 Trader 里，候选 {better} 个更好、{worse} 个更差、{mixed} 个混合。"
 
 
 def _build_r_compare_dataframe(compare_rows: list[dict[str, object]]) -> pd.DataFrame:
@@ -681,7 +688,7 @@ def _build_r_compare_dataframe(compare_rows: list[dict[str, object]]) -> pd.Data
         row_dict = row if isinstance(row, dict) else {}
         rows.append(
             {
-                "交易员": str(row_dict.get("trader_type") or "-"),
+                "Trader": str(row_dict.get("trader_type") or "-"),
                 "基线可用": str(row_dict.get("baseline_available") or "-"),
                 "结论": str(row_dict.get("verdict") or "-"),
                 "候选收益(含费)": _pretty_metric(
@@ -864,7 +871,7 @@ def _r_track_result_text(result_card: dict[str, object], compare_card: dict[str,
         worse = str(compare_card.get("candidate_worse_count") or "0")
         mixed = str(compare_card.get("candidate_mixed_count") or "0")
         compared = str(compare_card.get("traders_compared") or "-")
-        compare_text = f"{compared}个交易员里，更好{better}个、更差{worse}个、混合{mixed}个。"
+        compare_text = f"{compared}个 Trader 里，更好{better}个、更差{worse}个、混合{mixed}个。"
     if not result_card and not compare_card:
         return "未读到最新结果。"
     return _fixed_result_text("训练结论", summary or "已读到 R轨 卡，但没有摘要。", "同窗对比", compare_text)

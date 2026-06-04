@@ -262,6 +262,24 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     assert (cfg.get("seat_ledger") or {}).get("path")
 
 
+def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+
+    out = svc._build_research_account_snapshots(  # noqa: SLF001
+        days=["2026-01-06", "2026-01-07"],
+        initial_cash=100000.0,
+        fp_sha12="abc123",
+        base_dir=tmp_path / "sandbox" / "_research_accounts",
+    )
+
+    assert out.get("snapshot_count") == 2
+    assert str(out.get("account_snapshot_root") or "").startswith(
+        str((tmp_path / "sandbox" / "_research_accounts").as_posix())
+    )
+
+
 def test_max_position_size_research_initial_cash_rejects_existing_account_root(tmp_path, monkeypatch) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 

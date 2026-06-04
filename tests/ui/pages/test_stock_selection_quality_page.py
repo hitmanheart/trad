@@ -125,8 +125,8 @@ def test_stock_selection_quality_page_renders_selector_acceptance_summary() -> N
     markdown_calls = [str(call.args[0]) for call in mock_st.markdown.call_args_list if call.args]
     write_calls = [str(call.args[0]) for call in mock_st.write.call_args_list if call.args]
     assert any("Selector 风格加权验收" in item for item in markdown_calls)
-    assert any("Selector Scope / 配对实验" in item for item in markdown_calls)
-    assert any("Shared Build Cache" in item for item in markdown_calls)
+    assert any("Selector 范围 / 配对实验" in item for item in markdown_calls)
+    assert any("共享构建缓存" in item for item in markdown_calls)
     assert any("weighted_money_ready" in item for item in write_calls)
     assert any("综合总分最高=opportunistic" in item for item in write_calls)
     assert any("pair_demo_scope_001" in item for item in write_calls)

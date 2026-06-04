@@ -1,18 +1,30 @@
 # 文件路径：docs/howto/optional_capabilities_entrypoints.md
 # 文件名：optional_capabilities_entrypoints.md
-# 文件职责：为 Pandera / Optuna / QuantStats 三类可插拔能力提供统一发现入口、旧 HPO 审计结论、使用边界与查看命令，避免新人或新 AI 再造第二套入口。
+# 文件职责：为 Pandera / RL Optuna / LGBM Optuna / QuantStats 可插拔能力提供统一发现入口、旧 HPO 审计结论、使用边界与查看命令，避免新人或新 AI 再造第二套入口。
 
 ## 0. 先看结论
 
-- 当前项目的“可插拔外挂能力”只收口这三类：
+- 当前项目的“可插拔外挂能力”当前收口为四个固定能力入口：
   - `Pandera`：已接入，默认开启，负责 DataFrame 契约只读发现与统一报出。
-  - `Optuna`：已接入 `research-only` runner，默认关闭，只允许显式触发。
+  - `Optuna (RL)`：已接入 `research-only` runner，默认关闭，只允许显式触发。
+  - `Optuna (LGBM)`：已接入 `research-only` runner，默认关闭，只允许显式触发。
   - `QuantStats`：已接入只读 renderer，默认关闭，只允许显式触发。
 - 固定查看命令：
   - `python tools/diagnostics/show_capability_status.py --json`
+  - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
+- UI 入口：
+  - 侧边栏 `系统工具 -> 外挂能力看板`
+  - 适合先看 capability status、最近一次 RL Optuna 研究摘要、最近一次 LGBM Optuna 研究摘要、最近一次 QuantStats 报告路径
 - 若想把当前摘要写成只读产物：
   - `python tools/diagnostics/show_capability_status.py --json --write-json`
   - 产物路径：`runtime_data/tmp/capability_status_overview.json`
+  - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json --write-json`
+  - 产物路径：`runtime_data/tmp/rl_optuna_batch_readiness.json`
+- 2026-06-04 当前 RL Optuna readiness 补充结论：
+  - 最近一次 4-trader 对齐 smoke：`optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
+  - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
+  - `stable.enable_distribution_risk_candidate_features` 已回收为 `false`；原因是 `R轨 / drisk6` 当前仍冻结在 `research-only`，不应继续从正式 `training_schedule` 漂进默认训练口径
+  - 当前唯一 blocker 是 `scheduler_iofast_busy_with_conflicting_tasks`；也就是在冲突长跑结束前，不要启动高预算 4-trader RL Optuna batch
 - 这份入口文档只负责“发现、边界、查看命令、产物路径”。
   - 它不是新的运行时平台；
   - 不是调度中心；
@@ -21,33 +33,46 @@
 ## 1. 旧 HPO 审计结论（阶段 0.5 当前口径）
 
 - 当前结论：旧 `--generate-strategy + --hpo-config` 应按**已显式退役的历史入口**理解，不要当成现行可复用能力。
-- 2026-06-02 当前补充口径：
-  - `app.py::start_strategy_generation` 已改成 fail-fast 退役提示；
-  - CLI flag 仍保留，只是为了避免旧调用静默失效。
+- 2026-06-03 当前补充口径：
+  - `app.py` 已不再暴露 `--generate-strategy / --hpo-config`；
+  - 旧 CLI 兼容函数 `start_strategy_generation` 已完成物理清理。
 - 阶段 5 当前收口决定：
-  - `--generate-strategy / --hpo-config`：继续保留，但只保留 fail-fast 退役提示面；
   - `config/hpo_config.json`：继续保留，但只保留为 Optuna research-only 参数空间来源；
-  - 当前不建议为了“看起来更干净”继续盲删。
+  - `app.py` 旧 CLI 兼容面：已完成物理删除；
+  - 当前不建议再恢复旧 CLI 入口。
 - 已核实事实：
-  - `app.py` 仍暴露 `--generate-strategy` 与 `--hpo-config`
-  - `app.py::start_strategy_generation()` 当前不会再尝试走旧 `IStrategyService` 断链
+  - `app.py` 当前已不再暴露 `--generate-strategy` 与 `--hpo-config`
   - `zinfra/interfaces/__init__.py` 当前未导出 `IStrategyService`
   - `config/hpo_config.json` 仍会被 `config/unified_config_v2.py` 合并
   - `requirements.txt` 虽声明 `optuna`，但当前仓库没有真实 `import optuna` 接线
 - 当前分类：
   - `仍有消费者`
-    - `app.py` CLI 暴露
     - `config/unified_config_v2.py` 的 `hpo` 合并
-  - `断链但保留`
-    - 历史 `app.py::start_strategy_generation` 入口已改成显式退役提示
   - `可降级候选`
     - `config/hpo_config.json` 仍是统一配置中的历史 HPO 面，但当前只应被 Optuna research-only runner 复用
   - `当前不直接删除`
     - `config/hpo_config.json`
-    - `--generate-strategy / --hpo-config` CLI 暴露
+- 当前“旧 HPO 物理删除候选清单”口径：
+  - `应继续保留给 Optuna research 复用`
+    - `config/hpo_config.json::hpo_settings.direction`
+    - `config/hpo_config.json::param_space.ppo_train_config.learning_rate / batch_size / n_epochs`
+  - `配置侧低风险清理（已完成）`
+    - 已从项目默认 `config/hpo_config.json` 移除：
+      - `hpo_settings.study_name / storage / n_trials / timeout / n_jobs / load_if_exists / results_path`
+      - `strategy_to_optimize`
+      - `param_space.env_config`
+      - `param_space.action_discretization`
+      - `param_space.ppo_train_config.n_steps`
+    - 人话：当前默认配置面已经缩到“Optuna research-only 第一试点真实在用的最小集合”。
+  - `CLI 侧清理（已完成）`
+    - `app.py` 中旧 `--generate-strategy / --hpo-config` 参数声明已删除
+    - `app.py::start_strategy_generation` 兼容函数已删除
+- 统一查看入口：
+  - `python tools/diagnostics/show_capability_status.py --json`
+  - UI：`系统工具 -> 外挂能力看板`
 - 人话：
-  - 旧 HPO 不是“完全没痕迹了”，而是“痕迹还在，但正式入口已经退役”。
-  - 所以后续若接 `Optuna`，必须走新的 `research-only` runner，不能去修旧 CLI 入口继续当正式能力。
+  - 旧 HPO 的 CLI 壳子已经拆掉了，但历史审计语义还在。
+  - 所以后续若接 `Optuna`，必须走新的 `research-only` runner，不能再恢复旧 CLI 入口继续当正式能力。
 
 ## 2. 能力索引
 
@@ -85,7 +110,7 @@
 - 新人提示：
   - 如果你只记一个入口，就先记 `pandera_readonly_alerts.jsonl` 和 `show_pandera_alert_summary.py`
 
-### 2.2 Optuna
+### 2.2 Optuna（RL）
 
 - `capability_id`：`optuna_research_hpo`
 - 当前状态：`available_research_only`
@@ -95,18 +120,33 @@
 - 什么时候该用：
   - `research-only` 参数搜索
   - 第一试点只看 `config/hpo_config.json::param_space.ppo_train_config`
-  - 当前默认只开放 `learning_rate / batch_size / n_epochs`
+  - 当前 runner 默认只开放 `learning_rate / batch_size / n_epochs`
+  - 若要做更接近正式训练默认值的研究，可显式传 `--allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
 - 什么时候不能用：
   - 不能直接改正式交易计划阈值
   - 不能直接影响资金、订单、仓位、晋级裁决
   - 不能写正式 `latest/history/manifest`
 - 当前 runner：
-  - `python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json`
+  - 推荐 Docker/app 口径：
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
+    - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - 研究隔离补充：
+    - `--study-tag <tag>`：把 tag 写进 `study_id`，避免多个研究目录肉眼难区分
+    - `--skip-last-pointer`：只写本次 study 目录与 history，不覆盖 `optuna_research_last.json`
   - 默认研究隔离元数据：
     - `schedule_mode=smoke`
     - `registry_write_enabled=False`
     - `disable_incumbent_continue=True`
     - `training_release_lane=research_only`
+  - 预算读法：
+    - runner 默认值更像“最小 research smoke”，不是正式研究预算
+    - 当前默认：`n_trials=3`、`stage1_timesteps=24`、`stage2_timesteps=12`、`eval_episodes=1`、`window_days=90`
+    - 若要做正式研究，应该显式抬高预算，不建议把默认小预算结果直接当可靠结论
+  - 正式化 research 建议：
+    - 预算尽量向正式训练默认值靠拢，再讨论结果根因，否则容易把“小预算噪声”误判成策略问题
+    - 一条可复用的高预算示例命令：
+      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 365 --stage1-timesteps 800000 --stage2-timesteps 320000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_hb --json"`
+    - 人话：先让训练量、股票池、评估轮次接近正式口径，再用更合适的参数空间去搜，之后再看“为什么赚钱/为什么不赚钱”才更有意义
 - 当前产物路径：
   - `runtime_data/experiments/optuna/...`
   - `reports/research/optuna/...`
@@ -129,7 +169,47 @@
   - 人话：会有“研究态训练存档”，但不会自动改正式 current，也不会把这次试跑当成正式冠军。
 - 查看命令：
   - `python tools/diagnostics/show_capability_status.py --capability optuna_research_hpo --json`
-  - `python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json`
+  - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+- 当前 objective / 结果解释：
+  - 当前默认 `objective_mode=formal_anchor_v1`
+  - 当前默认 `secondary_acceptance_mode=holding_band_guard_v1`
+  - 该口径优先读：
+    - `challenger_compare_summary.rolling_20d_profitability_after_fee_p50`
+    - `challenger_compare_summary.rolling_20d_profitability_after_fee_mean`
+    - `challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee`
+  - 二级验收当前优先看：
+    - `holding_alignment.status`
+    - `holding_alignment.primary_style_band`
+    - `holding_alignment.position_holding_days_p50 / mean`
+  - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
+  - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名查 incumbent；若 metadata / manifest 里看到：
+    - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
+    - 人话：正式冠军是存在的，但和本轮训练签名不兼容，所以这次研究自动退回“兼容 fallback incumbent”做对照，不应误读成“正式冠军丢了”
+  - 重要边界补充：
+    - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
+    - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
+    - 2026-06-04 起，formal / promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`
+  - 外挂能力看板 / 最新 summary 现在会额外展示：
+    - `incumbent_alignment.status`
+    - `incumbent_alignment.incumbent_candidate_source`
+    - `incumbent_alignment.mismatch_keys`
+    - 人话：可以直接看出“这次研究是不是在和正式冠军同口径比较；如果没有，是哪几个签名键没对上”
+  - 新增 readiness 预检命令会额外检查：
+    - `scheduler_iofast` 当前是否还有冲突长跑
+    - 最近一次 4-trader RL Optuna batch 是否完整完成
+    - 每个 trader 当前是不是 `aligned_to_registry`
+    - 人话：准备开高预算 4-trader batch 前，先跑这条命令，别靠手工猜容器是不是空着、口径是不是已经对齐
+  - 若同一轮里既有“更赚钱但明显偏离风格”的 trial，也有“略低一点但持仓风格对齐”的 trial，runner 会优先把后者标成 `best_trial`，并把前者继续留在 `best_objective_trial`
+  - `manifest.metrics.compare.challenger_score` 已退到 fallback，不再是默认研究目标
+  - 当前可把 Optuna 结果理解成“更贴近正式赚钱锚点的研究态候选参数排序”，但仍不能直接理解成“已经可正式 adopt”
+  - trader 风格里的 `5d / 10d / 20d / 60d` 现在更适合作辅助解释，不应再机械读成固定持有天数
+  - 若你更关心真实赚钱窗口，优先继续复核：
+    - `challenger_compare_summary.rolling_20d_profitability_after_fee`
+    - `challenger_compare_summary.trader_window_band_eval_summaries.band_20d`
+    - `position_holding_days`
+  - 当前 summary / 外挂能力看板会额外展示 `holding_alignment`、`secondary_acceptance_status`、`best_trial_selection_reason`，回答“这次最优 trial 的持仓中位数是否落在该 trader 的主风格 band 内，以及它为什么会被选成 best_trial”
 - 正式消费者：
   - 当前无
 - 研究 / 诊断消费者：
@@ -138,8 +218,92 @@
 - 新人提示：
   - 若你看到 `--generate-strategy / --hpo-config`，不要直接沿旧入口继续做；先回到本页“旧 HPO 审计结论”。
   - 当前 Optuna 已有 research runner，但仍不是正式训练主链，也不会写正式 `latest/history/manifest`。
+  - 正确顺序通常是：
+    - 先看 capability status / UI 看板
+    - 再跑最小 research 命令
+    - 再看 `best_trial.training_manifest_path`、`quality_gate_passed`、`evidence_gate_passed`
+    - 最后才决定是否值得进下一轮正式研究或高预算训练
 
-### 2.3 QuantStats
+### 2.3 Optuna（LGBM）
+
+- `capability_id`：`optuna_lgbm_research_hpo`
+- 当前状态：`available_research_only`
+- 默认是否启用：`否`
+- 开关来源：
+  - 当前只允许显式 CLI / research-only runner 触发
+- 什么时候该用：
+  - `LGBM` 选股训练参数搜索
+  - 当前第一试点只开放 `learning_rate / num_leaves / max_depth / min_child_samples / feature_fraction`
+  - 想在不污染正式 selector current 的前提下，复用现有 `stock_selection_quality` 证据链比较候选参数时
+- 什么时候不能用：
+  - 不能直接改正式 `selector registry/current`
+  - 不能自动 adopt 候选模型
+  - 不能绕过 `stock_selection_quality / paired-control / 正式证据链`
+- 当前 runner：
+  - `python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json`
+  - 研究隔离补充：
+    - `--study-tag <tag>`：把 tag 写进 `study_id`，方便隔离不同研究批次
+    - `--skip-last-pointer`：只写本次 study 目录与 history，不覆盖 `optuna_lgbm_research_last.json`
+  - 推荐正式口径使用容器：
+    - `docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
+  - `scheduler_iofast` 最小真实 smoke 专用命令：
+    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+  - 真实环境闭环（2026-06-03 复核）：
+    - 不带 `readonly_minimal` 时，`stock_behavior` 预检会尝试写 `/app/trad_data/unified/derived/stock_behavior/daily/...`
+    - `scheduler_iofast` 该目录是只读挂载，会报 `OSError: [Errno 30] Read-only file system`
+    - 带 `--smoke-profile readonly_minimal` 时，会自动：
+      - 排除 `stock_behavior_daily_frame`
+      - 把过小窗口抬到已验真的 `7/2/1`（训练 7 个月 / 验证 2 个月 / 测试 1 个月）
+    - 实测已完成一次真实 smoke：
+      - `study_id=optuna_lgbm_stable_20260603_035606`
+      - `train_group_count=6`
+      - `val_group_count=13`
+      - `status=completed`
+- 当前产物路径：
+  - `runtime_data/experiments/optuna_lgbm/...`
+  - `reports/research/optuna_lgbm/...`
+  - 典型产物包括：
+    - `runtime_data/experiments/optuna_lgbm/<study_id>/manifest.json`
+    - `runtime_data/experiments/optuna_lgbm/<study_id>/summary.json`
+    - `runtime_data/experiments/optuna_lgbm/<study_id>/trials.json`
+    - `runtime_data/experiments/optuna_lgbm/history/<study_id>.json`
+    - `runtime_data/experiments/optuna_lgbm/optuna_lgbm_research_last.json`
+- 当前设计边界：
+  - 研究 trial 会复用 `zservices/training/lgbm_training_runtime.py` 的正式训练/质量证据主链
+  - 但 trial runtime 会隔离写入 `runtime_data/experiments/optuna_lgbm/...`
+  - 当前主 objective 只读 `models[].ranking_metrics.val_ndcg@10_mean`
+  - 同时会补一个 `secondary_acceptance_mode=bend_proxy_v1` 二级验收摘要：
+    - `stable / trend / explorer` 优先看 `20d`，再看相邻窗口
+    - `opportunistic` 优先看 `10d`，再看相邻窗口
+  - 仍不得自动写正式 selector current
+  - 默认窗口仍是 `18/4/4`；`4/1/1` 不是业务默认，只是之前 smoke 命令里人为传入的小窗口
+  - `readonly_minimal` 抬到 `7/2/1` 也只是 smoke 保护，不等于“正式研究推荐窗口固定就是 7/2/1”
+- 查看命令：
+  - `python tools/diagnostics/show_capability_status.py --capability optuna_lgbm_research_hpo --json`
+  - `python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json`
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+- 当前 objective / 结果解释：
+  - 当前 objective 是 `models[].ranking_metrics.val_ndcg@10_mean`
+  - 二级验收会输出 `future_return_diagnostics` 的主风格锚点代理值，避免只看 `ndcg`
+  - 这仍更偏“排序质量 + 风格收益代理”，还不是直接的正式赚钱主目标
+  - 若你关心真实收益，至少要继续看 `future_return_diagnostics`，优先关注：
+    - trader 主风格锚点（例如 `stable/trend/explorer` 先看 `20d`，`opportunistic` 先看 `10d`）
+    - 邻域窗口而不是机械固定 `5d/10d/20d`
+    - 是否符合 trader 自身风格和当前持有设计
+  - 人话：LGBM Optuna 现在负责先帮你找“更会排前排股票”的参数，不负责替你证明“真钱一定更赚”
+- 正式消费者：
+  - 当前无
+- 研究 / 诊断消费者：
+  - `tools/run_optuna_lgbm_research_once.py`
+  - 人工复核 `stock_selection_quality`、`paired-control` 与 study best params
+- 新人提示：
+  - 如果你只记一个看板入口，就先看 `show_capability_status.py` 或 UI 的 `外挂能力看板`。
+  - 如果你想看最近一次 LGBM 调参结果，不要去翻正式 selector current，先看 `runtime_data/experiments/optuna_lgbm/optuna_lgbm_research_last.json`。
+  - 如果你只是想验证 runner 在只读研究容器能不能走通，先用 `readonly_minimal` smoke 命令；它会自动排除 `stock_behavior_daily_frame`，并把窗口抬到 `7/2/1`。
+  - 如果最近一次状态是 `failed`，先看 `caught_error`；当前历史失败样本主要有三类：`stock_behavior` 只读写盘、`shared_dataset_build_incomplete`、`insufficient_groups_for_split`。
+  - 做正式研究前，先确认没有别的 Optuna study 正在占用同一目录/容器，再按显式预算跑；不要把 smoke 命令直接加大 `n_trials` 就当正式研究方案。
+
+### 2.4 QuantStats
 
 - `capability_id`：`quantstats_readonly_report`
 - 当前状态：`available_readonly_only`
@@ -181,11 +345,15 @@
 1. 先跑 `python tools/diagnostics/show_capability_status.py --json`
 2. 若看 `Pandera`：
    - 再跑 `python tools/diagnostics/show_pandera_alert_summary.py --json`
-3. 若看 `Optuna`：
+3. 若看 `Optuna (RL)`：
    - 先确认旧 HPO 审计结论；
    - 再看 `show_capability_status.py` 里的 runner 入口；
    - 需要研究态试跑时，使用 `run_optuna_research_once.py`
-4. 若看 `QuantStats`：
+4. 若看 `Optuna (LGBM)`：
+   - 先看 `show_capability_status.py --capability optuna_lgbm_research_hpo --json`
+   - 再看 UI `外挂能力看板` 里的“最近一次 LGBM Optuna 研究”
+   - 需要研究态试跑时，使用 `run_optuna_lgbm_research_once.py`
+5. 若看 `QuantStats`：
    - 先确认输入是不是 `daily_returns / portfolio_history`
    - 再跑 `render_quantstats_report.py`
    - 再确认它只是只读增强，不会改正式评估口径

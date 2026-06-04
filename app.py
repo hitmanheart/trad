@@ -102,17 +102,6 @@ def start_cli_mode(args):
         return 1
 
 
-def start_strategy_generation(args):
-    """Start strategy generation workflow"""
-    logger.info("Starting strategy generation workflow...")
-    del args
-    logger.error(
-        "legacy_hpo_entrypoint_retired: --generate-strategy / --hpo-config 已退役；"
-        "请改用 tools/run_optuna_research_once.py，并先看 docs/howto/optional_capabilities_entrypoints.md。"
-    )
-    return 1
-
-
 def main():
     """Main entry function"""
     parser = argparse.ArgumentParser(
@@ -125,18 +114,12 @@ def main():
     %(prog)s --cli --mode backtest    # Run backtest
     %(prog)s --cli --mode training    # Run model training
     %(prog)s --cli --mode auto        # Run automatic trading
-    %(prog)s --generate-strategy --strategy-config default --hpo-config default
         """,
     )
     # Main mode selection
     mode_group = parser.add_mutually_exclusive_group()
     mode_group.add_argument("--web", action="store_true", help="Start Web interface")
     mode_group.add_argument("--cli", action="store_true", help="Start CLI command line mode")
-    mode_group.add_argument(
-        "--generate-strategy",
-        action="store_true",
-        help="Start automatic strategy generation",
-    )
 
     # CLI mode parameters
     cli_group = parser.add_argument_group("CLI mode options")
@@ -156,33 +139,11 @@ def main():
         help="Force check service health status",
     )
 
-    # Strategy generation parameters
-    gen_group = parser.add_argument_group("Strategy generation options")
-    gen_group.add_argument(
-        "--strategy-config",
-        type=str,
-        default="default",
-        help="Strategy configuration file",
-    )
-    gen_group.add_argument(
-        "--hpo-config",
-        type=str,
-        default="default",
-        help="Hyperparameter optimization configuration",
-    )
-    gen_group.add_argument(
-        "--population-size",
-        type=int,
-        default=20,
-        help="Number of strategies per generation",
-    )
-    gen_group.add_argument("--top-k", type=int, default=3, help="Number of top strategies")
-
     # Parse arguments
     args = parser.parse_args()
 
     # Default to Web interface
-    if not any([args.web, args.cli, args.generate_strategy]):
+    if not any([args.web, args.cli]):
         args.web = True
 
     from zcore.utils.random_utils import set_global_seed
@@ -196,8 +157,6 @@ def main():
         return start_web_interface()
     if args.cli:
         return start_cli_mode(args)
-    if args.generate_strategy:
-        return start_strategy_generation(args)
     logger.error("No valid execution mode specified")
     return 1
 

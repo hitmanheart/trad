@@ -1965,9 +1965,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 禁止任何测试、smoke、临时脚本覆盖正式 `runtime_data/*_last.json`。
   - 小批量子集 pytest 验收，推荐统一入口：`docker compose exec -T app sh -lc "cd /app && pytest -q -o addopts='' tests/unit/..."`
     - 若环境里装了 `make`，允许使用等价别名：`make unit-fast TESTS='tests/unit/...'`
-    - 人话说明：这不是第二套测试框架，只是给“小改动快速验收”关闭覆盖率总账，避免被损坏/残留的 `reports/coverage/.coverage*` 分片拖住。
+    - 人话说明：这不是第二套测试框架，只是给“小改动快速验收”关闭覆盖率总账，避免被损坏/残留的 coverage sqlite 分片拖住。
     - 禁止误用：全量质量闸门、覆盖率基线、CI 总体验收仍使用默认 `pytest -q`
-    - 自 `2026-04-19` 起，默认 `pytest -q` 若未显式设置 `COVERAGE_FILE`，会在 Python 启动层自动为每个 pytest 进程分配独立 coverage 基础文件，并只保留最近一批本地 pytest 分片；人话：以后就算同时开两条 Docker pytest，也不会再因为共写一个 coverage sqlite 假失败。若 CI/人工明确设置了 `COVERAGE_FILE`，则显式值优先。
+    - 自 `2026-04-19` 起，默认 `pytest -q` 若未显式设置 `COVERAGE_FILE`，会在 Python 启动层自动为每个 pytest 进程分配独立 coverage 基础文件：Docker 内默认落到 `/tmp/trad_coverage/.coverage.pytest.*`，宿主机 / 非 Docker 默认落到 `reports/coverage/.coverage.pytest.*`；人话：以后就算同时开两条 Docker pytest，也不会再因为共写一个 coverage sqlite 假失败。若 CI/人工明确设置了 `COVERAGE_FILE`，则显式值优先。
     - 页面认知层推荐样例：完整命令维护在 `README.md` 的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`，本文件只保留“小批量子集 pytest 必须写入 `runtime_data/test/*` 且不得覆盖正式 latest”的契约。
   - 推荐统一入口：`tools/diagnostics/cognitive_review_smoke.py`
     - 默认只读正式 SSOT，但输出根目录固定默认 `runtime_data/test`

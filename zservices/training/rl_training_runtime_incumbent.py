@@ -12,6 +12,14 @@ from pathlib import Path
 from typing import Any
 
 
+_DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES = {
+    "same_pool_paired_control",
+    "diagnostic_only",
+    "shadow_reset_candidate_observation_only",
+    "shadow_reset_diagnostic",
+}
+
+
 def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
     if not isinstance(required_signature, dict) or not required_signature:
         return True
@@ -21,6 +29,70 @@ def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, 
         if candidate.get(key) != expected:
             return False
     return True
+
+
+def _evaluate_fallback_incumbent_continue_guard(
+    *,
+    meta: dict[str, Any],
+    incumbent_source: str,
+    disable_incumbent_continue: bool,
+) -> dict[str, Any]:
+    schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
+    training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
+    request_purpose = str(meta.get("request_purpose") or "").strip().lower()
+    schedule_meta = meta.get("__schedule_meta__") if isinstance(meta.get("__schedule_meta__"), dict) else {}
+    diagnostic_kind = str(
+        (schedule_meta or {}).get("diagnostic_kind") or meta.get("diagnostic_kind") or ""
+    ).strip().lower()
+    fallback_source = str(incumbent_source or "").strip()
+    fallback_detected = "fallback_best_eligible" in fallback_source.lower()
+    diagnostic_only = (
+        bool(meta.get("diagnostic_only"))
+        or bool((schedule_meta or {}).get("diagnostic_only"))
+        or request_purpose in _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES
+        or diagnostic_kind in _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES
+    )
+    out = {
+        "applicable": False,
+        "blocked": False,
+        "status": "not_applicable",
+        "reason": "",
+        "fallback_source": str(fallback_source),
+        "schedule_mode": str(schedule_mode),
+        "training_release_lane": str(training_release_lane),
+        "request_purpose": str(request_purpose),
+        "diagnostic_only": bool(diagnostic_only),
+        "disable_incumbent_continue": bool(disable_incumbent_continue),
+    }
+    if not fallback_detected:
+        out["reason"] = "no_fallback_incumbent_source"
+        return out
+
+    out["applicable"] = True
+    if bool(disable_incumbent_continue):
+        out["status"] = "not_applicable_continue_disabled"
+        out["reason"] = "incumbent_continue_disabled"
+        return out
+
+    if training_release_lane == "research_only":
+        out["status"] = "allowed_research_only"
+        out["reason"] = "research_only_lane_allows_historical_fallback_compare"
+        return out
+
+    if bool(diagnostic_only):
+        out["status"] = "allowed_diagnostic_only"
+        out["reason"] = "diagnostic_only_lane_allows_historical_fallback_compare"
+        return out
+
+    if schedule_mode == "formal":
+        out["blocked"] = True
+        out["status"] = "blocked_formal_lane"
+        out["reason"] = "formal_lane_requires_registry_current_incumbent"
+        return out
+
+    out["status"] = "allowed_non_formal_lane"
+    out["reason"] = "non_formal_schedule_mode"
+    return out
 
 
 def _incumbent_candidate_is_formal_eligible(
@@ -326,17 +398,17 @@ def _resolve_incumbent_candidate(
     registry = load_incumbent_registry_fn(registry_path)
     incumbents = registry.get("incumbents") if isinstance(registry.get("incumbents"), dict) else {}
     current = incumbents.get(str(trader_type)) if isinstance(incumbents.get(str(trader_type)), dict) else None
+    registry_rejection_reason = ""
     if isinstance(current, dict):
         signature = current.get("signature") if isinstance(current.get("signature"), dict) else {}
-        if (
-            _signature_matches(signature, required_signature)
-            and str(current.get("artifact_id") or "").strip()
-            and _incumbent_candidate_is_formal_eligible(
-                current,
-                read_json_dict_fn=read_json_dict_fn,
-                diagnostic_exceptions=diagnostic_exceptions,
-            )
-        ):
+        signature_matches = _signature_matches(signature, required_signature)
+        has_artifact_id = bool(str(current.get("artifact_id") or "").strip())
+        formal_eligible = _incumbent_candidate_is_formal_eligible(
+            current,
+            read_json_dict_fn=read_json_dict_fn,
+            diagnostic_exceptions=diagnostic_exceptions,
+        )
+        if signature_matches and has_artifact_id and formal_eligible:
             return (
                 _hydrate_incumbent_candidate(
                     dict(current),
@@ -345,6 +417,12 @@ def _resolve_incumbent_candidate(
                 ),
                 "registry",
             )
+        if not signature_matches:
+            registry_rejection_reason = "registry_signature_mismatch"
+        elif not has_artifact_id:
+            registry_rejection_reason = "registry_missing_artifact_id"
+        elif not formal_eligible:
+            registry_rejection_reason = "registry_formal_ineligible"
 
     best = find_best_incumbent_model_fn(
         store,
@@ -365,9 +443,9 @@ def _resolve_incumbent_candidate(
                 read_json_dict_fn=read_json_dict_fn,
                 diagnostic_exceptions=diagnostic_exceptions,
             ),
-            "fallback_best_eligible",
+            f"{registry_rejection_reason}_fallback_best_eligible" if registry_rejection_reason else "fallback_best_eligible",
         )
-    return None, "none"
+    return None, str(registry_rejection_reason or "none")
 
 
 def _resolve_forced_continue_candidate(

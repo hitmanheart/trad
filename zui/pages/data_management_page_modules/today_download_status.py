@@ -111,10 +111,10 @@ def render_today_download_status():
 
         st.success(
             f"✅ **今日数据下载已完成**\n\n"
-            f"- 完成时间: {time_str}\n"
-            f"- 下载缺口数: {total_gaps}\n"
-            f"- 耗时: {duration:.1f} 分钟\n"
-            f"- 任务ID: `{task_id}`"
+            f"- 完成时间：{time_str}\n"
+            f"- 本次补齐的数据缺口数：{total_gaps}\n"
+            f"- 耗时：{duration:.1f} 分钟\n"
+            f"- 任务编号：`{task_id}`"
         )
 
     elif status_info["status"] == "running":
@@ -126,10 +126,10 @@ def render_today_download_status():
 
         st.warning(
             f"⏳ **今日数据下载进行中**\n\n"
-            f"- 当前步骤: {current_step}\n"
-            f"- 进度: {progress}%\n"
-            f"- 总缺口数: {total_gaps}\n"
-            f"- 任务ID: `{task_id}`"
+            f"- 当前步骤：{current_step}\n"
+            f"- 当前进度：{progress}%\n"
+            f"- 本次准备补齐的数据缺口数：{total_gaps}\n"
+            f"- 任务编号：`{task_id}`"
         )
 
         # 显示进度条
@@ -142,24 +142,24 @@ def render_today_download_status():
 
         st.info(
             f"⏰ **今日数据下载任务排队中**\n\n"
-            f"- 总缺口数: {total_gaps}\n"
-            f"- 任务ID: `{task_id}`\n\n"
-            f"💡 任务将在后台自动执行（最多延迟10秒）"
+            f"- 本次准备补齐的数据缺口数：{total_gaps}\n"
+            f"- 任务编号：`{task_id}`\n\n"
+            f"💡 任务会在后台自动开始，通常只会短暂排队。"
         )
 
     elif status_info["status"] == "not_started":
         # ⚠️ 未开始
         st.info(
             "💤 **今日尚未执行数据下载**\n\n"
-            "💡 建议每日执行一次数据下载，以保持数据最新\n\n"
-            "⏰ 定时任务时间: 每日 17:30"
+            "💡 建议每日执行一次数据下载，保持行情和衍生数据最新。\n\n"
+            "⏰ 当前默认定时触发时间：每日 17:30"
         )
 
     elif status_info["status"] == "error":
         # ❌ 错误
         error_msg = status_info.get("error", "未知错误")
-        st.error(f"❌ 无法获取今日下载状态: {error_msg}")
+        st.error(f"❌ 暂时无法读取今日下载状态：{error_msg}")
 
     else:
         # 未知状态
-        st.warning(f"⚠️ 未知的下载状态: {status_info.get('status')}")
+        st.warning(f"⚠️ 出现未识别的下载状态：{status_info.get('status')}")

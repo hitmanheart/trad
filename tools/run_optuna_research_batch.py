@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_optuna_research_batch.py
+文件名：run_optuna_research_batch.py
+文件职责：以 research-only 方式批量运行 RL Optuna 研究，按 trader 隔离 child study，并复用统一并发外壳聚合结果。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from tools.rl_formal_batch_runner import run_trader_batches
+
+_BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
+_DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_DEFAULT_OBJECTIVE_MODE = "formal_anchor_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_band_guard_v1"
+_OPTUNA_LAST_PATH = "runtime_data/experiments/optuna/optuna_research_last.json"
+_PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _normalize_path(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_token(text: str | None) -> str:
+    raw = str(text or "").strip().lower()
+    if not raw:
+        return ""
+    out = []
+    for ch in raw:
+        if ch.isalnum() or ch in {"_", "-", "."}:
+            out.append(ch)
+        else:
+            out.append("_")
+    return "".join(out).strip("._-")
+
+
+def _normalize_allowed_keys(raw: str | None) -> list[str]:
+    items: list[str] = []
+    for token in str(raw or "").split(","):
+        key = str(token or "").strip()
+        if key and key not in items:
+            items.append(key)
+    return items or ["learning_rate", "batch_size", "n_epochs"]
+
+
+def _normalize_trader_types(raw: str | None) -> list[str]:
+    items: list[str] = []
+    for token in str(raw or "").split(","):
+        trader = _normalize_token(token)
+        if trader and trader not in items:
+            items.append(trader)
+    return items or list(_DEFAULT_TRADERS)
+
+
+def _build_batch_id(*, study_tag: str) -> str:
+    ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
+    tag = _normalize_token(study_tag)
+    prefix = "optuna_batch"
+    if tag:
+        prefix = f"{prefix}_{tag}"
+    return f"{prefix}_{ts}"
+
+
+def _load_child_summary(stdout_text: str) -> dict[str, Any]:
+    text = str(stdout_text or "").strip()
+    if not text:
+        return {}
+    try:
+        payload = json.loads(text)
+        return payload if isinstance(payload, dict) else {}
+    except (TypeError, ValueError):
+        decoder = json.JSONDecoder()
+        best: dict[str, Any] = {}
+        for idx, ch in enumerate(text):
+            if ch != "{":
+                continue
+            try:
+                payload, end = decoder.raw_decode(text[idx:])
+            except ValueError:
+                continue
+            if idx + end == len(text) and isinstance(payload, dict):
+                return payload
+            if isinstance(payload, dict):
+                best = payload
+        return best
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _extract_trader_run(
+    *,
+    trader_type: str,
+    result: dict[str, Any],
+    logs_root: Path,
+) -> dict[str, Any]:
+    stdout_text = str(result.get("stdout") or "")
+    stderr_text = str(result.get("stderr") or "")
+    stdout_path = logs_root / f"{trader_type}.stdout.log"
+    stderr_path = logs_root / f"{trader_type}.stderr.log"
+    stdout_path.write_text(stdout_text, encoding="utf-8")
+    stderr_path.write_text(stderr_text, encoding="utf-8")
+
+    child_summary = _load_child_summary(stdout_text)
+    artifacts = child_summary.get("artifacts") if isinstance(child_summary.get("artifacts"), dict) else {}
+    best_trial = child_summary.get("best_trial") if isinstance(child_summary.get("best_trial"), dict) else {}
+    holding_alignment = (
+        best_trial.get("holding_alignment") if isinstance(best_trial.get("holding_alignment"), dict) else {}
+    )
+
+    return {
+        "trader_type": str(trader_type),
+        "returncode": int(result.get("returncode") or 0),
+        "study_id": str(child_summary.get("study_id") or ""),
+        "status": str(child_summary.get("status") or ("failed" if int(result.get("returncode") or 0) != 0 else "")),
+        "summary_path": str(artifacts.get("summary_path") or ""),
+        "manifest_path": str(artifacts.get("manifest_path") or ""),
+        "trials_path": str(artifacts.get("trials_path") or ""),
+        "best_value": child_summary.get("best_value"),
+        "best_params": dict(child_summary.get("best_params") or {}),
+        "objective_mode": str(child_summary.get("objective_mode") or ""),
+        "secondary_acceptance_mode": str(child_summary.get("secondary_acceptance_mode") or ""),
+        "quality_gate_passed": best_trial.get("quality_gate_passed"),
+        "evidence_gate_passed": best_trial.get("evidence_gate_passed"),
+        "holding_alignment_status": str(holding_alignment.get("status") or ""),
+        "holding_alignment_band": str(holding_alignment.get("primary_style_band") or ""),
+        "best_trial_selection_reason": str(child_summary.get("best_trial_selection_reason") or ""),
+        "completed_trial_count": int(child_summary.get("completed_trial_count") or 0),
+        "failed_trial_count": int(child_summary.get("failed_trial_count") or 0),
+        "stdout_path": _normalize_path(stdout_path),
+        "stderr_path": _normalize_path(stderr_path),
+        "stdout_parse_ok": bool(child_summary),
+        "wall_seconds": float(result.get("wall_seconds") or 0.0),
+    }
+
+
+def _build_followup_hints() -> list[str]:
+    return [
+        f"Pandera 只读告警统一看：{_PANDERA_ALERTS_PATH}",
+        "若某个 trader 的 best_trial 值得深看，优先打开 best_trial.training_manifest_path 与 batch child summary。",
+        "收益路径/回撤复核建议继续用 QuantStats 只读报告，不要把它当成正式评估主链。",
+        "正式证据仍应回到 offline_eval、promotion_evidence 与统一评估入口，不要直接把 batch best params 当 adopt 结论。",
+    ]
+
+
+def run_optuna_research_batch(
+    *,
+    config_path: Path,
+    base_runtime_root: Path,
+    data_root: Path,
+    trader_types: list[str],
+    max_parallel_traders: int,
+    section: str,
+    allowed_keys: list[str],
+    n_trials: int,
+    timeout_sec: int | None,
+    schedule_mode: str,
+    stage1_timesteps: int,
+    stage2_timesteps: int,
+    eval_episodes: int,
+    window_days: int,
+    window_size: int,
+    initial_balance: float,
+    max_broad_symbols: int,
+    max_fine_symbols: int,
+    base_seed: int,
+    symbols: list[str],
+    objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
+    secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+    study_tag: str = "",
+    write_last_pointer: bool = True,
+    extra_metadata_json: str = "",
+) -> dict[str, Any]:
+    normalized_traders = _normalize_trader_types(",".join(trader_types))
+    normalized_study_tag = _normalize_token(study_tag)
+    batch_id = _build_batch_id(study_tag=normalized_study_tag)
+    experiment_root = base_runtime_root / "experiments" / "optuna_batch" / batch_id
+    report_root = _REPO_ROOT / "reports" / "research" / "optuna_batch" / batch_id
+    logs_root = experiment_root / "child_logs"
+    summary_path = experiment_root / "summary.json"
+    manifest_path = experiment_root / "manifest.json"
+    history_path = base_runtime_root / "experiments" / "optuna_batch" / "history" / f"{batch_id}.json"
+    last_path = base_runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+    report_summary_path = report_root / "summary.json"
+    experiment_root.mkdir(parents=True, exist_ok=True)
+    report_root.mkdir(parents=True, exist_ok=True)
+    logs_root.mkdir(parents=True, exist_ok=True)
+
+    base_command = [
+        "python",
+        "tools/run_optuna_research_once.py",
+        "--trader-type",
+        "stable",
+        "--hpo-config",
+        str(config_path),
+        "--param-section",
+        str(section),
+        "--allowed-keys",
+        ",".join(allowed_keys),
+        "--n-trials",
+        str(int(n_trials)),
+        "--runtime-root",
+        str(base_runtime_root),
+        "--data-root",
+        str(data_root),
+        "--window-days",
+        str(int(window_days)),
+        "--stage1-timesteps",
+        str(int(stage1_timesteps)),
+        "--stage2-timesteps",
+        str(int(stage2_timesteps)),
+        "--eval-episodes",
+        str(int(eval_episodes)),
+        "--window-size",
+        str(int(window_size)),
+        "--initial-balance",
+        str(float(initial_balance)),
+        "--max-broad-symbols",
+        str(int(max_broad_symbols)),
+        "--max-fine-symbols",
+        str(int(max_fine_symbols)),
+        "--seed",
+        str(int(base_seed)),
+        "--schedule-mode",
+        str(schedule_mode),
+        "--objective-mode",
+        str(objective_mode),
+        "--secondary-acceptance-mode",
+        str(secondary_acceptance_mode),
+        "--study-tag",
+        str(normalized_study_tag or batch_id),
+        "--skip-last-pointer",
+        "--json",
+    ]
+    if timeout_sec is not None and int(timeout_sec) > 0:
+        base_command.extend(["--timeout-sec", str(int(timeout_sec))])
+    if symbols:
+        base_command.extend(["--symbols", ",".join(symbols)])
+    if extra_metadata_json.strip():
+        base_command.extend(["--extra-metadata-json", extra_metadata_json.strip()])
+
+    def _progress_callback(payload: dict[str, Any]) -> None:
+        if str(payload.get("event") or "") != "wave_started":
+            return
+
+    batch_execution = run_trader_batches(
+        traders=normalized_traders,
+        base_command=base_command,
+        max_parallel_traders=int(max_parallel_traders),
+        progress_callback=_progress_callback,
+        trader_arg="--trader-type",
+        residual_process_prefix="python tools/run_optuna_research_once.py",
+    )
+
+    results_by_trader = (
+        batch_execution.get("results_by_trader") if isinstance(batch_execution.get("results_by_trader"), dict) else {}
+    )
+    trader_runs: list[dict[str, Any]] = []
+    for trader in normalized_traders:
+        result = dict(results_by_trader.get(trader) or {})
+        trader_run = _extract_trader_run(trader_type=trader, result=result, logs_root=logs_root)
+        trader_run["requested_child_study_tag"] = str(normalized_study_tag or batch_id)
+        trader_runs.append(trader_run)
+
+    completed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) == 0]
+    failed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) != 0]
+    aligned_runs = [item for item in completed_runs if str(item.get("holding_alignment_status") or "") == "aligned"]
+    quality_pass_runs = [item for item in completed_runs if bool(item.get("quality_gate_passed"))]
+    best_value_by_trader = {
+        str(item.get("trader_type") or ""): item.get("best_value")
+        for item in trader_runs
+        if str(item.get("trader_type") or "")
+    }
+    holding_status_by_trader = {
+        str(item.get("trader_type") or ""): str(item.get("holding_alignment_status") or "")
+        for item in trader_runs
+        if str(item.get("trader_type") or "")
+    }
+
+    status = "completed"
+    if failed_runs and completed_runs:
+        status = "partial_failed"
+    elif failed_runs and not completed_runs:
+        status = "failed"
+
+    summary = {
+        "schema_version": _BATCH_MANIFEST_VERSION,
+        "status": status,
+        "generated_at_utc": _utc_now_iso(),
+        "batch_id": str(batch_id),
+        "study_tag": str(normalized_study_tag),
+        "trader_types": list(normalized_traders),
+        "requested_max_parallel_traders": int(max_parallel_traders),
+        "effective_max_parallel_traders": int(batch_execution.get("effective_max_parallel_traders") or 1),
+        "serial_fallback": bool(batch_execution.get("serial_fallback")),
+        "objective_mode": str(objective_mode),
+        "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "param_section": str(section),
+        "allowed_keys": list(allowed_keys),
+        "n_trials_requested": int(n_trials),
+        "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
+        "schedule_mode": str(schedule_mode),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "stage1_timesteps": int(stage1_timesteps),
+        "stage2_timesteps": int(stage2_timesteps),
+        "eval_episodes": int(eval_episodes),
+        "initial_balance": float(initial_balance),
+        "max_broad_symbols": int(max_broad_symbols),
+        "max_fine_symbols": int(max_fine_symbols),
+        "base_seed": int(base_seed),
+        "symbols": list(symbols),
+        "write_last_pointer": bool(write_last_pointer),
+        "base_runtime_root": _normalize_path(base_runtime_root),
+        "data_root": _normalize_path(data_root),
+        "completed_trader_count": int(len(completed_runs)),
+        "failed_trader_count": int(len(failed_runs)),
+        "trader_runs": list(trader_runs),
+        "aggregate": {
+            "aligned_best_trial_count": int(len(aligned_runs)),
+            "quality_gate_passed_count": int(len(quality_pass_runs)),
+            "best_value_by_trader": best_value_by_trader,
+            "holding_alignment_status_by_trader": holding_status_by_trader,
+        },
+        "batch_execution": {
+            "wave_count": int(batch_execution.get("wave_count") or 0),
+            "waves": list(batch_execution.get("waves") or []),
+            "wall_seconds": float(batch_execution.get("wall_seconds") or 0.0),
+            "clean_after": bool(batch_execution.get("clean_after")),
+            "preflight_before": list(batch_execution.get("preflight_before") or []),
+            "preflight_after": list(batch_execution.get("preflight_after") or []),
+        },
+        "artifacts": {
+            "experiment_root": _normalize_path(experiment_root),
+            "summary_path": _normalize_path(summary_path),
+            "manifest_path": _normalize_path(manifest_path),
+            "history_path": _normalize_path(history_path),
+            "last_path": _normalize_path(last_path),
+            "report_summary_path": _normalize_path(report_summary_path),
+            "logs_root": _normalize_path(logs_root),
+        },
+        "followup_hints": _build_followup_hints(),
+    }
+
+    manifest = {
+        "schema_version": _BATCH_MANIFEST_VERSION,
+        "status": status,
+        "generated_at_utc": str(summary["generated_at_utc"]),
+        "batch_id": str(batch_id),
+        "study_tag": str(normalized_study_tag),
+        "trader_types": list(normalized_traders),
+        "requested_max_parallel_traders": int(max_parallel_traders),
+        "effective_max_parallel_traders": int(summary["effective_max_parallel_traders"]),
+        "objective_mode": str(objective_mode),
+        "secondary_acceptance_mode": str(secondary_acceptance_mode),
+        "param_section": str(section),
+        "allowed_keys": list(allowed_keys),
+        "n_trials_requested": int(n_trials),
+        "completed_trader_count": int(len(completed_runs)),
+        "failed_trader_count": int(len(failed_runs)),
+        "summary_path": _normalize_path(summary_path),
+        "history_path": _normalize_path(history_path),
+        "last_path": _normalize_path(last_path),
+        "report_summary_path": _normalize_path(report_summary_path),
+        "notes": [
+            "research_only",
+            "batch_runs_isolated_single_trader_studies",
+            "child_runs_force_skip_last_pointer",
+        ],
+    }
+
+    _write_json(summary_path, summary)
+    _write_json(manifest_path, manifest)
+    _write_json(history_path, summary)
+    _write_json(report_summary_path, summary)
+    if bool(write_last_pointer):
+        _write_json(last_path, summary)
+    return summary
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="批量运行 RL Optuna research-only 研究，并按 trader 隔离 child study")
+    parser.add_argument("--trader-types", default="stable,trend,opportunistic,explorer", help="逗号分隔 trader 列表")
+    parser.add_argument("--max-parallel-traders", type=int, default=4, help="最多并行几个 trader")
+    parser.add_argument(
+        "--hpo-config",
+        default=str((_REPO_ROOT / "config" / "hpo_config.json").as_posix()),
+        help="默认读取 config/hpo_config.json",
+    )
+    parser.add_argument("--param-section", default="ppo_train_config", help="当前默认 ppo_train_config")
+    parser.add_argument("--allowed-keys", default="learning_rate,batch_size,n_epochs", help="当前默认 RL Optuna allowlist")
+    parser.add_argument("--n-trials", type=int, default=3, help="每个 trader 单独跑多少 trial")
+    parser.add_argument("--timeout-sec", type=int, default=0, help="study timeout，0 表示不限制")
+    parser.add_argument(
+        "--runtime-root",
+        default=str((_REPO_ROOT / "runtime_data").as_posix()),
+        help="研究产物写到 runtime_data/experiments/optuna_batch",
+    )
+    parser.add_argument(
+        "--data-root",
+        default=str((_REPO_ROOT / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol").as_posix()),
+        help="默认读取本地 stock_daily/symbol SSOT",
+    )
+    parser.add_argument("--window-days", type=int, default=90, help="训练窗口天数")
+    parser.add_argument("--stage1-timesteps", type=int, default=24, help="每个 child 的 stage1 timesteps")
+    parser.add_argument("--stage2-timesteps", type=int, default=12, help="每个 child 的 stage2 timesteps")
+    parser.add_argument("--eval-episodes", type=int, default=1, help="每个 child 的 eval episodes")
+    parser.add_argument("--window-size", type=int, default=20, help="训练窗口 size")
+    parser.add_argument("--initial-balance", type=float, default=10000.0, help="研究态初始资金")
+    parser.add_argument("--max-broad-symbols", type=int, default=2, help="每个 child 的 broad 池上限")
+    parser.add_argument("--max-fine-symbols", type=int, default=2, help="每个 child 的 fine 池上限")
+    parser.add_argument("--seed", type=int, default=123, help="child study 基础 seed")
+    parser.add_argument("--schedule-mode", default="smoke", help="默认 smoke")
+    parser.add_argument("--objective-mode", default=_DEFAULT_OBJECTIVE_MODE, help="当前默认 formal_anchor_v1")
+    parser.add_argument(
+        "--secondary-acceptance-mode",
+        default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+        help="当前默认 holding_band_guard_v1",
+    )
+    parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")
+    parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 batch 目录与 history，不覆盖 optuna_batch_last.json")
+    parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols，透传给 child runner")
+    parser.add_argument("--extra-metadata-json", default="", help="可选额外 metadata JSON，透传给 child runner")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    args = parser.parse_args()
+
+    summary = run_optuna_research_batch(
+        config_path=Path(str(args.hpo_config)).resolve(),
+        base_runtime_root=Path(str(args.runtime_root)).resolve(),
+        data_root=Path(str(args.data_root)).resolve(),
+        trader_types=_normalize_trader_types(str(args.trader_types)),
+        max_parallel_traders=max(1, int(args.max_parallel_traders)),
+        section=str(args.param_section).strip(),
+        allowed_keys=_normalize_allowed_keys(str(args.allowed_keys)),
+        n_trials=max(1, int(args.n_trials)),
+        timeout_sec=(int(args.timeout_sec) if int(args.timeout_sec) > 0 else None),
+        schedule_mode=str(args.schedule_mode).strip().lower() or "smoke",
+        stage1_timesteps=max(1, int(args.stage1_timesteps)),
+        stage2_timesteps=max(1, int(args.stage2_timesteps)),
+        eval_episodes=max(1, int(args.eval_episodes)),
+        window_days=max(1, int(args.window_days)),
+        window_size=max(2, int(args.window_size)),
+        initial_balance=float(args.initial_balance),
+        max_broad_symbols=max(1, int(args.max_broad_symbols)),
+        max_fine_symbols=max(1, int(args.max_fine_symbols)),
+        base_seed=int(args.seed),
+        symbols=[str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()],
+        objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
+        secondary_acceptance_mode=str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+        study_tag=str(args.study_tag or ""),
+        write_last_pointer=not bool(args.skip_last_pointer),
+        extra_metadata_json=str(args.extra_metadata_json or ""),
+    )
+    if bool(args.json):
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(f"status: {summary.get('status')}")
+        print(f"batch_id: {summary.get('batch_id')}")
+        print(f"completed_trader_count: {summary.get('completed_trader_count')}")
+        print(f"failed_trader_count: {summary.get('failed_trader_count')}")
+        print(
+            "summary_path: "
+            f"{((summary.get('artifacts') or {}).get('summary_path') if isinstance(summary.get('artifacts'), dict) else '')}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

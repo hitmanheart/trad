@@ -19,6 +19,7 @@ from zui.pages.promotion_review_page import (
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
     _load_rl_attribution_snapshot,
+    _status_text,
     _load_strategy_quality_snapshot,
 )
 
@@ -26,6 +27,13 @@ from zui.pages.promotion_review_page import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_promotion_review_status_text_humanizes_common_codes() -> None:
+    assert _status_text("ok") == "正常"
+    assert _status_text("pending_review") == "等待人工审核"
+    assert _status_text("fail") == "失败"
+    assert _status_text("") == "暂缺"
 
 
 def test_promotion_review_loaders_prefer_matching_history_by_window_end(
@@ -293,7 +301,7 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     )
 
     assert display["lane_priority_line"] == "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
-    assert display["case_summary_line"] == "- 案卷摘要：as_of=2026-03-07；lane=正式真实(real)；性质=正式优先；候选原因=1"
+    assert display["case_summary_line"] == "- 案卷摘要：复盘日期=2026-03-07；来源链路=正式真实(real)；性质=正式优先；候选原因数=1"
     assert display["hypothesis_line"] == "- 本地候选原因：low_conviction_or_no_valid_order"
     assert display["primary_focus_line"] == "- 当前最该优先修： 近期高频问题是有效订单不足，应优先看信号强度和候选质量。"
     assert display["cloud_primary_cause_line"] == "- 云端主因判断： 云端判断当前优势还没被正式证据证明。"
@@ -301,20 +309,20 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["cloud_recommendation_lines"] == ["  - 先补 paper 验证"]
     assert display["warning_header"] == "- 活跃经验提醒："
     assert display["warning_lines"] == [
-        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜范围=probability_market_top1=trend_down｜来源=正式真实(real)｜性质=正式优先｜命中=2｜最近=2026-03-07"
+        "  - 计划层信号偏弱，说明当前更像观望而不是强行出手。｜影响范围：probability_market_top1=trend_down｜来源：正式真实(real)｜性质：正式优先｜命中次数：2｜最近命中：2026-03-07"
     ]
     assert display["governance_market_env_header"] == "- 当前治理市场环境（只读）："
-    assert display["governance_market_env_summary_line"] == "- 当前治理市场环境：profile=index_core_v5/16维；as_of=2026-03-07；model=market_env_demo_v5"
+    assert display["governance_market_env_summary_line"] == "- 当前治理市场环境：特征画像=index_core_v5/16维；数据日期=2026-03-07；模型版本=market_env_demo_v5"
     assert display["governance_market_env_metric_line"] == "- 当前治理关键指标：语义一致率=31.00%；转折捕获=22.00%；校准后低置信度=19.00%；过度自信=2.00%"
     assert display["governance_market_env_boundary_line"] == "- 边界说明：只读补充当前治理事实，不改写 market_plan_summary.market_env 的历史计划快照。"
-    assert display["governance_market_env_source_line"] == "- 数据来源：pointer=runtime_data/market_env_daily_facts_last.json；generated_at=2026-03-07T10:00:00+00:00"
+    assert display["governance_market_env_source_line"] == "- 数据来源：指针文件=runtime_data/market_env_daily_facts_last.json；生成时间=2026-03-07T10:00:00+00:00"
     assert display["distribution_phase5_header"] == "- Phase 5 分轨门槛摘要（只读）："
     assert display["distribution_phase5_summary_line"] == (
-        "- Phase 5 当前结论：status=ready；decision_hint=ready_for_track_specific_manual_review_only；"
+        "- Phase 5 当前结论：状态=ready；决策提示=ready_for_track_specific_manual_review_only；"
         "Phase 5 当前只做 research-only 分轨门槛读板，不产生任何正式放行结论。"
     )
     assert display["distribution_phase5_track_bucket_line"] == (
-        "- Phase 5 轨道分层：positive=t_track、r_track；caution=s_track；ready_for_manual_review=t_track、r_track"
+        "- Phase 5 轨道分层：正向轨道=t_track、r_track；谨慎观察轨道=s_track；可进人工复核轨道=t_track、r_track"
     )
     assert display["distribution_phase5_track_lines"] == [
         "  - t_track｜promotion_view=long_window_positive_but_still_research_only｜T轨已具备进入 formal_candidate 前的人工研究复核条件。",
@@ -322,8 +330,8 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     ]
     assert display["distribution_track_review_header"] == "- 出货风险复核摘要（只读）："
     assert display["distribution_track_review_lines"] == [
-        "- T轨 formal pre-review：status=ready_for_manual_formal_candidate_review；recommended=formal_candidate；formal_candidate_ready=true；manual_signoff_required=true；T轨已具备进入 formal_candidate 的人工复核条件。",
-        "- D轨 formal pre-review：status=ready_for_manual_formal_explanation_review；recommended=manual_formal_review_only；ready_for_manual_formal_review=true；manual_signoff_required=true；D轨已具备进入人工正式复核的只读条件。",
+        "- T轨 formal pre-review：状态=ready_for_manual_formal_candidate_review；建议边界=formal_candidate；已满足正式候选=true；需要人工签收=true；T轨已具备进入 formal_candidate 的人工复核条件。",
+        "- D轨 formal pre-review：状态=ready_for_manual_formal_explanation_review；建议边界=manual_formal_review_only；可进人工正式复核=true；需要人工签收=true；D轨已具备进入人工正式复核的只读条件。",
     ]
     assert display["rl_attribution_header"] == "- RL 归因摘要（只读）："
     assert display["rl_attribution_headline_line"] == "  - 当前判断：更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
@@ -331,15 +339,15 @@ def test_build_review_cognitive_display_blocks_locks_user_facing_copy() -> None:
     assert display["rl_attribution_next_focus_line"] == "  - 下一步：先按 root_cause_priority 的第一项回跳对应正式证据，再决定是补训练、补执行还是补治理。"
     assert display["rl_attribution_priority_header"] == "- RL 根因优先级："
     assert display["rl_attribution_priority_lines"] == [
-        "  - 上游选股质量偏弱｜权重=50%｜更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
+        "  - 上游选股质量偏弱｜权重：50%｜更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     ]
-    assert display["rl_attribution_trader_header"] == "- RL 按 trader 提示："
+    assert display["rl_attribution_trader_header"] == "- RL 按 Trader 提示："
     assert display["rl_attribution_trader_lines"] == [
-        "  - stable：上游选股质量偏弱｜下一步=先回看 `stable` 的 ICIR / 因子治理。"
+        "  - stable：上游选股质量偏弱｜下一步：先回看 `stable` 的 ICIR / 因子治理。"
     ]
     assert (
         display["source_caption"]
-        == "来源：case=`runtime_data/review/review_case_pack_last.json`；memory=`runtime_data/review/review_memory_last.json`；quality=`runtime_data/review/strategy_quality_last.json`；cloud=`runtime_data/review/cloud_review_last.json`；rl=`runtime_data/rl_attribution_last.json`"
+        == "来源：案卷=`runtime_data/review/review_case_pack_last.json`；长期记忆=`runtime_data/review/review_memory_last.json`；策略质量=`runtime_data/review/strategy_quality_last.json`；云端归因=`runtime_data/review/cloud_review_last.json`；RL归因=`runtime_data/rl_attribution_last.json`"
     )
 
 

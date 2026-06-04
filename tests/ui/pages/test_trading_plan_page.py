@@ -78,7 +78,7 @@ def test_trading_plan_page_stock_selection_summary_shows_top20_table() -> None:
     top20_df = mock_st.dataframe.call_args.args[0]
     rows = top20_df.to_dict(orient="records")
     assert len(rows) == 20
-    assert rows[0]["trader_type"] == "stable"
+    assert rows[0]["Trader"] == "stable"
     assert rows[0]["rank"] == 1
     assert rows[0]["symbol"] == "000001.SZ"
     assert rows[0]["股票名称"] == "平安银行"
@@ -1085,7 +1085,7 @@ def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_form
     mock_pre_review.assert_called_once_with(as_of_date="2026-05-30")
     metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
     assert ("推荐边界", "手动候选入口（formal_candidate，仍需复核）") in metric_calls
-    assert ("正式候选可用", "true") in metric_calls
+    assert ("正式候选可用", "是") in metric_calls
 
 
 def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_path: Path) -> None:
@@ -1270,16 +1270,14 @@ def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() 
     mock_position.assert_called_once_with(plan)
 
 
-def test_trading_plan_page_history_tab_only_renders_selected_section() -> None:
+def test_trading_plan_page_history_tab_only_renders_workflow_section() -> None:
     page = TradingPlanPage()
 
     with (
         patch("zui.pages.trading_plan_page.st.markdown"),
-        patch("zui.pages.trading_plan_page.st.radio", return_value="workflow_history"),
-        patch.object(page, "_render_manual_history_section") as mock_manual,
+        patch("zui.pages.trading_plan_page.st.caption"),
         patch.object(page, "_render_workflow_history_section") as mock_workflow,
     ):
         page._render_history_tab()
 
     mock_workflow.assert_called_once()
-    mock_manual.assert_not_called()

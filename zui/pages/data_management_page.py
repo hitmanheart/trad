@@ -246,7 +246,7 @@ class DataManagementPage(BasePage, DownloadMixin):
 
         streamlit.progress(0)
         streamlit.success(
-            f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches"
+            f"已刷新缓存 {results.get('success_count', 0)}/{max(total, 1)} 项"
         )
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -333,7 +333,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         # 立即输出 loading 占位，替换 Streamlit 的 stale DOM（解决页面切换残影）
         _loading_placeholder = st.empty()
         with _loading_placeholder.container():
-            st.info("⏳ 正在加载数据管理页面...")
+            st.info("⏳ 正在加载数据管理页面各分区...")
 
         try:
             from zui.pages.data_management_page_modules import (
@@ -377,7 +377,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             import logging
 
             logging.getLogger(__name__).error(f"渲染数据管理页面失败: {e}", exc_info=True)
-            st.error(f"页面渲染失败: {e!s}")
+            st.error(f"页面渲染失败：{e!s}")
 
 
 __all__ = [

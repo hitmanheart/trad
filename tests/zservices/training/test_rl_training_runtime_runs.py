@@ -24,6 +24,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_reset_payload,
     _build_warm_start_metadata,
 )
+from zservices.training.rl_training_runtime_incumbent import _evaluate_fallback_incumbent_continue_guard
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
 RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
@@ -2294,6 +2295,93 @@ def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
+def test_rl_training_runtime_blocks_formal_fallback_incumbent_continue(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 41,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest_path, first_manifest = _load_manifest_from_result(first)
+    registry_path = _write_incumbent_registry(runtime_dir, trader_type="stable", run_result=first, manifest=first_manifest)
+    registry_path.write_text(
+        json.dumps({"schema_version": 1, "updated_at_utc": "2026-03-18T00:00:00Z", "incumbents": {}}, ensure_ascii=False)
+        + "\n",
+        encoding="utf-8",
+    )
+    fallback_candidate = _build_incumbent_registry_row(
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
+        manifest_path=first_manifest_path,
+        as_of_date="2026-03-18",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.find_best_incumbent_model",
+        lambda *args, **kwargs: dict(fallback_candidate),
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 42,
+            "schedule_mode": "formal",
+        },
+    )
+
+    assert second.get("success") is False
+    assert "formal_fallback_incumbent_continue_blocked" in str(second.get("error") or "")
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    fallback_guard = (second_meta or {}).get("fallback_incumbent_guard") if isinstance(second_meta, dict) else {}
+    self_bootstrap = (second_meta or {}).get("self_bootstrap") if isinstance(second_meta, dict) else {}
+    assert str(second_manifest.get("status") or "") == "failed"
+    assert bool((fallback_guard or {}).get("applicable")) is True
+    assert bool((fallback_guard or {}).get("blocked")) is True
+    assert str((fallback_guard or {}).get("status") or "") == "blocked_formal_lane"
+    assert str((fallback_guard or {}).get("reason") or "") == "formal_lane_requires_registry_current_incumbent"
+    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "fallback_best_eligible"
+    assert str((self_bootstrap or {}).get("disabled_reason") or "") == "formal_lane_requires_registry_current_incumbent"
+
+
 def test_rl_training_runtime_keeps_risk_pressure_reward_scale_for_non_formal_mode(tmp_path: Path) -> None:
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
     runtime_dir = tmp_path / "runtime_data"
@@ -2576,6 +2664,65 @@ def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
     assert str((candidate or {}).get("artifact_id") or "") == "fallback_artifact"
 
 
+def test_resolve_incumbent_candidate_marks_registry_signature_mismatch_before_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-03-20T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "registry_artifact",
+                        "trader_type": "stable",
+                        "manifest_path": "/tmp/registry_manifest.json",
+                        "signature": {
+                            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                            "action_space_family": "continuous_target_position",
+                        },
+                        "compare_score": 0.12,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.find_best_incumbent_model",
+        lambda *args, **kwargs: {
+            "artifact_id": "fallback_artifact",
+            "manifest_path": "/tmp/fallback_manifest.json",
+            "signature": {
+                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                "action_space_family": "bucketed_target_position",
+            },
+            "compare_score": 0.42,
+        },
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=object(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "action_space_family": "bucketed_target_position",
+        },
+        compare_cfg={},
+    )
+
+    assert str(source) == "registry_signature_mismatch_fallback_best_eligible"
+    assert str((candidate or {}).get("artifact_id") or "") == "fallback_artifact"
+
+
 def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -2619,6 +2766,23 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
 
     assert candidate is None
     assert str(source) == "none"
+
+
+def test_evaluate_fallback_incumbent_continue_guard_allows_research_only_lane() -> None:
+    guard = _evaluate_fallback_incumbent_continue_guard(
+        meta={
+            "schedule_mode": "formal",
+            "training_release_lane": "research_only",
+            "request_purpose": "optuna_research",
+        },
+        incumbent_source="registry_signature_mismatch_fallback_best_eligible",
+        disable_incumbent_continue=False,
+    )
+
+    assert bool(guard.get("applicable")) is True
+    assert bool(guard.get("blocked")) is False
+    assert str(guard.get("status") or "") == "allowed_research_only"
+    assert str(guard.get("reason") or "") == "research_only_lane_allows_historical_fallback_compare"
 
 
 def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp_path: Path) -> None:

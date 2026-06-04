@@ -139,6 +139,8 @@ def generate_paper_trading_last_report(
     apply_epoch_reset: bool = True,
     initial_account_snapshot_path: str | None = None,
     initial_account_snapshot: dict[str, Any] | None = None,
+    market_data_min_bars: int | None = None,
+    lightweight: bool = False,
     write: bool = True,
 ) -> dict[str, Any]:
     """Generate paper_trading replay artifacts from trading plans (monitoring-only).
@@ -178,6 +180,13 @@ def generate_paper_trading_last_report(
     hz = int(horizon)
     if hz <= 0:
         hz = 60
+    normalized_market_data_min_bars: int | None = None
+    try:
+        parsed_market_data_min_bars = int(market_data_min_bars) if market_data_min_bars is not None else 0
+        if parsed_market_data_min_bars >= 2:
+            normalized_market_data_min_bars = int(parsed_market_data_min_bars)
+    except (TypeError, ValueError, OverflowError):
+        normalized_market_data_min_bars = None
 
     # Resolve cost model and initial capital from SSOT config (consistent defaults).
     from config.unified_config_v2 import get_backtest_config
@@ -206,6 +215,7 @@ def generate_paper_trading_last_report(
             "horizon": int(hz),
             "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
             "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
+            "market_data_min_bars": normalized_market_data_min_bars,
             "commission": float(cost.commission),
             "slippage": float(cost.slippage),
             "cost_model_source": str(cost.source),
@@ -213,12 +223,21 @@ def generate_paper_trading_last_report(
         "result": {},
     }
 
+    plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
+
     # Use calendar service when possible to avoid weekend gaps; fallback to directories.
     trading_days: list[str] = []
     calendar_meta: dict[str, Any] = {}
     try:
         cal = svc.get_calendar_service()
         start_guess = (window_end_day - timedelta(days=400)).isoformat()
+        effective_plan_days = plan_days_iso[-hz:] if len(plan_days_iso) > hz else list(plan_days_iso)
+        if effective_plan_days:
+            start_guess = str(effective_plan_days[0])
+            out["inputs"]["calendar_start_guess_source"] = "plan_window_start"
+        else:
+            out["inputs"]["calendar_start_guess_source"] = "fixed_400d_fallback"
+        out["inputs"]["calendar_start_guess"] = str(start_guess)
         cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
         calendar_meta = {
             "source": getattr(cal_result.source, "value", str(cal_result.source)),
@@ -246,7 +265,6 @@ def generate_paper_trading_last_report(
     # If the system has fewer plan-day directories than the requested horizon,
     # fall back to plan-day window to avoid "pre-system-start" cash dilution.
     # We keep calendar_meta for observability, but the effective evaluation window becomes plan-based.
-    plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
     if plan_days_iso and len(plan_days_iso) < hz:
         out["inputs"]["window_mode"] = "plan_days_fallback"
         out["inputs"]["plan_days_available"] = int(len(plan_days_iso))
@@ -583,7 +601,12 @@ def generate_paper_trading_last_report(
                 start_date=str(window_start),
                 end_date=str(window_end2),
             ),
-            "initial_account_snapshot": dict(initial_snapshot_payload) if isinstance(initial_snapshot_payload, dict) else {},
+            "market_data_min_bars": normalized_market_data_min_bars,
+            "initial_account_snapshot": (
+                dict(initial_snapshot_payload)
+                if isinstance(initial_snapshot_payload, dict) and initial_snapshot_payload
+                else None
+            ),
         },
         metadata={
             "source": "zservices.trading.trading_plan_offline_evaluation_service",
@@ -637,16 +660,6 @@ def generate_paper_trading_last_report(
     oh = ef.get("order_history")
     order_history = oh if isinstance(oh, list) else []
 
-    owner_snapshots_by_date = svc._build_signal_owner_snapshots(raw_signals_by_date=raw_signals_by_date)
-    fill_source_context = svc._build_paper_fill_source_context(
-        plan_root=plan_root_path,
-        trader_type=str(trader_type),
-        window_end=str(window_end2),
-    )
-    out.setdefault("accounting", {})
-    if isinstance(out.get("accounting"), dict):
-        out["accounting"]["paper_fill_source"] = dict(fill_source_context)
-
     out["status"] = "partial_data" if dropped else "ok"
     out["result"] = {
         "raw": {
@@ -655,22 +668,24 @@ def generate_paper_trading_last_report(
             "daily_returns": ef.get("daily_returns"),
         },
         "metrics_basic": svc.compute_basic_metrics(res),
-        "metrics_periodic": svc._compute_periodic_return_summaries_from_portfolio_history(portfolio_history),
         "portfolio_history": portfolio_history,
         "trade_history": trade_history,
         "order_history": order_history,
         "facts_only": True,
     }
+    if not bool(lightweight):
+        out["result"]["metrics_periodic"] = svc._compute_periodic_return_summaries_from_portfolio_history(portfolio_history)
 
-    # Add explainable diagnostics for UI (facts-only): why cash is idle, whether signals are sparse,
-    # whether orders were rejected, etc.
     try:
         diag = svc._extract_execution_diagnostics(
             result=out["result"] if isinstance(out.get("result"), dict) else {},
             signals_by_date=signals_by_date,
             window_end=str(window_end2),
         )
-        if isinstance(diag, dict):
+        if isinstance(diag, dict) and bool(lightweight):
+            if isinstance(out.get("result"), dict):
+                out["result"]["execution_diagnostics"] = dict(diag)
+        elif isinstance(diag, dict):
             diag["plan_coverage"] = {
                 "horizon_requested": int(hz),
                 "window_start": str(window_start),
@@ -789,10 +804,23 @@ def generate_paper_trading_last_report(
                 except (TypeError, ValueError, AttributeError):  # pragma: no cover
                     pass
             diag["hints"] = hints
-        if isinstance(out.get("result"), dict):
+        if isinstance(out.get("result"), dict) and isinstance(diag, dict):
             out["result"]["execution_diagnostics"] = dict(diag)
     except (TypeError, ValueError, AttributeError):  # pragma: no cover
         pass
+
+    if bool(lightweight):
+        return out
+
+    owner_snapshots_by_date = svc._build_signal_owner_snapshots(raw_signals_by_date=raw_signals_by_date)
+    fill_source_context = svc._build_paper_fill_source_context(
+        plan_root=plan_root_path,
+        trader_type=str(trader_type),
+        window_end=str(window_end2),
+    )
+    out.setdefault("accounting", {})
+    if isinstance(out.get("accounting"), dict):
+        out["accounting"]["paper_fill_source"] = dict(fill_source_context)
 
     if write:
         try:

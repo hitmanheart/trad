@@ -1,0 +1,529 @@
+"""
+文件路径：tests/unit/zui/test_optional_capabilities_data_service.py
+文件名：test_optional_capabilities_data_service.py
+文件职责：
+- 验证外挂能力看板数据服务会汇总 capability status、最近一次 RL Optuna/LGBM Optuna/QuantStats 产物与 Pandera 告警摘要；
+- 确保页面只读读取既有产物，不依赖正式主链写入。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    optuna_batch_last = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
+    optuna_last = runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
+    optuna_lgbm_last = runtime_root / "experiments" / "optuna_lgbm" / "optuna_lgbm_research_last.json"
+    quantstats_last = runtime_root / "experiments" / "quantstats" / "quantstats_readonly_last.json"
+    readiness_last = runtime_root / "tmp" / "rl_optuna_batch_readiness.json"
+    rl_registry_path = runtime_root / "trader_rl_incumbent_registry.json"
+    optuna_manifest = (
+        runtime_root
+        / "experiments"
+        / "optuna"
+        / "optuna_stable_demo"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "demo"
+        / "manifest.json"
+    )
+    optuna_batch_stable_summary = runtime_root / "experiments" / "optuna" / "optuna_batch_stable_demo" / "summary.json"
+    optuna_batch_stable_manifest = (
+        runtime_root
+        / "experiments"
+        / "optuna"
+        / "optuna_batch_stable_demo"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "stable_demo"
+        / "manifest.json"
+    )
+    optuna_batch_trend_summary = runtime_root / "experiments" / "optuna" / "optuna_batch_trend_demo" / "summary.json"
+    optuna_batch_trend_manifest = (
+        runtime_root
+        / "experiments"
+        / "optuna"
+        / "optuna_batch_trend_demo"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "trend_demo"
+        / "manifest.json"
+    )
+    optuna_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_stable_demo/trial_runtime/trial_000/training_runs/demo/manifest.json"
+    optuna_batch_stable_summary_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_stable_demo/summary.json"
+    optuna_batch_stable_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_stable_demo/trial_runtime/trial_000/training_runs/stable_demo/manifest.json"
+    optuna_batch_trend_summary_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_trend_demo/summary.json"
+    optuna_batch_trend_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_trend_demo/trial_runtime/trial_000/training_runs/trend_demo/manifest.json"
+    lgbm_training_manifest = (
+        runtime_root
+        / "experiments"
+        / "optuna_lgbm"
+        / "optuna_lgbm_stable_demo"
+        / "trial_runtime"
+        / "trial_000"
+        / "runtime_data"
+        / "stock_selection_lgbm_ranker"
+        / "2026-06-03_lgbm_ranker_manifest__optuna_lgbm_stable_demo__trial_000.json"
+    )
+
+    _write_json(
+        rl_registry_path,
+        {
+            "schema_version": 1,
+            "updated_at_utc": "2026-06-03T00:40:00+00:00",
+            "incumbents": {
+                "stable": {
+                    "artifact_id": "formal_stable_incumbent",
+                    "as_of_date": "2026-06-02",
+                    "signature": {
+                        "trader_type": "stable",
+                        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                        "feature_set_id": "fs_v1",
+                        "observation_feature_count": 597,
+                        "env_family": "seat_portfolio_v1",
+                        "seat_symbol_count": 8,
+                        "action_space_family": "continuous_target_position",
+                        "action_space_version": "v1",
+                        "action_space_projection_mode": "target_position_ratio_v1",
+                        "policy_arch": "MlpPolicy",
+                        "algo": "PPO",
+                    },
+                },
+                "trend": {
+                    "artifact_id": "formal_trend_incumbent",
+                    "as_of_date": "2026-06-02",
+                    "signature": {
+                        "trader_type": "trend",
+                        "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                        "feature_set_id": "fs_v1",
+                        "observation_feature_count": 597,
+                        "env_family": "seat_portfolio_v1",
+                        "seat_symbol_count": 8,
+                        "action_space_family": "continuous_target_position",
+                        "action_space_version": "v1",
+                        "action_space_projection_mode": "target_position_ratio_v1",
+                        "policy_arch": "MlpPolicy",
+                        "algo": "PPO",
+                    },
+                },
+            },
+        },
+    )
+    _write_json(
+        readiness_last,
+        {
+            "status": "not_ready",
+            "generated_at_utc": "2026-06-03T01:08:00+00:00",
+            "latest_optuna_batch": {
+                "batch_id": "optuna_batch_rl_demo",
+            },
+            "scheduler_iofast_scan": {
+                "status": "busy",
+                "conflicting_processes": ["python -m tools.run_raw_intent_vs_formal_long_window_compare"],
+            },
+            "blockers": [
+                "scheduler_iofast_busy_with_conflicting_tasks",
+                "rl_optuna_alignment_not_ready:stable:status=registry_signature_mismatch:mismatch_keys=feature_set_id,observation_feature_count",
+            ],
+            "warnings": [],
+        },
+    )
+    _write_json(
+        optuna_batch_last,
+        {
+            "status": "completed",
+            "batch_id": "optuna_batch_rl_demo",
+            "study_tag": "rl_batch",
+            "trader_types": ["stable", "trend"],
+            "completed_trader_count": 2,
+            "failed_trader_count": 0,
+            "objective_mode": "formal_anchor_v1",
+            "secondary_acceptance_mode": "holding_band_guard_v1",
+            "schedule_mode": "smoke",
+            "n_trials_requested": 3,
+            "window_days": 120,
+            "stage1_timesteps": 32,
+            "stage2_timesteps": 16,
+            "eval_episodes": 2,
+            "requested_max_parallel_traders": 2,
+            "effective_max_parallel_traders": 2,
+            "generated_at_utc": "2026-06-03T00:58:00+00:00",
+            "aggregate": {
+                "aligned_best_trial_count": 1,
+                "quality_gate_passed_count": 1,
+            },
+            "artifacts": {
+                "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_rl_demo/manifest.json",
+                "report_summary_path": "reports/research/optuna_batch/optuna_batch_rl_demo/summary.json",
+            },
+            "trader_runs": [
+                {
+                    "trader_type": "stable",
+                    "returncode": 0,
+                    "summary_path": optuna_batch_stable_summary_container_path,
+                    "best_value": 0.11,
+                    "holding_alignment_status": "aligned",
+                    "best_trial_selection_reason": "secondary_acceptance_preferred",
+                },
+                {
+                    "trader_type": "trend",
+                    "returncode": 0,
+                    "summary_path": optuna_batch_trend_summary_container_path,
+                    "best_value": 0.07,
+                    "holding_alignment_status": "shorter_than_style_band",
+                    "best_trial_selection_reason": "objective_only_no_secondary_acceptance_pass",
+                },
+            ],
+        },
+    )
+    _write_json(
+        optuna_batch_stable_summary,
+        {
+            "best_trial": {
+                "training_manifest_path": optuna_batch_stable_manifest_container_path,
+            }
+        },
+    )
+    _write_json(
+        optuna_batch_trend_summary,
+        {
+            "best_trial": {
+                "training_manifest_path": optuna_batch_trend_manifest_container_path,
+            }
+        },
+    )
+    _write_json(
+        optuna_last,
+        {
+            "status": "completed",
+            "study_id": "optuna_stable_demo",
+            "trader_type": "stable",
+            "direction": "maximize",
+            "param_section": "ppo_train_config",
+            "objective_mode": "formal_anchor_v1",
+            "secondary_acceptance_mode": "holding_band_guard_v1",
+            "study_tag": "rl_band",
+            "write_last_pointer": True,
+            "schedule_mode": "smoke",
+            "window_days": 90,
+            "stage1_timesteps": 8,
+            "stage2_timesteps": 4,
+            "eval_episodes": 1,
+            "symbols": ["000001.SZ", "000002.SZ"],
+            "completed_trial_count": 2,
+            "failed_trial_count": 0,
+            "best_value": 1.23,
+            "best_params": {"learning_rate": 0.0003},
+            "generated_at_utc": "2026-06-03T01:00:00+00:00",
+            "artifacts": {
+                "summary_path": "runtime_data/experiments/optuna/optuna_stable_demo/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
+                "trials_path": "runtime_data/experiments/optuna/optuna_stable_demo/trials.json",
+                "report_summary_path": "reports/research/optuna/optuna_stable_demo/summary.json",
+            },
+            "best_trial": {
+                "status": "completed",
+                "objective_source": "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50",
+                "quality_gate_passed": False,
+                "evidence_gate_passed": True,
+                "training_mode": "smoke_precheck",
+                "training_manifest_path": optuna_manifest_container_path,
+                "secondary_acceptance": {
+                    "status": "aligned",
+                    "accepted": True,
+                },
+                "holding_alignment": {
+                    "status": "aligned",
+                    "primary_style_band": "band_20d",
+                    "position_holding_days_p50": 20.0,
+                    "position_holding_days_mean": 20.5,
+                },
+            },
+        },
+    )
+    _write_json(
+        optuna_manifest,
+        {
+            "metadata": {
+                "incumbent_candidate_source": "registry_signature_mismatch_fallback_best_eligible",
+                "seeded_incumbent_registry_path": str(runtime_root / "experiments" / "optuna" / "optuna_stable_demo" / "trial_runtime" / "trial_000" / "trader_rl_incumbent_registry.json"),
+                "schedule_source": "training_schedule.json",
+                "model_compatibility_signature": {
+                    "trader_type": "stable",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                    "feature_set_id": "fs_v2",
+                    "observation_feature_count": 603,
+                    "env_family": "seat_portfolio_v1",
+                    "seat_symbol_count": 8,
+                    "action_space_family": "continuous_target_position",
+                    "action_space_version": "v1",
+                    "action_space_projection_mode": "target_position_ratio_v1",
+                    "policy_arch": "MlpPolicy",
+                    "algo": "PPO",
+                },
+            }
+        },
+    )
+    _write_json(
+        optuna_batch_stable_manifest,
+        {
+            "metadata": {
+                "incumbent_candidate_source": "registry",
+                "schedule_source": "training_schedule.json",
+                "model_compatibility_signature": {
+                    "trader_type": "stable",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                    "feature_set_id": "fs_v1",
+                    "observation_feature_count": 597,
+                    "env_family": "seat_portfolio_v1",
+                    "seat_symbol_count": 8,
+                    "action_space_family": "continuous_target_position",
+                    "action_space_version": "v1",
+                    "action_space_projection_mode": "target_position_ratio_v1",
+                    "policy_arch": "MlpPolicy",
+                    "algo": "PPO",
+                },
+            }
+        },
+    )
+    _write_json(
+        optuna_batch_trend_manifest,
+        {
+            "metadata": {
+                "incumbent_candidate_source": "registry_signature_mismatch_fallback_best_eligible",
+                "schedule_source": "training_schedule.json",
+                "model_compatibility_signature": {
+                    "trader_type": "trend",
+                    "observation_schema_version": "d1_observation_v10_3_raw_env_sector_facts",
+                    "feature_set_id": "fs_v2",
+                    "observation_feature_count": 597,
+                    "env_family": "seat_portfolio_v1",
+                    "seat_symbol_count": 8,
+                    "action_space_family": "continuous_target_position",
+                    "action_space_version": "v1",
+                    "action_space_projection_mode": "target_position_ratio_v1",
+                    "policy_arch": "MlpPolicy",
+                    "algo": "PPO",
+                },
+            }
+        },
+    )
+    _write_json(
+        optuna_lgbm_last,
+        {
+            "status": "completed",
+            "study_id": "optuna_lgbm_stable_demo",
+            "trader_types": ["stable"],
+            "as_of_date": "2026-06-03",
+            "param_section": "ranker_train_config",
+            "objective_mode": "val_ndcg10_primary_v1",
+            "secondary_acceptance_mode": "bend_proxy_v1",
+            "study_tag": "lgbm_band",
+            "write_last_pointer": True,
+            "smoke_profile": "readonly_minimal",
+            "train_window_months": 7,
+            "val_window_months": 2,
+            "test_window_months": 1,
+            "completed_trial_count": 2,
+            "failed_trial_count": 0,
+            "best_value": 0.66,
+            "best_params": {"learning_rate": 0.03, "num_leaves": 31},
+            "generated_at_utc": "2026-06-03T01:03:00+00:00",
+            "artifacts": {
+                "summary_path": "runtime_data/experiments/optuna_lgbm/optuna_lgbm_stable_demo/summary.json",
+                "manifest_path": "runtime_data/experiments/optuna_lgbm/optuna_lgbm_stable_demo/manifest.json",
+                "trials_path": "runtime_data/experiments/optuna_lgbm/optuna_lgbm_stable_demo/trials.json",
+                "report_summary_path": "reports/research/optuna_lgbm/optuna_lgbm_stable_demo/summary.json",
+            },
+            "best_trial": {
+                "status": "completed",
+                "objective_source": "models[].ranking_metrics.val_ndcg@10_mean",
+                "manifest_path": str(lgbm_training_manifest),
+                "runtime_dir": "runtime_data/experiments/optuna_lgbm/optuna_lgbm_stable_demo/trial_runtime/trial_000/runtime_data",
+                "secondary_acceptance": {
+                    "status": "primary_anchor_positive",
+                    "overall_primary_anchor_mean": 0.031,
+                    "support_positive_count": 2,
+                    "support_available_count": 2,
+                },
+            },
+        },
+    )
+    _write_json(
+        lgbm_training_manifest,
+        {
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "train_group_count": 6,
+                    "val_group_count": 13,
+                    "test_group_count": 0,
+                }
+            ],
+            "dataset_stats_by_trader": {
+                "stable": {
+                    "splits": {"train": 6, "val": 13, "test": 0},
+                    "dropped_groups": {"purged": 28, "too_small": 43},
+                }
+            },
+        },
+    )
+    _write_json(
+        quantstats_last,
+        {
+            "status": "completed",
+            "report_id": "quantstats_demo",
+            "source_report_path": "runtime_data/trading_plan_offline_eval_last.json",
+            "result_key": "default__60",
+            "section": "candidate",
+            "returns_source": "raw.daily_returns",
+            "returns_count": 3,
+            "start_date": "2026-01-06",
+            "end_date": "2026-01-10",
+            "generated_at_utc": "2026-06-03T01:05:00+00:00",
+            "artifacts": {
+                "html_path": "reports/research/quantstats/quantstats_demo/tear_sheet.html",
+                "summary_path": "runtime_data/experiments/quantstats/quantstats_demo/summary.json",
+                "manifest_path": "runtime_data/experiments/quantstats/quantstats_demo/manifest.json",
+                "report_summary_path": "reports/research/quantstats/quantstats_demo/summary.json",
+            },
+        },
+    )
+
+    monkeypatch.setattr(
+        "zui.services.optional_capabilities_data_service.build_capability_status",
+        lambda **kwargs: {
+            "generated_at_utc": "2026-06-03T01:10:00+00:00",
+            "legacy_hpo_audit": {
+                "status": "retired_entrypoint",
+                "guidance": "旧 HPO 已退役",
+                "facts": {
+                    "cli_entrypoint_exists": True,
+                    "retired_marker_detected": True,
+                    "hpo_config_declared": True,
+                    "hpo_config_merged_into_unified_config": True,
+                    "optuna_declared_in_requirements": True,
+                },
+                "classification": {
+                    "still_referenced": ["app.py CLI 暴露仍在"],
+                    "retired_but_retained": ["旧入口已改成 fail-fast"],
+                    "retained_for_research_reuse": ["config/hpo_config.json 仅供 Optuna research 复用"],
+                },
+                "physical_delete_candidates": {
+                    "keep_for_research_reuse": ["hpo_settings.direction 继续保留"],
+                    "keep_as_retired_compat_surface": ["旧 CLI 当前仍是兼容面"],
+                    "candidate_config_field_cleanup": ["param_space.env_config 可列为删除候选"],
+                    "candidate_cli_cleanup_after_confirmation": ["--generate-strategy 确认无人依赖后可删"],
+                },
+            },
+            "capabilities": [
+                {
+                    "capability_id": "pandera_dataframe_validation",
+                    "status": "available",
+                    "default_enabled": True,
+                    "current_effective_enabled": True,
+                    "dependency_declared": True,
+                    "dependency_available": True,
+                    "newcomer_hint": "先看 Pandera 告警",
+                },
+                {
+                    "capability_id": "optuna_research_hpo",
+                    "status": "available_research_only",
+                    "default_enabled": False,
+                    "current_effective_enabled": False,
+                    "dependency_declared": True,
+                    "dependency_available": True,
+                    "newcomer_hint": "先看旧 HPO 审计",
+                },
+                {
+                    "capability_id": "optuna_lgbm_research_hpo",
+                    "status": "available_research_only",
+                    "default_enabled": False,
+                    "current_effective_enabled": False,
+                    "dependency_declared": True,
+                    "dependency_available": True,
+                    "newcomer_hint": "先看 LGBM Optuna 研究摘要与 research-only runner",
+                },
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        "zui.services.optional_capabilities_data_service.summarize_pandera_alerts",
+        lambda **kwargs: {
+            "status": "ok",
+            "path": "runtime_data/tmp/pandera_readonly_alerts.jsonl",
+            "entry_count": 2,
+            "invalid_json_lines": 0,
+            "latest_created_at_utc": "2026-06-03T01:12:00+00:00",
+            "recent_entries": [
+                {
+                    "created_at_utc": "2026-06-03T01:12:00+00:00",
+                    "source": "demo.source",
+                    "data_type": "stock_ohlcv",
+                    "issue_count": 1,
+                    "first_issue_message": "Pandera schema 校验失败：close",
+                }
+            ],
+        },
+    )
+
+    out = build_optional_capabilities_view_model(repo_root=repo_root, runtime_root=runtime_root)
+
+    assert out["status"] == "ok"
+    assert out["legacy_hpo"]["status"] == "retired_entrypoint"
+    assert out["legacy_hpo"]["physical_delete_keep_for_research_reuse"] == ["hpo_settings.direction 继续保留"]
+    assert out["legacy_hpo"]["physical_delete_candidate_config_field_cleanup"] == ["param_space.env_config 可列为删除候选"]
+    assert out["rl_optuna_batch_readiness"]["status"] == "not_ready"
+    assert out["rl_optuna_batch_readiness"]["scheduler_iofast_scan"]["status"] == "busy"
+    assert "scheduler_iofast_busy_with_conflicting_tasks" in out["rl_optuna_batch_readiness"]["blockers"]
+    assert out["optuna_batch_latest"]["batch_id"] == "optuna_batch_rl_demo"
+    assert out["optuna_batch_latest"]["diagnostics"]["effective_max_parallel_traders"] == 2
+    assert out["optuna_batch_latest"]["diagnostics"]["aligned_best_trial_count"] == 1
+    assert out["optuna_batch_latest"]["diagnostics"]["registry_aligned_trader_count"] == 1
+    assert out["optuna_latest"]["study_id"] == "optuna_stable_demo"
+    assert out["optuna_lgbm_latest"]["study_id"] == "optuna_lgbm_stable_demo"
+    assert out["optuna_lgbm_latest"]["best_params"]["num_leaves"] == 31
+    assert out["optuna_lgbm_latest"]["diagnostics"]["window_signature"] == "7/2/1"
+    assert out["optuna_lgbm_latest"]["diagnostics"]["objective_mode"] == "val_ndcg10_primary_v1"
+    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_mode"] == "bend_proxy_v1"
+    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_status"] == "primary_anchor_positive"
+    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_primary_mean"] == 0.031
+    assert out["optuna_lgbm_latest"]["diagnostics"]["train_group_count"] == 6
+    assert out["optuna_lgbm_latest"]["diagnostics"]["val_group_count"] == 13
+    assert out["optuna_latest"]["completed_trial_count"] == 2
+    assert out["optuna_latest"]["diagnostics"]["schedule_mode"] == "smoke"
+    assert out["optuna_latest"]["diagnostics"]["symbol_count"] == 2
+    assert out["optuna_latest"]["diagnostics"]["objective_mode"] == "formal_anchor_v1"
+    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_mode"] == "holding_band_guard_v1"
+    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_status"] == "aligned"
+    assert out["optuna_latest"]["diagnostics"]["holding_alignment_status"] == "aligned"
+    assert out["optuna_latest"]["diagnostics"]["incumbent_alignment"]["status"] == "registry_signature_mismatch"
+    assert out["optuna_latest"]["diagnostics"]["incumbent_alignment"]["mismatch_keys"] == [
+        "feature_set_id",
+        "observation_feature_count",
+    ]
+    batch_alignment_rows = out["optuna_batch_latest"]["diagnostics"]["incumbent_alignment_rows"]
+    assert batch_alignment_rows[0]["status"] == "aligned_to_registry"
+    assert batch_alignment_rows[1]["status"] == "registry_signature_mismatch"
+    assert batch_alignment_rows[1]["mismatch_keys"] == ["feature_set_id"]
+    assert out["quantstats_latest"]["report_id"] == "quantstats_demo"
+    assert out["quantstats_latest"]["html_path"].endswith("tear_sheet.html")
+    assert out["pandera_alert_summary"]["entry_count"] == 2
+    assert out["capability_rows"][0]["能力"] == "pandera_dataframe_validation"
+    assert out["capability_rows"][1]["默认启用"] == "否"
+    assert out["capability_rows"][2]["能力"] == "optuna_lgbm_research_hpo"

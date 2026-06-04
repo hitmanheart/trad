@@ -33,6 +33,76 @@ from zui.services.system_tools_data_service import (
 
 logger = get_logger(__name__)
 
+_STATUS_LABELS: dict[str, str] = {
+    "ok": "正常",
+    "ready": "已就绪",
+    "success": "成功",
+    "completed": "已完成",
+    "running": "运行中",
+    "pending": "等待中",
+    "partial": "部分完成",
+    "error": "错误",
+    "failed": "失败",
+    "missing": "暂缺",
+    "unknown": "未知",
+}
+
+_SERVICE_OVERVIEW_COLUMN_LABELS: dict[str, str] = {
+    "service_id": "服务编号",
+    "display_name": "服务名称",
+    "status": "运行状态",
+    "状态(中文)": "状态说明",
+    "service_type": "服务类型",
+    "restart_count": "重启次数",
+    "last_start_time": "最近启动时间",
+    "last_stop_time": "最近停止时间",
+    "auto_start": "自动启动",
+    "restart_policy": "重启策略",
+    "error_message": "错误信息",
+}
+
+_SCHEDULE_CONFIG_COLUMN_LABELS: dict[str, str] = {
+    "task": "任务标识",
+    "cron": "调度表达式",
+}
+
+_TASK_HISTORY_COLUMN_LABELS: dict[str, str] = {
+    "_file": "来源文件",
+    "task_type": "任务类型",
+    "status": "执行结果",
+    "created_at": "创建时间",
+    "started_at": "开始时间",
+    "completed_at": "结束时间",
+    "error": "错误摘要",
+    "error_message": "错误详情",
+}
+
+_ACTIVE_TRAINING_COLUMN_LABELS: dict[str, str] = {
+    "job_name_en": "任务英文名",
+    "job_name_zh": "任务中文名",
+    "targets": "训练对象",
+    "active_traders": "当前活跃 Trader",
+    "started_at_utc": "开始时间",
+    "progress_pct": "整体进度",
+    "eta": "预计剩余时间",
+    "last_event": "最近事件",
+    "profile_summary": "关键参数",
+    "result_path": "结果文件",
+}
+
+_SERVICE_MANAGEMENT_COLUMN_LABELS: dict[str, str] = {
+    "service_id": "服务编号",
+    "display_name": "服务名称",
+    "status": "运行状态",
+    "service_type": "服务类型",
+    "restart_count": "重启次数",
+    "last_start_time": "最近启动时间",
+    "last_stop_time": "最近停止时间",
+    "auto_start": "自动启动",
+    "restart_policy": "重启策略",
+    "error_message": "错误信息",
+}
+
 
 def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     try:
@@ -45,6 +115,63 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return obj if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _status_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "暂缺"
+    return _STATUS_LABELS.get(text.lower(), text)
+
+
+def _text_or_dash(value: Any) -> str:
+    text = str(value or "").strip()
+    return text or "-"
+
+
+def _yes_no_text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    text = str(value or "").strip().lower()
+    if text in {"true", "1", "yes", "y"}:
+        return "是"
+    if text in {"false", "0", "no", "n"}:
+        return "否"
+    return _text_or_dash(value)
+
+
+def _humanize_service_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    view = df.copy()
+    if "status" in view.columns:
+        view["status"] = view["status"].apply(_status_text)
+    if "状态(中文)" in view.columns:
+        view["状态(中文)"] = view["状态(中文)"].apply(_text_or_dash)
+    if "auto_start" in view.columns:
+        view["auto_start"] = view["auto_start"].apply(_yes_no_text)
+    for col in ["error_message", "restart_policy", "service_type", "last_start_time", "last_stop_time", "display_name", "service_id"]:
+        if col in view.columns:
+            view[col] = view[col].apply(_text_or_dash)
+    return view
+
+
+def _humanize_task_history_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    view = df.copy()
+    if "status" in view.columns:
+        view["status"] = view["status"].apply(_status_text)
+    for col in ["_file", "task_type", "created_at", "started_at", "completed_at", "error", "error_message"]:
+        if col in view.columns:
+            view[col] = view[col].apply(_text_or_dash)
+    return view
+
+
+def _humanize_periodic_workbench_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    view = df.copy()
+    if "last_status" in view.columns:
+        view["last_status"] = view["last_status"].apply(_status_text)
+    for col in ["job_name_en", "job_name_zh", "business_meaning_zh", "frequency", "cron", "last_started_at", "last_finished_at", "last_result_summary", "progress_pct", "eta", "artifact_path"]:
+        if col in view.columns:
+            view[col] = view[col].apply(_text_or_dash)
+    return view
 
 
 def _load_context_hub_index_readout() -> dict[str, Any]:
@@ -700,7 +827,7 @@ def _build_cognitive_readout_display_blocks(cognitive: dict[str, Any]) -> dict[s
         "rl_attribution_next_focus_line": f"  - 下一步：{rl_next_focus}" if rl_next_focus else "",
         "rl_attribution_priority_header": "- RL 根因优先级：" if rl_priority_lines else "",
         "rl_attribution_priority_lines": rl_priority_lines,
-        "rl_attribution_trader_header": "- RL 按 trader 提示：" if rl_trader_lines else "",
+        "rl_attribution_trader_header": "- RL 按 Trader 提示：" if rl_trader_lines else "",
         "rl_attribution_trader_lines": rl_trader_lines,
         "source_caption": "",
     }
@@ -830,7 +957,7 @@ def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[st
             "job_key": "rl_formal_training",
             "job_name_en": "RL Formal Training",
             "job_name_zh": "RL 常规训练",
-            "business_meaning_zh": "按正式训练计划持续给 4 个 trader 做日常补课，维持策略持续进化。",
+            "business_meaning_zh": "按正式训练计划持续给 4 个 Trader 做日常补课，维持策略持续进化。",
             "frequency": "每日/按 schedule",
             "cron": "0 4 * * *",
             "last_started_at": "-",
@@ -851,13 +978,13 @@ def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[st
         "job_key": "rl_formal_training",
         "job_name_en": "RL Formal Training",
         "job_name_zh": "RL 常规训练",
-        "business_meaning_zh": "按正式训练计划持续给 4 个 trader 做日常补课，维持策略持续进化。",
+        "business_meaning_zh": "按正式训练计划持续给 4 个 Trader 做日常补课，维持策略持续进化。",
         "frequency": "每日/按 schedule",
         "cron": "0 4 * * *",
         "last_started_at": min(created_times) if created_times else "-",
         "last_finished_at": max(finished_times) if finished_times else _normalize_utc_text(max((item.get("timestamp") for item in items), default="-")),
         "last_status": "completed" if completed_count == len(items) else "partial",
-        "last_result_summary": f"最近批次 trader 完成 {completed_count}/{len(items)}；as_of_date={as_of_dates[-1] if as_of_dates else '-'}",
+        "last_result_summary": f"最近批次 Trader 完成 {completed_count}/{len(items)}；as_of_date={as_of_dates[-1] if as_of_dates else '-'}",
         "progress_pct": "-",
         "eta": "-",
         "artifact_path": "runtime_data/training_history.json",
@@ -1044,7 +1171,7 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
         return (
             f"design={train.get('design_version') or '-'}；"
             f"feature={train.get('feature_set_version') or '-'}；"
-            f"traders={train.get('success_trader_count') or 0}/{train.get('trader_count') or 0}；"
+            f"Trader={train.get('success_trader_count') or 0}/{train.get('trader_count') or 0}；"
             f"manifest={Path(str(train.get('manifest_path') or '-')).name}"
             f"{style_fit_part}"
         )
@@ -1150,7 +1277,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "job_key": "daily_stock_pool_update",
             "job_name_en": "Daily Stock Pool Update",
             "job_name_zh": "每日股票池更新",
-            "business_meaning_zh": "先把可交易候选池更新好，交易员和后续风格分工才有正确教材。",
+            "business_meaning_zh": "先把可交易候选池更新好，Trader 和后续风格分工才有正确教材。",
             "frequency": "每个交易日",
             "cron_key": "daily_workflow",
             "match": {"task_type": "stock_pool_update", "workflow_prefix": "daily_workflow_"},
@@ -1159,7 +1286,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "job_key": "daily_stock_selection",
             "job_name_en": "Daily Stock Selection",
             "job_name_zh": "每日选股",
-            "business_meaning_zh": "给不同 trader 推送更贴风格的候选池，直接影响后续命中率和效率。",
+            "business_meaning_zh": "给不同 Trader 推送更贴风格的候选池，直接影响后续命中率和效率。",
             "frequency": "每个交易日",
             "cron_key": "daily_workflow",
             "match": {"task_type": "stock_selection", "workflow_prefix": "daily_workflow_"},
@@ -1168,7 +1295,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "job_key": "daily_trader_plan_export",
             "job_name_en": "Daily Trader Plan Export",
             "job_name_zh": "每日交易计划生成",
-            "business_meaning_zh": "把当日多 trader 的计划落盘，供人审阅、回放和后续执行链消费。",
+            "business_meaning_zh": "把当日多 Trader 的计划落盘，供人审阅、回放和后续执行链消费。",
             "frequency": "每个交易日",
             "cron_key": "daily_workflow",
             "match": {"task_type": "trader_plan_export", "workflow_prefix": "daily_workflow_"},
@@ -1186,7 +1313,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
             "job_key": "daily_signal_generation",
             "job_name_en": "Daily Signal Generation",
             "job_name_zh": "每日信号生成",
-            "business_meaning_zh": "把交易员计划转成可执行信号，直接影响当天有没有东西可审、可下、可回放。",
+            "business_meaning_zh": "把 Trader 计划转成可执行信号，直接影响当天有没有东西可审、可下、可回放。",
             "frequency": "每个交易日",
             "cron_key": "daily_workflow",
             "match": {"task_type": "signal_generation", "workflow_prefix": "daily_workflow_"},
@@ -1766,7 +1893,7 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("🎯 选股信息入口")
         st.write(
             "原来的 `选股链路摘要` 和 `StockSelector 配置` 已迁到导航 `选股与模型 -> 选股总览`。"
-            "想看正式选股版本、最近快照、effective_config，请去新页。"
+            "想看正式选股版本、最近快照、当前生效配置（effective_config），请去新页。"
         )
         if st.button("打开选股信息页（推荐）", use_container_width=True):
             st.session_state.current_page = "stock_selection_info"
@@ -1780,28 +1907,27 @@ class SystemOverviewPage(ZBasePage):
         )
         st.markdown("### 🧠 RL 摘要入口")
         st.write(
-            "这里只保留 RL 的全局摘要。想看正式冠军、最近训练、正式赚钱证据、RL归因、训练后云端复盘，请转到导航 `选股与模型 -> RL训练总览`。"
+            "这里只保留 RL 的全局摘要。想看正式冠军、最近训练、正式赚钱证据、RL 归因、训练后云端复盘，请转到导航 `选股与模型 -> RL训练总览`。"
         )
         rr1, rr2, rr3, rr4 = st.columns(4)
         with rr1:
-            st.metric("最近有训练记录的trader", int(rl_workspace_summary.get("latest_ready_trader_count") or 0))
+            st.metric("最近有训练记录的 Trader 数", int(rl_workspace_summary.get("latest_ready_trader_count") or 0))
         with rr2:
-            st.metric("最近观察版本", str(rl_workspace_summary.get("latest_schema") or "-"))
+            st.metric("最近观察版本", _text_or_dash(rl_workspace_summary.get("latest_schema")))
         with rr3:
             st.metric(
                 "手工训练状态",
-                str(
+                _status_text(
                     rl_workspace_summary.get("manual_training_status")
                     or rl_workspace_summary.get("high_budget_status")
-                    or "missing"
                 ),
             )
         with rr4:
             st.metric("最近晋升数", int(rl_workspace_summary.get("promoted_count") or 0))
-        st.write(f"- **手工训练报告**：`{str(rl_workspace_summary.get('report_path') or '')}`")
+        st.write(f"- **手工训练报告文件**：`{_text_or_dash(rl_workspace_summary.get('report_path'))}`")
         promoted_traders = list(rl_workspace_summary.get("promoted_traders") or [])
         if promoted_traders:
-            st.write(f"- **最近晋升交易员**：`{','.join(str(item) for item in promoted_traders)}`")
+            st.write(f"- **最近晋升 Trader**：`{','.join(str(item) for item in promoted_traders)}`")
         st.info("需要深入看 RL 时，请转到左侧导航 `选股与模型 -> RL训练总览`。")
 
         st.divider()
@@ -1827,9 +1953,9 @@ class SystemOverviewPage(ZBasePage):
         if not tp_eval:
             st.info("暂无离线评估报告：runtime_data/trading_plan_offline_eval_last.json")
         else:
-            gen = str(tp_eval.get("generated_at") or "N/A")
-            win_end = str(tp_eval.get("window_end") or "N/A")
-            st.caption(f"generated_at(UTC): {gen}; window_end: {win_end}")
+            gen = _text_or_dash(tp_eval.get("generated_at"))
+            win_end = _text_or_dash(tp_eval.get("window_end"))
+            st.caption(f"生成时间（UTC）：{gen}；窗口终点：{win_end}")
 
             results = tp_eval.get("results") if isinstance(tp_eval.get("results"), dict) else {}
             trader_types = ("stable", "trend", "opportunistic", "explorer")
@@ -1881,7 +2007,7 @@ class SystemOverviewPage(ZBasePage):
                 trader_feedback_rows = team_readout.get("trader_feedback_rows") if isinstance(team_readout.get("trader_feedback_rows"), list) else []
                 if trader_feedback_rows:
                     st.write("- 分 Trader 席位反馈：" + "；".join([
-                        f"{str(r.get('trader') or '')}={str(r.get('status') or '')}，限制={str(r.get('constraints') or '')}"
+                        f"{str(r.get('trader') or '')}={_status_text(r.get('status'))}，限制={str(r.get('constraints') or '')}"
                         for r in trader_feedback_rows[:3]
                         if isinstance(r, dict)
                     ]))
@@ -1901,7 +2027,7 @@ class SystemOverviewPage(ZBasePage):
                 comparison_summary_line = str(team_readout.get("seat_state_action_comparison_summary_line") or "").strip()
                 alert_summary_line = str(team_readout.get("seat_state_action_alert_summary_line") or "").strip()
                 if comparison_rows:
-                    st.caption("4 个 trader 并排对比：更适合一眼判断谁偏保守、谁更激进。")
+                    st.caption("4 个 Trader 并排对比：更适合一眼判断谁偏保守、谁更激进。")
                     if comparison_summary_line:
                         st.write("- Held 动作对比：" + comparison_summary_line)
                     if alert_summary_line:
@@ -1926,7 +2052,7 @@ class SystemOverviewPage(ZBasePage):
                 seat_state_rows = team_readout.get("seat_state_snapshot_rows") if isinstance(team_readout.get("seat_state_snapshot_rows"), list) else []
                 if seat_state_rows:
                     st.write("- 批准后席位状态：" + "；".join([
-                        f"{str(r.get('trader') or '')}={str(r.get('status') or '')}，可批新增={str(r.get('approved_buying_power') or '')}，持仓={str(r.get('positions') or '')}"
+                        f"{str(r.get('trader') or '')}={_status_text(r.get('status'))}，可批新增={str(r.get('approved_buying_power') or '')}，持仓={str(r.get('positions') or '')}"
                         for r in seat_state_rows[:3]
                         if isinstance(r, dict)
                     ]))
@@ -2135,7 +2261,7 @@ class SystemOverviewPage(ZBasePage):
                 df2 = pd.DataFrame(rows2)
                 df2 = df2.rename(
                     columns={
-                        "trader_type": "交易员",
+                        "trader_type": "Trader",
                         "horizon_used": "窗口(交易日)",
                         "cand_ret": "计划收益",
                         "eq_ret": "等权收益",
@@ -2173,7 +2299,7 @@ class SystemOverviewPage(ZBasePage):
                     rows3.append(row)
                 if rows3:
                     df3 = pd.DataFrame(rows3)
-                    df3 = df3.rename(columns={"trader_type": "交易员"})
+                    df3 = df3.rename(columns={"trader_type": "Trader"})
                     st.dataframe(df3, use_container_width=True, hide_index=True)
 
         # Promotion evidence + paper lane auto actions (facts-only).
@@ -2200,9 +2326,9 @@ class SystemOverviewPage(ZBasePage):
             with c2:
                 st.metric("案卷样本数", int(cognitive.get("case_count") or 0))
             with c3:
-                st.metric("当前首要修复点", str(cognitive.get("primary_focus_code") or "N/A"))
+                st.metric("当前首要修复点", _text_or_dash(cognitive.get("primary_focus_code")))
             with c4:
-                st.metric("RL归因状态", str(cognitive.get("rl_attribution_status") or "N/A"))
+                st.metric("RL归因状态", _status_text(cognitive.get("rl_attribution_status")))
             display_blocks = _build_cognitive_readout_display_blocks(cognitive)
             if str(display_blocks.get("lane_priority_line") or "").strip():
                 st.write(str(display_blocks.get("lane_priority_line") or ""))
@@ -2220,7 +2346,7 @@ class SystemOverviewPage(ZBasePage):
                 st.write(str(display_blocks.get("rl_attribution_claim_boundary_line") or ""))
             if str(display_blocks.get("rl_attribution_next_focus_line") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
-                st.write("更细的 RL 根因优先级与按 trader 提示，统一到 `RL训练总览` 查看。")
+                st.write("更细的 RL 根因优先级与按 Trader 提示，统一到 `RL训练总览` 查看。")
             st.info("云端归因正式正文、按场景结果和手工补触发入口，统一转到左侧导航 `系统工具 -> 云端归因`。")
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))
@@ -2239,9 +2365,9 @@ class SystemOverviewPage(ZBasePage):
             rec = pe.get("recommendation") if isinstance(pe.get("recommendation"), dict) else {}
             c1, c2 = st.columns(2)
             with c1:
-                st.metric("晋升建议(主线)", str(rec.get("decision") or "N/A"))
+                st.metric("晋升建议(主线)", _text_or_dash(rec.get("decision")))
             with c2:
-                st.metric("晋升状态", str(rec.get("status") or "N/A"))
+                st.metric("晋升状态", _status_text(rec.get("status")))
 
             blockers = rec.get("blockers") if isinstance(rec.get("blockers"), list) else []
             if blockers:
@@ -2253,14 +2379,14 @@ class SystemOverviewPage(ZBasePage):
         # Paper lane receipts
         c5, c8 = st.columns(2)
         with c5:
-            st.metric("paper_auto_evolution", str(pae.get("status") or "N/A"))
+            st.metric("Paper自动进化状态", _status_text(pae.get("status")))
             st.write("只影响 paper：runtime_data/paper_active/trading_policy_config.json")
         with c8:
-            st.metric("paper_risk_promotion", str(prp.get("status") or "N/A"))
+            st.metric("Paper风险晋级状态", _status_text(prp.get("status")))
             decision = prp.get("decision") if isinstance(prp.get("decision"), dict) else {}
             eff = decision.get("effective_max_position_size") if isinstance(decision, dict) else None
             if eff is not None:
-                st.write("max_position_size: " + str(eff))
+                st.write("最大仓位上限（max_position_size）： " + str(eff))
 
         st.divider()
         st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
@@ -2276,9 +2402,9 @@ class SystemOverviewPage(ZBasePage):
                 dropped_count = 0
 
             st.write(
-                f"generated_at(UTC): {paper_last.get('generated_at')}; "
-                f"window: {paper_last.get('window_start')} ~ {paper_last.get('window_end')}; "
-                f"status={status}"
+                f"生成时间(UTC): {paper_last.get('generated_at')}；"
+                f"评估窗口: {paper_last.get('window_start')} ~ {paper_last.get('window_end')}；"
+                f"状态={status}"
             )
             if status.lower() != "ok" and status != "N/A":
                 st.warning(
@@ -2497,9 +2623,9 @@ class SystemOverviewPage(ZBasePage):
             acked = bool(is_acknowledged(item_id=item_id))
 
             status = str(tg.get("review_status") or "pending").strip() or "pending"
-            generated_at = str(tg.get("generated_at") or "N/A")
-            window_start = str(tg.get("window_start") or "N/A")
-            window_end = str(tg.get("window_end") or "N/A")
+            generated_at = _text_or_dash(tg.get("generated_at"))
+            window_start = _text_or_dash(tg.get("window_start"))
+            window_end = _text_or_dash(tg.get("window_end"))
 
             ew = tg.get("evaluation_window") if isinstance(tg.get("evaluation_window"), dict) else {}
             ew_start = str((ew or {}).get("start_date") or window_start)
@@ -2508,26 +2634,26 @@ class SystemOverviewPage(ZBasePage):
             ew_adjusted = bool(ew_meta.get("adjusted")) if isinstance(ew_meta, dict) else False
 
             rec = tg.get("recommendation") if isinstance(tg.get("recommendation"), dict) else {}
-            rec_status = str((rec or {}).get("status") or "N/A")
-            rec_candidate = str((rec or {}).get("recommended_candidate") or "N/A")
-            rec_action = str((rec or {}).get("recommended_action") or "N/A")
+            rec_status = str((rec or {}).get("status") or "")
+            rec_candidate = _text_or_dash((rec or {}).get("recommended_candidate"))
+            rec_action = _text_or_dash((rec or {}).get("recommended_action"))
 
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("对照状态", status)
-                st.caption(f"ack: `{'yes' if acked else 'no'}`; id: `{item_id}`")
+                st.metric("对照状态", _status_text(status))
+                st.caption(f"已读确认：`{'是' if acked else '否'}`；记录ID：`{item_id}`")
             with c2:
-                st.metric("生成时间(UTC)", generated_at)
+                st.metric("生成时间（UTC）", generated_at)
             with c3:
                 st.metric("证据窗口", f"{window_start} → {window_end}")
             with c4:
-                st.metric("评估窗口", f"{ew_start} → {ew_end}" + (" (adjusted)" if ew_adjusted else ""))
+                st.metric("评估窗口", f"{ew_start} → {ew_end}" + ("（已自动校正）" if ew_adjusted else ""))
 
-            st.write(f"建议状态: `{rec_status}`; candidate: `{rec_candidate}`; action: `{rec_action}`")
+            st.write(f"建议状态：`{_status_text(rec_status)}`；候选对象：`{rec_candidate}`；建议动作：`{rec_action}`")
             summary = str(tg.get('summary') or '').strip()
             if summary:
-                st.write(f"摘要: {summary}")
-            st.caption(f"SSOT: `{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
+                st.write(f"摘要：{summary}")
+            st.caption(f"来源文件(SSOT): `{TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix()}`")
 
         st.subheader("🧾 晋升/切换证据摘要（只读事实）")
         st.caption(
@@ -2555,22 +2681,24 @@ class SystemOverviewPage(ZBasePage):
 
             cc1, cc2, cc3, cc4 = st.columns(4)
             with cc1:
-                st.metric("decision", decision2)
-                st.caption(f"ack: `{'yes' if acked2 else 'no'}`; id: `{item_id2}`")
+                st.metric("建议结论", _text_or_dash(decision2))
+                st.caption(f"已读确认：`{'是' if acked2 else '否'}`；记录ID：`{item_id2}`")
             with cc2:
-                st.metric("status", status2)
+                st.metric("建议状态", _status_text(status2))
             with cc3:
-                st.metric("avg(gov-cand)", str(avg2) if avg2 is not None else "N/A")
+                st.metric("平均收益差（governed-candidate）", str(avg2) if avg2 is not None else "-")
             with cc4:
-                st.metric("governed样本(trader数)", str(traders2) if traders2 is not None else "N/A")
+                st.metric("governed样本数（Trader数）", str(traders2) if traders2 is not None else "-")
 
             # profitability_gate 阈值快照（只读）
             inputs2 = pe.get("inputs") if isinstance(pe.get("inputs"), dict) else {}
             pg2 = (inputs2.get("profitability_gate") if isinstance(inputs2.get("profitability_gate"), dict) else {}) or {}
             if pg2:
                 st.caption(
-                    "profitability_gate（只读阈值快照）: "
-                    f"min_weeks={pg2.get('min_weeks')}, horizons={pg2.get('horizons')}, epsilon_ret={pg2.get('epsilon_ret')}"
+                    "赚钱门槛(profitability_gate，只读阈值快照): "
+                    f"最少周数(min_weeks)={pg2.get('min_weeks')}, "
+                    f"窗口(horizons)={pg2.get('horizons')}, "
+                    f"最小收益差(epsilon_ret)={pg2.get('epsilon_ret')}"
                 )
 
             # profitability_gate 结果（只读）：展示为何 fail/insufficient_data，避免误解阈值含义。
@@ -2578,15 +2706,16 @@ class SystemOverviewPage(ZBasePage):
             if pg_obj:
                 pg_inputs = pg_obj.get("inputs") if isinstance(pg_obj.get("inputs"), dict) else {}
                 st.caption(
-                    "profitability_gate（只读结果）: "
-                    f"status={pg_obj.get('status')}, reason={pg_obj.get('reason')}, "
-                    f"history_total={pg_inputs.get('history_reports_total')}, "
-                    f"unique_window_ends={pg_inputs.get('history_reports_unique_window_ends')}"
+                    "赚钱门槛（profitability_gate，只读结果）："
+                    f"状态={_status_text(pg_obj.get('status'))}，原因={pg_obj.get('reason')}，"
+                    f"历史样本数={pg_inputs.get('history_reports_total')}，"
+                    f"去重窗口数={pg_inputs.get('history_reports_unique_window_ends')}"
                 )
             if "trader_evidence_complete" in inputs2:
                 st.caption(
-                    "trader_evidence（只读完整性）: "
-                    f"complete={inputs2.get('trader_evidence_complete')}, missing={inputs2.get('trader_evidence_missing_traders')}"
+                    "Trader 证据（只读完整性）: "
+                    f"完整齐备(complete)={inputs2.get('trader_evidence_complete')}，"
+                    f"缺失席位(missing)={inputs2.get('trader_evidence_missing_traders')}"
                 )
 
             ex2 = pe.get("execution_sanity") if isinstance(pe.get("execution_sanity"), dict) else {}
@@ -2601,16 +2730,17 @@ class SystemOverviewPage(ZBasePage):
                 if top_cat2 and isinstance(top_cat2[0], dict):
                     top_cat_txt = humanize_rejection_reason_category(str(top_cat2[0].get("key") or ""))
                 st.caption(
-                    "execution_sanity（只读，可交易性/成本摘要）: "
-                    f"status={ex2.get('status')}, rejected={summ_ex2.get('orders_rejected')}, cash_partial={summ_ex2.get('cash_constrained_partial_fill')}"
-                    + (f", top_cat={top_cat_txt}" if top_cat_txt else "")
+                    "执行可交易性摘要（execution_sanity，只读）："
+                    f"状态={_status_text(ex2.get('status'))}，拒单数={summ_ex2.get('orders_rejected')}，"
+                    f"现金不足部分成交={summ_ex2.get('cash_constrained_partial_fill')}"
+                    + (f"，主要拒单原因={top_cat_txt}" if top_cat_txt else "")
                 )
                 st.caption(describe_execution_sanity_scope_caption())
 
             if st.button("打开晋升证据审核页", use_container_width=True):
                 st.session_state.current_page = "promotion_review"
                 st.rerun()
-            st.caption(f"SSOT: `{pe_path.as_posix()}`")
+            st.caption(f"来源文件(SSOT): `{pe_path.as_posix()}`")
 
         st.subheader("🧪 本地数据覆盖率预检摘要（只读事实）")
         st.caption(
@@ -2629,14 +2759,14 @@ class SystemOverviewPage(ZBasePage):
             miss = stats.get("missing_files")
             rr1, rr2, rr3, rr4 = st.columns(4)
             with rr1:
-                st.metric("ok", "yes" if ok_flag else "no")
+                st.metric("是否通过", "是" if ok_flag else "否")
             with rr2:
-                st.metric("checked", str(checked) if checked is not None else "N/A")
+                st.metric("检查文件数", str(checked) if checked is not None else "N/A")
             with rr3:
-                st.metric("ok_count", str(ok_cnt) if ok_cnt is not None else "N/A")
+                st.metric("通过数量", str(ok_cnt) if ok_cnt is not None else "N/A")
             with rr4:
-                st.metric("missing_files", str(miss) if miss is not None else "N/A")
-        st.caption(f"SSOT: `{cov_path.as_posix()}`")
+                st.metric("缺失文件数", str(miss) if miss is not None else "N/A")
+        st.caption(f"来源文件(SSOT): `{cov_path.as_posix()}`")
 
         st.subheader("📅 周度证据积累进度（只读事实）")
         st.caption(
@@ -2652,16 +2782,16 @@ class SystemOverviewPage(ZBasePage):
             target = (prog.get("inputs") if isinstance(prog.get("inputs"), dict) else {}).get("min_weeks_target")
             p1, p2, p3 = st.columns(3)
             with p1:
-                st.metric("unique_window_ends", str(summ_p.get("unique_window_ends") or "N/A"))
+                st.metric("去重窗口终点数", str(summ_p.get("unique_window_ends") or "-"))
             with p2:
-                st.metric("weeks_remaining", str(summ_p.get("weeks_remaining") or "N/A"))
+                st.metric("距目标剩余周数", str(summ_p.get("weeks_remaining") or "-"))
             with p3:
-                st.metric("min_weeks_target", str(target) if target is not None else "N/A")
+                st.metric("目标周数", str(target) if target is not None else "-")
             st.caption(
-                f"latest_window_end={summ_p.get('latest_window_end')}, "
-                f"oldest_window_end={summ_p.get('oldest_window_end')}"
+                f"最近窗口终点={summ_p.get('latest_window_end')}，"
+                f"最早窗口终点={summ_p.get('oldest_window_end')}"
             )
-            st.caption(f"SSOT: `{prog_path.as_posix()}`")
+            st.caption(f"来源文件(SSOT): `{prog_path.as_posix()}`")
 
         st.subheader("🗓️ 周评审一键治理产物（只读事实）")
         st.caption(
@@ -2677,11 +2807,11 @@ class SystemOverviewPage(ZBasePage):
             window_end = str(wgr.get("window_end") or "")
             p1, p2, p3 = st.columns(3)
             with p1:
-                st.metric("status", status_w)
+                st.metric("回执状态", _status_text(status_w))
             with p2:
-                st.metric("window_end", window_end or "N/A")
+                st.metric("窗口终点", window_end or "-")
             with p3:
-                st.metric("generated_at(UTC)", str(wgr.get("generated_at") or "N/A"))
+                st.metric("生成时间（UTC）", _text_or_dash(wgr.get("generated_at")))
             wgr_results = wgr.get("results") if isinstance(wgr.get("results"), dict) else {}
             market_breadth = (
                 wgr_results.get("market_breadth_crosscheck")
@@ -2696,7 +2826,7 @@ class SystemOverviewPage(ZBasePage):
                     st.metric("个股上涨占比", _format_metric_float(market_breadth.get("breadth")))
                 with b3:
                     st.metric(
-                        "方向(index/sector/stock)",
+                        "方向(指数/板块/个股)",
                         "/".join(
                             [
                                 str(market_breadth.get("index_direction") or "-"),
@@ -2709,10 +2839,10 @@ class SystemOverviewPage(ZBasePage):
                 if risk_note:
                     st.caption(f"市场广度提醒：{risk_note}；仅作周治理只读展示，不改变交易行为。")
                 st.caption(
-                    "S1来源="
-                    f"{market_breadth.get('source_trade_date') or market_breadth.get('as_of_date') or window_end or 'N/A'}；"
-                    f"no_behavior_change={market_breadth.get('no_behavior_change', True)}；"
-                    f"weekly_generated_at={wgr.get('generated_at') or 'N/A'}"
+                    "S1 来源日期="
+                    f"{market_breadth.get('source_trade_date') or market_breadth.get('as_of_date') or window_end or '-'}；"
+                    f"不改变行为={ '是' if market_breadth.get('no_behavior_change', True) else '否' }；"
+                    f"周报生成时间={wgr.get('generated_at') or '-'}"
                 )
             stable_env_shadow = (
                 wgr_results.get("stable_env_shadow_summary")
@@ -2737,16 +2867,16 @@ class SystemOverviewPage(ZBasePage):
                     "resonance_level / trend_phase 仅为历史诊断，不改变交易行为。"
                 )
                 st.caption(
-                    "S3来源="
-                    f"{stable_env_shadow.get('as_of_date') or stable_env_shadow.get('window_end') or window_end or 'N/A'}；"
-                    f"no_behavior_change={stable_env_shadow.get('no_behavior_change', True)}；"
-                    f"weekly_generated_at={wgr.get('generated_at') or 'N/A'}"
+                    "S3 来源日期="
+                    f"{stable_env_shadow.get('as_of_date') or stable_env_shadow.get('window_end') or window_end or '-'}；"
+                    f"不改变行为={ '是' if stable_env_shadow.get('no_behavior_change', True) else '否' }；"
+                    f"周报生成时间={wgr.get('generated_at') or '-'}"
                 )
             arts = wgr.get("artifacts") if isinstance(wgr.get("artifacts"), dict) else {}
             if arts:
                 # Keep it compact: show a few key pointers.
                 st.code(json.dumps(arts, ensure_ascii=False, indent=2)[:2000])
-            st.caption(f"SSOT: `{wgr_path.as_posix()}`")
+            st.caption(f"来源文件(SSOT): `{wgr_path.as_posix()}`")
 
         st.subheader("🕵️ 隐形主线扫描摘要（只读事实）")
         st.caption(
@@ -2764,12 +2894,12 @@ class SystemOverviewPage(ZBasePage):
             total = summ.get("total_findings")
             s1, s2, s3 = st.columns(3)
             with s1:
-                st.metric("status", status)
+                st.metric("扫描状态", _status_text(status))
             with s2:
-                st.metric("suspicious", str(suspicious) if suspicious is not None else "N/A")
+                st.metric("可疑发现数", str(suspicious) if suspicious is not None else "N/A")
             with s3:
-                st.metric("total_findings", str(total) if total is not None else "N/A")
-            st.caption(f"SSOT: `{scan_path.as_posix()}`")
+                st.metric("发现总数", str(total) if total is not None else "N/A")
+            st.caption(f"来源文件(SSOT): `{scan_path.as_posix()}`")
 
         st.subheader("🧹 Import surface / scripts 依赖审计（只读事实）")
         st.caption(
@@ -2787,15 +2917,16 @@ class SystemOverviewPage(ZBasePage):
             shim_cnt = summ_a.get("shim_import_findings")
             a1, a2, a3 = st.columns(3)
             with a1:
-                st.metric("状态", status_a)
+                st.metric("状态", _status_text(status_a))
             with a2:
-                st.metric("scripts_import（脚本导入）", str(scripts_cnt) if scripts_cnt is not None else "N/A")
+                st.metric("脚本导入依赖数", str(scripts_cnt) if scripts_cnt is not None else "N/A")
             with a3:
-                st.metric("shim_import（shim 导入）", str(shim_cnt) if shim_cnt is not None else "N/A")
-            st.caption(f"SSOT: `{audit_path.as_posix()}`")
+                st.metric("shim 导入依赖数", str(shim_cnt) if shim_cnt is not None else "N/A")
+            st.caption(f"来源文件(SSOT): `{audit_path.as_posix()}`")
 
         st.subheader("🔧 后台服务汇总")
-        st.write(f"运行中：{running}｜停止：{stopped}｜异常：{error}｜总数：{len(services)}")
+        st.caption("这里看后台服务是否健康、是否频繁重启，以及最近一次异常落在什么服务。")
+        st.write(f"运行中：{running}｜已停止：{stopped}｜异常：{error}｜总数：{len(services)}")
 
         if services:
             df = pd.DataFrame(services)
@@ -2833,21 +2964,7 @@ class SystemOverviewPage(ZBasePage):
                 "error_message",
             ]
             cols = [c for c in preferred if c in df.columns]
-
-            # Display-friendly column names (keep raw fields in parentheses).
-            rename = {
-                "service_id": "服务ID(service_id)",
-                "display_name": "名称(display_name)",
-                "status": "状态(status)",
-                "service_type": "类型(service_type)",
-                "restart_count": "重启次数(restart_count)",
-                "last_start_time": "最近启动(last_start_time)",
-                "last_stop_time": "最近停止(last_stop_time)",
-                "auto_start": "自动启动(auto_start)",
-                "restart_policy": "重启策略(restart_policy)",
-                "error_message": "错误(error_message)",
-            }
-            view = df[cols].rename(columns=rename)
+            view = _humanize_service_dataframe(df[cols]).rename(columns=_SERVICE_OVERVIEW_COLUMN_LABELS)
             st.dataframe(view, use_container_width=True)
         else:
             st.info("暂无后台服务状态（可能尚未读取到正式 background_services 配置，或服务管理器不可用）。")
@@ -2886,15 +3003,14 @@ class SystemOverviewPage(ZBasePage):
         st.subheader("⏰ 定时任务")
         st.caption("说明：此处展示“配置事实（cron）”与“落盘历史（json）”；不伪造调度器运行状态。")
         st.caption(
-            "补充说明：未出现在这里的任务，不代表系统完全没有对应 handler；"
-            "只代表它不是当前默认周期任务。像 `fundamental_analysis` 这类历史退役任务，"
-            "当前只保留 tombstone 留痕，不属于默认 daily_workflow / 周训 / 正式交易计划主链。"
+            "补充说明：没出现在这里，不代表系统完全没有这类能力；只代表它不是当前默认周期任务。"
+            "像 `fundamental_analysis` 这类历史退役任务，现在只保留退役留痕，不属于默认日常主链。"
         )
 
         schedule = get_data_update_schedule_config()
         if schedule:
             df = pd.DataFrame([{"task": k, "cron": v} for k, v in schedule.items()])
-            st.dataframe(df, use_container_width=True)
+            st.dataframe(df.rename(columns=_SCHEDULE_CONFIG_COLUMN_LABELS), use_container_width=True, hide_index=True)
         else:
             st.info("暂无 cron 配置（DataUpdateScheduler defaults 不可用或为空）。")
 
@@ -2904,7 +3020,8 @@ class SystemOverviewPage(ZBasePage):
         if history:
             dfh = pd.DataFrame(history)
             show_cols = [c for c in ["_file", "task_type", "status", "created_at", "started_at", "completed_at", "error", "error_message"] if c in dfh.columns]
-            st.dataframe(dfh[show_cols], use_container_width=True)
+            view = _humanize_task_history_dataframe(dfh[show_cols]).rename(columns=_TASK_HISTORY_COLUMN_LABELS)
+            st.dataframe(view, use_container_width=True, hide_index=True)
         else:
             st.info("暂无任务历史文件。")
 
@@ -2955,20 +3072,7 @@ class SystemOverviewPage(ZBasePage):
                     }
                 )
             st.dataframe(
-                pd.DataFrame(active_rows).rename(
-                    columns={
-                        "job_name_en": "英文名",
-                        "job_name_zh": "中文名",
-                        "targets": "训练对象",
-                        "active_traders": "当前活跃对象",
-                        "started_at_utc": "开始时间",
-                        "progress_pct": "整体进度",
-                        "eta": "ETA",
-                        "last_event": "最近事件",
-                        "profile_summary": "关键参数",
-                        "result_path": "结果文件",
-                    }
-                ),
+                pd.DataFrame(active_rows).rename(columns=_ACTIVE_TRAINING_COLUMN_LABELS),
                 use_container_width=True,
                 hide_index=True,
             )
@@ -2979,9 +3083,9 @@ class SystemOverviewPage(ZBasePage):
             with c1:
                 st.metric("手工训练进度", str(high_budget_row.get("progress_pct") or "-"))
             with c2:
-                st.metric("手工训练 ETA", str(high_budget_row.get("eta") or "-"))
+                st.metric("手工训练预计剩余时间", str(high_budget_row.get("eta") or "-"))
             with c3:
-                st.metric("当前状态", str(high_budget_row.get("last_status") or "-"))
+                st.metric("当前状态", _status_text(high_budget_row.get("last_status")))
             with c4:
                 st.metric("最近完成", str(high_budget_row.get("last_result_summary") or "-"))
 
@@ -3004,20 +3108,21 @@ class SystemOverviewPage(ZBasePage):
             "job_name_zh": "中文名",
             "business_meaning_zh": "业务意义",
             "frequency": "周期频率",
-            "cron": "正式 cron",
+            "cron": "正式调度表达式",
             "last_started_at": "上次开始时间",
             "last_finished_at": "上次结束时间",
             "last_status": "上次结果",
             "last_result_summary": "结果摘要",
             "progress_pct": "整体进度",
-            "eta": "ETA",
+            "eta": "预计剩余时间",
             "artifact_path": "结果文件",
         }
         st.markdown("**训练任务表**")
         if training_rows:
             df_training = pd.DataFrame(training_rows)
             show_cols = [c for c in preferred if c in df_training.columns]
-            st.dataframe(df_training[show_cols].rename(columns=rename), use_container_width=True, hide_index=True)
+            view = _humanize_periodic_workbench_dataframe(df_training[show_cols]).rename(columns=rename)
+            st.dataframe(view, use_container_width=True, hide_index=True)
         else:
             st.info("暂无训练任务事实。")
 
@@ -3025,11 +3130,12 @@ class SystemOverviewPage(ZBasePage):
         if automation_rows:
             df_auto = pd.DataFrame(automation_rows)
             show_cols = [c for c in preferred if c in df_auto.columns]
-            st.dataframe(df_auto[show_cols].rename(columns=rename), use_container_width=True, hide_index=True)
+            view = _humanize_periodic_workbench_dataframe(df_auto[show_cols]).rename(columns=rename)
+            st.dataframe(view, use_container_width=True, hide_index=True)
         else:
             st.info("暂无其他自动任务事实。")
         st.caption(
-            "注：手工正式训练的“整体进度/ETA”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
+            "注：手工正式训练的“整体进度/预计剩余时间”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
             "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
             "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
         )
@@ -3043,7 +3149,8 @@ class SystemOverviewPage(ZBasePage):
             st.info("暂无后台服务状态。")
             return
         df = pd.DataFrame(services)
-        st.dataframe(df, use_container_width=True)
+        view = _humanize_service_dataframe(df).rename(columns=_SERVICE_MANAGEMENT_COLUMN_LABELS)
+        st.dataframe(view, use_container_width=True, hide_index=True)
 
     def _render_system_config(self) -> None:
         st.subheader("⚙️ 系统配置（只读）")

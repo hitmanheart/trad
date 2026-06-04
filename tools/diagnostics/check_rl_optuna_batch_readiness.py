@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/diagnostics/check_rl_optuna_batch_readiness.py
+文件名：check_rl_optuna_batch_readiness.py
+文件职责：
+- 只读检查 RL Optuna 高预算 4-trader research-only 批次当前是否具备启动条件；
+- 汇总 scheduler_iofast 冲突进程、最近一次 RL Optuna batch 对齐结果与阻塞项；
+- 可选把 readiness 摘要写入 runtime_data/tmp，供新人、新 AI 与 UI 直接读取。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
+
+_STATUS_ARTIFACT_NAME = "rl_optuna_batch_readiness.json"
+_FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_CONFLICT_PATTERNS = (
+    "run_raw_intent_vs_formal_long_window_compare",
+    "run_optuna_research",
+    "run_rl_training_from_schedule",
+    "run_rl_high_budget_training",
+    "run_optuna_research_batch",
+)
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _normalize_path(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def get_readiness_artifact_path(*, runtime_root: Path | None = None) -> Path:
+    root = Path(runtime_root) if runtime_root is not None else (_REPO_ROOT / "runtime_data")
+    return root / "tmp" / _STATUS_ARTIFACT_NAME
+
+
+def _scan_scheduler_iofast_conflicts(repo_root: Path) -> dict[str, Any]:
+    shell_script = (
+        "for d in /proc/[0-9]*; do "
+        "if [ -r \"$d/cmdline\" ]; then tr \"\\000\" \" \" < \"$d/cmdline\"; echo; fi; "
+        "done"
+    )
+    proc = subprocess.run(
+        ["docker", "compose", "exec", "-T", "scheduler_iofast", "sh", "-lc", shell_script],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    stdout_lines = [str(line).strip() for line in str(proc.stdout or "").splitlines() if str(line).strip()]
+    matches = [
+        line
+        for line in stdout_lines
+        if any(pattern in line for pattern in _CONFLICT_PATTERNS)
+    ]
+    status = "ok"
+    error = ""
+    if int(proc.returncode or 0) != 0:
+        status = "scan_failed"
+        error = str(proc.stderr or "").strip() or f"docker_compose_exec_failed:{proc.returncode}"
+    elif matches:
+        status = "busy"
+    return {
+        "status": status,
+        "returncode": int(proc.returncode or 0),
+        "conflicting_processes": matches,
+        "stderr": error,
+    }
+
+
+def _build_alignment_blockers(alignment_rows: list[dict[str, Any]]) -> list[str]:
+    blockers: list[str] = []
+    for row in alignment_rows:
+        trader = str(row.get("trader_type") or "").strip()
+        status = str(row.get("status") or "").strip()
+        mismatch_keys = [str(x) for x in list(row.get("mismatch_keys") or []) if str(x).strip()]
+        root_cause_hints = [str(x) for x in list(row.get("root_cause_hints") or []) if str(x).strip()]
+        if status == "aligned_to_registry":
+            continue
+        detail = (
+            f"rl_optuna_alignment_not_ready:{trader}:status={status or 'unknown'}"
+            f":mismatch_keys={','.join(mismatch_keys) if mismatch_keys else '-'}"
+        )
+        if root_cause_hints:
+            detail += f":root_cause_hints={','.join(root_cause_hints)}"
+        blockers.append(detail)
+    return blockers
+
+
+def build_rl_optuna_batch_readiness(
+    *,
+    repo_root: Path | None = None,
+    runtime_root: Path | None = None,
+) -> dict[str, Any]:
+    resolved_repo_root = Path(repo_root) if repo_root is not None else _REPO_ROOT
+    resolved_runtime_root = Path(runtime_root) if runtime_root is not None else (resolved_repo_root / "runtime_data")
+    view = build_optional_capabilities_view_model(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
+    batch = view.get("optuna_batch_latest") if isinstance(view.get("optuna_batch_latest"), dict) else {}
+    diagnostics = batch.get("diagnostics") if isinstance(batch.get("diagnostics"), dict) else {}
+    alignment_rows = [
+        dict(item)
+        for item in list(diagnostics.get("incumbent_alignment_rows") or [])
+        if isinstance(item, dict)
+    ]
+    process_scan = _scan_scheduler_iofast_conflicts(resolved_repo_root)
+    blockers: list[str] = []
+    warnings: list[str] = []
+
+    batch_status = str(batch.get("status") or "").strip()
+    if not batch:
+        blockers.append("rl_optuna_batch_missing")
+    elif batch_status != "completed":
+        blockers.append(f"rl_optuna_batch_not_completed:{batch_status or 'unknown'}")
+
+    trader_types = [str(item) for item in list(batch.get("trader_types") or []) if str(item).strip()]
+    if batch and trader_types != list(_FORMAL_TRADERS):
+        blockers.append(
+            "rl_optuna_batch_trader_set_mismatch:"
+            + ",".join(trader_types or ["-"])
+        )
+    if batch and not alignment_rows:
+        blockers.append("rl_optuna_batch_alignment_rows_missing")
+    else:
+        blockers.extend(_build_alignment_blockers(alignment_rows))
+
+    if str(process_scan.get("status") or "") == "busy":
+        blockers.append("scheduler_iofast_busy_with_conflicting_tasks")
+    elif str(process_scan.get("status") or "") == "scan_failed":
+        warnings.append(f"scheduler_iofast_scan_failed:{process_scan.get('stderr') or 'unknown'}")
+
+    readiness_status = "ready" if not blockers else "not_ready"
+    return {
+        "status": readiness_status,
+        "generated_at_utc": _utc_now_iso(),
+        "repo_root": _normalize_path(resolved_repo_root),
+        "runtime_root": _normalize_path(resolved_runtime_root),
+        "readiness_artifact_path": _normalize_path(get_readiness_artifact_path(runtime_root=resolved_runtime_root)),
+        "required_traders": list(_FORMAL_TRADERS),
+        "latest_optuna_batch": {
+            "status": batch_status or "missing",
+            "batch_id": str(batch.get("batch_id") or ""),
+            "study_tag": str(batch.get("study_tag") or ""),
+            "headline": str(batch.get("headline") or ""),
+            "trader_types": trader_types,
+            "completed_trader_count": int(batch.get("completed_trader_count") or 0),
+            "failed_trader_count": int(batch.get("failed_trader_count") or 0),
+            "summary_path": str(batch.get("summary_path") or ""),
+            "manifest_path": str(batch.get("manifest_path") or ""),
+            "diagnostics": {
+                "objective_mode": str(diagnostics.get("objective_mode") or ""),
+                "secondary_acceptance_mode": str(diagnostics.get("secondary_acceptance_mode") or ""),
+                "schedule_mode": str(diagnostics.get("schedule_mode") or ""),
+                "n_trials_requested": int(diagnostics.get("n_trials_requested") or 0),
+                "stage1_timesteps": int(diagnostics.get("stage1_timesteps") or 0),
+                "stage2_timesteps": int(diagnostics.get("stage2_timesteps") or 0),
+                "eval_episodes": int(diagnostics.get("eval_episodes") or 0),
+                "requested_max_parallel_traders": int(diagnostics.get("requested_max_parallel_traders") or 0),
+                "effective_max_parallel_traders": int(diagnostics.get("effective_max_parallel_traders") or 0),
+            },
+            "incumbent_alignment_rows": alignment_rows,
+        },
+        "scheduler_iofast_scan": process_scan,
+        "blockers": blockers,
+        "warnings": warnings,
+        "guidance": (
+            "ready 表示：最近一次 4-trader RL Optuna batch 已完成、4 个 trader 均与 incumbent registry 对齐，"
+            "且 scheduler_iofast 当前没有冲突长跑。"
+        ),
+    }
+
+
+def write_rl_optuna_batch_readiness_artifact(
+    payload: dict[str, Any],
+    *,
+    runtime_root: Path | None = None,
+) -> Path:
+    artifact_path = get_readiness_artifact_path(runtime_root=runtime_root)
+    _write_json(artifact_path, payload)
+    return artifact_path
+
+
+def _print_human_summary(payload: dict[str, Any]) -> None:
+    print(f"status: {payload.get('status')}")
+    latest = payload.get("latest_optuna_batch") if isinstance(payload.get("latest_optuna_batch"), dict) else {}
+    print(f"latest_batch: {latest.get('batch_id') or '-'}")
+    print(f"latest_batch_status: {latest.get('status') or '-'}")
+    scan = payload.get("scheduler_iofast_scan") if isinstance(payload.get("scheduler_iofast_scan"), dict) else {}
+    print(f"scheduler_iofast_scan: {scan.get('status') or '-'}")
+    print("blockers:")
+    for item in list(payload.get("blockers") or []):
+        print(f"  - {item}")
+    print("warnings:")
+    for item in list(payload.get("warnings") or []):
+        print(f"  - {item}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查 RL Optuna 高预算 4-trader batch 是否具备启动条件")
+    parser.add_argument("--json", action="store_true", help="输出 JSON")
+    parser.add_argument("--write-json", action="store_true", help="写入 runtime_data/tmp/rl_optuna_batch_readiness.json")
+    parser.add_argument("--repo-root", default="", help="默认使用仓库根目录")
+    parser.add_argument("--runtime-root", default="", help="默认使用 <repo_root>/runtime_data")
+    args = parser.parse_args()
+
+    repo_root = Path(args.repo_root).resolve() if str(args.repo_root).strip() else _REPO_ROOT
+    runtime_root = (
+        Path(args.runtime_root).resolve()
+        if str(args.runtime_root).strip()
+        else (repo_root / "runtime_data")
+    )
+    payload = build_rl_optuna_batch_readiness(repo_root=repo_root, runtime_root=runtime_root)
+    if bool(args.write_json):
+        artifact_path = write_rl_optuna_batch_readiness_artifact(payload, runtime_root=runtime_root)
+        payload["readiness_artifact_path"] = _normalize_path(artifact_path)
+    if bool(args.json):
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _print_human_summary(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

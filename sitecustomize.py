@@ -22,6 +22,10 @@ import uuid
 from pathlib import Path
 
 
+def _is_running_in_docker() -> bool:
+    return Path("/.dockerenv").exists() or os.environ.get("IN_DOCKER") == "1"
+
+
 def _ensure_repo_root_on_syspath(repo_root: Path) -> None:
     repo_str = str(repo_root)
     if repo_str in sys.path:
@@ -80,11 +84,19 @@ def _looks_like_pytest_invocation(argv: list[str]) -> bool:
     return "-m" in argv and any(str(arg) == "pytest" for arg in argv)
 
 
+def _default_pytest_coverage_dir(repo_root: Path, *, in_docker: bool | None = None) -> Path:
+    if in_docker is None:
+        in_docker = _is_running_in_docker()
+    if in_docker:
+        return Path("/tmp/trad_coverage")
+    return repo_root / "reports" / "coverage"
+
+
 def _build_pytest_coverage_file(repo_root: Path, *, pid: int | None = None, host: str | None = None) -> Path:
     safe_host = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in (host or socket.gethostname()))
     process_id = int(pid if pid is not None else os.getpid())
     unique = uuid.uuid4().hex[:8]
-    return repo_root / "reports" / "coverage" / f".coverage.pytest.{safe_host}.pid{process_id}.{unique}"
+    return _default_pytest_coverage_dir(repo_root) / f".coverage.pytest.{safe_host}.pid{process_id}.{unique}"
 
 
 def _configure_pytest_coverage_file(repo_root: Path) -> None:

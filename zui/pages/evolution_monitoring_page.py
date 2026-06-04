@@ -28,6 +28,34 @@ except ImportError:
 
 logger = get_logger(__name__)
 
+_TRIBE_KPI_COLUMN_LABELS: dict[str, str] = {
+    "trader_type": "Trader",
+    "avg_fitness": "平均适应度",
+    "best_fitness": "最佳适应度",
+    "worst_fitness": "最低适应度",
+    "fitness_std": "适应度波动",
+    "generations_tracked": "已跟踪代数",
+    "improvement_rate": "改进幅度",
+    "stability_score": "稳定度",
+}
+
+_MONITOR_STATUS_LABELS: dict[str, str] = {
+    "missing": "缺失",
+    "unknown": "未知",
+    "ready": "就绪",
+    "running": "运行中",
+    "success": "成功",
+    "failed": "失败",
+    "error": "错误",
+}
+
+
+def _humanize_monitor_status(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return "未知"
+    return _MONITOR_STATUS_LABELS.get(raw.lower(), raw)
+
 
 class EvolutionMonitoringPage(ZBasePage):
     """策略监控页面类。"""
@@ -92,7 +120,7 @@ class EvolutionMonitoringPage(ZBasePage):
             pass
 
         if not (self.enhanced_features_available and self.visualization_enhanced):
-            st.info("高级趋势图组件未加载；当前展示概览、部落KPI与纸面反馈快照。")
+            st.info("高级趋势图组件未加载；当前展示概览、Trader KPI 与纸面反馈快照。")
 
         self._render_monitor_sections()
 
@@ -100,16 +128,14 @@ class EvolutionMonitoringPage(ZBasePage):
         """根据当前能力渲染正式可用监控分区。"""
         sections = {
             "overview": "📊 概览",
-            "tribe_kpi": "🏅 部落KPI",
+            "tribe_kpi": "🏅 Trader KPI",
             "paper_feedback": "🧾 纸面反馈",
         }
         if self.enhanced_features_available and self.visualization_enhanced:
             sections.update(
                 {
                     "fitness_trends": "📈 适应度趋势",
-                    "tribe_comparison": "🏆 部落对比",
                     "convergence_analysis": "🎯 收敛分析",
-                    "diversity_tracking": "🌈 多样性追踪",
                 }
             )
 
@@ -129,12 +155,8 @@ class EvolutionMonitoringPage(ZBasePage):
             self._render_paper_feedback_snapshot()
         elif selected == "fitness_trends":
             self._render_fitness_trends()
-        elif selected == "tribe_comparison":
-            self._render_tribe_comparison()
         elif selected == "convergence_analysis":
             self._render_convergence_analysis()
-        elif selected == "diversity_tracking":
-            self._render_diversity_tracking()
         else:
             self._render_overview_dashboard()
 
@@ -143,9 +165,7 @@ class EvolutionMonitoringPage(ZBasePage):
         sections = {
             "overview": "📊 概览",
             "fitness_trends": "📈 适应度趋势",
-            "tribe_comparison": "🏆 部落对比",
             "convergence_analysis": "🎯 收敛分析",
-            "diversity_tracking": "🌈 多样性追踪",
         }
         selected = st.radio(
             "进化监控分区",
@@ -159,12 +179,8 @@ class EvolutionMonitoringPage(ZBasePage):
 
         if selected == "fitness_trends":
             self._render_fitness_trends()
-        elif selected == "tribe_comparison":
-            self._render_tribe_comparison()
         elif selected == "convergence_analysis":
             self._render_convergence_analysis()
-        elif selected == "diversity_tracking":
-            self._render_diversity_tracking()
         else:
             self._render_overview_dashboard()
 
@@ -232,10 +248,10 @@ class EvolutionMonitoringPage(ZBasePage):
                     "help": "累计进化代数（从首次记录到当前），用于衡量进化推进进度。",
                 },
                 {
-                    "label": "活跃部落",
+                    "label": "活跃 Trader",
                     "value": str(active_tribes_count),
                     "delta": None,
-                    "help": "当前活跃部落数量（参与进化的族群），用于观察多样性与覆盖面。",
+                    "help": "当前活跃 Trader 数量，用于观察当前进化覆盖面和多样性。",
                 },
                 {
                     "label": "最佳适应度",
@@ -262,32 +278,34 @@ class EvolutionMonitoringPage(ZBasePage):
             if best_tribe or last_update:
                 caption_parts = []
                 if best_tribe:
-                    caption_parts.append(f"当前历史最佳部落：{best_tribe}")
+                    caption_parts.append(f"当前历史最佳 Trader：{best_tribe}")
                 if last_update:
                     caption_parts.append(f"最后更新：{last_update}")
-                st.caption(" | ".join(caption_parts))
+                st.caption("；".join(caption_parts))
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"概览面板渲染失败: {e}")
-            st.error(f"概览面板渲染失败: {e}")
+            logger.error(f"概览面板渲染失败：{e}")
+            st.error(f"概览面板渲染失败：{e}")
 
     def _render_kpi_report(self) -> None:
-        """渲染部落 KPI 报告。"""
-        st.subheader("🏅 部落KPI")
+        """渲染 Trader KPI 报告。"""
+        st.subheader("🏅 Trader KPI")
+        st.caption("这里看的是训练进化监控，不是正式收益排名；主要用来判断各个 Trader 的水平、波动和是否在变好。")
 
         if not self.evolution_monitor or not hasattr(self.evolution_monitor, "get_kpi_report"):
-            st.info("当前没有可读的部落 KPI 数据。")
+            st.info("当前没有可读的 Trader KPI 数据。")
             return
 
         try:
             kpi_report = self.evolution_monitor.get_kpi_report()
             if kpi_report is None or getattr(kpi_report, "empty", True):
-                st.info("当前还没有足够历史，暂时无法生成部落 KPI。")
+                st.info("当前还没有足够历史，暂时无法生成 Trader KPI。")
                 return
-            st.dataframe(kpi_report, use_container_width=True, hide_index=True)
+            display_report = kpi_report.rename(columns=_TRIBE_KPI_COLUMN_LABELS)
+            st.dataframe(display_report, use_container_width=True, hide_index=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"部落 KPI 渲染失败: {e}")
-            st.error(f"部落 KPI 渲染失败: {e}")
+            logger.error(f"Trader KPI 渲染失败：{e}")
+            st.error(f"Trader KPI 渲染失败：{e}")
 
     def _render_paper_feedback_snapshot(self) -> None:
         """渲染纸面反馈快照。"""
@@ -314,10 +332,10 @@ class EvolutionMonitoringPage(ZBasePage):
 
             metrics_data = [
                 {
-                    "label": "窗口结束",
+                    "label": "窗口终点",
                     "value": str(paper_feedback.get("window_end") or "N/A"),
                     "delta": None,
-                    "help": "纸面反馈当前覆盖到的最新窗口结束日。",
+                    "help": "纸面反馈当前覆盖到的最新窗口终点。",
                 },
                 {
                     "label": "计划覆盖率",
@@ -352,12 +370,13 @@ class EvolutionMonitoringPage(ZBasePage):
             ]
             self._render_metrics_grid(title=None, metrics_data=metrics_data, num_columns=4)
             st.caption(
-                f"状态：{status} | 组合交易日：{paper_feedback.get('portfolio_days') or 'N/A'} | "
+                f"状态：{_humanize_monitor_status(status)}；"
+                f"组合交易日：{paper_feedback.get('portfolio_days') or 'N/A'}；"
                 f"生成时间：{paper_feedback.get('generated_at') or 'N/A'}"
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"纸面反馈快照渲染失败: {e}")
-            st.error(f"纸面反馈快照渲染失败: {e}")
+            logger.error(f"纸面反馈快照渲染失败：{e}")
+            st.error(f"纸面反馈快照渲染失败：{e}")
 
     def _render_fitness_trends(self) -> None:
         """渲染适应度趋势，集成现有监控数据"""
@@ -373,7 +392,7 @@ class EvolutionMonitoringPage(ZBasePage):
 
             with col1:
                 selected_types = st.multiselect(
-                    "选择交易员类型",
+                    "选择 Trader",
                     options=[t.value for t in TraderType],
                     default=[TraderType.STABLE.value, TraderType.TREND.value],
                 )
@@ -396,38 +415,11 @@ class EvolutionMonitoringPage(ZBasePage):
                     trader_types=trader_types,
                 )
             else:
-                st.info("请选择至少一个交易员类型")
+                st.info("请至少选择一个 Trader")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"适应度趋势渲染失败: {e}")
             st.error(f"适应度趋势渲染失败: {e}")
-
-    def _render_tribe_comparison(self) -> None:
-        """渲染部落对比，基于现有TraderType"""
-        st.subheader("🏆 部落性能对比")
-
-        if not self.visualization_enhanced:
-            st.warning("⚠️ 增强可视化组件未初始化")
-            return
-
-        try:
-            # 代际范围选择
-            col1, col2 = st.columns(2)
-
-            with col1:
-                start_gen = st.number_input("起始代数", min_value=1, value=100)
-
-            with col2:
-                end_gen = st.number_input("结束代数", min_value=start_gen, value=127)
-
-            # 组件提供 tribe_performance 的直渲染入口。
-            self.visualization_enhanced.render_tribe_performance_comparison(
-                generation_range=(int(start_gen), int(end_gen)),
-            )
-
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"部落对比渲染失败: {e}")
-            st.error(f"部落对比渲染失败: {e}")
 
     def _render_convergence_analysis(self) -> None:
         """渲染收敛分析，使用现有历史档案"""
@@ -438,9 +430,9 @@ class EvolutionMonitoringPage(ZBasePage):
             return
 
         try:
-            # 交易员类型选择
+            # Trader 选择
             trader_type_str = st.selectbox(
-                "选择交易员类型",
+                "选择 Trader",
                 options=[t.value for t in TraderType],
                 index=0,
             )
@@ -453,23 +445,6 @@ class EvolutionMonitoringPage(ZBasePage):
             logger.error(f"收敛分析渲染失败: {e}")
             st.error(f"收敛分析渲染失败: {e}")
 
-    def _render_diversity_tracking(self) -> None:
-        """渲染多样性追踪，集成现有监控体系"""
-        st.subheader("🌈 多样性追踪")
-
-        if not self.visualization_enhanced:
-            st.warning("⚠️ 增强可视化组件未初始化")
-            return
-
-        try:
-            # 代数范围选择
-            generations = st.slider("分析代数", min_value=10, max_value=200, value=50)
-
-            self.visualization_enhanced.render_diversity_tracking(generations=int(generations))
-
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"多样性追踪渲染失败: {e}")
-            st.error(f"多样性追踪渲染失败: {e}")
     def _render_evolution_overview_chart(self) -> None:
         st.info("概览页不再渲染历史演示图；请改用正式监控分区查看真实数据。")
         return

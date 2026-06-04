@@ -353,18 +353,18 @@ class StockPoolStatsPage(BasePage):
         st.subheader(title)
         snapshot_path = snapshot.get("_snapshot_path")
         if snapshot_path:
-            st.caption(f"snapshot_path: `{snapshot_path}`")
+            st.caption(f"来源文件：`{snapshot_path}`")
 
         request = snapshot.get("request") if isinstance(snapshot.get("request"), dict) else {}
         as_of_date = request.get("as_of_date") or snapshot.get("base_trade_date") or "unknown"
-        st.write(f"trade_date/as_of_date: `{as_of_date}`")
+        st.write(f"交易日期 / 快照日期：`{as_of_date}`")
 
         universe_symbols = request.get("universe_symbols") if isinstance(request.get("universe_symbols"), list) else []
-        st.metric("候选生成输入 Universe 数量（request.universe_symbols）", str(len(universe_symbols)))
+        st.metric("候选生成输入股票数（request.universe_symbols）", str(len(universe_symbols)))
 
         by_trader = snapshot.get("candidate_symbols_by_trader") if isinstance(snapshot.get("candidate_symbols_by_trader"), dict) else {}
         if not by_trader:
-            st.info("快照中未包含 `candidate_symbols_by_trader`（可能当日未启用候选预收敛）。")
+            st.info("快照中未包含 `candidate_symbols_by_trader`。人话：可能当天还没生成按 Trader 分组的候选结果。")
             return
 
         rows: list[dict[str, Any]] = []
@@ -379,11 +379,14 @@ class StockPoolStatsPage(BasePage):
                     seen.add(ss)
                     merged.append(ss)
 
-        st.metric("合并去重后的候选集合数量（按 trader 合并）", str(len(merged)))
-        st.dataframe(pd.DataFrame(rows), use_container_width=True)
+        st.metric("合并去重后的候选总数（按 Trader 合并）", str(len(merged)))
+        st.dataframe(
+            pd.DataFrame(rows).rename(columns={"trader_type": "Trader", "candidate_count": "候选数量"}),
+            use_container_width=True,
+        )
 
-        st.subheader("候选集合预览（合并去重）")
-        st.dataframe(pd.DataFrame({"symbol": merged[:200]}), use_container_width=True)
+        st.subheader("候选股票预览（合并去重）")
+        st.dataframe(pd.DataFrame({"股票代码（symbol）": merged[:200]}), use_container_width=True)
 
     def render_content(self) -> None:
         st.markdown("---")
@@ -417,11 +420,11 @@ class StockPoolStatsPage(BasePage):
 
         c1, c2 = st.columns([1, 1])
         with c1:
-            st.metric("Universe（最近一次生成）", str(meta_count) if meta_count > 0 else "未知/未生成")
+            st.metric("Universe 最近一次生成规模", str(meta_count) if meta_count > 0 else "未知/未生成")
             if meta_ts:
-                st.caption(f"generated_at: `{meta_ts}`")
+                st.caption(f"生成时间：`{meta_ts}`")
         with c2:
-            st.metric("Universe（当前缓存）", str(int(len(df))) if not df.empty else "缓存为空")
+            st.metric("页面当前缓存规模", str(int(len(df))) if not df.empty else "缓存为空")
 
         st.markdown("### 过滤执行摘要（最近一次生成）")
         if isinstance(meta, dict) and meta:
@@ -461,7 +464,7 @@ class StockPoolStatsPage(BasePage):
                 }
                 for key, value in shown.items()
             ]
-            st.markdown("**当前 stock_pool 配置（只读）**")
+            st.markdown("**当前 Universe 配置（stock_pool，只读）**")
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
         st.markdown("### 股票池预览")
@@ -477,14 +480,14 @@ class StockPoolStatsPage(BasePage):
 
         snapshot = self._load_candidate_generation_snapshot()
         if snapshot:
-            self._render_candidate_snapshot(snapshot, title="CandidateGeneration（生产快照）")
+            self._render_candidate_snapshot(snapshot, title="候选生成（CandidateGeneration，生产快照）")
         else:
             st.info("未找到 CandidateGeneration 落盘快照：`runtime_data/candidate_symbols_by_trader.json`。")
 
         shadow = self._load_candidate_generation_shadow_snapshot()
         if shadow:
             with st.expander("Shadow 候选快照（如果启用）", expanded=False):
-                self._render_candidate_snapshot(shadow, title="CandidateGeneration（shadow）")
+                self._render_candidate_snapshot(shadow, title="候选生成（CandidateGeneration，Shadow）")
 
 
 def render_stock_pool_stats() -> None:

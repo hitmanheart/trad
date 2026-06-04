@@ -79,7 +79,7 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
 
     lgbm_row = next(row for row in training_rows if row["job_key"] == "lgbm_weekly_training")
     assert lgbm_row["cron"] == "30 1 * * sat"
-    assert "traders=4/4" in str(lgbm_row["last_result_summary"])
+    assert "Trader=4/4" in str(lgbm_row["last_result_summary"])
     assert "style_fit=supervised_shadow_pending_refresh_wait_daily_stock_selection" in str(lgbm_row["last_result_summary"])
     assert "待正式日选刷新" in str(lgbm_row["last_result_summary"])
 

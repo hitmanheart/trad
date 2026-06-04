@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -27,6 +28,20 @@ from zservices.training.rl_training_runtime import run_scheduled_trader_rl_train
 
 _MANIFEST_VERSION = "optuna_research_manifest_v1"
 _DEFAULT_ALLOWED_KEYS = ("learning_rate", "batch_size", "n_epochs")
+_DEFAULT_OBJECTIVE_MODE = "formal_anchor_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_band_guard_v1"
+_TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
+_RL_PRIMARY_STYLE_BAND_BY_TRADER = {
+    "stable": "band_20d",
+    "trend": "band_20d",
+    "opportunistic": "band_10d",
+    "explorer": "band_20d",
+}
+_RL_STYLE_BAND_RANGES = {
+    "band_10d": (8, 12),
+    "band_20d": (18, 22),
+    "band_60d": (55, 65),
+}
 
 
 def _utc_now_iso() -> str:
@@ -60,6 +75,25 @@ def _load_hpo_config(config_path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("hpo_config_must_be_json_object")
     return payload
+
+
+def _load_trader_schedule_defaults(*, trader_type: str) -> dict[str, Any]:
+    try:
+        payload = _read_json(_TRAINING_SCHEDULE_PATH)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+    trader_key = str(trader_type or "").strip()
+    node = payload.get(trader_key) if isinstance(payload, dict) else None
+    if not isinstance(node, dict):
+        return {}
+    return dict(node)
+
+
+def _normalize_study_tag(raw: str | None) -> str:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return ""
+    return re.sub(r"[^a-z0-9_.-]+", "_", text).strip("._")
 
 
 def _normalize_allowed_keys(raw: str | None) -> list[str]:
@@ -145,28 +179,128 @@ def _write_candidate_symbols_file(
     return _normalize_path(dest)
 
 
+def _seed_trial_runtime_registry_files(*, base_runtime_root: Path, trial_runtime_root: Path) -> dict[str, str]:
+    copied: dict[str, str] = {}
+    for filename in ("trader_rl_incumbent_registry.json", "trader_rl_bootstrap_incumbent_registry.json"):
+        source = base_runtime_root / filename
+        if not source.exists():
+            continue
+        dest = trial_runtime_root / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        copied[str(filename)] = _normalize_path(dest)
+    return copied
+
+
 def _build_trial_runtime_root(experiment_root: Path, trial_number: int) -> Path:
     return experiment_root / "trial_runtime" / f"trial_{int(trial_number):03d}"
+
+
+def _resolve_rl_optuna_compare_summary(compare: dict[str, Any]) -> dict[str, Any]:
+    promotion = compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    challenger_summary = (
+        promotion.get("challenger_compare_summary")
+        if isinstance(promotion.get("challenger_compare_summary"), dict)
+        else {}
+    )
+    if challenger_summary:
+        return dict(challenger_summary)
+    legacy_summary = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    return dict(legacy_summary)
+
+
+def _resolve_holding_alignment(compare_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    band_key = str(_RL_PRIMARY_STYLE_BAND_BY_TRADER.get(str(trader_type or "").strip().lower()) or "band_20d")
+    band_ranges = compare_summary.get("trader_window_band_eval_summaries")
+    if isinstance(band_ranges, dict) and isinstance(band_ranges.get(band_key), dict):
+        band_payload = dict(band_ranges.get(band_key) or {})
+        min_days = int(band_payload.get("min_window_days") or _RL_STYLE_BAND_RANGES.get(band_key, (0, 0))[0])
+        max_days = int(band_payload.get("max_window_days") or _RL_STYLE_BAND_RANGES.get(band_key, (0, 0))[1])
+    else:
+        min_days, max_days = _RL_STYLE_BAND_RANGES.get(band_key, (0, 0))
+    holding_days = compare_summary.get("position_holding_days") if isinstance(compare_summary.get("position_holding_days"), dict) else {}
+    p50 = holding_days.get("p50")
+    mean = holding_days.get("mean")
+    observed = p50 if isinstance(p50, (int, float)) else mean
+    status = "unknown"
+    if isinstance(observed, (int, float)) and min_days > 0 and max_days >= min_days:
+        if float(observed) < float(min_days):
+            status = "shorter_than_style_band"
+        elif float(observed) > float(max_days):
+            status = "longer_than_style_band"
+        else:
+            status = "aligned"
+    return {
+        "primary_style_band": band_key,
+        "band_min_days": int(min_days),
+        "band_max_days": int(max_days),
+        "position_holding_days_p50": float(p50) if isinstance(p50, (int, float)) else None,
+        "position_holding_days_mean": float(mean) if isinstance(mean, (int, float)) else None,
+        "status": status,
+    }
 
 
 def _extract_objective_snapshot(
     *,
     result: dict[str, Any],
     manifest_path: Path,
+    trader_type: str,
+    objective_mode: str,
+    secondary_acceptance_mode: str,
 ) -> dict[str, Any]:
     manifest = _read_json(manifest_path)
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
-    challenger_summary = compare.get("challenger_summary") if isinstance(compare.get("challenger_summary"), dict) else {}
+    challenger_summary = _resolve_rl_optuna_compare_summary(compare)
     eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
-    objective_value = compare.get("challenger_score")
-    objective_source = "manifest.metrics.compare.challenger_score"
+    normalized_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
+    objective_value: Any = None
+    objective_source = ""
+    if normalized_mode == "formal_anchor_v1":
+        objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_p50")
+        objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50"
+        if not isinstance(objective_value, (int, float)):
+            objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_mean")
+            objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_mean"
+        band_summaries = (
+            challenger_summary.get("trader_window_band_eval_summaries")
+            if isinstance(challenger_summary.get("trader_window_band_eval_summaries"), dict)
+            else {}
+        )
+        band_20d = band_summaries.get("band_20d") if isinstance(band_summaries, dict) and isinstance(band_summaries.get("band_20d"), dict) else {}
+        if not isinstance(objective_value, (int, float)):
+            objective_value = band_20d.get("profitability_after_fee")
+            objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee"
+        if not isinstance(objective_value, (int, float)):
+            rolling_20d_payload = (
+                eval_metrics.get("rolling_20d_profitability_after_fee")
+                if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
+                else {}
+            )
+            objective_value = rolling_20d_payload.get("p50")
+            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.p50"
+        if not isinstance(objective_value, (int, float)):
+            rolling_20d_payload = (
+                eval_metrics.get("rolling_20d_profitability_after_fee")
+                if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
+                else {}
+            )
+            objective_value = rolling_20d_payload.get("mean")
+            objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.mean"
+    elif normalized_mode == "legacy_compare_score_v1":
+        objective_value = compare.get("challenger_score")
+        objective_source = "manifest.metrics.compare.challenger_score"
+    else:
+        raise ValueError(f"unsupported_objective_mode:{objective_mode}")
+    if not isinstance(objective_value, (int, float)):
+        objective_value = compare.get("challenger_score")
+        objective_source = "manifest.metrics.compare.challenger_score"
     if not isinstance(objective_value, (int, float)):
         objective_value = challenger_summary.get("profitability_after_fee")
-        objective_source = "manifest.metrics.compare.challenger_summary.profitability_after_fee"
+        objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.profitability_after_fee"
     if not isinstance(objective_value, (int, float)):
         objective_value = challenger_summary.get("profitability_mean")
-        objective_source = "manifest.metrics.compare.challenger_summary.profitability_mean"
+        objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.profitability_mean"
     if not isinstance(objective_value, (int, float)):
         objective_value = eval_metrics.get("profitability_after_fee")
         objective_source = "result.metrics.eval.profitability_after_fee"
@@ -177,15 +311,46 @@ def _extract_objective_snapshot(
         raise RuntimeError("objective_metric_missing")
 
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
+    holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
+    normalized_secondary_acceptance_mode = (
+        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+    )
+    if normalized_secondary_acceptance_mode != "holding_band_guard_v1":
+        raise ValueError(f"unsupported_secondary_acceptance_mode:{secondary_acceptance_mode}")
+    holding_status = str(holding_alignment.get("status") or "")
+    secondary_acceptance = {
+        "mode": normalized_secondary_acceptance_mode,
+        "accepted": bool(holding_status == "aligned"),
+        "status": (
+            "aligned"
+            if holding_status == "aligned"
+            else ("holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch")
+        ),
+        "selection_reason": (
+            "holding_within_primary_style_band"
+            if holding_status == "aligned"
+            else (
+                "holding_alignment_missing_or_unknown"
+                if holding_status in {"", "unknown"}
+                else "holding_outside_primary_style_band"
+            )
+        ),
+        "holding_alignment": dict(holding_alignment),
+    }
     return {
         "objective_value": float(objective_value),
         "objective_source": str(objective_source),
+        "objective_mode": normalized_mode,
+        "secondary_acceptance_mode": normalized_secondary_acceptance_mode,
         "quality_gate_passed": bool(((metrics.get("quality_gate") or {}).get("passed")) if isinstance(metrics.get("quality_gate"), dict) else False),
         "evidence_gate_passed": bool(((metrics.get("evidence_gate") or {}).get("passed")) if isinstance(metrics.get("evidence_gate"), dict) else False),
         "algo_overrides_effective": dict(meta.get("algo_overrides_effective") or {}),
         "training_mode": str(meta.get("training_mode") or ""),
         "manifest_metrics_compare": dict(compare),
         "result_eval_metrics": dict(eval_metrics),
+        "holding_alignment": holding_alignment,
+        "secondary_acceptance": secondary_acceptance,
     }
 
 
@@ -210,6 +375,10 @@ def run_optuna_research_once(
     max_fine_symbols: int,
     base_seed: int,
     symbols: list[str],
+    objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
+    secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+    study_tag: str = "",
+    write_last_pointer: bool = True,
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     config_payload = _load_hpo_config(config_path)
@@ -217,9 +386,18 @@ def run_optuna_research_once(
     direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
+    normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
+    normalized_secondary_acceptance_mode = (
+        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+    )
 
     study_ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
-    study_id = f"optuna_{str(trader_type).strip().lower()}_{study_ts}"
+    normalized_study_tag = _normalize_study_tag(study_tag)
+    study_prefix = f"optuna_{str(trader_type).strip().lower()}"
+    if normalized_study_tag:
+        study_prefix = f"{study_prefix}_{normalized_study_tag}"
+    study_id = f"{study_prefix}_{study_ts}"
     experiment_root = base_runtime_root / "experiments" / "optuna" / study_id
     report_root = _REPO_ROOT / "reports" / "research" / "optuna" / study_id
     storage_path = experiment_root / "study.sqlite3"
@@ -257,6 +435,10 @@ def run_optuna_research_once(
             base_runtime_root=base_runtime_root,
             trial_runtime_root=trial_runtime_root,
         )
+        seeded_registry_paths = _seed_trial_runtime_registry_files(
+            base_runtime_root=base_runtime_root,
+            trial_runtime_root=trial_runtime_root,
+        )
         if symbols:
             copied_candidate_path = _write_candidate_symbols_file(
                 trial_runtime_root=trial_runtime_root,
@@ -264,7 +446,10 @@ def run_optuna_research_once(
                 symbols=symbols,
             )
 
-        meta = dict(extra_metadata or {})
+        meta = _load_trader_schedule_defaults(trader_type=str(trader_type))
+        meta.setdefault("schedule_source", "training_schedule.json")
+        meta.setdefault("training_schedule_trigger_source", "optuna_research_runner")
+        meta.update(dict(extra_metadata or {}))
         meta.update(
             {
                 "runtime_dir": str(trial_runtime_root),
@@ -289,6 +474,12 @@ def run_optuna_research_once(
                 "optuna_param_section": str(section),
                 "optuna_allowed_keys": list(param_specs.keys()),
                 "candidate_symbols_file_copied": str(copied_candidate_path or ""),
+                "seeded_incumbent_registry_path": str(
+                    seeded_registry_paths.get("trader_rl_incumbent_registry.json") or ""
+                ),
+                "seeded_bootstrap_incumbent_registry_path": str(
+                    seeded_registry_paths.get("trader_rl_bootstrap_incumbent_registry.json") or ""
+                ),
             }
         )
         if symbols:
@@ -313,7 +504,13 @@ def run_optuna_research_once(
             raise RuntimeError(str(result.get("error") or "training_failed"))
 
         training_manifest_path = Path(str(result.get("manifest_path") or ""))
-        snapshot = _extract_objective_snapshot(result=result, manifest_path=training_manifest_path)
+        snapshot = _extract_objective_snapshot(
+            result=result,
+            manifest_path=training_manifest_path,
+            trader_type=str(trader_type),
+            objective_mode=str(normalized_objective_mode),
+            secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+        )
         trial_record = {
             "trial_number": int(getattr(trial, "number", 0) or 0),
             "status": "completed",
@@ -321,12 +518,16 @@ def run_optuna_research_once(
             "params_effective": dict(snapshot.get("algo_overrides_effective") or {}),
             "objective_value": float(snapshot["objective_value"]),
             "objective_source": str(snapshot["objective_source"]),
+            "objective_mode": str(snapshot.get("objective_mode") or normalized_objective_mode),
+            "secondary_acceptance_mode": str(snapshot.get("secondary_acceptance_mode") or normalized_secondary_acceptance_mode),
             "quality_gate_passed": bool(snapshot.get("quality_gate_passed")),
             "evidence_gate_passed": bool(snapshot.get("evidence_gate_passed")),
             "training_mode": str(snapshot.get("training_mode") or ""),
             "training_run_id": str(result.get("run_id") or ""),
             "training_manifest_path": str(result.get("manifest_path") or ""),
             "training_history_path": str(result.get("history_path") or ""),
+            "holding_alignment": dict(snapshot.get("holding_alignment") or {}),
+            "secondary_acceptance": dict(snapshot.get("secondary_acceptance") or {}),
             "runtime_dir": _normalize_path(trial_runtime_root),
         }
         trial_records.append(trial_record)
@@ -343,7 +544,25 @@ def run_optuna_research_once(
 
     completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
     failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
-    best_trial_record = max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf"))) if completed_trials else None
+    accepted_trials = [
+        item
+        for item in completed_trials
+        if bool(((item.get("secondary_acceptance") or {}).get("accepted")))
+    ]
+    best_objective_trial_record = (
+        max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
+        if completed_trials else None
+    )
+    best_trial_record = (
+        max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
+        if accepted_trials
+        else best_objective_trial_record
+    )
+    best_trial_selection_reason = (
+        "secondary_acceptance_preferred"
+        if accepted_trials
+        else "objective_only_no_secondary_acceptance_pass"
+    )
 
     summary = {
         "schema_version": _MANIFEST_VERSION,
@@ -354,6 +573,10 @@ def run_optuna_research_once(
         "direction": str(direction),
         "param_section": str(section),
         "allowed_keys": list(param_specs.keys()),
+        "objective_mode": str(normalized_objective_mode),
+        "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
+        "study_tag": str(normalized_study_tag),
+        "write_last_pointer": bool(write_last_pointer),
         "n_trials_requested": int(n_trials),
         "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
         "schedule_mode": str(schedule_mode),
@@ -367,6 +590,8 @@ def run_optuna_research_once(
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
         "best_trial": dict(best_trial_record or {}),
+        "best_objective_trial": dict(best_objective_trial_record or {}),
+        "best_trial_selection_reason": str(best_trial_selection_reason),
         "best_params": dict((best_trial_record or {}).get("params_effective") or (best_trial_record or {}).get("params_requested") or {}),
         "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
         "caught_error": str(caught_error or ""),
@@ -392,7 +617,13 @@ def run_optuna_research_once(
         "direction": str(direction),
         "param_section": str(section),
         "allowed_keys": list(param_specs.keys()),
+        "objective_mode": str(normalized_objective_mode),
+        "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
+        "study_tag": str(normalized_study_tag),
+        "write_last_pointer": bool(write_last_pointer),
         "best_trial": dict(best_trial_record or {}),
+        "best_objective_trial": dict(best_objective_trial_record or {}),
+        "best_trial_selection_reason": str(best_trial_selection_reason),
         "best_params": dict(summary["best_params"] or {}),
         "best_value": summary["best_value"],
         "trial_count": int(len(trial_records)),
@@ -416,7 +647,8 @@ def run_optuna_research_once(
     _write_json(manifest_path, manifest_payload)
     _write_json(report_summary_path, summary)
     _write_json(history_path, summary)
-    _write_json(last_path, summary)
+    if bool(write_last_pointer):
+        _write_json(last_path, summary)
     return summary
 
 
@@ -450,6 +682,18 @@ def main() -> int:
     parser.add_argument("--max-fine-symbols", type=int, default=2, help="默认 research smoke 只跑极小 fine 池")
     parser.add_argument("--seed", type=int, default=123, help="trial 基础 seed")
     parser.add_argument("--schedule-mode", default="smoke", help="当前推荐 smoke")
+    parser.add_argument(
+        "--objective-mode",
+        default=_DEFAULT_OBJECTIVE_MODE,
+        help="research-only objective 口径；formal_anchor_v1 优先 rolling_20d / band_20d，legacy_compare_score_v1 保持旧 compare_score 读法",
+    )
+    parser.add_argument(
+        "--secondary-acceptance-mode",
+        default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+        help="research-only 二级验收口径；holding_band_guard_v1 会优先选择持仓风格 band 对齐的 trial",
+    )
+    parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")
+    parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 experiments/optuna/optuna_research_last.json")
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols；会写入隔离 candidate_symbols_by_trader.json")
     parser.add_argument("--extra-metadata-json", default="", help="可选：额外 metadata JSON 文件，会 merge 到 trial metadata")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -476,6 +720,12 @@ def main() -> int:
         max_fine_symbols=max(1, int(args.max_fine_symbols)),
         base_seed=int(args.seed),
         symbols=symbols,
+        objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
+        secondary_acceptance_mode=(
+            str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+        ),
+        study_tag=str(args.study_tag or ""),
+        write_last_pointer=not bool(args.skip_last_pointer),
         extra_metadata=_parse_extra_metadata(str(args.extra_metadata_json)),
     )
     if args.json:

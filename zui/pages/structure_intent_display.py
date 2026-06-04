@@ -1,7 +1,7 @@
 """
 文件路径：zui/pages/structure_intent_display.py
 文件名：structure_intent_display.py
-文件职责：集中渲染结构意图 research-only 摘要，避免多个页面重复堆叠大字号 metric 和浅色 caption。
+文件职责：集中渲染结构意图研究态摘要，避免多个页面重复堆叠大字号 metric 和浅色 caption。
 """
 
 from __future__ import annotations
@@ -16,6 +16,10 @@ SCORE_NAME_MAP = {
     "startup_strength": "启动强度",
     "distribution_risk_score": "派发风险",
     "breakdown_risk_score": "破位衰退风险",
+}
+
+MODE_NAME_MAP = {
+    "phase1b_scores": "Phase 1B 分数验证",
 }
 
 
@@ -38,6 +42,15 @@ def _pct_text(value: Any) -> str:
         return "N/A"
 
 
+def _yes_no_text(value: Any) -> str:
+    return "是" if bool(value) else "否"
+
+
+def _humanize_mode(value: Any) -> str:
+    text = _text(value)
+    return str(MODE_NAME_MAP.get(text) or text)
+
+
 def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
     score_rows = summary.get("score_rows") if isinstance(summary.get("score_rows"), dict) else {}
     rows: list[dict[str, Any]] = []
@@ -51,12 +64,12 @@ def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
         rows.append(
             {
                 "中文名": str(SCORE_NAME_MAP.get(score_key) or score_key),
-                "英文字段": score_key,
-                "高分样本": int(row.get("high_bucket_sample_count") or 0),
-                "低分样本": int(row.get("very_low_bucket_sample_count") or 0),
-                "5日收益差": _float_text(row.get("mean_return_spread_5d_pct")),
+                "英文键名": score_key,
+                "高分样本数": int(row.get("high_bucket_sample_count") or 0),
+                "低分样本数": int(row.get("very_low_bucket_sample_count") or 0),
+                "5日收益差(高分-低分)": _float_text(row.get("mean_return_spread_5d_pct")),
                 "可信度": _float_text(row.get("path_stat_confidence")),
-                "可信度分桶": str(row.get("path_stat_confidence_bucket") or "unknown"),
+                "可信度档位": str(row.get("path_stat_confidence_bucket") or "unknown"),
             }
         )
     return rows
@@ -70,18 +83,21 @@ def render_structure_intent_summary(
     show_field_help: bool = True,
 ) -> None:
     status = _text(summary.get("status"))
-    mode = _text(summary.get("mode"))
+    mode = _humanize_mode(summary.get("mode"))
     ready = int(summary.get("window_count_ready") or 0)
     requested = int(summary.get("window_count_requested") or 0)
     quality = _text(summary.get("quality_status"))
     acceptance = _text(summary.get("score_acceptance_status"))
-    phase1c = "yes" if bool(summary.get("phase1c_allowed")) else "no"
+    phase1c = _yes_no_text(summary.get("phase1c_allowed"))
     coverage = _pct_text(summary.get("coverage_ratio"))
+    research_only = _yes_no_text(summary.get("research_only", True))
+    formal_use_allowed = _yes_no_text(summary.get("formal_use_allowed"))
 
     st.write(
         f"**结构意图（Structure Intent）**：状态 `{status}`，模式 `{mode}`，"
         f"窗口 `{ready}/{requested or ready}`，质量 `{quality}`，验收 `{acceptance}`，"
-        f"Phase 1c `{phase1c}`，覆盖率 `{coverage}`。"
+        f"Phase 1c `{phase1c}`，覆盖率 `{coverage}`，仅研究态 `{research_only}`，"
+        f"允许正式使用 `{formal_use_allowed}`。"
     )
     st.write(
         "人话：这块只解释候选股票结构是否像高质量回踩、启动转强或派发风险；"
@@ -102,7 +118,7 @@ def render_structure_intent_summary(
         )
     source_path = str(summary.get(source_path_key) or summary.get("source_path") or "").strip()
     if source_path:
-        st.caption(f"{source_label}: `{source_path}`")
+        st.caption(f"来源标签={source_label}；来源文件=`{source_path}`")
 
 
 __all__ = [

@@ -3,9 +3,8 @@
 
 提供进化监控的高级可视化功能：
 - 适应度趋势分析
-- 部落性能对比
+- Trader 性能对比
 - 收敛分析
-- 多样性追踪
 - 代际对比分析
 """
 
@@ -45,7 +44,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         self.logger = get_logger(__name__)
         self.config = get_unified_config()
 
-        # 部落颜色映射，与现有TraderType对应
+        # Trader 颜色映射，与现有 TraderType 对应
         self.color_palette = {
             TraderType.STABLE: "#1f77b4",  # 蓝色 - 稳健型
             TraderType.TREND: "#ff7f0e",  # 橙色 - 趋势型
@@ -55,7 +54,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         }
 
         # 兼容性别名（供 unit tests / legacy UI 使用）
-        # - tribe_colors：按 tribe/trader_type 字符串索引
+        # - tribe_colors：内部兼容别名，按 tribe/trader_type 字符串索引
         # - evolution_colors：按可视化语义索引（fitness/return 等）
         self.tribe_colors: dict[str, str] = {
             trader_type.value: color for trader_type, color in self.color_palette.items()
@@ -163,7 +162,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             fig.update_layout(
                 title="Evolution Heatmap (Fitness)",
                 xaxis_title="Generation",
-                yaxis_title="Tribe/Trader Type",
+                yaxis_title="Trader",
                 height=self.chart_config["height"],
                 margin=self.chart_config["margin"],
             )
@@ -278,7 +277,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
     def render_tribe_performance_comparison(
         self, generation_range: tuple[int, int] | None = None
     ) -> go.Figure:
-        """渲染部落性能对比
+        """渲染 Trader 性能对比
 
         Args:
             generation_range: 代数范围，格式为(start, end)
@@ -287,17 +286,17 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         fig = go.Figure()
         try:
             st = self._refresh_streamlit_module()
-            st.subheader("🏆 部落性能对比")
+            st.subheader("🏆 Trader 性能对比")
 
             if not self.evolution_monitor:
                 st.warning("未找到进化监控器数据")
                 return fig
 
-            # 获取部落KPI数据
+            # 获取 Trader KPI 数据
             kpi_data = self._get_tribe_kpi_data(generation_range)
 
             if not kpi_data:
-                st.info("暂无部落性能数据")
+                st.info("暂无 Trader 性能数据")
                 return fig
 
             # 创建性能对比图表
@@ -315,8 +314,8 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             self._render_performance_table(kpi_data)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染部落性能对比失败: {e}")
-            st.error(f"渲染部落性能对比失败: {e}")
+            self.logger.error(f"渲染 Trader 性能对比失败: {e}")
+            st.error(f"渲染 Trader 性能对比失败: {e}")
         return fig
 
 
@@ -535,93 +534,6 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 st.warning("收敛状态：尚未收敛")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception(f"收敛诊断失败: {e}")
-
-    def _get_diversity_data(self, generations: int | Any, diversity_metrics: list[str]) -> pd.DataFrame:
-        """从 monitor 推导多样性数据（缺失时返回空 DataFrame）"""
-        try:
-            if hasattr(self.evolution_monitor, "get_fitness_history"):
-                data = self.evolution_monitor.get_fitness_history()
-                if isinstance(data, pd.DataFrame) and not data.empty:
-                    gen_series = data["generation"] if "generation" in data.columns else pd.Series(range(len(data)))
-                    base = pd.DataFrame({"generation": gen_series.unique()[:50]})
-                    for metric in diversity_metrics:
-                        base[metric] = np.linspace(0, 1, len(base))
-                    return base
-
-            if not hasattr(self.evolution_monitor, "performance_archive"):
-                return pd.DataFrame()
-
-            try:
-                max_gens = int(generations) if isinstance(generations, (int, float, str)) else 50
-            except (TypeError, ValueError, OverflowError):
-                max_gens = 50
-            records: list[dict[str, Any]] = []
-
-            archive = self.evolution_monitor.performance_archive
-            generation_set: set[int] = set()
-            for _, type_data in archive.items():
-                generation_set.update(type_data.keys())
-
-            for gen in sorted(generation_set)[-max_gens:]:
-                fitness_values: list[float] = []
-                for _, type_data in archive.items():
-                    for record in type_data.get(gen, []):
-                        fitness_values.append(float(record.get("fitness", 0.0)))
-
-                if not fitness_values:
-                    continue
-
-                row: dict[str, Any] = {"generation": gen}
-                # 兼容常见指标名（若上游未来提供更丰富指标，可在此扩展，但不发明新业务规则）
-                row["strategy_diversity"] = float(np.std(fitness_values))
-                row["performance_spread"] = float(np.max(fitness_values) - np.min(fitness_values))
-                row["novelty_score"] = float(np.mean(fitness_values))
-                records.append(row)
-
-            df = pd.DataFrame(records)
-            keep = ["generation"] + [m for m in diversity_metrics if m in df.columns]
-            return df[keep] if not df.empty else df
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"获取多样性数据失败: {e}")
-            return pd.DataFrame()
-
-    def _render_diversity_heatmap(self, diversity_data: pd.DataFrame) -> None:
-        try:
-            if diversity_data is None or diversity_data.empty:
-                return
-            metric_cols = [c for c in diversity_data.columns if c != "generation"]
-            if not metric_cols:
-                return
-            z = diversity_data[metric_cols].T.values
-            fig = go.Figure(
-                data=go.Heatmap(
-                    z=z,
-                    x=diversity_data["generation"].tolist(),
-                    y=metric_cols,
-                    colorscale="Viridis",
-                )
-            )
-            fig.update_layout(title="多样性热力图", xaxis_title="代数", yaxis_title="指标")
-            st.plotly_chart(fig, use_container_width=True)
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染多样性热力图失败: {e}")
-
-    def _show_diversity_statistics(self, diversity_data: pd.DataFrame, metrics: list[str]) -> None:
-        try:
-            if diversity_data is None or diversity_data.empty:
-                return
-            metrics = [m for m in metrics if m in diversity_data.columns]
-            if not metrics:
-                return
-            cols = st.columns(min(3, len(metrics)))
-            for idx, metric in enumerate(metrics[: len(cols)]):
-                series = pd.to_numeric(diversity_data[metric], errors="coerce").dropna()
-                if series.empty:
-                    continue
-                with cols[idx]:
-                    st.metric(metric, f"{float(series.iloc[-1]):.4f}")
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"展示多样性统计失败: {e}")
 
     def _get_generation_comparison_data(
         self, generation_list: list[int], metrics: list[str]

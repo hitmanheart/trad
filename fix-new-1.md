@@ -1,8 +1,8 @@
 # 文件路径：fix-new-1.md
 # 文件名：fix-new-1.md
-# 文件职责：记录 Pandera / Optuna / QuantStats 三类可插拔能力在 trad 项目中的评审结论、现状事实、边界约束、阶段计划与 `/goal` 执行规约，供后续连续实施与交接。
+# 文件职责：记录 Pandera / RL Optuna / LGBM Optuna / QuantStats 可插拔能力在 trad 项目中的评审结论、现状事实、边界约束、阶段计划与 `/goal` 执行规约，供后续连续实施与交接。
 
-# Pandera / Optuna / QuantStats 可插拔能力治理与实施方案
+# Pandera / RL Optuna / LGBM Optuna / QuantStats 可插拔能力治理与实施方案
 
 ## 0. 文档边界
 
@@ -50,9 +50,9 @@
     - `tools/diagnostics/show_capability_status.py`
   - 这层实现目前仍然足够薄，没有演变成新的运行时平台，因此不需要回退。
 - `1-2.txt` 对“旧 HPO 不只是残留，而是断链风险面”的提醒是对的；
-  - 现在仓库中的真实结论应表述为：
-    - 旧入口仍有 CLI 暴露与配置合并残留；
-    - 但旧 `app.py -> IStrategyService` 断链路径已经被 fail-fast 退役提示取代；
+    - 现在仓库中的真实结论应表述为：
+      - 旧入口的 `app.py` CLI 壳子已删除；
+      - 配置合并残留仍在，但已收口到 Optuna research-only 最小参数空间；
     - 当前状态应按 `legacy_hpo_audit.status = retired_entrypoint` 理解；
     - 因而旧入口不能被当成可复用主线。
 
@@ -81,11 +81,11 @@
 
 - `requirements.txt` 已声明 `optuna>=3.0.0`。
 - `config/hpo_config.json` 存在，且仍会被 `config/unified_config_v2.py` 合并进统一配置。
-- `app.py` 仍暴露 `--generate-strategy` 与 `--hpo-config`。
+- `app.py` 旧 `--generate-strategy` 与 `--hpo-config` CLI 暴露已删除。
 - 旧入口当前的只读审计结论已经由 `tools/diagnostics/show_capability_status.py` 固定输出为：
   - `legacy_hpo_audit.status = retired_entrypoint`
 - 已核实的关键断链事实：
-  - 当前仓库已把 `app.py::start_strategy_generation()` 降级为 fail-fast 退役提示，不再尝试走旧 `IStrategyService` 断链链路
+  - 当前仓库已完成 `app.py::start_strategy_generation()` 的物理清理，不再保留旧 `IStrategyService` 历史入口壳子
   - `zinfra/interfaces/__init__.py` 当前并未导出 `IStrategyService`
   - `tests/unit/zservices/test_production_import_surface_guard.py` 已不再保留 `strategies.hyperparameter_optimizer` 历史 guard，占位保护已清理
   - `zcore/interfaces/i_strategy_service.py` 中零消费者历史参数 `hpo_trials_per_individual` 已移除
@@ -163,8 +163,14 @@
 - Pandera 的“已接入”与“运行时依赖一定可用”不是同一件事：
   - 代码层已经有统一开关、adapter、schema registry 与告警落点；
   - 实际运行环境是否装好 `pandera`，必须以 `show_capability_status.py` 的 `dependency_available` 为准；
-  - 2026-06-02 的 Docker/app 复核结果为：`pandera_dataframe_validation.dependency_available = false`
-  - 当前实现会在依赖不可用时优雅降级为 no-op，不会因此污染正式主链。
+  - 2026-06-02 的 Docker/app 复核曾发现：`pandera_dataframe_validation.dependency_available = false`
+  - 2026-06-03 已完成运行时闭环：
+    - 已重建 `trad-app` / `trad-scheduler` 镜像并强制重建 `app / scheduler / scheduler_iofast` 容器；
+    - 三个容器内均已确认 `import pandera` 成功，版本为 `0.31.1`；
+    - Docker/app 最新复核结果已变为：
+      - `pandera_dataframe_validation.dependency_available = true`
+      - `pandera_dataframe_validation.current_effective_enabled = true`
+  - 当前实现即使依赖缺失也会优雅降级为 no-op，不会因此污染正式主链；但按当前最新状态，正式 Docker 运行时已不再处于降级态。
 - 项目当前已经形成**最小能力发现入口**，但尚未形成新的 runtime 平台：
   - `README.md`
   - `docs/howto/optional_capabilities_entrypoints.md`
@@ -175,20 +181,54 @@
 
 - `python tools/diagnostics/show_capability_status.py --json` 当前已确认：
   - `legacy_hpo_audit.status = retired_entrypoint`
-  - `pandera_dataframe_validation.dependency_available = false`
+  - `pandera_dataframe_validation.dependency_available = true`
+  - `pandera_dataframe_validation.current_effective_enabled = true`
   - `optuna_research_hpo.dependency_available = true`
   - `quantstats_readonly_report.dependency_available = true`
 - 已通过 Docker/app 的测试回归：
   - `pytest --no-cov -q tests/test_app_strategy_generation_entrypoint.py tests/tools/test_show_capability_status.py tests/tools/test_run_optuna_research_once.py tests/tools/test_render_quantstats_report.py tests/unit/zservices/test_production_import_surface_guard.py tests/unit/test_zcore_interfaces_surface.py tests/zservices/training/test_rl_training_runtime.py::test_select_algo_supports_minimal_algo_overrides`
+- 已通过 Docker/app 的 Pandera 运行时闭环回归：
+  - `pytest --no-cov -ra tests/unit/share/validation/test_pandera_report_adapter.py tests/tools/test_show_pandera_alert_summary.py tests/unit/zservices/test_trading_plan_offline_evaluation_pandera.py tests/unit/zservices/training/test_stock_selection_lgbm_ranker_ssot_dataset_service_pandera.py`
+  - 结果：`23 passed`
 - 已通过 Docker/app 的真实 QuantStats 临时 smoke：
   - 使用 `/tmp/quantstats_demo_offline_eval.json`
   - 成功生成：
     - `/tmp/quantstats_runtime/experiments/quantstats/...`
     - `/tmp/quantstats_repo/reports/research/quantstats/.../tear_sheet.html`
-- 当前阶段计划已全部收口完成；
-  - 其中阶段 5 的最终决策是：
-    - `--generate-strategy / --hpo-config` 继续保留，但只保留 fail-fast 退役提示面；
-    - `config/hpo_config.json` 继续保留，但只保留为 Optuna research-only 参数空间来源。
+- 2026-06-04 RL Optuna / 正式冠军链对齐复核已补充：
+  - `tools/run_optuna_research_once.py` 当前默认会从 `config/training_schedule.json` seed 正式训练元数据，再叠加 research-only overrides
+  - 之前真实暴露出的 `stable drisk6 / 645` 分叉已确认不是“正式冠军落后”，而是 `training_schedule` 漂进了 `enable_distribution_risk_candidate_features=true`
+  - 结合 `docs/research/distribution_risk_r_track_implementation_card_2026_05.md` 当前冻结结论，`R轨 / drisk6` 仍是 `research-only`，不应作为正式 `stable` 默认 observation 配方
+  - 因此已把 `config/training_schedule.json::stable.enable_distribution_risk_candidate_features` 回收为 `false`
+  - 已重新完成一轮真实 4-trader 对齐 smoke：
+    - `batch_id=optuna_batch_schedule_seed_4t_smoke_realign_20260604_024358`
+    - `stable / trend / opportunistic / explorer` 已全部 `aligned_to_registry`
+  - 当前 readiness 真实结果已收口为：
+    - `runtime_data/tmp/rl_optuna_batch_readiness.json`
+    - 唯一 blocker：`scheduler_iofast_busy_with_conflicting_tasks`
+  - 结论：
+    - 当前 RL Optuna 与正式冠军链的技术口径问题已收口
+    - 尚未启动高预算 4-trader batch 的原因只剩容器资源冲突，不再是 observation / action-space / incumbent signature 脑裂
+  - 额外边界复核（2026-06-04）：
+    - `research-only` RL Optuna 仍只是“候选参数搜索链”，不等于“正式可替换当前冠军的训练链”
+    - 若要真正挑战 / 替换 current，后续仍必须走正式训练或 `periodic_scratch_challenger`
+    - 当前 formal / promotion-oriented 训练链已补显式护栏：若 runtime 发现自己不是接着 registry current，而是试图偷偷从 `fallback_best_eligible` 续训，会直接失败并在 manifest 留痕 `fallback_incumbent_guard`
+- 当前阶段计划已继续扩展并收口到 `LGBM Optuna research-only` 第一试点：
+  - `app.py` 中旧 `--generate-strategy / --hpo-config` CLI 兼容面已完成物理删除；
+  - `config/hpo_config.json` 继续保留，但只保留为 RL Optuna research-only 参数空间来源；
+  - `config/lgbm_optuna_research_config.json` 已新增，作为 LGBM Optuna research-only 参数空间来源；
+  - 2026-06-03 真实 smoke 已补齐闭环：
+    - 普通 runner 直接放到 `scheduler_iofast` 会失败，因为 `stock_behavior` 预检会尝试写 `trad_data/unified/derived/stock_behavior/daily/...`；
+    - `readonly_minimal` smoke profile 已补上，能力边界是：
+      - 自动排除 `stock_behavior_daily_frame`
+      - 自动把过小窗口抬到已验真的 `7/2/1`（训练 7 个月 / 验证 2 个月 / 测试 1 个月）
+    - 已用真实命令完成一次 `scheduler_iofast` smoke：
+      - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
+      - `study_id=optuna_lgbm_stable_20260603_035606`
+      - `status=completed`
+      - `train_group_count=6`
+      - `val_group_count=13`
+  - Pandera 运行时环境可用性闭环也已完成，不再属于挂起事项。
 
 ## 3. 最终目标
 
@@ -196,7 +236,8 @@
 - 目标是：
   - 让三类可插拔能力有统一发现入口，但不造新平台；
   - 让 `Pandera` 负责只读发现与统一报出；
-  - 让 `Optuna` 负责 research-only 候选参数搜索；
+  - 让 `Optuna (RL)` 负责 research-only 候选参数搜索；
+  - 让 `Optuna (LGBM)` 负责 research-only 选股 Ranker 参数搜索；
   - 让 `QuantStats` 负责只读增强报告渲染；
   - 让三者都可开可关、可用可不用；
   - 让新人 / 新 AI 能立刻知道：
@@ -219,7 +260,7 @@
   - 回写正式 latest/history/manifest；
   - 替代正式评估主链。
 
-### 4.2 Optuna
+### 4.2 Optuna（RL）
 
 - 负责：
   - research-only 参数搜索；
@@ -231,7 +272,18 @@
   - 正式 latest/history/manifest 改写；
   - 正式交易计划、资金、订单、仓位、晋级裁决。
 
-### 4.3 QuantStats
+### 4.3 Optuna（LGBM）
+
+- 负责：
+  - 基于现有 `zservices/training/lgbm_training_runtime.py` 复用正式训练/质量证据主链；
+  - 在 research-only 隔离目录里跑 `learning_rate / num_leaves / max_depth / min_child_samples / feature_fraction` 参数搜索；
+  - 输出 `summary / trials / manifest / history / last`，方便新人和新 AI 发现最近一次研究结果。
+- 不负责：
+  - 自动改正式 selector registry/current；
+  - 自动 adopt 候选参数；
+  - 替代 `stock_selection_quality / paired-control / adopt` 正式证据链。
+
+### 4.4 QuantStats
 
 - 负责：
   - 读取已有评估事实；
@@ -291,8 +343,9 @@
 
 - 新人 / 新 AI 能通过 README、howto、状态 CLI 找到三类能力入口。
 - `Optuna` 能以 research-only 方式独立运行。
+- `Optuna (LGBM)` 能以 research-only 方式独立运行。
 - `QuantStats` 能以 readonly 方式独立渲染 HTML 报告。
-- `Pandera / Optuna / QuantStats` 都不会污染正式主链。
+- `Pandera / RL Optuna / LGBM Optuna / QuantStats` 都不会污染正式主链。
 - 旧 HPO 已形成“保留 / 降级 / 删除候选”清单。
 - 文档、测试、能力状态入口与代码状态一致。
 
@@ -302,6 +355,7 @@
 - 阶段 0.5：`completed`
 - 阶段 1：`completed`
 - 阶段 2：`completed`
+- 阶段 2B：`completed`
 - 阶段 3：`completed`
 - 阶段 4：`completed`
 - 阶段 5：`completed`
@@ -309,6 +363,7 @@
 说明：
 
 - 阶段 2 已在 Docker/app 中完成真实 smoke、真实 research 写盘与训练 manifest 复核。
+- 阶段 2B 已完成 `LGBM Optuna research-only` 第一试点的 runner、能力状态接线、看板入口、文档入口与聚焦测试收口。
 - 阶段 4 已通过 README / howto / 能力状态 CLI 的再复核，并补上了 Optuna staging 存档边界说明。
 - 当前五个实施阶段与收口阶段均已完成；后续如继续推进，属于新目标或后续增强，不再属于本方案的未完成项。
 
@@ -474,13 +529,13 @@
   - `app.py`
     - `--generate-strategy`
     - `--hpo-config`
-    - 当前已改为 fail-fast 退役提示
+      - 当前已从默认入口移除
   - `config/unified_config_v2.py`
     - `config/hpo_config.json` 仍被合并
   - `tests/unit/zservices/test_production_import_surface_guard.py`
     - 当前已改为只防 `optuna / quantstats` 误接正式主链
 - 本轮已完成的阶段 5 子动作：
-  - `app.py::start_strategy_generation` 已改为 fail-fast 退役提示；
+  - `app.py::start_strategy_generation` 已完成物理删除；
   - `tools/diagnostics/show_capability_status.py` 已能把旧入口识别为 `retired_entrypoint`；
   - `tests/unit/zservices/test_production_import_surface_guard.py` 已补 `optuna / quantstats` 主链防误接保护；
   - `tests/test_app_strategy_generation_entrypoint.py` 已新增旧入口退役测试。
@@ -489,8 +544,8 @@
 - 当前最终决定：
   - `保留`
     - `config/hpo_config.json`：继续保留，当前只作为 Optuna research 参数空间来源
-  - `保留但降级`
-    - `app.py --generate-strategy / --hpo-config`：继续保留，但只保留 fail-fast 退役提示面，避免旧调用静默失效
+    - `已完成清理`
+      - `app.py --generate-strategy / --hpo-config`：已从默认入口物理删除，不再保留退役兼容面
   - `删除候选`
     - 暂无；当前证据不足以支持继续删除
 - 本阶段完成证据：
@@ -498,11 +553,14 @@
   - 已确认 `config/hpo_config.json` 的现实消费者只剩：
     - `config/unified_config_v2.py` 的统一配置合并面
     - `tools/run_optuna_research_once.py` 的 research-only 参数空间读取
+  - 已完成配置侧低风险清理：
+    - 项目默认 `config/hpo_config.json` 已删除 `strategy_to_optimize`、`env_config`、`action_discretization`、历史 `hpo_settings` 噪音字段，以及 `ppo_train_config.n_steps`
+    - 当前默认只保留 `hpo_settings.direction` 与 `ppo_train_config.learning_rate / batch_size / n_epochs`
   - 已确认 `README.md`、`docs/howto/optional_capabilities_entrypoints.md`、`tools/diagnostics/show_capability_status.py`、`fix-new-1.md` 对旧 HPO 的最终读法一致；
   - 已通过 Docker/app 聚焦验证，证明状态工具与聚焦测试仍成立。
 - 本阶段完成标准：
   - `show_capability_status.py`、`README.md`、`docs/howto/optional_capabilities_entrypoints.md`、`fix-new-1.md` 对旧 HPO 的描述一致；
-  - 已明确记录 CLI flag 继续保留退役提示面；
+  - 已明确记录旧 CLI 兼容面已从 `app.py` 删除；
   - 已明确记录 `config/hpo_config.json` 继续保留为 Optuna research 参数空间来源；
   - Docker/app 聚焦验证再次通过；
   - 以上条件当前均已满足，因此阶段 5 标记为 `completed`。
@@ -531,18 +589,17 @@
 
 ## 9. 当前残留风险
 
-- 旧 HPO 虽已识别为断链面，但仍有：
-  - CLI 暴露；
+- 旧 HPO 当前仍保留的只剩：
   - 配置合并；
   - 当前已完成阶段 5 收口，并明确：
-    - CLI 暴露只保留为退役提示面；
+    - `app.py` CLI 暴露已删除；
     - 配置合并只保留为 Optuna research 参数空间来源；
     - 若未来没有新的真实消费者证据，不建议继续删除。
 - `Pandera`、`Optuna`、`QuantStats` 的统一发现入口已经有了，但它只是**最小能力索引**，不能被误解为新的控制面或调度平台。
 - Pandera 的运行时可用性仍是环境相关事实：
-  - 当前 Docker/app 里 `dependency_available=false`；
-  - 代码已做 no-op 降级保护；
-  - 新人或新 AI 不能只看 README 就假设运行环境一定已装好依赖。
+  - 当前 Docker/app 里 `dependency_available=true`；
+  - 代码仍保留 no-op 降级保护，用于未来环境异常时避免误伤正式主链；
+  - 新人或新 AI 仍不能只看 README 猜环境状态，必须优先跑 `show_capability_status.py` 复核。
 - `Optuna` 当前虽已完成真实 smoke，但共享训练内核仍会留下全局 `models/models/*.zip` 与 `models/metadata/*.json` staging 存档；当前证据表明它们不会改 formal current，但阶段 5 之后仍值得继续评估是否要进一步隔离。
 
 ## 10. 一句话收口
@@ -556,4 +613,4 @@
   - 研究隔离或只读隔离；
   - 不污染正式主链。
 - 当前 `/goal` 继续推进时，下一步应直接做：
-  - **按当前证据，本方案目标已完成；后续若继续推进，应切换到新的增强目标。**
+  - **按当前证据，本方案已扩展纳入 LGBM Optuna 第一试点；后续若继续推进，应切换到新的增强目标。**
