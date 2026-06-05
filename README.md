@@ -75,6 +75,7 @@
   - 回放成功且 `write_reports=True` 时，会自动刷新 `production_aligned_replay` 场景的赚钱诊断 latest；不会覆盖正式 `official_offline_eval_latest`
   - `production_aligned_replay` 场景的赚钱诊断，必须优先读取 replay 自己的 `effective_plan_root` 下生成的正式入口文件（通常是 `trading_plan_default.json`）与 per-trader plans，不得偷偷退回正式 `reports/trader_plans/*` 误判当前回放结论。人话：看回放赚钱诊断时，要先看这次回放自己生成的计划，不要混进正式历史计划。
   - 自 `2026-04-19` 起，`paper_trading_last.json -> account_events.jsonl -> account_snapshot_last.json` 这条官方纸面账本链，只允许由正式 `reports/trader_plans/<date>/trading_plan_default.json` 这份“正式入口文件”驱动；真正的业务计划解释仍以 `trading_plan_baseline.json / trading_plan_final.json` 为准。`per-trader` 计划和任何 replay/compare 实验目录都只能当证据，不得写官方账本。人话：以后默认正式钱包只认“团队正式入口”，不再让诊断实验顺手改钱包余额。
+  - 正式账户初始化/重置只能走 `TRADING_ACCOUNT_RESET` 正式维护链；正式 `default/team` 回放禁止外部传 `initial_account_snapshot`。研究/沙盒回放如果要显式传隔离账户快照，产物也必须留在独立目录，不能覆盖 `runtime_data/accounting/*`、`runtime_data/paper_trading_last.json` 或正式 `reports/trader_plans/*`。人话：正式钱包和研究钱包现在明确分家，别再拿研究种子去改正式账本。
   - 回放方案归档：`docs/archive/FIX_HUICE_1_ARCHIVE.md`
   - RL 训练治理（含手工正式训练兼容外壳 / shadow reset / 角色契约统一治理）：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
   - RL 训练总览页说明：`docs/howto/rl_training_workspace.md`
@@ -1166,8 +1167,10 @@
     - 要做更接近正式训练默认值的 RL Optuna 研究，建议显式传更宽的 `--allowed-keys`，例如：`learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
   - RL Optuna 结果读法：
     - 当前 runner 默认 `objective_mode=formal_anchor_v1`，优先读 `rolling_20d_profitability_after_fee_p50 / mean`，其次回退 `band_20d.profitability_after_fee`
+    - 若你已经确认“当前 blocker 是 challenger 相对 incumbent 的 `rolling_20d after-fee delta` 仍为负”，下一轮建议显式改用 `--objective-mode formal_delta_anchor_v1`；这会优先盯 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`，比单看 challenger 绝对值更贴近正式晋级门
     - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_band_guard_v1`；若同一轮里存在持仓风格对齐的 trial，会优先把它选成 `best_trial`
     - 若你已经确认“当前研究结果回撤偏大”，下一轮可显式改用 `--secondary-acceptance-mode holding_drawdown_guard_v1`；这会在持仓风格对齐之外，额外要求回撤门通过，优先挑“赚钱锚点还行、但回撤不过线”的 trial
+    - `periodic_scratch_challenger` 现在默认不再把 `formal_repeat_runs` 强压成 `1`；若 base schedule 已配多次 repeat，会沿用它，避免 challenger 自己制造 `cross_seed=insufficient_runs`
     - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
     - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示“当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent”
     - 重要边界：`research-only` RL Optuna 只负责找候选参数，不等于“已经生成可直接替换当前冠军的新模型”；若要真正挑战/替换当前冠军，后续必须走正式训练入口，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`

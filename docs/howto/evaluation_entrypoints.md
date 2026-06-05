@@ -133,6 +133,11 @@
   - Web 入口：
     - 页面：`生产对齐回放`
     - 人话：以后如果只是想选时间、发起后台回放、看 ETA 和历史记录，优先用这个页面，不必手敲命令。
+  - 账户与账本边界：
+    - 这条入口是研究 / 诊断回放，不是正式账户重置入口；
+    - 默认读取正式账户快照做历史背景，但结果只能写入独立回放目录；
+    - 不得覆盖正式 `reports/trader_plans/*`、`runtime_data/accounting/*`、`runtime_data/paper_trading_last.json` 或交易计划页里的正式账户摘要。
+    - 人话：这里可以借正式钱包做历史对照，但不能反过来改正式钱包。
   - 推荐命令（安全默认口径）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_production_aligned_replay.py --start-date 2026-03-31 --end-date 2026-04-03 --trader-types default,stable,trend,opportunistic,explorer --replay-mode historical_artifacts_only --window-sampling latest_only --dry-run"`
   - 推荐命令（用当前正式主链重建整段历史）：

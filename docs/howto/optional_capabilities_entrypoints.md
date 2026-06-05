@@ -191,6 +191,9 @@
     - `challenger_compare_summary.rolling_20d_profitability_after_fee_p50`
     - `challenger_compare_summary.rolling_20d_profitability_after_fee_mean`
     - `challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee`
+  - 若你已经确认“当前 blocker 是 challenger 相对 incumbent 的 20d after-fee delta 仍为负”，下一轮 research 可显式改用：
+    - `--objective-mode formal_delta_anchor_v1`
+    - 人话：不再优先挑“challenger 自己看起来更赚钱”的 trial，而是优先挑“相对 incumbent 的 20d 滚动净收益差更好”的 trial
   - 二级验收当前优先看：
     - `holding_alignment.status`
     - `holding_alignment.primary_style_band`
@@ -206,6 +209,7 @@
     - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
     - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
+    - `periodic_scratch_challenger` 默认会沿用 base schedule 里的 `formal_repeat_runs`，不再强制压成 `1`；人话：若正式配方本来就要求 repeat 来看跨 seed 稳定性，challenger 不会再自己把这层证据砍掉
     - 若手头只有 batch `summary.json`，也可以直接走：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
     - formal challenger 真正跑完后，建议先读：`python tools/show_rl_training_batch_summary.py`
     - 若要把“是否优于当前冠军、证据在哪”整理成交接材料，再跑：`python tools/write_rl_training_handoff.py`

@@ -1510,11 +1510,15 @@
 - `[已完成]` `TradingPolicy` 已新增 3 个正式专用原因码并同步 UI 人话映射：`trading_policy_target_gross_exposure_cap`、`trading_policy_turnover_buy_budget_cap`、`trading_policy_turnover_sell_budget_cap`
 - `[已完成]` `TradingPolicy` diagnostics 已显式落盘 `gross_exposure_capped_symbols / turnover_buy_budget_capped_symbols / turnover_sell_budget_capped_symbols`，方便后续区分“总暴露硬裁剪”与“买卖换手预算压缩”
 - `[已完成]` `TradingPolicy` 的总暴露硬上限已收口为“中性限额器”：先保留已签字卖出/减仓，再按比例压缩买入增量；若卖后底座仍超限，则统一比例缩仓；不再按 `policy_entry_score` 排名挑票先砍
+- `[已完成]` `TradingPolicy` 的总暴露硬上限进一步收口：当当天存在显式 raw 新目标且总暴露确实绑定时，missing-signal 的旧仓 soft carry-forward 不再继续占用剩余暴露；formal 改为优先保留显式 raw 目标，宁可多留现金，也不再把 `raw=0` 的旧仓续持回正仓
+- `[已完成]` `TradingPolicy` 的 `max_position_size_cap` 已增加“买侧压力日去残片”规则：若 missing-signal 旧仓本身已超单票上限，且当天买入预算/总暴露已吃紧，则不再保留一个被动裁到 `max_pos` 的旧仓残片，直接给显式 raw 新目标让路
+- `[已完成]` `TradingPolicy` 的 `turnover_buy_budget_cap` 已新增“最小可执行买入”抑制：当按预算压缩后的买入增量低于 A 股一手/最小成交额门槛时，formal 不再继续保留碎片化正仓位，只在 diagnostics 落 `turnover_buy_micro_blocked_symbols`
 - `[已完成]` `TradingPolicy` 对 missing-signal carry-forward 行的 `override_reason` 基准已改成“当前持仓”而不是 `policy_original_target_position=0`，避免旧仓被止损/单票上限压缩时误读成 generic `target_raised`
 - `[已完成]` 已补 carry-forward + stop_loss / carry-forward + max_position_cap 两个回归测试，保护“旧仓续持但被正式保护性裁剪”场景
 - `[已完成]` `TradingPolicy` 已停止在新计划里新写 generic `trading_policy_target_reduced / trading_policy_target_raised`；若仍有正式改写落不到既定原因码，现改写为 `trading_policy_reason_unclassified_reduced / raised` 并在 diagnostics 留痕待审计
 - `[已完成]` `TradingPolicy` 若最终改写了 `target_position`，现在也会同步改写最终 `override_reason` 为对应的正式 policy 原因码，不再沿用上游旧原因导致读板误判
 - `[已完成]` `TradingPolicy` 已补 carry-forward symbol 级 diagnostics 汇总；`idle_cash_deployment` 在“根本没有上游买入意图”时，也改为显式写 `reason=no_upstream_buy_intent`，避免把“没想买”误读成“买入预算已足够”
+- `[已完成]` `carry_forward_aging` 已明确降级为次级诊断：正式计划 diagnostics 与 compare attribution 都会显式落 `diagnostic_priority=secondary / not_primary_optimization_target=true`，避免后续把它继续当成第一优先优化方向
 - `[已完成]` 已按 `4.1C.1` 三条实施红线补回归保护：`carry-forward` 只能恢复到底座当前持仓，不得高于 `current_weight`；`RebalanceScheduler` 即使在 successor 隔离行为路径中也只能改 `scheduled_target_today`，不得改写 `final_target_position`
 - `[已完成]` `PositionSizing` 已新增 `formal_boundary` 读板字段，明确 `target_owner_effective=upstream_target_position`、`behavior_scope_effective=cap_shrink_fail_closed_only`，并在 successor 候选路径显式写 `successor_target_candidate_used_for_behavior=false`
 - `[已完成]` `PositionSizing` 的 `bayes_kelly / bayes_kelly_sizing_overlay_v0` 候选行为现已要求显式 `position_sizing_candidate_behavior_allowed_override=true` 才能真正改候选 target；正式主链若误请求会 fail-closed 回到 `kelly_cap_only`

@@ -121,6 +121,7 @@ class DataOperationsComponent(BaseUIComponent):
                 [
                     "- 正式下载 / 回填：请走后台调度或对应工具脚本。",
                     "- 生产对齐验证：请走 `生产对齐回放` 页面或 `tools/run_production_aligned_replay.py`。",
+                    "- 提醒：`生产对齐回放` 是研究/诊断入口，不会修改正式账户账本；正式账户重置请走 `交易计划` 页。",
                     "- 工具索引：请看 `工具总览` 页面或 `tools/readme-tools.md`。",
                 ]
             )

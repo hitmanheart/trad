@@ -139,6 +139,54 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
     assert Path(out["artifacts"]["last_path"]).exists()
 
 
+def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.trading.team_account_exposure_service import (
+        build_and_persist_team_account_exposure_snapshot,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
+        lambda force_new=False: _FakeLocalExposureUDM(),
+    )
+    _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260108")
+
+    sandbox_root = tmp_path / "temp" / "compare_sandbox" / "_research_accounts" / "cash_200000_demo"
+    seat_ledger_history = sandbox_root / "seat_ledger_history"
+    seat_ledger_history.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path = seat_ledger_history / "2026-01-08_seat_ledger.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-01-08",
+                "status": "ok",
+                "seats": {},
+                "symbol_ownership": {},
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    out = build_and_persist_team_account_exposure_snapshot(
+        as_of_date="2026-01-08",
+        account_config={
+            "source": "research(compare_sandbox)",
+            "positions": {},
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+        },
+        signals_list=[],
+    )
+
+    assert Path(out["artifacts"]["last_path"]) == sandbox_root / "team_account_exposure_last.json"
+    assert Path(out["artifacts"]["history_path"]) == sandbox_root / "team_account_exposure_history" / "2026-01-08_team_account_exposure.json"
+
+
 def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import (
         TeamSeatBudgetPaths,
@@ -254,6 +302,67 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
     assert change_summary.get("legacy_unassigned_present") is True
     assert ((change_summary.get("status_reason_counts") or {}).get("legacy_unassigned_present")) == 2
     assert Path(out["artifacts"]["last_path"]).exists()
+
+
+def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import (
+        build_and_persist_team_seat_budget_snapshot,
+    )
+
+    sandbox_root = tmp_path / "temp" / "compare_sandbox" / "_research_accounts" / "cash_200000_demo"
+    seat_ledger_history = sandbox_root / "seat_ledger_history"
+    seat_ledger_history.mkdir(parents=True, exist_ok=True)
+    seat_ledger_path = seat_ledger_history / "2026-01-08_seat_ledger.json"
+    seat_ledger_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "as_of_date": "2026-01-08",
+                "status": "ok",
+                "seats": {},
+                "summary": {
+                    "facts_only": True,
+                    "legacy_unassigned_symbols": [],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    out = build_and_persist_team_seat_budget_snapshot(
+        as_of_date="2026-01-08",
+        trader_types=["stable", "trend"],
+        signals_list=[],
+        account_config={
+            "source": "research(compare_sandbox)",
+            "total_value": 200000.0,
+            "available_cash": 200000.0,
+            "seat_ledger": {"path": str(seat_ledger_path.as_posix())},
+            "seat_ownership_summary": {"legacy_unassigned_symbols": []},
+        },
+        cfg=SimpleNamespace(
+            target_gross_exposure=1.0,
+            exposure_cap=0.9,
+            max_position_size=0.1,
+            max_orders_per_trader=3,
+        ),
+        risk_hard_limits={
+            "status": "ok",
+            "trade_permissions": {
+                "allow_new_buy": True,
+                "allow_reduce_sell": True,
+                "allow_hold": True,
+                "permission_mode": "normal",
+            },
+        },
+        account_exposure={"status": "success", "exposure_version": "team_account_exposure_v1"},
+        offline_eval_report_path=str((sandbox_root / "missing_offline_eval.json").as_posix()),
+    )
+
+    assert Path(out["artifacts"]["last_path"]) == sandbox_root / "team_seat_budget_last.json"
+    assert Path(out["artifacts"]["history_path"]) == sandbox_root / "team_seat_budget_history" / "2026-01-08_team_seat_budget.json"
 
 
 def test_build_and_persist_team_seat_budget_snapshot_keeps_reentry_mode_active(tmp_path: Path) -> None:

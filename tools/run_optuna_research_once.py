@@ -209,6 +209,21 @@ def _resolve_rl_optuna_compare_summary(compare: dict[str, Any]) -> dict[str, Any
     return dict(legacy_summary)
 
 
+def _resolve_rolling_20d_metric(summary: dict[str, Any], *, prefer_p50: bool) -> tuple[float | None, str]:
+    if prefer_p50:
+        p50 = summary.get("rolling_20d_profitability_after_fee_p50")
+        if isinstance(p50, (int, float)):
+            return float(p50), "rolling_20d_profitability_after_fee_p50"
+    mean = summary.get("rolling_20d_profitability_after_fee_mean")
+    if isinstance(mean, (int, float)):
+        return float(mean), "rolling_20d_profitability_after_fee_mean"
+    if not prefer_p50:
+        p50 = summary.get("rolling_20d_profitability_after_fee_p50")
+        if isinstance(p50, (int, float)):
+            return float(p50), "rolling_20d_profitability_after_fee_p50"
+    return None, ""
+
+
 def _resolve_holding_alignment(compare_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
     band_key = str(_RL_PRIMARY_STYLE_BAND_BY_TRADER.get(str(trader_type or "").strip().lower()) or "band_20d")
     band_ranges = compare_summary.get("trader_window_band_eval_summaries")
@@ -372,7 +387,15 @@ def _extract_objective_snapshot(
     manifest = _read_json(manifest_path)
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     compare = metrics.get("compare") if isinstance(metrics.get("compare"), dict) else {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
+    incumbent_summary = (
+        promotion_decision.get("incumbent_compare_summary")
+        if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
+        else {}
+    )
     eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
     normalized_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
     objective_value: Any = None
@@ -408,6 +431,44 @@ def _extract_objective_snapshot(
             )
             objective_value = rolling_20d_payload.get("mean")
             objective_source = "result.metrics.eval.rolling_20d_profitability_after_fee.mean"
+    elif normalized_mode == "formal_delta_anchor_v1":
+        model_gate_breakdown = (
+            promotion_decision.get("model_gate_metric_breakdown")
+            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
+            else {}
+        )
+        model_gate_deltas = (
+            model_gate_breakdown.get("deltas")
+            if isinstance(model_gate_breakdown.get("deltas"), dict)
+            else {}
+        )
+        objective_value = model_gate_deltas.get("rolling_20d_profitability_after_fee")
+        objective_source = (
+            "manifest.metrics.compare.promotion_decision.model_gate_metric_breakdown.deltas."
+            "rolling_20d_profitability_after_fee"
+        )
+        if not isinstance(objective_value, (int, float)):
+            challenger_roll20d, challenger_roll20d_source = _resolve_rolling_20d_metric(
+                challenger_summary,
+                prefer_p50=False,
+            )
+            incumbent_roll20d, incumbent_roll20d_source = _resolve_rolling_20d_metric(
+                incumbent_summary,
+                prefer_p50=False,
+            )
+            if isinstance(challenger_roll20d, (int, float)) and isinstance(incumbent_roll20d, (int, float)):
+                objective_value = float(challenger_roll20d - incumbent_roll20d)
+                objective_source = (
+                    "fallback_delta:"
+                    f"challenger_compare_summary.{challenger_roll20d_source}-"
+                    f"incumbent_compare_summary.{incumbent_roll20d_source}"
+                )
+        if not isinstance(objective_value, (int, float)):
+            objective_value = promotion_decision.get("model_gate_score_delta")
+            objective_source = "manifest.metrics.compare.promotion_decision.model_gate_score_delta"
+        if not isinstance(objective_value, (int, float)):
+            objective_value = promotion_decision.get("release_gate_score_delta")
+            objective_source = "manifest.metrics.compare.promotion_decision.release_gate_score_delta"
     elif normalized_mode == "legacy_compare_score_v1":
         objective_value = compare.get("challenger_score")
         objective_source = "manifest.metrics.compare.challenger_score"
@@ -432,9 +493,6 @@ def _extract_objective_snapshot(
         raise RuntimeError("objective_metric_missing")
 
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    promotion_decision = (
-        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
-    )
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
     drawdown_guard = _resolve_drawdown_guard(
         promotion_decision=dict(promotion_decision or {}),

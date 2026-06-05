@@ -39,6 +39,28 @@ class TeamAccountExposurePaths:
         return self.history_dir / f"{as_of_date}_team_account_exposure.json"
 
 
+def _resolve_paths_from_account_config(account_config: Any | None) -> TeamAccountExposurePaths:
+    if not isinstance(account_config, dict):
+        return TeamAccountExposurePaths.default()
+    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    raw_path = str(seat_ledger_meta.get("path") or "").strip()
+    if not raw_path:
+        return TeamAccountExposurePaths.default()
+    try:
+        seat_ledger_path = Path(raw_path)
+    except (TypeError, ValueError, OSError):
+        return TeamAccountExposurePaths.default()
+
+    normalized_parts = {str(part).replace("\\", "/") for part in seat_ledger_path.parts}
+    if "runtime_data" in normalized_parts and "accounting" in normalized_parts:
+        return TeamAccountExposurePaths.default()
+
+    parent = seat_ledger_path.parent
+    if parent.name == "seat_ledger_history":
+        return TeamAccountExposurePaths(base_dir=parent.parent)
+    return TeamAccountExposurePaths(base_dir=parent)
+
+
 def _write_json_atomic(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -357,7 +379,7 @@ def build_and_persist_team_account_exposure_snapshot(
         account_config=account_config,
         signals_list=list(signals_list) if isinstance(signals_list, list) else None,
     )
-    exposure_paths = paths or TeamAccountExposurePaths.default()
+    exposure_paths = paths or _resolve_paths_from_account_config(account_config)
     out = dict(out)
     out["artifacts"] = {
         "last_path": str(exposure_paths.last_path.as_posix()),

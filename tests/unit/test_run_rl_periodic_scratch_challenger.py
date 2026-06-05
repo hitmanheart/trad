@@ -32,7 +32,7 @@ def test_build_periodic_scratch_challenger_schedule_marks_release_lane_and_scrat
     )
 
     node = out["stable"]
-    assert node["formal_repeat_runs"] == 1
+    assert node["formal_repeat_runs"] == 2
     assert node["disable_incumbent_continue"] is True
     assert node["training_release_lane"] == "periodic_scratch_challenger"
     assert node["scratch_challenger_cycle_id"] == "psc_20260509"
@@ -45,6 +45,30 @@ def test_build_periodic_scratch_challenger_schedule_marks_release_lane_and_scrat
     meta = out["__schedule_meta__"]
     assert meta["training_release_lane"] == "periodic_scratch_challenger"
     assert meta["scratch_challenger_cycle_id"] == "psc_20260509"
+
+
+def test_build_periodic_scratch_challenger_schedule_supports_explicit_repeat_override() -> None:
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "disable_incumbent_continue": False,
+        }
+    }
+
+    out = _build_periodic_scratch_challenger_schedule(
+        base_schedule=base,
+        traders=["stable"],
+        cycle_id="psc_20260605",
+        observation_schema_version=None,
+        stage1_timesteps=None,
+        stage2_timesteps=None,
+        eval_episodes=None,
+        formal_repeat_runs=1,
+        requested_max_parallel_traders=4,
+        expected_container="scheduler_iofast",
+    )
+
+    assert out["stable"]["formal_repeat_runs"] == 1
 
 
 def test_build_periodic_scratch_challenger_schedule_attaches_algo_overrides() -> None:

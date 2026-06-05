@@ -1335,12 +1335,12 @@ def test_policy_turnover_buy_budget_cap_drops_micro_buy_below_one_lot_threshold(
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
-        'cash': 100000.0,
-        'total_value': 100000.0,
+        'cash': 10000.0,
+        'total_value': 10000.0,
         'positions': {},
-        'market_data': {'AAA': {'close': 10.0, 'last_price': 10.0}},
+        'market_data': {'AAA': {'close': 50.0, 'last_price': 50.0}},
     }
-    signals = {'AAA': {'target_position': 0.02, 'policy_entry_score': 0.95}}
+    signals = {'AAA': {'target_position': 0.3, 'policy_entry_score': 0.95}}
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',

@@ -1833,6 +1833,7 @@ class TradingPlanPage(ZBasePage):
     def _render_formal_account_snapshot_summary(self) -> None:
         summary = _load_account_snapshot_summary_readout()
         st.markdown("### 💼 当前正式账户摘要")
+        st.caption("这里只显示正式模拟账户。研究/沙盒回放的隔离账户，不会写到这里。")
         cols = st.columns(4)
         with cols[0]:
             st.metric("总资产", _format_money_metric(summary.get("total_value")) if summary.get("status") == "ok" else "-")
@@ -2127,16 +2128,25 @@ class TradingPlanPage(ZBasePage):
         elif summary.get("has_zero_asset_anomaly"):
             st.warning(str(summary.get("anomaly_message") or ""))
 
-        with st.expander("资金操作（SSOT：出入金/初始化重置）", expanded=False):
+        with st.expander("正式账户操作（SSOT：出入金 / 正式账户重置）", expanded=False):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
             epoch = _try_read_json_dict(epoch_path) or {}
             epoch_initial = float(epoch.get("initial_capital") or 100000.0)
             reset_password_secret = _read_trading_account_reset_password()
 
+            st.info(
+                "这里管理的是正式模拟账户。日常正式回放只继承这份正式账户状态，"
+                "不接受研究用临时账户快照。"
+            )
+            st.caption(
+                "如果只是做研究/沙盒/生产对齐回放，请走独立研究入口；"
+                "不要用这里给正式链临时换钱包。"
+            )
+
             col_a, col_b, col_c = st.columns([2, 2, 1])
             with col_a:
                 init_capital = st.number_input(
-                    "初始化资金（重置后现金=该值，持仓清零）",
+                    "正式账户初始资金（重置后现金=该值，持仓清零）",
                     min_value=0.0,
                     value=float(epoch_initial),
                     step=10000.0,
@@ -2144,26 +2154,26 @@ class TradingPlanPage(ZBasePage):
                 )
             with col_b:
                 reset_day = st.date_input(
-                    "重置生效日期（交易日）",
+                    "正式重置生效日期（交易日）",
                     value=date.fromisoformat(inferred_as_of_date),
-                    help="建议选择当前计划日；重置会让模拟盘从该日开始重新累计。",
+                    help="建议选择当前计划日；正式模拟盘会从该日开始进入新账户纪元。",
                 )
             with col_c:
                 st.caption("高危操作")
 
             st.warning(
-                "完整重置会归档并清理当前纸面账户、旧正式计划与旧 replay 证据，"
+                "正式账户完整重置会归档并清理当前纸面账户、旧正式计划与旧 replay 证据，"
                 "然后由 scheduler 重新播种空仓账户并导出首批正式计划。"
             )
             confirm_text = st.text_input(
-                "输入固定确认词",
+                "输入正式重置确认词",
                 value="",
                 placeholder=_RESET_CONFIRM_TEXT,
                 help=f"必须精确输入：{_RESET_CONFIRM_TEXT}",
                 key="trading_account_reset_confirm_text",
             )
             reset_password_input = st.text_input(
-                "输入重置口令",
+                "输入正式重置口令",
                 value="",
                 type="password",
                 help=f"口令来自环境变量或 .env：{_RESET_PASSWORD_ENV}",
@@ -2180,10 +2190,10 @@ class TradingPlanPage(ZBasePage):
                 str(reset_password_secret),
             )
             do_reset = st.button(
-                "🧹 提交完整重置请求",
+                "🧹 提交正式账户重置请求",
                 use_container_width=True,
                 disabled=not (confirm_ok and password_ok),
-                help="必须先输入固定确认词和正确口令；实际执行由 scheduler 后台完成。",
+                help="必须先输入固定确认词和正确口令；实际执行由 scheduler 正式链完成。",
             )
 
             if do_reset:
@@ -2220,11 +2230,11 @@ class TradingPlanPage(ZBasePage):
                     rid = str(req.get("request_id") or "").strip()
                     if rid:
                         st.session_state["trading_account_reset_request_id"] = rid
-                    st.success(f"✅ 已提交完整重置后台请求（request_id={rid}）")
-                    st.info("请等待 scheduler receipt 和任务完成状态；页面将刷新展示最新账户快照。")
+                    st.success(f"✅ 已提交正式账户重置后台请求（request_id={rid}）")
+                    st.info("请等待 scheduler receipt 和任务完成状态；完成后页面会刷新展示新的正式账户快照。")
                     st.rerun()
                 except Exception as exc:
-                    st.error(f"❌ 提交完整重置请求失败：{exc}")
+                    st.error(f"❌ 提交正式账户重置请求失败：{exc}")
 
             rid = str(st.session_state.get("trading_account_reset_request_id") or "").strip()
             if rid:
@@ -2236,7 +2246,7 @@ class TradingPlanPage(ZBasePage):
                     receipt = try_read_task_request_receipt(request_id=rid)
                 except Exception as exc:
                     receipt = {"status": "error", "error": str(exc)}
-                with st.expander("最近一次完整重置请求回执", expanded=True):
+                with st.expander("最近一次正式账户重置请求回执", expanded=True):
                     st.write(
                         {
                             "request_id": rid,

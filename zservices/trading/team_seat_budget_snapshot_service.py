@@ -35,6 +35,28 @@ class TeamSeatBudgetPaths:
         return self.history_dir / f"{as_of_date}_team_seat_budget.json"
 
 
+def _resolve_paths_from_account_config(account_config: Any | None) -> TeamSeatBudgetPaths:
+    if not isinstance(account_config, dict):
+        return TeamSeatBudgetPaths.default()
+    seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+    raw_path = str(seat_ledger_meta.get("path") or "").strip()
+    if not raw_path:
+        return TeamSeatBudgetPaths.default()
+    try:
+        seat_ledger_path = Path(raw_path)
+    except (TypeError, ValueError, OSError):
+        return TeamSeatBudgetPaths.default()
+
+    normalized_parts = {str(part).replace("\\", "/") for part in seat_ledger_path.parts}
+    if "runtime_data" in normalized_parts and "accounting" in normalized_parts:
+        return TeamSeatBudgetPaths.default()
+
+    parent = seat_ledger_path.parent
+    if parent.name == "seat_ledger_history":
+        return TeamSeatBudgetPaths(base_dir=parent.parent)
+    return TeamSeatBudgetPaths(base_dir=parent)
+
+
 def _write_json_atomic(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -485,7 +507,7 @@ def build_and_persist_team_seat_budget_snapshot(
     paths: TeamSeatBudgetPaths | None = None,
     offline_eval_report_path: str | None = None,
 ) -> dict[str, Any]:
-    budget_paths = paths or TeamSeatBudgetPaths.default()
+    budget_paths = paths or _resolve_paths_from_account_config(account_config)
     resolved_offline_eval_report_path = str(offline_eval_report_path or "").strip() or str((budget_paths.base_dir / "trading_plan_offline_eval_last.json").as_posix())
     out = build_team_seat_budget_snapshot(
         as_of_date=str(as_of_date),

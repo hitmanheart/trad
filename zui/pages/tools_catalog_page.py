@@ -90,6 +90,7 @@ class ToolsCatalogPage(ZBasePage):
         status = str(last_payload.get("status") or view.get("status") or "missing")
 
         st.markdown("### 最近一次生产对齐回放")
+        st.caption("这是研究/诊断回放快照，不是正式账户账本，也不会改正式账户余额或持仓。")
         if not last_payload:
             st.info("当前还没有生产对齐回放结果。需要时可直接去侧边栏 `生产对齐回放` 页面启动。")
             st.markdown("---")
@@ -110,6 +111,7 @@ class ToolsCatalogPage(ZBasePage):
         end_date = _compact_value(request.get("end_date"))
         st.caption(f"回放模式：`{replay_mode}`；时间范围：`{start_date}` → `{end_date}`")
         st.write("这块是快捷读板：不用进入回放页，也能先看最近一次生产对齐回放是不是成功、跑了多长、是不是命中过断点续跑。")
+        st.caption("如果你要处理正式钱包，请去 `交易计划` 页；不要把这里当成正式账户重置或正式账本修复入口。")
 
         result_path = str(artifacts.get("history") or view.get("last_path") or "").strip()
         if result_path:

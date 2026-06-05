@@ -148,6 +148,14 @@ class ProductionReplayPage(ZBasePage):
         st.caption(
             "这页回答的是：如果用今天最新正式主链去重放过去一段时间，结果会怎样。人话：它更接近“真钱前最后验收”，不是普通训练快验。"
         )
+        st.info(
+            "这是研究/诊断入口，不是正式账本入口。它会把结果写到独立回放目录，"
+            "不会覆盖正式 `reports/trader_plans/*`、`runtime_data/accounting/*` 或正式账户摘要。"
+        )
+        st.caption(
+            "如果你的目标是重置正式模拟账户，请回到 `交易计划` 页使用“正式账户重置”；"
+            "不要在这里给正式链临时换账户。"
+        )
         view = build_production_aligned_replay_view_model()
         runtime = view.get("runtime") if isinstance(view.get("runtime"), dict) else {}
         runtime_progress = runtime.get("progress") if isinstance(runtime.get("progress"), dict) else {}
@@ -196,6 +204,11 @@ class ProductionReplayPage(ZBasePage):
             )
             dry_run = st.checkbox("只做试跑（dry-run，不写正式结果）", value=False)
             submitted = st.form_submit_button("启动后台回放")
+
+        st.caption(
+            "账户口径：默认读取正式账户快照做回放背景；若后端研究入口显式传隔离账户快照，"
+            "也只能影响研究目录，不得反写正式账本。"
+        )
 
         if submitted:
             result = start_production_replay_background(

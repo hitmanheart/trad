@@ -122,6 +122,7 @@ def _build_periodic_scratch_challenger_schedule(
     stage1_timesteps: int | None,
     stage2_timesteps: int | None,
     eval_episodes: int | None,
+    formal_repeat_runs: int | None = None,
     algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     requested_max_parallel_traders: int,
     expected_container: str,
@@ -132,7 +133,10 @@ def _build_periodic_scratch_challenger_schedule(
         node = out.get(str(trader))
         if not isinstance(node, dict):
             raise ValueError(f"missing_trader_schedule:{trader}")
-        node["formal_repeat_runs"] = 1
+        if formal_repeat_runs is not None and int(formal_repeat_runs) > 0:
+            node["formal_repeat_runs"] = int(formal_repeat_runs)
+        elif int(node.get("formal_repeat_runs") or 0) <= 0:
+            node["formal_repeat_runs"] = 1
         node["disable_incumbent_continue"] = True
         node["request_source"] = "tool.run_rl_periodic_scratch_challenger"
         node["request_purpose"] = "periodic_scratch_challenger"
@@ -188,6 +192,7 @@ def main() -> int:
     parser.add_argument("--stage1-timesteps", type=int, default=1000000, help="默认 1000000；传 0 表示沿用 base schedule")
     parser.add_argument("--stage2-timesteps", type=int, default=400000, help="默认 400000；传 0 表示沿用 base schedule")
     parser.add_argument("--eval-episodes", type=int, default=0, help="0 表示沿用 base schedule")
+    parser.add_argument("--formal-repeat-runs", type=int, default=0, help="0 表示沿用 base schedule；>0 表示显式覆盖 formal_repeat_runs")
     parser.add_argument("--max-parallel-traders", type=int, default=4)
     parser.add_argument("--expected-container", default="scheduler_iofast")
     parser.add_argument("--cycle-id", default="")
@@ -219,6 +224,7 @@ def main() -> int:
         stage1_timesteps=(int(args.stage1_timesteps) if int(args.stage1_timesteps or 0) > 0 else None),
         stage2_timesteps=(int(args.stage2_timesteps) if int(args.stage2_timesteps or 0) > 0 else None),
         eval_episodes=(int(args.eval_episodes) if int(args.eval_episodes or 0) > 0 else None),
+        formal_repeat_runs=(int(args.formal_repeat_runs) if int(args.formal_repeat_runs or 0) > 0 else None),
         algo_overrides_by_trader=algo_overrides_by_trader,
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
@@ -261,6 +267,7 @@ def main() -> int:
             "stage1_timesteps": int(args.stage1_timesteps or 0),
             "stage2_timesteps": int(args.stage2_timesteps or 0),
             "eval_episodes": int(args.eval_episodes or 0),
+            "formal_repeat_runs": int(args.formal_repeat_runs or 0),
             "seed": int(args.seed),
             "observation_schema_version": str(args.observation_schema_version or ""),
             "max_parallel_traders": int(args.max_parallel_traders),

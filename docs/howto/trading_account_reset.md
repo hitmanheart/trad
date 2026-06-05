@@ -34,6 +34,10 @@
 - **原则 4：历史正式计划与 replay 产物若建立在脏账本规则上，也视为受污染证据**
   - 当本次目标是“完全从头开始”时，标准建议是：归档后删除旧正式计划与旧 replay 产物。
   - 人话：既然账户起点换了，旧计划和旧 replay 继续放在当前工作目录里，只会混淆“这是旧脏纪元，还是新干净纪元”。
+- **原则 5：正式链和研究链必须分家**
+  - 正式 `default/team` 回放只继承正式账户纪元与正式账本，不接受外部 `initial_account_snapshot`。
+  - 研究 / 沙盒 / replay 可以显式传隔离账户快照，但产物必须落在独立目录，不能覆盖正式 `runtime_data/accounting/*`、`runtime_data/paper_trading_last.json` 或正式 `reports/trader_plans/*`。
+  - 人话：正式钱包只认正式入口；研究钱包可以自己带种子，但必须在研究沙盒里自生自灭。
 
 ## 3. 当前代码事实（执行前必须知道）
 
@@ -42,16 +46,36 @@
   - 代码读取：`zservices/trading/trading_plan_offline_evaluation_service.py`
 - `paper_trading_last` 会应用 `account_epoch.reset_at / initial_capital`：
   - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
+- 正式 `default/team` 回放当前会主动忽略外部 `initial_account_snapshot`：
+  - 代码：`zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`
+  - 业务语义：正式链只能继承正式纪元与正式账本，不能再被临时研究种子改写。
 - `account_snapshot_last` 是从 `paper_trading_last.json` 派生主体账户，再从 `account_events.jsonl` 补席位持仓事实：
   - 代码：`zservices/accounting/account_snapshot_service.py`
 - `seat_ledger_last` 是从 `account_snapshot_last` 派生：
   - 代码：`zservices/accounting/seat_ledger_service.py`
 - 正式计划导出时会自动尝试刷新 `paper_trading_last`：
   - 代码：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py`
-- 当前没有专用的一键 reset 工具：
-  - 若通过 UI 触发，只允许提交 `trading_account_reset` 后台请求，由 scheduler 正式链执行；禁止 UI 进程直接删文件或播种账户。
+- 当前正式重置入口已经固定：
+  - UI 只能提交 `trading_account_reset` 后台请求；
+  - 真正执行必须由 scheduler 正式链消费 `TRADING_ACCOUNT_RESET`；
+  - 禁止 UI 进程直接删文件、播种账户，或给正式回放临时塞一个 `initial_account_snapshot`。
 - 正式计划目录与 runtime 目录默认不进 Git：
   - `.gitignore` 已忽略 `reports/`、`runtime_data/`
+
+## 3.1 新人最容易混淆的边界
+
+- **正式账户重置**
+  - 作用：把正式模拟盘切到新的账户纪元。
+  - 正确入口：交易计划页里的“正式账户重置”按钮提交 request，由 scheduler 执行。
+  - 正式效果：会归档旧正式账户证据，清理旧账本，播种新纪元空仓账户，再导出首批正式计划。
+- **研究 / 沙盒回放种子**
+  - 作用：给研究回放单独指定一个隔离账户起点，方便做对照。
+  - 正确入口：研究脚本 / 研究目录 / 隔离 runtime channel。
+  - 边界：只能影响研究产物，不能改正式账户摘要、正式账本和正式计划目录。
+- **一句话区别**
+  - 前者是在改正式钱包；
+  - 后者是在研究沙盒里临时搭一个假钱包；
+  - 两者不能混用。
 
 ## 4. 标准清理范围
 
@@ -100,6 +124,10 @@
   - 本流程是重置纸面账户，不是重训系统，不应把模型主线一起抹掉。
 
 ## 5. 正式执行步骤
+
+- 默认推荐入口：
+  - 日常维护优先走 UI -> `trading_account_reset` request -> scheduler `TRADING_ACCOUNT_RESET`。
+  - 下面步骤主要用于解释 scheduler 正式链背后到底做了什么，以及在极少数维护场景下如何人工核对。
 
 - **步骤 1：停止相关长跑或周期写入**
   - 确保没有正在运行的 `trader_plan_export`、`paper_trading`、`production_aligned_replay`、`offline_eval` 任务。
@@ -239,6 +267,7 @@
 ## 8. 后续纪律
 
 - 以后只要确认“纸面账户脏到不值得继续修补”，就按本规范执行，不要临时发明第二套 reset 流程。
+- 正式回放一律不得再靠外部 `initial_account_snapshot` 改钱包起点；如果只是研究回放要换账户，请走研究沙盒，不要碰正式重置按钮。
 - UI 触发重置必须同时满足：
   - 用户输入固定确认词 `确认重置`；
   - 用户输入的口令与环境变量 `TRADING_ACCOUNT_RESET_PASSWORD` 一致；
