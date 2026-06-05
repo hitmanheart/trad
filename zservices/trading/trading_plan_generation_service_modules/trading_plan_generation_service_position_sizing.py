@@ -738,6 +738,9 @@ def _apply_position_sizing_to_signals(
     apply_req = str(apply_mode_requested or "shadow").strip().lower()
     if apply_req not in {"shadow", "enforce"}:
         apply_req = "shadow"
+    candidate_behavior_allowed = bool(
+        getattr(cfg, "position_sizing_candidate_behavior_allowed_override", False)
+    )
 
     diag: dict[str, Any] = {
         "mode_requested": mode_req0,
@@ -763,6 +766,29 @@ def _apply_position_sizing_to_signals(
             "max_position_size": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
             "target_gross_exposure": float(getattr(cfg, "target_gross_exposure", 0.0) or 0.0),
             "no_amplify_above_baseline": True,
+        },
+        "formal_boundary": {
+            "status": "active",
+            "target_owner_effective": "upstream_target_position",
+            "behavior_scope_effective": "cap_shrink_fail_closed_only",
+            "allowed_effects": ["cap", "shrink", "fail_closed"],
+            "blocked_effects": ["scale_up", "target_owner_handoff", "new_buy_creation"],
+            "no_amplify_above_baseline": True,
+            "target_owner_handoff_retired": True,
+            "posterior_scale_up_retired": True,
+            "current_formal_default_mode": MARKET_REGIME_POSITION_OVERLAY_V1,
+            "successor_target_candidate_used_for_behavior": None,
+            "successor_target_candidate_role": None,
+            "candidate_behavior_allowed": bool(candidate_behavior_allowed),
+            "candidate_behavior_scope": (
+                "research_compare_only"
+                if candidate_behavior_allowed
+                else "formal_mainline_blocked"
+            ),
+            "candidate_mode_requested": None,
+            "candidate_mode_blocked": False,
+            "candidate_mode_blocked_reason": None,
+            "candidate_mode_safe_fallback": None,
         },
         "cap_method": None,
         "cap_reference": {},
@@ -895,6 +921,37 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
+    candidate_mode_safe_fallbacks: dict[str, str] = {
+        "bayes_kelly": "kelly_cap_only",
+        BAYES_KELLY_SIZING_OVERLAY_V0: "kelly_cap_only",
+        MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1: MARKET_REGIME_POSITION_OVERLAY_V1,
+    }
+    if mode_req in candidate_mode_safe_fallbacks and not candidate_behavior_allowed:
+        safe_fallback = str(candidate_mode_safe_fallbacks.get(str(mode_req)) or "kelly_cap_only")
+        blocked_reason = (
+            "candidate_mode_blocked_formal_mainline_default_kelly_cap_only"
+            if safe_fallback == "kelly_cap_only"
+            else "candidate_mode_blocked_formal_mainline_default_market_regime_position_overlay_v1"
+        )
+        formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+        formal_boundary["candidate_mode_requested"] = str(mode_req)
+        formal_boundary["candidate_mode_blocked"] = True
+        formal_boundary["candidate_mode_blocked_reason"] = str(blocked_reason)
+        formal_boundary["candidate_mode_safe_fallback"] = str(safe_fallback)
+        if mode_req in {"bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0}:
+            bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
+            bayes_gate["status"] = "blocked_formal_mainline_candidate"
+            bayes_gate["selected_mode"] = str(mode_req)
+            bayes_gate["reason"] = str(blocked_reason)
+        if mode_req0 == "auto":
+            auto_res = diag.get("auto_mode_resolution") if isinstance(diag.get("auto_mode_resolution"), dict) else {}
+            auto_res["status"] = "blocked_formal_mainline_candidate"
+            auto_res["selected_mode_applied"] = str(safe_fallback)
+            auto_res["reason"] = str(blocked_reason)
+        diag["status"] = "degraded"
+        diag["reason"] = str(blocked_reason)
+        mode_req = str(safe_fallback)
+
     if mode_req not in {
         "kelly_cap_only",
         "bayes_kelly",
@@ -917,8 +974,10 @@ def _apply_position_sizing_to_signals(
     }:
         out_signals: dict[str, dict[str, Any]] = {}
         per_symbol_out: dict[str, Any] = {}
-        missing: list[str] = []
-        guard_blocked = False
+        candidate_missing_count = 0
+        candidate_guard_blocked_count = 0
+        candidate_raise_retired_count = 0
+        candidate_reduce_retired_count = 0
         cfg_max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
         max_pos = float(cfg_max_pos)
         market_regime_cap: float | None = None
@@ -950,7 +1009,6 @@ def _apply_position_sizing_to_signals(
                     "facts_only_compare_candidate": True,
                     "same_cap_as_formal_4state": True,
                 }
-            diag["constraints"]["no_amplify_above_baseline"] = False
             diag["constraints"]["market_regime_cap"] = (
                 _try_float((market_regime.get("position_cap_4_state_read") or {}).get("cap_if_promoted"))
                 if market_regime_uses_4_state_behavior and isinstance(market_regime.get("position_cap_4_state_read"), dict)
@@ -1010,6 +1068,13 @@ def _apply_position_sizing_to_signals(
             else {}
         )
         market_regime_cap_4_state = _try_float(market_regime_4_state.get("cap_if_promoted"))
+        formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+        if mode_req == "learning_intent_successor_v1":
+            formal_boundary["successor_target_candidate_used_for_behavior"] = False
+            formal_boundary["successor_target_candidate_role"] = "diagnostic_only"
+        elif mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
+            formal_boundary["successor_target_candidate_used_for_behavior"] = None
+            formal_boundary["successor_target_candidate_role"] = "not_requested"
         for sym, sig in (signals or {}).items():
             if not isinstance(sig, dict):
                 continue
@@ -1018,6 +1083,7 @@ def _apply_position_sizing_to_signals(
                 base_tp = float(sig.get("target_position") or 0.0)
             except (TypeError, ValueError, OverflowError):
                 base_tp = 0.0
+            base_tp = float(max(0.0, min(1.0, base_tp)))
             outputs = _learning_intent_successor_outputs_from_signal(sig)
             candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
             candidate_action = str(outputs.get("local_action_intent_before_h3_team_gate_orders") or "").strip()
@@ -1026,12 +1092,11 @@ def _apply_position_sizing_to_signals(
                 guard_reference_target = float(max(0.0, min(1.0, float(policy_original_target))))
                 guard_reference_source = "policy_original_target_position"
             else:
-                guard_reference_target = float(max(0.0, base_tp))
+                guard_reference_target = float(base_tp)
                 guard_reference_source = "target_position"
             candidate_target_after_cap = candidate_target
-            if candidate_target_after_cap is not None and 0.0 <= float(candidate_target_after_cap) <= 1.0:
-                if max_pos > 0.0:
-                    candidate_target_after_cap = float(min(float(candidate_target_after_cap), float(max_pos)))
+            if candidate_target_after_cap is not None and 0.0 <= float(candidate_target_after_cap) <= 1.0 and max_pos > 0.0:
+                candidate_target_after_cap = float(min(float(candidate_target_after_cap), float(max_pos)))
             guard = _learning_intent_governed_apply_guard(
                 base_target_position=float(guard_reference_target),
                 candidate_target_position=candidate_target,
@@ -1064,19 +1129,24 @@ def _apply_position_sizing_to_signals(
                 }
             reasons: list[str] = []
             if candidate_target is None:
-                missing.append(str(s))
-                final_tp = float(max(0.0, base_tp))
-                reasons.append("missing_learning_intent_successor_target")
+                candidate_missing_count += 1
+                reasons.append("missing_learning_intent_successor_target_candidate")
             elif not bool(guard.get("apply_allowed")):
-                guard_blocked = True
-                final_tp = float(max(0.0, base_tp))
+                candidate_guard_blocked_count += 1
                 reasons.extend(list(guard.get("blocked_reasons") or []))
+                reasons.append("learning_intent_successor_target_candidate_blocked_readonly")
             else:
-                final_tp = float(max(0.0, min(1.0, float(candidate_target_after_cap or 0.0))))
-                reasons.append("target_from_learning_intent_successor")
-                if bool(sig.get("policy_applied")) and final_tp > float(max(0.0, base_tp)) + 1e-12:
-                    final_tp = float(max(0.0, base_tp))
-                    reasons.append("bounded_by_trading_policy_adjusted_target")
+                candidate_after_cap = float(max(0.0, min(1.0, float(candidate_target_after_cap or 0.0))))
+                if candidate_after_cap > float(base_tp) + 1e-12:
+                    candidate_raise_retired_count += 1
+                    reasons.append("candidate_target_raise_retired_formal_behavior")
+                elif candidate_after_cap + 1e-12 < float(base_tp):
+                    candidate_reduce_retired_count += 1
+                    reasons.append("candidate_target_reduce_retired_formal_behavior")
+                else:
+                    reasons.append("candidate_target_matches_baseline_readonly")
+
+            final_tp = float(base_tp)
             if max_pos > 0.0 and final_tp > max_pos:
                 final_tp = float(max_pos)
                 reasons.append("cap_by_max_position_size")
@@ -1089,10 +1159,10 @@ def _apply_position_sizing_to_signals(
                 )
 
             per_symbol_out[s] = {
-                "base_target_position": float(max(0.0, base_tp)),
+                "base_target_position": float(base_tp),
                 "guard_reference_target_position": float(guard_reference_target),
                 "guard_reference_source": str(guard_reference_source),
-                "policy_adjusted_target_position": float(max(0.0, base_tp)) if bool(sig.get("policy_applied")) else None,
+                "policy_adjusted_target_position": float(base_tp) if bool(sig.get("policy_applied")) else None,
                 "policy_original_target_position": (
                     float(policy_original_target) if policy_original_target is not None else None
                 ),
@@ -1104,6 +1174,14 @@ def _apply_position_sizing_to_signals(
                 ),
                 "learning_intent_governed_apply_guard": dict(guard),
                 "learning_intent_successor_action_intent": str(candidate_action) or None,
+                "learning_intent_successor_target_behavior": {
+                    "status": "diagnostic_only",
+                    "reason": "formal_behavior_retired",
+                    "used_for_behavior": False,
+                    "no_behavior_change": True,
+                },
+                "formal_target_owner_effective": "upstream_target_position",
+                "formal_behavior_scope_effective": "cap_shrink_fail_closed_only",
                 "kelly_cap": float(max_pos),
                 "market_regime_position_bucket_4_state": (
                     str(market_regime_4_state.get("bucket_4_state") or "")
@@ -1153,14 +1231,8 @@ def _apply_position_sizing_to_signals(
             row = dict(sig)
             row["learning_intent_governed_apply_allowed"] = bool(guard.get("apply_allowed"))
             row["learning_intent_governed_apply_guard_status"] = str(guard.get("status") or "")
-            if apply_req == "enforce" and candidate_target is not None and bool(guard.get("apply_allowed")):
+            if apply_req == "enforce":
                 row["target_position"] = float(final_tp)
-                row["local_intended_target_position_before_position_sizing"] = float(final_tp)
-                row["local_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
-                row["local_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
-                row["local_intended_target_position_source"] = "learning_intent_successor_v1"
-                row["learning_intent_pre_bayes_target_position"] = float(final_tp)
-                row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
                 if mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
                     row["market_regime_position_overlay_mode"] = str(mode_req)
                     row["market_regime_position_cap_4_state"] = (
@@ -1173,13 +1245,10 @@ def _apply_position_sizing_to_signals(
                         market_regime_uses_4_state_behavior
                     )
                     row["position_sizing_behavior_chain"] = (
-                        "learning_intent_successor_v1_then_market_regime_position_overlay_4state_candidate_v1"
+                        "baseline_target_then_market_regime_position_overlay_4state_candidate_v1"
                         if market_regime_candidate_mode
-                        else "learning_intent_successor_v1_then_market_regime_position_overlay_v1"
+                        else "baseline_target_then_market_regime_position_overlay_v1"
                     )
-                if candidate_action:
-                    row["local_action_intent_before_h3_team_gate_orders"] = str(candidate_action)
-                    row["local_action_intent_source"] = "learning_intent_successor_v1"
                 for legacy_field in (
                     "trader_intended_target_position",
                     "trader_intended_target_position_semantic",
@@ -1191,31 +1260,30 @@ def _apply_position_sizing_to_signals(
             out_signals[s] = row
 
         diag["per_symbol"] = per_symbol_out
-        if missing:
-            diag["status"] = "degraded"
-            diag["reason"] = "missing_learning_intent_successor_target"
-            diag["mode_effective"] = "learning_intent_successor_v1"
-            diag["apply_mode_effective"] = "shadow"
-            diag["degradation_events"] = [f"missing_learning_intent_successor_target:{s}" for s in missing]
-            return dict(signals), diag
-        if guard_blocked:
-            diag["status"] = "degraded"
-            diag["reason"] = "learning_intent_governed_apply_guard_blocked"
-            diag["mode_effective"] = "learning_intent_successor_v1"
-            diag["apply_mode_effective"] = "shadow"
-            diag["degradation_events"] = ["learning_intent_governed_apply_guard_blocked"]
-            diag["cap_method"] = "learning_intent_successor_target_v1"
-            return out_signals, diag
+        diag["learning_intent_successor_target_behavior"] = {
+            "status": "diagnostic_only",
+            "reason": "formal_behavior_retired",
+            "used_for_behavior": False,
+            "no_behavior_change": True,
+            "candidate_missing_count": int(candidate_missing_count),
+            "candidate_guard_blocked_count": int(candidate_guard_blocked_count),
+            "candidate_raise_retired_count": int(candidate_raise_retired_count),
+            "candidate_reduce_retired_count": int(candidate_reduce_retired_count),
+        }
 
         if mode_req in {MARKET_REGIME_POSITION_OVERLAY_V1, MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1}:
-            diag["status"] = "success"
-            diag["reason"] = "ok"
+            blocked_reason = None
+            formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
+            if bool(formal_boundary.get("candidate_mode_blocked")):
+                blocked_reason = str(formal_boundary.get("candidate_mode_blocked_reason") or "").strip() or None
+            diag["status"] = "degraded" if blocked_reason else "success"
+            diag["reason"] = str(blocked_reason or "ok")
             diag["mode_effective"] = str(mode_req)
             diag["apply_mode_effective"] = str(apply_req)
             diag["cap_method"] = (
-                "learning_intent_successor_target_v1+market_regime_position_cap_4state_candidate_v1"
+                "baseline_target+market_regime_position_cap_4state_candidate_v1"
                 if market_regime_candidate_mode
-                else "learning_intent_successor_target_v1+market_regime_position_cap_4state_v1"
+                else "baseline_target+market_regime_position_cap_4state_v1"
             )
             diag["bayes_kelly_overlay"] = {
                 "status": "not_used",
@@ -1228,60 +1296,17 @@ def _apply_position_sizing_to_signals(
             }
             return out_signals, diag
 
-        bayes_out, bayes_diag = _apply_position_sizing_to_signals(
-            as_of_date=str(as_of_date),
-            cfg=cfg,
-            signals=dict(out_signals or {}),
-            vol_evidence=vol_evidence,
-            mode_requested="bayes_kelly",
-            apply_mode_requested=str(apply_req),
-            calibration_evidence=calibration_evidence,
-            posterior_evidence=posterior_evidence,
-            mode_policy_evidence=mode_policy_evidence,
-        )
-        bayes_per_symbol = (
-            bayes_diag.get("per_symbol") if isinstance(bayes_diag.get("per_symbol"), dict) else {}
-        )
-        for s, row in per_symbol_out.items():
-            overlay = bayes_per_symbol.get(str(s)) if isinstance(bayes_per_symbol, dict) else None
-            if isinstance(overlay, dict):
-                row["bayes_kelly_overlay"] = {
-                    "status": str(bayes_diag.get("status") or ""),
-                    "mode_effective": str(bayes_diag.get("mode_effective") or ""),
-                    "apply_mode_effective": str(bayes_diag.get("apply_mode_effective") or ""),
-                    "reason": str(bayes_diag.get("reason") or ""),
-                    "final_target_position": overlay.get("final_target_position"),
-                    "posterior_scale": overlay.get("posterior_scale"),
-                    "posterior_shrink": overlay.get("posterior_shrink"),
-                    "bucket_shrink": overlay.get("bucket_shrink"),
-                    "bayes_edge": overlay.get("bayes_edge"),
-                    "reasons": list(overlay.get("reasons") or []),
-                }
-        for s, row in (bayes_out or {}).items():
-            if not isinstance(row, dict):
-                continue
-            row["learning_intent_behavior_source"] = "learning_intent_successor_v1"
-            row["position_sizing_behavior_chain"] = "learning_intent_successor_v1_then_bayes_kelly_optional"
-            bayes_row = bayes_per_symbol.get(str(s)) if isinstance(bayes_per_symbol, dict) else None
-            if isinstance(bayes_row, dict):
-                row["bayes_kelly_overlay_status"] = str(bayes_diag.get("status") or "")
-                row["bayes_kelly_overlay_mode_effective"] = str(bayes_diag.get("mode_effective") or "")
-                row["bayes_kelly_overlay_reason"] = str(bayes_diag.get("reason") or "")
-                row["bayes_kelly_overlay_final_target_position"] = bayes_row.get("final_target_position")
         diag["status"] = "success"
-        diag["reason"] = "ok"
+        diag["reason"] = "formal_behavior_retired_baseline_cap_only"
         diag["mode_effective"] = "learning_intent_successor_v1"
         diag["apply_mode_effective"] = str(apply_req)
-        diag["cap_method"] = "learning_intent_successor_target_v1+bayes_kelly_optional"
+        diag["cap_method"] = "baseline_target_cap_only_successor_target_diagnostic_only"
         diag["bayes_kelly_overlay"] = {
-            "status": str(bayes_diag.get("status") or ""),
-            "mode_effective": str(bayes_diag.get("mode_effective") or ""),
-            "apply_mode_effective": str(bayes_diag.get("apply_mode_effective") or ""),
-            "reason": str(bayes_diag.get("reason") or ""),
-            "cap_method": bayes_diag.get("cap_method"),
-            "bayes_gate": dict(bayes_diag.get("bayes_gate") or {}),
+            "status": "not_used",
+            "reason": "successor_target_owner_retired_no_bayes_chain",
+            "research_compare_only": True,
         }
-        return bayes_out, diag
+        return out_signals, diag
 
     # --- bayes_kelly readiness (may degrade to kelly_cap_only) ---
     bayes_ready = False
@@ -1608,13 +1633,14 @@ def _apply_position_sizing_to_signals(
             # otherwise bayes_kelly would almost never change behavior when base targets are already far below caps.
             #
             # 人话：后验差时“整体更保守”，即便没碰到单票上限也会少买一点，减少回撤风险。
-            effective_tp = float(base_tp0) * float(max(0.0, min(2.0, scale_effective)))
+            effective_scale = float(max(0.0, min(1.0, scale_effective)))
+            effective_tp = float(base_tp0) * float(effective_scale)
             if effective_tp + 1e-12 < float(base_tp0):
                 any_shrunk = True
                 if posterior_shrink is not None and posterior_shrink + 1e-12 < 1.0:
                     reasons.append("shrink_by_low_posterior")
-            elif effective_tp > float(base_tp0) + 1e-12:
-                reasons.append("boost_by_high_posterior")
+            elif posterior_scale is not None and posterior_scale > 1.0 + 1e-12:
+                reasons.append("boost_by_high_posterior_candidate_retired")
 
         elif bayes_family_requested and not bayes_ready:
             # 请求了 Bayes，但证据未就绪：按 kelly_cap_only 继续（仍可 enforce），并把原因写清楚。

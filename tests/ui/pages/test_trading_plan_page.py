@@ -20,6 +20,7 @@ from zui.pages.trading_plan_page import (
     _humanize_raw_layer_account_mode,
     _humanize_sector_resonance,
     _humanize_sector_state_code,
+    _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
     _resolve_next_trading_day_for_display,
 )
@@ -170,6 +171,41 @@ def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
     assert out["updated_at"] != "更新时间缺失"
     assert out["rows"][0]["symbol"] == "601991.SH"
     assert out["rows"][0]["owner_trader"] == "stable"
+
+
+def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snap = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    snap.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-06-04",
+                "status": "ok",
+                "cash": 0.0,
+                "current_portfolio_value": 0.0,
+                "positions": {},
+                "evidence": {
+                    "paper_trading_status": "partial_data",
+                    "paper_window_end": "2026-06-03",
+                    "seat_holdings_symbols": ["000938.SZ", "600089.SH"],
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    out = _load_account_snapshot_summary_readout()
+
+    assert out["status"] == "ok"
+    assert out["position_count"] == 0
+    assert out["holding_value"] == 0.0
+    assert out["has_zero_asset_anomaly"] is True
+    assert "不能直接理解成" in out["anomaly_message"]
 
 
 def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> None:

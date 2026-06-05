@@ -507,7 +507,7 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert signal["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert abs(float(signal["local_intended_target_position_before_position_sizing"]) - 0.136) < 1e-9
+    assert abs(float(signal["local_intended_target_position_before_position_sizing"]) - 0.17) < 1e-9
     assert "trader_intended_target_position" not in signal
     assert signal["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
     assert signal["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
@@ -537,11 +537,15 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     assert independent_sample["used_for_behavior"] is False
     assert independent_sample["candidate_sample_complete"] is True
     assert abs(
-        independent_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] - 0.136
+        independent_sample["candidate_outputs"]["local_intended_target_position_before_position_sizing"] - 0.17
     ) < 1e-9
     assert abs(independent_sample["candidate_outputs"]["local_urgency_before_rebalance_scheduler"] - 0.63) < 1e-9
     assert independent_sample["candidate_outputs"]["local_action_intent_before_h3_team_gate_orders"] == "increase"
     assert independent_sample["trader_style_profile_applied"] is True
+    assert independent_sample["trader_style_profile_effective_scope"] == "urgency_shadow_only"
+    assert independent_sample["trader_style_target_profile_retired"] is True
+    assert independent_sample["trader_style_target_profile_applied"] is False
+    assert independent_sample["trader_style_urgency_profile_applied"] is True
     assert independent_sample["trader_style_profile"]["trader_type"] == "explorer"
     assert independent_sample["trader_style_profile_source"] == "owner_trader"
     assert "trader_intended_target_position" not in independent_sample["allowed_sources_used"]

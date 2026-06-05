@@ -149,6 +149,71 @@
   - 更早历史只在回答某个特定压力问题时再定向补充；
   - 不应默认继续向更早、制度与市场结构差异更大的年份无限扩窗。
 
+### 2.1A 当前 compare 已覆盖哪些执行现实，没覆盖哪些
+
+- 这一节只回答一个问题：
+  - 现在这组 `raw vs formal` 主证据，到底有没有把“执行现实”完全忽略掉。
+- 当前结论：
+  - `没有完全忽略`
+  - 但 `也没有覆盖到实盘执行的全部复杂性`
+  - 正确读法应是：
+    - `它已经覆盖同一套纸面执行与成本语义下的相对比较`
+    - `但还不能替代真实成交层证据`
+
+- 当前 compare 已明确覆盖的执行现实：
+  - 两边都复用同一套 `generate_paper_trading_last_report()` 离线评估引擎
+  - 执行时间口径固定为：
+    - `T日收盘后出信号`
+    - `T+1 开盘成交`
+    - `当日 close 估值`
+  - 当前执行语义快照已明确落盘并可复核：
+    - `long_only`
+    - `t_plus_1_sell`
+    - `lot_size_buy_multiple_of_100`
+    - `price_limit_check_by_prev_close`
+    - `cash_constraint_no_silent_leverage`
+  - 成本口径不是“裸收益”：
+    - `commission / slippage` 走统一 cost model
+    - compare 会继续汇总：
+      - `fees_total`
+      - `slippage_cost_abs`
+      - `turnover`
+      - `trade_count`
+      - `avg_invested_ratio`
+  - 执行受限并非完全无视：
+    - order/trade history 会记录：
+      - `cash_constrained_partial_fill`
+      - `orders_rejected`
+      - `rejection_reason_counts`
+  - 数据层面对不可交易事实也有正式约束：
+    - 停牌/涨跌停快照缺失时，正式计划侧已有 `trade_executability_snapshot_gate`
+    - 回放契约明确要求：
+      - 停牌不可买卖
+      - 涨停不可买
+      - 跌停不可卖
+
+- 因此当前主证据能支持的正确业务说法是：
+  - `raw` 和 `formal` 不是在“一个有成本、一个没成本”的不公平环境里比较；
+  - 它们是在同一套纸面执行、同一套费用/滑点代理、同一套可交易性约束下比较；
+  - 所以这组结果足以回答：
+    - `在当前统一离线执行语义下，heavy formal 有没有保住收益、换来更好回撤`
+
+- 当前 compare 仍未覆盖、因此不能过度解读的 live execution 风险：
+  - 真实盘口冲击与成交队列位置
+  - 开盘价以外的盘中成交路径差异
+  - 部分成交在真实流动性下的再分配路径
+  - 临停、突发停牌、盘中封板/开板的细粒度时点差异
+  - 券商/通道侧真实回报延迟、拒单、撤单、重试
+  - 人工执行偏差、漏单、迟单、错单
+
+- 人话：
+  - 当前主证据已经足够说明“heavy formal 在同一纸面执行世界里并没有比 raw 更值钱”；
+  - 但它还不能直接证明“换到真钱世界，raw 一定按同样比例完胜 formal”；
+  - 所以后续正式切换仍需要：
+    - 先让主链变薄；
+    - 再补一轮新的 compare / replay；
+    - 最后再看真钱或更贴近真钱的证据。
+
 ### 2.2 为什么旧 2 年结果不能再当主结论
 
 - 仓库里仍可看到旧的长窗 replay 产物：
@@ -421,7 +486,10 @@
 - 当前对这两类能力的落地决策应分开：
   - `Kelly / volatility cap / market-regime cap`
     - 继续保留在正式仓位层；
-    - 它的职责是“不给单票和总暴露失控”，不是替 trader 决定动作。
+    - 它的职责是“不给单票和总暴露失控”，不是替 trader 决定动作；
+    - 正式层读法进一步收紧为：
+      - 只允许 `cap / shrink / fail-closed`
+      - 不允许因为 posterior 强、overlay 看多，就把 `raw` 目标仓位往上放大
   - `Bayes posterior shrink / overlay`
     - 当前先不作为正式主依赖；
     - 先降级为 shadow / compare / diagnostics；
@@ -472,7 +540,46 @@
      - 不抬高账户总目标暴露
      - 不覆盖显式 `sell / stop_loss / risk_hard_limits`
 
-### 4.1A 什么才算“有益补充”
+### 4.1A 当前正式基线 vs 未来候选增强
+
+- 为避免实施时边界再次变糊，必须把“现在正式保留什么”和“未来也许可恢复什么”拆开读。
+- `当前正式基线（现在就应按这个落地）`
+  - `team_seat_budget / seat_state_snapshot`
+    - 只回答“每个席位今天最多能动多少预算”
+  - `team_account_exposure / risk_hard_limits`
+    - 只回答“哪些交易今天根本不能做、总暴露最多到哪”
+  - `PositionSizing`
+    - 当前正式默认模式名是 `market_regime_position_overlay_v1(enforce)`
+    - 人话读法仍然只按 `market-regime cap / shrink / fail-closed` 理解
+    - `kelly_cap_only` 仍属于允许保留的纯 cap family，但不是当前默认模式名
+    - `market_regime_position_overlay_4state_candidate_v1` 只当历史/隔离 compare 兼容别名理解；它不是正式第三条仓位主路径，也不是另一套风险裁决
+    - 不负责把 `raw` 目标往上放大
+  - `RebalanceScheduler`
+    - 只保留稳定单主路径下的执行分批
+    - 主读法是“今天推进多少”，不是“今天替 trader 改想法”
+  - `OrderBuilder`
+    - 只负责可执行性、一手约束、现金检查、卖先买后
+  - `idle_cash_deployment`
+    - 只允许做 `turnover relax`
+    - 它属于“执行/预算放松器”，不属于“策略增强器”
+- `未来候选增强（当前默认不进正式行为路径）`
+  - `continuation_policy_v1`
+  - `entry_threshold`
+  - `take_profit_ladder`
+  - `reserve_release_extra_gross_exposure_by_risk`
+  - `exposure_entry_score_curve_by_risk`
+  - `bayes posterior / bayes_kelly_sizing_overlay_v0`
+  - `learning_intent_successor target owner / successor urgency`
+- 当前硬口径：
+  - 第一版 `light formal` 不是“保留一批增强，再慢慢删”；
+  - 而是先把正式基线收窄到预算、硬风控、执行约束；
+  - 所有会改变 `raw` 策略表达的增强项，默认先放到 `diagnostics / shadow / compare`，以后逐项单独申请回正式。
+- 人话：
+  - 先保住 `raw` 会赚钱这件事；
+  - 再逐项证明哪个补充真的有益；
+  - 不是先把补充都留下，再希望它们“刚好别伤害 alpha”。
+
+### 4.1B 什么才算“有益补充”
 
 - `light formal` 不是“凡是能让计划更像人工直觉就都可以保留”。
 - 只有同时满足下面 4 条，才算对 `raw` 的有益补充：
@@ -493,12 +600,20 @@
        - 过早止盈/过早减仓
      - 不能只因为“看起来更稳”就保留
 
-- 当前唯一可以继续保留、且业务语义相对清楚的“正向补充”类型是：
-  - `已签字的正式续航/止盈节奏`
-  - 但边界必须再强调：
-    - 只允许 `少卖一点 / 晚卖一点`
+- 当前默认不把任何“策略性正向补充”留在正式行为路径。
+- 更准确的当前状态是：
+  - `idle_cash_deployment`
+    - 仍可作为预算/执行放松器保留；
+    - 但它不属于策略正向补充，只属于“已有买入意图时，今天最多推进多少”
+  - `continuation_policy_v1`
+    - 当前只保留 diagnostics/readback；
+    - 不属于“已经确认可正式保留”的行为
+- 如果未来要恢复第一类策略性正向补充，当前最值得单独评估的才是：
+  - `已持仓标的` 上的 `少卖一点 / 晚卖一点`
+  - 但恢复前必须继续满足：
     - 不允许 `多买一点 / 新开一只 / 提高仓位上限`
     - 不得覆盖显式 `sell`、`stop_loss`、`risk_hard_limits`
+    - 必须先有单独 compare 证据证明它没有系统性卖飞或反向放大风险
 
 - `trader 预算分配` 也必须按“限额器”理解：
   - 它负责回答“每个 trader 今天最多能动多少资金”
@@ -507,6 +622,203 @@
 - `执行约束` 也必须按“排程器”理解：
   - 它负责回答“今天先推进多少、哪些订单今天不能下”
   - 不负责回答“这只票值不值得继续拿、今天应不应该新增”
+
+### 4.1C 保留责任边界总表（实施时按这张表收口）
+
+- 这一节只回答一个问题：
+  - `light formal` 保留下来的每一层，到底能改什么、绝对不能改什么。
+- 如果后续实现、测试、UI 读法与这张表冲突，以这张表为准回收职责。
+
+- `RAW RL`
+  - 输入：
+    - 候选股票事实、训练产物、席位上下文、已有持仓上下文
+  - 允许输出：
+    - 选股结果
+    - 买卖方向
+    - 相对目标仓位意图
+    - 持有 / 退出 / 续航的主判断
+  - 禁止下游改成：
+    - 新的策略方向拥有者
+    - 被账户层统一重写后的“伪 raw”
+
+- `Trader 预算分配层`
+  - 当前对应：
+    - `team_seat_budget / seat_state_snapshot / team_account_exposure`
+  - 只允许回答：
+    - `stable / trend / opportunistic / explorer` 今天各自最多能动多少资金
+    - 账户层今天最多允许到多少总暴露
+  - 允许做的事：
+    - 限额
+    - 压降
+    - 禁开仓
+    - 卖出优先
+  - 禁止做的事：
+    - 重新判断哪只票更值得买
+    - 把 A trader 的想法改写成 B trader 的想法
+    - 因为“现金闲置”就新增股票或抬高单票 target
+
+- `TradingPolicy`
+  - 当前目标职责：
+    - 账户层硬风控
+    - 预算/暴露硬裁剪
+    - 已签字规则下的旧仓续持或止损执行
+  - 允许写的字段变化：
+    - 对 `raw` 当天已给出的 symbol，`target_position` 只能 `不变 / 下调 / 清零`
+    - 允许“旧仓续持”的唯一前提是：
+      - 上游当天没有给出退出目标
+      - 且该 symbol 是 `账户里原本已持有、但当天 raw 没再显式写出来的旧仓`
+      - 且没有显式 `sell / stop_loss / risk_hard_limits`
+    - 这条旧仓续持只允许恢复“原本已持有的旧仓目标”，不得借此新增新票或放大新票
+  - 允许保留的正式行为：
+    - `stop_loss`
+    - `max_position_size_cap`
+    - `target_gross_exposure` 等硬预算裁剪
+    - `idle_cash_deployment` 仅作为 `turnover relax`
+  - 禁止保留的正式行为：
+    - 因为账户层统一规则给新票开仓
+    - 因为“现金多 / 分数好 / 看起来更稳”抬高总暴露
+    - 通用账户层止盈卖赢规则
+    - 对不同 trader 做统一二次择时
+
+- `PositionSizing`
+  - 当前目标职责：
+    - 单票 cap
+    - 市场状态 cap
+    - shrink
+    - fail-closed
+  - 允许写的字段变化：
+    - `target_position` 只能 `不变 / 下调 / 清零`
+  - 禁止写的字段变化：
+    - 不得把 `raw` 的目标往上放大
+    - 不得成为新的 `target owner`
+    - 不得借 `Bayes/Kelly` 名义恢复正式加仓
+  - 当前研究态能力：
+    - `bayes_kelly / bayes_kelly_sizing_overlay_v0 / learning_intent_successor_v1`
+    - 允许保留 compare / diagnostics / shadow
+    - 不得静默接回正式默认
+
+- `RebalanceScheduler`
+  - 当前目标职责：
+    - 把“最终目标仓位”翻译成“今天先推进多少”
+    - 做日内节奏控制
+  - 允许写的字段变化：
+    - `scheduled_target_today`
+    - 以及执行节奏相关 diagnostics
+  - 禁止写的字段变化：
+    - 不得拥有 `target_position`
+    - 不得重写方向
+    - 不得按 trader 风格再次缩放正式 target
+  - 当前正式口径：
+    - 默认主路径是 `static_urgency_v1`
+    - `learning_intent_successor_v1` 只保留隔离 compare / diagnostics
+    - 2026-06-04 收口补充：
+      - `learning_intent_independent_producer_shadow_v1` 里的 trader-style profile 只允许改 shadow urgency
+      - 不再改写 candidate target，也不再借 shadow sample 继续把执行层目标塑形成另一套 target 脑
+
+- `OrderBuilder`
+  - 当前目标职责：
+    - 一手约束
+    - 现金检查
+    - 卖先买后
+    - 不可执行订单过滤
+  - 禁止做的事：
+    - 新增交易意图
+    - 回写策略判断
+    - 替上游决定“今天其实不该买 / 应该多买”
+
+- 对“是否有益补充”的最终裁定标准，再压缩成一句话：
+  - `只有当某层只是限制风险、限制预算、限制执行，而不重写 raw 的选股/方向/目标拥有权时，才算有益补充。`
+
+### 4.1C.1 三条实施红线（给新人防误读）
+
+- 为避免后续实现又把 `light formal` 接回“第二策略脑”，这里把最容易混淆的地方再压成 3 条单调性红线：
+  1. `显式 zero` 和 `missing signal` 不是一回事
+     - 若 `raw` 当天对某只票显式给出 `target_position=0`，formal 不得再把它续持回正仓位
+     - 只有当 `raw` 当天根本没有再写这只旧仓，且账户里本来就持有、也没有显式卖出/止损/硬风控时，`TradingPolicy` 才允许做 `carry-forward`
+  2. formal 允许的“抬高”只限旧仓续持到底座，不得创造新增暴露
+     - 对 `raw` 当天已显式给出的 symbol，formal 只允许 `不变 / 下调 / 清零`
+     - 对 `raw` 当天未显式给出的旧仓 symbol，若触发 `carry-forward`，formal 最多只能恢复到 `当前已持有仓位`
+     - 不允许超过 `current_weight`
+     - 不允许借 `idle_cash_deployment / Bayes / successor / trader-style profile` 把任何 symbol 的正式 `target_position` 往上放大
+  3. Scheduler 只改 `scheduled_target_today`，不改 `final_target_position`
+     - `RebalanceScheduler` 负责的是“今天先推进多少”
+     - 不负责“最终应该持有多少”
+     - 即使研究链显式打开 `learning_intent_successor_v1`，它也只能在隔离 compare 里改 urgency，不得接管正式 target owner
+
+- 人话：
+  - 旧仓续持是兼容桥，不是账户层另起一个买入脑；
+  - 仓位层和调度层都只能往“更保守、更可执行”收，不能把 raw 已经放弃的想法又偷偷加回来。
+
+### 4.1D 2026-06-04 边界复核结论（按当前代码/契约/页面读法）
+
+- 结论：
+  - 当前 `fix-downstream-1` 保留的责任边界，主方向已经清晰，且基本合理；
+  - 它已经明显比旧 `heavy formal` 更接近“保留 raw 赚钱能力，只做有益补充”；
+- 但还剩 3 个容易被未来误接回正式主链的灰点，需要继续在实施时盯住。
+
+- 已清晰、且应继续坚持的主边界：
+  - `RAW RL`
+    - 继续拥有：
+      - 选股
+      - 买卖方向
+      - 相对目标仓位主表达
+      - 主退出 / 主续航判断
+  - `TradingPolicy`
+    - 当前更接近：
+      - 总暴露硬上限
+      - 买卖换手预算
+      - 止损 / 单票上限 / 无退出信号旧仓续持
+    - 这层当前更像“账户层约束器”，不再像“第二个选股脑”
+  - `PositionSizing`
+    - 当前正式边界已经相对干净：
+      - `target_owner_effective=upstream_target_position`
+      - `behavior_scope_effective=cap_shrink_fail_closed_only`
+    - 这正是 light formal 里最关键的一刀，因为它阻断了：
+      - successor target owner handoff
+      - posterior / overlay 正式放大仓位
+  - `RebalanceScheduler`
+    - 当前正式默认主路径已经回到 `static_urgency_v1`
+    - 这意味着正式主链不再长期依赖 candidate urgency 做半发布推进
+
+- 为什么说“已经更有利于保住 raw 优势”：
+  - 最新 2 年主证据里：
+    - `raw total_return = +33.42%`
+    - `formal total_return = +23.52%`
+    - `raw max_drawdown = -18.63%`
+    - `formal max_drawdown = -19.58%`
+  - 因此当前设计目标不是“再造一个更聪明的 formal”，而是：
+    - 不让 downstream 再把 `raw` 的 alpha 大面积二次改写掉
+    - 只保留真钱系统确实需要的预算、风控、执行约束
+  - 从这个目标看，当前边界收口方向是对的。
+
+- 仍需明确盯住的 3 个灰点：
+  - 灰点 1：`TradingPolicy` 的 `carry-forward`
+    - 当前它仍是 formal 中少数可能出现“表面上 target 被抬高”的路径；
+    - 但它的业务语义应严格限定为：
+      - `上游今天没有退出目标`
+      - `该 symbol 是账户已有旧仓，而不是 formal 新造出来的新票`
+      - `当前已有旧仓`
+      - `账户层允许暂时续持`
+    - 它绝不能重新滑回：
+      - 因为现金多，所以替 raw 新开仓
+      - 因为账户层更看好，所以把 raw 的新买入目标再抬高
+  - 灰点 2：`RebalanceScheduler` / candidate sample 里还保留 trader-style profile
+    - 当前它主要留在 shadow / readonly candidate sample / compare 语义里；
+    - 这在研究链可以保留；
+    - 但正式主链绝不能再把这套 `target_scale / target_cap / urgency_scale` 接回默认执行口径。
+  - 灰点 3：`market_regime_position_overlay_4state_candidate_v1` 的名字仍然容易让新人误会
+    - 当前代码/契约里，它已经不是另一套正式仓位脑；
+    - 它只是历史/隔离 compare 兼容别名，实际仍使用与正式 `market_regime_position_overlay_v1` 一致的 split-only 四档 cap；
+    - 但名字里仍带 `candidate_v1`，很容易被误读成“正式还有一条候选主路径”；
+    - 因此实施、UI、人话文案里都不应把它列成正式可选模式，只应在研究/隔离 compare 语境下提到。
+
+- 当前最终判断：
+  - 这套边界是合理的；
+  - 它不是“把 formal 全删掉”，而是把 formal 压回正确位置；
+  - 它有较大概率保住更多 `raw` 收益能力；
+  - 但还不能宣称“已经完全无脑安全”，因为：
+    - `carry-forward` 仍需持续防误用；
+    - candidate trader-style / successor 相关残留仍需继续隔离，不能回正式默认。
 
 ### 4.2 不应继续由 heavy formal 主导的职责
 
@@ -548,6 +860,10 @@
     - 应收窄：
       - 把 `learning_intent_successor` 当成新的 target owner 的行为
       - 非必要的 target 语义重写
+      - 任何 `boost_by_high_posterior / scale_up` 一类“往上放大 raw target”的正式行为
+    - 当前目标读法：
+      - 正式只允许 `cap / shrink / fail-closed`
+      - `Bayes posterior / overlay` 先只留研究、对比、只读证据
   - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_rebalance_scheduler.py`
     - 应保留：
       - `max_trade_fraction_per_day`
@@ -555,6 +871,10 @@
     - 应收窄：
       - `_LEARNING_INTENT_TRADER_STYLE_PROFILES`
       - 执行层里按 trader 再次缩放 `target/urgency` 的行为
+    - 当前目标读法：
+      - 正式长期应只保留 1 条稳定主路径
+      - 在 successor 证据覆盖率未做到稳定、单一、100% 可读前，正式默认主路径回到 `static_urgency_v1`
+      - successor urgency 保留为影子/只读候选，不再半发布常驻正式主路径
 - `有条件保留（必须写清正式边界，否则继续降级）`
   - `trading_policy_service.py` 中的 `idle_cash_deployment`
     - 只允许作为 `日内买入换手上限放松器`
@@ -567,12 +887,13 @@
       - 它可以决定“今天把已有想买的票多推进一点”，
       - 不能决定“今天应该因为现金多而额外更看多”
   - `trading_policy_service.py` 中的 `continuation_policy_v1`
-    - 只允许保留 `take_profit_slowdown_only`
-    - 不允许升级成：
-      - 新开仓
-      - 加仓
-      - 提高仓位上限
-      - 覆盖显式卖出/止损/硬风控
+    - 当前默认不保留正式行为
+    - 只允许保留 diagnostics/readback
+    - 若未来要重回正式行为，必须单独立项并先证明：
+      - 只作用于已持仓
+      - 只做 `take_profit_slowdown_only`
+      - 不升级成新开仓、加仓、提仓位上限
+      - 不覆盖显式卖出/止损/硬风控
 - `待证据审计后决定保留还是降级`
   - `trading_policy_service.py` 中的 `entry_threshold`
     - 当前更像“统一二次入场裁决”，不是纯预算/执行约束
@@ -613,6 +934,12 @@
     - 硬风控导致的压降/清零
     - 已明确签字的正式退出纪律
     - 预算/暴露上限导致的硬裁剪
+  - 当前原因码读法也要同步收口：
+    - 正式常见路径应优先落到专用原因码
+    - `trading_policy_target_reduced / trading_policy_target_raised` 只保留兼容尾巴
+    - 人话：
+      - 新边界下，正式层不该再靠“泛化上调/下调”解释大多数改写；
+      - 能说清是止损、单票上限、总暴露上限、买预算、卖预算，就必须直接说清
   - 不应继续保留的 target rewrite：
     - 非极端日的大面积账户级重写
     - 用 policy 代替 trader/RL 判断“该不该继续拿、该不该买更多”
@@ -670,10 +997,14 @@
     - 先想办法把 `learning_intent_successor_v1` 强行补齐成正式 target owner
   - 当前更优决策是：
     - 让 PositionSizing 退回“仓位上限 / 波动率 cap / 市场状态 cap”的纯仓位层；
-    - 不再让它承担新的 target 所有权迁移。
+    - 不再让它承担新的 target 所有权迁移；
+    - 正式层进一步明确成：
+      - 允许 `cap / shrink / fail-closed`
+      - 不允许 `boost / scale_up / target owner handoff`
   - 结论：
     - `learning_intent_successor_v1` 作为正式 target owner 不修主线、降级；
-    - `PositionSizing` 作为 cap layer 保留并修稳。
+    - `PositionSizing` 作为 cap layer 保留并修稳；
+    - `bayes_kelly / overlay` 若要继续存在，先放研究链，不再靠“也许能小幅放大”挂在正式语义里。
 
 - `C. RebalanceScheduler 大量 fallback`
   - 当前判断：`fallback 本身不是罪，问题是正式主路径不该长期依赖 fallback；要么修成单主路径，要么降级`
@@ -694,6 +1025,9 @@
   - 当前推荐：
     - 短中期先用单一、稳定的执行节奏主路径；
     - 不让 scheduler 再承担“候选行为半发布”的复杂状态机。
+  - 补充钉死：
+    - `_LEARNING_INTENT_TRADER_STYLE_PROFILES` 不应继续作为正式 target/urgency 二次塑形器
+    - 如果仍保留，只能留在影子样本或 diagnostics，不能继续定义正式执行语义
 
 - `D. 不同 trader 被账户层双向重写`
   - 当前判断：`不合理，必须改`
@@ -894,6 +1228,10 @@
   - 已补 `compare_only` 续跑能力，失败后可复用已有 `round1/round2` 产物
 - 当前统一入口：
   - `tools/run_raw_intent_vs_formal_long_window_compare.py`
+  - `tools/run_light_formal_vs_raw_compare_standard.py`
+    - 人话：以后做 `light formal vs raw` 两路长窗对比，优先走这个标准包装入口；它会统一 sandbox 目录命名、固定 `snapshot_aligned` 主口径，并在 compare 完成后自动补一份约束归因摘要。
+  - `tools/diagnostics/build_light_formal_vs_raw_compare_attribution.py`
+    - 人话：给已有 compare sandbox 事后补“约束归因 + carry-forward 年龄分布”只读摘要；默认产物名是 `light_formal_vs_raw_compare_attribution_last.json`
 
 ### 8.2 P1 2 年主证据完成
 
@@ -920,7 +1258,7 @@
 
 ### 8.4 P2.5 编码前强制前置项
 
-- 状态：`已完成首版，待执行现实性补充审计`
+- 状态：`核心前置已完成；执行现实性补充审计待补；已在用户明确同意下先行推进 P3-PR1 窄刀编码`
 - 这是正式进入 P3 之前必须完成的前置层，不允许跳过
 - 当前已交付的 4 份结果：
   1. `多市场状态分层结论`
@@ -929,15 +1267,19 @@
   4. `downstream 模块保留/减重/降级清单`
 - 当前仍需补的第 5 份结果：
   5. `执行现实性补充审计摘要`
-- 至少满足以下条件后，才允许进入 P3：
+- 原始门槛读法仍保留，供后续新人理解为什么当初不能直接大改：
   - 能说明 `raw` 的主要超额收益来自哪些状态；
   - 能说明哪些保护在极端期确实有价值、不能动；
   - 能指出至少 1 个“减掉后最可能高收益、且职责边界清楚”的具体行为抓手；
   - 能说清这次改动碰到的真实文件和测试，而不是停留在抽象口号。
+- 当前实际执行口径更新为：
+  - 上述 4 条已基本满足首版要求；
+  - 因此允许按“每次只砍一刀、每刀都补测试与文档”的方式进入 `P3-PR1`；
+  - 但 `执行现实性补充审计` 仍需补齐，作为后续 `P3-PR2 / P3-PR3` 收口前的现实边界说明。
 
 ### 8.5 P3 正式主链减重迁移
 
-- 状态：`前置条件未满足，暂不开始`
+- 状态：`已开始；P3-PR1 已完成 6 刀，P3-PR2 待开始，P3-PR3 已完成首刀`
 - 实施顺序建议：
   1. 先收口 `trading_policy_service` 的策略性改写边界
   2. 再收口 `position_sizing / execution` 里非必要的策略性改写
@@ -967,6 +1309,8 @@
   - 目标：
     - 保留 `kelly_cap_only / volatility cap / market-regime cap`
     - 停止把 `learning_intent_successor_v1` 当成正式 target owner
+    - 正式只允许 `cap / shrink / fail-closed`，不再允许 `boost / scale_up`
+    - `bayes_kelly / bayes_kelly_sizing_overlay_v0` 只有隔离 compare / diagnostics 显式放行时才允许改候选 target；正式主链默认拦住并 fail-closed
   - 同步要求：
     - 改 `trading_plan_generation_service_position_sizing.py`
     - 补 position sizing 单测
@@ -986,6 +1330,7 @@
     - 同步 evaluation entrypoints / docs 说明 fallback 的最终处理
   - 完成标准：
     - 正式计划不再长期依赖 `fallback_to_static_urgency_v1_*` 作为常态
+    - `_LEARNING_INTENT_TRADER_STYLE_PROFILES` 不再承担正式执行语义
 
 - `P3-PR4：清理影子/兼容残留`
   - 目标：
@@ -1150,14 +1495,42 @@
 - `[已完成]` `P3-PR1` 第三刀：`reserve_release_extra_gross_exposure_by_risk` 退出正式行为路径，只保留 diagnostics/readback
 - `[已完成]` `P3-PR1` 第四刀：`entry_threshold` 退出正式阻断行为，只保留 diagnostics/readback，正式不再把 upstream 新买入直接清零
 - `[已完成]` `P3-PR1` 第五刀：`take_profit_ladder` 退出正式行为路径，只保留 diagnostics/readback，正式不再用统一账户层规则提前卖赢家
-- `[待完成]` 补一版“离线 compare 已覆盖的执行成本 / 尚未覆盖的 live execution 风险”短审计
+- `[已完成]` `P3-PR1` 第六刀：`continuation_policy_v1` 同步退回 diagnostics/readback，当前不再作为正式默认行为保留项
+- `[已完成]` `P3-PR3` 首刀：正式 `rebalance_scheduler` default mainline 已回到 `static_urgency_v1(enforce)`，`learning_intent_successor_v1` 明确降级为隔离 compare / diagnostics 候选
+- `[已完成]` 补 formal default 静态调度回归测试：订单层默认读法若被改回 successor，将被 `test_trading_plan_order_builder.py` 直接拦住
+- `[已完成]` 补“离线 compare 已覆盖的执行成本 / 尚未覆盖的 live execution 风险”短审计，并已写回本文 `2.1A`
 - `[已完成]` 输出现有 downstream 模块的保留/减重/降级首版清单
 - `[已完成]` 设计并补齐 `light formal boundary guard` 首版测试（已覆盖 exposure curve 退役、显式 zero-target 不得被续持、reserve_release 不得抬高正式仓位）
 - `[已完成]` 明确 `idle_cash_deployment` 的正式边界只剩“turnover relax”，不得再抬高正式 target exposure
 - `[已完成]` 审计 `entry_threshold` 属于第二次入场裁决，并已降级为 diagnostics-only
 - `[已完成]` 审计通用 `take_profit_ladder` 属于账户层统一卖赢规则，并已降级为 diagnostics-only
-- `[待完成]` 依据分层证据决定哪些 `TradingPolicy` 行为降级为 shadow 或删除
-- `[待完成]` 同步 README / PROJECT_CONTRACTS / evaluation entrypoints 的新口径
+- `[已完成]` 页面/UI/系统工具读板里，`learning_intent_successor_v1` 已改成“候选/只读/隔离对照”口径，不再伪装成正式默认来源
+- `[已完成]` `TradingPolicy` 对“无退出信号的旧仓续持”已补专用留痕：`trading_policy_hold_carry_forward_without_exit_signal`，避免与通用 `target_raised` 混读
+- `[已完成]` `TradingPolicy` 的 missing-signal carry-forward 现已收口为“软底座”：当账户总暴露吃紧且当天有明确 raw 目标时，旧仓续持必须先给显式目标让路，避免长期形成 `raw=0, formal>0` 的挤占
+- `[已完成]` `TradingPolicy` 已新增 3 个正式专用原因码并同步 UI 人话映射：`trading_policy_target_gross_exposure_cap`、`trading_policy_turnover_buy_budget_cap`、`trading_policy_turnover_sell_budget_cap`
+- `[已完成]` `TradingPolicy` diagnostics 已显式落盘 `gross_exposure_capped_symbols / turnover_buy_budget_capped_symbols / turnover_sell_budget_capped_symbols`，方便后续区分“总暴露硬裁剪”与“买卖换手预算压缩”
+- `[已完成]` `TradingPolicy` 的总暴露硬上限已收口为“中性限额器”：先保留已签字卖出/减仓，再按比例压缩买入增量；若卖后底座仍超限，则统一比例缩仓；不再按 `policy_entry_score` 排名挑票先砍
+- `[已完成]` `TradingPolicy` 对 missing-signal carry-forward 行的 `override_reason` 基准已改成“当前持仓”而不是 `policy_original_target_position=0`，避免旧仓被止损/单票上限压缩时误读成 generic `target_raised`
+- `[已完成]` 已补 carry-forward + stop_loss / carry-forward + max_position_cap 两个回归测试，保护“旧仓续持但被正式保护性裁剪”场景
+- `[已完成]` `TradingPolicy` 已停止在新计划里新写 generic `trading_policy_target_reduced / trading_policy_target_raised`；若仍有正式改写落不到既定原因码，现改写为 `trading_policy_reason_unclassified_reduced / raised` 并在 diagnostics 留痕待审计
+- `[已完成]` `TradingPolicy` 若最终改写了 `target_position`，现在也会同步改写最终 `override_reason` 为对应的正式 policy 原因码，不再沿用上游旧原因导致读板误判
+- `[已完成]` `TradingPolicy` 已补 carry-forward symbol 级 diagnostics 汇总；`idle_cash_deployment` 在“根本没有上游买入意图”时，也改为显式写 `reason=no_upstream_buy_intent`，避免把“没想买”误读成“买入预算已足够”
+- `[已完成]` 已按 `4.1C.1` 三条实施红线补回归保护：`carry-forward` 只能恢复到底座当前持仓，不得高于 `current_weight`；`RebalanceScheduler` 即使在 successor 隔离行为路径中也只能改 `scheduled_target_today`，不得改写 `final_target_position`
+- `[已完成]` `PositionSizing` 已新增 `formal_boundary` 读板字段，明确 `target_owner_effective=upstream_target_position`、`behavior_scope_effective=cap_shrink_fail_closed_only`，并在 successor 候选路径显式写 `successor_target_candidate_used_for_behavior=false`
+- `[已完成]` `PositionSizing` 的 `bayes_kelly / bayes_kelly_sizing_overlay_v0` 候选行为现已要求显式 `position_sizing_candidate_behavior_allowed_override=true` 才能真正改候选 target；正式主链若误请求会 fail-closed 回到 `kelly_cap_only`
+- `[已完成]` `PositionSizing` 的 `market_regime_position_overlay_4state_candidate_v1` 现已收口为“隔离 compare 专用兼容别名”：正式主链若误请求，会显式回退到 `market_regime_position_overlay_v1`；只有显式 research/compare 放行时才保留 candidate mode 读法
+- `[已完成]` `learning_intent_independent_producer_shadow_v1` 的 trader-style profile 已收口为 `urgency_shadow_only`；不再改写 candidate target，并已补回归测试保护
+- `[已完成]` `RebalanceScheduler` 的 `learning_intent_successor_v1` 现已要求显式 `rebalance_scheduler_candidate_behavior_allowed_override=true` 才允许在隔离 compare / diagnostics 中真正生效；正式主链若误请求，会显式阻断并回退到 `static_urgency_v1`
+- `[已完成]` `continuation_policy_v1` 在 `README / PROJECT_CONTRACTS` 中已统一收口为 diagnostics-only 候选证据口径，不再同时写成“当前正式行为生效”与“formal_use_allowed=false”
+- `[已完成]` `continuation_shadow_v1` 顶层兼容别名已停止在新计划 diagnostics 中双写；交易计划页仍保留对历史计划的 fallback 读取，单票 `*_shadow` 旧字段暂继续兼容
+- `[已完成]` `formal_evidence_summary_payload / formal_evidence_summary_layers` 已同步 light formal 新边界：不再把 successor 候选字段写成当前正式默认行为源，并已补 `test_formal_evidence_summary_service.py` 回归保护
+- `[已完成]` 已补 `raw_intent_preservation_tests` 首版高层回归：保护 TradingPolicy / PositionSizing / RebalanceScheduler 不得把 raw 正式表达 silently 改写成第二策略脑
+- `[已完成]` 已补 `downstream_module_inventory_guard`：保护 fix-downstream-1 的真实模块清单与“正式唯一主链入口”约束，避免后续再长出第二套 formal mainline
+- `[已完成]` `RebalanceScheduler` 的 `target_position_source` 已收口为“上游已治理后的安全目标”读法；即使显式请求 `learning_intent_successor_v1`，successor 也只再负责 urgency，不再伪装成正式 target owner
+- `[已完成]` 已依据当前 2 年主证据 + 分层结论完成 `TradingPolicy` 保留/降级决策，并补 inventory guard：正式保留 `stop_loss / max_position_size_cap / target_gross_exposure / turnover budgets / idle_cash_deployment(turnover relax only)`；`entry_threshold / take_profit_ladder / continuation_policy_v1 / reserve_release_extra_gross_exposure_by_risk / exposure_entry_score_curve_by_risk` 均已明确退回 diagnostics/shadow/readback 口径
+- `[已完成]` 同步 `README / PROJECT_CONTRACTS / docs/howto/evaluation_entrypoints.md` 的 light formal / 正式默认主路径读法
+- `[已完成]` 完成一轮基于新主链的隔离 smoke compare：`temp/fix_downstream_1/compare_20260525_20260602_smoke_audit/` 已完整产出；短窗 `2026-05-25 -> 2026-06-02` 中，`raw=0, formal>0` 样本均来自 `policy_hold_carry_forward` 旧仓续持，未见 formal 新造新票；但该 6 日短窗里 `formal total_return` 略高于 `raw`，因此它只能证明“当前主链可完整回放、未看到明显新第二策略脑”，不能单独替代更长窗口的 RAW 优势保真验证
+- `[已完成]` 完成一轮更有代表性的隔离 compare 审计：`temp/fix_downstream_1/compare_20260302_20260602_audit/` 已完整产出；在 `2026-03-02 -> 2026-06-02` 的 62 个计划日窗口里，`formal total_return = +10.33%`、`raw total_return = +5.63%`、`formal max_drawdown = -8.11%`、`raw max_drawdown = -11.84%`。当前 `raw=0, formal>0` 样本合计 `81` 条，全部来自 `policy_hold_carry_forward` 旧仓续持，`non_carry_forward_cases = 0`；正式改写原因只落在 `trading_policy_target_gross_exposure_cap=77` 与 `trading_policy_stop_loss_enforced=4`。这轮结果可证明：新主链下未重新长出 formal 新造新票/新方向的第二策略脑；近期弱市窗口里 formal 的收益与回撤改善来自方案允许保留的 light-formal 约束，而不是已退役的账户层第二次策略判断
 
 ## 11.1 当前最高收益优先项
 

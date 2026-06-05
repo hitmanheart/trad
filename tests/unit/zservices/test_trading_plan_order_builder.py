@@ -23,6 +23,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
         max_position_size=0.4,
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
+        position_sizing_candidate_behavior_allowed_override=True,
     )
     signals = {
         "000001.SZ": {
@@ -113,7 +114,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert sizing_diag["inputs"]["mode_policy_age_days_vs_as_of"] == 0
     assert sizing_diag["inputs"]["posterior_age_days_vs_as_of"] == 0
     assert sizing_diag["inputs"]["calibration_age_days_vs_as_of"] == 0
-    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.21) < 1e-9
+    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.20) < 1e-9
     assert sized_signals["000001.SZ"]["reward"] == signals["000001.SZ"]["reward"]
     assert sized_signals["000001.SZ"]["observation"] == signals["000001.SZ"]["observation"]
     assert sized_signals["000001.SZ"]["action_space"] == signals["000001.SZ"]["action_space"]
@@ -147,15 +148,13 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert orders[0]["symbol"] == "000001.SZ"
     assert orders[0]["action"] == "buy"
     assert int(orders[0]["quantity"]) > 0
-    assert int(orders[0]["quantity"]) > int(baseline_orders[0]["quantity"])
-    assert float(orders[0]["value"]) > float(baseline_orders[0]["value"])
-    assert int(orders[0]["quantity"]) - int(baseline_orders[0]["quantity"]) == 100
-    assert abs(float(orders[0]["value"]) - float(baseline_orders[0]["value"]) - 1000.0) < 1e-9
+    assert int(orders[0]["quantity"]) == int(baseline_orders[0]["quantity"])
+    assert float(orders[0]["value"]) == float(baseline_orders[0]["value"])
     baseline_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(baseline_orders[0]["quantity"])
     sized_planned_shares = float(current_shares_by_symbol["000001.SZ"]) + float(orders[0]["quantity"])
     assert baseline_planned_shares == 2200.0
-    assert sized_planned_shares == 2300.0
-    assert sized_planned_shares > baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
+    assert sized_planned_shares == 2200.0
+    assert sized_planned_shares == baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
 
 
 def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) -> None:
@@ -170,6 +169,7 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
         max_position_size=0.4,
         enable_offline_eval_weights=False,
         enable_local_market_data_preflight=False,
+        position_sizing_candidate_behavior_allowed_override=True,
     )
     signals = {
         "000001.SZ": {
@@ -239,7 +239,7 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
     assert sizing_diag["bayes_gate"]["selected_horizon_days"] == 20
     edge = sizing_diag["per_symbol"]["000001.SZ"]["bayes_edge"]
     assert edge["horizon_days"] == 20
-    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.21) < 1e-9
+    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.20) < 1e-9
 
 
 def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
@@ -364,6 +364,60 @@ def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> N
     assert int(diag.get("auto_sell_added") or 0) == 0
     assert int(diag.get("auto_sell_skipped_unmentioned_holdings") or 0) == 1
     assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
+
+
+def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    cfg = m.TradingPlanGenerationConfig(
+        total_value_default=100_000.0,
+        max_position_size=0.4,
+        enable_offline_eval_weights=False,
+        enable_local_market_data_preflight=False,
+    )
+    orders, diag = m._build_executable_orders_from_signals(
+        as_of_date="2026-06-04",
+        cfg=cfg,
+        portfolio={"cash": 100_000.0, "total_value": 100_000.0},
+        shares_by_symbol={},
+        signals={
+            "000001.SZ": {
+                "target_position": 0.2,
+                "policy_entry_score": 1.0,
+                "team_score": 1.0,
+                "owner_trader": "trend",
+                "seat_id": "trend",
+            }
+        },
+        seat_state_snapshot={
+            "seats": {
+                "trend": {
+                    "owner_trader": "trend",
+                    "status": "active",
+                    "approved_buying_power": 100_000.0,
+                    "deployable_cash": 100_000.0,
+                    "reserved_cash": 0.0,
+                }
+            }
+        },
+        enable_rebalance=True,
+    )
+
+    sched = diag.get("rebalance_scheduler") if isinstance(diag.get("rebalance_scheduler"), dict) else {}
+    row = (sched.get("per_symbol") or {}).get("000001.SZ") if isinstance(sched.get("per_symbol"), dict) else {}
+
+    assert sched.get("mode_requested") == "static_urgency_v1"
+    assert sched.get("mode_effective") == "static_urgency_v1"
+    assert sched.get("apply_mode_effective") == "enforce"
+    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
+    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.1) < 1e-9
+    assert len(orders) == 1
+    assert orders[0]["symbol"] == "000001.SZ"
+    assert orders[0]["action"] == "buy"
+    assert int(orders[0]["quantity"]) == 1000
 
 
 def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch) -> None:

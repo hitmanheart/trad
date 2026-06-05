@@ -298,7 +298,7 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
     assert func("exit_policy.unknown", "fallback") == "fallback"
 
 
-def test_trading_plan_market_regime_position_overlay_is_default_position_sizing_source() -> None:
+def test_trading_plan_market_regime_position_overlay_and_static_rebalance_are_formal_defaults() -> None:
     from config.unified_config_v2 import get_config_value
 
     assert (
@@ -308,7 +308,7 @@ def test_trading_plan_market_regime_position_overlay_is_default_position_sizing_
     assert get_config_value("trading_plan_generation.position_sizing.apply_mode_requested") == "enforce"
     assert (
         get_config_value("trading_plan_generation.rebalance_scheduler.mode_requested")
-        == "learning_intent_successor_v1"
+        == "static_urgency_v1"
     )
     assert get_config_value("trading_plan_generation.rebalance_scheduler.apply_mode_requested") == "enforce"
     assert get_config_value("trading_plan_generation.exit_policy.apply_mode_requested") == "enforce"

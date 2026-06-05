@@ -49,6 +49,72 @@ def _normalize_pandera_strictness(strictness: str | None) -> str:
     return _PANDERA_WARNING_ONLY
 
 
+def _safe_float_for_snapshot_seed(value: Any) -> float:
+    try:
+        if value in {None, ""}:
+            return 0.0
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+def _snapshot_has_positive_positions(snapshot: dict[str, Any]) -> bool:
+    positions = snapshot.get("positions") if isinstance(snapshot.get("positions"), dict) else {}
+    for row in positions.values():
+        if isinstance(row, dict):
+            qty = max(
+                _safe_float_for_snapshot_seed(row.get("shares")),
+                _safe_float_for_snapshot_seed(row.get("shares_total")),
+            )
+        else:
+            qty = _safe_float_for_snapshot_seed(row)
+        if qty > 0.0:
+            return True
+    return False
+
+
+def _resolve_initial_snapshot_ignore_reason(
+    *,
+    snapshot: dict[str, Any] | None,
+    epoch: dict[str, Any] | None,
+) -> str | None:
+    if not isinstance(snapshot, dict) or not snapshot:
+        return None
+
+    cash = _safe_float_for_snapshot_seed(snapshot.get("cash"))
+    total_value = _safe_float_for_snapshot_seed(snapshot.get("current_portfolio_value"))
+    if cash > 0.0 or total_value > 0.0 or _snapshot_has_positive_positions(snapshot):
+        return None
+
+    evidence = snapshot.get("evidence") if isinstance(snapshot.get("evidence"), dict) else {}
+    seat_symbols = (
+        evidence.get("seat_holdings_symbols")
+        if isinstance(evidence.get("seat_holdings_symbols"), list)
+        else []
+    )
+    if seat_symbols:
+        return "zero_seed_conflicts_with_seat_holdings_evidence"
+
+    epoch_initial_capital = _safe_float_for_snapshot_seed((epoch or {}).get("initial_capital"))
+    if epoch_initial_capital > 0.0:
+        return "zero_seed_conflicts_with_positive_epoch_initial_capital"
+
+    return None
+
+
+def _is_official_team_paper_replay(*, plan_root: Path, trader_type: str) -> bool:
+    trader = str(trader_type or "").strip().lower() or "default"
+    if trader != "default":
+        return False
+    try:
+        normalized_plan_root = str(Path(plan_root).resolve(strict=False)).replace("\\", "/")
+        official_plan_root = str((Path("reports") / "trader_plans").resolve(strict=False)).replace("\\", "/")
+    except (OSError, RuntimeError, TypeError, ValueError):
+        normalized_plan_root = str(Path(plan_root)).replace("\\", "/")
+        official_plan_root = str(Path("reports") / "trader_plans").replace("\\", "/")
+    return normalized_plan_root == official_plan_root
+
+
 def _build_offline_eval_result_rows(results: dict[str, Any]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for result_key, payload in results.items():
@@ -381,6 +447,23 @@ def generate_paper_trading_last_report(
                     out["artifacts"]["last"] = str(svc.PAPER_OUT_LAST).replace("\\", "/")
                     out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
             return out
+
+    initial_snapshot_ignore_reason = _resolve_initial_snapshot_ignore_reason(
+        snapshot=initial_snapshot_payload,
+        epoch=epoch if isinstance(epoch, dict) else None,
+    )
+    if initial_snapshot_ignore_reason:
+        out["inputs"]["initial_account_snapshot_ignored"] = True
+        out["inputs"]["initial_account_snapshot_ignored_reason"] = str(initial_snapshot_ignore_reason)
+        initial_snapshot_payload = None
+
+    if _is_official_team_paper_replay(plan_root=plan_root_path, trader_type=str(trader_type)):
+        if isinstance(initial_snapshot_payload, dict):
+            out["inputs"]["initial_account_snapshot_ignored"] = True
+            out["inputs"]["initial_account_snapshot_ignored_reason"] = (
+                "official_team_paper_replay_forbids_external_initial_snapshot"
+            )
+        initial_snapshot_payload = None
 
     # Build signals_by_date and universe from recorded plan files.
     #

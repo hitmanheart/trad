@@ -1118,7 +1118,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "next_gate": "h3_behavior_delta_signout_before_rename_or_stop_output",
             },
             "local_intended_target_position_before_position_sizing": {
-                "owner_after_handoff": "learning_intent_successor_v1_primary_local_field",
+                "owner_after_handoff": "local_learning_intent_target_candidate_readonly_field",
                 "decision": "primary_local_field_keep",
                 "runtime_input_action": "primary_learning_intent_input",
                 "output_action": "keep_local_field_for_position_sizing_and_review",
@@ -1664,14 +1664,14 @@ def _build_rl_responsibility_migration_progress_summary(
             ),
         },
         "core_rl_retained_output_review": {
-            "status": "successor_takes_behavior_source_local_fields_primary_legacy_readout_unsupported",
+            "status": "local_fields_retained_for_compare_diagnostics_legacy_readout_unsupported",
             "fields": list(local_learning_intent_outputs),
             "legacy_fields": list(legacy_learning_intent_unsupported_fields),
-            "decision": "successor_takes_behavior_source_use_local_fields_stop_legacy_fallback",
-            "reason": "learning_intent_successor_now_supplies_position_sizing_target_rebalance_urgency_and_local_action_intent_behavior_source",
+            "decision": "retain_local_fields_for_compare_diagnostics_stop_legacy_fallback",
+            "reason": "light_formal_boundary_keeps_local_fields_as_compare_diagnostic_inputs_not_formal_behavior_owner",
             "successor_owner_available_now": True,
             "successor_owner": "learning_intent_independent_producer_shadow_v1",
-            "owner_now": "learning_intent_successor_for_behavior_source_local_fields_primary",
+            "owner_now": "local_learning_intent_candidate_fields_compare_diagnostics_only",
             "legacy_field_policy": "unsupported_boundary_only_not_behavior_owner",
             "learning_intent_successor_contract_review": {
                 "status": "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported",
@@ -2005,7 +2005,7 @@ def _build_rl_responsibility_migration_progress_summary(
             },
             "delete_or_stop_output_allowed_now": False,
             "rename_allowed_now": False,
-            "field_retention_decision": "successor_takes_behavior_source_legacy_runtime_outputs_stopped",
+            "field_retention_decision": "local_fields_retained_for_compare_diagnostics_legacy_runtime_outputs_stopped",
             "consumers_still_need": [
                 "position_sizing",
                 "rebalance_scheduler",
@@ -3173,7 +3173,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
             "priority_1_money_behavior": {
                 "status": "complete_scoped_fail_safe_released",
-                "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
                 "consumers": [
                     "position_sizing",
                     "rebalance_scheduler",
@@ -3284,7 +3284,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
                 "priority_1_money_behavior": {
                     "status": "complete_scoped_fail_safe_released",
-                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                    "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
                     "consumers": [
                         "position_sizing",
                         "rebalance_scheduler",
@@ -3378,7 +3378,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     "learning_intent_successor_review": "behavior_source_successor_released_local_fields_primary",
                     "learning_intent_behavior_release_blocker": None,
                     "legacy_learning_intent_unsupported_fields": list(legacy_learning_intent_unsupported_fields),
-                    "behavior_release": "default_governed_behavior_source_for_position_sizing_and_rebalance_scheduler",
+                    "behavior_release": "light_formal_boundary_formal_default_upstream_target_plus_static_urgency",
                     "new_readboard_added": False,
                     "next_change_requires_separate_request": True,
                 },
@@ -3393,9 +3393,9 @@ def _build_rl_responsibility_migration_progress_summary(
                     "rebalance_scheduler",
                 ],
                 "position_sizing": {
-                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
-                    "reads_from": "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_intended_target_position_before_position_sizing",
-                    "local_field_boundary": "reads_local_learning_intent_target_only",
+                    "behavior_source": "upstream_target_position_formal_default",
+                    "reads_from": "formal_default:target_position; compare_diagnostics_only:learning_intent_independent_producer_shadow_sample.candidate_outputs.local_intended_target_position_before_position_sizing",
+                    "local_field_boundary": "candidate_readonly_only_not_formal_target_owner",
                     "does_not_read_from": [
                         "position_sizing_final_target_position",
                         "orders",
@@ -3405,9 +3405,9 @@ def _build_rl_responsibility_migration_progress_summary(
                     ],
                 },
                 "rebalance_scheduler": {
-                    "behavior_source": "learning_intent_successor_v1_candidate_outputs",
-                    "reads_from": "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler",
-                    "local_field_boundary": "reads_local_learning_intent_urgency_only",
+                    "behavior_source": "static_urgency_v1_formal_default",
+                    "reads_from": "formal_default:static_urgency_v1; compare_diagnostics_only:learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler",
+                    "local_field_boundary": "candidate_urgency_compare_only_not_formal_default",
                     "does_not_read_from": [
                         "scheduled_target_today",
                         "desired_delta_position",

@@ -851,6 +851,59 @@ def _load_current_holdings_readout() -> dict[str, Any]:
     }
 
 
+def _load_account_snapshot_summary_readout() -> dict[str, Any]:
+    snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
+    snap = _try_read_json_dict(snap_path) or {}
+    status = str(snap.get("status") or "missing").strip().lower()
+    positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
+    evidence = snap.get("evidence") if isinstance(snap.get("evidence"), dict) else {}
+    seat_symbols = (
+        evidence.get("seat_holdings_symbols")
+        if isinstance(evidence.get("seat_holdings_symbols"), list)
+        else []
+    )
+
+    try:
+        cash_value = float(snap.get("cash") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        cash_value = 0.0
+    try:
+        total_value = float(snap.get("current_portfolio_value") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        total_value = 0.0
+
+    holding_value = max(total_value - cash_value, 0.0)
+    anomaly = (
+        status == "ok"
+        and not positions
+        and cash_value <= 0.0
+        and total_value <= 0.0
+        and bool(seat_symbols)
+    )
+    anomaly_message = (
+        "当前正式账户快照显示空仓且现金为 0，但 paper/accounting 历史事件里仍存在过往成交股票。"
+        "这更像上游 paper/accounting 快照异常或回放异常，不能直接理解成“前几天已全部正常卖完”。"
+        if anomaly
+        else ""
+    )
+
+    return {
+        "status": status,
+        "as_of_date": str(snap.get("as_of_date") or ""),
+        "updated_at": _format_file_mtime_text(snap_path),
+        "cash": cash_value,
+        "total_value": total_value,
+        "holding_value": holding_value,
+        "position_count": len(positions),
+        "source_path": snap_path.as_posix(),
+        "paper_trading_status": str(evidence.get("paper_trading_status") or ""),
+        "paper_window_end": str(evidence.get("paper_window_end") or ""),
+        "seat_holdings_symbol_count": len(seat_symbols),
+        "has_zero_asset_anomaly": anomaly,
+        "anomaly_message": anomaly_message,
+    }
+
+
 def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
     trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
     signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
@@ -1757,6 +1810,7 @@ class TradingPlanPage(ZBasePage):
 
         # 页面标题由 BasePage.render() 自动添加
         st.markdown("---")
+        self._render_formal_account_snapshot_summary()
 
         selected = st.radio(
             "交易计划主分区",
@@ -1775,6 +1829,35 @@ class TradingPlanPage(ZBasePage):
             self._render_history_tab()
         else:
             self._render_new_plan_tab()
+
+    def _render_formal_account_snapshot_summary(self) -> None:
+        summary = _load_account_snapshot_summary_readout()
+        st.markdown("### 💼 当前正式账户摘要")
+        cols = st.columns(4)
+        with cols[0]:
+            st.metric("总资产", _format_money_metric(summary.get("total_value")) if summary.get("status") == "ok" else "-")
+        with cols[1]:
+            st.metric("现金", _format_money_metric(summary.get("cash")) if summary.get("status") == "ok" else "-")
+        with cols[2]:
+            st.metric(
+                "持仓市值",
+                _format_money_metric(summary.get("holding_value")) if summary.get("status") == "ok" else "-",
+            )
+        with cols[3]:
+            st.metric("持仓股票数", str(summary.get("position_count") or 0) if summary.get("status") == "ok" else "-")
+
+        st.caption(
+            f"账户快照日：{summary.get('as_of_date') or '-'}｜更新时间：{summary.get('updated_at') or '-'}｜"
+            f"状态：{_humanize_common_status(summary.get('status'))}｜来源：`{summary.get('source_path') or ''}`"
+        )
+        if summary.get("paper_window_end"):
+            st.caption(
+                f"上游 paper 窗口终点：{summary.get('paper_window_end')}｜"
+                f"paper 状态：{_humanize_common_status(summary.get('paper_trading_status'))}"
+            )
+        if summary.get("has_zero_asset_anomaly"):
+            st.warning(str(summary.get("anomaly_message") or ""))
+        st.markdown("---")
 
     def _render_new_plan_tab(self):
         """渲染生成新计划的tab"""
@@ -2007,28 +2090,30 @@ class TradingPlanPage(ZBasePage):
 
         snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
         snap = _try_read_json_dict(snap_path) or {}
-        snap_as_of = str(snap.get("as_of_date") or "").strip()
-        snap_updated_at = _format_file_mtime_text(snap_path)
-        status = str(snap.get("status") or "missing").strip().lower()
+        summary = _load_account_snapshot_summary_readout()
+        snap_as_of = str(summary.get("as_of_date") or "").strip()
+        snap_updated_at = str(summary.get("updated_at") or "")
+        status = str(summary.get("status") or "missing").strip().lower()
         reasons = snap.get("reasons") if isinstance(snap.get("reasons"), list) else []
+        position_count = int(summary.get("position_count") or 0)
 
-        positions = snap.get("positions") if isinstance(snap.get("positions"), dict) else {}
-
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4, c5 = st.columns(5)
         with c1:
             st.metric("计划日", inferred_as_of_date)
         with c2:
             st.metric("账户快照状态", _humanize_common_status(status))
         with c3:
-            st.metric("现金", _format_money_metric(snap.get("cash")) if status == "ok" else "-")
+            st.metric("现金", _format_money_metric(summary.get("cash")) if status == "ok" else "-")
         with c4:
             st.metric(
                 "组合总资产",
-                _format_money_metric(snap.get("current_portfolio_value")) if status == "ok" else "-",
+                _format_money_metric(summary.get("total_value")) if status == "ok" else "-",
             )
+        with c5:
+            st.metric("持仓市值", _format_money_metric(summary.get("holding_value")) if status == "ok" else "-")
 
         st.caption(
-            f"持仓股票数：{len(positions)}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}"
+            f"持仓股票数：{position_count}｜持仓更新时间：{snap_updated_at}｜快照文件：{snap_path.as_posix()}"
         )
 
         if snap_as_of and snap_as_of != inferred_as_of_date:
@@ -2039,6 +2124,8 @@ class TradingPlanPage(ZBasePage):
         if status != "ok":
             reasons_text = "、".join([str(item) for item in reasons if str(item).strip()]) or "未提供"
             st.warning(f"当前账户快照不可用：状态={_humanize_common_status(status)}；原因={reasons_text}")
+        elif summary.get("has_zero_asset_anomaly"):
+            st.warning(str(summary.get("anomaly_message") or ""))
 
         with st.expander("资金操作（SSOT：出入金/初始化重置）", expanded=False):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"

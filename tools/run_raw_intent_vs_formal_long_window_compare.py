@@ -1561,9 +1561,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = _build_arg_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     snapshot_root = Path(str(args.snapshot_root))
     if not snapshot_root.exists():

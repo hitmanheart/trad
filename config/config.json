@@ -146,7 +146,7 @@
       "apply_mode_requested": "enforce"
     },
     "rebalance_scheduler": {
-      "mode_requested": "learning_intent_successor_v1",
+      "mode_requested": "static_urgency_v1",
       "apply_mode_requested": "enforce"
     },
     "exit_policy": {

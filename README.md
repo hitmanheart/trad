@@ -25,7 +25,7 @@
   - 外挂能力统一入口（Pandera / RL Optuna / LGBM Optuna / QuantStats）：
     - 文档入口：`docs/howto/optional_capabilities_entrypoints.md`
     - 固定状态命令：`python tools/diagnostics/show_capability_status.py --json`
-    - 运行中 RL Optuna batch 进度：`python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
+    - 运行中 RL Optuna batch 进度：`python tools/diagnostics/show_rl_optuna_batch_progress.py --json`（运行中若 `studies[].total_trials` 比预期小，先看 `diagnostics.n_trials_requested`；前者是当前 sqlite 已物化的 trial 数，不是整批计划总轮数）
     - UI 入口：侧边栏 `系统工具 -> 外挂能力看板`
     - 人话：如果新窗口想知道这些外挂能力在哪、默认开没开、最近一次研究/报告在哪里，先看这里，不要从 README 后面翻命令碎片开始猜。
   - Pandera DataFrame 契约外挂层入口：
@@ -231,15 +231,18 @@
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice` 允许只读记录 TradingPolicy 高置信市场事实 shadow 建议：只消费 `market_index_risk_facts` 里的原始多指数收益、回撤、波动、成交额分位聚合，不消费低置信 MarketEnv 语义标签；它只回答“如果未来让 TradingPolicy 看这些硬事实，可能建议提高现金、降低买入预算、提高高仓位买入门槛或限制总仓位”，不得改变当前 `target_position`、订单、仓位、RL 输入或 selector。人话：先让账户纪律多一张大盘硬事实体检表，但只旁观打分，不上手调仓。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice_v2` 作为更保守的只读研究版：复用同一批高置信市场事实，先把 `caution` 降级为诊断，只有多指数短中长期走弱、回撤、波动/缩量同时共振且不处于修复期时，才给出轻量降低新增买入预算的 shadow 建议；它固定 `used_for_behavior=false / no_behavior_change=true`，不得改变当前正式计划。20 窗口 pilot 中 v2 未触发行为，收益拖累消除但也未证明回撤改善，因此不得正式接线。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_attack_quality_shadow_v3` 是 V3 只读研究口径：从“弱势减风险”改为“进攻质量许可”，主信号只看 `strong/normal + ret20>0 + 成交额分位>=0.80 + volatility_20d<=0.018`，用于评估是否值得让既有高质量买入信号多释放一点现金部署；`short_risk` 只限制额外加速，不砍基础买入；`extreme_risk` 不直接减仓也不直接抄底，只在成交额回升时进入 `extreme_repair_probe_v3` 观察。它同样固定 `used_for_behavior=false / no_behavior_change=true`，不得改变正式订单、仓位、RL、selector 或 PositionSizing 四档。50 周隔离 pilot 显示初版行为模拟 `win=22 / loss=26 / flat=2`、平均收益 `-0.1379pp`、平均回撤 `-0.0302pp`，不具备正式接线条件；V3.1 “短促许可 + 冷却 / 去追高”网格仍未通过，最佳候选平均收益约 `-0.1057pp`，因此禁止把市场事实直接接成买入加速，后续若继续只能研究“持仓续航 / 止盈节奏 shadow”。
-- 2026-05-15 起，`diagnostics.trading_policy.continuation_policy_v1` 保留为“持仓续航 / 止盈节奏”候选证据；旧 `continuation_shadow_v1` 仅作为兼容别名保留给既有 UI/研究消费者。当前业务版本统一定义为 `v3.2`：它表示 `v3.1` 的高置信字段从“买入加速”重定向到“仓位管理 / 持仓续航 / 止盈节奏”的收敛版。它读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 的单票结构分数、`runtime_data/market_breadth_daily_last.json` 的市场 breadth 事实，以及正式 `position_cap_4_state_read` 的四档市场上下文；当前采用两层稳定阈值：
+- 2026-05-15 起，`diagnostics.trading_policy.continuation_policy_v1` 保留为“持仓续航 / 止盈节奏”候选证据；旧 `continuation_shadow_v1` 顶层别名自 2026-06-04 起不再新写，只保留给历史计划读板兼容；单票 `hold_extension_shadow / take_profit_slowdown_shadow / continuation_shadow_*` 旧字段继续兼容。当前业务版本统一定义为 `v3.2`：它表示 `v3.1` 的高置信字段从“买入加速”重定向到“仓位管理 / 持仓续航 / 止盈节奏”的收敛版。它读取 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 的单票结构分数、`runtime_data/market_breadth_daily_last.json` 的市场 breadth 事实，以及正式 `position_cap_4_state_read` 的四档市场上下文；当前采用两层稳定阈值作为候选读法：
   - `strong_confirmed_continuation`：`pullback_quality >= 0.45 + distribution_risk_score <= 0.30 + breadth >= 0.72`
   - `candidate_continuation_watch`：`pullback_quality >= 0.45 + distribution_risk_score <= 0.30 + breadth >= 0.70`
-  - 当前正式行为只接 `strong_confirmed_continuation`：命中时允许降低“过早止盈 / 过早减仓”倾向；`candidate_continuation_watch` 仍只保留诊断和文档观察，不得生效。
-  - 正式生效边界：`strong_confirmed_continuation` 不得覆盖显式 `sell` 信号、止损卖出、风险硬护栏或其他正式减仓裁决；它只能在“原本会部分止盈/减仓”的场景下，按同一业务语义保留更多持仓续航。
-  - 2026-05-15 只读统计复核（本地真实历史数据，20 个 structure windows，全市场 `108,988` 条样本）：`strong_confirmed_continuation` 命中 `1,223` 条，命中率约 `1.12%`，属于低频强过滤；5 日前瞻画像为 `avg_return=+5.05% / avg_max_drawdown=-3.64% / win_rate=66.34%`，显著优于非命中样本的 `+1.52% / -3.76% / 54.38%`。10 日画像为 `+3.17% / -6.95% / 55.58%`，收益优势收敛且回撤加深，因此当前证据只支持“放慢过早止盈/减仓”，不支持自动加仓、显著延长持仓或市场四档参数分裂。更贴近真实持仓语境的 `trader_hit` 子样本虽只有 `59` 条，但 5 日画像进一步提升到 `+9.18% / -4.12% / 72.88%`；当前仍只作为收敛版增强证据，不扩大正式行为范围。
+  - 自 `2026-06-04` 起，这两个档位都只保留在 `diagnostics/readback`：它们可以回答“按旧专项行为，这只票是否像一个高质量续航候选”，但不再直接改变正式计划。
+  - `strong_confirmed_continuation` 的当前业务意义是：如果未来要重新评估“放慢过早止盈/减仓”这条专项行为，它是优先复核的高置信候选档；`candidate_continuation_watch` 仍只保留为更弱的观察档。
+  - 2026-05-15 只读统计复核（本地真实历史数据，20 个 structure windows，全市场 `108,988` 条样本）：`strong_confirmed_continuation` 命中 `1,223` 条，命中率约 `1.12%`，属于低频强过滤；5 日前瞻画像为 `avg_return=+5.05% / avg_max_drawdown=-3.64% / win_rate=66.34%`，显著优于非命中样本的 `+1.52% / -3.76% / 54.38%`。10 日画像为 `+3.17% / -6.95% / 55.58%`，收益优势收敛且回撤加深，因此当前证据只说明：若未来重启这条专项行为，优先候选应是 `strong-only -> take_profit slowdown`；它不支持自动加仓、显著延长持仓，也不支持当前正式直接接线。更贴近真实持仓语境的 `trader_hit` 子样本虽只有 `59` 条，但 5 日画像进一步提升到 `+9.18% / -4.12% / 72.88%`；当前仍只作为收敛版候选证据，不扩大正式行为范围。
   允许输出 `hold_extension_policy_signal / take_profit_slowdown_policy_signal / continuation_policy_status / continuation_policy_tier / formal_behavior_eligible` 等读法字段；旧 `hold_extension_shadow / take_profit_slowdown_shadow / continuation_shadow_status / continuation_shadow_tier` 继续兼容保留。自 `2026-06-04` 起，顶层固定 `used_for_behavior=false / formal_use_allowed=false / formal_use_scope=diagnostic_only`；如需回答“按旧行为它本来能否正式生效”，可读每票 `candidate_formal_behavior_eligible / candidate_formal_behavior_scope`。人话：续航/止盈节奏这条线先保留候选证据，不再冒充当前正式已接线行为。
-  - 2026-05-12 起，PositionSizing 正式默认单票仓位模式切到 `market_regime_position_overlay_v1`，在复用 learning intent 正式目标仓位后，用创业板指 `399006.SZ` 的 3/10/30/60 交易日收益确定风险 floor：默认 `30%`，`3日<=0 且 10日<=-3%` 时短期风险上限 `20%`，`30日<=-10% 或 60日<=-15%` 时极端风险上限 `15%`。2026-05-13 起，正式市场仓位口径升级为四档：`strong / normal / short_risk / extreme_risk`；四档采用 split-only 口径，风险 floor 若为 `short_risk / extreme_risk` 必须原样继承，风险 floor 若为 `normal` 才允许拆成 `strong / normal`，且 `strong` 的 cap 仍等同 `normal=30%`，不自动加仓。`market_regime_position_bucket_4_state / market_regime_position_cap_4_state` 是正式四档字段；旧 `market_regime_position_bucket / market_regime_position_cap` 从新计划产物中退役，不再写入。`market_regime_position_overlay_4state_candidate_v1` 退为历史/隔离兼容入口，不再代表另一套风险裁决；正式默认配置不得引用该 candidate。人话：项目正式说法改成四档，旧字段不再新写，但仓位安全线仍不变，避免因为改名把风险放松。
-  - Bayes/Kelly 当前保留为研究/对比链，不再静默接管正式仓位；后续若要替换 `market_regime_position_overlay_v1`，必须在收益、最大回撤、闲置资金、换手、手续费/滑点上对比胜出。人话：当前先用历史隔离回放里更稳、更可解释的 30/20/15 规则上岗，Bayes/Kelly 继续考试，考赢再上。
+  - 2026-05-12 起，PositionSizing 正式默认单票仓位模式切到 `market_regime_position_overlay_v1`，用创业板指 `399006.SZ` 的 3/10/30/60 交易日收益确定风险 floor：默认 `30%`，`3日<=0 且 10日<=-3%` 时短期风险上限 `20%`，`30日<=-10% 或 60日<=-15%` 时极端风险上限 `15%`。2026-05-13 起，正式市场仓位口径升级为四档：`strong / normal / short_risk / extreme_risk`；四档采用 split-only 口径，风险 floor 若为 `short_risk / extreme_risk` 必须原样继承，风险 floor 若为 `normal` 才允许拆成 `strong / normal`，且 `strong` 的 cap 仍等同 `normal=30%`，不自动加仓。`market_regime_position_bucket_4_state / market_regime_position_cap_4_state` 是正式四档字段；旧 `market_regime_position_bucket / market_regime_position_cap` 从新计划产物中退役，不再写入。`market_regime_position_overlay_4state_candidate_v1` 退为历史/隔离兼容入口，不再代表另一套风险裁决；正式默认配置不得引用该 candidate；若正式主链误请求，当前会显式回退到 `market_regime_position_overlay_v1`。人话：项目正式说法改成四档，旧字段不再新写，但仓位安全线仍不变，避免因为改名把风险放松。
+  - PositionSizing 当前正式职责进一步收口为 `cap / shrink / fail-closed`：它可以压低 raw 已给出的目标仓位，但不再因为 learning-intent successor 或 Bayes/Kelly 的强正证据把正式 `target_position` 往上放大。人话：仓位层现在只负责“别超”，不再负责“替你更激进”。
+  - PositionSizing 读板补充（2026-06-04）：`diagnostics.position_sizing.formal_boundary` 现在固定回答 5 件事：`target_owner_effective=upstream_target_position`、`behavior_scope_effective=cap_shrink_fail_closed_only`、`successor_target_candidate_used_for_behavior=false`（当请求 successor 候选模式时）、`candidate_behavior_allowed`、`candidate_mode_blocked`。人话：就算页面上还能看到 successor/Bayes 这些候选名字，正式 target owner 仍是上游安全目标；若没有显式 research/compare 放行，Bayes 候选模式不会直接改正式 target。
+  - Bayes/Kelly 当前保留为研究/对比链，不再静默接管正式仓位；若正式主链显式请求 `bayes_kelly / bayes_kelly_sizing_overlay_v0`，当前会 fail-closed 回到 `kelly_cap_only`。`market_regime_position_overlay_4state_candidate_v1` 也只允许隔离 compare/诊断请求；正式主链若误请求，会显式回退到 `market_regime_position_overlay_v1`。只有隔离 compare/诊断在显式打开 `position_sizing_candidate_behavior_allowed_override=true` 时，才允许这些 candidate 模式按各自设计进入真实候选行为。后续若要替换 `market_regime_position_overlay_v1`，必须在收益、最大回撤、闲置资金、换手、手续费/滑点上对比胜出。人话：当前先用历史隔离回放里更稳、更可解释的正式仓位规则上岗，Bayes/Kelly 继续考试，考赢再上。
+  - RebalanceScheduler 当前正式默认主路径固定为 `static_urgency_v1(enforce)`；`learning_intent_successor_v1` 只留给隔离 compare/diagnostics。若正式主链误请求 successor，当前会显式回退到 `static_urgency_v1`；只有隔离研究/对照链显式打开 `rebalance_scheduler_candidate_behavior_allowed_override=true` 时，才允许 successor urgency 真正进入执行节奏。人话：正式层今天先推进多少，默认还是用稳定静态节奏；successor 继续在隔离考场里考试。
   - 换手率口径（统一）：单日换手率 = 当日成交额 / 组合净值；买入更严格、卖出稍宽松。
 - 数据更新（daily_workflow.data_collection）语义（发布级，确定性）
   - 交易日：默认只拉“今天”；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
@@ -1079,11 +1082,23 @@
   - 我们想做什么（目标）：确认 `trading_plan_default.json` 的“目标仓位→今日订单”是按分批/约束生成的，而不是一次性全冲进去。
   - 为什么要做（贴近炒股赚钱）：分批能显著减少换手与成本、降低追涨杀跌导致的回撤，整体更容易把“扣费后净收益”留住；它只决定已批准目标今天执行多少，不负责判断“为了买新票强制卖旧票”。
   - 做完如何判断有没有用（可执行验收）：生成当日计划后，打开 `reports/trader_plans/<YYYY-MM-DD>/trading_plan_default.json`，检查：
+    - 当前正式默认主路径：`diagnostics.rebalance_scheduler.mode_effective` 应读成 `static_urgency_v1`；`learning_intent_successor_v1` 只保留给隔离 compare / diagnostics，不再是正式默认。
+    - 2026-06-04 进一步收口：`learning_intent_independent_producer_shadow_v1` 里的 trader-style profile 不再改写 candidate target，只允许在 shadow/compare 里缩放 `local_urgency_before_rebalance_scheduler`；`local_intended_target_position_before_position_sizing` 应继续读成上游局部学习意图，不是执行层按 trader 风格二次塑形后的 target。
+    - 2026-06-04 进一步收口：即使显式请求 `learning_intent_successor_v1` 做隔离 compare / diagnostics，`diagnostics.rebalance_scheduler.per_symbol[*].target_position_source` 也应继续读成 `upstream_final_target_position_fallback`；人话：调度层今天推进的是上游已治理后的安全目标，successor 在这里最多只负责推进速度，不再接管正式 target owner。
+    - 2026-06-04 进一步收口：`TradingPolicy` 的总暴露硬上限不再按 `policy_entry_score` 低高去挑哪只票先砍；当前正式读法改成“先保留已签字卖出/减仓，再按比例压缩买入增量；若卖后底座仍超限，再统一比例缩仓”。人话：这是账户总暴露硬上限，不再是账户层替上游重新挑票。
     - `diagnostics.rebalance_scheduler.apply_mode_effective == "enforce"`（生效）或 `== "shadow"`（仅落盘证据，不改订单）
     - `diagnostics.rebalance_scheduler.per_symbol[*].scheduled_delta_today`（今日实际推进多少）
     - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免“悄悄降级你不知情”）
     - 持仓卖出必须来自显式卖出/减仓目标（如 `signal_action=sell` 或 `target_position=0`），不能只因为新买入计划出现就自动卖出未入选持仓。
     - `TradingPolicy` 不得把这类显式 `target_position=0` 又续持回正仓位；账户层允许 carry-forward 的仅限“上游当天没有给出退出目标”的旧持仓。
+    - 若 `TradingPolicy` 只是因为“上游当天没有退出目标”而允许旧仓续持，`override_reason` 应读作 `trading_policy_hold_carry_forward_without_exit_signal`，不要误读成账户层主动看多加仓。
+    - 若账户总暴露已经吃紧，而当天又有明确的新 raw 目标，missing-signal carry-forward 必须先给这些显式目标让路，不能长期占着仓位把新目标挤掉；人话：旧仓续持只是兼容桥，不是比当天新计划更高优先级。
+    - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此账户层暂时续持”的旧仓名单。
+    - 若 `TradingPolicy` 是因为账户总仓位超过正式上限而裁剪目标，`override_reason` 应读作 `trading_policy_target_gross_exposure_cap`；人话：这是总暴露硬上限，不是账户层重新判断哪只票更看好。
+    - 若 `TradingPolicy` 是因为当日买入/卖出换手预算不够而压缩执行，`override_reason` 应读作 `trading_policy_turnover_buy_budget_cap` / `trading_policy_turnover_sell_budget_cap`；人话：这是今天推进额度不够，不是上游方向判断被推翻。
+    - 若 `TradingPolicy` 最终真的改了目标仓位，最终 `override_reason` 也必须由 `TradingPolicy` 自己改写成对应正式原因码，不能继续沿用上游旧原因；人话：最后是谁改了仓位，页面上就该显示谁的原因。
+    - 自 `2026-06-04` 起，新计划不再新写 generic `trading_policy_target_reduced / trading_policy_target_raised`；若仍出现 `trading_policy_reason_unclassified_reduced / trading_policy_reason_unclassified_raised`，应直接视为正式原因码漏分类并优先审计，而不是当成正常业务原因。人话：正式层现在要把“为什么改仓位”说清楚，不能再用笼统的“上调/下调”糊过去。
+    - 若 `idle_cash_deployment` 显示 `reason=no_upstream_buy_intent`，表示当天根本没有上游新增/加仓买入意图，现金闲置放松器没有介入；不要把它误读成“正式层本来想加仓但预算不够”。人话：当天没想买，就谈不上“多给一点买入额度”。
 - TradeGate 离线对照快速自检（facts-only）
   - `docker compose exec -T app sh -lc "cd /app && python tools/trade_gate/offline_compare.py --window-mode trading_days --window-days 20"`
 - 质量门禁 SSOT（coverage/shadow 等）
@@ -1140,6 +1155,7 @@
   - RL Optuna runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
   - RL Optuna 4-trader 批量 runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
   - RL Optuna batch 结果导出为 challenger overrides：`docker compose exec -T app sh -lc "cd /app && python tools/export_rl_optuna_batch_algo_overrides.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --json"`
+  - 运行中 batch 的 provisional overrides 预览：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`（只做 research-only 预览，不冒充正式 completed batch export）
   - LGBM Optuna runner：`docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
   - LGBM Optuna 最小真实 smoke：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json"`
   - 使用顺序建议：

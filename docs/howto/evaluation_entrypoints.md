@@ -612,17 +612,20 @@
     - 当前补充说明：`run_rl_high_budget_training.py` 只是手工正式训练兼容外壳；相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于“是否生效/为何降级/为何分批”的可读证据）：
-    - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：cap；默认 enforce 生效；如需先观测可设为 shadow）
+    - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）
+      - 当前读法补充（2026-06-04）：优先看 `formal_boundary.target_owner_effective=upstream_target_position`、`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`；若显式请求了 `learning_intent_successor_v1` 候选读数，还应继续看到 `formal_boundary.successor_target_candidate_used_for_behavior=false`。人话：仓位层可以压上限、缩仓、证据不足时保守回退，但不再接管正式 target owner。
     - `trading_plan_default.json.diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
+      - 当前读法补充（2026-06-04）：即使显式请求 `learning_intent_successor_v1` 做隔离 compare / diagnostics，`per_symbol[*].target_position_source` 也应继续读成 `upstream_final_target_position_fallback`；人话：调度层今天推进的是上游已治理后的安全目标，successor 在这里最多只负责 `local_urgency_before_rebalance_scheduler` 的推进速度，不再接管正式 target owner。
     - `trading_plan_default.json.diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
     - `trading_plan_default.json.diagnostics.trading_policy.thresholds.entry_threshold_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会挡掉哪些新买入”，但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：这条入场门槛现在只旁观留痕，不再直接替正式计划卡买入。
     - `trading_plan_default.json.diagnostics.trading_policy.thresholds.take_profit_ladder_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会对哪些浮盈持仓做统一减仓”，但不得再据此改写 held winner 的正式 `target_position`。人话：这条统一止盈分批卖现在只旁观留痕，不再直接替正式计划提前卖赢家。
+    - `trading_plan_default.json.diagnostics.trading_policy.budgets.gross_exposure_cap_strategy` 当前应读成“总暴露硬上限怎么中性裁剪”，不是“账户层按分数重新挑票”。优先看 `mode=within_cap | proportional_buy_delta_compress | proportional_rescale_after_sells_base`；人话：先尊重已签字卖出/减仓，再按比例压缩买入增量；如果连卖后底座都超限，就统一比例缩仓。
     - `trading_plan_default.json.diagnostics.trading_policy.budgets.reserve_release` 当前只允许作为 diagnostics/readback 预览；即使研究配置里还带历史 `reserve_release_extra_gross_exposure_by_risk`，正式 `apply_trading_policy` 也不得再用它抬高正式 `target_gross_exposure_after_policy_cash`。人话：最后一档现金缓冲释放现在只允许旁观留痕，不再直接替正式计划加仓。
     - `trading_plan_default.json.diagnostics.trading_policy.budgets.exposure_entry_score_curve` 当前只允许作为 diagnostics/readback 预览；即使配置里还带历史 `exposure_entry_score_curve_by_risk`，正式 `apply_trading_policy` 也不得再用它改写 `target_position`。人话：这条高仓位买入门槛曲线现在只允许旁观留痕，不再直接卡正式买入。
     - 离线对照（facts-only；不改生产配置）：`tools/submit_phase0_offline_compare_request.py`（经 scheduler canonical task 生成）
       - 你要看的“数字化原因”：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的“模块是否真的触发”：`artifacts.phase0_effects_on_window_end_plan.position_sizing|rebalance_scheduler`
-      - RebalanceScheduler 隔离 A/B：允许显式固定 `position_sizing_mode_off/on=market_regime_position_overlay_v1`，再只切换 `rebalance_scheduler_mode_off/on=static_urgency_v1|learning_intent_successor_v1`；报告同时透传 `metrics.*.turnover / fees_total / slippage_cost_abs / avg_invested_ratio`。人话：只比较“今天推进多少”的执行节奏，不把仓位上限变化混进结论。
+      - RebalanceScheduler 隔离 A/B：允许显式固定 `position_sizing_mode_off/on=market_regime_position_overlay_v1`，再只切换 `rebalance_scheduler_mode_off/on=static_urgency_v1|learning_intent_successor_v1`；其中 `static_urgency_v1` 是当前正式默认主路径，`learning_intent_successor_v1` 仅用于隔离 compare/diagnostics。2026-06-04 起，independent shadow sample 内的 trader-style profile 也只允许改 urgency，不再改 candidate target。报告同时透传 `metrics.*.turnover / fees_total / slippage_cost_abs / avg_invested_ratio`。人话：只比较“今天推进多少”的执行节奏，不把仓位上限变化混进结论，也不要把候选模式误读成当前正式默认。
       - 账户输入：默认只读正式账户快照；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根。快照必须有有效资金或持仓上下文，`status=ok` 但现金/总资产/持仓全 0 的空快照不得用于生成研究计划。
   - Phase 1（卖出/减仓证据，先诊断版；不直接影响订单）：
     - `trading_plan_default.json.diagnostics.exit_policy`（人话：把“建议卖/不卖”的数字化证据先落盘；真正影响交易前必须先做离线对照验证）
@@ -638,8 +641,9 @@
     - 正式提交入口：`tools/submit_position_sizing_mode_offline_compare_request.py`
     - 人话：统一生成“bayes_kelly 到底有没有更赚钱、会不会更不稳”的数字化证据，不再直接跑旧诊断脚本。
     - 汇总 SSOT：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（+ history）
+    - 收口补充（2026-06-04）：当前只有这类隔离 compare/诊断入口会显式打开 `position_sizing_candidate_behavior_allowed_override=true`，允许 `bayes_kelly / bayes_kelly_sizing_overlay_v0` 真正改动候选目标仓位；`market_regime_position_overlay_4state_candidate_v1` 也只允许在这种隔离入口里被请求。正式主链默认不放行：若误请求 Bayes 候选会 fail-closed 回到 `kelly_cap_only`，若误请求四态 candidate 会显式回到 `market_regime_position_overlay_v1`。
     - 研究扩窗入口（只读；不得冒充 governed-safe）：允许显式传入 `account_snapshot_root`/`--account-snapshot-root`，让 compare 读取隔离 `account_snapshot_history`；默认仍读取正式 `runtime_data/accounting`，不得覆盖正式账本。
-    - overlay 只读诊断：`tools/diagnostics/evaluate_bayes_kelly_sizing_overlay_v0.py`；默认 `--overlay-profile baseline`，允许显式传 `--overlay-profile gentle_restore_v1` 做“强势窗口下对 Bayes 缩仓做受控部分恢复”的只读实验，或传 `--overlay-profile regime_realign_v1` 做“把弱市跌破 MA20 等更可信负信号保留、把过热/反弹/高波动从硬缩仓降级为趋势延续观察”的只读实验。以上实验只写临时诊断，不得当成正式接线结论。
+    - overlay 只读诊断：`tools/diagnostics/evaluate_bayes_kelly_sizing_overlay_v0.py`；默认 `--overlay-profile baseline`，允许显式传 `--overlay-profile gentle_restore_v1` 做“强势窗口下对 Bayes 缩仓做受控部分恢复”的只读实验，或传 `--overlay-profile regime_realign_v1` 做“把弱市跌破 MA20 等更可信负信号保留、把过热/反弹/高波动从硬缩仓降级为趋势延续观察”的只读实验。以上实验只写临时诊断，不得当成正式接线结论；即使只读结果显示 `scale_up` 或 posterior 很强，当前正式 PositionSizing 也不得据此把 baseline target 往上放大。
     - 你要看的“数字化原因”：`reason_metrics.delta_total_return / delta_max_drawdown / delta_trade_count`
     - 你要看的“是否真的生效”：`artifacts.phase0_effects_on_window_end_plan.position_sizing` 与 `mode_effective / apply_mode_effective / status / reason`
   - Phase 1.6（单票仓位上限多档对照，SSOT；用于决定 `max_position_size` 是否应从 `0.10` 提到 `0.15/0.20/0.25/0.30`）：

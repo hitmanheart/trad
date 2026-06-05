@@ -221,6 +221,50 @@ def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> Non
     assert "slowdown_applied=1" in str(trading_policy_row.get("说明") or "")
 
 
+def test_position_sizing_reason_sheet_reads_light_formal_boundary() -> None:
+    out = page._build_position_sizing_reason_sheet(
+        {
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_requested": "bayes_kelly",
+                    "mode_effective": "kelly_cap_only",
+                    "apply_mode_requested": "enforce",
+                    "apply_mode_effective": "enforce",
+                    "status": "degraded",
+                    "reason": "candidate_mode_blocked_formal_mainline_default_kelly_cap_only",
+                    "formal_boundary": {
+                        "target_owner_effective": "upstream_target_position",
+                        "behavior_scope_effective": "cap_shrink_fail_closed_only",
+                        "successor_target_candidate_used_for_behavior": False,
+                        "candidate_behavior_allowed": False,
+                        "candidate_behavior_scope": "formal_mainline_blocked",
+                        "candidate_mode_blocked": True,
+                        "candidate_mode_safe_fallback": "kelly_cap_only",
+                        "candidate_mode_blocked_reason": "candidate_mode_blocked_formal_mainline_default_kelly_cap_only",
+                    },
+                }
+            }
+        }
+    )
+
+    rows = cast(
+        list[dict[str, Any]],
+        out.get("decision_rows") if isinstance(out.get("decision_rows"), list) else [],
+    )
+    row_map = {str(row.get("字段") or ""): str(row.get("值") or "") for row in rows if isinstance(row, dict)}
+    assert row_map["请求模式"] == "Bayes/Kelly 候选缩仓模式"
+    assert row_map["实际模式"] == "基础仓位上限"
+    assert row_map["正式目标拥有者"] == "上游安全目标仓位（不是 PositionSizing 自己改出来的目标）"
+    assert row_map["正式允许动作"] == "只允许压上限、缩仓、证据不足时保守回退"
+    assert row_map["候选目标是否接管正式仓位"] == "否"
+    assert row_map["Bayes候选是否允许改仓位"] == "否"
+    assert row_map["Bayes候选当前边界"] == "正式主链默认拦住，不允许候选模式直接改最终仓位"
+    assert row_map["Bayes候选是否被主链拦住"] == "是"
+    assert row_map["Bayes候选安全回退"] == "基础仓位上限"
+    assert "fail-closed 回到 `kelly_cap_only`" in row_map["Bayes候选阻断原因"]
+    assert str(out.get("headline") or "").startswith("今天最终仓位模式：基础仓位上限")
+
+
 def test_render_position_sizing_reason_sheet_moves_rl_research_blocks_out_of_trading_plan_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

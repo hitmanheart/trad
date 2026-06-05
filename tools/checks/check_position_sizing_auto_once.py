@@ -127,6 +127,7 @@ def main() -> int:
             local_market_data_max_behind_symbols=10,
             position_sizing_mode_requested_override="auto",
             position_sizing_apply_mode_requested_override=str(args.apply_mode).strip().lower(),
+            position_sizing_candidate_behavior_allowed_override=True,
             exit_policy_apply_mode_requested_override="off",
         ),
         prefer_governed_output=False,

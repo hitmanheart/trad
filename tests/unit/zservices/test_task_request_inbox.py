@@ -302,6 +302,43 @@ def test_task_request_inbox_merges_extra_metadata_into_data_download_task(
     assert md.get('data_types') == ['margin']
 
 
+def test_task_request_inbox_promotes_top_level_data_download_date_into_task_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    scheduler = _FakeScheduler()
+
+    _ = submit_task_request(
+        request_type="data_download",
+        payload={
+            "download_mode": "daily",
+            "date": "2026-06-04",
+            "data_types": ["margin", "index_minute_30m"],
+        },
+        source="test",
+        paths=paths,
+    )
+
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    task_type, priority, md = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.STOCK_PRICE
+    assert priority == TaskPriority.HIGH
+    assert md.get("download_mode") == "daily"
+    assert md.get("date") == "2026-06-04"
+    assert md.get("data_types") == ["margin", "index_minute_30m"]
+
+
 def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

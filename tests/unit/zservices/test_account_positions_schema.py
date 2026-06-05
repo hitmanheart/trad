@@ -83,3 +83,43 @@ def test_portfolio_snapshot_reports_mixed_positions_schema(monkeypatch: pytest.M
     assert diag["legacy_float_positions_count"] == 1
     assert diag["invalid_positions_count"] == 1
     assert shares_by_symbol == {"000001.SZ": 1000.0, "000002.SZ": 200.0}
+
+
+def test_portfolio_snapshot_exposes_purchase_lots_in_position_details(monkeypatch: pytest.MonkeyPatch) -> None:
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(m, "_try_get_last_close_price", lambda data_manager, symbol, as_of_date: 10.0)
+
+    portfolio, _shares_by_symbol, diag = m._build_portfolio_snapshot(
+        cfg=m.TradingPlanGenerationConfig(total_value_default=100000.0),
+        as_of_date="2026-01-08",
+        account_config={
+            "total_value": 100000.0,
+            "available_cash": 80000.0,
+            "positions": {
+                "000001.SZ": {
+                    "shares": 1000.0,
+                    "cost_price": 8.0,
+                    "seat_holdings": [
+                        {
+                            "owner_trader": "default",
+                            "purchase_lots": [
+                                {"buy_date": "2026-01-06", "quantity": 600.0, "cost_price": 7.8},
+                                {"buy_date": "2026-01-08", "quantity": 400.0, "cost_price": 8.3},
+                            ],
+                        }
+                    ],
+                }
+            },
+        },
+    )
+
+    position_details = portfolio.get("position_details") if isinstance(portfolio.get("position_details"), dict) else {}
+    row = position_details.get("000001.SZ") if isinstance(position_details.get("000001.SZ"), dict) else {}
+    lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
+
+    assert diag["position_details_symbol_count"] == 1
+    assert diag["purchase_lot_symbols_from_positions"] == ["000001.SZ"]
+    assert len(lots) == 2
+    assert lots[0]["buy_date"] == "2026-01-06"

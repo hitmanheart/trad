@@ -1,0 +1,92 @@
+"""
+文件路径：tests/unit/test_run_light_formal_vs_raw_compare_standard.py
+文件名：test_run_light_formal_vs_raw_compare_standard.py
+文件职责：保护标准 light formal vs raw compare 包装入口的参数透传、标准目录与归因调用。
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+from _pytest.capture import CaptureFixture
+
+
+def _load_module() -> ModuleType:
+    path = Path("tools/run_light_formal_vs_raw_compare_standard.py")
+    spec = importlib.util.spec_from_file_location("run_light_formal_vs_raw_compare_standard", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_run_light_formal_vs_raw_compare_standard_builds_standard_sandbox_and_runs_attribution(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+    attribution_calls: list[tuple[str, str, bool]] = []
+
+    def _fake_compare(argv: list[str] | None = None) -> int:
+        compare_calls.append(list(argv or []))
+        return 0
+
+    def _fake_attribution(*, compare_last_path: Path, output_path: Path | None = None, write: bool = False):
+        attribution_calls.append((compare_last_path.as_posix(), (output_path.as_posix() if output_path else ""), bool(write)))
+        return {"status": "ok", "artifact_path": output_path.as_posix() if output_path else ""}
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: _fake_compare)
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: _fake_attribution)
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+            "--label",
+            "two_year_main",
+        ]
+    )
+    captured = capsys.readouterr().out
+
+    assert code == 0
+    assert compare_calls
+    argv = compare_calls[0]
+    assert "--compare-mode" in argv
+    assert argv[argv.index("--compare-mode") + 1] == "snapshot_aligned"
+    sandbox_root = "temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main"
+    assert argv[argv.index("--sandbox-root") + 1] == sandbox_root
+    assert attribution_calls == [
+        (
+            f"{sandbox_root}/raw_intent_vs_formal_long_window_compare_last.json",
+            f"{sandbox_root}/light_formal_vs_raw_compare_attribution_last.json",
+            True,
+        )
+    ]
+    assert "run_light_formal_vs_raw_compare_standard attribution_done" in captured
+
+
+def test_run_light_formal_vs_raw_compare_standard_can_skip_attribution(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: pytest.fail("skip-attribution should not call attribution")))
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+            "--skip-attribution",
+        ]
+    )
+
+    assert code == 0
+    assert compare_calls

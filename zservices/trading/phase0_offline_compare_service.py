@@ -762,12 +762,14 @@ def generate_phase0_offline_compare_report(
                 "position_sizing_apply_mode_requested_override": str(
                     side_cfg["position_sizing_apply_mode_requested"]
                 ),
+                "position_sizing_candidate_behavior_allowed_override": True,
                 "rebalance_scheduler_mode_requested_override": str(
                     side_cfg["rebalance_scheduler_mode_requested"]
                 ),
                 "rebalance_scheduler_apply_mode_requested_override": str(
                     side_cfg["rebalance_scheduler_apply_mode_requested"]
                 ),
+                "rebalance_scheduler_candidate_behavior_allowed_override": True,
                 "rebalance_scheduler_max_trade_fraction_per_day_override": float(max_frac),
                 "exit_policy_apply_mode_requested_override": "off",
             }

@@ -163,9 +163,16 @@ def _read_manifest_node(experiment_root: Path, trial_number: int | None) -> dict
 
 def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dict[str, Any]:
     db_path = experiment_root / "study.sqlite3"
+    study_summary_path = experiment_root / "summary.json"
+    study_summary_payload = _read_json_if_exists(study_summary_path)
+    requested_trials_raw = study_summary_payload.get("n_trials_requested")
     out: dict[str, Any] = {
         "db_path": _normalize_path(db_path),
+        "study_summary_path": _normalize_path(study_summary_path),
+        "requested_trials": int(requested_trials_raw) if requested_trials_raw is not None else None,
+        "trial_count_semantics": "sqlite_materialized_trials",
         "total_trials": 0,
+        "materialized_trials": 0,
         "completed_trials": 0,
         "running_trials": 0,
         "failed_trials": 0,
@@ -182,6 +189,7 @@ def _read_study_db(experiment_root: Path, *, param_space: dict[str, Any]) -> dic
         cur = conn.cursor()
         cur.execute("select count(*) from trials")
         out["total_trials"] = int(cur.fetchone()[0] or 0)
+        out["materialized_trials"] = int(out["total_trials"])
         cur.execute("select count(*) from trials where state='COMPLETE'")
         out["completed_trials"] = int(cur.fetchone()[0] or 0)
         cur.execute("select count(*) from trials where state='RUNNING'")
@@ -255,6 +263,7 @@ def build_rl_optuna_batch_progress(
     batch_root = resolved_runtime_root / "experiments" / "optuna_batch" / resolved_batch_id if resolved_batch_id else Path("")
     summary_path = batch_root / "summary.json" if resolved_batch_id else Path("")
     summary_payload = _read_json_if_exists(summary_path)
+    batch_requested_trials_raw = summary_payload.get("n_trials_requested")
 
     studies: list[dict[str, Any]] = []
     optuna_root = resolved_runtime_root / "experiments" / "optuna"
@@ -283,6 +292,22 @@ def build_rl_optuna_batch_progress(
         for item in studies
         if item.get("eta_sec") is not None and str(item.get("status") or "") == "running"
     ]
+    leaderboard = [
+        {
+            "trader_type": str(item.get("trader_type") or ""),
+            "best_completed_trial_number": item.get("best_completed_trial_number"),
+            "best_completed_value": item.get("best_completed_value"),
+            "best_completed_params": dict(item.get("best_completed_params") or {}),
+        }
+        for item in studies
+        if item.get("best_completed_value") is not None
+    ]
+    leaderboard.sort(
+        key=lambda item: (
+            -float(item.get("best_completed_value") or 0.0),
+            str(item.get("trader_type") or ""),
+        )
+    )
     batch_status = str(summary_payload.get("status") or "").strip()
     if batch_status:
         status = batch_status
@@ -311,14 +336,18 @@ def build_rl_optuna_batch_progress(
             "study_count": len(studies),
             "active_study_count": len(active),
             "completed_study_count": len(completed),
+            "n_trials_requested": int(batch_requested_trials_raw) if batch_requested_trials_raw is not None else None,
+            "trial_count_semantics": "studies[].total_trials/materialized_trials 表示当前 sqlite 已物化 trial 数；运行中 batch 的计划总轮数优先看 diagnostics.n_trials_requested",
             "max_eta_sec": max(eta_values) if eta_values else None,
             "max_progress_file_age_sec": max(
                 [int(item.get("progress_file_age_sec") or 0) for item in studies],
                 default=0,
             ),
+            "total_materialized_trials": sum(int(item.get("materialized_trials") or 0) for item in studies),
             "total_completed_trials": sum(int(item.get("completed_trials") or 0) for item in studies),
             "total_running_trials": sum(int(item.get("running_trials") or 0) for item in studies),
         },
+        "leaderboard": leaderboard,
         "studies": studies,
     }
 
@@ -346,6 +375,8 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
         print(
             "  - "
             f"{item.get('trader_type')}: "
+            f"requested_trials={item.get('requested_trials') if item.get('requested_trials') is not None else '-'}, "
+            f"materialized_trials={item.get('materialized_trials') or 0}, "
             f"completed_trials={item.get('completed_trials') or 0}, "
             f"running_trials={item.get('running_trials') or 0}, "
             f"trial={item.get('trial_number')}, "

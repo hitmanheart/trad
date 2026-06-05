@@ -19,6 +19,7 @@ from zui.pages.trading_plan_page import (
     _load_sector_env_validation_for_display,
     _load_stable_env_shadow_summary_for_display,
     _market_env_display_from_diagnostics,
+    _trading_policy_display_from_diagnostics,
 )
 
 
@@ -49,6 +50,41 @@ def test_market_env_display_missing_is_unknown() -> None:
     out = _market_env_display_from_diagnostics(diagnostics)
     assert out.get("status") == "failed"
     assert out.get("environment") == "未知"
+
+
+def test_trading_policy_display_reads_historical_legacy_continuation_alias() -> None:
+    diagnostics = {
+        "trading_policy": {
+            "status": "success",
+            "risk_level": "low",
+            "budgets": {
+                "target_cash_ratio": 0.1,
+                "max_daily_turnover_buy": 0.5,
+                "max_daily_turnover_sell": 0.5,
+            },
+            "thresholds": {"entry_delta_score": 0.0, "take_profit_ladder": []},
+            "effects": {
+                "take_profit_slowdown_applied_symbols": 1,
+                "take_profit_slowdown_symbol_list": ["AAA"],
+            },
+            "continuation_shadow_v1": {
+                "summary": {
+                    "held_symbol_count": 3,
+                    "strong_confirmed_count": 1,
+                    "candidate_watch_count": 0,
+                }
+            },
+        }
+    }
+
+    out = _trading_policy_display_from_diagnostics(diagnostics)
+
+    assert out.get("status") == "success"
+    assert out.get("risk_level_raw") == "low"
+    assert (out.get("continuation_summary") or {}).get("strong_confirmed_count") == 1
+    assert out.get("continuation_summary_line") == (
+        "v3.2续航摘要：held=3｜strong=1｜watch=0｜slowdown_applied=1｜symbols=AAA"
+    )
 
 
 def test_market_breadth_display_prefers_brief_then_falls_back_to_latest(

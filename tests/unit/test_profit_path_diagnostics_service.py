@@ -220,7 +220,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                         "000001.SZ": {
                             "desired_delta_position": 0.08,
                             "scheduled_target_today": 0.07,
-                            "target_position_source": "learning_intent_successor_v1",
+                            "target_position_source": "upstream_final_target_position_fallback",
                             "local_urgency_source": "learning_intent_successor_v1",
                         }
                     }

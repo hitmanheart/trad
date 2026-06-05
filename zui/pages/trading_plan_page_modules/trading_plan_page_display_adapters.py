@@ -128,6 +128,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
 def _get_trading_policy_continuation_diagnostic(pol: dict[str, Any]) -> dict[str, Any]:
     continuation = pol.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY)
     if not isinstance(continuation, dict):
+        # Historical plan artifacts may still carry the old top-level alias.
         continuation = pol.get(CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY)
     return continuation if isinstance(continuation, dict) else {}
 

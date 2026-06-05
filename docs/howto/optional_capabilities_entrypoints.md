@@ -13,6 +13,8 @@
   - `python tools/diagnostics/show_capability_status.py --json`
   - `python tools/diagnostics/check_rl_optuna_batch_readiness.py --json`
   - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
+    - 读法补充：运行中若 `studies[].total_trials` 看起来偏小，先看 `diagnostics.n_trials_requested`；`studies[].total_trials/materialized_trials` 代表当前 sqlite 已物化 trial 数，不等于整批计划总轮数。
+  - `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
 - UI 入口：
   - 侧边栏 `系统工具 -> 外挂能力看板`
   - 适合先看 capability status、最近一次 RL Optuna 研究摘要、最近一次 LGBM Optuna 研究摘要、最近一次 QuantStats 报告路径
@@ -181,6 +183,7 @@
   - `python tools/diagnostics/show_rl_optuna_batch_progress.py --json`
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：
   - 当前默认 `objective_mode=formal_anchor_v1`
   - 当前默认 `secondary_acceptance_mode=holding_band_guard_v1`
@@ -223,6 +226,9 @@
     - 当前 `stage / overall_percent / eta_sec`
     - 最近一个已完成 trial 的 `value`
     - 人话：长跑过程中先看它，不用再手工翻 `study.sqlite3` 和 `trial_runtime`
+  - 若 batch 还没结束，但你想先看“当前最优已完成参数包”：
+    - 可跑 `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
+    - 它输出的是 provisional research-only overrides，只适合人工复核和中途读板，不应冒充正式 completed batch export
   - 若同一轮里既有“更赚钱但明显偏离风格”的 trial，也有“略低一点但持仓风格对齐”的 trial，runner 会优先把后者标成 `best_trial`，并把前者继续留在 `best_objective_trial`
   - `manifest.metrics.compare.challenger_score` 已退到 fallback，不再是默认研究目标
   - 当前可把 Optuna 结果理解成“更贴近正式赚钱锚点的研究态候选参数排序”，但仍不能直接理解成“已经可正式 adopt”

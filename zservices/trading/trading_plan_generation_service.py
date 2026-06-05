@@ -141,8 +141,10 @@ class TradingPlanGenerationConfig:
     # from config SSOT; callers must opt in per invocation.
     position_sizing_mode_requested_override: str | None = None
     position_sizing_apply_mode_requested_override: str | None = None
+    position_sizing_candidate_behavior_allowed_override: bool | None = None
     rebalance_scheduler_mode_requested_override: str | None = None
     rebalance_scheduler_apply_mode_requested_override: str | None = None
+    rebalance_scheduler_candidate_behavior_allowed_override: bool | None = None
     rebalance_scheduler_max_trade_fraction_per_day_override: float | None = None
     exit_policy_apply_mode_requested_override: str | None = None
     exit_policy_horizon_days_override: int | None = None

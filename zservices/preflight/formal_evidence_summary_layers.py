@@ -2239,7 +2239,7 @@ def build_responsibility_layers_completion_overview(
             "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
             "priority_1_money_behavior": {
                 "status": "complete_scoped_fail_safe_released",
-                "behavior_source": "learning_intent_successor_v1_candidate_outputs",
+                "behavior_source": "formal_default_upstream_target_plus_static_urgency_local_candidates_compare_diagnostics_only",
                 "consumers": [
                     "position_sizing",
                     "rebalance_scheduler",

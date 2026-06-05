@@ -16,6 +16,7 @@ from typing import Any
 class _Cfg:
     max_position_size = 0.4
     target_gross_exposure = 1.0
+    position_sizing_candidate_behavior_allowed_override = True
 
 
 def _vol_evidence() -> dict[str, Any]:
@@ -198,10 +199,10 @@ def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> N
     assert abs(float(out["AAA.SZ"]["target_position"]) - 0.21) < 1e-9
 
 
-def test_bayes_kelly_can_boost_a_bit_when_posterior_is_strongly_positive() -> None:
+def test_bayes_kelly_strong_positive_posterior_stays_diagnostic_only_for_boost() -> None:
     """
-    人话：当后验证据非常强（LCB 远大于 target_edge）时，允许“轻微加仓”来争取更赚钱；
-    但仍必须受 kelly_cap 限制，避免无限放大风险。
+    人话：当后验证据非常强时，正式层仍只允许把“想加仓”留在 diagnostics，
+    不再直接把 raw baseline 往上放大。
     """
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -274,10 +275,10 @@ def test_bayes_kelly_can_boost_a_bit_when_posterior_is_strongly_positive() -> No
     ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
     assert abs(float(ps.get("posterior_scale") or 0.0) - 1.05) < 1e-9
     assert abs(float(ps.get("posterior_shrink") or 0.0) - 1.0) < 1e-9
-    assert "boost_by_high_posterior" in (ps.get("reasons") or [])
+    assert "boost_by_high_posterior_candidate_retired" in (ps.get("reasons") or [])
 
-    # base 0.10 -> boosted to 0.105 (cap is 0.4 so no cap binding here)
-    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.105) < 1e-9
+    # 正式层不再上调 baseline target。
+    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.10) < 1e-9
 
 
 def test_bayes_kelly_sizing_overlay_caps_overheated_boost(tmp_path: Path, monkeypatch) -> None:
@@ -358,7 +359,7 @@ def test_bayes_kelly_sizing_overlay_caps_overheated_boost(tmp_path: Path, monkey
     assert abs(float(out["AAA.SZ"]["target_position"]) - 0.10) < 1e-9
     ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
     overlay = ps.get("sizing_overlay_v0") or {}
-    assert overlay.get("decision") == "keep_or_cap"
+    assert overlay.get("decision") == "watch_only"
     assert overlay.get("not_trader_action_source") is True
     assert "short_term_overheat" in (overlay.get("price_flags") or [])
 

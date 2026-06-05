@@ -8,6 +8,7 @@
 import logging
 import os
 import math
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -52,6 +53,105 @@ DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
 )
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
 DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + (PyMongoError,)
+
+
+def _normalize_day_token(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if "T" in text:
+        text = text.split("T", 1)[0]
+    if " " in text:
+        text = text.split(" ", 1)[0]
+    digits = "".join(ch for ch in text if ch.isdigit())
+    return digits[:8] if len(digits) >= 8 else ""
+
+
+def _display_day_token(day: str) -> str:
+    token = _normalize_day_token(day)
+    if len(token) != 8:
+        return "-"
+    return f"{token[:4]}-{token[4:6]}-{token[6:]}"
+
+
+def _read_recent_open_days(*, end_day: str | None = None, limit: int = 5) -> list[str]:
+    calendar_path = Path("trad_data") / "unified" / "trading_calendar.csv"
+    if not calendar_path.exists():
+        return []
+
+    rows: list[str] = []
+    try:
+        for line in calendar_path.read_text(encoding="utf-8").splitlines():
+            token = _normalize_day_token(line.split(",", 1)[0])
+            if not token:
+                continue
+            if end_day and token > end_day:
+                continue
+            rows.append(token)
+    except (OSError, UnicodeDecodeError):
+        return []
+
+    out = sorted(set(rows))
+    return out[-limit:] if limit > 0 else out
+
+
+def _build_focus_delay_alert(
+    *,
+    data_type: str,
+    title: str,
+    expected_day: str,
+    latest_day: str,
+    recent_open_days: list[str],
+    missing_reason: str | None = None,
+    readonly: bool = False,
+) -> dict[str, Any] | None:
+    expected = _normalize_day_token(expected_day)
+    latest = _normalize_day_token(latest_day)
+    recent = [_normalize_day_token(day) for day in recent_open_days if _normalize_day_token(day)]
+    if not expected:
+        return None
+
+    if latest:
+        missing_days = [day for day in recent if day > latest]
+    else:
+        missing_days = list(recent)
+    consecutive_missing = len(missing_days)
+
+    if consecutive_missing <= 0 and not missing_reason:
+        return None
+
+    level = "error" if consecutive_missing >= 2 else "warning"
+    if missing_reason and not latest:
+        level = "error"
+
+    if latest:
+        message = (
+            f"{title} 最新只到 {_display_day_token(latest)}，"
+            f"相对预期交易日 {_display_day_token(expected)} 已连续缺 {consecutive_missing} 个交易日"
+        )
+    else:
+        message = (
+            f"{title} 当前没有可用最新日，"
+            f"相对预期交易日 {_display_day_token(expected)} 已连续缺 {consecutive_missing} 个交易日"
+        )
+    if missing_days:
+        message += f"（缺失：{', '.join(_display_day_token(day) for day in missing_days)}）"
+    if readonly:
+        message += "；只读提醒，不改变主交易链结果。"
+    if missing_reason:
+        message += f" 原因：{missing_reason}。"
+
+    return {
+        "data_type": data_type,
+        "title": title,
+        "level": level,
+        "expected_day": expected,
+        "latest_day": latest or None,
+        "missing_open_days": missing_days,
+        "consecutive_missing_open_days": consecutive_missing,
+        "readonly": bool(readonly),
+        "message": message,
+    }
 
 
 def _record_fallback(counter_name: str) -> int:
@@ -241,6 +341,83 @@ class DataDownloadWebService:
         status_service = UnifiedDataStatusService()
         status_service.metadata_manager = self.metadata_manager
         return status_service.get_metadata_status_summary(data_types=data_types)
+
+    def get_focus_data_alerts(self) -> list[dict[str, Any]]:
+        """构建下载监控重点提醒：把 margin / index_minute_30m 的滞后单独抬出来。"""
+        raw_cov_path = Path("runtime_data") / "raw_snapshot_coverage_last.json"
+        raw_cov: dict[str, Any] = {}
+        if raw_cov_path.exists():
+            try:
+                raw_cov = json.loads(raw_cov_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, JSONDecodeError, TypeError, ValueError):
+                raw_cov = {}
+        summary = raw_cov.get("summary") if isinstance(raw_cov, dict) else {}
+        expected_day = _normalize_day_token((summary or {}).get("latest_expected_open_day"))
+        recent_open_days = (
+            [str(day) for day in ((summary or {}).get("trailing_expected_open_days") or []) if str(day).strip()]
+            if isinstance(summary, dict)
+            else []
+        )
+        if not recent_open_days:
+            recent_open_days = _read_recent_open_days(end_day=expected_day or None, limit=5)
+        if not expected_day and recent_open_days:
+            expected_day = _normalize_day_token(recent_open_days[-1])
+
+        rows = self.get_metadata_status_summary([DataType.MARGIN, DataType.INDEX_MINUTE_30M])
+        by_type = {
+            str(row.get("data_type") or "").strip().lower(): row
+            for row in rows
+            if isinstance(row, dict)
+        }
+        alerts: list[dict[str, Any]] = []
+
+        margin_row = by_type.get(DataType.MARGIN.value)
+        if isinstance(margin_row, dict):
+            margin_alert = _build_focus_delay_alert(
+                data_type=DataType.MARGIN.value,
+                title="margin 融资融券",
+                expected_day=expected_day,
+                latest_day=str(margin_row.get("latest_date") or ""),
+                recent_open_days=recent_open_days,
+                missing_reason=str(margin_row.get("missing_reason") or "").strip() or None,
+                readonly=False,
+            )
+            if margin_alert is not None:
+                write_alert_fact(
+                    level=str(margin_alert["level"]),
+                    source="data_download_focus_margin",
+                    title="margin 连续缺交易日",
+                    message=str(margin_alert["message"]),
+                    dedupe_key=f"data_download_focus_margin:{expected_day}",
+                    evidence=margin_alert,
+                    event_time_utc=f"{_display_day_token(expected_day)}T00:00:00+00:00" if expected_day else None,
+                )
+                alerts.append(margin_alert)
+
+        minute_row = by_type.get(DataType.INDEX_MINUTE_30M.value)
+        if isinstance(minute_row, dict):
+            minute_alert = _build_focus_delay_alert(
+                data_type=DataType.INDEX_MINUTE_30M.value,
+                title="index_minute_30m 指数30分钟",
+                expected_day=expected_day,
+                latest_day=str(minute_row.get("latest_trade_time") or minute_row.get("latest_date") or ""),
+                recent_open_days=recent_open_days,
+                missing_reason=str(minute_row.get("missing_reason") or "").strip() or None,
+                readonly=True,
+            )
+            if minute_alert is not None:
+                write_alert_fact(
+                    level=str(minute_alert["level"]),
+                    source="data_download_focus_index_minute_30m",
+                    title="index_minute_30m 分钟数据滞后",
+                    message=str(minute_alert["message"]),
+                    dedupe_key=f"data_download_focus_index_minute_30m:{expected_day}",
+                    evidence=minute_alert,
+                    event_time_utc=f"{_display_day_token(expected_day)}T00:00:00+00:00" if expected_day else None,
+                )
+                alerts.append(minute_alert)
+
+        return alerts
 
     def get_active_data_download_runtime_status(self) -> dict[str, Any]:
         """读取当前正式 scheduler 的活跃下载状态（供 UI 置灰/提示使用）。"""

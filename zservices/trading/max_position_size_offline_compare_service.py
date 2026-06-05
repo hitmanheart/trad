@@ -802,8 +802,10 @@ def _generate_plan_root_for_days(
             **cfg.__dict__,
             "position_sizing_mode_requested_override": str(position_sizing_mode_requested),
             "position_sizing_apply_mode_requested_override": str(apply_mode),
+            "position_sizing_candidate_behavior_allowed_override": True,
             "rebalance_scheduler_mode_requested_override": str(rebalance_scheduler_mode_requested),
             "rebalance_scheduler_apply_mode_requested_override": str(rebalance_scheduler_apply_mode_requested),
+            "rebalance_scheduler_candidate_behavior_allowed_override": True,
             "rebalance_scheduler_max_trade_fraction_per_day_override": float(
                 rebalance_scheduler_max_trade_fraction_per_day
             ),

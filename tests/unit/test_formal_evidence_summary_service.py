@@ -2689,7 +2689,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "primary_local_field_keep"
     )
     assert io_fields["local_intended_target_position_before_position_sizing"]["owner_after_handoff"] == (
-        "learning_intent_successor_v1_primary_local_field"
+        "local_learning_intent_target_candidate_readonly_field"
     )
     assert io_fields["target_position"]["decision"] == "compat_keep_not_in_current_deletion_scope"
     assert io_feasibility["decision_counts"]["compat_keep_no_behavior_delta"] == 4
@@ -2992,8 +2992,8 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "rl_outputs_can_stop_now" in io_closure["must_not_read_as"]
     core_retained = io_workflow["core_rl_retained_output_review"]
-    assert core_retained["status"] == "successor_takes_behavior_source_local_fields_primary_legacy_readout_unsupported"
-    assert core_retained["decision"] == "successor_takes_behavior_source_use_local_fields_stop_legacy_fallback"
+    assert core_retained["status"] == "local_fields_retained_for_compare_diagnostics_legacy_readout_unsupported"
+    assert core_retained["decision"] == "retain_local_fields_for_compare_diagnostics_stop_legacy_fallback"
     assert core_retained["fields"] == [
         "local_intended_target_position_before_position_sizing",
         "local_urgency_before_rebalance_scheduler",
@@ -3006,7 +3006,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     ]
     assert core_retained["successor_owner_available_now"] is True
     assert core_retained["successor_owner"] == "learning_intent_independent_producer_shadow_v1"
-    assert core_retained["owner_now"] == "learning_intent_successor_for_behavior_source_local_fields_primary"
+    assert core_retained["owner_now"] == "local_learning_intent_candidate_fields_compare_diagnostics_only"
     assert core_retained["legacy_field_policy"] == "unsupported_boundary_only_not_behavior_owner"
     learning_intent_review = core_retained["learning_intent_successor_contract_review"]
     assert learning_intent_review["status"] == "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported"
@@ -3194,7 +3194,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["next_action"] == (
         "keep_local_fields_primary_no_delete_or_rename_after_behavior_source_release"
     )
-    assert core_retained["field_retention_decision"] == "successor_takes_behavior_source_legacy_runtime_outputs_stopped"
+    assert core_retained["field_retention_decision"] == "local_fields_retained_for_compare_diagnostics_legacy_runtime_outputs_stopped"
     assert core_retained["delete_or_stop_output_allowed_now"] is False
     assert "rebalance_scheduler" in core_retained["consumers_still_need"]
     assert "held_action_shadow_training_samples" in core_retained["consumers_still_need"]
@@ -3936,7 +3936,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert archive_confirmation["learning_intent_behavior_release_blocker"] is None
     assert archive_confirmation["behavior_release"] == (
-        "default_governed_behavior_source_for_position_sizing_and_rebalance_scheduler"
+        "light_formal_boundary_formal_default_upstream_target_plus_static_urgency"
     )
     assert archive_confirmation["new_readboard_added"] is False
     assert archive_confirmation["next_change_requires_separate_request"] is True
@@ -3944,11 +3944,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     backread_audit = final_readout["post_handoff_backread_audit"]
     assert backread_audit["status"] == "checked_no_downstream_final_result_backread_into_rl_intent"
     assert backread_audit["position_sizing"]["behavior_source"] == (
-        "learning_intent_successor_v1_candidate_outputs"
+        "upstream_target_position_formal_default"
     )
     assert "position_sizing_final_target_position" in backread_audit["position_sizing"]["does_not_read_from"]
     assert backread_audit["rebalance_scheduler"]["reads_from"] == (
-        "learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler"
+        "formal_default:static_urgency_v1; compare_diagnostics_only:learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler"
     )
     assert backread_audit["h3"]["compat_target_fallback"] == (
         "target_position_only_when_successor_action_exists_but_successor_target_missing"

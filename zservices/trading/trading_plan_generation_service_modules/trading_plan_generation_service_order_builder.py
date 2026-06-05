@@ -554,6 +554,9 @@ def _build_executable_orders_from_signals(
                     current_position_by_symbol=dict(cur_pos_w or {}),
                     mode_requested=str(rs_mode_req),
                     apply_mode_requested=str(rs_apply_req),
+                    candidate_behavior_allowed=bool(
+                        getattr(cfg, "rebalance_scheduler_candidate_behavior_allowed_override", False)
+                    ),
                     max_trade_fraction_per_day=float(rs_max_frac),
                 )
             except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:  # pragma: no cover

@@ -1,0 +1,203 @@
+"""
+文件路径：tests/unit/zservices/test_raw_intent_preservation.py
+文件名：test_raw_intent_preservation.py
+文件职责：
+- 保护 fix-downstream-1 的 raw-intent preservation 约束；
+- 用高层回归测试钉死 TradingPolicy / PositionSizing / RebalanceScheduler
+  不得把 raw 的正式策略表达 silently 重写成另一套“第二策略脑”。
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from pathlib import Path
+
+
+def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
+    cur = date.fromisoformat(start_day)
+    for i, close in enumerate(closes, start=1):
+        d = cur + timedelta(days=i - 1)
+        close_value = float(close) * 30.0
+        lines.append(
+            f"399006.SZ,{d.isoformat()},{close_value:.4f},{close_value:.4f},{close_value:.4f},"
+            f"{close_value:.4f},{close_value:.4f},0,0,1,1"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_trading_policy_keeps_all_raw_buy_symbols_positive_under_normal_day_gross_cap() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    class _Cfg:
+        max_position_size = 0.9
+        target_gross_exposure = 0.5
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_Cfg(),
+        signals={
+            "AAA": {"target_position": 0.30, "policy_entry_score": 0.95},
+            "BBB": {"target_position": 0.30, "policy_entry_score": 0.40},
+            "CCC": {"target_position": 0.30, "policy_entry_score": 0.10},
+        },
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={
+            "position_cap_4_state_read": {
+                "bucket_4_state": "normal",
+                "used_for_behavior": True,
+            }
+        },
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override={
+            "schema_version": 1,
+            "policy_version": "test_policy",
+            "turnover_definition": "daily_turnover = trade_value / nav",
+            "risk_level_defaults": {
+                "low": {
+                    "target_cash_ratio": 0.0,
+                    "max_daily_turnover_buy": 1.0,
+                    "max_daily_turnover_sell": 1.0,
+                    "entry_delta_score": 0.0,
+                }
+            },
+            "idle_cash_deployment": {
+                "enabled": False,
+                "min_cash_ratio_above_target": 0.0,
+                "deployment_fraction": 1.0,
+                "max_daily_turnover_buy_cap": 1.0,
+                "min_cash_buffer_ratio": 0.0,
+                "max_daily_turnover_buy_cap_by_risk": {"low": 1.0},
+                "max_gross_exposure_by_risk": {"low": 1.0},
+            },
+        },
+    )
+
+    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    assert strategy.get("mode") == "proportional_buy_delta_compress"
+    assert set(adjusted.keys()) == {"AAA", "BBB", "CCC"}
+    assert abs(sum(float((adjusted[sym] or {}).get("target_position") or 0.0) for sym in adjusted) - 0.5) < 1e-9
+    for sym in ("AAA", "BBB", "CCC"):
+        assert float((adjusted[sym] or {}).get("target_position") or 0.0) > 0.0
+        assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+
+
+def test_position_sizing_formal_default_market_regime_mode_must_not_amplify_raw_target_from_shadow_candidate(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals={
+            "AAA": {
+                "target_position": 0.12,
+                "local_intended_target_position_before_position_sizing": 0.12,
+                "learning_intent_independent_producer_shadow_sample": {
+                    "contract_id": "learning_intent_independent_producer_shadow_v1",
+                    "candidate_sample_complete": True,
+                    "candidate_outputs": {
+                        "local_intended_target_position_before_position_sizing": 0.22,
+                        "local_urgency_before_rebalance_scheduler": 0.70,
+                        "local_action_intent_before_h3_team_gate_orders": "increase",
+                    },
+                },
+            }
+        },
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    formal_boundary = (diag.get("formal_boundary") or {})
+    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    assert diag.get("mode_effective") == "market_regime_position_overlay_v1"
+    assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
+    assert formal_boundary.get("behavior_scope_effective") == "cap_shrink_fail_closed_only"
+    assert formal_boundary.get("no_amplify_above_baseline") is True
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.12) < 1e-9
+    assert abs(float(row.get("final_target_position") or 0.0) - 0.12) < 1e-9
+    assert "candidate_target_raise_retired_formal_behavior" not in (row.get("reasons") or [])
+
+
+def test_rebalance_scheduler_static_formal_path_only_changes_today_schedule_not_upstream_target_owner() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals={
+            "AAA": {
+                "target_position": 0.10,
+                "confidence": 0.8,
+                "team_score": 1.0,
+            }
+        },
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    assert diag.get("mode_effective") == "static_urgency_v1"
+    assert diag.get("apply_mode_effective") == "enforce"
+    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
+    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
+    assert abs(float(row.get("final_target_position") or 0.0) - 0.10) < 1e-9
+    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.04) < 1e-9
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.04) < 1e-9
+
+
+def test_rebalance_scheduler_successor_enforce_must_only_change_today_schedule_not_final_target_owner() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.16,
+            "local_intended_target_position_before_position_sizing": 0.16,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "policy_entry_score": 0.1,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.28,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+        candidate_behavior_allowed=True,
+        max_trade_fraction_per_day=0.5,
+    )
+
+    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    assert diag.get("status") == "success"
+    assert diag.get("mode_effective") == "learning_intent_successor_v1"
+    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
+    assert abs(float(row.get("final_target_position") or 0.0) - 0.16) < 1e-9
+    assert abs(float(row.get("learning_intent_successor_target_position") or 0.0) - 0.28) < 1e-9
+    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.0512) < 1e-9
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.0512) < 1e-9
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - float(row.get("final_target_position") or 0.0)) > 1e-9

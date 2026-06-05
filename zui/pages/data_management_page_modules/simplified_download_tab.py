@@ -46,6 +46,13 @@ def _cached_get_download_history(days: int = 7):
     return web_service.get_download_history(days=days)
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_get_focus_data_alerts():
+    """缓存下载监控重点提醒（1 分钟 TTL）。"""
+    web_service = get_web_service()
+    return web_service.get_focus_data_alerts()
+
+
 def _format_date_range(date_range: object) -> str:
     if isinstance(date_range, (list, tuple)) and len(date_range) == 2:
         start, end = date_range
@@ -71,6 +78,25 @@ def _format_active_download_hint(status: dict) -> str:
     data_types = _format_list(status.get("data_types") or [], limit=6)
     task_count = int(status.get("task_count") or 0)
     return f"后台有 {task_count} 个正式下载任务在跑；模式：{modes}；数据类型：{data_types}"
+
+
+def _render_focus_data_alerts(alerts: list[dict[str, Any]]) -> None:
+    rows = [row for row in alerts if isinstance(row, dict)]
+    if not rows:
+        return
+
+    st.markdown("#### 重点数据提醒")
+    for row in rows:
+        title = str(row.get("title") or row.get("data_type") or "重点数据")
+        message = str(row.get("message") or "").strip()
+        if str(row.get("level") or "").strip().lower() == "error":
+            st.error(f"🔴 {title}：{message}")
+        else:
+            st.warning(f"🟡 {title}：{message}")
+        if bool(row.get("readonly")):
+            st.caption("说明：这是只读数据提醒，当前不会直接改变正式交易计划或主任务成功判定。")
+        else:
+            st.caption("说明：这是主数据链提醒。即使主任务显示完成，也不能把这里的连续缺失当作正常。")
 
 
 def _compute_initial_download_submit_state(
@@ -482,6 +508,8 @@ def render_simplified_download_tab() -> None:
                     )
                 else:
                     st.metric("更新时间", "-")
+
+            _render_focus_data_alerts(_cached_get_focus_data_alerts())
 
             # 手动触发按钮
             st.markdown("---")

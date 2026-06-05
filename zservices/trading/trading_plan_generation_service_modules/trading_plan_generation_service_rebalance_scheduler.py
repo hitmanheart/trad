@@ -3,7 +3,9 @@
 文件名：trading_plan_generation_service_rebalance_scheduler.py
 文件职责：
 - 负责 team/default signals 的分批执行调度。
-- 当前提供两种模式：`static_urgency_v1` 与 `learning_intent_successor_v1`。
+- 当前保留两种模式实现：`static_urgency_v1` 与 `learning_intent_successor_v1`。
+- 其中正式默认主路径已收口到 `static_urgency_v1`；`learning_intent_successor_v1`
+  只保留给隔离 compare / diagnostics 显式调用，避免候选行为常驻正式入口。
 - 统一通过单一入口做模式分发，避免 order_builder 侧出现平行分支导致脑裂。
 
 设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
@@ -55,6 +57,8 @@ _LEARNING_INTENT_TRADER_STYLE_PROFILES: dict[str, dict[str, float]] = {
     "explorer": {"target_scale": 0.80, "urgency_scale": 0.90, "target_cap": 0.14},
 }
 
+_SUCCESSOR_MODE_SAFE_FALLBACK = "static_urgency_v1"
+
 
 def _resolve_learning_intent_trader_style(source: dict[str, Any]) -> tuple[str | None, str | None, dict[str, float] | None]:
     candidates: list[tuple[str, Any]] = [
@@ -84,13 +88,16 @@ def _apply_learning_intent_trader_style(
     local_urgency: float | None,
     profile: dict[str, float] | None,
 ) -> tuple[float | None, float | None]:
+    """Shadow-only candidate helper.
+
+    As of 2026-06-04, trader-style shaping must no longer rewrite the candidate
+    target-position readout. The shadow sample may still scale urgency for
+    compare/diagnostics, but target ownership stays with the upstream local
+    intent field itself.
+    """
     if not profile:
         return local_target, local_urgency
-    styled_target = None
-    if local_target is not None:
-        target_cap = float(profile.get("target_cap", 1.0))
-        target_scale = float(profile.get("target_scale", 1.0))
-        styled_target = float(round(max(0.0, min(1.0, target_cap, float(local_target) * target_scale)), 12))
+    styled_target = float(round(max(0.0, min(1.0, float(local_target))), 12)) if local_target is not None else None
     styled_urgency = None
     if local_urgency is not None:
         urgency_scale = float(profile.get("urgency_scale", 1.0))
@@ -300,6 +307,11 @@ def _base_diag(
         "mode_effective": "off",
         "apply_mode_requested": apply_req,
         "apply_mode_effective": "shadow",
+        "candidate_behavior_allowed": False,
+        "candidate_mode_requested": None,
+        "candidate_mode_blocked": False,
+        "candidate_mode_blocked_reason": None,
+        "candidate_mode_safe_fallback": None,
         "status": "disabled",
         "reason": None,
         "degradation_events": [],
@@ -380,15 +392,12 @@ def _build_scheduled_output(
             if intended_target_for_diag is not None
             else None
         )
-        target_position_source = (
-            "learning_intent_successor_v1"
-            if successor_target is not None
-            else (
-                "local_intended_target_position_before_position_sizing"
-                if local_target is not None
-                else "upstream_final_target_position_fallback"
-            )
-        )
+        # Light formal boundary: scheduler never takes target ownership from the
+        # successor/local intent candidate. The formal execution target is always
+        # the already-governed upstream target_position/final_target_position.
+        # Keep successor/local target readouts only in dedicated diagnostic
+        # fields such as `learning_intent_successor_target_position`.
+        target_position_source = "upstream_final_target_position_fallback"
 
         per_symbol[s] = {
             "current_position": float(current_pos),
@@ -497,6 +506,7 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
+    candidate_behavior_allowed: bool,
     max_trade_fraction_per_day: float,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     mode_req = str(mode_requested or "off").strip().lower()
@@ -510,6 +520,8 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
     )
     apply_req = str(diag.get("apply_mode_requested") or "shadow")
     max_frac = float((diag.get("constraints") or {}).get("max_trade_fraction_per_day") or 0.0)
+    diag["candidate_behavior_allowed"] = bool(candidate_behavior_allowed)
+    diag["candidate_mode_requested"] = "learning_intent_successor_v1"
 
     if not signals:
         diag["reason"] = "no_signals"
@@ -524,6 +536,25 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         diag["mode_effective"] = "learning_intent_successor_v1"
         diag["apply_mode_effective"] = "shadow"
         return dict(signals), diag
+    if not bool(candidate_behavior_allowed):
+        blocked_reason = "candidate_mode_blocked_formal_mainline_default_static_urgency_v1"
+        fallback_signals, fallback_diag = _apply_rebalance_scheduler_static_urgency_v1(
+            as_of_date=str(as_of_date),
+            signals=dict(signals or {}),
+            current_position_by_symbol=dict(current_position_by_symbol or {}),
+            mode_requested="static_urgency_v1",
+            apply_mode_requested=str(apply_req),
+            max_trade_fraction_per_day=float(max_trade_fraction_per_day),
+        )
+        fallback_diag["mode_requested"] = "learning_intent_successor_v1"
+        fallback_diag["candidate_behavior_allowed"] = False
+        fallback_diag["candidate_mode_requested"] = "learning_intent_successor_v1"
+        fallback_diag["candidate_mode_blocked"] = True
+        fallback_diag["candidate_mode_blocked_reason"] = str(blocked_reason)
+        fallback_diag["candidate_mode_safe_fallback"] = _SUCCESSOR_MODE_SAFE_FALLBACK
+        fallback_diag["status"] = "degraded"
+        fallback_diag["reason"] = str(blocked_reason)
+        return fallback_signals, fallback_diag
 
     is_team = _is_team_plan_signals(signals)
     diag["inputs"]["is_team_plan_signals"] = bool(is_team)
@@ -609,6 +640,7 @@ def apply_rebalance_scheduler(
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
+    candidate_behavior_allowed: bool = False,
     max_trade_fraction_per_day: float,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """统一调度入口，避免 order_builder 侧维护多套模式分支。"""
@@ -620,6 +652,7 @@ def apply_rebalance_scheduler(
             current_position_by_symbol=dict(current_position_by_symbol or {}),
             mode_requested=str(mode_req),
             apply_mode_requested=str(apply_mode_requested),
+            candidate_behavior_allowed=bool(candidate_behavior_allowed),
             max_trade_fraction_per_day=float(max_trade_fraction_per_day),
         )
     return _apply_rebalance_scheduler_static_urgency_v1(
@@ -987,6 +1020,12 @@ def build_learning_intent_independent_producer_shadow_sample(
         ),
         "trader_style_profile_source": trader_style_source,
         "trader_style_profile_applied": bool(trader_style_profile),
+        "trader_style_profile_effective_scope": (
+            "urgency_shadow_only" if trader_style_profile else "not_applied"
+        ),
+        "trader_style_target_profile_retired": True,
+        "trader_style_target_profile_applied": False,
+        "trader_style_urgency_profile_applied": bool(trader_style_profile and local_urgency is not None),
         "allowed_sources_used": allowed_sources_used,
         "forbidden_sources_present": forbidden_present,
         "forbidden_sources_used": [],

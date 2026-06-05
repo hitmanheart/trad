@@ -562,6 +562,7 @@ def process_task_request_inbox(
             if rtype == "data_download":
                 mode = str(payload.get("download_mode") or "daily").strip() or "daily"
                 years = payload.get("years")
+                target_date = str(payload.get("date") or "").strip()
                 data_types = payload.get("data_types")
                 extra_metadata = payload.get("extra_metadata")
                 mode_label_map = {
@@ -578,6 +579,8 @@ def process_task_request_inbox(
                 }
                 if years is not None:
                     md["years"] = years
+                if target_date:
+                    md["date"] = target_date
                 if isinstance(data_types, list):
                     md["data_types"] = data_types
                 if isinstance(extra_metadata, dict):

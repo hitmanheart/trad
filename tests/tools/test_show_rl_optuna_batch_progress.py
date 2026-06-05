@@ -141,10 +141,17 @@ def test_build_rl_optuna_batch_progress_reads_live_studies(tmp_path: Path) -> No
     assert out["batch"]["batch_id"] == batch_id
     assert out["batch"]["study_tag"] == "rl4trader_formal_hb_nt6"
     assert out["diagnostics"]["study_count"] == 2
+    assert out["diagnostics"]["n_trials_requested"] is None
+    assert out["diagnostics"]["total_materialized_trials"] == 3
     assert out["diagnostics"]["total_completed_trials"] == 1
     assert out["diagnostics"]["max_progress_file_age_sec"] >= 0
+    assert out["leaderboard"][0]["trader_type"] == "stable"
+    assert out["leaderboard"][0]["best_completed_value"] == 0.12
     stable = next(item for item in out["studies"] if item["trader_type"] == "stable")
     trend = next(item for item in out["studies"] if item["trader_type"] == "trend")
+    assert stable["trial_count_semantics"] == "sqlite_materialized_trials"
+    assert stable["materialized_trials"] == 2
+    assert stable["requested_trials"] is None
     assert stable["completed_trials"] == 1
     assert stable["running_trials"] == 1
     assert stable["trial_number"] == 1

@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/run_light_formal_vs_raw_compare_standard.py
+文件名：run_light_formal_vs_raw_compare_standard.py
+文件职责：提供 light formal vs raw 两路长窗对比的标准化入口，统一目录、参数与归因摘要产物。
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+
+def _get_attribution_builder():
+    from tools.diagnostics.build_light_formal_vs_raw_compare_attribution import (
+        generate_light_formal_vs_raw_compare_attribution,
+    )
+
+    return generate_light_formal_vs_raw_compare_attribution
+
+
+def _get_compare_main():
+    from tools.run_raw_intent_vs_formal_long_window_compare import main as run_compare_main
+
+    return run_compare_main
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="标准入口：light formal vs raw 两路长窗对比")
+    parser.add_argument("--start-date", required=True, help="窗口开始日（YYYY-MM-DD）")
+    parser.add_argument("--end-date", required=True, help="窗口结束日（YYYY-MM-DD）")
+    parser.add_argument(
+        "--sandbox-parent",
+        default="temp/light_formal_vs_raw_compare",
+        help="标准 compare 产物父目录",
+    )
+    parser.add_argument(
+        "--label",
+        default="snapshot_aligned_standard",
+        help="窗口标签；用于产物目录命名",
+    )
+    parser.add_argument(
+        "--snapshot-root",
+        default="runtime_data/stock_selection_history",
+        help="历史选股快照根目录",
+    )
+    parser.add_argument(
+        "--trader-types",
+        default="default,stable,trend,opportunistic,explorer",
+        help="逗号分隔的 trader 列表",
+    )
+    parser.add_argument(
+        "--prepare-segment-mode",
+        default="fixed_days",
+        choices=["none", "quarter", "fixed_days"],
+        help="prepare_only 分段方式",
+    )
+    parser.add_argument(
+        "--prepare-segment-plan-days",
+        type=int,
+        default=15,
+        help="prepare_only 每段最多 plan day 数",
+    )
+    parser.add_argument(
+        "--snapshot-aligned-segment-mode",
+        default="fixed_days",
+        choices=["none", "quarter", "fixed_days"],
+        help="snapshot_aligned compare 分段方式",
+    )
+    parser.add_argument(
+        "--snapshot-aligned-segment-plan-days",
+        type=int,
+        default=15,
+        help="snapshot_aligned compare 每段最多 plan day 数",
+    )
+    parser.add_argument(
+        "--resume-mode",
+        default="none",
+        choices=["none", "compare_only"],
+        help="透传到底层 compare 工具的续跑模式",
+    )
+    parser.add_argument(
+        "--request-source",
+        default="cli:light_formal_vs_raw_compare_standard",
+        help="请求来源标签",
+    )
+    parser.add_argument(
+        "--skip-attribution",
+        action="store_true",
+        help="只跑 compare，不补归因摘要",
+    )
+    return parser.parse_args(argv)
+
+
+def _build_sandbox_root(*, sandbox_parent: str, start_date: str, end_date: str, label: str) -> Path:
+    safe_label = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in str(label).strip()).strip("_")
+    safe_label = safe_label or "snapshot_aligned_standard"
+    return Path(str(sandbox_parent)) / f"{start_date}_{end_date}_{safe_label}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    generate_light_formal_vs_raw_compare_attribution = _get_attribution_builder()
+    run_compare_main = _get_compare_main()
+
+    sandbox_root = _build_sandbox_root(
+        sandbox_parent=str(args.sandbox_parent),
+        start_date=str(args.start_date),
+        end_date=str(args.end_date),
+        label=str(args.label),
+    )
+    compare_args = [
+        "--start-date",
+        str(args.start_date),
+        "--end-date",
+        str(args.end_date),
+        "--snapshot-root",
+        str(args.snapshot_root),
+        "--sandbox-root",
+        sandbox_root.as_posix(),
+        "--trader-types",
+        str(args.trader_types),
+        "--compare-mode",
+        "snapshot_aligned",
+        "--prepare-segment-mode",
+        str(args.prepare_segment_mode),
+        "--prepare-segment-plan-days",
+        str(int(args.prepare_segment_plan_days)),
+        "--snapshot-aligned-segment-mode",
+        str(args.snapshot_aligned_segment_mode),
+        "--snapshot-aligned-segment-plan-days",
+        str(int(args.snapshot_aligned_segment_plan_days)),
+        "--resume-mode",
+        str(args.resume_mode),
+        "--request-source",
+        str(args.request_source),
+    ]
+    compare_code = run_compare_main(compare_args)
+    compare_last_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"
+    print("run_light_formal_vs_raw_compare_standard compare_done")
+    print(f"sandbox_root {sandbox_root.as_posix()}")
+    print(f"compare_last {compare_last_path.as_posix()}")
+    if compare_code != 0:
+        return int(compare_code)
+    if args.skip_attribution:
+        return 0
+    payload = generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last_path,
+        output_path=sandbox_root / "light_formal_vs_raw_compare_attribution_last.json",
+        write=True,
+    )
+    status = str(payload.get("status") or "unknown")
+    print("run_light_formal_vs_raw_compare_standard attribution_done" if status == "ok" else "run_light_formal_vs_raw_compare_standard attribution_failed")
+    print(f"attribution_status {status}")
+    if status == "ok":
+        print(f"attribution_last {str(payload.get('artifact_path') or '')}")
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

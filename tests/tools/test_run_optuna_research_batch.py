@@ -58,6 +58,14 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
         assert "--skip-last-pointer" in base_command
         assert "--json" in base_command
         assert "--study-tag" in base_command
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["status"] == "running"
+        assert running_summary["n_trials_requested"] == 3
+        assert running_manifest["status"] == "running"
+        assert running_manifest["n_trials_requested"] == 3
         return {
             "effective_max_parallel_traders": 2,
             "serial_fallback": False,

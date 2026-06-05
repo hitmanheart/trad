@@ -53,7 +53,7 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
 
     monkeypatch.chdir(tmp_path)
 
-    plan_root = tmp_path / "reports" / "trader_plans"
+    plan_root = tmp_path / "sandbox" / "paper_replay_plans"
     _write_json(
         plan_root / "2025-01-02" / "trading_plan_default.json",
         {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
@@ -226,6 +226,180 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
 
     assert captured.get("initial_account_snapshot") is None
     assert out["inputs"].get("initial_account_snapshot_loaded") is None
+
+
+def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_account_snapshot(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+    from zinfra.utils import offline_mode as offline_mode_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_json(
+        plan_root / "2025-01-02" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+    )
+    _write_json(
+        plan_root / "2025-01-03" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+    )
+
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(
+        svc,
+        "_plan_path_for",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+    )
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda p: json.loads(Path(p).read_text(encoding="utf-8")) if Path(p).exists() else None,
+    )
+    monkeypatch.setattr(svc, "compute_basic_metrics", lambda _res: {"success": True, "final_value": 100000.0})
+    monkeypatch.setattr(svc, "_compute_periodic_return_summaries_from_portfolio_history", lambda _ph: {"facts_only": True})
+    monkeypatch.setattr(svc, "_extract_execution_diagnostics", lambda **_kw: {"facts_only": True, "hints": []})
+    monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
+    monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
+    monkeypatch.setattr(svc, "_load_account_epoch", lambda: {"initial_capital": 100000.0})
+    monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
+
+    captured: dict[str, object] = {}
+
+    class _DummyResult:
+        portfolio_history = [
+            {"date": "2025-01-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
+            {"date": "2025-01-03", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
+        ]
+        trade_history: list[dict[str, object]] = []
+        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.0]}}
+
+    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
+        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+        captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
+        return _DummyResult()
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2025-01-03",
+        horizon=2,
+        retention_days=3,
+        initial_account_snapshot={
+            "as_of_date": "2025-01-02",
+            "status": "ok",
+            "cash": 0.0,
+            "current_portfolio_value": 0.0,
+            "positions": {},
+            "evidence": {"seat_holdings_symbols": ["AAA"]},
+        },
+        write=False,
+    )
+
+    assert captured.get("initial_account_snapshot") is None
+    assert out["inputs"].get("initial_account_snapshot_ignored") is True
+    assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
+        "zero_seed_conflicts_with_seat_holdings_evidence"
+    )
+
+
+def test_generate_paper_trading_last_report_official_team_replay_forbids_external_initial_snapshot(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+    from config import unified_config_v2 as cfg_mod
+    from zinfra.utils import offline_mode as offline_mode_mod
+
+    monkeypatch.chdir(tmp_path)
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_json(
+        plan_root / "2025-01-02" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+    )
+    _write_json(
+        plan_root / "2025-01-03" / "trading_plan_default.json",
+        {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+    )
+
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
+    monkeypatch.setattr(
+        svc,
+        "_resolve_cost_model_for_report",
+        lambda **_kw: SimpleNamespace(commission=0.0001, slippage=0.0002, source="test"),
+    )
+    monkeypatch.setattr(cfg_mod, "get_backtest_config", lambda: SimpleNamespace(initial_capital=100000.0))
+    monkeypatch.setattr(svc, "UnifiedTrainingEvaluator", lambda: object())
+    monkeypatch.setattr(
+        svc,
+        "_plan_path_for",
+        lambda **kw: Path(kw["plan_root"]) / kw["as_of"].isoformat() / "trading_plan_default.json",
+    )
+    monkeypatch.setattr(
+        svc,
+        "_try_read_json_dict",
+        lambda p: json.loads(Path(p).read_text(encoding="utf-8")) if Path(p).exists() else None,
+    )
+    monkeypatch.setattr(svc, "compute_basic_metrics", lambda _res: {"success": True, "final_value": 100000.0})
+    monkeypatch.setattr(svc, "_compute_periodic_return_summaries_from_portfolio_history", lambda _ph: {"facts_only": True})
+    monkeypatch.setattr(svc, "_extract_execution_diagnostics", lambda **_kw: {"facts_only": True, "hints": []})
+    monkeypatch.setattr(svc, "_build_plan_fs_diagnostics", lambda **_kw: {"facts_only": True, "counts": {}})
+    monkeypatch.setattr(svc, "_build_trader_plan_export_history_diagnostics", lambda **_kw: {"facts_only": True})
+    monkeypatch.setattr(offline_mode_mod, "enforce_offline_env", _noop_offline_env)
+
+    captured: dict[str, object] = {}
+
+    class _DummyResult:
+        portfolio_history = [
+            {"date": "2025-01-02", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
+            {"date": "2025-01-03", "portfolio_value": 100000.0, "cash": 100000.0, "positions": {}},
+        ]
+        trade_history: list[dict[str, object]] = []
+        metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.0]}}
+
+    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
+        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+        captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
+        return _DummyResult()
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    out = generate_paper_trading_last_report(
+        plan_root=str(plan_root),
+        trader_type="default",
+        window_end="2025-01-03",
+        horizon=2,
+        retention_days=3,
+        initial_account_snapshot={
+            "as_of_date": "2025-01-02",
+            "status": "ok",
+            "cash": 60000.0,
+            "current_portfolio_value": 70000.0,
+            "positions": {"AAA": {"shares": 1000.0, "cost_price": 10.0}},
+        },
+        write=False,
+    )
+
+    assert captured.get("initial_account_snapshot") is None
+    assert out["inputs"].get("initial_account_snapshot_ignored") is True
+    assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
+        "official_team_paper_replay_forbids_external_initial_snapshot"
+    )
 
 
 def test_generate_paper_trading_last_report_forwards_market_data_min_bars(

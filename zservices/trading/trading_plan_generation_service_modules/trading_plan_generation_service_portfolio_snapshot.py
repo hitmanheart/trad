@@ -4,9 +4,45 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 ACCOUNT_POSITIONS_SCHEMA_VERSION = "account_positions_v1"
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _load_json_dict(path: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _collect_purchase_lots_from_position_row(row: dict[str, Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    purchase_lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
+    for lot in purchase_lots:
+        if not isinstance(lot, dict):
+            continue
+        out.append(dict(lot))
+    seat_holdings = row.get("seat_holdings") if isinstance(row.get("seat_holdings"), list) else []
+    for seat_row in seat_holdings:
+        if not isinstance(seat_row, dict):
+            continue
+        lots = seat_row.get("purchase_lots") if isinstance(seat_row.get("purchase_lots"), list) else []
+        for lot in lots:
+            if not isinstance(lot, dict):
+                continue
+            out.append(dict(lot))
+    return out
 
 
 def _build_portfolio_snapshot(
@@ -46,6 +82,7 @@ def _build_portfolio_snapshot(
     cash = float(cfg.total_value_default)
     shares_by_symbol: dict[str, float] = {}
     cost_by_symbol: dict[str, float] = {}
+    position_details_by_symbol: dict[str, dict[str, Any]] = {}
 
     if isinstance(account_config, dict):
         diag["source"] = "account_config"
@@ -83,6 +120,13 @@ def _build_portfolio_snapshot(
                             cost_by_symbol[sym_text] = float(row.get("cost_price") or 0.0)
                         except (TypeError, ValueError, OverflowError):
                             pass
+                    purchase_lots = _collect_purchase_lots_from_position_row(row)
+                    if purchase_lots:
+                        position_details_by_symbol[sym_text] = {
+                            "shares": float(_safe_float(row.get("shares"), 0.0)),
+                            "cost_price": float(_safe_float(row.get("cost_price"), 0.0)),
+                            "purchase_lots": list(purchase_lots),
+                        }
                 elif isinstance(row, (int, float)):
                     # Legacy compatibility only: bare numeric positions are share counts, not weights.
                     shares_by_symbol[sym_text] = float(row)
@@ -106,6 +150,32 @@ def _build_portfolio_snapshot(
                 diag["positions_schema_detected"] = "empty"
         elif pos is not None:
             diag["positions_schema_detected"] = "invalid_positions_container"
+
+        seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
+        seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
+        seat_ledger_payload = _load_json_dict(seat_ledger_path) if seat_ledger_path else None
+        seats = seat_ledger_payload.get("seats") if isinstance(seat_ledger_payload, dict) and isinstance(seat_ledger_payload.get("seats"), dict) else {}
+        seat_ledger_purchase_lot_symbols: list[str] = []
+        for seat_row in seats.values():
+            positions = seat_row.get("positions") if isinstance(seat_row, dict) and isinstance(seat_row.get("positions"), dict) else {}
+            for sym, row in positions.items():
+                if not isinstance(row, dict):
+                    continue
+                purchase_lots = _collect_purchase_lots_from_position_row(row)
+                if not purchase_lots:
+                    continue
+                sym_text = str(sym or "").strip()
+                if not sym_text:
+                    continue
+                seat_ledger_purchase_lot_symbols.append(sym_text)
+                detail = position_details_by_symbol.setdefault(sym_text, {})
+                if "shares" not in detail and "shares_total" in row:
+                    detail["shares"] = float(_safe_float(row.get("shares_total"), 0.0))
+                if "cost_price" not in detail and "avg_cost" in row:
+                    detail["cost_price"] = float(_safe_float(row.get("avg_cost"), 0.0))
+                detail["purchase_lots"] = list(purchase_lots)
+        diag["purchase_lot_symbols_from_positions"] = sorted(position_details_by_symbol.keys())
+        diag["purchase_lot_symbols_from_seat_ledger"] = sorted(set(seat_ledger_purchase_lot_symbols))
 
     # Convert shares -> weights using local prices when possible (fallback to cost_price).
     positions: dict[str, float] = {}
@@ -141,6 +211,8 @@ def _build_portfolio_snapshot(
         "positions": dict(positions),
         # facts-only: last close snapshot used for sizing/annotation
         "market_data": {sym: {"last_price": float(p), "close": float(p)} for sym, p in prices.items()},
+        "position_details": dict(position_details_by_symbol),
     }
     diag["positions_symbol_count"] = int(len(positions))
+    diag["position_details_symbol_count"] = int(len(position_details_by_symbol))
     return portfolio_snapshot, shares_by_symbol, diag

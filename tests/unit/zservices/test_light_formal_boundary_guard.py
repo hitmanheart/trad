@@ -184,6 +184,61 @@ def test_trading_policy_reserve_release_must_not_raise_formal_target_exposure() 
     assert 0.89 <= total_target <= 0.9000001
 
 
+def test_trading_policy_gross_exposure_cap_must_not_pick_symbols_by_score() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    class _WideCfg:
+        max_position_size = 0.9
+        target_gross_exposure = 0.5
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_WideCfg(),
+        signals={
+            "AAA": {"target_position": 0.3, "policy_entry_score": 0.95},
+            "BBB": {"target_position": 0.3, "policy_entry_score": 0.20},
+        },
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={
+            "position_cap_4_state_read": {
+                "bucket_4_state": "normal",
+                "used_for_behavior": True,
+            }
+        },
+        portfolio={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+        shares_by_symbol={},
+        policy_config_override={
+            "schema_version": 1,
+            "policy_version": "test_policy",
+            "turnover_definition": "daily_turnover = trade_value / nav",
+            "risk_level_defaults": {
+                "low": {
+                    "target_cash_ratio": 0.0,
+                    "max_daily_turnover_buy": 1.0,
+                    "max_daily_turnover_sell": 1.0,
+                    "entry_delta_score": 0.0,
+                }
+            },
+            "idle_cash_deployment": {
+                "enabled": False,
+                "min_cash_ratio_above_target": 0.0,
+                "deployment_fraction": 1.0,
+                "max_daily_turnover_buy_cap": 1.0,
+                "min_cash_buffer_ratio": 0.0,
+                "max_daily_turnover_buy_cap_by_risk": {"low": 1.0},
+                "max_gross_exposure_by_risk": {"low": 1.0},
+            },
+        },
+    )
+
+    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    assert strategy.get("mode") == "proportional_buy_delta_compress"
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.25) < 1e-9
+    assert abs(float((out.get("BBB") or {}).get("target_position") or 0.0) - 0.25) < 1e-9
+    assert str((out.get("AAA") or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+    assert str((out.get("BBB") or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+
+
 def test_trading_policy_entry_threshold_must_not_zero_new_buys_in_formal_behavior() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 
@@ -273,3 +328,346 @@ def test_trading_policy_take_profit_ladder_must_not_reduce_held_winners_in_forma
     assert take_profit_diag.get("used_for_behavior") is False
     assert take_profit_diag.get("no_behavior_change") is True
     assert take_profit_diag.get("candidate_reduce_symbols") == ["AAA"]
+
+
+def test_trading_policy_carry_forward_must_not_crowd_out_explicit_new_raw_target_under_tight_gross_cap() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    class _TightCfg:
+        max_position_size = 0.9
+        target_gross_exposure = 0.3
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_TightCfg(),
+        signals={"DDD": {"target_position": 0.3, "policy_entry_score": 0.95}},
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={
+            "position_cap_4_state_read": {
+                "bucket_4_state": "normal",
+                "used_for_behavior": True,
+            }
+        },
+        portfolio={
+            "cash": 60000.0,
+            "total_value": 100000.0,
+            "positions": {"AAA": 0.4},
+            "market_data": {
+                "AAA": {"close": 10.0, "last_price": 10.0},
+                "DDD": {"close": 10.0, "last_price": 10.0},
+            },
+        },
+        shares_by_symbol={"AAA": 1000.0},
+        cost_price_by_symbol={"AAA": 10.0, "DDD": 10.0},
+        policy_config_override={
+            "schema_version": 1,
+            "policy_version": "test_policy",
+            "turnover_definition": "daily_turnover = trade_value / nav",
+            "risk_level_defaults": {
+                "low": {
+                    "target_cash_ratio": 0.0,
+                    "max_daily_turnover_buy": 1.0,
+                    "max_daily_turnover_sell": 1.0,
+                    "entry_delta_score": 0.0,
+                }
+            },
+            "take_profit_ladder": [],
+            "idle_cash_deployment": {
+                "enabled": False,
+                "min_cash_ratio_above_target": 0.0,
+                "deployment_fraction": 1.0,
+                "max_daily_turnover_buy_cap": 1.0,
+                "min_cash_buffer_ratio": 0.0,
+                "max_daily_turnover_buy_cap_by_risk": {"low": 1.0},
+                "max_gross_exposure_by_risk": {"low": 1.0},
+            },
+        },
+    )
+
+    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    assert strategy.get("mode") == "explicit_targets_first_drop_soft_carry_forward"
+    assert abs(float((out.get("DDD") or {}).get("target_position") or 0.0) - 0.3) < 1e-9
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.0) < 1e-9
+
+
+def test_position_sizing_successor_target_must_not_replace_formal_baseline_target() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    class _WideCfg:
+        max_position_size = 0.2
+        target_gross_exposure = 1.0
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-05-08",
+        cfg=_WideCfg(),
+        signals={
+            "AAA": {
+                "target_position": 0.10,
+                "local_intended_target_position_before_position_sizing": 0.10,
+                "team_score": 1.0,
+                "learning_intent_independent_producer_shadow_sample": {
+                    "status": "independent_producer_shadow_sample_not_released",
+                    "contract_id": "learning_intent_independent_producer_shadow_v1",
+                    "candidate_sample_complete": True,
+                    "candidate_outputs": {
+                        "local_intended_target_position_before_position_sizing": 0.15,
+                        "local_urgency_before_rebalance_scheduler": 0.80,
+                        "local_action_intent_before_h3_team_gate_orders": "increase",
+                    },
+                },
+            }
+        },
+        vol_evidence=None,
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+    )
+
+    row = (diag.get("per_symbol") or {}).get("AAA") or {}
+    successor_behavior = row.get("learning_intent_successor_target_behavior") or {}
+    formal_boundary = (diag.get("formal_boundary") or {})
+
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
+    assert formal_boundary.get("behavior_scope_effective") == "cap_shrink_fail_closed_only"
+    assert formal_boundary.get("successor_target_candidate_used_for_behavior") is False
+    assert successor_behavior.get("status") == "diagnostic_only"
+    assert successor_behavior.get("reason") == "formal_behavior_retired"
+    assert successor_behavior.get("used_for_behavior") is False
+    assert successor_behavior.get("no_behavior_change") is True
+    assert row.get("formal_target_owner_effective") == "upstream_target_position"
+    assert "candidate_target_raise_retired_formal_behavior" in (row.get("reasons") or [])
+
+
+def test_position_sizing_bayes_kelly_must_not_amplify_formal_baseline_target() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    calibration = {
+        "inputs": {"bucket_edges": [0.0, 1.0], "window_end_latest": "2026-05-08", "max_age_days": 21},
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {"window_end_latest": "2026-05-08", "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}}},
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    cfg = _DummyCfg()
+    cfg.position_sizing_candidate_behavior_allowed_override = True
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-05-08",
+        cfg=cfg,
+        signals={
+            "AAA": {
+                "target_position": 0.10,
+                "policy_entry_score": 0.9,
+                "confidence": 0.9,
+                "trader_weights": {"trend": 1.0},
+            }
+        },
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}},
+        mode_requested="bayes_kelly",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+    )
+
+    row = (diag.get("per_symbol") or {}).get("AAA") or {}
+    formal_boundary = (diag.get("formal_boundary") or {})
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
+    assert formal_boundary.get("posterior_scale_up_retired") is True
+    assert abs(float(row.get("posterior_scale") or 0.0) - 1.05) < 1e-9
+    assert "boost_by_high_posterior_candidate_retired" in (row.get("reasons") or [])
+
+
+def test_position_sizing_bayes_candidate_mode_must_not_enter_formal_mainline_without_override() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
+        _apply_position_sizing_to_signals,
+    )
+
+    calibration = {
+        "inputs": {"bucket_edges": [0.0, 1.0], "window_end_latest": "2026-05-08", "max_age_days": 21},
+        "results": {
+            "default": {
+                "60": {
+                    "buckets": [
+                        {
+                            "bucket_id": "[0.00,1.00]",
+                            "n_samples": 999,
+                            "expected_net_return_mean": 0.05,
+                            "expected_net_return_p10": 0.03,
+                            "expected_net_return_p90": 0.20,
+                        }
+                    ]
+                }
+            }
+        },
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+    posterior = {
+        "inputs": {"max_age_days": 21},
+        "governed": {"window_end_latest": "2026-05-08", "posteriors": {"trend": {"60": {"edge": {"lcb": 0.06}}}}},
+        "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
+    }
+
+    out, diag = _apply_position_sizing_to_signals(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals={
+            "AAA": {
+                "target_position": 0.10,
+                "policy_entry_score": 0.9,
+                "confidence": 0.9,
+                "trader_weights": {"trend": 1.0},
+            }
+        },
+        vol_evidence={"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}},
+        mode_requested="bayes_kelly",
+        apply_mode_requested="enforce",
+        calibration_evidence=calibration,
+        posterior_evidence=posterior,
+    )
+
+    formal_boundary = (diag.get("formal_boundary") or {})
+    bayes_gate = (diag.get("bayes_gate") or {})
+    assert str(diag.get("mode_effective") or "") == "kelly_cap_only"
+    assert str(diag.get("status") or "") == "degraded"
+    assert "candidate_mode_blocked_formal_mainline_default_kelly_cap_only" in str(diag.get("reason") or "")
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    assert formal_boundary.get("candidate_behavior_allowed") is False
+    assert formal_boundary.get("candidate_mode_blocked") is True
+    assert formal_boundary.get("candidate_mode_requested") == "bayes_kelly"
+    assert formal_boundary.get("candidate_mode_safe_fallback") == "kelly_cap_only"
+    assert bayes_gate.get("status") == "blocked_formal_mainline_candidate"
+    assert bayes_gate.get("selected_mode") == "bayes_kelly"
+
+
+def test_position_sizing_market_regime_4state_candidate_must_not_enter_formal_mainline_without_override(
+    tmp_path, monkeypatch
+) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    def _write_index_daily(path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
+        from datetime import date, timedelta
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = ["symbol,date,close,open,high,low,pre_close,change,pct_chg,volume,amount"]
+        cur = date.fromisoformat(start_day)
+        for i, close in enumerate(closes, start=1):
+            d = cur + timedelta(days=i - 1)
+            close_value = float(close) * 30.0
+            lines.append(
+                f"399006.SZ,{d.isoformat()},{close_value:.4f},{close_value:.4f},{close_value:.4f},"
+                f"{close_value:.4f},{close_value:.4f},0,0,1,1"
+            )
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-12",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals={
+            "AAA": {
+                "target_position": 0.12,
+                "local_intended_target_position_before_position_sizing": 0.12,
+            }
+        },
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_4state_candidate_v1",
+        apply_mode_requested="enforce",
+    )
+
+    formal_boundary = (diag.get("formal_boundary") or {})
+    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    assert diag.get("mode_effective") == "market_regime_position_overlay_v1"
+    assert diag.get("status") == "degraded"
+    assert (
+        "candidate_mode_blocked_formal_mainline_default_market_regime_position_overlay_v1"
+        in str(diag.get("reason") or "")
+    )
+    assert formal_boundary.get("candidate_behavior_allowed") is False
+    assert formal_boundary.get("candidate_mode_requested") == "market_regime_position_overlay_4state_candidate_v1"
+    assert formal_boundary.get("candidate_mode_blocked") is True
+    assert formal_boundary.get("candidate_mode_safe_fallback") == "market_regime_position_overlay_v1"
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.12) < 1e-9
+    assert row.get("market_regime_position_bucket_4_state") == "normal"
+    assert row.get("market_regime_position_cap_4_state") == 0.30
+
+
+def test_rebalance_scheduler_successor_candidate_must_not_enter_formal_mainline_without_override() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        apply_rebalance_scheduler,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.16,
+            "local_intended_target_position_before_position_sizing": 0.16,
+            "local_urgency_before_rebalance_scheduler": 0.8,
+            "policy_entry_score": 0.1,
+            "team_score": 1.0,
+            "learning_intent_independent_producer_shadow_sample": {
+                "status": "independent_producer_shadow_sample_not_released",
+                "contract_id": "learning_intent_independent_producer_shadow_v1",
+                "release_allowed_now": False,
+                "used_for_behavior": False,
+                "candidate_sample_complete": True,
+                "candidate_outputs": {
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "local_urgency_before_rebalance_scheduler": 0.64,
+                    "local_action_intent_before_h3_team_gate_orders": "increase",
+                },
+            },
+        },
+    }
+
+    out, diag = apply_rebalance_scheduler(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="learning_intent_successor_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    assert diag.get("mode_requested") == "learning_intent_successor_v1"
+    assert diag.get("mode_effective") == "static_urgency_v1"
+    assert diag.get("apply_mode_effective") == "enforce"
+    assert diag.get("status") == "degraded"
+    assert (
+        "candidate_mode_blocked_formal_mainline_default_static_urgency_v1"
+        in str(diag.get("reason") or "")
+    )
+    assert diag.get("candidate_behavior_allowed") is False
+    assert diag.get("candidate_mode_blocked") is True
+    assert diag.get("candidate_mode_safe_fallback") == "static_urgency_v1"
+    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
+    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
+    # Formal mainline fallback must use static_urgency_v1 pacing against the
+    # upstream safe target. With policy_entry_score=0.1, static urgency floors
+    # to 0.2, so scheduled target = 0.16 * (0.5 * 0.2) = 0.016.
+    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.016) < 1e-9

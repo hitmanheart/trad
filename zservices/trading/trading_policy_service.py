@@ -1,7 +1,8 @@
 """
 文件路径：zservices/trading/trading_policy_service.py
 文件名：trading_policy_service.py
-主要功能/职责：TradingPolicy（赚钱语义基线）——将“现金比例/最大换手/止盈分批卖/止损分级减仓”等约束统一为可回放、可审计的 policy，
+主要功能/职责：TradingPolicy（赚钱语义基线）——将“现金比例/最大换手/止损分级减仓”等正式约束，
+以及 entry_threshold / take_profit / continuation 等 diagnostics-only 候选证据统一为可回放、可审计的 policy，
 并输出 facts-only 证据到 trading_plan.diagnostics.trading_policy（默认仅对 default/team plan 生效）。
 """
 
@@ -9,6 +10,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +70,164 @@ def _safe_float_or_none(value: Any) -> float | None:
     if out != out:
         return None
     return float(out)
+
+
+def _parse_iso_day(value: Any) -> str | None:
+    text = _safe_str(value, "")
+    if not text:
+        return None
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return text
+
+
+@lru_cache(maxsize=4096)
+def _trading_day_gap(start_day: str, end_day: str) -> int | None:
+    start_text = _parse_iso_day(start_day)
+    end_text = _parse_iso_day(end_day)
+    if start_text is None or end_text is None:
+        return None
+    if start_text > end_text:
+        return 0
+    try:
+        from zservices.trading.calendar_service import get_calendar_service
+
+        result = get_calendar_service().get_trading_days(start_date=start_text, end_date=end_text)
+        trading_days = [str(day).strip() for day in (result.trading_days or []) if str(day).strip()]
+        if trading_days:
+            return max(0, int(len(trading_days) - 1))
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        pass
+    try:
+        start_dt = datetime.strptime(start_text, "%Y-%m-%d")
+        end_dt = datetime.strptime(end_text, "%Y-%m-%d")
+    except ValueError:
+        return None
+    return max(0, int((end_dt - start_dt).days))
+
+
+def _quantile(sorted_values: list[int], p: float) -> int | None:
+    if not sorted_values:
+        return None
+    idx = int(round((len(sorted_values) - 1) * float(p)))
+    idx = max(0, min(len(sorted_values) - 1, idx))
+    return int(sorted_values[idx])
+
+
+def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
+    ordered = sorted(int(v) for v in values)
+    if not ordered:
+        return {"count": 0}
+    return {
+        "count": int(len(ordered)),
+        "min": int(ordered[0]),
+        "p50": _quantile(ordered, 0.50),
+        "p80": _quantile(ordered, 0.80),
+        "p90": _quantile(ordered, 0.90),
+        "max": int(ordered[-1]),
+        "mean": float(sum(ordered) / len(ordered)),
+    }
+
+
+def _collect_purchase_lots_from_position_detail(position_detail: dict[str, Any] | None) -> list[dict[str, Any]]:
+    row = position_detail if isinstance(position_detail, dict) else {}
+    out: list[dict[str, Any]] = []
+    purchase_lots = row.get("purchase_lots") if isinstance(row.get("purchase_lots"), list) else []
+    for lot in purchase_lots:
+        if isinstance(lot, dict):
+            out.append(dict(lot))
+    current_symbol_position = (
+        row.get("current_symbol_position")
+        if isinstance(row.get("current_symbol_position"), dict)
+        else {}
+    )
+    nested_lots = (
+        current_symbol_position.get("purchase_lots")
+        if isinstance(current_symbol_position.get("purchase_lots"), list)
+        else []
+    )
+    for lot in nested_lots:
+        if isinstance(lot, dict):
+            out.append(dict(lot))
+    return out
+
+
+def _estimate_min_executable_buy_delta(
+    *,
+    symbol: str,
+    total_value: float,
+    price_by_symbol: dict[str, float],
+) -> float | None:
+    if total_value <= 0.0:
+        return None
+    latest_price = float(price_by_symbol.get(str(symbol), 0.0))
+    if latest_price <= 0.0:
+        return None
+    lot_size = 100
+    min_trade_value = 200.0
+    try:
+        from zcore.signal_to_order import SignalConverter
+
+        lot_size = int(getattr(SignalConverter, "A_SHARE_LOT_SIZE", 100) or 100)
+        probe_converter = SignalConverter(min_trade_value=200.0)
+        min_trade_value = float(getattr(probe_converter, "min_trade_value", 200.0) or 200.0)
+    except (ImportError, AttributeError, TypeError, ValueError):
+        lot_size = 100
+        min_trade_value = 200.0
+    if lot_size <= 0:
+        lot_size = 100
+    min_notional = float(max(float(latest_price) * float(lot_size), float(min_trade_value)))
+    if min_notional <= 0.0:
+        return None
+    return float(min_notional / float(total_value))
+
+
+def _build_carry_forward_age_detail(
+    *,
+    as_of_date: str,
+    symbol: str,
+    position_detail: dict[str, Any] | None,
+) -> dict[str, Any]:
+    lots = _collect_purchase_lots_from_position_detail(position_detail)
+    if not lots:
+        return {
+            "symbol": str(symbol),
+            "status": "missing_purchase_lots",
+        }
+    buy_dates = sorted(
+        {
+            str(day)
+            for day in (
+                _parse_iso_day((lot or {}).get("buy_date"))
+                for lot in lots
+                if isinstance(lot, dict)
+            )
+            if str(day or "").strip()
+        }
+    )
+    if not buy_dates:
+        return {
+            "symbol": str(symbol),
+            "status": "missing_buy_dates",
+        }
+    oldest_buy_date = str(buy_dates[0])
+    latest_buy_date = str(buy_dates[-1])
+    oldest_age = _trading_day_gap(oldest_buy_date, as_of_date)
+    latest_age = _trading_day_gap(latest_buy_date, as_of_date)
+    return {
+        "symbol": str(symbol),
+        "status": "ok",
+        "oldest_buy_date": oldest_buy_date,
+        "latest_buy_date": latest_buy_date,
+        "oldest_lot_trading_day_age": oldest_age,
+        "latest_buy_trading_day_age": latest_age,
+        "purchase_lot_count": int(len(lots)),
+        "shares_total": float(
+            sum(_safe_float((lot or {}).get("quantity"), 0.0) for lot in lots if isinstance(lot, dict))
+        ),
+    }
 
 
 def _try_read_json(path: Path) -> dict[str, Any] | None:
@@ -1186,7 +1347,6 @@ def apply_trading_policy(
         market_regime_evidence=market_regime_evidence,
     )
     out_diag[CONTINUATION_POLICY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)
-    out_diag[CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)
     continuation_per_symbol = (
         dict((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol") or {})
         if isinstance((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol"), dict)
@@ -1204,6 +1364,11 @@ def apply_trading_policy(
             ww = _safe_float(w, 0.0)
             if ww > 0.0:
                 cur_w[s] = float(ww)
+    position_details_by_symbol = (
+        portfolio.get("position_details")
+        if isinstance(portfolio, dict) and isinstance(portfolio.get("position_details"), dict)
+        else {}
+    )
 
     # Price snapshot for take-profit evidence.
     price_by_symbol: dict[str, float] = {}
@@ -1252,12 +1417,14 @@ def apply_trading_policy(
     # - explicit upstream exits (sell or target_position=0) must not be re-grown by account-level carry-forward;
     # - entry threshold remains diagnostics-only so formal behavior preserves upstream new-buy intent.
     desired: dict[str, float] = dict(cur_w)
+    missing_signal_carry_forward_soft_symbols: set[str] = {str(sym) for sym in cur_w.keys()}
     entry_threshold_candidate_reject_symbols: list[str] = []
     explicit_force_sell_symbols: set[str] = set()
     for sym, meta in (signals or {}).items():
         s = _safe_str(sym)
         if not s:
             continue
+        missing_signal_carry_forward_soft_symbols.discard(str(s))
         row = meta if isinstance(meta, dict) else {}
         raw_tp = _safe_float((row or {}).get("target_position"), 0.0)
         signal_action = _safe_str((row or {}).get("signal_action"), "").lower()
@@ -1303,8 +1470,12 @@ def apply_trading_policy(
     if per_name_cap is not None and per_name_cap >= 0.0:
         max_pos = float(min(max_pos, float(per_name_cap)))
 
+    max_position_capped_symbols: set[str] = set()
     for sym in list(desired.keys()):
-        desired[sym] = float(min(float(desired.get(sym, 0.0)), float(max_pos)))
+        desired_weight_before_cap = float(desired.get(sym, 0.0))
+        if desired_weight_before_cap > float(max_pos) + 1e-12:
+            max_position_capped_symbols.add(str(sym))
+        desired[sym] = float(min(desired_weight_before_cap, float(max_pos)))
 
     # Take-profit ladder is diagnostics-only: preserve candidate readback, but do
     # not let the account layer rewrite held winners via a generic sell-wins rule.
@@ -1501,6 +1672,11 @@ def apply_trading_policy(
         stop_loss_diag = {"status": "error", "reason": f"stop_loss_error:{exc}"}
 
     out_diag["stop_loss"] = dict(stop_loss_diag)
+    stop_loss_applied_symbols = {
+        str(sym).strip()
+        for sym in list((stop_loss_diag.get("applied_symbols") if isinstance(stop_loss_diag, dict) else []) or [])
+        if str(sym).strip()
+    }
 
     idle_cfg_for_budget = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
     if not isinstance(idle_cfg_for_budget, dict):
@@ -1581,22 +1757,160 @@ def apply_trading_policy(
     out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)
     out_diag["budgets"]["target_gross_exposure_after_policy_cash"] = float(target_exposure)
 
-    def _reduce_exposure_by_score(weights: dict[str, float], *, cap: float) -> dict[str, float]:
-        total = float(sum(float(v) for v in weights.values()))
-        if total <= cap + 1e-12:
-            return weights
-        excess = total - cap
-        ranked = sorted(weights.keys(), key=lambda k: float(scores.get(k, 0.0)))
-        for sym2 in ranked:
-            if excess <= 1e-12:
-                break
-            w2 = float(weights.get(sym2, 0.0))
-            if w2 <= 0.0:
-                continue
-            cut = min(w2, excess)
-            weights[sym2] = float(max(0.0, w2 - cut))
-            excess -= cut
-        return weights
+    def _apply_hard_gross_exposure_cap(
+        weights: dict[str, float],
+        *,
+        current_weights: dict[str, float],
+        cap: float,
+        carry_forward_soft_symbols: set[str] | None = None,
+    ) -> tuple[dict[str, float], dict[str, Any]]:
+        cleaned_weights = {
+            str(sym): float(max(0.0, float(w)))
+            for sym, w in (weights or {}).items()
+            if float(max(0.0, float(w))) > 0.0
+        }
+        current_clean = {
+            str(sym): float(max(0.0, float(w)))
+            for sym, w in (current_weights or {}).items()
+            if float(max(0.0, float(w))) > 0.0
+        }
+        symbols = sorted(set(cleaned_weights.keys()) | set(current_clean.keys()))
+        soft_symbols = {str(sym).strip() for sym in list(carry_forward_soft_symbols or set()) if str(sym).strip()}
+        base_after_sells_hard: dict[str, float] = {}
+        base_after_sells_soft: dict[str, float] = {}
+        requested_buy_deltas: dict[str, float] = {}
+        for sym2 in symbols:
+            desired_weight = float(cleaned_weights.get(sym2, 0.0))
+            current_weight = float(current_clean.get(sym2, 0.0))
+            base_weight = float(min(desired_weight, current_weight))
+            if base_weight > 0.0:
+                if sym2 in soft_symbols:
+                    base_after_sells_soft[sym2] = float(base_weight)
+                else:
+                    base_after_sells_hard[sym2] = float(base_weight)
+            buy_delta = float(max(0.0, desired_weight - base_weight))
+            if buy_delta > 0.0:
+                requested_buy_deltas[sym2] = float(buy_delta)
+
+        hard_base_total = float(sum(base_after_sells_hard.values()))
+        soft_base_total = float(sum(base_after_sells_soft.values()))
+        requested_buy_total = float(sum(requested_buy_deltas.values()))
+        cap_binding_with_explicit_targets = bool(
+            requested_buy_total > 1e-12
+            and float(hard_base_total + soft_base_total + requested_buy_total) > float(cap) + 1e-12
+        )
+        diag_cap: dict[str, Any] = {
+            "status": "success",
+            "reason": "within_cap",
+            "mode": "within_cap",
+            "base_exposure_after_sells": float(hard_base_total + soft_base_total),
+            "hard_base_exposure_after_sells": float(hard_base_total),
+            "soft_carry_forward_exposure_after_sells": float(soft_base_total),
+            "requested_buy_delta_total": float(requested_buy_total),
+            "applied_buy_delta_total": float(requested_buy_total),
+            "applied_soft_carry_forward_total": float(soft_base_total),
+            "cap": float(cap),
+            "carry_forward_soft_symbols": sorted(base_after_sells_soft.keys()),
+            "cap_binding_with_explicit_targets": bool(cap_binding_with_explicit_targets),
+        }
+
+        if hard_base_total > float(cap) + 1e-12:
+            scale = float(float(cap) / float(hard_base_total)) if float(cap) > 0.0 else 0.0
+            out_weights: dict[str, float] = {}
+            for sym2, weight in base_after_sells_hard.items():
+                scaled_weight = float(weight) * float(scale)
+                if scaled_weight > 0.0:
+                    out_weights[sym2] = float(scaled_weight)
+            diag_cap.update(
+                {
+                    "reason": (
+                        "hard_base_after_soft_carry_drop_above_cap"
+                        if soft_base_total > 1e-12
+                        else "base_after_sells_above_cap"
+                    ),
+                    "mode": (
+                        "drop_soft_carry_forward_then_rescale_hard_base"
+                        if soft_base_total > 1e-12
+                        else "proportional_rescale_after_sells_base"
+                    ),
+                    "applied_buy_delta_total": 0.0,
+                    "applied_soft_carry_forward_total": 0.0,
+                }
+            )
+            return out_weights, diag_cap
+
+        buy_room = float(max(0.0, float(cap) - float(hard_base_total)))
+        scale = float(min(1.0, buy_room / requested_buy_total)) if requested_buy_total > 1e-12 else 0.0
+        out_weights = dict(base_after_sells_hard)
+        applied_buy_total = 0.0
+        for sym2, buy_delta in requested_buy_deltas.items():
+            applied_buy_delta = float(buy_delta) * float(scale)
+            applied_buy_total += float(applied_buy_delta)
+            final_weight = float(base_after_sells_hard.get(sym2, 0.0)) + float(applied_buy_delta)
+            if final_weight > 0.0:
+                out_weights[sym2] = float(final_weight)
+
+        remaining_room_after_explicit_targets = float(
+            max(0.0, float(cap) - float(hard_base_total) - float(applied_buy_total))
+        )
+        applied_soft_total = 0.0
+        soft_scale = (
+            0.0
+            if cap_binding_with_explicit_targets
+            else float(min(1.0, remaining_room_after_explicit_targets / soft_base_total))
+            if soft_base_total > 1e-12
+            else 0.0
+        )
+        for sym2, base_weight in base_after_sells_soft.items():
+            applied_soft_weight = float(base_weight) * float(soft_scale)
+            applied_soft_total += float(applied_soft_weight)
+            if applied_soft_weight > 0.0:
+                out_weights[sym2] = float(applied_soft_weight)
+
+        if abs(float(applied_buy_total) - float(requested_buy_total)) <= 1e-12:
+            if abs(float(applied_soft_total) - float(soft_base_total)) <= 1e-12:
+                diag_cap.update(
+                    {
+                        "applied_buy_delta_total": float(applied_buy_total),
+                        "applied_soft_carry_forward_total": float(applied_soft_total),
+                    }
+                )
+            elif cap_binding_with_explicit_targets and soft_base_total > 1e-12:
+                diag_cap.update(
+                    {
+                        "reason": "drop_soft_carry_forward_to_preserve_explicit_targets",
+                        "mode": "explicit_targets_first_drop_soft_carry_forward",
+                        "applied_buy_delta_total": float(applied_buy_total),
+                        "applied_soft_carry_forward_total": float(applied_soft_total),
+                    }
+                )
+            else:
+                diag_cap.update(
+                    {
+                        "reason": "soft_carry_forward_trimmed_after_explicit_targets",
+                        "mode": "trim_soft_carry_forward_after_explicit_targets",
+                        "applied_buy_delta_total": float(applied_buy_total),
+                        "applied_soft_carry_forward_total": float(applied_soft_total),
+                    }
+                )
+        else:
+            diag_cap.update(
+                {
+                    "reason": (
+                        "buy_deltas_compressed_to_cap_after_soft_carry_drop"
+                        if soft_base_total > 1e-12
+                        else "buy_deltas_compressed_to_cap"
+                    ),
+                    "mode": (
+                        "drop_soft_carry_forward_then_compress_buy_deltas"
+                        if soft_base_total > 1e-12
+                        else "proportional_buy_delta_compress"
+                    ),
+                    "applied_buy_delta_total": float(applied_buy_total),
+                    "applied_soft_carry_forward_total": float(applied_soft_total),
+                }
+            )
+        return out_weights, diag_cap
 
     def _parse_exposure_entry_score_bands(raw: Any, *, risk_level: str) -> list[dict[str, float]]:
         curves = raw if isinstance(raw, dict) else {}
@@ -1712,7 +2026,19 @@ def apply_trading_policy(
             return weights, diag_curve
         return out_weights, diag_curve
 
-    desired = _reduce_exposure_by_score(dict(desired), cap=target_exposure)
+    desired_before_gross_exposure_cap = dict(desired)
+    desired, gross_exposure_cap_diag = _apply_hard_gross_exposure_cap(
+        dict(desired),
+        current_weights=dict(cur_w),
+        cap=float(target_exposure),
+        carry_forward_soft_symbols=set(missing_signal_carry_forward_soft_symbols),
+    )
+    gross_exposure_capped_symbols: set[str] = {
+        str(sym)
+        for sym in sorted(set(desired_before_gross_exposure_cap.keys()) | set(desired.keys()))
+        if float(desired.get(sym, 0.0)) + 1e-12 < float(desired_before_gross_exposure_cap.get(sym, 0.0))
+    }
+    out_diag["budgets"]["gross_exposure_cap_strategy"] = dict(gross_exposure_cap_diag)
     # `exposure_entry_score_curve_by_risk` has been retired from the formal behavior path.
     # Keep the preview diagnostics for readback, but do not let it rewrite formal targets.
     desired, exposure_curve_diag = _apply_exposure_entry_score_curve(
@@ -1725,6 +2051,8 @@ def apply_trading_policy(
     # Turnover budgets vs current weights.
     union = set(desired.keys()) | set(cur_w.keys())
     deltas: dict[str, float] = {}
+    buy_request_symbols: set[str] = set()
+    regular_sell_request_symbols: set[str] = set()
     buy_turn = 0.0
     sell_turn = 0.0
     forced_sell_turn = 0.0
@@ -1733,10 +2061,13 @@ def apply_trading_policy(
         deltas[sym] = float(d)
         if d > 0.0:
             buy_turn += d
+            buy_request_symbols.add(str(sym))
         elif d < 0.0:
             sell_turn += -d
             if sym in forced_sell_symbols:
                 forced_sell_turn += -d
+            else:
+                regular_sell_request_symbols.add(str(sym))
 
     max_buy_base = float(params.max_daily_turnover_buy)
     max_buy = float(max_buy_base)
@@ -1745,6 +2076,8 @@ def apply_trading_policy(
         "reason": "not_evaluated",
         "base_max_daily_turnover_buy": float(max_buy_base),
         "effective_max_daily_turnover_buy": float(max_buy),
+        "buy_request_symbol_count": int(len(buy_request_symbols)),
+        "buy_request_symbols_preview": sorted(buy_request_symbols)[:10],
     }
     try:
         idle_cfg = dict(idle_cfg_for_budget)
@@ -1775,6 +2108,8 @@ def apply_trading_policy(
         deployable_gap = float(min(cash_gap, exposure_room))
         if not enabled:
             cash_deployment_diag["reason"] = "disabled"
+        elif buy_turn <= 1e-12:
+            cash_deployment_diag["reason"] = "no_upstream_buy_intent"
         elif buy_turn <= max_buy_base + 1e-12:
             cash_deployment_diag["reason"] = "base_buy_budget_sufficient"
         elif deployable_gap <= min_gap + 1e-12:
@@ -1817,12 +2152,33 @@ def apply_trading_policy(
     scale_sell_regular = (
         float(min(1.0, max_sell / regular_sell_turn)) if regular_sell_turn > 1e-12 else 1.0
     )
+    total_value_for_execution = _safe_float((portfolio or {}).get("total_value"), 0.0) if isinstance(portfolio, dict) else 0.0
+    gross_cap_binding = str(gross_exposure_cap_diag.get("reason") or "within_cap") != "within_cap"
 
+    turnover_buy_budget_capped_symbols: set[str] = set()
+    turnover_buy_micro_blocked_symbols: set[str] = set()
+    turnover_sell_budget_capped_symbols: set[str] = set()
+    unclassified_override_reason_symbols: set[str] = set()
+    carry_forward_without_exit_signal_symbols: set[str] = set()
+    carry_forward_age_details: list[dict[str, Any]] = []
     target: dict[str, float] = {}
     for sym in sorted(union):
         d = float(deltas.get(sym, 0.0))
         if d > 0.0:
             d *= scale_buy
+            min_buy_delta = _estimate_min_executable_buy_delta(
+                symbol=str(sym),
+                total_value=float(total_value_for_execution),
+                price_by_symbol=price_by_symbol,
+            )
+            if (
+                float(scale_buy) < 1.0 - 1e-12
+                and min_buy_delta is not None
+                and float(d) > 1e-12
+                and float(d) + 1e-12 < float(min_buy_delta)
+            ):
+                d = 0.0
+                turnover_buy_micro_blocked_symbols.add(str(sym))
         elif d < 0.0:
             if sym not in forced_sell_symbols:
                 d *= scale_sell_regular
@@ -1830,14 +2186,47 @@ def apply_trading_policy(
         if w < 0.0:
             w = 0.0
         w = float(min(w, max_pos))
+        desired_weight_after_budget = float(desired.get(sym, cur_w.get(sym, 0.0)))
+        if (
+            float(deltas.get(sym, 0.0)) > 1e-12
+            and float(scale_buy) < 1.0 - 1e-12
+            and float(w) + 1e-12 < float(desired_weight_after_budget)
+        ):
+            turnover_buy_budget_capped_symbols.add(str(sym))
+        elif (
+            float(deltas.get(sym, 0.0)) < -1e-12
+            and sym not in forced_sell_symbols
+            and float(scale_sell_regular) < 1.0 - 1e-12
+            and float(w) > float(desired_weight_after_budget) + 1e-12
+        ):
+            turnover_sell_budget_capped_symbols.add(str(sym))
         if w > 0.0:
             target[sym] = float(w)
 
+    carry_forward_max_pos_dropped_symbols: set[str] = set()
+    buy_side_pressure_active = bool(
+        buy_request_symbols
+        and (float(scale_buy) < 1.0 - 1e-12 or bool(gross_cap_binding))
+    )
+    if buy_side_pressure_active:
+        for sym in sorted(missing_signal_carry_forward_soft_symbols):
+            current_weight = float(cur_w.get(sym, 0.0))
+            if current_weight <= float(max_pos) + 1e-12:
+                continue
+            if float(target.get(sym, 0.0)) <= 1e-12:
+                continue
+            target.pop(sym, None)
+            carry_forward_max_pos_dropped_symbols.add(str(sym))
+
+    target_before_gross_exposure_rescale = dict(target)
     total_after = float(sum(float(v) for v in target.values()))
     if total_after > target_exposure + 1e-12 and total_after > 0.0:
         k = float(target_exposure / total_after) if target_exposure > 0.0 else 0.0
         for sym in list(target.keys()):
             target[sym] = float(target[sym]) * k
+        for sym in sorted(set(target_before_gross_exposure_rescale.keys()) | set(target.keys())):
+            if float(target.get(sym, 0.0)) + 1e-12 < float(target_before_gross_exposure_rescale.get(sym, 0.0)):
+                gross_exposure_capped_symbols.add(str(sym))
 
     out_diag["status"] = "success"
     out_diag["budgets"]["max_daily_turnover_buy_base"] = float(max_buy_base)
@@ -1857,6 +2246,16 @@ def apply_trading_policy(
         "scale_sell_regular": float(scale_sell_regular),
         "sell_forced": float(forced_sell_turn),
     }
+    out_diag["effects"]["gross_exposure_capped_symbols"] = sorted(gross_exposure_capped_symbols)
+    out_diag["effects"]["gross_exposure_capped_count"] = int(len(gross_exposure_capped_symbols))
+    out_diag["effects"]["turnover_buy_budget_capped_symbols"] = sorted(turnover_buy_budget_capped_symbols)
+    out_diag["effects"]["turnover_buy_budget_capped_count"] = int(len(turnover_buy_budget_capped_symbols))
+    out_diag["effects"]["turnover_buy_micro_blocked_symbols"] = sorted(turnover_buy_micro_blocked_symbols)
+    out_diag["effects"]["turnover_buy_micro_blocked_count"] = int(len(turnover_buy_micro_blocked_symbols))
+    out_diag["effects"]["turnover_sell_budget_capped_symbols"] = sorted(turnover_sell_budget_capped_symbols)
+    out_diag["effects"]["turnover_sell_budget_capped_count"] = int(len(turnover_sell_budget_capped_symbols))
+    out_diag["effects"]["carry_forward_max_position_dropped_symbols"] = sorted(carry_forward_max_pos_dropped_symbols)
+    out_diag["effects"]["carry_forward_max_position_dropped_count"] = int(len(carry_forward_max_pos_dropped_symbols))
 
     # Emit adjusted signals for all relevant symbols.
     out_signals: dict[str, dict[str, Any]] = {}
@@ -1868,23 +2267,111 @@ def apply_trading_policy(
         if not base:
             base = {"source_traders": ["policy_hold_carry_forward"]}
         original_target = float(_safe_float(base.get("target_position"), 0.0))
-        adjusted_target = float(target.get(s2, desired.get(s2, cur_w.get(s2, 0.0))))
+        adjusted_target = float(target.get(s2, 0.0))
         base["policy_original_target_position"] = float(original_target)
         base["target_position"] = float(adjusted_target)
         base["policy_applied"] = True
         base["policy_version"] = str(params.policy_version)
         existing_scope = _safe_str(base.get("policy_scope"), "").lower()
-        changed_by_policy = abs(float(adjusted_target) - float(original_target)) > 1e-12
-        if changed_by_policy and existing_scope != "global":
+        source_traders = [str(item).strip() for item in list(base.get("source_traders") or []) if str(item).strip()]
+        current_weight = float(cur_w.get(s2, 0.0))
+        missing_signal_carry_forward = "policy_hold_carry_forward" in source_traders and s2 not in signals
+        policy_reason_reference_target = (
+            float(current_weight) if missing_signal_carry_forward else float(original_target)
+        )
+        changed_by_policy = abs(float(adjusted_target) - float(policy_reason_reference_target)) > 1e-12
+        carry_forward_without_exit_signal = (
+            missing_signal_carry_forward
+            and adjusted_target > 0.0
+            and abs(float(adjusted_target) - float(current_weight)) <= 1e-12
+        )
+        policy_event_applied = bool(changed_by_policy or carry_forward_without_exit_signal)
+        gross_exposure_cap_reduced_target = (
+            s2 in gross_exposure_capped_symbols
+            and adjusted_target < float(policy_reason_reference_target) - 1e-12
+        )
+        if policy_event_applied and existing_scope != "global":
             base["policy_scope"] = "global"
-            if not _safe_str(base.get("override_reason"), ""):
-                if adjusted_target <= 0.0 < original_target:
-                    base["override_reason"] = "trading_policy_target_zeroed"
-                elif adjusted_target < original_target:
-                    base["override_reason"] = "trading_policy_target_reduced"
-                elif adjusted_target > original_target:
-                    base["override_reason"] = "trading_policy_target_raised"
+            # If TradingPolicy rewrites the final target, the final human-readable
+            # reason must also come from TradingPolicy itself instead of inheriting
+            # a stale upstream seat/local reason.
+            if carry_forward_without_exit_signal:
+                base["override_reason"] = "trading_policy_hold_carry_forward_without_exit_signal"
+                carry_forward_without_exit_signal_symbols.add(str(s2))
+                carry_forward_age_detail = _build_carry_forward_age_detail(
+                    as_of_date=str(as_of_date),
+                    symbol=str(s2),
+                    position_detail=(
+                        position_details_by_symbol.get(str(s2))
+                        if isinstance(position_details_by_symbol.get(str(s2)), dict)
+                        else dict(base)
+                    ),
+                )
+                carry_forward_age_details.append(dict(carry_forward_age_detail))
+                if str(carry_forward_age_detail.get("status") or "") == "ok":
+                    base["carry_forward_age_detail"] = dict(carry_forward_age_detail)
+            elif s2 in stop_loss_applied_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
+                base["override_reason"] = "trading_policy_stop_loss_enforced"
+            elif s2 in max_position_capped_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
+                base["override_reason"] = "trading_policy_max_position_size_cap"
+            elif gross_exposure_cap_reduced_target:
+                base["override_reason"] = "trading_policy_target_gross_exposure_cap"
+            elif s2 in turnover_buy_budget_capped_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
+                base["override_reason"] = "trading_policy_turnover_buy_budget_cap"
+            elif s2 in turnover_sell_budget_capped_symbols and adjusted_target > float(policy_reason_reference_target) + 1e-12:
+                base["override_reason"] = "trading_policy_turnover_sell_budget_cap"
+            elif adjusted_target < float(policy_reason_reference_target) and s2 in buy_request_symbols:
+                base["override_reason"] = "trading_policy_turnover_buy_budget_cap"
+            elif adjusted_target > float(policy_reason_reference_target) and s2 in regular_sell_request_symbols:
+                base["override_reason"] = "trading_policy_turnover_sell_budget_cap"
+            elif adjusted_target <= 0.0 < float(policy_reason_reference_target):
+                base["override_reason"] = "trading_policy_target_zeroed"
+            # Current formal paths should prefer dedicated business-readable reasons above.
+            # If we still land here, treat it as an explicit invariant gap instead of silently
+            # falling back to old generic target_raised/target_reduced codes.
+            elif adjusted_target < float(policy_reason_reference_target):
+                base["override_reason"] = "trading_policy_reason_unclassified_reduced"
+                unclassified_override_reason_symbols.add(str(s2))
+            elif adjusted_target > float(policy_reason_reference_target):
+                base["override_reason"] = "trading_policy_reason_unclassified_raised"
+                unclassified_override_reason_symbols.add(str(s2))
         out_signals[s2] = base
+
+    out_diag["effects"]["unclassified_override_reason_symbols"] = sorted(unclassified_override_reason_symbols)
+    out_diag["effects"]["unclassified_override_reason_count"] = int(len(unclassified_override_reason_symbols))
+    out_diag["effects"]["carry_forward_without_exit_signal_symbols"] = sorted(carry_forward_without_exit_signal_symbols)
+    out_diag["effects"]["carry_forward_without_exit_signal_count"] = int(len(carry_forward_without_exit_signal_symbols))
+    carry_forward_ok = [
+        row for row in carry_forward_age_details if str((row or {}).get("status") or "") == "ok"
+    ]
+    latest_buy_ages = [
+        int(row["latest_buy_trading_day_age"])
+        for row in carry_forward_ok
+        if isinstance((row or {}).get("latest_buy_trading_day_age"), int)
+    ]
+    oldest_lot_ages = [
+        int(row["oldest_lot_trading_day_age"])
+        for row in carry_forward_ok
+        if isinstance((row or {}).get("oldest_lot_trading_day_age"), int)
+    ]
+    out_diag["effects"]["carry_forward_aging"] = {
+        "status": "diagnostic_only",
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "sample_count": int(len(carry_forward_age_details)),
+        "lot_metadata_ready_count": int(len(carry_forward_ok)),
+        "lot_metadata_missing_count": int(len(carry_forward_age_details) - len(carry_forward_ok)),
+        "diagnostic_priority": "secondary",
+        "not_primary_optimization_target": True,
+        "latest_buy_trading_day_age": _summarize_int_distribution(latest_buy_ages),
+        "oldest_lot_trading_day_age": _summarize_int_distribution(oldest_lot_ages),
+        "latest_buy_threshold_counts": {
+            "gt_5": int(sum(1 for value in latest_buy_ages if value > 5)),
+            "gt_10": int(sum(1 for value in latest_buy_ages if value > 10)),
+            "gt_20": int(sum(1 for value in latest_buy_ages if value > 20)),
+        },
+        "sample": carry_forward_age_details[:20],
+    }
 
     # Satisfy static type checkers (currently unused in this function):
     _ = shares_by_symbol

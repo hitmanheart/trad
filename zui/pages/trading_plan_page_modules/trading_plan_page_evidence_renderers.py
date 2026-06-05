@@ -51,8 +51,16 @@ _CONSTRAINT_LABELS: dict[str, str] = {
     "no_owned_signals_today": "今天没有新的自有信号",
     "holdings_without_new_signal": "手里有旧仓位但今天没有新的跟踪信号",
     "trading_policy_target_zeroed": "全局交易策略把目标仓位降到 0",
-    "trading_policy_target_reduced": "全局交易策略下调了目标仓位",
-    "trading_policy_target_raised": "全局交易策略上调了目标仓位",
+    "trading_policy_target_reduced": "旧兼容原因码：全局交易策略下调了目标仓位",
+    "trading_policy_target_raised": "旧兼容原因码：全局交易策略上调了目标仓位",
+    "trading_policy_hold_carry_forward_without_exit_signal": "上游今天没有退出信号，因此账户层允许旧仓续持",
+    "trading_policy_stop_loss_enforced": "止损规则触发后，账户层下调了目标仓位",
+    "trading_policy_max_position_size_cap": "单票仓位超过上限，账户层按上限裁剪了目标仓位",
+    "trading_policy_target_gross_exposure_cap": "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位",
+    "trading_policy_turnover_buy_budget_cap": "今日买入预算不够，系统按买入换手上限下调了目标仓位",
+    "trading_policy_turnover_sell_budget_cap": "今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏",
+    "trading_policy_reason_unclassified_reduced": "全局交易策略下调了目标仓位，但当前未命中既定正式原因码，需审计",
+    "trading_policy_reason_unclassified_raised": "全局交易策略上调了目标仓位，但当前未命中既定正式原因码，需审计",
 }
 
 _EVIDENCE_STATUS_LABELS: dict[str, str] = {
@@ -105,6 +113,18 @@ _STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, dict[str, Any]] = {
             "formal_behavior_change_allowed",
         ],
     },
+}
+
+_LEARNING_INTENT_SOURCE_LABELS: dict[str, str] = {
+    "learning_intent_successor_v1": "候选学习意图v1（隔离对照）",
+    "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
+    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子版v1（只读）",
+    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（隔离对照）",
+    "local_intended_target_position_before_position_sizing": "学习意图主读口",
+    "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
+    "static_urgency_v1": "正式静态推进v1",
+    "static_urgency_v1_fallback": "静态推进v1兜底",
+    "explicit_sell_bypass": "显式卖出直通",
 }
 
 
@@ -498,11 +518,55 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
         "auto_policy_invalid_default_kelly_cap_only": "自动模式读到的 policy 结论无效，回退到基线模式",
         "missing_score_return_calibration": "缺少 score→return 校准证据，Bayes 不能正式上",
         "missing_position_sizing_posterior": "缺少 Bayes 后验证据，Bayes 不能正式上",
+        "candidate_mode_blocked_formal_mainline_default_kelly_cap_only": (
+            "当前是正式主链默认口径，Bayes 候选模式未获 research/compare 显式放行，已 fail-closed 回到 `kelly_cap_only`"
+        ),
         "shrink_by_low_posterior": "Bayes 后验偏弱，所以整体缩仓",
         "shrink_by_low_bucket_p10": "该分数桶保守收益偏弱，所以额外缩仓",
         "boost_by_high_posterior": "Bayes 后验偏强，所以允许适度放大",
         "cap_by_volatility": "波动率过高，单票仓位被上限压回",
         "learning_intent_governed_apply_guard_blocked": "原始学习意图没有直接放行，必须先经过正式控仓/预算/执行约束后才能落到最终仓位",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_position_sizing_target_owner(value: Any) -> str:
+    key = str(value or "").strip()
+    mapping = {
+        "upstream_target_position": "上游安全目标仓位（不是 PositionSizing 自己改出来的目标）",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_position_sizing_mode(value: Any, *, formal_boundary: dict[str, Any] | None = None) -> str:
+    key = str(value or "").strip()
+    boundary = formal_boundary if isinstance(formal_boundary, dict) else {}
+    if key == "learning_intent_successor_v1" and boundary.get("target_owner_effective") == "upstream_target_position":
+        return "候选学习意图v1（只读，不接管正式仓位）"
+    mapping = {
+        "off": "关闭",
+        "kelly_cap_only": "基础仓位上限",
+        "bayes_kelly": "Bayes/Kelly 候选缩仓模式",
+        "bayes_kelly_sizing_overlay_v0": "Bayes/Kelly overlay 候选模式",
+        "market_regime_position_overlay_v1": "市场四态仓位上限v1（正式默认）",
+        "market_regime_position_overlay_4state_candidate_v1": "四态仓位候选v1（隔离对照）",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_position_sizing_behavior_scope(value: Any) -> str:
+    key = str(value or "").strip()
+    mapping = {
+        "cap_shrink_fail_closed_only": "只允许压上限、缩仓、证据不足时保守回退",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_position_sizing_candidate_scope(value: Any) -> str:
+    key = str(value or "").strip()
+    mapping = {
+        "research_compare_only": "只允许在隔离 compare / diagnostics 中改候选仓位",
+        "formal_mainline_blocked": "正式主链默认拦住，不允许候选模式直接改最终仓位",
     }
     return mapping.get(key, key or "未知")
 
@@ -537,7 +601,10 @@ def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
         or payload.get("local_intended_target_position_source")
         or payload.get("local_urgency_source")
     )
-    return str(source or "未知").strip() or "未知"
+    key = str(source or "").strip()
+    if not key:
+        return "未知"
+    return _LEARNING_INTENT_SOURCE_LABELS.get(key, key)
 
 
 def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str]:
@@ -557,7 +624,12 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
             else None
         )
         urgency_value = row.get("local_urgency_before_rebalance_scheduler")
-        urgency_source = str(row.get("local_urgency_source") or row.get("learning_intent_behavior_source") or "").strip()
+        urgency_source = _learning_intent_source_label(
+            {
+                "local_urgency_source": row.get("local_urgency_source"),
+                "learning_intent_behavior_source": row.get("learning_intent_behavior_source"),
+            }
+        )
         rl_manifest_path = str(row.get("rl_manifest_path") or "").strip()
         rows.append(
             {
@@ -783,14 +855,71 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
     decision_rows = []
     if ps:
+        formal_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
         decision_rows = [
-            {"字段": "请求模式", "值": str(ps.get("mode_requested") or "未知")},
-            {"字段": "实际模式", "值": str(ps.get("mode_effective") or "未知")},
+            {
+                "字段": "请求模式",
+                "值": _humanize_position_sizing_mode(ps.get("mode_requested"), formal_boundary=formal_boundary),
+            },
+            {
+                "字段": "实际模式",
+                "值": _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary),
+            },
             {"字段": "请求应用方式", "值": str(ps.get("apply_mode_requested") or "未知")},
             {"字段": "实际应用方式", "值": str(ps.get("apply_mode_effective") or "未知")},
             {"字段": "状态", "值": str(ps.get("status") or "未知")},
             {"字段": "今日原因", "值": _humanize_position_sizing_reason(ps.get("reason"))},
         ]
+        if formal_boundary:
+            decision_rows.extend(
+                [
+                    {
+                        "字段": "正式目标拥有者",
+                        "值": _humanize_position_sizing_target_owner(
+                            formal_boundary.get("target_owner_effective")
+                        ),
+                    },
+                    {
+                        "字段": "正式允许动作",
+                        "值": _humanize_position_sizing_behavior_scope(
+                            formal_boundary.get("behavior_scope_effective")
+                        ),
+                    },
+                    {
+                        "字段": "候选目标是否接管正式仓位",
+                        "值": _yes_no(formal_boundary.get("successor_target_candidate_used_for_behavior")),
+                    },
+                    {
+                        "字段": "Bayes候选是否允许改仓位",
+                        "值": _yes_no(formal_boundary.get("candidate_behavior_allowed")),
+                    },
+                    {
+                        "字段": "Bayes候选当前边界",
+                        "值": _humanize_position_sizing_candidate_scope(
+                            formal_boundary.get("candidate_behavior_scope")
+                        ),
+                    },
+                    {
+                        "字段": "Bayes候选是否被主链拦住",
+                        "值": _yes_no(formal_boundary.get("candidate_mode_blocked")),
+                    },
+                    {
+                        "字段": "Bayes候选安全回退",
+                        "值": _humanize_position_sizing_mode(
+                            formal_boundary.get("candidate_mode_safe_fallback"),
+                            formal_boundary=formal_boundary,
+                        ),
+                    },
+                ]
+            )
+            blocked_reason = formal_boundary.get("candidate_mode_blocked_reason")
+            if blocked_reason:
+                decision_rows.append(
+                    {
+                        "字段": "Bayes候选阻断原因",
+                        "值": _humanize_position_sizing_reason(blocked_reason),
+                    }
+                )
 
     auto_rows = []
     auto_mode_resolution = ps.get("auto_mode_resolution") if isinstance(ps.get("auto_mode_resolution"), dict) else {}
@@ -903,7 +1032,8 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     portfolio_context_guard = _build_portfolio_context_guard_readout(payload)
     step_c_shadow_readout = _build_step_c_shadow_readout(payload)
 
-    mode_effective = str(ps.get("mode_effective") or "未知")
+    formal_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
+    mode_effective = _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary)
     headline = f"今天最终仓位模式：{mode_effective}"
     if promotion:
         headline += f"｜本周自动复评：{str(promotion.get('status') or '未知')}"
@@ -2286,10 +2416,12 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
         ps = diagnostics.get("position_sizing")
         if isinstance(ps, dict) and ps:
+            ps_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
             st.markdown("**仓位上限（PositionSizer）**")
             st.caption("人话：计划目标会先过“上限/风险 cap”形成 sizing 后目标；shadow 模式仅展示不影响订单。")
             st.write(
-                f"- 实际模式：`{ps.get('mode_effective')}`（请求=`{ps.get('mode_requested')}`）"
+                f"- 实际模式：`{_humanize_position_sizing_mode(ps.get('mode_effective'), formal_boundary=ps_boundary)}`"
+                f"（请求=`{_humanize_position_sizing_mode(ps.get('mode_requested'), formal_boundary=ps_boundary)}`）"
                 f"｜实际应用方式：`{ps.get('apply_mode_effective')}`（请求=`{ps.get('apply_mode_requested')}`）"
                 f"｜状态：`{ps.get('status')}`｜原因：`{ps.get('reason')}`"
             )

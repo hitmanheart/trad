@@ -17,9 +17,18 @@ from pathlib import Path
 
 
 class _DummyCfg:
-    def __init__(self, *, max_position_size: float = 0.1, target_gross_exposure: float = 1.0) -> None:
+    def __init__(
+        self,
+        *,
+        max_position_size: float = 0.1,
+        target_gross_exposure: float = 1.0,
+        position_sizing_candidate_behavior_allowed_override: bool = False,
+    ) -> None:
         self.max_position_size = float(max_position_size)
         self.target_gross_exposure = float(target_gross_exposure)
+        self.position_sizing_candidate_behavior_allowed_override = bool(
+            position_sizing_candidate_behavior_allowed_override
+        )
 
 
 def test_position_sizer_off_is_noop() -> None:
@@ -196,7 +205,7 @@ def test_position_sizer_learning_intent_guard_uses_policy_original_reference() -
     assert abs(float(guard["candidate_target_position_after_cap"]) - 0.10) < 1e-9
     assert diag["apply_mode_effective"] == "enforce"
     assert abs(float(out["AAA"]["target_position"]) - 0.03) < 1e-9
-    assert "bounded_by_trading_policy_adjusted_target" in row["reasons"]
+    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
 
 
 def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -> None:
@@ -328,7 +337,10 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.4)
+    cfg = _DummyCfg(
+        max_position_size=0.4,
+        position_sizing_candidate_behavior_allowed_override=True,
+    )
     signals = {
         "AAA": {
             "target_position": 0.10,
@@ -400,7 +412,7 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
     assert auto_res.get("status") == "success"
     assert auto_res.get("selected_mode_by_policy") == "bayes_kelly"
     assert auto_res.get("selected_mode_applied") == "bayes_kelly"
-    assert abs(float(out["AAA"]["target_position"]) - 0.105) < 1e-9
+    assert abs(float(out["AAA"]["target_position"]) - 0.10) < 1e-9
     assert out["AAA"]["reward"] == signals["AAA"]["reward"]
     assert out["AAA"]["observation"] == signals["AAA"]["observation"]
     assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
@@ -412,7 +424,10 @@ def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None
         _apply_position_sizing_to_signals,
     )
 
-    cfg = _DummyCfg(max_position_size=0.1)
+    cfg = _DummyCfg(
+        max_position_size=0.1,
+        position_sizing_candidate_behavior_allowed_override=True,
+    )
     signals = {"BBB": {"target_position": 0.08, "trader_weights": {"trend": 1.0}}}
     vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.2}}
     calibration = {
@@ -843,7 +858,7 @@ def test_rebalance_scheduler_dispatcher_retired_learned_mode_is_unsupported() ->
     assert diag["apply_mode_effective"] == "shadow"
 
 
-def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target_and_keeps_legacy_fields() -> None:
+def test_position_sizing_learning_intent_successor_keeps_baseline_target_and_keeps_legacy_fields() -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -883,21 +898,27 @@ def test_position_sizing_learning_intent_successor_enforce_uses_candidate_target
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert abs(out["AAA"]["target_position"] - 0.17) < 1e-9
-    assert abs(out["AAA"]["local_intended_target_position_before_position_sizing"] - 0.17) < 1e-9
+    assert ((diag.get("formal_boundary") or {}).get("target_owner_effective") or "") == "upstream_target_position"
+    assert ((diag.get("formal_boundary") or {}).get("behavior_scope_effective") or "") == (
+        "cap_shrink_fail_closed_only"
+    )
+    assert ((diag.get("formal_boundary") or {}).get("successor_target_candidate_used_for_behavior")) is False
+    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
+    assert abs(out["AAA"]["local_intended_target_position_before_position_sizing"] - 0.20) < 1e-9
     assert "trader_intended_target_position" not in out["AAA"]
-    assert out["AAA"]["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert out["AAA"]["local_action_intent_source"] == "learning_intent_successor_v1"
     row = diag["per_symbol"]["AAA"]
     assert row["behavior_source"] == "learning_intent_successor_v1"
+    assert row["formal_target_owner_effective"] == "upstream_target_position"
+    assert row["formal_behavior_scope_effective"] == "cap_shrink_fail_closed_only"
     assert row["learning_intent_successor_target_position"] == 0.17
     assert row["learning_intent_governed_apply_guard"]["status"] == "passed"
     assert row["learning_intent_governed_apply_guard"]["max_single_target_delta"] == 0.05
+    assert "candidate_target_reduce_retired_formal_behavior" in row["reasons"]
     assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
     assert "reward" in row["protected_fields_unchanged"]
 
 
-def test_position_sizing_learning_intent_successor_allows_five_pct_target_delta() -> None:
+def test_position_sizing_learning_intent_successor_allows_five_pct_delta_but_keeps_baseline_target() -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -936,15 +957,16 @@ def test_position_sizing_learning_intent_successor_allows_five_pct_target_delta(
     guard = row["learning_intent_governed_apply_guard"]
     assert guard["status"] == "passed"
     assert guard["max_single_target_delta"] == 0.05
-    assert abs(float(out["AAA"]["target_position"]) - 0.24) < 1e-9
+    assert abs(float(out["AAA"]["target_position"]) - 0.20) < 1e-9
     assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
+    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
     assert out["AAA"]["reward"] == signals["AAA"]["reward"]
     assert out["AAA"]["observation"] == signals["AAA"]["observation"]
     assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
     assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
 
 
-def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay() -> None:
+def test_position_sizing_learning_intent_successor_no_longer_chains_bayes_kelly_overlay() -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -1017,17 +1039,17 @@ def test_position_sizing_learning_intent_successor_can_chain_bayes_kelly_overlay
     )
 
     assert diag["mode_effective"] == "learning_intent_successor_v1"
-    assert diag["cap_method"] == "learning_intent_successor_target_v1+bayes_kelly_optional"
-    assert diag["bayes_kelly_overlay"]["mode_effective"] == "bayes_kelly"
-    assert abs(out["AAA"]["learning_intent_pre_bayes_target_position"] - 0.17) < 1e-9
-    assert abs(out["AAA"]["target_position"] - 0.1785) < 1e-9
-    assert out["AAA"]["position_sizing_behavior_chain"] == "learning_intent_successor_v1_then_bayes_kelly_optional"
+    assert diag["cap_method"] == "baseline_target_cap_only_successor_target_diagnostic_only"
+    assert diag["bayes_kelly_overlay"]["status"] == "not_used"
+    assert ((diag.get("formal_boundary") or {}).get("target_owner_effective") or "") == "upstream_target_position"
+    assert ((diag.get("formal_boundary") or {}).get("posterior_scale_up_retired")) is True
+    assert abs(out["AAA"]["target_position"] - 0.15) < 1e-9
     assert out["AAA"]["reward"] == signals["AAA"]["reward"]
     assert out["AAA"]["observation"] == signals["AAA"]["observation"]
     assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
     assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
     row = diag["per_symbol"]["AAA"]
-    assert row["bayes_kelly_overlay"]["posterior_scale"] == 1.05
+    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
 
 
 def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
@@ -1164,7 +1186,7 @@ def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct
     assert diag["position_cap_4_state_read"]["bucket_4_state"] == "strong"
     assert diag["position_cap_4_state_read"]["used_for_behavior"] is True
     assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
-    assert abs(out["AAA"]["target_position"] - 0.25) < 1e-9
+    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
     assert "market_regime_position_bucket" not in diag["per_symbol"]["AAA"]
     assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
     assert diag["per_symbol"]["AAA"]["market_regime_position_bucket_4_state"] == "strong"
@@ -1173,9 +1195,7 @@ def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct
     assert out["AAA"]["market_regime_position_bucket_4_state"] == "strong"
     assert out["AAA"]["market_regime_position_cap_4_state"] == 0.30
     assert out["AAA"]["market_regime_position_cap_4_state_used_for_behavior"] is True
-    assert out["AAA"]["position_sizing_behavior_chain"] == (
-        "learning_intent_successor_v1_then_market_regime_position_overlay_v1"
-    )
+    assert out["AAA"]["position_sizing_behavior_chain"] == "baseline_target_then_market_regime_position_overlay_v1"
 
 
 def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat_normal_floor(
@@ -1207,7 +1227,10 @@ def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat
 
     out, diag = m._apply_position_sizing_to_signals(
         as_of_date="2026-03-12",
-        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        cfg=TradingPlanGenerationConfig(
+            max_position_size=0.30,
+            position_sizing_candidate_behavior_allowed_override=True,
+        ),
         signals=signals,
         vol_evidence=None,
         mode_requested="market_regime_position_overlay_4state_candidate_v1",
@@ -1221,7 +1244,7 @@ def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat
     assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
     assert diag["position_cap_4_state_candidate"]["used_for_behavior"] is True
     assert diag["position_cap_4_state_candidate"]["cap_if_promoted"] == 0.30
-    assert abs(out["AAA"]["target_position"] - 0.25) < 1e-9
+    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
     row = diag["per_symbol"]["AAA"]
     assert "market_regime_position_bucket" not in row
     assert "market_regime_position_cap" not in row
@@ -1230,7 +1253,7 @@ def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat
     assert row["market_regime_position_cap_4_state_used_for_behavior"] is True
     assert "cap_by_market_regime_position_overlay_4state_candidate_v1" not in row["reasons"]
     assert out["AAA"]["position_sizing_behavior_chain"] == (
-        "learning_intent_successor_v1_then_market_regime_position_overlay_4state_candidate_v1"
+        "baseline_target_then_market_regime_position_overlay_4state_candidate_v1"
     )
 
 
@@ -1399,9 +1422,9 @@ def test_position_sizing_learning_intent_successor_relaxes_scoped_new_buy_entry_
     assert guard["apply_allowed"] is True
     assert guard["scoped_new_buy_entry_relaxation_applied"] is True
     assert row["scoped_new_buy_entry_guard_relaxation_applied"] is True
-    assert abs(float(out["AAA"]["target_position"]) - 0.23) < 1e-9
+    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
     assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
-    assert out["AAA"]["learning_intent_behavior_source"] == "learning_intent_successor_v1"
+    assert "learning_intent_behavior_source" not in out["AAA"]
 
 
 def test_position_sizing_learning_intent_successor_keeps_block_for_weak_scoped_new_buy_entry() -> None:
@@ -1525,6 +1548,7 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
         current_position_by_symbol={"AAA": 0.00},
         mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
+        candidate_behavior_allowed=True,
         max_trade_fraction_per_day=0.5,
     )
 
@@ -1532,7 +1556,7 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "learning_intent_successor_v1"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
     assert abs(out["AAA"]["local_urgency_before_rebalance_scheduler"] - 0.64) < 1e-9
@@ -1575,6 +1599,7 @@ def test_rebalance_scheduler_learning_intent_successor_uses_urgency_when_target_
         current_position_by_symbol={"AAA": 0.00},
         mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
+        candidate_behavior_allowed=True,
         max_trade_fraction_per_day=0.5,
     )
 
@@ -1718,18 +1743,22 @@ def test_learning_intent_independent_producer_applies_trader_style_profile() -> 
         )
         assert sample["candidate_sample_complete"] is True
         assert sample["trader_style_profile_applied"] is True
+        assert sample["trader_style_profile_effective_scope"] == "urgency_shadow_only"
+        assert sample["trader_style_target_profile_retired"] is True
+        assert sample["trader_style_target_profile_applied"] is False
+        assert sample["trader_style_urgency_profile_applied"] is True
         assert sample["trader_style_profile"]["trader_type"] == trader_type
         assert sample["trader_style_profile_source"] == "owner_trader"
         assert sample["forbidden_sources_used"] == []
         outputs_by_trader[trader_type] = sample["candidate_outputs"]
 
-    assert outputs_by_trader["stable"]["local_intended_target_position_before_position_sizing"] == 0.144
+    assert outputs_by_trader["stable"]["local_intended_target_position_before_position_sizing"] == 0.16
     assert outputs_by_trader["stable"]["local_urgency_before_rebalance_scheduler"] == 0.544
-    assert outputs_by_trader["trend"]["local_intended_target_position_before_position_sizing"] == 0.168
+    assert outputs_by_trader["trend"]["local_intended_target_position_before_position_sizing"] == 0.16
     assert outputs_by_trader["trend"]["local_urgency_before_rebalance_scheduler"] == 0.672
-    assert outputs_by_trader["opportunistic"]["local_intended_target_position_before_position_sizing"] == 0.184
+    assert outputs_by_trader["opportunistic"]["local_intended_target_position_before_position_sizing"] == 0.16
     assert outputs_by_trader["opportunistic"]["local_urgency_before_rebalance_scheduler"] == 0.704
-    assert outputs_by_trader["explorer"]["local_intended_target_position_before_position_sizing"] == 0.128
+    assert outputs_by_trader["explorer"]["local_intended_target_position_before_position_sizing"] == 0.16
     assert outputs_by_trader["explorer"]["local_urgency_before_rebalance_scheduler"] == 0.576
     assert all(
         outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
@@ -1776,6 +1805,7 @@ def test_rebalance_scheduler_successor_reduce_signal_without_local_intent_degrad
         current_position_by_symbol={"AAA": 0.10},
         mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
+        candidate_behavior_allowed=True,
         max_trade_fraction_per_day=0.5,
     )
 
@@ -1808,6 +1838,7 @@ def test_rebalance_scheduler_successor_sell_to_zero_without_local_intent_degrade
         current_position_by_symbol={"AAA": 0.10},
         mode_requested="learning_intent_successor_v1",
         apply_mode_requested="enforce",
+        candidate_behavior_allowed=True,
         max_trade_fraction_per_day=0.5,
     )
 

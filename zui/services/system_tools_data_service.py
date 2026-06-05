@@ -49,6 +49,19 @@ class SystemResourceSnapshot:
     disk_free_bytes: int | None
 
 
+_LEARNING_INTENT_SOURCE_LABELS_MINIMAL: dict[str, str] = {
+    "learning_intent_successor_v1": "候选学习意图v1（隔离对照）",
+    "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
+    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子版v1（只读）",
+    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（隔离对照）",
+    "local_intended_target_position_before_position_sizing": "学习意图主读口",
+    "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
+    "static_urgency_v1": "正式静态推进v1",
+    "static_urgency_v1_fallback": "静态推进v1兜底",
+    "explicit_sell_bypass": "显式卖出直通",
+}
+
+
 def _iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -833,7 +846,10 @@ def _learning_intent_source_label_minimal(row: dict[str, Any] | None) -> str:
         or payload.get("local_intended_target_position_source")
         or payload.get("local_urgency_source")
     )
-    return str(source or "未知").strip() or "未知"
+    key = str(source or "").strip()
+    if not key:
+        return "未知"
+    return _LEARNING_INTENT_SOURCE_LABELS_MINIMAL.get(key, key)
 
 
 def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -960,11 +976,12 @@ def _build_production_replay_compare_payload(
             else None
         )
         urgency_source = (
-            str(
-                representative.get("local_urgency_source")
-                or representative.get("learning_intent_behavior_source")
-                or ""
-            ).strip()
+            _learning_intent_source_label_minimal(
+                {
+                    "local_urgency_source": representative.get("local_urgency_source"),
+                    "learning_intent_behavior_source": representative.get("learning_intent_behavior_source"),
+                }
+            )
             if isinstance(representative, dict)
             else ""
         )
