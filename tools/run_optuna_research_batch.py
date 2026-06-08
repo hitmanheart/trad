@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,10 +27,15 @@ from tools.export_rl_optuna_batch_algo_overrides import (
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
-_DEFAULT_OBJECTIVE_MODE = "formal_anchor_v1"
-_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_band_guard_v1"
+_DEFAULT_OBJECTIVE_MODE = "formal_delta_anchor_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_drawdown_guard_v1"
 _OPTUNA_LAST_PATH = "runtime_data/experiments/optuna/optuna_research_last.json"
 _PANDERA_ALERTS_PATH = "runtime_data/tmp/pandera_readonly_alerts.jsonl"
+_ABORT_STATUS_DEFAULT = "aborted"
+
+
+class _OptunaBatchAbort(RuntimeError):
+    """内部用：把 SIGTERM/SIGINT 转成可收口的 batch 级中止。"""
 
 
 def _utc_now_iso() -> str:
@@ -43,6 +49,35 @@ def _normalize_path(path: Path) -> str:
 def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_abort_reason(raw: str | None) -> str:
+    return _normalize_token(raw)
+
+
+def _derive_abort_status(abort_reason: str | None) -> str:
+    normalized = _normalize_abort_reason(abort_reason)
+    return f"aborted_{normalized}" if normalized else _ABORT_STATUS_DEFAULT
+
+
+def _install_abort_signal_handlers(*, abort_reason: str) -> tuple[Any, Any]:
+    status = _derive_abort_status(abort_reason)
+
+    def _handler(signum: int, _frame: Any) -> None:
+        signame = signal.Signals(signum).name if signum in signal.Signals._value2member_map_ else str(signum)
+        raise _OptunaBatchAbort(f"{status}:{signame}")
+
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGTERM, _handler)
+    signal.signal(signal.SIGINT, _handler)
+    return prev_term, prev_int
+
+
+def _restore_abort_signal_handlers(previous: tuple[Any, Any]) -> None:
+    prev_term, prev_int = previous
+    signal.signal(signal.SIGTERM, prev_term)
+    signal.signal(signal.SIGINT, prev_int)
 
 
 def _normalize_token(text: str | None) -> str:
@@ -146,7 +181,10 @@ def _extract_trader_run(
         "manifest_path": str(artifacts.get("manifest_path") or ""),
         "trials_path": str(artifacts.get("trials_path") or ""),
         "best_value": child_summary.get("best_value"),
+        "param_target": str(child_summary.get("param_target") or ""),
         "best_params": dict(child_summary.get("best_params") or {}),
+        "best_algo_overrides": dict(child_summary.get("best_algo_overrides") or {}),
+        "best_schedule_overrides": dict(child_summary.get("best_schedule_overrides") or {}),
         "objective_mode": str(child_summary.get("objective_mode") or ""),
         "secondary_acceptance_mode": str(child_summary.get("secondary_acceptance_mode") or ""),
         "quality_gate_passed": best_trial.get("quality_gate_passed"),
@@ -295,6 +333,7 @@ def run_optuna_research_batch(
     symbols: list[str],
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+    abort_reason: str = "",
     study_tag: str = "",
     write_last_pointer: bool = True,
     extra_metadata_json: str = "",
@@ -310,6 +349,8 @@ def run_optuna_research_batch(
     history_path = base_runtime_root / "experiments" / "optuna_batch" / "history" / f"{batch_id}.json"
     last_path = base_runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
     report_summary_path = report_root / "summary.json"
+    normalized_abort_reason = _normalize_abort_reason(abort_reason)
+    abort_status = _derive_abort_status(normalized_abort_reason)
     experiment_root.mkdir(parents=True, exist_ok=True)
     report_root.mkdir(parents=True, exist_ok=True)
     logs_root.mkdir(parents=True, exist_ok=True)
@@ -431,19 +472,60 @@ def run_optuna_research_batch(
         base_command.extend(["--symbols", ",".join(symbols)])
     if extra_metadata_json.strip():
         base_command.extend(["--extra-metadata-json", extra_metadata_json.strip()])
+    if normalized_abort_reason:
+        base_command.extend(["--abort-reason", normalized_abort_reason])
 
     def _progress_callback(payload: dict[str, Any]) -> None:
         if str(payload.get("event") or "") != "wave_started":
             return
 
-    batch_execution = run_trader_batches(
-        traders=normalized_traders,
-        base_command=base_command,
-        max_parallel_traders=int(max_parallel_traders),
-        progress_callback=_progress_callback,
-        trader_arg="--trader-type",
-        residual_process_prefix="python tools/run_optuna_research_once.py",
-    )
+    caught_abort: str | None = None
+    previous_handlers = _install_abort_signal_handlers(abort_reason=normalized_abort_reason)
+    try:
+        batch_execution = run_trader_batches(
+            traders=normalized_traders,
+            base_command=base_command,
+            max_parallel_traders=int(max_parallel_traders),
+            progress_callback=_progress_callback,
+            trader_arg="--trader-type",
+            residual_process_prefix="python tools/run_optuna_research_once.py",
+        )
+    except _OptunaBatchAbort as exc:
+        caught_abort = str(exc)
+        batch_execution = {}
+    finally:
+        _restore_abort_signal_handlers(previous_handlers)
+
+    if caught_abort is not None:
+        aborted_summary = dict(running_summary)
+        aborted_summary["status"] = abort_status
+        aborted_summary["generated_at_utc"] = _utc_now_iso()
+        aborted_summary["challenger_allowed"] = False
+        aborted_summary["abort_reason"] = str(normalized_abort_reason or "")
+        notes = [str(item or "").strip() for item in list(aborted_summary.get("notes") or []) if str(item or "").strip()]
+        if normalized_abort_reason and normalized_abort_reason not in notes:
+            notes.append(normalized_abort_reason)
+        if "do_not_run_challenger" not in notes:
+            notes.append("do_not_run_challenger")
+        aborted_summary["notes"] = notes
+        batch_execution_node = dict(aborted_summary.get("batch_execution") or {})
+        batch_execution_node["stopped_early"] = True
+        batch_execution_node["stopped_at_utc"] = str(aborted_summary["generated_at_utc"])
+        batch_execution_node["stopped_reason"] = str(normalized_abort_reason or "signal_stop")
+        aborted_summary["batch_execution"] = batch_execution_node
+        aborted_manifest = dict(running_manifest)
+        aborted_manifest["status"] = abort_status
+        aborted_manifest["generated_at_utc"] = str(aborted_summary["generated_at_utc"])
+        aborted_manifest["abort_reason"] = str(normalized_abort_reason or "")
+        manifest_notes = [str(item or "").strip() for item in list(aborted_manifest.get("notes") or []) if str(item or "").strip()]
+        if "aborted_by_signal" not in manifest_notes:
+            manifest_notes.append("aborted_by_signal")
+        aborted_manifest["notes"] = manifest_notes
+        _write_json(summary_path, aborted_summary)
+        _write_json(manifest_path, aborted_manifest)
+        _write_json(history_path, aborted_summary)
+        _write_json(report_summary_path, aborted_summary)
+        return aborted_summary
 
     results_by_trader = (
         batch_execution.get("results_by_trader") if isinstance(batch_execution.get("results_by_trader"), dict) else {}
@@ -619,12 +701,13 @@ def main() -> int:
     parser.add_argument("--max-fine-symbols", type=int, default=2, help="每个 child 的 fine 池上限")
     parser.add_argument("--seed", type=int, default=123, help="child study 基础 seed")
     parser.add_argument("--schedule-mode", default="smoke", help="默认 smoke")
-    parser.add_argument("--objective-mode", default=_DEFAULT_OBJECTIVE_MODE, help="当前默认 formal_anchor_v1")
+    parser.add_argument("--objective-mode", default=_DEFAULT_OBJECTIVE_MODE, help="当前默认 formal_delta_anchor_v1")
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="当前默认 holding_band_guard_v1；也支持 holding_drawdown_guard_v1 作为下一轮回撤友好研究模式",
+        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收",
     )
+    parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 batch 目录与 history，不覆盖 optuna_batch_last.json")
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols，透传给 child runner")
@@ -655,6 +738,7 @@ def main() -> int:
         symbols=[str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()],
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+        abort_reason=str(args.abort_reason or ""),
         study_tag=str(args.study_tag or ""),
         write_last_pointer=not bool(args.skip_last_pointer),
         extra_metadata_json=str(args.extra_metadata_json or ""),

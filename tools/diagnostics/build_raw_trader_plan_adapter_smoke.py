@@ -131,6 +131,99 @@ def _convert_one_plan(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _copy_formal_plan_row(
+    *,
+    payload: dict[str, Any],
+    src_path: Path,
+    source_role: str,
+) -> dict[str, Any]:
+    formal_payload = deepcopy(payload)
+    formal_metadata = _dict_or_empty(formal_payload.get("plan_metadata"))
+    formal_metadata["normalized_formal_entry_source_file"] = str(src_path.name)
+    formal_metadata["normalized_formal_entry_source_role"] = source_role
+    formal_payload["plan_metadata"] = formal_metadata
+    formal_diag = _dict_or_empty(formal_payload.get("diagnostics"))
+    formal_diag["normalized_formal_entry_source"] = {
+        "status": "ok",
+        "source_plan_path": str(src_path).replace("\\", "/"),
+        "source_plan_file": str(src_path.name),
+        "source_plan_role": source_role,
+        "facts_only": True,
+    }
+    formal_payload["diagnostics"] = formal_diag
+    return formal_payload
+
+
+def _iter_source_plan_payloads(
+    *,
+    source_plan_root: str,
+    start_date: str,
+    end_date: str,
+) -> tuple[Path, list[date]]:
+    src_root = Path(source_plan_root)
+    d0 = date.fromisoformat(start_date)
+    d1 = date.fromisoformat(end_date)
+    source_days = [day for day in _list_plan_days(src_root) if d0 <= day <= d1]
+    return src_root, source_days
+
+
+def build_formal_resolved_plan_sandbox(
+    *,
+    source_plan_root: str,
+    formal_resolved_plan_root: str,
+    start_date: str,
+    end_date: str,
+) -> dict[str, Any]:
+    src_root, source_days = _iter_source_plan_payloads(
+        source_plan_root=source_plan_root,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    dst_root = Path(formal_resolved_plan_root)
+    d0 = date.fromisoformat(start_date)
+    d1 = date.fromisoformat(end_date)
+    requested_calendar_days = max(0, (d1.toordinal() - d0.toordinal()) + 1)
+    counts = {
+        "requested_calendar_days": int(requested_calendar_days),
+        "available_formal_plan_days": int(len(source_days)),
+        "formal_resolved_written": 0,
+        "missing_source": 0,
+    }
+    source_role_counts: dict[str, int] = {}
+
+    for cur in source_days:
+        src_dir = src_root / cur.isoformat()
+        src_path = _resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        if src_path is None:
+            counts["missing_source"] += 1
+            continue
+        payload = _try_read_json_dict(src_path)
+        if not isinstance(payload, dict):
+            counts["missing_source"] += 1
+            continue
+        source_role = str(_describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
+        formal_payload = _copy_formal_plan_row(
+            payload=payload,
+            src_path=src_path,
+            source_role=source_role,
+        )
+        formal_dst_path = _plan_path_for(plan_root=dst_root, as_of=cur, trader_type="default")
+        _safe_write_json(formal_dst_path, formal_payload)
+        counts["formal_resolved_written"] += 1
+
+    return {
+        "status": "ok",
+        "source_plan_root": str(src_root).replace("\\", "/"),
+        "formal_resolved_plan_root": str(dst_root).replace("\\", "/"),
+        "start_date": start_date,
+        "end_date": end_date,
+        "counts": counts,
+        "source_role_counts": source_role_counts,
+        "facts_only": True,
+    }
+
+
 def build_raw_trader_plan_sandbox(
     *,
     source_plan_root: str,
@@ -139,13 +232,16 @@ def build_raw_trader_plan_sandbox(
     end_date: str,
     formal_resolved_plan_root: str | None = None,
 ) -> dict[str, Any]:
-    src_root = Path(source_plan_root)
+    src_root, source_days = _iter_source_plan_payloads(
+        source_plan_root=source_plan_root,
+        start_date=start_date,
+        end_date=end_date,
+    )
     dst_root = Path(sandbox_plan_root)
     formal_dst_root = Path(formal_resolved_plan_root) if str(formal_resolved_plan_root or "").strip() else None
     d0 = date.fromisoformat(start_date)
     d1 = date.fromisoformat(end_date)
     requested_calendar_days = max(0, (d1.toordinal() - d0.toordinal()) + 1)
-    source_days = [day for day in _list_plan_days(src_root) if d0 <= day <= d1]
     counts = {
         "requested_calendar_days": int(requested_calendar_days),
         "available_formal_plan_days": int(len(source_days)),
@@ -188,20 +284,11 @@ def build_raw_trader_plan_sandbox(
         _safe_write_json(dst_path, converted)
         counts["written"] += 1
         if formal_dst_root is not None:
-            formal_payload = deepcopy(payload)
-            formal_metadata = _dict_or_empty(formal_payload.get("plan_metadata"))
-            formal_metadata["normalized_formal_entry_source_file"] = str(src_path.name)
-            formal_metadata["normalized_formal_entry_source_role"] = source_role
-            formal_payload["plan_metadata"] = formal_metadata
-            formal_diag = _dict_or_empty(formal_payload.get("diagnostics"))
-            formal_diag["normalized_formal_entry_source"] = {
-                "status": "ok",
-                "source_plan_path": str(src_path).replace("\\", "/"),
-                "source_plan_file": str(src_path.name),
-                "source_plan_role": source_role,
-                "facts_only": True,
-            }
-            formal_payload["diagnostics"] = formal_diag
+            formal_payload = _copy_formal_plan_row(
+                payload=payload,
+                src_path=src_path,
+                source_role=source_role,
+            )
             formal_dst_path = _plan_path_for(plan_root=formal_dst_root, as_of=cur, trader_type="default")
             _safe_write_json(formal_dst_path, formal_payload)
             counts["formal_resolved_written"] += 1

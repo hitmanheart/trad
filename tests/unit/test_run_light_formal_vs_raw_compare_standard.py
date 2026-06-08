@@ -90,3 +90,27 @@ def test_run_light_formal_vs_raw_compare_standard_can_skip_attribution(monkeypat
 
     assert code == 0
     assert compare_calls
+
+
+def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+            "--frozen-raw-root",
+            "temp/frozen_raw/run1",
+        ]
+    )
+
+    assert code == 0
+    assert compare_calls
+    argv = compare_calls[0]
+    assert argv[argv.index("--frozen-raw-root") + 1] == "temp/frozen_raw/run1"

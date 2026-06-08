@@ -56,3 +56,141 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     archive_root = Path(str(result["archive_root"]))
     assert (archive_root / "reset_archive_manifest.json").exists()
     assert (archive_root / "reports" / "trader_plans" / "2026-04-16" / "trading_plan_default.json").exists()
+
+
+def test_execute_trading_account_reset_keeps_replay_history_dirs_untouched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    replay_root = Path("runtime_data") / "production_aligned_replay_generated_plans" / "demo_fp" / "2026-04-16"
+    replay_root.mkdir(parents=True, exist_ok=True)
+    (replay_root / "trading_plan_default.json").write_text('{"replay": true}\n', encoding="utf-8")
+
+    replay_hist_dir = Path("runtime_data") / "production_aligned_replay_history__research_demo"
+    replay_hist_dir.mkdir(parents=True, exist_ok=True)
+    (replay_hist_dir / "demo.json").write_text('{"history": true}\n', encoding="utf-8")
+
+    old_account_dir = Path("runtime_data") / "accounting"
+    old_account_dir.mkdir(parents=True, exist_ok=True)
+    (old_account_dir / "account_events.jsonl").write_text('{"old": true}\n', encoding="utf-8")
+
+    from zservices.accounting.trading_account_reset_service import execute_trading_account_reset
+
+    result = execute_trading_account_reset(
+        reset_at="2026-04-17",
+        initial_capital=100000.0,
+        reason="unit_test_keep_replay",
+        request_id="req_unit_keep_replay",
+    )
+
+    archive_root = Path(str(result["archive_root"]))
+    archived_sources = {
+        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
+    }
+
+    assert replay_root.exists()
+    assert replay_hist_dir.exists()
+    assert "runtime_data/production_aligned_replay_generated_plans" not in archived_sources
+    assert "runtime_data/production_aligned_replay_history__research_demo" not in archived_sources
+    assert not (archive_root / "runtime_data" / "production_aligned_replay_generated_plans").exists()
+
+
+def test_execute_trading_account_reset_keeps_non_account_evidence_untouched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    review_file = Path("runtime_data") / "review" / "daily" / "summary.json"
+    review_file.parent.mkdir(parents=True, exist_ok=True)
+    review_file.write_text('{"review": true}\n', encoding="utf-8")
+
+    context_file = Path("runtime_data") / "context_hub" / "manifest" / "context_hub_last.json"
+    context_file.parent.mkdir(parents=True, exist_ok=True)
+    context_file.write_text('{"context_hub": true}\n', encoding="utf-8")
+
+    offline_eval_file = Path("runtime_data") / "trading_plan_offline_eval_history" / "2026-04-16.json"
+    offline_eval_file.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_file.write_text('{"offline_eval": true}\n', encoding="utf-8")
+
+    old_account_dir = Path("runtime_data") / "accounting"
+    old_account_dir.mkdir(parents=True, exist_ok=True)
+    (old_account_dir / "account_events.jsonl").write_text('{"old": true}\n', encoding="utf-8")
+
+    from zservices.accounting.trading_account_reset_service import execute_trading_account_reset
+
+    result = execute_trading_account_reset(
+        reset_at="2026-04-17",
+        initial_capital=100000.0,
+        reason="unit_test_keep_non_account_evidence",
+        request_id="req_unit_keep_non_account_evidence",
+    )
+
+    archive_root = Path(str(result["archive_root"]))
+    archived_sources = {
+        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
+    }
+
+    assert review_file.exists()
+    assert context_file.exists()
+    assert offline_eval_file.exists()
+    assert "runtime_data/review" not in archived_sources
+    assert "runtime_data/context_hub" not in archived_sources
+    assert "runtime_data/trading_plan_offline_eval_history" not in archived_sources
+    assert not (archive_root / "runtime_data" / "review").exists()
+    assert not (archive_root / "runtime_data" / "context_hub").exists()
+    assert not (archive_root / "runtime_data" / "trading_plan_offline_eval_history").exists()
+
+
+def test_execute_non_account_artifact_cleanup_archives_only_non_account_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    review_file = Path("runtime_data") / "review" / "daily" / "summary.json"
+    review_file.parent.mkdir(parents=True, exist_ok=True)
+    review_file.write_text('{"review": true}\n', encoding="utf-8")
+
+    context_file = Path("runtime_data") / "context_hub" / "manifest" / "context_hub_last.json"
+    context_file.parent.mkdir(parents=True, exist_ok=True)
+    context_file.write_text('{"context_hub": true}\n', encoding="utf-8")
+
+    offline_eval_file = Path("runtime_data") / "trading_plan_offline_eval_history" / "2026-04-16.json"
+    offline_eval_file.parent.mkdir(parents=True, exist_ok=True)
+    offline_eval_file.write_text('{"offline_eval": true}\n', encoding="utf-8")
+
+    account_file = Path("runtime_data") / "accounting" / "account_events.jsonl"
+    account_file.parent.mkdir(parents=True, exist_ok=True)
+    account_file.write_text('{"account": true}\n', encoding="utf-8")
+
+    from zservices.accounting.trading_account_reset_service import (
+        execute_non_account_artifact_cleanup,
+    )
+
+    result = execute_non_account_artifact_cleanup(
+        reason="unit_test_cleanup_non_account_evidence",
+        request_id="req_unit_cleanup_non_account_evidence",
+    )
+
+    archive_root = Path(str(result["archive_root"]))
+    archived_sources = {
+        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
+    }
+
+    assert not review_file.exists()
+    assert not context_file.exists()
+    assert not offline_eval_file.exists()
+    assert account_file.exists()
+    assert "runtime_data/review" in archived_sources
+    assert "runtime_data/context_hub" in archived_sources
+    assert "runtime_data/trading_plan_offline_eval_history" in archived_sources
+    assert (archive_root / "runtime_data" / "review" / "daily" / "summary.json").exists()
+    assert (
+        archive_root / "runtime_data" / "context_hub" / "manifest" / "context_hub_last.json"
+    ).exists()
+    assert (
+        archive_root / "runtime_data" / "trading_plan_offline_eval_history" / "2026-04-16.json"
+    ).exists()

@@ -134,3 +134,24 @@ def test_non_formalized_reward_candidate_pack_still_requires_regression() -> Non
         assert "reward_candidate_requires_regression_mode" in str(exc)
     else:
         raise AssertionError("non-formalized reward_candidate pack should remain blocked")
+
+
+def test_trend_reward_regression_v1_1_still_requires_regression() -> None:
+    module = _load_runner_module()
+    sched = {
+        "trend": {
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "trend_reward_regression_v1_1",
+        }
+    }
+    try:
+        module._validate_selected_schedule_entries_for_mode(
+            sched=sched,
+            traders=["trend"],
+            mode="formal",
+            dry_run=False,
+        )
+    except ValueError as exc:
+        assert "reward_candidate_requires_regression_mode" in str(exc)
+    else:
+        raise AssertionError("trend_reward_regression_v1_1 should remain regression-only")

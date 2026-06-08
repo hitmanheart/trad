@@ -14,6 +14,8 @@ import argparse
 import importlib
 import json
 import re
+import signal
+import sqlite3
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -28,8 +30,25 @@ from zservices.training.rl_training_runtime import run_scheduled_trader_rl_train
 
 _MANIFEST_VERSION = "optuna_research_manifest_v1"
 _DEFAULT_ALLOWED_KEYS = ("learning_rate", "batch_size", "n_epochs")
-_DEFAULT_OBJECTIVE_MODE = "formal_anchor_v1"
-_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_band_guard_v1"
+_DEFAULT_OBJECTIVE_MODE = "formal_delta_anchor_v1"
+_DEFAULT_SECONDARY_ACCEPTANCE_MODE = "holding_drawdown_guard_v1"
+_PARAM_TARGET_ALGO_OVERRIDES = "algo_overrides"
+_PARAM_TARGET_SCHEDULE_OVERRIDES = "schedule_overrides"
+_SUPPORTED_PARAM_TARGETS = {
+    _PARAM_TARGET_ALGO_OVERRIDES,
+    _PARAM_TARGET_SCHEDULE_OVERRIDES,
+}
+_SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
+    "turnover_penalty_coef",
+    "invalid_action_penalty",
+    "preferred_holding_count_min",
+    "preferred_holding_count_max",
+    "holding_count_penalty_coef",
+    "risk_pressure_reward_scale",
+)
+_SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
+_SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
+_SECONDARY_DRAWDOWN_MISSING_PENALTY = 0.10
 _TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 _RL_PRIMARY_STYLE_BAND_BY_TRADER = {
     "stable": "band_20d",
@@ -42,6 +61,11 @@ _RL_STYLE_BAND_RANGES = {
     "band_20d": (18, 22),
     "band_60d": (55, 65),
 }
+_ABORT_STATUS_DEFAULT = "aborted"
+
+
+class _OptunaResearchAbort(RuntimeError):
+    """内部用：把 SIGTERM/SIGINT 转成可收口的 research-only 中止。"""
 
 
 def _utc_now_iso() -> str:
@@ -59,6 +83,78 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _normalize_abort_reason(raw: str | None) -> str:
+    text = re.sub(r"[^a-z0-9_.-]+", "_", str(raw or "").strip().lower()).strip("._-")
+    return text
+
+
+def _derive_abort_status(abort_reason: str | None) -> str:
+    normalized = _normalize_abort_reason(abort_reason)
+    return f"aborted_{normalized}" if normalized else _ABORT_STATUS_DEFAULT
+
+
+def _install_abort_signal_handlers(*, abort_reason: str) -> tuple[Any, Any]:
+    status = _derive_abort_status(abort_reason)
+
+    def _handler(signum: int, _frame: Any) -> None:
+        signame = signal.Signals(signum).name if signum in signal.Signals._value2member_map_ else str(signum)
+        raise _OptunaResearchAbort(f"{status}:{signame}")
+
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGTERM, _handler)
+    signal.signal(signal.SIGINT, _handler)
+    return prev_term, prev_int
+
+
+def _restore_abort_signal_handlers(previous: tuple[Any, Any]) -> None:
+    prev_term, prev_int = previous
+    signal.signal(signal.SIGTERM, prev_term)
+    signal.signal(signal.SIGINT, prev_int)
+
+
+def _mark_running_trials_pruned(*, storage_path: Path, completed_at_utc: str) -> None:
+    if not storage_path.exists():
+        return
+    conn = sqlite3.connect(str(storage_path))
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "update trials set state='PRUNED', datetime_complete=? where state='RUNNING'",
+            (completed_at_utc,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _mark_latest_runtime_artifacts_aborted(
+    *,
+    experiment_root: Path,
+    abort_status: str,
+    abort_reason: str,
+    stopped_at_utc: str,
+) -> None:
+    progress_files = sorted(experiment_root.glob("trial_runtime/trial_*/tmp/rl_training_progress/*.json"))
+    if progress_files:
+        latest_progress = max(progress_files, key=lambda path: path.stat().st_mtime)
+        payload = _read_json(latest_progress)
+        if isinstance(payload, dict):
+            payload["status"] = abort_status
+            payload["stop_reason"] = abort_reason
+            payload["stopped_at_utc"] = stopped_at_utc
+            _write_json(latest_progress, payload)
+    manifest_files = sorted(experiment_root.glob("trial_runtime/trial_*/training_runs/*/manifest.json"))
+    if manifest_files:
+        latest_manifest = max(manifest_files, key=lambda path: path.stat().st_mtime)
+        payload = _read_json(latest_manifest)
+        if isinstance(payload, dict) and str(payload.get("status") or "").strip().lower() == "running":
+            payload["status"] = abort_status
+            payload["finished_at_utc"] = stopped_at_utc
+            payload["stop_reason"] = abort_reason
+            _write_json(latest_manifest, payload)
 
 
 def _load_optuna_module() -> Any:
@@ -112,11 +208,16 @@ def _resolve_param_specs(
     *,
     section: str,
     allowed_keys: list[str],
+    param_target: str = _PARAM_TARGET_ALGO_OVERRIDES,
 ) -> dict[str, dict[str, Any]]:
     param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
     section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
     if not section_payload:
         raise ValueError(f"missing_param_space_section:{section}")
+    if str(param_target) == _PARAM_TARGET_SCHEDULE_OVERRIDES:
+        invalid_schedule_keys = [key for key in allowed_keys if key not in _SCHEDULE_OVERRIDE_ALLOWED_KEYS]
+        if invalid_schedule_keys:
+            raise ValueError(f"unsupported_schedule_override_keys:{','.join(invalid_schedule_keys)}")
     specs: dict[str, dict[str, Any]] = {}
     missing: list[str] = []
     for key in allowed_keys:
@@ -128,6 +229,14 @@ def _resolve_param_specs(
     if missing:
         raise ValueError(f"missing_allowed_param_specs:{','.join(missing)}")
     return specs
+
+
+def _resolve_param_target(config_payload: dict[str, Any], *, section: str) -> str:
+    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    raw_target = str(section_targets.get(section) or _PARAM_TARGET_ALGO_OVERRIDES).strip().lower()
+    if raw_target not in _SUPPORTED_PARAM_TARGETS:
+        raise ValueError(f"unsupported_param_target:{section}:{raw_target}")
+    return raw_target
 
 
 def _suggest_value(trial: Any, name: str, spec: dict[str, Any]) -> Any:
@@ -214,7 +323,14 @@ def _resolve_rolling_20d_metric(summary: dict[str, Any], *, prefer_p50: bool) ->
         p50 = summary.get("rolling_20d_profitability_after_fee_p50")
         if isinstance(p50, (int, float)):
             return float(p50), "rolling_20d_profitability_after_fee_p50"
-    mean = summary.get("rolling_20d_profitability_after_fee_mean")
+    rolling_payload = (
+        summary.get("rolling_20d_profitability_after_fee")
+        if isinstance(summary.get("rolling_20d_profitability_after_fee"), dict)
+        else {}
+    )
+    mean = rolling_payload.get("mean") if isinstance(rolling_payload, dict) else None
+    if not isinstance(mean, (int, float)):
+        mean = summary.get("rolling_20d_profitability_after_fee_mean")
     if isinstance(mean, (int, float)):
         return float(mean), "rolling_20d_profitability_after_fee_mean"
     if not prefer_p50:
@@ -376,6 +492,67 @@ def _resolve_secondary_acceptance(
     raise ValueError(f"unsupported_secondary_acceptance_mode:{secondary_acceptance_mode}")
 
 
+def _holding_alignment_gap_days(holding_alignment: dict[str, Any]) -> float:
+    min_days = holding_alignment.get("band_min_days")
+    max_days = holding_alignment.get("band_max_days")
+    if not isinstance(min_days, (int, float)) or not isinstance(max_days, (int, float)):
+        return float("inf")
+    observed = holding_alignment.get("position_holding_days_p50")
+    if not isinstance(observed, (int, float)):
+        observed = holding_alignment.get("position_holding_days_mean")
+    if not isinstance(observed, (int, float)):
+        return float("inf")
+    if float(observed) < float(min_days):
+        return float(min_days) - float(observed)
+    if float(observed) > float(max_days):
+        return float(observed) - float(max_days)
+    return 0.0
+
+
+def _extract_schedule_overrides_effective(meta: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key in _SCHEDULE_OVERRIDE_ALLOWED_KEYS:
+        value = meta.get(key)
+        if value is None:
+            continue
+        out[str(key)] = value
+    return out
+
+
+def _secondary_acceptance_proxy_score(trial_record: dict[str, Any]) -> float:
+    objective_value = float(trial_record.get("objective_value") or 0.0)
+    secondary_acceptance = (
+        trial_record.get("secondary_acceptance")
+        if isinstance(trial_record.get("secondary_acceptance"), dict)
+        else {}
+    )
+    if bool(secondary_acceptance.get("accepted")):
+        return objective_value
+    holding_alignment = (
+        secondary_acceptance.get("holding_alignment")
+        if isinstance(secondary_acceptance.get("holding_alignment"), dict)
+        else {}
+    )
+    holding_gap_days = _holding_alignment_gap_days(dict(holding_alignment))
+    holding_penalty = (
+        float(holding_gap_days) * float(_SECONDARY_HOLDING_GAP_PENALTY_PER_DAY)
+        if holding_gap_days != float("inf")
+        else float(_SECONDARY_DRAWDOWN_MISSING_PENALTY)
+    )
+    drawdown_guard = (
+        secondary_acceptance.get("drawdown_guard")
+        if isinstance(secondary_acceptance.get("drawdown_guard"), dict)
+        else {}
+    )
+    if bool(drawdown_guard.get("accepted")):
+        drawdown_penalty = 0.0
+    elif bool(drawdown_guard.get("available")):
+        drawdown_penalty = float(_SECONDARY_DRAWDOWN_FAILED_PENALTY)
+    else:
+        drawdown_penalty = float(_SECONDARY_DRAWDOWN_MISSING_PENALTY)
+    return float(objective_value) - holding_penalty - drawdown_penalty
+
+
 def _extract_objective_snapshot(
     *,
     result: dict[str, Any],
@@ -450,11 +627,11 @@ def _extract_objective_snapshot(
         if not isinstance(objective_value, (int, float)):
             challenger_roll20d, challenger_roll20d_source = _resolve_rolling_20d_metric(
                 challenger_summary,
-                prefer_p50=False,
+                prefer_p50=True,
             )
             incumbent_roll20d, incumbent_roll20d_source = _resolve_rolling_20d_metric(
                 incumbent_summary,
-                prefer_p50=False,
+                prefer_p50=True,
             )
             if isinstance(challenger_roll20d, (int, float)) and isinstance(incumbent_roll20d, (int, float)):
                 objective_value = float(challenger_roll20d - incumbent_roll20d)
@@ -513,9 +690,11 @@ def _extract_objective_snapshot(
         "objective_source": str(objective_source),
         "objective_mode": normalized_mode,
         "secondary_acceptance_mode": normalized_secondary_acceptance_mode,
+        "param_target": str(meta.get("optuna_param_target") or _PARAM_TARGET_ALGO_OVERRIDES),
         "quality_gate_passed": bool(((metrics.get("quality_gate") or {}).get("passed")) if isinstance(metrics.get("quality_gate"), dict) else False),
         "evidence_gate_passed": bool(((metrics.get("evidence_gate") or {}).get("passed")) if isinstance(metrics.get("evidence_gate"), dict) else False),
         "algo_overrides_effective": dict(meta.get("algo_overrides_effective") or {}),
+        "schedule_overrides_effective": _extract_schedule_overrides_effective(dict(meta or {})),
         "training_mode": str(meta.get("training_mode") or ""),
         "manifest_metrics_compare": dict(compare),
         "result_eval_metrics": dict(eval_metrics),
@@ -548,12 +727,19 @@ def run_optuna_research_once(
     symbols: list[str],
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
+    abort_reason: str = "",
     study_tag: str = "",
     write_last_pointer: bool = True,
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     config_payload = _load_optuna_config(config_path)
-    param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
+    param_target = _resolve_param_target(config_payload, section=section)
+    param_specs = _resolve_param_specs(
+        config_payload,
+        section=section,
+        allowed_keys=allowed_keys,
+        param_target=param_target,
+    )
     direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
@@ -578,6 +764,8 @@ def run_optuna_research_once(
     history_path = base_runtime_root / "experiments" / "optuna" / "history" / f"{study_id}.json"
     last_path = base_runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
     report_summary_path = report_root / "summary.json"
+    normalized_abort_reason = _normalize_abort_reason(abort_reason)
+    abort_status = _derive_abort_status(normalized_abort_reason)
 
     # Optuna 的 sqlite storage 会在 create_study 时立刻打开文件；
     # 先建 experiment_root，避免首轮 smoke 因父目录不存在而直接失败。
@@ -595,10 +783,12 @@ def run_optuna_research_once(
     trial_records: list[dict[str, Any]] = []
 
     def _objective(trial: Any) -> float:
-        overrides = {
+        sampled_params = {
             key: _suggest_value(trial, key, spec)
             for key, spec in param_specs.items()
         }
+        algo_overrides = dict(sampled_params) if param_target == _PARAM_TARGET_ALGO_OVERRIDES else {}
+        schedule_overrides = dict(sampled_params) if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES else {}
         trial_runtime_root = _build_trial_runtime_root(experiment_root, int(getattr(trial, "number", 0) or 0))
         trial_runtime_root.mkdir(parents=True, exist_ok=True)
 
@@ -621,6 +811,7 @@ def run_optuna_research_once(
         meta.setdefault("schedule_source", "training_schedule.json")
         meta.setdefault("training_schedule_trigger_source", "optuna_research_runner")
         meta.update(dict(extra_metadata or {}))
+        meta.update(dict(schedule_overrides))
         meta.update(
             {
                 "runtime_dir": str(trial_runtime_root),
@@ -639,11 +830,13 @@ def run_optuna_research_once(
                 "max_broad_symbols": int(max_broad_symbols),
                 "max_fine_symbols": int(max_fine_symbols),
                 "seed": int(base_seed + int(getattr(trial, "number", 0) or 0)),
-                "algo_overrides": dict(overrides),
+                "algo_overrides": dict(algo_overrides),
                 "optuna_study_id": str(study_id),
                 "optuna_trial_number": int(getattr(trial, "number", 0) or 0),
                 "optuna_param_section": str(section),
+                "optuna_param_target": str(param_target),
                 "optuna_allowed_keys": list(param_specs.keys()),
+                "optuna_schedule_overrides_requested": dict(schedule_overrides),
                 "candidate_symbols_file_copied": str(copied_candidate_path or ""),
                 "seeded_incumbent_registry_path": str(
                     seeded_registry_paths.get("trader_rl_incumbent_registry.json") or ""
@@ -667,7 +860,10 @@ def run_optuna_research_once(
                 {
                     "trial_number": int(getattr(trial, "number", 0) or 0),
                     "status": "failed",
-                    "params": dict(overrides),
+                    "param_target": str(param_target),
+                    "params": dict(sampled_params),
+                    "algo_overrides_requested": dict(algo_overrides),
+                    "schedule_overrides_requested": dict(schedule_overrides),
                     "error": str(result.get("error") or "training_failed"),
                     "runtime_dir": _normalize_path(trial_runtime_root),
                 }
@@ -685,8 +881,17 @@ def run_optuna_research_once(
         trial_record = {
             "trial_number": int(getattr(trial, "number", 0) or 0),
             "status": "completed",
-            "params_requested": dict(overrides),
-            "params_effective": dict(snapshot.get("algo_overrides_effective") or {}),
+            "param_target": str(snapshot.get("param_target") or param_target),
+            "params_requested": dict(sampled_params),
+            "params_effective": (
+                dict(snapshot.get("schedule_overrides_effective") or {})
+                if str(snapshot.get("param_target") or param_target) == _PARAM_TARGET_SCHEDULE_OVERRIDES
+                else dict(snapshot.get("algo_overrides_effective") or {})
+            ),
+            "algo_overrides_requested": dict(algo_overrides),
+            "algo_overrides_effective": dict(snapshot.get("algo_overrides_effective") or {}),
+            "schedule_overrides_requested": dict(schedule_overrides),
+            "schedule_overrides_effective": dict(snapshot.get("schedule_overrides_effective") or {}),
             "objective_value": float(snapshot["objective_value"]),
             "objective_source": str(snapshot["objective_source"]),
             "objective_mode": str(snapshot.get("objective_mode") or normalized_objective_mode),
@@ -708,10 +913,25 @@ def run_optuna_research_once(
     if timeout_sec is not None and int(timeout_sec) > 0:
         optimize_kwargs["timeout"] = int(timeout_sec)
     caught_error: str | None = None
+    caught_abort: str | None = None
+    previous_handlers = _install_abort_signal_handlers(abort_reason=normalized_abort_reason)
     try:
         study.optimize(_objective, **optimize_kwargs)
+    except _OptunaResearchAbort as exc:  # pragma: no cover - signal-driven stop still needs summary artifacts
+        caught_abort = str(exc)
+        caught_error = str(exc)
+        stopped_at_utc = _utc_now_iso()
+        _mark_running_trials_pruned(storage_path=storage_path, completed_at_utc=stopped_at_utc)
+        _mark_latest_runtime_artifacts_aborted(
+            experiment_root=experiment_root,
+            abort_status=abort_status,
+            abort_reason=normalized_abort_reason or "signal_stop",
+            stopped_at_utc=stopped_at_utc,
+        )
     except Exception as exc:  # pragma: no cover - we still summarize partial results below
         caught_error = str(exc)
+    finally:
+        _restore_abort_signal_handlers(previous_handlers)
 
     completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
     failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
@@ -724,25 +944,41 @@ def run_optuna_research_once(
         max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
         if completed_trials else None
     )
-    best_trial_record = (
-        max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
-        if accepted_trials
-        else best_objective_trial_record
-    )
-    best_trial_selection_reason = (
-        "secondary_acceptance_preferred"
-        if accepted_trials
-        else "objective_only_no_secondary_acceptance_pass"
-    )
+    if accepted_trials:
+        best_trial_record = max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
+        best_trial_selection_reason = "secondary_acceptance_preferred"
+    else:
+        best_trial_record = (
+            max(
+                completed_trials,
+                key=lambda item: (
+                    float(_secondary_acceptance_proxy_score(item)),
+                    float(item.get("objective_value") or float("-inf")),
+                    -int(item.get("trial_number") or 0),
+                ),
+            )
+            if completed_trials
+            else None
+        )
+        best_trial_selection_reason = (
+            "secondary_proxy_preferred_no_full_pass"
+            if best_trial_record and best_objective_trial_record and best_trial_record != best_objective_trial_record
+            else "objective_only_no_secondary_acceptance_pass"
+        )
 
     summary = {
         "schema_version": _MANIFEST_VERSION,
-        "status": "completed" if completed_trials else "failed",
+        "status": (
+            abort_status
+            if caught_abort is not None
+            else ("completed" if completed_trials else "failed")
+        ),
         "generated_at_utc": _utc_now_iso(),
         "study_id": str(study_id),
         "trader_type": str(trader_type),
         "direction": str(direction),
         "param_section": str(section),
+        "param_target": str(param_target),
         "allowed_keys": list(param_specs.keys()),
         "objective_mode": str(normalized_objective_mode),
         "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
@@ -764,8 +1000,19 @@ def run_optuna_research_once(
         "best_objective_trial": dict(best_objective_trial_record or {}),
         "best_trial_selection_reason": str(best_trial_selection_reason),
         "best_params": dict((best_trial_record or {}).get("params_effective") or (best_trial_record or {}).get("params_requested") or {}),
+        "best_algo_overrides": dict(
+            (best_trial_record or {}).get("algo_overrides_effective")
+            or (best_trial_record or {}).get("algo_overrides_requested")
+            or {}
+        ),
+        "best_schedule_overrides": dict(
+            (best_trial_record or {}).get("schedule_overrides_effective")
+            or (best_trial_record or {}).get("schedule_overrides_requested")
+            or {}
+        ),
         "best_value": float(best_trial_record.get("objective_value")) if best_trial_record else None,
         "caught_error": str(caught_error or ""),
+        "abort_reason": str(normalized_abort_reason or ""),
         "artifacts": {
             "experiment_root": _normalize_path(experiment_root),
             "study_storage_path": _normalize_path(storage_path),
@@ -787,6 +1034,7 @@ def run_optuna_research_once(
         "trader_type": str(trader_type),
         "direction": str(direction),
         "param_section": str(section),
+        "param_target": str(param_target),
         "allowed_keys": list(param_specs.keys()),
         "objective_mode": str(normalized_objective_mode),
         "secondary_acceptance_mode": str(normalized_secondary_acceptance_mode),
@@ -796,7 +1044,10 @@ def run_optuna_research_once(
         "best_objective_trial": dict(best_objective_trial_record or {}),
         "best_trial_selection_reason": str(best_trial_selection_reason),
         "best_params": dict(summary["best_params"] or {}),
+        "best_algo_overrides": dict(summary.get("best_algo_overrides") or {}),
+        "best_schedule_overrides": dict(summary.get("best_schedule_overrides") or {}),
         "best_value": summary["best_value"],
+        "abort_reason": str(normalized_abort_reason or ""),
         "trial_count": int(len(trial_records)),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
@@ -812,13 +1063,15 @@ def run_optuna_research_once(
             "must_not_read_as_formal_training_current",
         ],
     }
+    if caught_abort is not None:
+        manifest_payload["notes"].append("aborted_by_signal")
 
     _write_json(trials_path, list(trial_records))
     _write_json(summary_path, summary)
     _write_json(manifest_path, manifest_payload)
     _write_json(report_summary_path, summary)
     _write_json(history_path, summary)
-    if bool(write_last_pointer):
+    if bool(write_last_pointer) and caught_abort is None:
         _write_json(last_path, summary)
     return summary
 
@@ -860,13 +1113,14 @@ def main() -> int:
     parser.add_argument(
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
-        help="research-only objective 口径；formal_anchor_v1 优先 rolling_20d / band_20d，legacy_compare_score_v1 保持旧 compare_score 读法",
+        help="research-only objective 口径；当前默认 formal_delta_anchor_v1，legacy_compare_score_v1 保持旧 compare_score 读法",
     )
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="research-only 二级验收口径；holding_band_guard_v1 只看风格 band，holding_drawdown_guard_v1 额外要求回撤门通过",
+        help="research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 holding_band_guard_v1 仅按风格 band 验收",
     )
+    parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 experiments/optuna/optuna_research_last.json")
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols；会写入隔离 candidate_symbols_by_trader.json")
@@ -899,6 +1153,7 @@ def main() -> int:
         secondary_acceptance_mode=(
             str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
         ),
+        abort_reason=str(args.abort_reason or ""),
         study_tag=str(args.study_tag or ""),
         write_last_pointer=not bool(args.skip_last_pointer),
         extra_metadata=_parse_extra_metadata(str(args.extra_metadata_json)),

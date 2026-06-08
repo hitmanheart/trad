@@ -58,16 +58,26 @@ def _resolve_selected_traders(raw: str, *, base_schedule: dict[str, Any]) -> lis
     return traders
 
 
-def _load_algo_overrides_by_trader(path: Path | None) -> dict[str, dict[str, Any]]:
+def _load_research_overrides_by_trader(path: Path | None) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     if path is None:
-        return {}
+        return {}, {}
     payload = _read_json(path)
-    out: dict[str, dict[str, Any]] = {}
+    algo_out: dict[str, dict[str, Any]] = {}
+    schedule_out: dict[str, dict[str, Any]] = {}
     for trader_type, node in payload.items():
         if not isinstance(trader_type, str) or not isinstance(node, dict) or not node:
             continue
-        out[str(trader_type).strip()] = dict(node)
-    return out
+        normalized_trader = str(trader_type).strip()
+        algo_node = node.get("algo_overrides") if isinstance(node.get("algo_overrides"), dict) else None
+        schedule_node = node.get("schedule_overrides") if isinstance(node.get("schedule_overrides"), dict) else None
+        if algo_node is not None or schedule_node is not None:
+            if isinstance(algo_node, dict) and algo_node:
+                algo_out[normalized_trader] = dict(algo_node)
+            if isinstance(schedule_node, dict) and schedule_node:
+                schedule_out[normalized_trader] = dict(schedule_node)
+            continue
+        algo_out[normalized_trader] = dict(node)
+    return algo_out, schedule_out
 
 
 def _resolve_algo_overrides_input(
@@ -75,10 +85,11 @@ def _resolve_algo_overrides_input(
     algo_overrides_json: str,
     optuna_batch_summary_path: str,
     traders: list[str],
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
     direct_path = Path(str(algo_overrides_json)).resolve() if str(algo_overrides_json or "").strip() else None
     if direct_path is not None:
-        return _load_algo_overrides_by_trader(direct_path), {
+        algo_overrides, schedule_overrides = _load_research_overrides_by_trader(direct_path)
+        return algo_overrides, schedule_overrides, {
             "source_type": "algo_overrides_json",
             "algo_overrides_json": str(direct_path.as_posix()),
         }
@@ -87,7 +98,7 @@ def _resolve_algo_overrides_input(
         Path(str(optuna_batch_summary_path)).resolve() if str(optuna_batch_summary_path or "").strip() else None
     )
     if batch_summary_path is None:
-        return {}, {
+        return {}, {}, {
             "source_type": "none",
             "algo_overrides_json": "",
         }
@@ -99,14 +110,21 @@ def _resolve_algo_overrides_input(
     algo_overrides = export_payload.get("algo_overrides_by_trader")
     artifacts = export_payload.get("artifacts") if isinstance(export_payload.get("artifacts"), dict) else {}
     out: dict[str, dict[str, Any]] = {}
+    schedule_out: dict[str, dict[str, Any]] = {}
     if isinstance(algo_overrides, dict):
         for trader_type, node in algo_overrides.items():
             if isinstance(trader_type, str) and isinstance(node, dict) and node:
                 out[str(trader_type).strip()] = dict(node)
-    return out, {
+    schedule_overrides = export_payload.get("schedule_overrides_by_trader")
+    if isinstance(schedule_overrides, dict):
+        for trader_type, node in schedule_overrides.items():
+            if isinstance(trader_type, str) and isinstance(node, dict) and node:
+                schedule_out[str(trader_type).strip()] = dict(node)
+    return out, schedule_out, {
         "source_type": "optuna_batch_summary",
         "optuna_batch_summary_path": str(batch_summary_path.as_posix()),
         "algo_overrides_json": str(artifacts.get("algo_overrides_path") or ""),
+        "research_overrides_json": str(artifacts.get("research_overrides_path") or ""),
         "algo_overrides_export_report_path": str(artifacts.get("report_path") or ""),
         "optuna_source_batch_id": str(export_payload.get("source_batch_id") or ""),
         "optuna_source_study_tag": str(export_payload.get("source_study_tag") or ""),
@@ -124,11 +142,13 @@ def _build_periodic_scratch_challenger_schedule(
     eval_episodes: int | None,
     formal_repeat_runs: int | None = None,
     algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
+    schedule_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     requested_max_parallel_traders: int,
     expected_container: str,
 ) -> dict[str, Any]:
     out = deepcopy(base_schedule)
     overrides_map = dict(algo_overrides_by_trader or {})
+    schedule_map = dict(schedule_overrides_by_trader or {})
     for trader in traders:
         node = out.get(str(trader))
         if not isinstance(node, dict):
@@ -162,6 +182,10 @@ def _build_periodic_scratch_challenger_schedule(
         trader_overrides = overrides_map.get(str(trader))
         if isinstance(trader_overrides, dict) and trader_overrides:
             node["algo_overrides"] = dict(trader_overrides)
+        trader_schedule_overrides = schedule_map.get(str(trader))
+        if isinstance(trader_schedule_overrides, dict) and trader_schedule_overrides:
+            for key, value in trader_schedule_overrides.items():
+                node[str(key)] = value
     out["__schedule_meta__"] = {
         "tool": "run_rl_periodic_scratch_challenger",
         "training_release_lane": "periodic_scratch_challenger",
@@ -169,6 +193,7 @@ def _build_periodic_scratch_challenger_schedule(
         "requested_max_parallel_traders": int(requested_max_parallel_traders),
         "expected_container": str(expected_container),
         "algo_overrides_trader_count": int(len([x for x in overrides_map.values() if isinstance(x, dict) and x])),
+        "schedule_overrides_trader_count": int(len([x for x in schedule_map.values() if isinstance(x, dict) and x])),
         "note": "正式 scratch challenger：从零训练后与 incumbent 比较，是否替换取决于 release gate，不单看 compare score。",
     }
     out["__periodic_scratch_challenger__"] = {
@@ -211,7 +236,7 @@ def main() -> int:
     report_path = _TMP_ROOT / f"{batch_id}.json"
     base_schedule = _read_json(Path(str(args.base_schedule_path)))
     traders = _resolve_selected_traders(str(args.trader_types or ""), base_schedule=base_schedule)
-    algo_overrides_by_trader, algo_overrides_source = _resolve_algo_overrides_input(
+    algo_overrides_by_trader, schedule_overrides_by_trader, algo_overrides_source = _resolve_algo_overrides_input(
         algo_overrides_json=str(args.algo_overrides_json or ""),
         optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
         traders=traders,
@@ -226,6 +251,7 @@ def main() -> int:
         eval_episodes=(int(args.eval_episodes) if int(args.eval_episodes or 0) > 0 else None),
         formal_repeat_runs=(int(args.formal_repeat_runs) if int(args.formal_repeat_runs or 0) > 0 else None),
         algo_overrides_by_trader=algo_overrides_by_trader,
+        schedule_overrides_by_trader=schedule_overrides_by_trader,
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
     )
@@ -273,12 +299,14 @@ def main() -> int:
             "max_parallel_traders": int(args.max_parallel_traders),
             "expected_container": str(args.expected_container),
             "algo_overrides_json": str(algo_overrides_source.get("algo_overrides_json") or ""),
+            "research_overrides_json": str(algo_overrides_source.get("research_overrides_json") or ""),
             "optuna_batch_summary_path": str(algo_overrides_source.get("optuna_batch_summary_path") or ""),
             "algo_overrides_source_type": str(algo_overrides_source.get("source_type") or "none"),
             "algo_overrides_export_report_path": str(algo_overrides_source.get("algo_overrides_export_report_path") or ""),
             "optuna_source_batch_id": str(algo_overrides_source.get("optuna_source_batch_id") or ""),
             "optuna_source_study_tag": str(algo_overrides_source.get("optuna_source_study_tag") or ""),
             "algo_overrides_trader_count": int(len([x for x in algo_overrides_by_trader.values() if isinstance(x, dict) and x])),
+            "schedule_overrides_trader_count": int(len([x for x in schedule_overrides_by_trader.values() if isinstance(x, dict) and x])),
         },
     }
     _write_json(report_path, report)

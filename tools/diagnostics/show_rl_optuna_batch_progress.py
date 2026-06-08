@@ -62,20 +62,26 @@ def infer_study_tag_from_batch_id(batch_id: str) -> str:
 def _resolve_latest_batch_id(runtime_root: Path) -> str:
     batch_root = runtime_root / "experiments" / "optuna_batch"
     last_path = batch_root / "optuna_batch_last.json"
-    if last_path.exists():
-        payload = _read_json_if_exists(last_path)
-        batch_id = str(payload.get("batch_id") or "").strip()
-        if batch_id:
-            return batch_id
     dirs = [
         p
         for p in batch_root.iterdir()
         if p.is_dir() and p.name.startswith("optuna_batch_") and p.name != "history"
     ] if batch_root.exists() else []
-    if not dirs:
+    latest_dir = max(dirs, key=lambda p: p.stat().st_mtime) if dirs else None
+    if last_path.exists():
+        payload = _read_json_if_exists(last_path)
+        batch_id = str(payload.get("batch_id") or "").strip()
+        if batch_id:
+            if isinstance(latest_dir, Path) and latest_dir.name != batch_id:
+                try:
+                    if latest_dir.stat().st_mtime > last_path.stat().st_mtime:
+                        return latest_dir.name
+                except OSError:
+                    return latest_dir.name
+            return batch_id
+    if latest_dir is None:
         return ""
-    latest = max(dirs, key=lambda p: p.stat().st_mtime)
-    return latest.name
+    return latest_dir.name
 
 
 def _parse_trial_number_from_path(path: Path) -> int | None:

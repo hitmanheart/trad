@@ -23,8 +23,8 @@ def test_export_algo_overrides_from_completed_batch_summary(tmp_path: Path) -> N
                 "status": "completed",
                 "batch_id": "optuna_batch_demo",
                 "study_tag": "rl4_demo",
-                "objective_mode": "formal_anchor_v1",
-                "secondary_acceptance_mode": "holding_band_guard_v1",
+                "objective_mode": "formal_delta_anchor_v1",
+                "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                 "trader_types": ["stable", "trend"],
                 "artifacts": {
                     "experiment_root": str(summary_path.parent).replace("\\", "/"),
@@ -41,7 +41,7 @@ def test_export_algo_overrides_from_completed_batch_summary(tmp_path: Path) -> N
                         "best_trial_selection_reason": "secondary_acceptance_preferred",
                         "holding_alignment_status": "aligned",
                         "quality_gate_passed": True,
-                        "secondary_acceptance_mode": "holding_band_guard_v1",
+                        "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                         "best_params": {"learning_rate": 0.0002, "gamma": 0.995},
                     },
                     {
@@ -55,7 +55,7 @@ def test_export_algo_overrides_from_completed_batch_summary(tmp_path: Path) -> N
                         "best_trial_selection_reason": "objective_only_no_secondary_acceptance_pass",
                         "holding_alignment_status": "shorter_than_style_band",
                         "quality_gate_passed": True,
-                        "secondary_acceptance_mode": "holding_band_guard_v1",
+                        "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                         "best_params": {"batch_size": 128, "n_epochs": 6},
                     },
                 ],

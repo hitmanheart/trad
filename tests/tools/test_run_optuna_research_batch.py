@@ -17,8 +17,8 @@ def _child_summary(*, trader: str, best_value: float, aligned: bool, quality_gat
     return {
         "status": "completed",
         "study_id": f"optuna_{trader}_demo",
-        "objective_mode": "formal_anchor_v1",
-        "secondary_acceptance_mode": "holding_band_guard_v1",
+        "objective_mode": "formal_delta_anchor_v1",
+        "secondary_acceptance_mode": "holding_drawdown_guard_v1",
         "best_value": best_value,
         "best_params": {"learning_rate": 0.0003},
         "completed_trial_count": 2,
@@ -58,6 +58,13 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
         assert "--skip-last-pointer" in base_command
         assert "--json" in base_command
         assert "--study-tag" in base_command
+        assert "--objective-mode" in base_command
+        assert base_command[base_command.index("--objective-mode") + 1] == "formal_delta_anchor_v1"
+        assert "--secondary-acceptance-mode" in base_command
+        assert (
+            base_command[base_command.index("--secondary-acceptance-mode") + 1]
+            == "holding_drawdown_guard_v1"
+        )
         batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
         assert len(batch_dirs) == 1
         running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))

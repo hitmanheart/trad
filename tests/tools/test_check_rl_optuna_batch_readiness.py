@@ -37,8 +37,8 @@ def test_build_rl_optuna_batch_readiness_marks_not_ready_for_alignment_and_busy_
                 "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_demo/summary.json",
                 "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_demo/manifest.json",
                 "diagnostics": {
-                    "objective_mode": "formal_anchor_v1",
-                    "secondary_acceptance_mode": "holding_band_guard_v1",
+                    "objective_mode": "formal_delta_anchor_v1",
+                    "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                     "schedule_mode": "smoke",
                     "n_trials_requested": 1,
                     "stage1_timesteps": 24,
@@ -127,8 +127,8 @@ def test_write_rl_optuna_batch_readiness_artifact_and_ready_state(
                 "summary_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready/summary.json",
                 "manifest_path": "runtime_data/experiments/optuna_batch/optuna_batch_ready/manifest.json",
                 "diagnostics": {
-                    "objective_mode": "formal_anchor_v1",
-                    "secondary_acceptance_mode": "holding_band_guard_v1",
+                    "objective_mode": "formal_delta_anchor_v1",
+                    "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                     "schedule_mode": "smoke",
                     "n_trials_requested": 1,
                     "stage1_timesteps": 24,

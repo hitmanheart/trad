@@ -441,6 +441,17 @@ def _build_reward_candidate_pack_summary(*, manifest_meta: dict[str, Any], trade
     pack_id = str(manifest_meta.get("optimization_pack_id") or "").strip()
     preset = dict(_REWARD_CANDIDATE_PACK_PRESETS.get(pack_id) or {})
     compare_baseline_run_id = str(manifest_meta.get("compare_baseline_run_id") or "").strip()
+    if pack_id in _FORMALIZED_REWARD_CANDIDATE_PACK_IDS:
+        return {
+            "status": "formalized_default_pack",
+            "target_trader": str(trader_type or "").strip().lower(),
+            "pack_id": pack_id,
+            "compare_baseline_run_id": compare_baseline_run_id,
+            "summary_line": (
+                f"reward_candidate 已批准并并入正式默认训练入口 pack={pack_id or '-'}；"
+                "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
+            ),
+        }
     if not preset:
         return {
             "status": "custom_or_unknown_pack",

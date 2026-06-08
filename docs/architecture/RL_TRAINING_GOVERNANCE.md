@@ -137,7 +137,7 @@
   - 当前默认训练量与训练方式：
     - `stage1_timesteps=1000000`
     - `stage2_timesteps=400000`
-    - `formal_repeat_runs=1`
+    - 默认沿用 base schedule 的 `formal_repeat_runs`（当前正式 schedule 为 `2`；只有 base schedule 未配时，脚本才兜底为 `1`）
     - 默认从零训练，不走 incumbent continue
   - 人话：
     - 这是“定期从零开始练一个挑战者”，不是直接取消冠军制度。
@@ -166,7 +166,7 @@
   - `quality_gate_passed=true`
   - `compare_summary.status=ready`
   - `evidence_gate_passed=true`
-  - `profitability_after_fee_delta >= 0`
+  - `rolling_20d_profitability_after_fee_delta >= 0`
   - `max_drawdown` 不得恶化超过容忍线
   - `turnover_cost` 不得恶化超过容忍线
   - `win_rate_mean_delta > -0.03`
@@ -322,6 +322,11 @@
   - 当前第一试点边界：
     - 只允许读取 `config/optuna_research_config.json::param_space.ppo_train_config`
     - 默认只开放 `learning_rate / batch_size / n_epochs`
+    - 当前默认目标与二级验收：
+      - `objective_mode=formal_delta_anchor_v1`
+      - `secondary_acceptance_mode=holding_drawdown_guard_v1`
+      - 主目标优先读 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
+      - 若主字段缺失，fallback 继续沿用正式 gate 的 `rolling_20d_profitability_after_fee_p50 -> rolling_20d_profitability_after_fee.mean` 顺序，再不够才允许退到更弱口径
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`
       - `registry_write_enabled=False`

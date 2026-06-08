@@ -85,6 +85,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="请求来源标签",
     )
     parser.add_argument(
+        "--frozen-raw-root",
+        default="",
+        help="可选：复用外部已冻结 raw-intent 计划根目录，只替换 formal 下游链",
+    )
+    parser.add_argument(
         "--skip-attribution",
         action="store_true",
         help="只跑 compare，不补归因摘要",
@@ -135,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
         "--request-source",
         str(args.request_source),
     ]
+    if str(args.frozen_raw_root or "").strip():
+        compare_args.extend(["--frozen-raw-root", str(args.frozen_raw_root).strip()])
     compare_code = run_compare_main(compare_args)
     compare_last_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"
     print("run_light_formal_vs_raw_compare_standard compare_done")

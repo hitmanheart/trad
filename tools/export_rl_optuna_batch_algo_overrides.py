@@ -22,7 +22,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
-_EXPORT_SCHEMA_VERSION = "rl_optuna_batch_algo_overrides_export_v1"
+_EXPORT_SCHEMA_VERSION = "rl_optuna_batch_algo_overrides_export_v2"
 
 
 def _utc_now_iso() -> str:
@@ -99,6 +99,8 @@ def build_algo_overrides_export(
             trader_runs[trader_key] = dict(item)
 
     algo_overrides_by_trader: dict[str, dict[str, Any]] = {}
+    schedule_overrides_by_trader: dict[str, dict[str, Any]] = {}
+    research_overrides_by_trader: dict[str, dict[str, Any]] = {}
     trader_sources: list[dict[str, Any]] = []
     errors: list[str] = []
     for trader in required_traders:
@@ -109,17 +111,36 @@ def build_algo_overrides_export(
         returncode = int(run.get("returncode") or 0)
         run_status = str(run.get("status") or "").strip().lower()
         best_params = run.get("best_params") if isinstance(run.get("best_params"), dict) else {}
+        best_algo_overrides = (
+            run.get("best_algo_overrides") if isinstance(run.get("best_algo_overrides"), dict) else {}
+        )
+        best_schedule_overrides = (
+            run.get("best_schedule_overrides") if isinstance(run.get("best_schedule_overrides"), dict) else {}
+        )
         if returncode != 0 or run_status != "completed":
             errors.append(f"trader_not_completed:{trader}:{run_status or returncode}")
             continue
-        if not best_params:
+        if not best_params and not best_algo_overrides and not best_schedule_overrides:
             errors.append(f"missing_best_params:{trader}")
             continue
-        algo_overrides_by_trader[str(trader)] = dict(best_params)
+        if best_algo_overrides:
+            algo_overrides_by_trader[str(trader)] = dict(best_algo_overrides)
+        elif best_params:
+            algo_overrides_by_trader[str(trader)] = dict(best_params)
+        if best_schedule_overrides:
+            schedule_overrides_by_trader[str(trader)] = dict(best_schedule_overrides)
+        research_node: dict[str, Any] = {}
+        if str(trader) in algo_overrides_by_trader:
+            research_node["algo_overrides"] = dict(algo_overrides_by_trader[str(trader)])
+        if best_schedule_overrides:
+            research_node["schedule_overrides"] = dict(best_schedule_overrides)
+        if research_node:
+            research_overrides_by_trader[str(trader)] = dict(research_node)
         trader_sources.append(
             {
                 "trader_type": str(trader),
                 "study_id": str(run.get("study_id") or ""),
+                "param_target": str(run.get("param_target") or ""),
                 "summary_path": str(run.get("summary_path") or ""),
                 "manifest_path": str(run.get("manifest_path") or ""),
                 "best_value": run.get("best_value"),
@@ -128,6 +149,8 @@ def build_algo_overrides_export(
                 "quality_gate_passed": run.get("quality_gate_passed"),
                 "secondary_acceptance_mode": str(run.get("secondary_acceptance_mode") or ""),
                 "best_params": dict(best_params),
+                "best_algo_overrides": dict(best_algo_overrides),
+                "best_schedule_overrides": dict(best_schedule_overrides),
             }
         )
 
@@ -147,19 +170,24 @@ def build_algo_overrides_export(
         "required_traders": list(required_traders),
         "exported_trader_count": int(len(algo_overrides_by_trader)),
         "algo_overrides_by_trader": dict(algo_overrides_by_trader),
+        "schedule_overrides_by_trader": dict(schedule_overrides_by_trader),
+        "research_overrides_by_trader": dict(research_overrides_by_trader),
         "trader_sources": list(trader_sources),
-        "usage_hint": "formal challenger 可直接使用 --algo-overrides-json 指向 algo_overrides_by_trader.json",
+        "usage_hint": "formal challenger 可继续使用 legacy algo_overrides_by_trader.json；若要带上 recipe/holding 旋钮，改用 research_overrides_by_trader.json",
     }
 
 
 def write_algo_overrides_export(*, export_payload: dict[str, Any], output_root: Path) -> dict[str, str]:
     output_root.mkdir(parents=True, exist_ok=True)
     algo_overrides_path = output_root / "algo_overrides_by_trader.json"
+    research_overrides_path = output_root / "research_overrides_by_trader.json"
     report_path = output_root / "algo_overrides_export_report.json"
     _write_json(algo_overrides_path, dict(export_payload.get("algo_overrides_by_trader") or {}))
+    _write_json(research_overrides_path, dict(export_payload.get("research_overrides_by_trader") or {}))
     _write_json(report_path, export_payload)
     return {
         "algo_overrides_path": _normalize_path(algo_overrides_path),
+        "research_overrides_path": _normalize_path(research_overrides_path),
         "report_path": _normalize_path(report_path),
     }
 

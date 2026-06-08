@@ -104,6 +104,41 @@ def test_build_periodic_scratch_challenger_schedule_attaches_algo_overrides() ->
     assert int(out["__schedule_meta__"]["algo_overrides_trader_count"]) == 2
 
 
+def test_build_periodic_scratch_challenger_schedule_attaches_schedule_overrides() -> None:
+    base = {
+        "stable": {
+            "formal_repeat_runs": 2,
+            "disable_incumbent_continue": False,
+            "preferred_holding_count_min": 3,
+            "preferred_holding_count_max": 5,
+        }
+    }
+
+    out = _build_periodic_scratch_challenger_schedule(
+        base_schedule=base,
+        traders=["stable"],
+        cycle_id="psc_20260607",
+        observation_schema_version=None,
+        stage1_timesteps=None,
+        stage2_timesteps=None,
+        eval_episodes=None,
+        schedule_overrides_by_trader={
+            "stable": {
+                "preferred_holding_count_min": 4,
+                "preferred_holding_count_max": 6,
+                "holding_count_penalty_coef": 0.005,
+            }
+        },
+        requested_max_parallel_traders=4,
+        expected_container="scheduler_iofast",
+    )
+
+    assert out["stable"]["preferred_holding_count_min"] == 4
+    assert out["stable"]["preferred_holding_count_max"] == 6
+    assert float(out["stable"]["holding_count_penalty_coef"]) == 0.005
+    assert int(out["__schedule_meta__"]["schedule_overrides_trader_count"]) == 1
+
+
 def test_resolve_algo_overrides_input_supports_optuna_batch_summary(tmp_path: Path) -> None:
     batch_dir = tmp_path / "runtime_data" / "experiments" / "optuna_batch" / "optuna_batch_demo"
     summary_path = batch_dir / "summary.json"
@@ -140,7 +175,7 @@ def test_resolve_algo_overrides_input_supports_optuna_batch_summary(tmp_path: Pa
         encoding="utf-8",
     )
 
-    algo_overrides, source = _resolve_algo_overrides_input(
+    algo_overrides, schedule_overrides, source = _resolve_algo_overrides_input(
         algo_overrides_json="",
         optuna_batch_summary_path=str(summary_path),
         traders=["stable", "trend"],
@@ -150,6 +185,35 @@ def test_resolve_algo_overrides_input_supports_optuna_batch_summary(tmp_path: Pa
         "stable": {"learning_rate": 0.0002},
         "trend": {"batch_size": 128},
     }
+    assert schedule_overrides == {}
     assert source["source_type"] == "optuna_batch_summary"
     assert source["optuna_source_batch_id"] == "optuna_batch_demo"
     assert str(source["algo_overrides_json"]).endswith("algo_overrides_by_trader.json")
+
+
+def test_resolve_algo_overrides_input_supports_combined_research_overrides_json(tmp_path: Path) -> None:
+    payload_path = tmp_path / "research_overrides_by_trader.json"
+    payload_path.write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "algo_overrides": {"learning_rate": 0.0002},
+                    "schedule_overrides": {"preferred_holding_count_min": 4},
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    algo_overrides, schedule_overrides, source = _resolve_algo_overrides_input(
+        algo_overrides_json=str(payload_path),
+        optuna_batch_summary_path="",
+        traders=["stable"],
+    )
+
+    assert algo_overrides == {"stable": {"learning_rate": 0.0002}}
+    assert schedule_overrides == {"stable": {"preferred_holding_count_min": 4}}
+    assert source["source_type"] == "algo_overrides_json"

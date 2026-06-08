@@ -31,9 +31,9 @@
 - **原则 3：真正从头开始时，旧 `account_events.jsonl` 必须进入标准清理范围**
   - 不能只写一个新的 `account_epoch.json`。
   - 人话：旧成交事件还留着，未来同票再次出现时，旧席位归属和旧 lot 可能又被带回来。
-- **原则 4：历史正式计划与 replay 产物若建立在脏账本规则上，也视为受污染证据**
-  - 当本次目标是“完全从头开始”时，标准建议是：归档后删除旧正式计划与旧 replay 产物。
-  - 人话：既然账户起点换了，旧计划和旧 replay 继续放在当前工作目录里，只会混淆“这是旧脏纪元，还是新干净纪元”。
+- **原则 4：自动 reset 只归档正式主链资产，不顺手搬运 replay / research 大目录**
+  - 当本次目标是“完全从头开始”时，自动 reset 默认只归档正式账户、正式计划和正式 latest 证据；`production_aligned_replay`、研究 channel、`*_generated_plans*` 这类大目录不再作为标准归档范围。
+  - 人话：正式重置先把真钱模拟主链救回来，不再为了顺手保存研究目录，把 reset 拖成十几分钟。
 - **原则 5：正式链和研究链必须分家**
   - 正式 `default/team` 回放只继承正式账户纪元与正式账本，不接受外部 `initial_account_snapshot`。
   - 研究 / 沙盒 / replay 可以显式传隔离账户快照，但产物必须落在独立目录，不能覆盖正式 `runtime_data/accounting/*`、`runtime_data/paper_trading_last.json` 或正式 `reports/trader_plans/*`。
@@ -91,20 +91,21 @@
   - 这些文件共同定义“当前纸面钱包和持仓长什么样”。
   - 不清理它们，就算写了新 `epoch`，也可能继续读到旧 lot、旧席位归属、旧纸面快照。
 
-- **4.2 建议清理：受污染的计划与 replay 证据**
+- **4.2 自动 reset 不再处理：research / replay 大目录**
   - `reports/trader_plans/`
-  - `runtime_data/production_aligned_replay_last.json`
-  - `runtime_data/production_aligned_replay_history/`
-  - `runtime_data/production_aligned_replay_last__<channel>.json`
-  - `runtime_data/production_aligned_replay_history__<channel>/`
-  - `runtime_data/production_aligned_replay_generated_plans/`
-  - 其他实验型 replay 计划根（如以 `*_paired_replay_*`、`*_generated_plans*` 命名的目录）
+  - 自动 reset 仍会处理正式 `reports/trader_plans/`，因为它属于正式计划主链。
+  - 但以下目录/文件不再作为自动 reset 的标准动作：
+    - `runtime_data/production_aligned_replay_history/`
+    - `runtime_data/production_aligned_replay_last__<channel>.json`
+    - `runtime_data/production_aligned_replay_history__<channel>/`
+    - `runtime_data/production_aligned_replay_generated_plans/`
+    - 其他实验型 replay 计划根（如以 `*_paired_replay_*`、`*_generated_plans*` 命名的目录）
   - 说明：
-    - 若这些产物是在脏账本语义下生成，建议归档后删除。
-    - 人话：新纪元里不要继续把旧纪元的正式计划和 replay 结果摆在当前工作目录里，容易误读。
+    - 这些目录通常体积大、文件多，是 reset 变慢的主要来源。
+    - 如果后续确实要清理它们，建议单独走“研究资产整理/退役”动作，不要绑在正式账户重置里。
 
-- **4.3 建议一并失效/重刷：下游派生证据**
-  - 以下文件不一定都要手工删除，但必须视为“旧纪元证据”，后续应重新生成：
+- **4.3 非账户核心证据：改走单独清理动作**
+  - 以下文件/目录不再绑在正式 `TRADING_ACCOUNT_RESET` 里，而是改由单独清理动作处理：
   - `runtime_data/trading_plan_offline_eval_last.json`
   - `runtime_data/trading_plan_offline_eval_history/`
   - `runtime_data/promotion_evidence_last.json`
@@ -112,8 +113,12 @@
   - `runtime_data/profit_path_diagnostics_scene_last/`
   - `runtime_data/paper_trading_feedback_last.json`
   - `runtime_data/review/` 下依赖旧账户/旧计划的读板产物
+  - `runtime_data/context_hub/`
+- 当前代码里的单独清理入口：
+  - `zservices.accounting.trading_account_reset_service.execute_non_account_artifact_cleanup(...)`
 - 人话：
-  - 这些不是主账本，但它们是从旧账本和旧计划推出来的，留在 latest 很容易让人误判。
+  - 这些不是“钱包本体”，而是从旧钱包和旧计划推出来的辅助证据。
+  - 它们应该能单独下线，不该让正式账户 reset 顺手搬走。
 
 - **4.4 不要动：模型与正式版本登记**
   - `runtime_data/trader_rl_incumbent_registry.json`
@@ -139,17 +144,13 @@
     - `runtime_data/paper_trading_last.json`
     - `runtime_data/paper_trading_history/`
     - `reports/trader_plans/`
-    - `runtime_data/production_aligned_replay_last.json`
-    - `runtime_data/production_aligned_replay_history/`
-    - `runtime_data/production_aligned_replay_last__<channel>.json`
-    - `runtime_data/production_aligned_replay_history__<channel>/`
-    - `runtime_data/production_aligned_replay_generated_plans/`
-    - 其他实验型 replay 计划根（如自定义 `generated_plan_root_base`）
   - 归档命名建议包含：
     - 操作日期
     - 原因（如 `dirty_accounting_reset`）
     - 操作者或 trace
   - 人话：让后续人一看就知道“这批旧证据为什么被下线”。
+  - 说明：
+    - 自动 reset 不再扫描和归档 replay / research 大目录；这些目录若要保留或清理，单独处理。
 
 - **步骤 3：写入新的 `account_epoch.json`**
   - 最小推荐内容：
@@ -171,25 +172,36 @@
     - `runtime_data/paper_trading_history/`
   - 这一步是**标准动作**，不是可选项。
 
-- **步骤 5：清理旧正式计划与 replay 产物**
-  - 当本次目标是“真正从头开始”时，建议删除：
+- **步骤 5：自动 reset 只清正式计划，不清 replay / research 大目录**
+  - 自动 reset 会清理：
     - `reports/trader_plans/`
-    - `runtime_data/production_aligned_replay_last.json`
+    - `runtime_data/accounting/`
+    - `runtime_data/paper_trading_last.json`
+    - `runtime_data/paper_trading_history/`
+  - 自动 reset 不再清理：
     - `runtime_data/production_aligned_replay_history/`
     - `runtime_data/production_aligned_replay_last__<channel>.json`
     - `runtime_data/production_aligned_replay_history__<channel>/`
     - `runtime_data/production_aligned_replay_generated_plans/`
-    - 其他实验型 replay 计划根（如自定义 `generated_plan_root_base`）
-  - 原因：
-    - 它们是旧纪元计划和旧纪元 replay 结果，留在当前目录会和新纪元混淆。
-
-- **步骤 6：失效旧派生证据**
-  - 建议删除或挪走 latest：
+    - 其他实验型 replay 计划根
+    - `runtime_data/review/`
+    - `runtime_data/context_hub/`
     - `runtime_data/trading_plan_offline_eval_last.json`
+    - `runtime_data/trading_plan_offline_eval_history/`
     - `runtime_data/promotion_evidence_last.json`
     - `runtime_data/profit_path_diagnostics_last.json`
+    - `runtime_data/profit_path_diagnostics_scene_last/`
     - `runtime_data/paper_trading_feedback_last.json`
-  - history 可按空间和审计需要决定是否归档后删除。
+  - 原因：
+    - 这些内容要么文件量大，要么只是派生证据，不属于“正式钱包重建”本身；绑在一起会拖慢 reset，也会放大误删面。
+
+- **步骤 6：需要时再跑“非账户证据清理”**
+  - 如果你确认旧纪元的 `review / context_hub / offline_eval` 证据也该下线，再单独执行一次非账户证据清理动作。
+  - 当前服务入口：
+    - `execute_non_account_artifact_cleanup(reason=..., request_id=...)`
+  - 这样做的好处：
+    - 正式 reset 先快速把新钱包立起来；
+    - 证据清理是否要做、何时做，可以单独判断，不再和账户重置绑死。
 
 - **步骤 7：播种新纪元首日账户**
   - 推荐先写一份“空仓 + 100000 现金”的种子 `paper_trading_last.json`
@@ -246,11 +258,11 @@
   - 正确做法：
     - 旧 `account_events.jsonl` 必须归档后清空
 
-- **风险 2：保留旧正式计划与旧 replay 目录**
+- **风险 2：把 replay / research 大目录绑进正式 reset**
   - 后果：
-    - 新人或新 AI 很容易把旧纪元计划误读成新纪元的正式事实
+    - 正式 reset 会长时间停在“已清旧账本、未播种完新账本”的中间态
   - 正确做法：
-    - 若目标是“完全从头开始”，建议一起归档后删除
+    - 自动 reset 只处理正式主链；replay / research 大目录单独整理
 
 - **风险 3：把模型也一起重置**
   - 后果：

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -179,3 +180,26 @@ def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
 
     assert path == runtime_root / "tmp" / "rl_optuna_batch_progress.json"
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"
+
+
+def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_pointer(tmp_path: Path) -> None:
+    runtime_root = tmp_path / "runtime_data"
+    batch_root = runtime_root / "experiments" / "optuna_batch"
+    batch_root.mkdir(parents=True, exist_ok=True)
+
+    old_batch = batch_root / "optuna_batch_rl4trader_formal_delta_hb_nt7_20260605_102155"
+    old_batch.mkdir(parents=True, exist_ok=True)
+    (batch_root / "optuna_batch_last.json").write_text(
+        json.dumps({"batch_id": old_batch.name}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    old_mtime = (batch_root / "optuna_batch_last.json").stat().st_mtime
+    os.utime(batch_root / "optuna_batch_last.json", (old_mtime - 60, old_mtime - 60))
+
+    new_batch = batch_root / "optuna_batch_rl4trader_formal_delta_hb_nt8_20260606_224724"
+    new_batch.mkdir(parents=True, exist_ok=True)
+    (new_batch / "child_logs").mkdir(parents=True, exist_ok=True)
+
+    resolved = m._resolve_latest_batch_id(runtime_root)
+
+    assert resolved == new_batch.name

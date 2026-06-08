@@ -189,6 +189,13 @@ def _resolve_compare_profitability_metric(summary: dict[str, Any]) -> tuple[floa
     return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean"
 
 
+def _resolve_compare_score_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
+    rolling_20d_profitability_after_fee, rolling_20d_source = _resolve_gate_rolling_20d_profitability_after_fee(summary)
+    if isinstance(rolling_20d_profitability_after_fee, (int, float)):
+        return float(rolling_20d_profitability_after_fee), str(rolling_20d_source)
+    return _resolve_compare_profitability_metric(summary)
+
+
 def _resolve_recent_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
     recent_profitability_after_fee = summary.get("recent_profitability_after_fee")
     if isinstance(recent_profitability_after_fee, (int, float)):
@@ -213,7 +220,7 @@ def _resolve_summary_metric(
 
 def _compute_compare_score_with_details(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> tuple[float, str]:
     weights = compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else {}
-    profitability_value, profitability_metric_used = _resolve_compare_profitability_metric(summary)
+    profitability_value, profitability_metric_used = _resolve_compare_score_profitability_metric(summary)
     return (
         profitability_value * _safe_float(weights.get("profitability"), 0.35)
         + _safe_float(summary.get("risk_adjusted_return_mean"), 0.0)

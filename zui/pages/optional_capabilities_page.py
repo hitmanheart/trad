@@ -38,11 +38,13 @@ _STATUS_LABELS: dict[str, str] = {
 
 _OBJECTIVE_MODE_LABELS: dict[str, str] = {
     "formal_anchor_v1": "正式赚钱锚点 v1",
+    "formal_delta_anchor_v1": "正式相对冠军 20 日费后收益差锚点 v1",
     "val_ndcg10_primary_v1": "验证集 NDCG@10 主目标 v1",
 }
 
 _SECONDARY_ACCEPTANCE_MODE_LABELS: dict[str, str] = {
     "holding_band_guard_v1": "持仓天数带宽护栏 v1",
+    "holding_drawdown_guard_v1": "持仓天数带宽 + 回撤护栏 v1",
     "bend_proxy_v1": "收益弯折代理校验 v1",
 }
 

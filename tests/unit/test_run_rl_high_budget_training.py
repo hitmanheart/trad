@@ -33,6 +33,7 @@ from tools.show_rl_training_batch_summary import (
     _build_market_env_summary as build_batch_market_env_summary,
     _build_new_standard_precheck_summary as build_batch_new_standard_precheck_summary,
     _build_registry_write_gate_summary as build_batch_registry_write_gate_summary,
+    _build_reward_candidate_pack_summary as build_batch_reward_candidate_pack_summary,
     _build_reward_knob_audit_summary as build_batch_reward_knob_audit_summary,
     _build_role_behavior_summary as build_batch_role_behavior_summary,
     _build_sector_env_summary as build_batch_sector_env_summary,
@@ -42,6 +43,7 @@ from tools.write_rl_training_handoff import (
     _build_market_env_summary as build_handoff_market_env_summary,
     _build_new_standard_precheck_summary as build_handoff_new_standard_precheck_summary,
     _build_registry_write_gate_summary as build_handoff_registry_write_gate_summary,
+    _build_reward_candidate_pack_summary as build_handoff_reward_candidate_pack_summary,
     _build_reward_knob_audit_summary as build_handoff_reward_knob_audit_summary,
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
     _build_sector_env_summary as build_handoff_sector_env_summary,
@@ -162,6 +164,26 @@ def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_re
         seed=42,
     )
     assert command[3] == "formal"
+
+
+def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default() -> None:
+    meta = {
+        "reward_candidate_pack_summary": {
+            "status": "formalized_default_pack",
+            "pack_id": "trend_reward_regression_v1",
+            "summary_line": (
+                "reward_candidate 已批准并并入正式默认训练入口 pack=trend_reward_regression_v1；"
+                "当前应回到统一 formal/challenger 证据链，重点看 promotion gate 与多窗口真钱表现。"
+            ),
+        }
+    }
+
+    batch_text = build_batch_reward_candidate_pack_summary(meta)
+    handoff_text = build_handoff_reward_candidate_pack_summary(meta)
+
+    assert "status=formalized_default_pack" in batch_text
+    assert "trend_reward_regression_v1" in batch_text
+    assert "已批准并并入正式默认训练入口" in handoff_text
 
 
 def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() -> None:

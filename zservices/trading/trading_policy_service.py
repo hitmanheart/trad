@@ -2039,6 +2039,16 @@ def apply_trading_policy(
         if float(desired.get(sym, 0.0)) + 1e-12 < float(desired_before_gross_exposure_cap.get(sym, 0.0))
     }
     out_diag["budgets"]["gross_exposure_cap_strategy"] = dict(gross_exposure_cap_diag)
+    gross_exposure_priority_forced_sell_symbols: set[str] = {
+        str(sym)
+        for sym in sorted(missing_signal_carry_forward_soft_symbols)
+        if (
+            str(gross_exposure_cap_diag.get("reason") or "within_cap") != "within_cap"
+            and float(desired.get(sym, 0.0)) + 1e-12 < float(cur_w.get(sym, 0.0))
+            and str(sym) in gross_exposure_capped_symbols
+        )
+    }
+    forced_sell_symbols.update(gross_exposure_priority_forced_sell_symbols)
     # `exposure_entry_score_curve_by_risk` has been retired from the formal behavior path.
     # Keep the preview diagnostics for readback, but do not let it rewrite formal targets.
     desired, exposure_curve_diag = _apply_exposure_entry_score_curve(
@@ -2248,6 +2258,12 @@ def apply_trading_policy(
     }
     out_diag["effects"]["gross_exposure_capped_symbols"] = sorted(gross_exposure_capped_symbols)
     out_diag["effects"]["gross_exposure_capped_count"] = int(len(gross_exposure_capped_symbols))
+    out_diag["effects"]["gross_exposure_priority_forced_sell_symbols"] = sorted(
+        gross_exposure_priority_forced_sell_symbols
+    )
+    out_diag["effects"]["gross_exposure_priority_forced_sell_count"] = int(
+        len(gross_exposure_priority_forced_sell_symbols)
+    )
     out_diag["effects"]["turnover_buy_budget_capped_symbols"] = sorted(turnover_buy_budget_capped_symbols)
     out_diag["effects"]["turnover_buy_budget_capped_count"] = int(len(turnover_buy_budget_capped_symbols))
     out_diag["effects"]["turnover_buy_micro_blocked_symbols"] = sorted(turnover_buy_micro_blocked_symbols)

@@ -1,7 +1,7 @@
 """
 文件路径：zservices/accounting/trading_account_reset_service.py
 文件名：trading_account_reset_service.py
-文件职责：提供纸面账户完整重置的最小正式执行服务；负责归档旧纪元资产、清理受污染账户/计划证据、写入新 epoch，并播种空仓账户快照。
+文件职责：提供纸面账户完整重置的最小正式执行服务；负责归档正式账户与正式计划核心资产、写入新 epoch、播种空仓账户快照，并提供非账户核心证据的独立清理动作。
 """
 
 from __future__ import annotations
@@ -19,11 +19,14 @@ from .account_snapshot_service import AccountSnapshotService
 
 RESET_ARCHIVE_ROOT = Path("runtime_data") / "reset_archives"
 
-_ARCHIVE_TARGETS: tuple[Path, ...] = (
+_CORE_RESET_ARCHIVE_TARGETS: tuple[Path, ...] = (
     Path("reports") / "trader_plans",
     Path("runtime_data") / "accounting",
     Path("runtime_data") / "paper_trading_last.json",
     Path("runtime_data") / "paper_trading_history",
+)
+
+_NON_ACCOUNT_ARTIFACT_TARGETS: tuple[Path, ...] = (
     Path("runtime_data") / "paper_trading_feedback_last.json",
     Path("runtime_data") / "trading_plan_offline_eval_last.json",
     Path("runtime_data") / "trading_plan_offline_eval_history",
@@ -33,8 +36,6 @@ _ARCHIVE_TARGETS: tuple[Path, ...] = (
     Path("runtime_data") / "review",
     Path("runtime_data") / "context_hub",
     Path("runtime_data") / "production_aligned_replay_last.json",
-    Path("runtime_data") / "production_aligned_replay_history",
-    Path("runtime_data") / "production_aligned_replay_generated_plans",
 )
 
 
@@ -87,26 +88,6 @@ def _remove_path(src: Path) -> None:
         src.unlink()
 
 
-def _discover_extra_replay_targets() -> list[Path]:
-    runtime_root = Path("runtime_data")
-    reports_root = Path("reports")
-    out: list[Path] = []
-    for root in (runtime_root, reports_root):
-        if not root.exists():
-            continue
-        for path in root.glob("*"):
-            name = path.name
-            if (
-                "paired_replay" in name
-                or "generated_plans" in name
-                or name.startswith("production_aligned_replay_last__")
-                or name.startswith("production_aligned_replay_history__")
-                or name.startswith("style_fit_supervised_paired_replay")
-            ):
-                out.append(path)
-    return out
-
-
 def _build_seed_paper_trading_payload(
     *,
     epoch_id: str,
@@ -136,6 +117,23 @@ def _build_seed_paper_trading_payload(
     }
 
 
+def _archive_targets(
+    *,
+    archive_root: Path,
+    targets: tuple[Path, ...],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    archived: list[dict[str, Any]] = []
+    removed: list[str] = []
+    for target in list(dict.fromkeys(targets)):
+        item = _copy_to_archive(target, archive_root)
+        if item is None:
+            continue
+        archived.append(item)
+        _remove_path(target)
+        removed.append(target.as_posix())
+    return archived, removed
+
+
 def execute_trading_account_reset(
     *,
     reset_at: str,
@@ -159,16 +157,12 @@ def execute_trading_account_reset(
         raise FileExistsError(f"archive_exists:{archive_root.as_posix()}")
     archive_root.mkdir(parents=True, exist_ok=False)
 
-    targets = list(dict.fromkeys([*_ARCHIVE_TARGETS, *_discover_extra_replay_targets()]))
-    archived: list[dict[str, Any]] = []
-    removed: list[str] = []
-    for target in targets:
-        item = _copy_to_archive(target, archive_root)
-        if item is None:
-            continue
-        archived.append(item)
-        _remove_path(target)
-        removed.append(target.as_posix())
+    # 正式 reset 只归档正式账户/正式计划主链资产；
+    # review/context/offline_eval 等派生证据改为单独清理动作处理。
+    archived, removed = _archive_targets(
+        archive_root=archive_root,
+        targets=_CORE_RESET_ARCHIVE_TARGETS,
+    )
 
     accounting_dir = Path("runtime_data") / "accounting"
     accounting_dir.mkdir(parents=True, exist_ok=True)
@@ -227,4 +221,37 @@ def execute_trading_account_reset(
     }
 
 
-__all__ = ["execute_trading_account_reset"]
+def execute_non_account_artifact_cleanup(
+    *,
+    reason: str,
+    request_id: str | None = None,
+    timezone: str = "Asia/Shanghai",
+) -> dict[str, Any]:
+    now = datetime.now(tz=ZoneInfo(timezone))
+    cleanup_id = f"trading_reset_cleanup_{now.strftime('%Y%m%d_%H%M%S')}"
+    archive_root = RESET_ARCHIVE_ROOT / cleanup_id
+    if archive_root.exists():
+        raise FileExistsError(f"archive_exists:{archive_root.as_posix()}")
+    archive_root.mkdir(parents=True, exist_ok=False)
+
+    archived, removed = _archive_targets(
+        archive_root=archive_root,
+        targets=_NON_ACCOUNT_ARTIFACT_TARGETS,
+    )
+    manifest = {
+        "schema_version": 1,
+        "status": "ok",
+        "cleanup_id": cleanup_id,
+        "reason": str(reason or "").strip(),
+        "request_id": str(request_id or "").strip(),
+        "created_at": now.isoformat(timespec="seconds"),
+        "archive_root": archive_root.as_posix(),
+        "archived_count": len(archived),
+        "archived": archived,
+        "removed_paths": removed,
+    }
+    _write_json(archive_root / "cleanup_archive_manifest.json", manifest)
+    return manifest
+
+
+__all__ = ["execute_non_account_artifact_cleanup", "execute_trading_account_reset"]

@@ -1223,6 +1223,66 @@ def test_policy_target_gross_exposure_cap_drops_soft_carry_forward_when_explicit
     assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
 
 
+def test_policy_target_gross_exposure_cap_soft_carry_forward_sell_is_not_throttled_by_sell_budget() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 20000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5, 'BBB': 0.3},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+            'CCC': {'close': 10.0, 'last_price': 10.0},
+            'DDD': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+    signals = {
+        'AAA': {'target_position': 0.5, 'policy_entry_score': 0.95},
+        'CCC': {'target_position': 0.1, 'policy_entry_score': 0.80},
+        'DDD': {'target_position': 0.1, 'policy_entry_score': 0.70},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'medium': {
+                'target_cash_ratio': 0.20,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 0.1,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'medium': 1.0},
+            'max_gross_exposure_by_risk': {'medium': 0.8},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'medium'},
+        portfolio=portfolio,
+        shares_by_symbol={},
+        cost_price_by_symbol={},
+        policy_config_override=policy_override,
+    )
+
+    effects = (diag.get('effects') or {}) if isinstance(diag, dict) else {}
+    assert abs(float((adjusted.get('BBB') or {}).get('target_position') or 0.0) - 0.0) < 1e-9
+    assert ((effects.get('gross_exposure_priority_forced_sell_symbols') or []) == ['BBB'])
+    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+
+
 def test_policy_turnover_buy_budget_cap_uses_dedicated_override_reason() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 

@@ -13,6 +13,7 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
+    _build_reward_candidate_pack_summary,
     _build_parallel_child_command,
     _build_stock_selection_quality_quickcheck,
     _build_style_divergence_report,
@@ -118,6 +119,22 @@ def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
     assert meta["stage2_timesteps"] == 256
     assert planned["meta"]["stage1_timesteps"] == 512
     assert planned["meta"]["stage2_timesteps"] == 256
+
+
+def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_default() -> None:
+    out = _build_reward_candidate_pack_summary(
+        manifest_meta={
+            "optimization_lane": "reward_candidate",
+            "optimization_pack_id": "stable_reward_regression_v2",
+            "compare_baseline_run_id": "rl_stable_baseline_001",
+        },
+        trader_type="stable",
+    )
+
+    assert out is not None
+    assert out["status"] == "formalized_default_pack"
+    assert out["pack_id"] == "stable_reward_regression_v2"
+    assert "已批准并并入正式默认训练入口" in str(out["summary_line"])
 
 
 def test_build_active_task_payload_from_parallel_event_marks_remaining_wave_traders_active() -> None:

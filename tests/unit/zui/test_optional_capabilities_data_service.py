@@ -151,8 +151,8 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             "trader_types": ["stable", "trend"],
             "completed_trader_count": 2,
             "failed_trader_count": 0,
-            "objective_mode": "formal_anchor_v1",
-            "secondary_acceptance_mode": "holding_band_guard_v1",
+            "objective_mode": "formal_delta_anchor_v1",
+            "secondary_acceptance_mode": "holding_drawdown_guard_v1",
             "schedule_mode": "smoke",
             "n_trials_requested": 3,
             "window_days": 120,
@@ -215,8 +215,8 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             "trader_type": "stable",
             "direction": "maximize",
             "param_section": "ppo_train_config",
-            "objective_mode": "formal_anchor_v1",
-            "secondary_acceptance_mode": "holding_band_guard_v1",
+            "objective_mode": "formal_delta_anchor_v1",
+            "secondary_acceptance_mode": "holding_drawdown_guard_v1",
             "study_tag": "rl_band",
             "write_last_pointer": True,
             "schedule_mode": "smoke",
@@ -508,8 +508,8 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     assert out["optuna_latest"]["completed_trial_count"] == 2
     assert out["optuna_latest"]["diagnostics"]["schedule_mode"] == "smoke"
     assert out["optuna_latest"]["diagnostics"]["symbol_count"] == 2
-    assert out["optuna_latest"]["diagnostics"]["objective_mode"] == "formal_anchor_v1"
-    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_mode"] == "holding_band_guard_v1"
+    assert out["optuna_latest"]["diagnostics"]["objective_mode"] == "formal_delta_anchor_v1"
+    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_mode"] == "holding_drawdown_guard_v1"
     assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_status"] == "aligned"
     assert out["optuna_latest"]["diagnostics"]["holding_alignment_status"] == "aligned"
     assert out["optuna_latest"]["diagnostics"]["incumbent_alignment"]["status"] == "registry_signature_mismatch"

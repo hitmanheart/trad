@@ -108,7 +108,7 @@
 - 周期性 scratch challenger
   - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`
   - 默认训练量：`1000000 + 400000`
-  - 默认 repeat：`formal_repeat_runs=1`
+  - 默认 repeat：沿用 `config/training_schedule.json` 的 `formal_repeat_runs`（当前 4 个正式 trader 都是 `2`；只有 base schedule 未配时，脚本才兜底为 `1`）
   - 默认行为：`disable_incumbent_continue=true`
   - 若前一步刚完成 RL Optuna batch，可二选一：
     - 把 `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json` 传给 `--algo-overrides-json`
@@ -159,9 +159,11 @@
     - 当前允许留痕：`promotion_decision.challenger_profitability_metric_used`
     - 当前允许留痕：`promotion_decision.incumbent_profitability_metric_used`
   - 正式期望值
-    - 优先应看到：`profitability_after_fee`
-    - 只有缺失时才允许回退：`profitability_mean`
-  - 训练学的是扣费后还能不能赚钱，晋级就该优先按扣费后收益看。
+    - 优先应看到：`rolling_20d_profitability_after_fee_p50`
+    - 其次允许：`rolling_20d_profitability_after_fee.mean`
+    - 只有滚动 20d 指标缺失时，才允许回退：`profitability_after_fee`
+    - 再缺失时才允许回退：`profitability_mean`
+  - 人话：正式主门和 compare 解释层都应先看“20 个交易日滚动后的费后收益”，避免被整窗总收益掩盖掉近期真实晋级质量。
 
 - 观察点 3：训练后复盘闭环
   - 看 `runtime_data/tmp/rl_training_batch_last.json`

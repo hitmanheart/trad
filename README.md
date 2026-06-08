@@ -1166,10 +1166,10 @@
     - 要做正式研究，不要直接沿 runner 默认小预算；先显式提高预算，再对候选结果做后续正式证据复核
     - 要做更接近正式训练默认值的 RL Optuna 研究，建议显式传更宽的 `--allowed-keys`，例如：`learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
   - RL Optuna 结果读法：
-    - 当前 runner 默认 `objective_mode=formal_anchor_v1`，优先读 `rolling_20d_profitability_after_fee_p50 / mean`，其次回退 `band_20d.profitability_after_fee`
-    - 若你已经确认“当前 blocker 是 challenger 相对 incumbent 的 `rolling_20d after-fee delta` 仍为负”，下一轮建议显式改用 `--objective-mode formal_delta_anchor_v1`；这会优先盯 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`，比单看 challenger 绝对值更贴近正式晋级门
-    - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_band_guard_v1`；若同一轮里存在持仓风格对齐的 trial，会优先把它选成 `best_trial`
-    - 若你已经确认“当前研究结果回撤偏大”，下一轮可显式改用 `--secondary-acceptance-mode holding_drawdown_guard_v1`；这会在持仓风格对齐之外，额外要求回撤门通过，优先挑“赚钱锚点还行、但回撤不过线”的 trial
+    - 当前 runner 默认 `objective_mode=formal_delta_anchor_v1`；优先读 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
+    - 若该主字段缺失，fallback 也会继续沿用正式 gate 的 `rolling_20d_profitability_after_fee_p50 -> rolling_20d_profitability_after_fee.mean` 读法，再不够才退到更弱口径；人话：research-only 搜索目标现在会尽量和正式晋级门看同一份 20d 费后收益事实
+    - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_drawdown_guard_v1`；若同一轮里存在“持仓风格对齐且回撤门通过”的 trial，会优先把它选成 `best_trial`
+    - 若你只想先看持仓风格，不想让 drawdown guard 参与二级验收，才显式改回 `--secondary-acceptance-mode holding_band_guard_v1`
     - `periodic_scratch_challenger` 现在默认不再把 `formal_repeat_runs` 强压成 `1`；若 base schedule 已配多次 repeat，会沿用它，避免 challenger 自己制造 `cross_seed=insufficient_runs`
     - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
     - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示“当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent”
@@ -1180,6 +1180,8 @@
       - 或直接让 challenger 吃 batch summary：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
     - formal challenger 跑完后，首屏结论优先看：`python tools/show_rl_training_batch_summary.py`
     - 若要给新人 / 新 AI 交接完整证据，再补：`python tools/write_rl_training_handoff.py`
+    - 若想从“Optuna batch 何时结束”一路自动衔接到“容器空闲后起 formal challenger”，可跑：`python tools/watch_rl_optuna_batch_to_challenger.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
+    - 若 formal challenger 是后台启动，想自动等它跑完并收口到真正的 final `4-trader formal batch`，可跑：`python tools/watch_rl_periodic_scratch_challenger_finish.py --report-path runtime_data/tmp/rl_periodic_scratch_challenger/<report>.json`；不传 `--report-path` 时默认读取 `runtime_data/tmp/rl_periodic_scratch_challenger_last.json`
     - 当前正式 / promotion-oriented 链路已补护栏：若训练 runtime 发现自己不是接着 registry current，而是想偷偷从 `fallback_best_eligible` 续训，会直接失败并留痕 `fallback_incumbent_guard`；research-only / diagnostic lane 仍允许把 fallback 当历史对照
     - 外挂能力看板 / 最新 summary 现在会额外展示 `incumbent_alignment.status / incumbent_candidate_source / mismatch_keys`，回答“这次研究到底是不是直接对着正式冠军比，还是已经退回兼容 fallback；若没对齐，具体卡在哪几个签名键上”
     - `manifest.metrics.compare.challenger_score` 已退到 fallback 口径，不再是默认研究目标

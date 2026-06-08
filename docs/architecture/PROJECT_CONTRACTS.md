@@ -2261,7 +2261,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - 调度器行为（强约束）
   - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
   - scheduler 启动补洞必须尊重 `account_epoch.reset_at`：若近期缺口日期早于 reset_at，只能跳过并记录为旧纪元缺口，禁止尝试补旧纪元正式计划。
-  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档旧资产、清理账户/污染证据、写新 epoch、播种空仓账户、显式 `account_config` 导出首批正式计划、post-check 回写任务 metadata。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做。
+  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档正式账户/正式计划核心资产、清理账户核心污染、写新 epoch、播种空仓账户、显式 `account_config` 导出首批正式计划、post-check 回写任务 metadata。`review/context_hub/trading_plan_offline_eval_history` 等非账户核心证据必须走独立清理动作，不再绑在正式账户 reset 里。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；辅助证据要不要下线，单独处理。
   - 交易可执行性快照门禁（强约束，赚钱语义优先）
     - 目的：避免在“停牌/涨跌停证据缺失”时生成次日计划（否则会把不可成交机会当成可成交，污染离线评估与策略选择）。
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
@@ -2925,7 +2925,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - preflight 只允许修正同一个 `latest_window_end` 的正式 plan 输入，不得批量刷新历史窗口或写任何 latest/history/manifest 指针。
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
   - RL 晋级比较口径补充（自 `2026-04-12` 起）
-    - `compare_score_weights.profitability` 优先读 `profitability_after_fee`，缺失再回退 `profitability_mean`；可新增 `profitability_metric_used`。
+    - `compare_score_weights.profitability` 当前正式优先读 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；缺失再回退 `profitability_after_fee` 与 `profitability_mean`；可新增 `profitability_metric_used`。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。

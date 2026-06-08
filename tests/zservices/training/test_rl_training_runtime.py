@@ -552,6 +552,31 @@ def test_compute_compare_score_prefers_profitability_after_fee_when_available() 
     assert score == pytest.approx(0.03)
 
 
+def test_compute_compare_score_prefers_rolling_20d_profitability_after_fee_when_available() -> None:
+    weights = {
+        "weights": {
+            "profitability": 1.0,
+            "risk_adjusted_return": 0.0,
+            "max_drawdown": 0.0,
+            "win_rate": 0.0,
+            "trade_win_rate": 0.0,
+            "turnover_cost": 0.0,
+        }
+    }
+
+    score = _compute_compare_score(
+        {
+            "profitability_mean": 0.2,
+            "profitability_after_fee": 0.03,
+            "rolling_20d_profitability_after_fee_p50": 0.07,
+            "rolling_20d_profitability_after_fee": {"mean": 0.08},
+        },
+        weights,
+    )
+
+    assert score == pytest.approx(0.07)
+
+
 def test_evaluate_promotion_decision_records_profitability_metric_used() -> None:
     decision = _evaluate_promotion_decision(
         challenger_artifact_id="artifact_new",
@@ -562,6 +587,8 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
             "evidence_gate_passed": True,
             "profitability_mean": 0.02,
             "profitability_after_fee": 0.18,
+            "rolling_20d_profitability_after_fee_p50": 0.28,
+            "rolling_20d_profitability_after_fee": {"mean": 0.30},
             "risk_adjusted_return_mean": 1.05,
             "max_drawdown_mean": -0.08,
             "win_rate_mean": 0.60,
@@ -589,6 +616,8 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
                 "evidence_gate_passed": True,
                 "profitability_mean": 0.09,
                 "profitability_after_fee": 0.01,
+                "rolling_20d_profitability_after_fee_p50": 0.01,
+                "rolling_20d_profitability_after_fee": {"mean": 0.01},
                 "risk_adjusted_return_mean": 0.72,
                 "max_drawdown_mean": -0.09,
                 "win_rate_mean": 0.55,
@@ -623,8 +652,8 @@ def test_evaluate_promotion_decision_records_profitability_metric_used() -> None
     )
 
     assert bool(decision["promoted"]) is True
-    assert str(decision.get("challenger_profitability_metric_used") or "") == "profitability_after_fee"
-    assert str(decision.get("incumbent_profitability_metric_used") or "") == "profitability_after_fee"
+    assert str(decision.get("challenger_profitability_metric_used") or "") == "rolling_20d_profitability_after_fee_p50"
+    assert str(decision.get("incumbent_profitability_metric_used") or "") == "rolling_20d_profitability_after_fee_p50"
 
 
 def test_evaluate_registry_write_gate_blocks_promoted_result_when_compare_summary_not_ready() -> None:

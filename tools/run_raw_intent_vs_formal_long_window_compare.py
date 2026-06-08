@@ -22,7 +22,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from tools.diagnostics.build_raw_trader_plan_adapter_smoke import build_raw_trader_plan_sandbox
+from tools.diagnostics.build_raw_trader_plan_adapter_smoke import (
+    build_formal_resolved_plan_sandbox,
+    build_raw_trader_plan_sandbox,
+)
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.held_action_replay_sandbox_service import (
     build_isolated_account_snapshots_from_portfolio_history,
@@ -199,6 +202,29 @@ def _extract_metrics(report: dict[str, Any]) -> dict[str, Any]:
         "plan_coverage_ratio": plan_coverage.get("plan_coverage_ratio"),
         "plan_window_start": plan_coverage.get("window_start"),
         "plan_window_end": plan_coverage.get("window_end"),
+    }
+
+
+def _validate_frozen_raw_root(
+    *,
+    raw_root: Path,
+    required_days: list[str],
+) -> dict[str, Any]:
+    raw_days = list(_list_plan_days_iso_cached(raw_root.as_posix()))
+    required = [str(day).strip() for day in required_days if str(day).strip()]
+    required_set = set(required)
+    raw_set = set(raw_days)
+    missing_days = sorted(required_set - raw_set)
+    extra_days = sorted(raw_set - required_set)
+    status = "ok" if not missing_days else "missing_required_plan_days"
+    return {
+        "status": status,
+        "raw_root": raw_root.as_posix(),
+        "required_day_count": int(len(required)),
+        "raw_day_count": int(len(raw_days)),
+        "missing_required_days": missing_days,
+        "extra_days_preview": extra_days[:20],
+        "facts_only": True,
     }
 
 
@@ -1552,6 +1578,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--initial-cash", type=float, default=100000.0, help="研究链初始资金")
     parser.add_argument(
+        "--frozen-raw-root",
+        default="",
+        help="可选：复用外部已冻结 raw-intent 计划根目录，只替换当前 formal 下游链做同一份 raw 对比",
+    )
+    parser.add_argument(
         "--resume-mode",
         default="none",
         choices=["none", "compare_only"],
@@ -1570,6 +1601,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"snapshot_root_not_found:{snapshot_root.as_posix()}")
 
     sandbox_root = Path(str(args.sandbox_root))
+    frozen_raw_root_text = str(args.frozen_raw_root or "").strip()
+    frozen_raw_root = Path(frozen_raw_root_text) if frozen_raw_root_text else None
+    if frozen_raw_root is not None and not frozen_raw_root.exists():
+        raise SystemExit(f"frozen_raw_root_not_found:{frozen_raw_root.as_posix()}")
     trader_types = _split_csv(str(args.trader_types))
     if "default" not in trader_types:
         trader_types = ["default", *trader_types]
@@ -1600,6 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
         "prepare_segment_mode": str(args.prepare_segment_mode),
         "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
         "initial_cash": float(args.initial_cash),
+        "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
     }
     resume_mode = str(args.resume_mode)
     fp_sha12 = _sha1_12(compare_identity)
@@ -1661,6 +1697,7 @@ def main(argv: list[str] | None = None) -> int:
             "prepare_segment_mode": str(args.prepare_segment_mode),
             "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
             "request_source": str(args.request_source),
+            "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
         },
         "facts_only": True,
     }
@@ -1827,19 +1864,48 @@ def main(argv: list[str] | None = None) -> int:
             round2_plan_root = _extract_effective_plan_root(round2)
 
         formal_resolved_root = sandbox_root / "compare" / "formal_resolved"
-        raw_root = sandbox_root / "compare" / "raw_intent"
-        _persist_runtime_state(
-            runtime_status_path=runtime_status_path,
-            runtime_state=runtime_state,
-            updates={"phase": "build_raw_adapter"},
-        )
-        adapter_summary = build_raw_trader_plan_sandbox(
-            source_plan_root=str(round2_plan_root),
-            sandbox_plan_root=str(raw_root),
-            formal_resolved_plan_root=str(formal_resolved_root),
-            start_date=str(args.start_date),
-            end_date=str(args.end_date),
-        )
+        if frozen_raw_root is None:
+            raw_root = sandbox_root / "compare" / "raw_intent"
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "build_raw_adapter"},
+            )
+            adapter_summary = build_raw_trader_plan_sandbox(
+                source_plan_root=str(round2_plan_root),
+                sandbox_plan_root=str(raw_root),
+                formal_resolved_plan_root=str(formal_resolved_root),
+                start_date=str(args.start_date),
+                end_date=str(args.end_date),
+            )
+            raw_root_source = "rebuilt_from_current_round2_formal"
+            raw_root_validation = {
+                "status": "not_applicable",
+                "reason": "raw_adapter_rebuilt_from_current_formal",
+                "facts_only": True,
+            }
+        else:
+            raw_root = frozen_raw_root
+            _persist_runtime_state(
+                runtime_status_path=runtime_status_path,
+                runtime_state=runtime_state,
+                updates={"phase": "reuse_frozen_raw_root"},
+            )
+            adapter_summary = build_formal_resolved_plan_sandbox(
+                source_plan_root=str(round2_plan_root),
+                formal_resolved_plan_root=str(formal_resolved_root),
+                start_date=str(args.start_date),
+                end_date=str(args.end_date),
+            )
+            raw_root_source = "external_frozen_raw_root"
+            raw_root_validation = _validate_frozen_raw_root(
+                raw_root=raw_root,
+                required_days=list(_list_plan_days_iso_cached(formal_resolved_root.as_posix())),
+            )
+            if str(raw_root_validation.get("status") or "") != "ok":
+                raise RuntimeError(
+                    f"frozen_raw_root_invalid:{json.dumps(raw_root_validation, ensure_ascii=False, sort_keys=True)}"
+                )
 
         compare_mode = str(args.compare_mode)
         _persist_runtime_state(
@@ -1901,6 +1967,7 @@ def main(argv: list[str] | None = None) -> int:
                 "initial_cash": float(args.initial_cash),
                 "request_source": str(args.request_source),
                 "compare_fingerprint": str(fp_sha12),
+                "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
             },
             "window": {
                 "calendar_trading_day_count": int(len(trading_days)),
@@ -1926,6 +1993,8 @@ def main(argv: list[str] | None = None) -> int:
                 "formal_resolved_root": str(formal_resolved_root).replace("\\", "/"),
                 "raw_root": str(raw_root).replace("\\", "/"),
                 "adapter_summary": adapter_summary,
+                "raw_root_source": raw_root_source,
+                "raw_root_validation": raw_root_validation,
                 "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
             },
             "formal": {

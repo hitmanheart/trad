@@ -81,8 +81,8 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
                 }
             ],
             "diagnostics": {
-                "objective_mode": "formal_anchor_v1",
-                "secondary_acceptance_mode": "holding_band_guard_v1",
+                "objective_mode": "formal_delta_anchor_v1",
+                "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                 "schedule_mode": "smoke",
                 "n_trials_requested": 3,
                 "eval_episodes": 2,
@@ -124,8 +124,8 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
             "trials_path": "runtime_data/experiments/optuna/optuna_stable_demo/trials.json",
             "diagnostics": {
-                "objective_mode": "formal_anchor_v1",
-                "secondary_acceptance_mode": "holding_band_guard_v1",
+                "objective_mode": "formal_delta_anchor_v1",
+                "secondary_acceptance_mode": "holding_drawdown_guard_v1",
                 "study_tag": "rl_band",
                 "write_last_pointer": True,
                 "schedule_mode": "smoke",
@@ -252,8 +252,8 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("固定诊断口径" in text for text in write_calls)
     assert any("7/2/1" in text for text in write_calls)
     assert any("冒烟预检" in text for text in write_calls)
-    assert any("正式赚钱锚点 v1" in text for text in write_calls)
-    assert any("持仓天数带宽护栏 v1" in text for text in write_calls)
+    assert any("正式相对冠军 20 日费后收益差锚点 v1" in text for text in write_calls)
+    assert any("持仓天数带宽 + 回撤护栏 v1" in text for text in write_calls)
     assert any("收益弯折代理校验 v1" in text for text in write_calls)
     assert any("已对齐" in text for text in write_calls)
     assert any("签名不兼容" in text for text in write_calls)

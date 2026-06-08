@@ -35,6 +35,15 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
+def _try_float(value: Any) -> float | None:
+    try:
+        if value is None:
+            return None
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -124,6 +133,32 @@ def _load_signal_map(day_dir: Path) -> dict[str, dict[str, Any]]:
             continue
         out[symbol] = dict(row)
     return out
+
+
+def _resolve_formal_override_reason(*, formal_row: dict[str, Any], raw_row: dict[str, Any]) -> str:
+    explicit_reason = str(formal_row.get("override_reason") or "").strip()
+    if explicit_reason:
+        return explicit_reason
+    raw_reason = str(raw_row.get("override_reason") or "").strip()
+    formal_target = _safe_float(formal_row.get("target_position"), 0.0)
+    raw_target = _safe_float(raw_row.get("target_position"), 0.0)
+    local_candidate = _try_float(formal_row.get("local_intended_target_position_before_position_sizing"))
+    policy_original = _try_float(formal_row.get("policy_original_target_position"))
+    if (
+        raw_reason == "raw_trader_adapter_no_formal_downstream_constraints"
+        and bool(formal_row.get("policy_applied"))
+        and local_candidate is not None
+        and abs(float(raw_target) - float(local_candidate)) <= EPSILON
+    ):
+        policy_reference = (
+            float(max(0.0, min(1.0, float(policy_original))))
+            if policy_original is not None
+            else float(formal_target)
+        )
+        if abs(float(formal_target) - float(policy_reference)) <= EPSILON:
+            return "position_sizing_formal_boundary_keep_policy_target"
+        return "position_sizing_formal_boundary_keep_upstream_target"
+    return "missing_override_reason"
 
 
 def _classify_delta(*, raw_target: float, formal_target: float) -> str:
@@ -267,7 +302,10 @@ def generate_light_formal_vs_raw_compare_attribution(
                 continue
 
             delta_pattern_counts[pattern] += 1
-            override_reason = str(formal_row.get("override_reason") or "missing_override_reason").strip() or "missing_override_reason"
+            override_reason = _resolve_formal_override_reason(
+                formal_row=formal_row,
+                raw_row=raw_row,
+            )
             override_reason_counts[override_reason] += 1
             delta_pattern_by_reason.setdefault(pattern, Counter())[override_reason] += 1
 

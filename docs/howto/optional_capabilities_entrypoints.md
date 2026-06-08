@@ -129,6 +129,14 @@
   - 第一试点只看 `config/optuna_research_config.json::param_space.ppo_train_config`
   - 当前 runner 默认只开放 `learning_rate / batch_size / n_epochs`
   - 若要做更接近正式训练默认值的研究，可显式传 `--allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
+  - 2026-06-07 起，`config/optuna_research_config.json` 可选增加 `section_targets`；若某个 section 标成 `schedule_overrides`，research-only runner 会把该 section 的平铺 reward / holding 旋钮直接写入 trial metadata，而不是塞进 `algo_overrides`
+    - 当前只建议用于小范围平铺键：
+      - `turnover_penalty_coef`
+      - `invalid_action_penalty`
+      - `preferred_holding_count_min / max`
+      - `holding_count_penalty_coef`
+      - `risk_pressure_reward_scale`
+    - 人话：这给“最小 recipe / holding 搜索”留了正式主链兼容插口，但默认行为仍是 PPO 超参搜索
 - 什么时候不能用：
   - 不能直接改正式交易计划阈值
   - 不能直接影响资金、订单、仓位、晋级裁决
@@ -159,6 +167,7 @@
     - `runtime_data/experiments/optuna/...`
     - `reports/research/optuna/...`
     - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json`
+    - `runtime_data/experiments/optuna_batch/<batch_id>/research_overrides_by_trader.json`
     - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_export_report.json`
   - 典型产物包括：
     - `runtime_data/experiments/optuna/<study_id>/manifest.json`
@@ -185,22 +194,18 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
   - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：
-  - 当前默认 `objective_mode=formal_anchor_v1`
-  - 当前默认 `secondary_acceptance_mode=holding_band_guard_v1`
+  - 当前默认 `objective_mode=formal_delta_anchor_v1`
+  - 当前默认 `secondary_acceptance_mode=holding_drawdown_guard_v1`
   - 该口径优先读：
-    - `challenger_compare_summary.rolling_20d_profitability_after_fee_p50`
-    - `challenger_compare_summary.rolling_20d_profitability_after_fee_mean`
-    - `challenger_compare_summary.trader_window_band_eval_summaries.band_20d.profitability_after_fee`
-  - 若你已经确认“当前 blocker 是 challenger 相对 incumbent 的 20d after-fee delta 仍为负”，下一轮 research 可显式改用：
-    - `--objective-mode formal_delta_anchor_v1`
-    - 人话：不再优先挑“challenger 自己看起来更赚钱”的 trial，而是优先挑“相对 incumbent 的 20d 滚动净收益差更好”的 trial
+    - `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
+    - 若缺失，再回退 `challenger_compare_summary` 与 `incumbent_compare_summary` 的 `rolling_20d_profitability_after_fee_p50 / mean`
+    - 人话：当前默认不再优先挑“challenger 自己看起来更赚钱”的 trial，而是优先挑“相对 incumbent 的 20d 滚动净收益差更好”的 trial
   - 二级验收当前优先看：
     - `holding_alignment.status`
     - `holding_alignment.primary_style_band`
     - `holding_alignment.position_holding_days_p50 / mean`
-  - 若你已经确认“当前 RL Optuna 结果回撤偏大”，下一轮 research 可显式改用：
-    - `--secondary-acceptance-mode holding_drawdown_guard_v1`
-    - 人话：主 objective 还是先看赚钱，但二级验收不再只看风格 band，还会额外要求回撤门通过，尽量把“收益还行但回撤更收敛”的 trial 提到前面
+    - `drawdown_guard.status / accepted / reason`
+    - 人话：当前默认二级验收不再只看风格 band，还会额外要求回撤门通过，尽量把“收益还行但回撤更收敛”的 trial 提到前面
   - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
   - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名查 incumbent；若 metadata / manifest 里看到：
     - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
@@ -209,10 +214,14 @@
     - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
     - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
+    - 若该轮 Optuna 还搜了 holding / reward 平铺旋钮，batch 目录还会补 `research_overrides_by_trader.json`；formal challenger 继续用同一个 `--algo-overrides-json` 入口也能识别这种 richer JSON
     - `periodic_scratch_challenger` 默认会沿用 base schedule 里的 `formal_repeat_runs`，不再强制压成 `1`；人话：若正式配方本来就要求 repeat 来看跨 seed 稳定性，challenger 不会再自己把这层证据砍掉
     - 若手头只有 batch `summary.json`，也可以直接走：`python tools/run_rl_periodic_scratch_challenger.py --optuna-batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --dry-run`
     - formal challenger 真正跑完后，建议先读：`python tools/show_rl_training_batch_summary.py`
     - 若要把“是否优于当前冠军、证据在哪”整理成交接材料，再跑：`python tools/write_rl_training_handoff.py`
+    - 若想从“Optuna batch 完成”自动衔接到“scheduler_iofast 空闲后启动 formal challenger”，可跑：`python tools/watch_rl_optuna_batch_to_challenger.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
+    - 该 watcher 会主动扫描 `docker compose exec scheduler_iofast` 的冲突训练进程，因此默认应在宿主机工作区运行；若运行环境缺少 `docker` 二进制，脚本会返回 `scan_failed`，而不是误判容器空闲
+    - 若 formal challenger 是后台启动，想自动等它完成并自动命中真正 final 的 `4-trader formal batch`，可跑：`python tools/watch_rl_periodic_scratch_challenger_finish.py --report-path runtime_data/tmp/rl_periodic_scratch_challenger/<report>.json`；若不传 `--report-path`，默认读取 `runtime_data/tmp/rl_periodic_scratch_challenger_last.json`
     - 2026-06-04 起，formal / promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`
   - 外挂能力看板 / 最新 summary 现在会额外展示：
     - `incumbent_alignment.status`
@@ -234,6 +243,11 @@
     - 可跑 `python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json`
     - 它输出的是 provisional research-only overrides，只适合人工复核和中途读板，不应冒充正式 completed batch export
   - 若同一轮里既有“更赚钱但明显偏离风格”的 trial，也有“略低一点但持仓风格对齐”的 trial，runner 会优先把后者标成 `best_trial`，并把前者继续留在 `best_objective_trial`
+  - 若该轮所有 trial 都没有通过 `secondary_acceptance`，runner 不再机械退化成“只看 objective 最大”；会先保住 drawdown 已过的 trial，再用“objective - 适度 holding gap 惩罚”的 proxy 排序，尽量把更接近主风格 band 的 near-pass trial 抬到 `best_trial`
+    - 当前你会在 `best_trial_selection_reason` 里看到三种典型原因：
+      - `secondary_acceptance_preferred`
+      - `secondary_proxy_preferred_no_full_pass`
+      - `objective_only_no_secondary_acceptance_pass`
   - `manifest.metrics.compare.challenger_score` 已退到 fallback，不再是默认研究目标
   - 当前可把 Optuna 结果理解成“更贴近正式赚钱锚点的研究态候选参数排序”，但仍不能直接理解成“已经可正式 adopt”
   - trader 风格里的 `5d / 10d / 20d / 60d` 现在更适合作辅助解释，不应再机械读成固定持有天数
