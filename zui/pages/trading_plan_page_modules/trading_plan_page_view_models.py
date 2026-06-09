@@ -131,6 +131,8 @@ def _to_float(value: Any) -> float | None:
 
 def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
     """构造交易计划页“两层计划”只读对照视图。"""
+    import zui.pages.trading_plan_page as svc
+
     signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
     trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
     portfolio = full_plan.get("portfolio") if isinstance(full_plan.get("portfolio"), dict) else {}
@@ -144,6 +146,25 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     raw_symbol_count = 0
     trader_target_map: dict[str, float] = {}
     trader_symbol_count_map: dict[str, int] = {}
+    trader_label_map = {
+        "stable": "稳健席位",
+        "trend": "趋势席位",
+        "opportunistic": "机会席位",
+        "explorer": "探索席位",
+    }
+
+    def _label_trader(value: Any) -> str:
+        key = str(value or "").strip()
+        return trader_label_map.get(key, key or "unknown")
+
+    def _humanize_override_reason(value: Any) -> str:
+        reason = str(value or "").strip()
+        if not reason:
+            return ""
+        human_counts, _ = svc._humanize_override_reason_counts({reason: 1})
+        if human_counts:
+            return next(iter(human_counts.keys()))
+        return reason
 
     for row in signals:
         if not isinstance(row, dict):
@@ -160,16 +181,24 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
         owner_trader = str(row.get("owner_trader") or "unknown").strip() or "unknown"
         source_traders = row.get("source_traders") if isinstance(row.get("source_traders"), list) else []
         implied_value = float(total_value * raw_target)
+        source_traders_text = ",".join(str(item) for item in source_traders if str(item).strip())
+        source_traders_human = "、".join(
+            _label_trader(item) for item in source_traders if str(item).strip()
+        )
+        override_reason = str(row.get("override_reason") or "")
 
         raw_rows.append(
             {
                 "symbol": symbol,
                 "owner_trader": owner_trader,
-                "source_traders": ",".join(str(item) for item in source_traders if str(item).strip()),
+                "owner_trader_human": _label_trader(owner_trader),
+                "source_traders": source_traders_text,
+                "source_traders_human": source_traders_human,
                 "raw_target_position": float(raw_target),
                 "formal_target_position": float(_to_float(row.get("target_position")) or 0.0),
                 "implied_value": implied_value,
-                "override_reason": str(row.get("override_reason") or ""),
+                "override_reason": override_reason,
+                "override_reason_human": _humanize_override_reason(override_reason),
             }
         )
         raw_target_gross += float(raw_target)
@@ -206,7 +235,7 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     return {
         "available": bool(raw_rows),
         "raw_layer": {
-            "title": "Trader 原始层",
+            "title": "席位原始层",
             "account_mode": "shared_virtual_account_same_total_asset",
             "total_value": float(total_value),
             "available_cash": raw_cash,

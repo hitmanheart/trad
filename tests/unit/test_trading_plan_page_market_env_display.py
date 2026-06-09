@@ -87,6 +87,49 @@ def test_trading_policy_display_reads_historical_legacy_continuation_alias() -> 
     )
 
 
+def test_trading_policy_display_prefers_continuation_policy_v1_over_legacy_alias_when_both_exist() -> None:
+    diagnostics = {
+        "trading_policy": {
+            "status": "success",
+            "risk_level": "low",
+            "budgets": {
+                "target_cash_ratio": 0.1,
+                "max_daily_turnover_buy": 0.5,
+                "max_daily_turnover_sell": 0.5,
+            },
+            "thresholds": {"entry_delta_score": 0.0, "take_profit_ladder": []},
+            "effects": {
+                "take_profit_slowdown_applied_symbols": 1,
+                "take_profit_slowdown_symbol_list": ["AAA"],
+            },
+            "continuation_policy_v1": {
+                "summary": {
+                    "held_symbol_count": 5,
+                    "strong_confirmed_count": 2,
+                    "candidate_watch_count": 1,
+                }
+            },
+            "continuation_shadow_v1": {
+                "summary": {
+                    "held_symbol_count": 99,
+                    "strong_confirmed_count": 98,
+                    "candidate_watch_count": 97,
+                }
+            },
+        }
+    }
+
+    out = _trading_policy_display_from_diagnostics(diagnostics)
+
+    assert out.get("status") == "success"
+    assert (out.get("continuation_summary") or {}).get("held_symbol_count") == 5
+    assert (out.get("continuation_summary") or {}).get("strong_confirmed_count") == 2
+    assert (out.get("continuation_summary") or {}).get("candidate_watch_count") == 1
+    assert out.get("continuation_summary_line") == (
+        "v3.2续航摘要：held=5｜strong=2｜watch=1｜slowdown_applied=1｜symbols=AAA"
+    )
+
+
 def test_market_breadth_display_prefers_brief_then_falls_back_to_latest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

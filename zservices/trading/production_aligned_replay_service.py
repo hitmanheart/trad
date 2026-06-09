@@ -205,17 +205,33 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
     return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
 
 
-def _build_replay_plan_generation_config(*, readonly_candidate_shadow_field: str) -> TradingPlanGenerationConfig | None:
+def _build_replay_plan_generation_config(
+    *,
+    readonly_candidate_shadow_field: str,
+    generated_plan_root: Path | None = None,
+) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
         cfg = _try_build_trading_plan_generation_config_from_ssot()
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         cfg = TradingPlanGenerationConfig()
+    runtime_root = (
+        Path(generated_plan_root) / "runtime_data"
+        if isinstance(generated_plan_root, Path)
+        else Path("runtime_data")
+    )
     return replace(
         cfg,
         rl_serving_readonly_candidate_shadow_field=field,
         offline_eval_weight_ema_alpha=1.0,
         offline_eval_weight_max_delta_per_update=1.0,
+        offline_eval_report_path=str((runtime_root / "trading_plan_offline_eval_last.json").as_posix()),
+        arbitration_weights_last_path_override=str(
+            (runtime_root / "trading_plan_arbitration_weights_last.json").as_posix()
+        ),
+        arbitration_weights_history_dir_override=str(
+            (runtime_root / "trading_plan_arbitration_weights_history").as_posix()
+        ),
     )
 
 
@@ -641,8 +657,8 @@ def _normalize_runtime_channel(raw: str | None) -> str:
 
 
 def _normalize_alignment_mode(raw: str | None) -> str:
-    text = str(raw or "formal-current").strip().lower()
-    return text if text in SUPPORTED_ALIGNMENT_MODES else "formal-current"
+    text = str(raw or "historical-baseline").strip().lower()
+    return text if text in SUPPORTED_ALIGNMENT_MODES else "historical-baseline"
 
 
 def _channel_suffix(runtime_channel: str) -> str:
@@ -731,6 +747,10 @@ def _rebuild_all_plans_with_current_incumbents(
     missing_files_by_trader: dict[str, int] = {str(trader): 0 for trader in trader_types}
     error_type_counts: dict[str, int] = {}
     error_samples: list[dict[str, Any]] = []
+    replay_plan_generation_config = _build_replay_plan_generation_config(
+        readonly_candidate_shadow_field=readonly_candidate_shadow_field,
+        generated_plan_root=plan_root,
+    )
 
     total_days = int(len(trading_days))
     for index, trading_day in enumerate(trading_days, start=1):
@@ -803,9 +823,7 @@ def _rebuild_all_plans_with_current_incumbents(
                     trader_types,
                     research_experiment_flags=research_experiment_flags,
                 ),
-                config=_build_replay_plan_generation_config(
-                    readonly_candidate_shadow_field=readonly_candidate_shadow_field
-                ),
+                config=replay_plan_generation_config,
                 prefer_governed_output=False,
                 policy_config_override=(
                     dict(trading_policy_override) if isinstance(trading_policy_override, dict) else None
@@ -911,7 +929,7 @@ class ProductionAlignedReplayRequest:
     use_resume: bool = True
     request_source: str = "cli"
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
-    alignment_mode: str = "formal-current"
+    alignment_mode: str = "historical-baseline"
     readonly_candidate_shadow_field: str = "off"
     research_experiment_flags: dict[str, Any] | None = None
     trading_policy_override_path: str | None = None
@@ -1020,6 +1038,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
     if window_sampling not in SUPPORTED_WINDOW_SAMPLING:
         raise ValueError(f"unsupported_window_sampling:{window_sampling}")
+    # `historical_artifacts_only` is the default historical-baseline read path.
+    # Only explicit `formal-current` requests must be blocked here, because
+    # current-formal alignment requires a rebuild/current-mainline replay mode.
     if alignment_mode == "formal-current" and replay_mode == "historical_artifacts_only":
         out["status"] = "error"
         out["reason"] = "formal_current_requires_current_aligned_replay_mode"

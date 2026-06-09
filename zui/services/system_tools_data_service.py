@@ -50,10 +50,10 @@ class SystemResourceSnapshot:
 
 
 _LEARNING_INTENT_SOURCE_LABELS_MINIMAL: dict[str, str] = {
-    "learning_intent_successor_v1": "候选学习意图v1（隔离对照）",
+    "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
     "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
-    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子版v1（只读）",
-    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（隔离对照）",
+    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子源v1（当前正式读口）",
+    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（仅隔离对照）",
     "local_intended_target_position_before_position_sizing": "学习意图主读口",
     "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
     "static_urgency_v1": "正式静态推进v1",

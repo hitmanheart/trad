@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -10,6 +11,36 @@ import pytest
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_replay_signals_with_trading_policy_strategy_skips_policy_when_day_has_no_raw_signals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service import ReplaySignalsWithTradingPolicyStrategy
+    from zservices.trading import trading_policy_service as policy_mod
+
+    def _unexpected_apply_trading_policy(**kwargs):  # noqa: ANN001
+        raise AssertionError("TradingPolicy must not run when replay day has no raw signals")
+
+    monkeypatch.setattr(policy_mod, "apply_trading_policy", _unexpected_apply_trading_policy)
+
+    strategy = ReplaySignalsWithTradingPolicyStrategy(
+        signals_by_date={"2026-01-02": []},
+        market_env_by_date={},
+        policy_cfg_override={},
+        name="TradingPolicyReplayNoSignals",
+        max_position_size=0.3,
+        target_gross_exposure=1.0,
+    )
+
+    out = strategy.generate_signals(
+        datetime.fromisoformat("2026-01-02T00:00:00"),
+        market_snapshot={},
+        market_data=None,
+        portfolio_snapshot={"cash": 100000.0, "total_value": 100000.0, "positions": {}},
+    )
+
+    assert out == []
 
 
 def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> None:

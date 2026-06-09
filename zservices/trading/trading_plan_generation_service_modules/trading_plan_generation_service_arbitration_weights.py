@@ -477,6 +477,17 @@ def _load_trader_weights_from_offline_eval(
     out_diag["window_end"] = rep_end
     rep_end_ymd = _as_yyyymmdd(rep_end)
     as_of_ymd = _as_yyyymmdd(as_of_date)
+    if rep_end_ymd and as_of_ymd and rep_end_ymd > as_of_ymd:
+        out_diag["reason"] = "offline_eval_future_window_end"
+        last = _load_last_weights()
+        return _try_carry_forward_last_weights(
+            cfg=cfg,
+            trader_types=trader_types,
+            as_of_date=as_of_date,
+            out_diag=out_diag,
+            last=last,
+            weights_last_path=WEIGHTS_LAST,
+        )
 
     def _read_local_open_days_upto(end_ymd: str) -> list[str]:
         try:
@@ -1089,6 +1100,11 @@ def _try_carry_forward_last_weights(
         "last_mode": str((last or {}).get("mode") or ""),
         "staleness_trading_days": gap,
     }
+    if last_end_ymd and as_of_ymd and last_end_ymd > as_of_ymd:
+        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["carry_forward"]["applied"] = False
+        out_diag["carry_forward"]["reason"] = "weights_future_window_end"
+        return {}, out_diag
     if gap is None:
         out_diag["mode"] = "equal_weight_fallback"
         out_diag["carry_forward"]["applied"] = False

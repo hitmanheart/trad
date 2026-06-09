@@ -72,6 +72,72 @@ def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
     }
 
 
+def _sorted_counter_dict(counter: Counter[str]) -> dict[str, int]:
+    return {str(key): int(counter[key]) for key in sorted(counter.keys())}
+
+
+def _summarize_float_distribution(values: list[float]) -> dict[str, Any]:
+    ordered = sorted(float(v) for v in values)
+    if not ordered:
+        return {"count": 0}
+    return {
+        "count": int(len(ordered)),
+        "min": float(ordered[0]),
+        "p50": float(ordered[int(round((len(ordered) - 1) * 0.50))]),
+        "p80": float(ordered[int(round((len(ordered) - 1) * 0.80))]),
+        "p90": float(ordered[int(round((len(ordered) - 1) * 0.90))]),
+        "max": float(ordered[-1]),
+        "mean": float(sum(ordered) / len(ordered)),
+    }
+
+
+def _build_day_level_delta_summary(
+    *,
+    day_segment_delta_map: dict[str, float],
+    day_value_delta_map: dict[str, float],
+) -> dict[str, Any]:
+    unique_day_segment_deltas = list(day_segment_delta_map.values())
+    unique_day_value_deltas = list(day_value_delta_map.values())
+    unique_day_win_counts = Counter[str]()
+    for delta in unique_day_segment_deltas:
+        if delta > EPSILON:
+            unique_day_win_counts["raw_better"] += 1
+        elif delta < -EPSILON:
+            unique_day_win_counts["formal_better"] += 1
+        else:
+            unique_day_win_counts["flat"] += 1
+    return {
+        "unique_day_count": int(len(day_value_delta_map)),
+        "unique_day_segment_return_delta_raw_minus_formal": _summarize_float_distribution(
+            unique_day_segment_deltas
+        ),
+        "unique_day_value_delta_raw_minus_formal": _summarize_float_distribution(unique_day_value_deltas),
+        "unique_day_win_counts": _sorted_counter_dict(unique_day_win_counts),
+    }
+
+
+def _build_effect_summary(
+    *,
+    effect_counts: Counter[str],
+    owner_counts_by_effect: dict[str, Counter[str]],
+    source_counts_by_effect: dict[str, Counter[str]],
+    day_segment_delta_by_effect: dict[str, dict[str, float]],
+    day_value_delta_by_effect: dict[str, dict[str, float]],
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for effect, count in sorted(effect_counts.items()):
+        out[effect] = {
+            "count": int(count),
+            "owner_counts": _sorted_counter_dict(owner_counts_by_effect.get(effect, Counter())),
+            "source_trader_counts": _sorted_counter_dict(source_counts_by_effect.get(effect, Counter())),
+            **_build_day_level_delta_summary(
+                day_segment_delta_map=day_segment_delta_by_effect.get(effect, {}),
+                day_value_delta_map=day_value_delta_by_effect.get(effect, {}),
+            ),
+        }
+    return out
+
+
 def _parse_day(value: str) -> str | None:
     text = str(value or "").strip()
     try:
@@ -133,6 +199,160 @@ def _load_signal_map(day_dir: Path) -> dict[str, dict[str, Any]]:
             continue
         out[symbol] = dict(row)
     return out
+
+
+def _resolve_source_formal_root_from_raw_root(raw_root: Path) -> Path | None:
+    try:
+        candidate = raw_root.parent / "formal_resolved"
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return candidate if candidate.exists() else None
+
+
+def _classify_source_formal_alignment(
+    *,
+    source_formal_row: dict[str, Any] | None,
+    raw_row: dict[str, Any] | None,
+) -> str:
+    if not isinstance(source_formal_row, dict):
+        return "source_formal_missing"
+    if not isinstance(raw_row, dict):
+        return "raw_missing_but_source_formal_exists"
+    raw_target = _try_float(raw_row.get("target_position"))
+    source_target = _try_float(source_formal_row.get("target_position"))
+    source_local = _try_float(source_formal_row.get("local_intended_target_position_before_position_sizing"))
+    source_policy_original = _try_float(source_formal_row.get("policy_original_target_position"))
+    raw_sources = [
+        str(item).strip()
+        for item in list(raw_row.get("source_traders") or [])
+        if str(item).strip()
+    ]
+    if (
+        raw_target is not None
+        and source_local is not None
+        and abs(float(raw_target) - float(source_local)) <= EPSILON
+    ):
+        return "raw_equals_source_formal_local_intended"
+    if (
+        raw_target is not None
+        and source_policy_original is not None
+        and abs(float(raw_target) - float(source_policy_original)) <= EPSILON
+    ):
+        return "raw_equals_source_formal_policy_original"
+    if (
+        raw_target is not None
+        and source_target is not None
+        and abs(float(raw_target) - float(source_target)) <= EPSILON
+    ):
+        return "raw_equals_source_formal_target"
+    if raw_target is not None and abs(float(raw_target)) <= EPSILON and raw_sources == ["policy_hold_carry_forward"]:
+        return "raw_zero_carry_forward_vs_source_formal"
+    return "raw_differs_from_source_formal_other"
+
+
+def _bucket_turnover_current_position(value: Any) -> str:
+    current_position = _try_float(value)
+    if current_position is None:
+        return "missing"
+    return "eq0" if abs(float(current_position)) <= EPSILON else "gt0"
+
+
+def _bucket_turnover_policy_original(value: Any) -> str:
+    policy_original = _try_float(value)
+    if policy_original is None:
+        return "missing"
+    if abs(float(policy_original) - 0.3) <= 1e-9:
+        return "eq_0.3"
+    if abs(float(policy_original)) <= EPSILON:
+        return "eq0"
+    return "gt0_other"
+
+
+def _bucket_turnover_local_intended(value: Any) -> str:
+    local_intended = _try_float(value)
+    if local_intended is None:
+        return "missing"
+    if abs(float(local_intended) - 0.2) <= 1e-9:
+        return "eq_0.2"
+    if abs(float(local_intended)) <= EPSILON:
+        return "eq0"
+    return "gt0_other"
+
+
+def _load_segment_metrics_by_plan_day(compare_report: Any) -> dict[str, dict[str, float]]:
+    segments = compare_report.get("segments") if isinstance(compare_report, dict) and isinstance(compare_report.get("segments"), list) else []
+    out: dict[str, dict[str, float]] = {}
+    for row in segments:
+        if not isinstance(row, dict):
+            continue
+        plan_day = _parse_day(str(row.get("plan_day") or ""))
+        if plan_day is None:
+            continue
+        out[plan_day] = {
+            "segment_return": _safe_float(row.get("segment_return"), 0.0),
+            "value_delta": _safe_float(row.get("value_delta"), 0.0),
+        }
+    return out
+
+
+def _infer_same_source_raw_target_with_source(formal_row: dict[str, Any]) -> tuple[float | None, str]:
+    raw_target = _try_float(formal_row.get("local_intended_target_position_before_position_sizing"))
+    if raw_target is not None:
+        return float(max(0.0, raw_target)), "from_local_intended"
+    raw_target = _try_float(formal_row.get("policy_original_target_position"))
+    if raw_target is not None:
+        return float(max(0.0, raw_target)), "from_policy_original_target_position"
+    raw_target = _try_float(formal_row.get("target_position"))
+    if raw_target is not None:
+        return float(max(0.0, raw_target)), "from_target_position_fallback"
+    return None, "missing"
+
+
+def _infer_same_source_raw_target(formal_row: dict[str, Any]) -> float | None:
+    raw_target, _source = _infer_same_source_raw_target_with_source(formal_row)
+    return raw_target
+
+
+def _classify_actual_raw_adapter_source(raw_row: dict[str, Any]) -> str:
+    target = _try_float(raw_row.get("target_position"))
+    local = _try_float(raw_row.get("local_intended_target_position_before_position_sizing"))
+    policy_original = _try_float(raw_row.get("policy_original_target_position"))
+    if local is not None and target is not None and abs(float(target) - float(local)) <= EPSILON:
+        return "from_local_intended"
+    if local is not None:
+        return "local_intended_present_target_mismatch"
+    if policy_original is not None and target is not None and abs(float(target) - float(policy_original)) <= EPSILON:
+        return "from_policy_original_target_position"
+    if policy_original is not None:
+        return "policy_original_present_target_mismatch"
+    if target is not None:
+        return "from_target_position_fallback"
+    return "missing_target_position"
+
+
+def _classify_from_local_intended_constraint_effect(
+    *,
+    formal_row: dict[str, Any],
+    raw_row: dict[str, Any],
+) -> str | None:
+    if _classify_actual_raw_adapter_source(raw_row) != "from_local_intended":
+        return None
+    local_target = _try_float(raw_row.get("target_position"))
+    formal_target = _try_float(formal_row.get("target_position"))
+    if local_target is None or formal_target is None:
+        return None
+    policy_original = _try_float(formal_row.get("policy_original_target_position"))
+    if float(formal_target) > float(local_target) + EPSILON:
+        if policy_original is not None and float(policy_original) > float(formal_target) + EPSILON:
+            return "upstream_high_target_capped_but_still_above_local"
+        if policy_original is not None and abs(float(policy_original) - float(formal_target)) <= EPSILON:
+            return "formal_kept_at_policy_original_above_local"
+        return "formal_above_local_without_higher_policy_original"
+    if float(formal_target) + EPSILON < float(local_target):
+        if float(formal_target) <= EPSILON:
+            return "local_alpha_zeroed"
+        return "local_alpha_trimmed_below_local"
+    return "equal_local"
 
 
 def _resolve_formal_override_reason(*, formal_row: dict[str, Any], raw_row: dict[str, Any]) -> str:
@@ -268,6 +488,9 @@ def generate_light_formal_vs_raw_compare_attribution(
         ).strip()
     )
     sandbox_root = compare_last_path.parent
+    source_formal_root = _resolve_source_formal_root_from_raw_root(raw_root)
+    formal_segment_metrics = _load_segment_metrics_by_plan_day((compare_payload.get("formal") or {}).get("report"))
+    raw_segment_metrics = _load_segment_metrics_by_plan_day((compare_payload.get("raw") or {}).get("report"))
 
     if not formal_root.exists() or not raw_root.exists():
         return {
@@ -283,15 +506,244 @@ def generate_light_formal_vs_raw_compare_attribution(
 
     delta_pattern_counts: Counter[str] = Counter()
     override_reason_counts: Counter[str] = Counter()
+    override_reason_owner_counts: dict[str, Counter[str]] = {}
+    override_reason_source_trader_counts: dict[str, Counter[str]] = {}
+    override_reason_day_value_delta: dict[str, dict[str, float]] = {}
+    override_reason_day_segment_delta: dict[str, dict[str, float]] = {}
     delta_pattern_by_reason: dict[str, Counter[str]] = {}
+    delta_pattern_by_actual_raw_source: dict[str, Counter[str]] = {}
+    override_reason_counts_by_actual_raw_source: dict[str, Counter[str]] = {}
+    delta_pattern_by_actual_raw_source_and_reason: dict[str, dict[str, Counter[str]]] = {}
+    from_local_intended_constraint_effect_counts_by_reason: dict[str, Counter[str]] = {}
+    surface_mismatch_counts: Counter[str] = Counter()
+    surface_mismatch_reason_counts_by_type: dict[str, Counter[str]] = {}
+    surface_mismatch_owner_counts_by_type: dict[str, Counter[str]] = {}
+    surface_mismatch_source_trader_counts_by_type: dict[str, Counter[str]] = {}
+    surface_mismatch_day_value_delta_by_type: dict[str, dict[str, float]] = {}
+    surface_mismatch_day_segment_return_delta_by_type: dict[str, dict[str, float]] = {}
+    surface_mismatch_reason_day_value_delta_by_type: dict[str, dict[str, dict[str, float]]] = {}
+    surface_mismatch_reason_day_segment_delta_by_type: dict[str, dict[str, dict[str, float]]] = {}
+    surface_mismatch_owner_counts_by_reason_and_type: dict[str, dict[str, Counter[str]]] = {}
+    surface_mismatch_source_counts_by_reason_and_type: dict[str, dict[str, Counter[str]]] = {}
+    upstream_target_delta_pattern_counts: Counter[str] = Counter()
+    upstream_target_override_reason_counts: Counter[str] = Counter()
+    upstream_target_delta_pattern_by_reason: dict[str, Counter[str]] = {}
+    same_source_delta_pattern_counts: Counter[str] = Counter()
+    same_source_override_reason_counts: Counter[str] = Counter()
+    same_source_delta_pattern_by_reason: dict[str, Counter[str]] = {}
+    same_source_inferred_raw_target_source_counts: Counter[str] = Counter()
+    same_source_delta_pattern_by_inferred_source: dict[str, Counter[str]] = {}
+    actual_raw_root_source_counts: Counter[str] = Counter()
+    actual_raw_root_source_by_owner: dict[str, Counter[str]] = {}
+    turnover_source_formal_alignment_counts: Counter[str] = Counter()
+    turnover_source_formal_owner_counts: Counter[str] = Counter()
+    turnover_source_formal_owner_by_alignment: dict[str, Counter[str]] = {}
+    turnover_source_formal_source_traders_by_alignment: dict[str, Counter[str]] = {}
+    turnover_source_formal_current_position_bucket_by_alignment: dict[str, Counter[str]] = {}
+    turnover_source_formal_policy_original_bucket_by_alignment: dict[str, Counter[str]] = {}
+    turnover_source_formal_local_intended_bucket_by_alignment: dict[str, Counter[str]] = {}
+    turnover_source_formal_unique_days_by_alignment: dict[str, set[str]] = {}
     carry_forward_age_samples: list[dict[str, Any]] = []
     sample_diffs: list[dict[str, Any]] = []
+    surface_mismatch_samples: list[dict[str, Any]] = []
+    upstream_target_sample_diffs: list[dict[str, Any]] = []
+    same_source_sample_diffs: list[dict[str, Any]] = []
+    turnover_source_formal_alignment_samples: list[dict[str, Any]] = []
+    turnover_local_effect_counts: Counter[str] = Counter()
+    turnover_local_effect_owner_counts: dict[str, Counter[str]] = {}
+    turnover_local_effect_source_counts: dict[str, Counter[str]] = {}
+    turnover_local_effect_day_value_delta: dict[str, dict[str, float]] = {}
+    turnover_local_effect_day_segment_delta: dict[str, dict[str, float]] = {}
 
     for plan_day in plan_days:
         formal_map = _load_signal_map(formal_root / plan_day)
         raw_map = _load_signal_map(raw_root / plan_day)
-        symbols = sorted(set(formal_map.keys()) | set(raw_map.keys()))
+        source_formal_map = (
+            _load_signal_map(source_formal_root / plan_day)
+            if isinstance(source_formal_root, Path)
+            else {}
+        )
+        formal_symbols = set(formal_map.keys())
+        raw_symbols = set(raw_map.keys())
+        symbols = sorted(formal_symbols & raw_symbols)
         seat_ledger_path = seat_ledger_history_dir / f"{plan_day}_seat_ledger.json"
+        formal_segment = formal_segment_metrics.get(plan_day, {})
+        raw_segment = raw_segment_metrics.get(plan_day, {})
+        segment_return_delta_raw_minus_formal = _safe_float(raw_segment.get("segment_return"), 0.0) - _safe_float(
+            formal_segment.get("segment_return"), 0.0
+        )
+        value_delta_raw_minus_formal = _safe_float(raw_segment.get("value_delta"), 0.0) - _safe_float(
+            formal_segment.get("value_delta"), 0.0
+        )
+
+        for raw_row in raw_map.values():
+            raw_source = _classify_actual_raw_adapter_source(raw_row)
+            actual_raw_root_source_counts[raw_source] += 1
+            owner = str(raw_row.get("owner_trader") or "").strip() or "unknown"
+            actual_raw_root_source_by_owner.setdefault(owner, Counter())[raw_source] += 1
+
+        for symbol, formal_row in sorted(formal_map.items()):
+            if not isinstance(formal_row, dict):
+                continue
+            if str(formal_row.get("override_reason") or "").strip() != "trading_policy_turnover_buy_budget_cap":
+                continue
+            raw_row_for_turnover = raw_map.get(symbol) if isinstance(raw_map.get(symbol), dict) else None
+            alignment_key = _classify_source_formal_alignment(
+                source_formal_row=source_formal_map.get(symbol),
+                raw_row=raw_row_for_turnover,
+            )
+            turnover_source_formal_alignment_counts[alignment_key] += 1
+            turnover_owner = str(formal_row.get("owner_trader") or "").strip() or "unknown"
+            turnover_source_formal_owner_counts[turnover_owner] += 1
+            turnover_source_formal_owner_by_alignment.setdefault(alignment_key, Counter())[turnover_owner] += 1
+            turnover_sources = ",".join(
+                str(item).strip()
+                for item in list(formal_row.get("source_traders") or [])
+                if str(item).strip()
+            ) or "(empty)"
+            turnover_source_formal_source_traders_by_alignment.setdefault(alignment_key, Counter())[turnover_sources] += 1
+            turnover_source_formal_current_position_bucket_by_alignment.setdefault(alignment_key, Counter())[
+                _bucket_turnover_current_position(formal_row.get("current_position"))
+            ] += 1
+            turnover_source_formal_policy_original_bucket_by_alignment.setdefault(alignment_key, Counter())[
+                _bucket_turnover_policy_original(formal_row.get("policy_original_target_position"))
+            ] += 1
+            turnover_source_formal_local_intended_bucket_by_alignment.setdefault(alignment_key, Counter())[
+                _bucket_turnover_local_intended(
+                    formal_row.get("local_intended_target_position_before_position_sizing")
+                )
+            ] += 1
+            turnover_source_formal_unique_days_by_alignment.setdefault(alignment_key, set()).add(plan_day)
+            if len(turnover_source_formal_alignment_samples) < 40:
+                source_formal_row = (
+                    source_formal_map.get(symbol)
+                    if isinstance(source_formal_map.get(symbol), dict)
+                    else {}
+                )
+                turnover_source_formal_alignment_samples.append(
+                    {
+                        "plan_day": plan_day,
+                        "symbol": symbol,
+                        "alignment_type": alignment_key,
+                        "formal_target_position": _try_float(formal_row.get("target_position")),
+                        "formal_policy_original_target_position": _try_float(
+                            formal_row.get("policy_original_target_position")
+                        ),
+                        "formal_local_intended_target_position_before_position_sizing": _try_float(
+                            formal_row.get("local_intended_target_position_before_position_sizing")
+                        ),
+                        "raw_target_position": None
+                        if raw_row_for_turnover is None
+                        else _try_float(raw_row_for_turnover.get("target_position")),
+                        "raw_source_traders": []
+                        if raw_row_for_turnover is None
+                        else [
+                            str(item).strip()
+                            for item in list(raw_row_for_turnover.get("source_traders") or [])
+                            if str(item).strip()
+                        ],
+                        "source_formal_target_position": _try_float(source_formal_row.get("target_position")),
+                        "source_formal_policy_original_target_position": _try_float(
+                            source_formal_row.get("policy_original_target_position")
+                        ),
+                        "source_formal_local_intended_target_position_before_position_sizing": _try_float(
+                            source_formal_row.get("local_intended_target_position_before_position_sizing")
+                        ),
+                    }
+                )
+
+        for symbol in sorted(formal_symbols - raw_symbols):
+            surface_mismatch_counts["formal_only_symbol"] += 1
+            formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
+            mismatch_type = "formal_only_symbol"
+            formal_reason = str(formal_row.get("override_reason") or "").strip() or "missing_override_reason"
+            formal_owner = str(formal_row.get("owner_trader") or "").strip() or "unknown"
+            formal_sources = ",".join(
+                str(item).strip()
+                for item in list(formal_row.get("source_traders") or [])
+                if str(item).strip()
+            ) or "(empty)"
+            surface_mismatch_reason_counts_by_type.setdefault(mismatch_type, Counter())[formal_reason] += 1
+            surface_mismatch_owner_counts_by_type.setdefault(mismatch_type, Counter())[formal_owner] += 1
+            surface_mismatch_source_trader_counts_by_type.setdefault(mismatch_type, Counter())[formal_sources] += 1
+            surface_mismatch_day_value_delta_by_type.setdefault(mismatch_type, {})[plan_day] = value_delta_raw_minus_formal
+            surface_mismatch_day_segment_return_delta_by_type.setdefault(mismatch_type, {})[plan_day] = (
+                segment_return_delta_raw_minus_formal
+            )
+            surface_mismatch_reason_day_value_delta_by_type.setdefault(mismatch_type, {}).setdefault(formal_reason, {})[
+                plan_day
+            ] = value_delta_raw_minus_formal
+            surface_mismatch_reason_day_segment_delta_by_type.setdefault(mismatch_type, {}).setdefault(
+                formal_reason, {}
+            )[plan_day] = segment_return_delta_raw_minus_formal
+            surface_mismatch_owner_counts_by_reason_and_type.setdefault(mismatch_type, {}).setdefault(
+                formal_reason, Counter()
+            )[formal_owner] += 1
+            surface_mismatch_source_counts_by_reason_and_type.setdefault(mismatch_type, {}).setdefault(
+                formal_reason, Counter()
+            )[formal_sources] += 1
+            if len(surface_mismatch_samples) < 50:
+                surface_mismatch_samples.append(
+                    {
+                        "plan_day": plan_day,
+                        "symbol": symbol,
+                        "surface_mismatch_type": "formal_only_symbol",
+                        "formal_target_position": _safe_float(formal_row.get("target_position"), 0.0),
+                        "formal_override_reason": str(formal_row.get("override_reason") or "").strip(),
+                        "formal_source_traders": [
+                            str(item).strip()
+                            for item in list(formal_row.get("source_traders") or [])
+                            if str(item).strip()
+                        ],
+                    }
+                )
+
+        for symbol in sorted(raw_symbols - formal_symbols):
+            surface_mismatch_counts["raw_only_symbol"] += 1
+            raw_row = raw_map.get(symbol) if isinstance(raw_map.get(symbol), dict) else {}
+            mismatch_type = "raw_only_symbol"
+            raw_reason = str(raw_row.get("override_reason") or "").strip() or "missing_override_reason"
+            raw_owner = str(raw_row.get("owner_trader") or "").strip() or "unknown"
+            raw_sources = ",".join(
+                str(item).strip()
+                for item in list(raw_row.get("source_traders") or [])
+                if str(item).strip()
+            ) or "(empty)"
+            surface_mismatch_reason_counts_by_type.setdefault(mismatch_type, Counter())[raw_reason] += 1
+            surface_mismatch_owner_counts_by_type.setdefault(mismatch_type, Counter())[raw_owner] += 1
+            surface_mismatch_source_trader_counts_by_type.setdefault(mismatch_type, Counter())[raw_sources] += 1
+            surface_mismatch_day_value_delta_by_type.setdefault(mismatch_type, {})[plan_day] = value_delta_raw_minus_formal
+            surface_mismatch_day_segment_return_delta_by_type.setdefault(mismatch_type, {})[plan_day] = (
+                segment_return_delta_raw_minus_formal
+            )
+            surface_mismatch_reason_day_value_delta_by_type.setdefault(mismatch_type, {}).setdefault(raw_reason, {})[
+                plan_day
+            ] = value_delta_raw_minus_formal
+            surface_mismatch_reason_day_segment_delta_by_type.setdefault(mismatch_type, {}).setdefault(
+                raw_reason, {}
+            )[plan_day] = segment_return_delta_raw_minus_formal
+            surface_mismatch_owner_counts_by_reason_and_type.setdefault(mismatch_type, {}).setdefault(
+                raw_reason, Counter()
+            )[raw_owner] += 1
+            surface_mismatch_source_counts_by_reason_and_type.setdefault(mismatch_type, {}).setdefault(
+                raw_reason, Counter()
+            )[raw_sources] += 1
+            if len(surface_mismatch_samples) < 50:
+                surface_mismatch_samples.append(
+                    {
+                        "plan_day": plan_day,
+                        "symbol": symbol,
+                        "surface_mismatch_type": "raw_only_symbol",
+                        "raw_target_position": _safe_float(raw_row.get("target_position"), 0.0),
+                        "raw_override_reason": str(raw_row.get("override_reason") or "").strip(),
+                        "raw_source_traders": [
+                            str(item).strip()
+                            for item in list(raw_row.get("source_traders") or [])
+                            if str(item).strip()
+                        ],
+                    }
+                )
+
         for symbol in symbols:
             formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
             raw_row = raw_map.get(symbol) if isinstance(raw_map.get(symbol), dict) else {}
@@ -308,12 +760,45 @@ def generate_light_formal_vs_raw_compare_attribution(
             )
             override_reason_counts[override_reason] += 1
             delta_pattern_by_reason.setdefault(pattern, Counter())[override_reason] += 1
-
+            actual_raw_source = _classify_actual_raw_adapter_source(raw_row)
+            delta_pattern_by_actual_raw_source.setdefault(actual_raw_source, Counter())[pattern] += 1
+            override_reason_counts_by_actual_raw_source.setdefault(actual_raw_source, Counter())[override_reason] += 1
+            delta_pattern_by_actual_raw_source_and_reason.setdefault(actual_raw_source, {}).setdefault(
+                override_reason,
+                Counter(),
+            )[pattern] += 1
             source_traders = [
                 str(item).strip()
                 for item in list(formal_row.get("source_traders") or [])
                 if str(item).strip()
             ]
+            owner_trader = str(formal_row.get("owner_trader") or "unknown").strip() or "unknown"
+            source_traders_key = "|".join(source_traders) if source_traders else "unknown"
+            local_effect = _classify_from_local_intended_constraint_effect(
+                formal_row=formal_row,
+                raw_row=raw_row,
+            )
+            if local_effect is not None:
+                from_local_intended_constraint_effect_counts_by_reason.setdefault(
+                    override_reason,
+                    Counter(),
+                )[local_effect] += 1
+                if override_reason == "trading_policy_turnover_buy_budget_cap":
+                    turnover_local_effect_counts[local_effect] += 1
+                    turnover_local_effect_owner_counts.setdefault(local_effect, Counter())[owner_trader] += 1
+                    turnover_local_effect_source_counts.setdefault(local_effect, Counter())[source_traders_key] += 1
+                    turnover_local_effect_day_value_delta.setdefault(local_effect, {})[plan_day] = (
+                        value_delta_raw_minus_formal
+                    )
+                    turnover_local_effect_day_segment_delta.setdefault(local_effect, {})[plan_day] = (
+                        segment_return_delta_raw_minus_formal
+                    )
+            override_reason_owner_counts.setdefault(override_reason, Counter())[owner_trader] += 1
+            override_reason_source_trader_counts.setdefault(override_reason, Counter())[source_traders_key] += 1
+            override_reason_day_value_delta.setdefault(override_reason, {})[plan_day] = value_delta_raw_minus_formal
+            override_reason_day_segment_delta.setdefault(override_reason, {})[
+                plan_day
+            ] = segment_return_delta_raw_minus_formal
             if "policy_hold_carry_forward" in source_traders:
                 carry_forward_age_samples.append(
                     _build_carry_forward_age_sample(
@@ -336,6 +821,88 @@ def generate_light_formal_vs_raw_compare_attribution(
                     }
                 )
 
+        for symbol in sorted(formal_symbols):
+            formal_row = formal_map.get(symbol) if isinstance(formal_map.get(symbol), dict) else {}
+            upstream_target = _try_float(formal_row.get("policy_original_target_position"))
+            if upstream_target is None:
+                upstream_target = _try_float(formal_row.get("target_position"))
+            if upstream_target is not None:
+                formal_target = _safe_float(formal_row.get("target_position"), 0.0)
+                upstream_raw_row = {
+                    "target_position": float(upstream_target),
+                    "override_reason": "upstream_target_position_baseline",
+                }
+                upstream_pattern = _classify_delta(
+                    raw_target=float(upstream_target),
+                    formal_target=formal_target,
+                )
+                if upstream_pattern != "equal":
+                    upstream_target_delta_pattern_counts[upstream_pattern] += 1
+                    upstream_reason = _resolve_formal_override_reason(
+                        formal_row=formal_row,
+                        raw_row=upstream_raw_row,
+                    )
+                    upstream_target_override_reason_counts[upstream_reason] += 1
+                    upstream_target_delta_pattern_by_reason.setdefault(
+                        upstream_pattern, Counter()
+                    )[upstream_reason] += 1
+                    if len(upstream_target_sample_diffs) < 30:
+                        upstream_target_sample_diffs.append(
+                            {
+                                "plan_day": plan_day,
+                                "symbol": symbol,
+                                "upstream_target_position": float(upstream_target),
+                                "formal_target_position": float(formal_target),
+                                "delta_pattern": upstream_pattern,
+                                "formal_override_reason": upstream_reason,
+                                "formal_source_traders": [
+                                    str(item).strip()
+                                    for item in list(formal_row.get("source_traders") or [])
+                                    if str(item).strip()
+                                ],
+                            }
+                        )
+
+            inferred_raw_target, inferred_raw_target_source = _infer_same_source_raw_target_with_source(formal_row)
+            if inferred_raw_target is None:
+                continue
+            formal_target = _safe_float(formal_row.get("target_position"), 0.0)
+            inferred_raw_row = {
+                "target_position": float(inferred_raw_target),
+                "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+            }
+            pattern = _classify_delta(raw_target=float(inferred_raw_target), formal_target=formal_target)
+            if pattern == "equal":
+                continue
+            same_source_delta_pattern_counts[pattern] += 1
+            same_source_inferred_raw_target_source_counts[inferred_raw_target_source] += 1
+            same_source_delta_pattern_by_inferred_source.setdefault(
+                inferred_raw_target_source, Counter()
+            )[pattern] += 1
+            same_source_reason = _resolve_formal_override_reason(
+                formal_row=formal_row,
+                raw_row=inferred_raw_row,
+            )
+            same_source_override_reason_counts[same_source_reason] += 1
+            same_source_delta_pattern_by_reason.setdefault(pattern, Counter())[same_source_reason] += 1
+            if len(same_source_sample_diffs) < 30:
+                same_source_sample_diffs.append(
+                    {
+                        "plan_day": plan_day,
+                        "symbol": symbol,
+                        "same_source_inferred_raw_target_position": float(inferred_raw_target),
+                        "same_source_inferred_raw_target_source": inferred_raw_target_source,
+                        "formal_target_position": float(formal_target),
+                        "delta_pattern": pattern,
+                        "formal_override_reason": same_source_reason,
+                        "formal_source_traders": [
+                            str(item).strip()
+                            for item in list(formal_row.get("source_traders") or [])
+                            if str(item).strip()
+                        ],
+                    }
+                )
+
     carry_forward_ok = [row for row in carry_forward_age_samples if str(row.get("status") or "") == "ok"]
     carry_forward_missing = [row for row in carry_forward_age_samples if str(row.get("status") or "") != "ok"]
     latest_buy_ages = [
@@ -353,6 +920,55 @@ def generate_light_formal_vs_raw_compare_attribution(
         "gt_10": int(sum(1 for value in latest_buy_ages if value > 10)),
         "gt_20": int(sum(1 for value in latest_buy_ages if value > 20)),
     }
+    surface_mismatch_summary_by_type: dict[str, dict[str, Any]] = {}
+    for mismatch_type in sorted(surface_mismatch_counts.keys()):
+        day_value_map = surface_mismatch_day_value_delta_by_type.get(mismatch_type, {})
+        day_segment_map = surface_mismatch_day_segment_return_delta_by_type.get(mismatch_type, {})
+        reason_summary: dict[str, Any] = {}
+        for reason in sorted(surface_mismatch_reason_counts_by_type.get(mismatch_type, Counter()).keys()):
+            reason_summary[reason] = {
+                "count": int(surface_mismatch_reason_counts_by_type.get(mismatch_type, Counter())[reason]),
+                "owner_counts": _sorted_counter_dict(
+                    surface_mismatch_owner_counts_by_reason_and_type.get(mismatch_type, {}).get(reason, Counter())
+                ),
+                "source_trader_counts": _sorted_counter_dict(
+                    surface_mismatch_source_counts_by_reason_and_type.get(mismatch_type, {}).get(reason, Counter())
+                ),
+                **_build_day_level_delta_summary(
+                    day_segment_delta_map=surface_mismatch_reason_day_segment_delta_by_type.get(mismatch_type, {}).get(
+                        reason, {}
+                    ),
+                    day_value_delta_map=surface_mismatch_reason_day_value_delta_by_type.get(mismatch_type, {}).get(
+                        reason, {}
+                    ),
+                ),
+            }
+        surface_mismatch_summary_by_type[mismatch_type] = {
+            "count": int(surface_mismatch_counts[mismatch_type]),
+            "reason_counts": _sorted_counter_dict(surface_mismatch_reason_counts_by_type.get(mismatch_type, Counter())),
+            "owner_counts": _sorted_counter_dict(surface_mismatch_owner_counts_by_type.get(mismatch_type, Counter())),
+            "source_trader_counts": _sorted_counter_dict(
+                surface_mismatch_source_trader_counts_by_type.get(mismatch_type, Counter())
+            ),
+            **_build_day_level_delta_summary(
+                day_segment_delta_map=day_segment_map,
+                day_value_delta_map=day_value_map,
+            ),
+            "reason_summary": reason_summary,
+        }
+    override_reason_summary: dict[str, dict[str, Any]] = {}
+    for reason in sorted(override_reason_counts.keys()):
+        override_reason_summary[reason] = {
+            "count": int(override_reason_counts[reason]),
+            "owner_counts": _sorted_counter_dict(override_reason_owner_counts.get(reason, Counter())),
+            "source_trader_counts": _sorted_counter_dict(
+                override_reason_source_trader_counts.get(reason, Counter())
+            ),
+            **_build_day_level_delta_summary(
+                day_segment_delta_map=override_reason_day_segment_delta.get(reason, {}),
+                day_value_delta_map=override_reason_day_value_delta.get(reason, {}),
+            ),
+        }
 
     payload = {
         "status": "ok",
@@ -371,13 +987,129 @@ def generate_light_formal_vs_raw_compare_attribution(
             "raw_trade_count": ((compare_payload.get("raw") or {}).get("metrics") or {}).get("trade_count"),
         },
         "constraint_attribution": {
+            "comparison_scope": "shared_symbol_rows_only",
+            "surface_mismatch_excluded_from_override_attribution": True,
+            "surface_mismatch_counts": dict(sorted(surface_mismatch_counts.items())),
+            "surface_mismatch_summary_by_type": surface_mismatch_summary_by_type,
+            "surface_mismatch_samples": surface_mismatch_samples,
             "delta_pattern_counts": dict(sorted(delta_pattern_counts.items())),
             "override_reason_counts": dict(sorted(override_reason_counts.items())),
+            "override_reason_summary": override_reason_summary,
             "delta_pattern_by_reason": {
                 key: dict(sorted(bucket.items()))
                 for key, bucket in sorted(delta_pattern_by_reason.items())
             },
+            "delta_pattern_by_actual_raw_source": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(delta_pattern_by_actual_raw_source.items())
+            },
+            "override_reason_counts_by_actual_raw_source": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(override_reason_counts_by_actual_raw_source.items())
+            },
+            "delta_pattern_by_actual_raw_source_and_reason": {
+                source: {
+                    reason: dict(sorted(bucket.items()))
+                    for reason, bucket in sorted(reason_map.items())
+                }
+                for source, reason_map in sorted(delta_pattern_by_actual_raw_source_and_reason.items())
+            },
+            "from_local_intended_constraint_effect_counts_by_reason": {
+                reason: dict(sorted(bucket.items()))
+                for reason, bucket in sorted(from_local_intended_constraint_effect_counts_by_reason.items())
+            },
             "sample_differences": sample_diffs,
+        },
+        "upstream_target_owner_attribution": {
+            "comparison_scope": "formal_rows_vs_upstream_target_position",
+            "delta_pattern_counts": dict(sorted(upstream_target_delta_pattern_counts.items())),
+            "override_reason_counts": dict(sorted(upstream_target_override_reason_counts.items())),
+            "delta_pattern_by_reason": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(upstream_target_delta_pattern_by_reason.items())
+            },
+            "sample_differences": upstream_target_sample_diffs,
+        },
+        "same_source_formal_row_attribution": {
+            "comparison_scope": "formal_rows_reconstructed_to_same_source_raw",
+            "delta_pattern_counts": dict(sorted(same_source_delta_pattern_counts.items())),
+            "override_reason_counts": dict(sorted(same_source_override_reason_counts.items())),
+            "inferred_raw_target_source_counts": dict(sorted(same_source_inferred_raw_target_source_counts.items())),
+            "delta_pattern_by_inferred_raw_target_source": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(same_source_delta_pattern_by_inferred_source.items())
+            },
+            "delta_pattern_by_reason": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(same_source_delta_pattern_by_reason.items())
+            },
+            "sample_differences": same_source_sample_diffs,
+        },
+        "raw_adapter_source_breakdown": {
+            "actual_raw_root_source_counts": dict(sorted(actual_raw_root_source_counts.items())),
+            "actual_raw_root_source_counts_by_owner": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(actual_raw_root_source_by_owner.items())
+            },
+        },
+        "turnover_buy_budget_cap_source_formal_alignment": {
+            "status": "ok" if isinstance(source_formal_root, Path) else "source_formal_root_missing",
+            "comparison_scope": "current_formal_turnover_buy_budget_cap_rows_vs_raw_root_source_formal",
+            "source_formal_root": source_formal_root.as_posix() if isinstance(source_formal_root, Path) else "",
+            "alignment_counts": dict(sorted(turnover_source_formal_alignment_counts.items())),
+            "owner_counts": dict(sorted(turnover_source_formal_owner_counts.items())),
+            "alignment_owner_counts": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(turnover_source_formal_owner_by_alignment.items())
+            },
+            "alignment_source_trader_counts": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(turnover_source_formal_source_traders_by_alignment.items())
+            },
+            "alignment_current_position_buckets": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(turnover_source_formal_current_position_bucket_by_alignment.items())
+            },
+            "alignment_policy_original_buckets": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(turnover_source_formal_policy_original_bucket_by_alignment.items())
+            },
+            "alignment_local_intended_buckets": {
+                key: dict(sorted(bucket.items()))
+                for key, bucket in sorted(turnover_source_formal_local_intended_bucket_by_alignment.items())
+            },
+            "alignment_unique_day_counts": {
+                key: int(len(days))
+                for key, days in sorted(turnover_source_formal_unique_days_by_alignment.items())
+            },
+            "sample_differences": turnover_source_formal_alignment_samples,
+        },
+        "turnover_buy_budget_cap_local_intended_effect_summary": {
+            "status": "ok",
+            "comparison_scope": "shared_symbol_rows_only_actual_raw_source_from_local_intended",
+            "effect_counts": dict(sorted(turnover_local_effect_counts.items())),
+            "effect_summary": _build_effect_summary(
+                effect_counts=turnover_local_effect_counts,
+                owner_counts_by_effect=turnover_local_effect_owner_counts,
+                source_counts_by_effect=turnover_local_effect_source_counts,
+                day_segment_delta_by_effect=turnover_local_effect_day_segment_delta,
+                day_value_delta_by_effect=turnover_local_effect_day_value_delta,
+            ),
+            "focus_effects": {
+                key: _build_effect_summary(
+                    effect_counts=Counter({key: turnover_local_effect_counts.get(key, 0)})
+                    if turnover_local_effect_counts.get(key, 0) > 0
+                    else Counter(),
+                    owner_counts_by_effect=turnover_local_effect_owner_counts,
+                    source_counts_by_effect=turnover_local_effect_source_counts,
+                    day_segment_delta_by_effect=turnover_local_effect_day_segment_delta,
+                    day_value_delta_by_effect=turnover_local_effect_day_value_delta,
+                ).get(key, {"count": 0})
+                for key in (
+                    "local_alpha_trimmed_below_local",
+                    "upstream_high_target_capped_but_still_above_local",
+                )
+            },
         },
         "carry_forward_aging": {
             "sample_count": int(len(carry_forward_age_samples)),

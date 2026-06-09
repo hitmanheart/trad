@@ -3,7 +3,7 @@
 文件路径：tools/run_optuna_research_once.py
 文件名：run_optuna_research_once.py
 文件职责：
-- 以 research-only 方式运行 Optuna 参数搜索，当前只接 `config/optuna_research_config.json::param_space.ppo_train_config`；
+- 以 research-only 方式运行 Optuna 参数搜索，支持 `config/optuna_research_config.json::param_space.*` 下的 algo / schedule 搜索 section；
 - 每个 trial 复用现有 RL smoke 训练入口，但把运行态隔离到 `runtime_data/experiments/optuna/...`；
 - 产出 summary / trials / manifest / history / last，供新人或新 AI 复核，不写正式 latest/history/manifest。
 """
@@ -45,10 +45,50 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "preferred_holding_count_max",
     "holding_count_penalty_coef",
     "risk_pressure_reward_scale",
+    "fine_selection_priority_mode",
+    "fine_selection_priority_ratio",
+    "fine_selection_min_ordered_count",
+    "fine_selection_backfill_shuffle",
 )
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
 _SECONDARY_DRAWDOWN_MISSING_PENALTY = 0.10
+_FORMAL_GATE_MARGIN_MODEL_WEIGHT = 0.40
+_FORMAL_GATE_MARGIN_RELEASE_WEIGHT = 0.60
+_FORMAL_GATE_MARGIN_MODEL_DELTA_WEIGHT = 0.25
+_FORMAL_GATE_MARGIN_RELEASE_DELTA_WEIGHT = 0.15
+_FORMAL_GATE_MARGIN_HARD_FAILURE_PENALTY = 25.0
+_FORMAL_GATE_MARGIN_FILL_RATIO_FLOOR = 0.55
+_FORMAL_GATE_MARGIN_FILL_RATIO_PENALTY_SCALE = 20.0
+_FORMAL_GATE_MARGIN_BLOCKED_RATIO_PENALTY_SCALE = 10.0
+_FORMAL_GATE_MARGIN_HOLDING_GAP_PENALTY_PER_DAY = 0.75
+_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY = 6.0
+_FORMAL_GATE_MARGIN_V2_FILL_RATIO_FLOOR = 0.60
+_FORMAL_GATE_MARGIN_V2_FILL_RATIO_PENALTY_SCALE = 35.0
+_FORMAL_GATE_MARGIN_V2_BLOCKED_RATIO_PENALTY_SCALE = 18.0
+_FORMAL_GATE_MARGIN_V2_RECENT_PROFITABILITY_FLOOR = 0.01
+_FORMAL_GATE_MARGIN_V2_RECENT_SHORTFALL_PENALTY_SCALE = 700.0
+_FORMAL_GATE_MARGIN_V2_AFTER_FEE_FLOOR = -0.05
+_FORMAL_GATE_MARGIN_V2_AFTER_FEE_PENALTY_SCALE = 70.0
+_FORMAL_GATE_MARGIN_V2_NEGATIVE_RAR_PENALTY_SCALE = 4.0
+_FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR = 0.62
+_FORMAL_GATE_MARGIN_V3_FILL_RATIO_PENALTY_SCALE = 42.0
+_FORMAL_GATE_MARGIN_V3_BLOCKED_RATIO_PENALTY_SCALE = 20.0
+_FORMAL_GATE_MARGIN_V3_PARTIAL_FILL_RATIO_PENALTY_SCALE = 4.0
+_FORMAL_GATE_MARGIN_V3_LOT_BLOCKED_RATIO_PENALTY_SCALE = 12.0
+_FORMAL_GATE_MARGIN_V3_RECENT_PROFITABILITY_FLOOR = 0.01
+_FORMAL_GATE_MARGIN_V3_RECENT_SHORTFALL_PENALTY_SCALE = 700.0
+_FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR = -0.02
+_FORMAL_GATE_MARGIN_V3_AFTER_FEE_PENALTY_SCALE = 90.0
+_FORMAL_GATE_MARGIN_V3_NEGATIVE_RAR_PENALTY_SCALE = 5.0
+_FORMAL_QUALITY_GUARD_ROLL20_FLOOR = 0.005
+_FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR = 0.35
+_FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING = 0.70
+_FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR = -0.10
+_FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR = 0.45
+_FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING = 0.60
+_FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING = 0.60
+_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR = -0.05
 _TRAINING_SCHEDULE_PATH = _REPO_ROOT / "config" / "training_schedule.json"
 _RL_PRIMARY_STYLE_BAND_BY_TRADER = {
     "stable": "band_20d",
@@ -229,6 +269,27 @@ def _resolve_param_specs(
     if missing:
         raise ValueError(f"missing_allowed_param_specs:{','.join(missing)}")
     return specs
+
+
+def _resolve_allowed_keys_for_section(
+    config_payload: dict[str, Any],
+    *,
+    section: str,
+    allowed_keys: list[str],
+    param_target: str,
+) -> list[str]:
+    if str(param_target) != _PARAM_TARGET_SCHEDULE_OVERRIDES:
+        return list(allowed_keys)
+    if list(allowed_keys) != list(_DEFAULT_ALLOWED_KEYS):
+        return list(allowed_keys)
+    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
+    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    out: list[str] = []
+    for key in section_payload.keys():
+        key_str = str(key)
+        if key_str in _SCHEDULE_OVERRIDE_ALLOWED_KEYS and key_str not in out:
+            out.append(key_str)
+    return out or list(allowed_keys)
 
 
 def _resolve_param_target(config_payload: dict[str, Any], *, section: str) -> str:
@@ -436,6 +497,7 @@ def _resolve_secondary_acceptance(
     secondary_acceptance_mode: str,
     holding_alignment: dict[str, Any],
     drawdown_guard: dict[str, Any],
+    quality_metrics: dict[str, Any],
 ) -> dict[str, Any]:
     holding_status = str(holding_alignment.get("status") or "")
     holding_aligned = bool(holding_status == "aligned")
@@ -489,6 +551,43 @@ def _resolve_secondary_acceptance(
             "holding_alignment": dict(holding_alignment),
             "drawdown_guard": dict(drawdown_guard),
         }
+    if normalized_mode in {"formal_quality_guard_v1", "formal_quality_guard_v2"}:
+        quality_guard = _resolve_formal_quality_guard(
+            dict(quality_metrics or {}),
+            mode=normalized_mode,
+        )
+        drawdown_available = bool(drawdown_guard.get("available"))
+        drawdown_passed = bool(drawdown_guard.get("accepted"))
+        quality_passed = bool(quality_guard.get("accepted"))
+        accepted = bool(holding_aligned and drawdown_available and drawdown_passed and quality_passed)
+        if not holding_aligned:
+            status = "holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch"
+            reason = (
+                "holding_alignment_missing_or_unknown"
+                if holding_status in {"", "unknown"}
+                else "holding_outside_primary_style_band"
+            )
+        elif not drawdown_available:
+            status = "drawdown_guard_missing"
+            reason = "drawdown_guard_missing"
+        elif not drawdown_passed:
+            status = "drawdown_guard_failed"
+            reason = str(drawdown_guard.get("reason") or "drawdown_guard_failed")
+        elif not quality_passed:
+            status = str(quality_guard.get("status") or "formal_quality_guard_failed")
+            reason = str(quality_guard.get("reason") or "formal_quality_guard_failed")
+        else:
+            status = "aligned_drawdown_quality_passed"
+            reason = "holding_drawdown_and_formal_quality_guard_passed"
+        return {
+            "mode": normalized_mode,
+            "accepted": bool(accepted),
+            "status": str(status),
+            "selection_reason": str(reason),
+            "holding_alignment": dict(holding_alignment),
+            "drawdown_guard": dict(drawdown_guard),
+            "quality_guard": dict(quality_guard),
+        }
     raise ValueError(f"unsupported_secondary_acceptance_mode:{secondary_acceptance_mode}")
 
 
@@ -517,6 +616,227 @@ def _extract_schedule_overrides_effective(meta: dict[str, Any]) -> dict[str, Any
             continue
         out[str(key)] = value
     return out
+
+
+def _safe_float_or_none(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def _safe_ratio(numerator: Any, denominator: Any) -> float | None:
+    num = _safe_float_or_none(numerator)
+    den = _safe_float_or_none(denominator)
+    if num is None or den is None or den <= 0.0:
+        return None
+    return float(num / den)
+
+
+def _resolve_formal_quality_metrics(
+    challenger_summary: dict[str, Any],
+    eval_metrics: dict[str, Any],
+) -> dict[str, Any]:
+    rolling_20d, rolling_20d_source = _resolve_rolling_20d_metric(
+        dict(challenger_summary or {}),
+        prefer_p50=False,
+    )
+    if rolling_20d is None:
+        rolling_payload = (
+            eval_metrics.get("rolling_20d_profitability_after_fee")
+            if isinstance(eval_metrics.get("rolling_20d_profitability_after_fee"), dict)
+            else {}
+        )
+        mean = rolling_payload.get("mean") if isinstance(rolling_payload, dict) else None
+        if isinstance(mean, (int, float)):
+            rolling_20d = float(mean)
+            rolling_20d_source = "result.metrics.eval.rolling_20d_profitability_after_fee.mean"
+    profitability_after_fee = _safe_float_or_none(challenger_summary.get("profitability_after_fee"))
+    profitability_after_fee_source = "challenger_compare_summary.profitability_after_fee"
+    if profitability_after_fee is None:
+        profitability_after_fee = _safe_float_or_none(eval_metrics.get("profitability_after_fee"))
+        profitability_after_fee_source = "result.metrics.eval.profitability_after_fee"
+    if profitability_after_fee is None:
+        fee_estimate = (
+            eval_metrics.get("profitability_after_fee_estimate")
+            if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
+            else {}
+        )
+        profitability_after_fee = _safe_float_or_none(fee_estimate.get("realistic_with_min_commission"))
+        profitability_after_fee_source = (
+            "result.metrics.eval.profitability_after_fee_estimate.realistic_with_min_commission"
+        )
+    risk_adjusted_return = _safe_float_or_none(challenger_summary.get("risk_adjusted_return"))
+    risk_adjusted_return_source = "challenger_compare_summary.risk_adjusted_return"
+    if risk_adjusted_return is None:
+        risk_adjusted_return = _safe_float_or_none(eval_metrics.get("risk_adjusted_return_mean"))
+        risk_adjusted_return_source = "result.metrics.eval.risk_adjusted_return_mean"
+    buy_diag = (
+        eval_metrics.get("buy_execution_diagnostics")
+        if isinstance(eval_metrics.get("buy_execution_diagnostics"), dict)
+        else {}
+    )
+    request_count = _safe_float_or_none(buy_diag.get("buy_request_count_mean"))
+    blocked_count = _safe_float_or_none(buy_diag.get("buy_zero_fill_count_mean"))
+    partial_fill_count = _safe_float_or_none(buy_diag.get("buy_partial_fill_count_mean"))
+    lot_blocked_count = _safe_float_or_none(buy_diag.get("buy_lot_size_blocked_count_mean"))
+    fill_ratio = _safe_float_or_none(buy_diag.get("buy_fill_ratio_total_mean"))
+    blocked_ratio = _safe_ratio(blocked_count, request_count)
+    partial_fill_ratio = _safe_ratio(partial_fill_count, request_count)
+    lot_blocked_ratio = _safe_ratio(lot_blocked_count, request_count)
+    return {
+        "rolling_20d_profitability_after_fee": rolling_20d,
+        "rolling_20d_source": str(rolling_20d_source or ""),
+        "profitability_after_fee": profitability_after_fee,
+        "profitability_after_fee_source": str(profitability_after_fee_source or ""),
+        "risk_adjusted_return": risk_adjusted_return,
+        "risk_adjusted_return_source": str(risk_adjusted_return_source or ""),
+        "buy_fill_ratio_total_mean": fill_ratio,
+        "buy_blocked_ratio": blocked_ratio,
+        "buy_request_count_mean": request_count,
+        "buy_zero_fill_count_mean": blocked_count,
+        "buy_partial_fill_count_mean": partial_fill_count,
+        "buy_partial_fill_ratio": partial_fill_ratio,
+        "buy_lot_size_blocked_count_mean": lot_blocked_count,
+        "buy_lot_size_blocked_ratio": lot_blocked_ratio,
+    }
+
+
+def _resolve_formal_quality_guard(
+    quality_metrics: dict[str, Any],
+    *,
+    mode: str = "formal_quality_guard_v1",
+) -> dict[str, Any]:
+    normalized_mode = str(mode or "formal_quality_guard_v1").strip().lower() or "formal_quality_guard_v1"
+    roll20 = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
+    profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+    fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
+    blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_blocked_ratio"))
+    lot_blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_lot_size_blocked_ratio"))
+    after_fee_floor = (
+        _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR
+        if normalized_mode == "formal_quality_guard_v2"
+        else _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR
+    )
+    fill_ratio_floor = (
+        _FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR
+        if normalized_mode == "formal_quality_guard_v2"
+        else _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR
+    )
+    blocked_ratio_ceiling = (
+        _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING
+        if normalized_mode == "formal_quality_guard_v2"
+        else _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING
+    )
+    failed_checks: list[str] = []
+    if roll20 is None:
+        failed_checks.append("rolling_20d_profitability_after_fee_missing")
+    elif roll20 < _FORMAL_QUALITY_GUARD_ROLL20_FLOOR:
+        failed_checks.append("rolling_20d_profitability_after_fee_too_low")
+    if profitability_after_fee is None:
+        failed_checks.append("profitability_after_fee_missing")
+    elif profitability_after_fee < after_fee_floor:
+        failed_checks.append("profitability_after_fee_too_low")
+    if fill_ratio is None:
+        failed_checks.append("buy_fill_ratio_missing")
+    elif fill_ratio < fill_ratio_floor:
+        failed_checks.append("buy_fill_ratio_too_low")
+    if blocked_ratio is None:
+        failed_checks.append("buy_blocked_ratio_missing")
+    elif blocked_ratio > blocked_ratio_ceiling:
+        failed_checks.append("buy_blocked_ratio_too_high")
+    if normalized_mode == "formal_quality_guard_v2":
+        if lot_blocked_ratio is None:
+            failed_checks.append("buy_lot_size_blocked_ratio_missing")
+        elif lot_blocked_ratio > _FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING:
+            failed_checks.append("buy_lot_size_blocked_ratio_too_high")
+    accepted = not failed_checks
+    return {
+        "accepted": bool(accepted),
+        "status": "formal_quality_guard_passed" if accepted else str(failed_checks[0]),
+        "reason": "formal_quality_guard_passed" if accepted else str(failed_checks[0]),
+        "failed_checks": list(failed_checks),
+        "thresholds": {
+            "rolling_20d_profitability_after_fee_min": float(_FORMAL_QUALITY_GUARD_ROLL20_FLOOR),
+            "profitability_after_fee_min": float(after_fee_floor),
+            "buy_fill_ratio_total_mean_min": float(fill_ratio_floor),
+            "buy_blocked_ratio_max": float(blocked_ratio_ceiling),
+            "buy_lot_size_blocked_ratio_max": (
+                float(_FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING)
+                if normalized_mode == "formal_quality_guard_v2"
+                else None
+            ),
+        },
+        "observed": {
+            "rolling_20d_profitability_after_fee": roll20,
+            "profitability_after_fee": profitability_after_fee,
+            "buy_fill_ratio_total_mean": fill_ratio,
+            "buy_blocked_ratio": blocked_ratio,
+            "buy_lot_size_blocked_ratio": lot_blocked_ratio,
+        },
+    }
+
+
+def _compute_execution_friction_penalty(
+    eval_metrics: dict[str, Any],
+    *,
+    fill_ratio_floor: float = _FORMAL_GATE_MARGIN_FILL_RATIO_FLOOR,
+    fill_ratio_penalty_scale: float = _FORMAL_GATE_MARGIN_FILL_RATIO_PENALTY_SCALE,
+    blocked_ratio_penalty_scale: float = _FORMAL_GATE_MARGIN_BLOCKED_RATIO_PENALTY_SCALE,
+    partial_fill_ratio_penalty_scale: float = 0.0,
+    lot_blocked_ratio_penalty_scale: float = 0.0,
+) -> tuple[float, dict[str, Any]]:
+    buy_diag = (
+        eval_metrics.get("buy_execution_diagnostics")
+        if isinstance(eval_metrics.get("buy_execution_diagnostics"), dict)
+        else {}
+    )
+    request_count = _safe_float_or_none(buy_diag.get("buy_request_count_mean"))
+    blocked_count = _safe_float_or_none(buy_diag.get("buy_zero_fill_count_mean"))
+    partial_fill_count = _safe_float_or_none(buy_diag.get("buy_partial_fill_count_mean"))
+    lot_blocked_count = _safe_float_or_none(buy_diag.get("buy_lot_size_blocked_count_mean"))
+    fill_ratio = _safe_float_or_none(buy_diag.get("buy_fill_ratio_total_mean"))
+    blocked_ratio = _safe_ratio(blocked_count, request_count)
+    partial_fill_ratio = _safe_ratio(partial_fill_count, request_count)
+    lot_blocked_ratio = _safe_ratio(lot_blocked_count, request_count)
+    low_fill_penalty = (
+        float((fill_ratio_floor - fill_ratio) * fill_ratio_penalty_scale)
+        if fill_ratio is not None and fill_ratio < fill_ratio_floor
+        else 0.0
+    )
+    blocked_penalty = (
+        float(blocked_ratio * blocked_ratio_penalty_scale)
+        if blocked_ratio is not None
+        else 0.0
+    )
+    partial_fill_penalty = (
+        float(partial_fill_ratio * partial_fill_ratio_penalty_scale)
+        if partial_fill_ratio is not None and partial_fill_ratio_penalty_scale > 0.0
+        else 0.0
+    )
+    lot_blocked_penalty = (
+        float(lot_blocked_ratio * lot_blocked_ratio_penalty_scale)
+        if lot_blocked_ratio is not None and lot_blocked_ratio_penalty_scale > 0.0
+        else 0.0
+    )
+    penalty = float(low_fill_penalty + blocked_penalty + partial_fill_penalty + lot_blocked_penalty)
+    return penalty, {
+        "buy_request_count_mean": request_count,
+        "buy_zero_fill_count_mean": blocked_count,
+        "buy_partial_fill_count_mean": partial_fill_count,
+        "buy_lot_size_blocked_count_mean": lot_blocked_count,
+        "buy_fill_ratio_total_mean": fill_ratio,
+        "blocked_ratio": blocked_ratio,
+        "partial_fill_ratio": partial_fill_ratio,
+        "lot_blocked_ratio": lot_blocked_ratio,
+        "fill_ratio_floor": float(fill_ratio_floor),
+        "fill_ratio_penalty_scale": float(fill_ratio_penalty_scale),
+        "blocked_ratio_penalty_scale": float(blocked_ratio_penalty_scale),
+        "partial_fill_ratio_penalty_scale": float(partial_fill_ratio_penalty_scale),
+        "lot_blocked_ratio_penalty_scale": float(lot_blocked_ratio_penalty_scale),
+        "low_fill_penalty": float(low_fill_penalty),
+        "blocked_penalty": float(blocked_penalty),
+        "partial_fill_penalty": float(partial_fill_penalty),
+        "lot_blocked_penalty": float(lot_blocked_penalty),
+        "total_penalty": penalty,
+    }
 
 
 def _secondary_acceptance_proxy_score(trial_record: dict[str, Any]) -> float:
@@ -573,10 +893,12 @@ def _extract_objective_snapshot(
         if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
         else {}
     )
+    holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
     eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
     normalized_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
     objective_value: Any = None
     objective_source = ""
+    objective_components: dict[str, Any] = {}
     if normalized_mode == "formal_anchor_v1":
         objective_value = challenger_summary.get("rolling_20d_profitability_after_fee_p50")
         objective_source = "manifest.metrics.compare.promotion_decision.challenger_compare_summary.rolling_20d_profitability_after_fee_p50"
@@ -646,6 +968,197 @@ def _extract_objective_snapshot(
         if not isinstance(objective_value, (int, float)):
             objective_value = promotion_decision.get("release_gate_score_delta")
             objective_source = "manifest.metrics.compare.promotion_decision.release_gate_score_delta"
+    elif normalized_mode in {
+        "formal_gate_margin_v1",
+        "formal_gate_margin_hold_v1",
+        "formal_gate_margin_hold_quality_v2",
+        "formal_gate_margin_hold_quality_v3",
+    }:
+        model_gate_breakdown = (
+            promotion_decision.get("model_gate_metric_breakdown")
+            if isinstance(promotion_decision.get("model_gate_metric_breakdown"), dict)
+            else {}
+        )
+        release_gate_breakdown = (
+            promotion_decision.get("release_gate_metric_breakdown")
+            if isinstance(promotion_decision.get("release_gate_metric_breakdown"), dict)
+            else {}
+        )
+        model_thresholds = (
+            model_gate_breakdown.get("thresholds")
+            if isinstance(model_gate_breakdown.get("thresholds"), dict)
+            else {}
+        )
+        release_thresholds = (
+            release_gate_breakdown.get("thresholds")
+            if isinstance(release_gate_breakdown.get("thresholds"), dict)
+            else {}
+        )
+        model_score = _safe_float_or_none(promotion_decision.get("model_gate_score"))
+        release_score = _safe_float_or_none(promotion_decision.get("release_gate_total_score"))
+        model_threshold = float(model_thresholds.get("challenger_total_score_min") or 60.0)
+        release_threshold = float(release_thresholds.get("challenger_total_score_min") or 60.0)
+        model_margin = (
+            float(model_score - model_threshold)
+            if model_score is not None
+            else None
+        )
+        release_margin = (
+            float(release_score - release_threshold)
+            if release_score is not None
+            else None
+        )
+        model_delta = _safe_float_or_none(promotion_decision.get("model_gate_score_delta"))
+        release_delta = _safe_float_or_none(promotion_decision.get("release_gate_score_delta"))
+        hard_failures = (
+            list(model_gate_breakdown.get("hard_failures") or [])
+            if isinstance(model_gate_breakdown.get("hard_failures"), list)
+            else []
+        )
+        quality_metrics = _resolve_formal_quality_metrics(
+            dict(challenger_summary or {}),
+            dict(eval_metrics or {}),
+        )
+        if normalized_mode == "formal_gate_margin_hold_quality_v2":
+            friction_penalty, friction_components = _compute_execution_friction_penalty(
+                dict(eval_metrics),
+                fill_ratio_floor=float(_FORMAL_GATE_MARGIN_V2_FILL_RATIO_FLOOR),
+                fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V2_FILL_RATIO_PENALTY_SCALE),
+                blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V2_BLOCKED_RATIO_PENALTY_SCALE),
+            )
+        elif normalized_mode == "formal_gate_margin_hold_quality_v3":
+            friction_penalty, friction_components = _compute_execution_friction_penalty(
+                dict(eval_metrics),
+                fill_ratio_floor=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR),
+                fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_PENALTY_SCALE),
+                blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_BLOCKED_RATIO_PENALTY_SCALE),
+                partial_fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_PARTIAL_FILL_RATIO_PENALTY_SCALE),
+                lot_blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_LOT_BLOCKED_RATIO_PENALTY_SCALE),
+            )
+        else:
+            friction_penalty, friction_components = _compute_execution_friction_penalty(dict(eval_metrics))
+        holding_penalty = 0.0
+        holding_penalty_components: dict[str, Any] = {}
+        if normalized_mode in {
+            "formal_gate_margin_hold_v1",
+            "formal_gate_margin_hold_quality_v2",
+            "formal_gate_margin_hold_quality_v3",
+        }:
+            holding_status = str(holding_alignment.get("status") or "")
+            holding_gap_days = _holding_alignment_gap_days(dict(holding_alignment))
+            if holding_status != "aligned":
+                if holding_gap_days != float("inf"):
+                    holding_penalty = (
+                        float(holding_gap_days) * _FORMAL_GATE_MARGIN_HOLDING_GAP_PENALTY_PER_DAY
+                    )
+                else:
+                    holding_penalty = float(_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY)
+            holding_penalty_components = {
+                "status": holding_status,
+                "gap_days": None if holding_gap_days == float("inf") else float(holding_gap_days),
+                "penalty": float(holding_penalty),
+            }
+        quality_penalty = 0.0
+        quality_penalty_components: dict[str, Any] = {}
+        if normalized_mode in {"formal_gate_margin_hold_quality_v2", "formal_gate_margin_hold_quality_v3"}:
+            recent_profitability = _safe_float_or_none(quality_metrics.get("rolling_20d_profitability_after_fee"))
+            profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+            risk_adjusted_return = _safe_float_or_none(quality_metrics.get("risk_adjusted_return"))
+            recent_profitability_floor = (
+                _FORMAL_GATE_MARGIN_V3_RECENT_PROFITABILITY_FLOOR
+                if normalized_mode == "formal_gate_margin_hold_quality_v3"
+                else _FORMAL_GATE_MARGIN_V2_RECENT_PROFITABILITY_FLOOR
+            )
+            recent_penalty_scale = (
+                _FORMAL_GATE_MARGIN_V3_RECENT_SHORTFALL_PENALTY_SCALE
+                if normalized_mode == "formal_gate_margin_hold_quality_v3"
+                else _FORMAL_GATE_MARGIN_V2_RECENT_SHORTFALL_PENALTY_SCALE
+            )
+            after_fee_floor = (
+                _FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR
+                if normalized_mode == "formal_gate_margin_hold_quality_v3"
+                else _FORMAL_GATE_MARGIN_V2_AFTER_FEE_FLOOR
+            )
+            after_fee_penalty_scale = (
+                _FORMAL_GATE_MARGIN_V3_AFTER_FEE_PENALTY_SCALE
+                if normalized_mode == "formal_gate_margin_hold_quality_v3"
+                else _FORMAL_GATE_MARGIN_V2_AFTER_FEE_PENALTY_SCALE
+            )
+            negative_rar_penalty_scale = (
+                _FORMAL_GATE_MARGIN_V3_NEGATIVE_RAR_PENALTY_SCALE
+                if normalized_mode == "formal_gate_margin_hold_quality_v3"
+                else _FORMAL_GATE_MARGIN_V2_NEGATIVE_RAR_PENALTY_SCALE
+            )
+            recent_shortfall_penalty = (
+                float((recent_profitability_floor - recent_profitability) * recent_penalty_scale)
+                if recent_profitability is not None and recent_profitability < recent_profitability_floor
+                else 0.0
+            )
+            after_fee_penalty = (
+                float((after_fee_floor - profitability_after_fee) * after_fee_penalty_scale)
+                if profitability_after_fee is not None and profitability_after_fee < after_fee_floor
+                else 0.0
+            )
+            negative_rar_penalty = (
+                float(abs(risk_adjusted_return) * negative_rar_penalty_scale)
+                if risk_adjusted_return is not None and risk_adjusted_return < 0.0
+                else 0.0
+            )
+            quality_penalty = float(recent_shortfall_penalty + after_fee_penalty + negative_rar_penalty)
+            quality_penalty_components = {
+                "rolling_20d_profitability_after_fee": recent_profitability,
+                "profitability_after_fee": profitability_after_fee,
+                "risk_adjusted_return": risk_adjusted_return,
+                "rolling_20d_shortfall_penalty": float(recent_shortfall_penalty),
+                "profitability_after_fee_penalty": float(after_fee_penalty),
+                "negative_risk_adjusted_return_penalty": float(negative_rar_penalty),
+                "total_penalty": float(quality_penalty),
+                "recent_profitability_floor": float(recent_profitability_floor),
+                "profitability_after_fee_floor": float(after_fee_floor),
+            }
+        if model_margin is not None and release_margin is not None:
+            objective_value = (
+                float(model_margin) * _FORMAL_GATE_MARGIN_MODEL_WEIGHT
+                + float(release_margin) * _FORMAL_GATE_MARGIN_RELEASE_WEIGHT
+            )
+            if model_delta is not None:
+                objective_value += float(model_delta) * _FORMAL_GATE_MARGIN_MODEL_DELTA_WEIGHT
+            if release_delta is not None:
+                objective_value += float(release_delta) * _FORMAL_GATE_MARGIN_RELEASE_DELTA_WEIGHT
+            if hard_failures:
+                objective_value -= float(len(hard_failures)) * _FORMAL_GATE_MARGIN_HARD_FAILURE_PENALTY
+            objective_value -= float(friction_penalty)
+            objective_value -= float(holding_penalty)
+            objective_value -= float(quality_penalty)
+            objective_source = (
+                "promotion_decision.model_gate_score/release_gate_total_score"
+                + {
+                    "formal_gate_margin_v1": "_with_friction_penalty",
+                    "formal_gate_margin_hold_v1": "_with_friction_and_holding_penalty",
+                    "formal_gate_margin_hold_quality_v2": "_with_friction_holding_and_absolute_quality_penalty",
+                    "formal_gate_margin_hold_quality_v3": "_with_execution_holding_and_absolute_quality_penalty",
+                }[normalized_mode]
+            )
+            objective_components = {
+                "model_margin": model_margin,
+                "release_margin": release_margin,
+                "model_gate_score": model_score,
+                "release_gate_total_score": release_score,
+                "model_threshold": model_threshold,
+                "release_threshold": release_threshold,
+                "model_gate_score_delta": model_delta,
+                "release_gate_score_delta": release_delta,
+                "hard_failures": list(hard_failures),
+                "execution_friction": dict(friction_components),
+                "quality_metrics": dict(quality_metrics),
+            }
+            if holding_penalty_components:
+                objective_components["holding_alignment"] = dict(holding_penalty_components)
+            if quality_penalty_components:
+                objective_components["formal_quality"] = dict(quality_penalty_components)
+        if not isinstance(objective_value, (int, float)):
+            objective_value = promotion_decision.get("release_gate_score_delta")
+            objective_source = "manifest.metrics.compare.promotion_decision.release_gate_score_delta"
     elif normalized_mode == "legacy_compare_score_v1":
         objective_value = compare.get("challenger_score")
         objective_source = "manifest.metrics.compare.challenger_score"
@@ -670,7 +1183,6 @@ def _extract_objective_snapshot(
         raise RuntimeError("objective_metric_missing")
 
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
-    holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
     drawdown_guard = _resolve_drawdown_guard(
         promotion_decision=dict(promotion_decision or {}),
         challenger_summary=dict(challenger_summary or {}),
@@ -684,6 +1196,10 @@ def _extract_objective_snapshot(
         secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
         holding_alignment=dict(holding_alignment),
         drawdown_guard=dict(drawdown_guard),
+        quality_metrics=_resolve_formal_quality_metrics(
+            dict(challenger_summary or {}),
+            dict(eval_metrics or {}),
+        ),
     )
     return {
         "objective_value": float(objective_value),
@@ -701,6 +1217,7 @@ def _extract_objective_snapshot(
         "holding_alignment": holding_alignment,
         "drawdown_guard": drawdown_guard,
         "secondary_acceptance": secondary_acceptance,
+        "objective_components": dict(objective_components),
     }
 
 
@@ -734,6 +1251,12 @@ def run_optuna_research_once(
 ) -> dict[str, Any]:
     config_payload = _load_optuna_config(config_path)
     param_target = _resolve_param_target(config_payload, section=section)
+    allowed_keys = _resolve_allowed_keys_for_section(
+        config_payload,
+        section=section,
+        allowed_keys=allowed_keys,
+        param_target=param_target,
+    )
     param_specs = _resolve_param_specs(
         config_payload,
         section=section,
@@ -904,6 +1427,7 @@ def run_optuna_research_once(
             "training_history_path": str(result.get("history_path") or ""),
             "holding_alignment": dict(snapshot.get("holding_alignment") or {}),
             "secondary_acceptance": dict(snapshot.get("secondary_acceptance") or {}),
+            "objective_components": dict(snapshot.get("objective_components") or {}),
             "runtime_dir": _normalize_path(trial_runtime_root),
         }
         trial_records.append(trial_record)
@@ -1113,12 +1637,12 @@ def main() -> int:
     parser.add_argument(
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
-        help="research-only objective 口径；当前默认 formal_delta_anchor_v1，legacy_compare_score_v1 保持旧 compare_score 读法",
+        help="research-only objective 口径；默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序",
     )
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 holding_band_guard_v1 仅按风格 band 验收",
+        help="research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 holding_band_guard_v1 仅按风格 band 验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 把 recent/after-fee/fill_ratio/lot_blocked 前置为研究预筛",
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")

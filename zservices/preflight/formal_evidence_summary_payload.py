@@ -976,7 +976,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "stable_contract_fields": {
                 "target_position": "compat_signal_field_pre_sizing_not_final_capital_decision",
-                "local_intended_target_position_before_position_sizing": "primary_learning_intent_successor_field_for_position_sizing",
+                "local_intended_target_position_before_position_sizing": "primary_local_learning_intent_field_for_position_sizing",
                 "action_hint": "stable_signal_action_contract_for_consumers",
             },
             "released_owner_modules": [
@@ -1437,7 +1437,9 @@ def _build_rl_responsibility_migration_progress_summary(
             "status": "active_terms_replace_ambiguous_downgrade_wording",
             "allowed_decisions": [
                 "rl_retains_output",
-                "successor_takes_output",
+                "replacement_strength_supplier_takes_output",
+                "independent_producer_shadow_takes_output",
+                "h3_independent_override_takes_output",
                 "shared_contract_keep",
                 "readonly_trace_keep",
                 "delete_or_stop_output",
@@ -1527,12 +1529,12 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 {
                     "field_group": "confidence_raw_strength_effective_selection_score",
-                    "decision": "successor_takes_output",
+                    "decision": "replacement_strength_supplier_takes_output",
                     "owner_now": "effective_scores_rank_based_strength_supplier",
                     "field_retention": "existing_signal_field_names_retained",
                     "delete_or_stop_output_allowed": False,
                     "behavior_change_allowed": False,
-                    "reason": "successor_supplies_strength_explanation_but_formal_consumers_still_read_existing_fields",
+                    "reason": "replacement_strength_supplier_supplies_strength_explanation_but_formal_consumers_still_read_existing_fields",
                 },
                 {
                     "field_group": "effective_scores",
@@ -1556,7 +1558,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 {
                     "field_group": "local_learning_intent_fields",
-                    "decision": "successor_takes_output",
+                    "decision": "independent_producer_shadow_takes_output",
                     "owner_now": "learning_intent_independent_producer_shadow_v1_behavior_source",
                     "field_retention": "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped",
                     "deletion_audit_status": "runtime_output_stop_completed_history_readout_support_stopped",
@@ -1588,7 +1590,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 {
                     "field_group": "held_keep_reduce_exit_add",
-                    "decision": "successor_takes_output",
+                    "decision": "h3_independent_override_takes_output",
                     "owner_now": "h3_independent_override",
                     "field_retention": "shared_contract_keep_no_behavior_delta",
                     "delete_or_stop_output_allowed": False,
@@ -1669,18 +1671,18 @@ def _build_rl_responsibility_migration_progress_summary(
             "legacy_fields": list(legacy_learning_intent_unsupported_fields),
             "decision": "retain_local_fields_for_compare_diagnostics_stop_legacy_fallback",
             "reason": "light_formal_boundary_keeps_local_fields_as_compare_diagnostic_inputs_not_formal_behavior_owner",
-            "successor_owner_available_now": True,
-            "successor_owner": "learning_intent_independent_producer_shadow_v1",
+            "current_behavior_source_available_now": True,
+            "current_behavior_source": "learning_intent_independent_producer_shadow_v1",
             "owner_now": "local_learning_intent_candidate_fields_compare_diagnostics_only",
             "legacy_field_policy": "unsupported_boundary_only_not_behavior_owner",
-            "learning_intent_successor_contract_review": {
-                "status": "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported",
+            "learning_intent_behavior_source_contract_review": {
+                "status": "released_behavior_source_independent_local_fields_primary_legacy_readout_unsupported",
                 "field_group": "local_learning_intent_fields",
                 "current_owner": "learning_intent_independent_producer_shadow_v1",
                 "current_field_role": "local_learning_intent_before_downstream_final_decision",
                 "primary_fields": list(local_learning_intent_outputs),
                 "legacy_fields": list(legacy_learning_intent_unsupported_fields),
-                "successor_contract_available_now": True,
+                "behavior_source_contract_available_now": True,
                 "candidate_successors_rejected_as_replacements": [
                     "position_sizing_final_target_position",
                     "policy_entry_score",
@@ -1708,8 +1710,8 @@ def _build_rl_responsibility_migration_progress_summary(
                     "not_applicable_local_learning_intent_fields_are_current_primary_contract"
                 ),
                 "feasibility_pre_review": {
-                    "status": "successor_contract_released_for_behavior_source",
-                    "decision": "use_learning_intent_successor_for_position_sizing_and_rebalance_scheduler_behavior_source",
+                    "status": "independent_producer_shadow_contract_released_for_behavior_source",
+                    "decision": "use_independent_producer_shadow_for_position_sizing_and_rebalance_scheduler_behavior_source",
                     "candidate_contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
                     "candidate_contract_status": "candidate_contract_not_released",
                     "recommended_minimal_candidate_owner": "rebalance_scheduler_intent_adapter_candidate_only",
@@ -1995,7 +1997,7 @@ def _build_rl_responsibility_migration_progress_summary(
                     ),
                 },
                 "required_before_any_output_stop_or_rename": [
-                    "learning_intent_successor_owner_named",
+                    "learning_intent_current_owner_named",
                     "producer_outputs_rl_local_intent_replacement_before_downstream_final_decision",
                     "position_sizing_rebalance_scheduler_policy_entry_training_review_consumers_migrated_in_same_change",
                     "downstream_final_decisions_do_not_feedback_to_rl_reward_observation_action_space_training_label",
@@ -2041,14 +2043,14 @@ def _build_rl_responsibility_migration_progress_summary(
             ),
         },
         "held_action_family_output_decision_review": {
-            "status": "successor_takes_output_fields_retained_no_behavior_delta",
+            "status": "h3_independent_override_output_fields_retained_no_behavior_delta",
             "fields": [
                 "held_keep",
                 "held_reduce",
                 "held_exit",
                 "held_add",
             ],
-            "decision": "successor_takes_output",
+            "decision": "h3_independent_override_takes_output",
             "owner_before": "rl_or_existing_adapter_held_mainline",
             "owner_after": "h3_independent_override",
             "field_retention_decision": "shared_contract_keep",
@@ -2107,7 +2109,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "decision": "shared_contract_keep_not_delete_or_stop",
             "target_position_current_role": "compat_signal_field_pre_sizing_not_final_capital_decision",
-            "local_intended_target_position_role": "primary_learning_intent_successor_field_for_position_sizing",
+            "local_intended_target_position_role": "primary_local_learning_intent_field_for_position_sizing",
             "action_hint_current_role": "runtime_row_hint_for_signal_action_mapping_not_final_order_decision",
             "signal_action_current_role": "stable_signal_action_mapped_from_runtime_action_hint",
             "field_retention_decision": "shared_contract_keep",
@@ -2163,7 +2165,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ),
         },
         "strength_explanation_field_owner_review": {
-            "status": "successor_takes_output_fields_retained",
+            "status": "replacement_strength_supplier_fields_retained",
             "fields": [
                 "confidence",
                 "raw_strength",
@@ -2179,7 +2181,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "existing_strength_field_names_retained": True,
             "rename_or_stop_output_allowed_now": False,
             "reason": "formal_signal_consumers_still_read_existing_strength_fields",
-            "decision": "successor_takes_output",
+            "decision": "replacement_strength_supplier_takes_output",
             "replacement_consumer_contract": {
                 "status": "released_owner_source_contract_existing_values_retained",
                 "contract_scope": "confidence_raw_strength_effective_selection_score_strength_explanation_only",
@@ -2710,7 +2712,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
             },
             "held_action_family": {
-                "migration_decision": "successor_takes_output_fields_retained_no_stop_or_rename",
+                "migration_decision": "h3_independent_override_output_fields_retained_no_stop_or_rename",
                 "successor_read_source": "held_main_decision_owner_h3_independent_override_and_h3_held_main_decision",
                 "applied_consumer_fields": [
                     "held_action_family_output_decision",
@@ -2781,7 +2783,7 @@ def _build_rl_responsibility_migration_progress_summary(
             ],
             "result": "no_current_delete_or_stop_output_candidate",
             "strength_explanation_fields": {
-                "decision": "successor_takes_output_but_keep_existing_fields",
+                "decision": "replacement_strength_supplier_takes_output_but_keep_existing_fields",
                 "owner_now": "effective_scores_rank_based_strength_supplier",
                 "stop_or_delete_allowed_now": False,
                 "rename_allowed_now": False,
@@ -2843,7 +2845,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 ),
             },
             "held_action_family_fields": {
-                "decision": "successor_takes_output_but_keep_existing_held_contract",
+                "decision": "h3_independent_override_takes_output_but_keep_existing_held_contract",
                 "owner_now": "h3_independent_override",
                 "stop_or_delete_allowed_now": False,
                 "rename_allowed_now": False,

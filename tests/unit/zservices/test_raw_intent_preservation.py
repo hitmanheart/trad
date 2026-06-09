@@ -84,6 +84,75 @@ def test_trading_policy_keeps_all_raw_buy_symbols_positive_under_normal_day_gros
         assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
 
 
+def test_trading_policy_turnover_buy_budget_cap_compresses_all_executable_upstream_buys_without_picking_symbols() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    class _Cfg:
+        max_position_size = 0.9
+        target_gross_exposure = 1.0
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_Cfg(),
+        signals={
+            "AAA": {"target_position": 0.20, "policy_entry_score": 0.95},
+            "BBB": {"target_position": 0.20, "policy_entry_score": 0.60},
+            "CCC": {"target_position": 0.20, "policy_entry_score": 0.30},
+        },
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={
+            "position_cap_4_state_read": {
+                "bucket_4_state": "normal",
+                "used_for_behavior": True,
+            }
+        },
+        portfolio={
+            "cash": 100000.0,
+            "total_value": 100000.0,
+            "positions": {},
+            "market_data": {
+                "AAA": {"close": 10.0, "last_price": 10.0},
+                "BBB": {"close": 10.0, "last_price": 10.0},
+                "CCC": {"close": 10.0, "last_price": 10.0},
+            },
+        },
+        shares_by_symbol={},
+        policy_config_override={
+            "schema_version": 1,
+            "policy_version": "test_policy",
+            "turnover_definition": "daily_turnover = trade_value / nav",
+            "risk_level_defaults": {
+                "low": {
+                    "target_cash_ratio": 0.0,
+                    "max_daily_turnover_buy": 0.30,
+                    "max_daily_turnover_sell": 1.0,
+                    "entry_delta_score": 0.0,
+                }
+            },
+            "idle_cash_deployment": {
+                "enabled": False,
+                "min_cash_ratio_above_target": 0.0,
+                "deployment_fraction": 1.0,
+                "max_daily_turnover_buy_cap": 0.30,
+                "min_cash_buffer_ratio": 0.0,
+                "max_daily_turnover_buy_cap_by_risk": {"low": 0.30},
+                "max_gross_exposure_by_risk": {"low": 1.0},
+            },
+        },
+    )
+
+    turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
+    capped_symbols = ((diag.get("effects") or {}).get("turnover_buy_budget_capped_symbols") or [])
+
+    assert set(adjusted.keys()) == {"AAA", "BBB", "CCC"}
+    assert capped_symbols == ["AAA", "BBB", "CCC"]
+    assert abs(float(turnover.get("buy_raw") or 0.0) - 0.60) < 1e-9
+    assert abs(float(turnover.get("buy") or 0.0) - 0.30) < 1e-9
+    for sym in ("AAA", "BBB", "CCC"):
+        assert abs(float((adjusted[sym] or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+        assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_turnover_buy_budget_cap"
+
+
 def test_position_sizing_formal_default_market_regime_mode_must_not_amplify_raw_target_from_shadow_candidate(
     tmp_path, monkeypatch
 ) -> None:

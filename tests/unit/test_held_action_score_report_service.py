@@ -322,7 +322,7 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
                     "signal_action": "sell",
                     "target_position": 0.0,
                     "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
-                    "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                    "strength_explanation_owner_status": "replacement_strength_supplier_fields_retained",
                     "strength_explanation_source": "effective_scores_rank_based",
                     "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
                     "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",

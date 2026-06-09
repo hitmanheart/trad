@@ -1,11 +1,11 @@
 '''
 文件路径: tests/zservices/trading/test_trading_policy_service.py
 文件名: test_trading_policy_service.py
-主要功能/职责: 验证 TradingPolicy 的赚钱语义基线：
+主要功能/职责: 验证 TradingPolicy 的 light formal 语义基线：
 - 不机械清仓：未入选持仓默认可 carry-forward，但显式 sell / target_position=0 必须被尊重
 - 买入表达默认保留：入场阈值只做 diagnostics，正式买入仍受预算/执行约束
-- 卖出稍宽松：卖出预算独立于买入
-- 规则版止盈分批卖：根据成本价与最新价下调目标仓位
+- 卖出稍宽松：卖出预算独立于买入，硬风控优先
+- 规则版止盈分批卖与 continuation 只保留 diagnostics/readback，不再直接改写正式 target
 '''
 
 from __future__ import annotations
@@ -97,6 +97,35 @@ def test_policy_carry_forward_holdings_and_entry_threshold_diagnostics_only() ->
     assert thr_behavior.get('candidate_reject_symbols') == ['CCC']
     assert int(effects.get('entry_rejected') or 0) == 0
     assert int(effects.get('entry_threshold_candidate_rejected') or 0) == 1
+
+
+def test_policy_non_default_team_plan_context_must_fail_closed_without_behavior_change() -> None:
+    cfg = _Cfg()
+
+    signals = {
+        'AAA': {'target_position': 0.2, 'team_score': 0.8},
+        'BBB': {'target_position': 0.1, 'team_score': 0.6},
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'medium'},
+        portfolio={'cash': 100000.0, 'total_value': 100000.0, 'positions': {}},
+        shares_by_symbol={},
+        plan_context='stable',
+    )
+
+    boundary = diag.get('formal_boundary') if isinstance(diag.get('formal_boundary'), dict) else {}
+
+    assert adjusted == signals
+    assert diag.get('status') == 'skipped'
+    assert diag.get('reason') == 'unsupported_plan_context_formal_boundary'
+    assert diag.get('no_behavior_change') is True
+    assert boundary.get('requested_plan_context') == 'stable'
+    assert boundary.get('effective_plan_context') == 'unsupported'
+    assert boundary.get('behavior_applied') is False
 
 
 def test_policy_carry_forward_without_exit_signal_uses_dedicated_override_reason() -> None:
@@ -356,6 +385,138 @@ def test_policy_explicit_zero_target_must_not_be_carried_forward() -> None:
 
     turnover = diag.get('effects', {}).get('turnover_estimated', {})
     assert float(turnover.get('sell_forced') or 0.0) >= 0.39
+
+
+def test_policy_explicit_sell_action_must_not_be_carried_forward_or_regrown() -> None:
+    cfg = _Cfg(max_position_size=0.6, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 30000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'DDD': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {'signal_action': 'sell', 'policy_entry_score': 0.90},
+        'DDD': {'target_position': 0.2, 'policy_entry_score': 0.95},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': True,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'DDD': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    aaa_target = (adjusted.get('AAA') or {}).get('target_position')
+    assert aaa_target is not None
+    assert float(aaa_target) == 0.0
+    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.2
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert effects.get('carry_forward_without_exit_signal_symbols') == []
+    assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
+    turnover = effects.get('turnover_estimated') if isinstance(effects.get('turnover_estimated'), dict) else {}
+    assert float(turnover.get('sell_forced') or 0.0) >= 0.39
+
+
+def test_policy_explicit_sell_action_with_stale_positive_target_keeps_upstream_exit_owner_readout() -> None:
+    cfg = _Cfg(max_position_size=0.6, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 30000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.4},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'DDD': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {'signal_action': 'sell', 'target_position': 0.4, 'policy_entry_score': 0.90},
+        'DDD': {'target_position': 0.2, 'policy_entry_score': 0.95},
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': True,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'DDD': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    aaa_target = (adjusted.get('AAA') or {}).get('target_position')
+    assert aaa_target is not None
+    assert float(aaa_target) == 0.0
+    assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.2
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert effects.get('carry_forward_without_exit_signal_symbols') == []
+    assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
 
 
 def test_policy_idle_cash_deployment_reports_no_upstream_buy_intent_when_only_carry_forward_exists() -> None:
@@ -2452,8 +2613,11 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
     assert 'continuation_shadow_v1' not in diag
     assert policy.get('business_strategy_version') == 'v3.2'
     assert '买入加速重定向到仓位管理' in str(policy.get('business_strategy_definition') or '')
-    assert policy.get('canonical_diagnostic_key') == 'continuation_policy_v1'
-    assert policy.get('legacy_diagnostic_key') == 'continuation_shadow_v1'
+    compat = policy.get('history_read_compatibility') or {}
+    assert compat.get('legacy_top_level_alias') == 'continuation_shadow_v1'
+    assert compat.get('legacy_top_level_alias_new_write_stopped') is True
+    assert compat.get('legacy_per_symbol_shadow_fields_retained') is True
+    assert compat.get('history_read_scope') == 'historical_plan_readback_only'
     assert policy.get('used_for_behavior') is False
     assert policy.get('no_behavior_change') is True
     assert policy.get('formal_use_allowed') is False

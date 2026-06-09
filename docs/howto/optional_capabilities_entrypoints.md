@@ -137,6 +137,32 @@
       - `holding_count_penalty_coef`
       - `risk_pressure_reward_scale`
     - 人话：这给“最小 recipe / holding 搜索”留了正式主链兼容插口，但默认行为仍是 PPO 超参搜索
+  - 当前仓库已预置一个低风险 schedule 搜索 section：`config/optuna_research_config.json::param_space.schedule_overrides_minimal_v1`
+    - 当前预置搜索键：
+      - `turnover_penalty_coef`
+      - `preferred_holding_count_min / max`
+      - `holding_count_penalty_coef`
+      - `risk_pressure_reward_scale`
+    - 人话：先修持仓节奏、执行摩擦和弱风格护栏，再放大 PPO 超参覆盖，通常比只盯前三个 PPO 键更贴近正式 challenger 成败
+  - 当前仓库也预置了一个更偏“去同质化”的 section：`config/optuna_research_config.json::param_space.schedule_overrides_diversify_v1`
+    - 在 minimal_v1 的基础上，再加：
+      - `fine_selection_priority_mode`
+      - `fine_selection_priority_ratio`
+      - `fine_selection_min_ordered_count`
+      - `fine_selection_backfill_shuffle`
+    - 人话：不改 observation / env 家族，只先利用现有 fine pool 优先级机制，把“候选前排分化”也纳入低风险搜索
+  - 若本轮已确认主 blocker 更接近 `execution friction + holding alignment + trader 分化`，推荐优先切到：`config/optuna_research_config.json::param_space.schedule_overrides_execution_focus_v1`
+    - 会优先开放：
+      - `turnover_penalty_coef`
+      - `invalid_action_penalty`
+      - `preferred_holding_count_min / max`
+      - `holding_count_penalty_coef`
+      - `risk_pressure_reward_scale`
+      - `fine_selection_priority_mode`
+      - `fine_selection_priority_ratio`
+      - `fine_selection_min_ordered_count`
+      - `fine_selection_backfill_shuffle`
+    - 人话：下一轮先搜“少卡单、少无效动作、持有节奏更像目标风格、4 条腿别太像”的旋钮，再把 PPO 放到次级确认
 - 什么时候不能用：
   - 不能直接改正式交易计划阈值
   - 不能直接影响资金、订单、仓位、晋级裁决
@@ -160,6 +186,8 @@
     - 若要做正式研究，应该显式抬高预算，不建议把默认小预算结果直接当可靠结论
   - 正式化 research 建议：
     - 预算尽量向正式训练默认值靠拢，再讨论结果根因，否则容易把“小预算噪声”误判成策略问题
+    - 当前 RL Optuna runner 的每个 trial 直接调用底层 `run_scheduled_trader_rl_training_job`；即使 `schedule_mode=formal`，trial 内也不会自动展开 `formal_repeat_runs`
+    - 人话：Optuna 这一步负责“更宽覆盖地找方向”，`cross-seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger，不要把单 trial 结果误读成已经完成跨 seed 复核
     - 一条可复用的高预算示例命令：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 365 --stage1-timesteps 800000 --stage2-timesteps 320000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_hb --json"`
     - 人话：先让训练量、股票池、评估轮次接近正式口径，再用更合适的参数空间去搜，之后再看“为什么赚钱/为什么不赚钱”才更有意义
@@ -196,6 +224,18 @@
 - 当前 objective / 结果解释：
   - 当前默认 `objective_mode=formal_delta_anchor_v1`
   - 当前默认 `secondary_acceptance_mode=holding_drawdown_guard_v1`
+  - 若本轮目标是“更贴近正式 champion replace 门禁”，可显式改用 `--objective-mode formal_gate_margin_v1`
+    - 读法：优先看 `model_gate_score - threshold` 与 `release_gate_total_score - threshold` 的综合 margin，再叠加轻量 `score_delta` 奖励，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分
+    - 人话：先让 Optuna 排序更接近“离正式上岗还差几分”，而不是只盯单一 20d delta
+  - 若本轮还要把 holding 风格对齐前置到排序，可显式改用 `--objective-mode formal_gate_margin_hold_v1`
+    - 读法：在 `formal_gate_margin_v1` 的基础上，再对 `holding_alignment` 的 gap days 做扣分；gap 越大，排序越靠后
+    - 人话：不再只靠 trial 结束后的二级验收兜底，而是更早把“风格明显不对”的 trial 往下压
+  - 若本轮还要把“recent/扣费后/RAR 的绝对质量”前置到 research 排序，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v2`
+    - 读法：在 `formal_gate_margin_hold_v1` 的基础上，再对 `rolling_20d_profitability_after_fee` 过低、`profitability_after_fee` 过低、`risk_adjusted_return` 为负的 trial 追加绝对质量扣分，并使用更强的执行摩擦罚分
+    - 人话：先把“正式 gate 分数还凑合，但近窗赚钱质量/扣费后质量/成交质量明显不行”的组合压下去
+  - 若本轮已确认“20d 偶尔能看，但 execution friction 与 holding 仍拖死 formal”，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v3`
+    - 读法：在 `formal_gate_margin_hold_quality_v2` 的基础上，继续读取 `buy_partial_fill_count_mean`、`buy_lot_size_blocked_count_mean`，把 `zero_fill / lot_size_blocked / partial_fill` 比例更早前置到排序，并进一步收紧扣费后质量短板罚分
+    - 人话：避免继续把“近窗看起来还行，但真实成交折损太重、扣费后还是不行”的 trial 送到前排
   - 该口径优先读：
     - `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
     - 若缺失，再回退 `challenger_compare_summary` 与 `incumbent_compare_summary` 的 `rolling_20d_profitability_after_fee_p50 / mean`
@@ -206,12 +246,19 @@
     - `holding_alignment.position_holding_days_p50 / mean`
     - `drawdown_guard.status / accepted / reason`
     - 人话：当前默认二级验收不再只看风格 band，还会额外要求回撤门通过，尽量把“收益还行但回撤更收敛”的 trial 提到前面
+  - 若本轮还要把 recent/扣费后/fill_ratio 也前置成 research 预筛，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v1`
+    - 当前 guard 会同时要求：holding 对齐、drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高
+    - 人话：先挡掉“近窗赚钱质量太差或成交打折太重”的组合，再去看剩余候选谁更像真正能进 formal challenger
+  - 若本轮要更早淘汰“明显不可能 formal”的坏行为，推荐显式改用 `--secondary-acceptance-mode formal_quality_guard_v2`
+    - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee`、`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean`，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
+    - 人话：先挡掉“扣费后仍明显亏、成交率太差、lot size 卡单太重、holding 还没对齐”的 trial，再谈后续 confirm 或 challenger
   - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
   - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名查 incumbent；若 metadata / manifest 里看到：
     - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
     - 人话：正式冠军是存在的，但和本轮训练签名不兼容，所以这次研究自动退回“兼容 fallback incumbent”做对照，不应误读成“正式冠军丢了”
   - 重要边界补充：
     - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
+    - 当前 Optuna trial 不会在内部自动消费 `formal_repeat_runs`；因此 `cross_seed=stable/unstable/insufficient_runs` 这类结论，仍应优先在后续 confirm / challenger 阶段确认
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
     - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
     - 若该轮 Optuna 还搜了 holding / reward 平铺旋钮，batch 目录还会补 `research_overrides_by_trader.json`；formal challenger 继续用同一个 `--algo-overrides-json` 入口也能识别这种 richer JSON

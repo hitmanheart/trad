@@ -225,8 +225,9 @@
   - default/team plan 会在 signals 的基础上应用 TradingPolicy（现金比例/最大换手/止损分级减仓等），并把证据与参数快照写入 diagnostics.trading_policy（facts-only，可回放、可审计）。
   - 2026-06-04 起，`entry_delta_score` / `entry_threshold_effective` 只保留 diagnostics/readback：正式 `apply_trading_policy` 仍会计算“按旧规则本会挡掉哪些新买入”，但不再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：入场门槛这条线先退回只读观察，不再由账户层替 RAW 二次决定“这只该不该买”。
   - 2026-06-04 起，`take_profit_ladder` 也只保留 diagnostics/readback：正式 `apply_trading_policy` 仍会记录“按旧规则本会对哪些浮盈持仓做统一减仓”，但不再据此改写 held winner 的正式 `target_position`。人话：统一账户层止盈分批卖这条线已经退回只读观察，不再默认替 RAW 提前卖赢家。
-  - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；人话：空仓时不要长期只买一点点，但仍受单票上限、风险权限、一手可执行性、现金缓冲和目标现金比例约束。
+  - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；它当前只允许放宽 `buy_cap_effective`，不得新增股票、不得挑票、不得把任何 symbol 的正式 `target_position` 抬到超过 upstream target。人话：空仓时不要长期只买一点点，但 formal 只能多给一点买入预算，不能借机自己变成第二个选股/加仓大脑。
   - 2026-05-11 起，`idle_cash_deployment` 同时承担防满仓安全线：`min_cash_buffer_ratio` 给所有风险档保留最低现金，`max_gross_exposure_by_risk` 给 low/medium/high 设置总仓位上限，`max_daily_turnover_buy_cap_by_risk.high` 限制高风险日的扩仓速度；人话：牛市可以加仓，但不能因为连续买入把账户自然推到接近满仓；熊市或高风险状态下即使有信号，也只能慢慢买。
+  - TradingPolicy 正式 apply 调用边界：当前只允许作用在 canonical `default/team` 正式计划与离线评估回放；非 `default/team` 调用必须 `fail-closed` 原样返回，不得把账户层裁剪误接到 per-trader/evidence-only 计划。若 `default/team` 当天一开始就没有 `team_signals`，主链会先直接输出 `status=no_signals`，不会把“无新信号”误读成账户层主动清仓。人话：当天没新计划动作，不等于账户层替 RAW 做了卖出判断。
   - 2026-05-11 起曾试过 `reserve_release_extra_gross_exposure_by_risk`：它会在低风险且买入信号质量很高时释放一小段现金缓冲；当前已退出正式行为路径，只保留 diagnostics/readback 兼容，不再改写正式 `target_exposure`。人话：最后 10% 现金的额外释放这条实验线已经退回研究态，正式计划现在只旁观留痕，不再默认上手加仓。
   - 2026-05-11 起曾试过 `exposure_entry_score_curve_by_risk`：它会对买入做“仓位越高、门槛越高”的阶梯控制；但自 2026-05-22 起已退出正式行为路径，当前只保留 diagnostics/readback 兼容，不再改写正式 `target_position`。人话：高仓位更严的买入门槛这条实验线已经退回研究态，正式计划现在只旁观留痕，不再默认上手调仓。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice` 允许只读记录 TradingPolicy 高置信市场事实 shadow 建议：只消费 `market_index_risk_facts` 里的原始多指数收益、回撤、波动、成交额分位聚合，不消费低置信 MarketEnv 语义标签；它只回答“如果未来让 TradingPolicy 看这些硬事实，可能建议提高现金、降低买入预算、提高高仓位买入门槛或限制总仓位”，不得改变当前 `target_position`、订单、仓位、RL 输入或 selector。人话：先让账户纪律多一张大盘硬事实体检表，但只旁观打分，不上手调仓。
@@ -238,9 +239,10 @@
   - 自 `2026-06-04` 起，这两个档位都只保留在 `diagnostics/readback`：它们可以回答“按旧专项行为，这只票是否像一个高质量续航候选”，但不再直接改变正式计划。
   - `strong_confirmed_continuation` 的当前业务意义是：如果未来要重新评估“放慢过早止盈/减仓”这条专项行为，它是优先复核的高置信候选档；`candidate_continuation_watch` 仍只保留为更弱的观察档。
   - 2026-05-15 只读统计复核（本地真实历史数据，20 个 structure windows，全市场 `108,988` 条样本）：`strong_confirmed_continuation` 命中 `1,223` 条，命中率约 `1.12%`，属于低频强过滤；5 日前瞻画像为 `avg_return=+5.05% / avg_max_drawdown=-3.64% / win_rate=66.34%`，显著优于非命中样本的 `+1.52% / -3.76% / 54.38%`。10 日画像为 `+3.17% / -6.95% / 55.58%`，收益优势收敛且回撤加深，因此当前证据只说明：若未来重启这条专项行为，优先候选应是 `strong-only -> take_profit slowdown`；它不支持自动加仓、显著延长持仓，也不支持当前正式直接接线。更贴近真实持仓语境的 `trader_hit` 子样本虽只有 `59` 条，但 5 日画像进一步提升到 `+9.18% / -4.12% / 72.88%`；当前仍只作为收敛版候选证据，不扩大正式行为范围。
-  允许输出 `hold_extension_policy_signal / take_profit_slowdown_policy_signal / continuation_policy_status / continuation_policy_tier / formal_behavior_eligible` 等读法字段；旧 `hold_extension_shadow / take_profit_slowdown_shadow / continuation_shadow_status / continuation_shadow_tier` 继续兼容保留。自 `2026-06-04` 起，顶层固定 `used_for_behavior=false / formal_use_allowed=false / formal_use_scope=diagnostic_only`；如需回答“按旧行为它本来能否正式生效”，可读每票 `candidate_formal_behavior_eligible / candidate_formal_behavior_scope`。人话：续航/止盈节奏这条线先保留候选证据，不再冒充当前正式已接线行为。
+  允许输出 `hold_extension_policy_signal / take_profit_slowdown_policy_signal / continuation_policy_status / continuation_policy_tier / formal_behavior_eligible` 等读法字段；旧 `hold_extension_shadow / take_profit_slowdown_shadow / continuation_shadow_status / continuation_shadow_tier` 继续兼容保留。自 `2026-06-04` 起，顶层固定 `used_for_behavior=false / formal_use_allowed=false / formal_use_scope=diagnostic_only`；新计划若需要提示历史兼容范围，只看 `history_read_compatibility`，不再继续双写旧顶层 key/schema 元信息；如需回答“按旧行为它本来能否正式生效”，可读每票 `candidate_formal_behavior_eligible / candidate_formal_behavior_scope`。人话：续航/止盈节奏这条线先保留候选证据，不再冒充当前正式已接线行为。
   - 2026-05-12 起，PositionSizing 正式默认单票仓位模式切到 `market_regime_position_overlay_v1`，用创业板指 `399006.SZ` 的 3/10/30/60 交易日收益确定风险 floor：默认 `30%`，`3日<=0 且 10日<=-3%` 时短期风险上限 `20%`，`30日<=-10% 或 60日<=-15%` 时极端风险上限 `15%`。2026-05-13 起，正式市场仓位口径升级为四档：`strong / normal / short_risk / extreme_risk`；四档采用 split-only 口径，风险 floor 若为 `short_risk / extreme_risk` 必须原样继承，风险 floor 若为 `normal` 才允许拆成 `strong / normal`，且 `strong` 的 cap 仍等同 `normal=30%`，不自动加仓。`market_regime_position_bucket_4_state / market_regime_position_cap_4_state` 是正式四档字段；旧 `market_regime_position_bucket / market_regime_position_cap` 从新计划产物中退役，不再写入。`market_regime_position_overlay_4state_candidate_v1` 退为历史/隔离兼容入口，不再代表另一套风险裁决；正式默认配置不得引用该 candidate；若正式主链误请求，当前会显式回退到 `market_regime_position_overlay_v1`。人话：项目正式说法改成四档，旧字段不再新写，但仓位安全线仍不变，避免因为改名把风险放松。
   - PositionSizing 当前正式职责进一步收口为 `cap / shrink / fail-closed`：它可以压低 raw 已给出的目标仓位，但不再因为 learning-intent successor 或 Bayes/Kelly 的强正证据把正式 `target_position` 往上放大。人话：仓位层现在只负责“别超”，不再负责“替你更激进”。
+  - RL serving 本地学习意图来源读法补充（2026-06-08）：正式 signal 里的 `local_intended_target_position_source / local_urgency_source / local_action_intent_source / learning_intent_behavior_source`，当前主读口统一收口到 `learning_intent_independent_producer_shadow_v1`；历史 `learning_intent_successor_v1` 只继续作为兼容旧计划和隔离候选模式名保留。人话：现在正式读到的本地学习意图，已经不再假装是 successor 直接接管，而是独立影子生产者提供的候选读口。
   - PositionSizing 读板补充（2026-06-04）：`diagnostics.position_sizing.formal_boundary` 现在固定回答 5 件事：`target_owner_effective=upstream_target_position`、`behavior_scope_effective=cap_shrink_fail_closed_only`、`successor_target_candidate_used_for_behavior=false`（当请求 successor 候选模式时）、`candidate_behavior_allowed`、`candidate_mode_blocked`。人话：就算页面上还能看到 successor/Bayes 这些候选名字，正式 target owner 仍是上游安全目标；若没有显式 research/compare 放行，Bayes 候选模式不会直接改正式 target。
   - Bayes/Kelly 当前保留为研究/对比链，不再静默接管正式仓位；若正式主链显式请求 `bayes_kelly / bayes_kelly_sizing_overlay_v0`，当前会 fail-closed 回到 `kelly_cap_only`。`market_regime_position_overlay_4state_candidate_v1` 也只允许隔离 compare/诊断请求；正式主链若误请求，会显式回退到 `market_regime_position_overlay_v1`。只有隔离 compare/诊断在显式打开 `position_sizing_candidate_behavior_allowed_override=true` 时，才允许这些 candidate 模式按各自设计进入真实候选行为。后续若要替换 `market_regime_position_overlay_v1`，必须在收益、最大回撤、闲置资金、换手、手续费/滑点上对比胜出。人话：当前先用历史隔离回放里更稳、更可解释的正式仓位规则上岗，Bayes/Kelly 继续考试，考赢再上。
   - RebalanceScheduler 当前正式默认主路径固定为 `static_urgency_v1(enforce)`；`learning_intent_successor_v1` 只留给隔离 compare/diagnostics。若正式主链误请求 successor，当前会显式回退到 `static_urgency_v1`；只有隔离研究/对照链显式打开 `rebalance_scheduler_candidate_behavior_allowed_override=true` 时，才允许 successor urgency 真正进入执行节奏。人话：正式层今天先推进多少，默认还是用稳定静态节奏；successor 继续在隔离考场里考试。
@@ -1092,9 +1094,10 @@
     - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免“悄悄降级你不知情”）
     - 持仓卖出必须来自显式卖出/减仓目标（如 `signal_action=sell` 或 `target_position=0`），不能只因为新买入计划出现就自动卖出未入选持仓。
     - `TradingPolicy` 不得把这类显式 `target_position=0` 又续持回正仓位；账户层允许 carry-forward 的仅限“上游当天没有给出退出目标”的旧持仓。
+    - 若上游已经显式给出退出语义（例如 `signal_action=sell`），即使同一行还残留旧的正仓 `target_position` 元数据，只要最终卖到 `0` 仍完全是在执行上游退出，`TradingPolicy` 也不应强行改成自己的 `policy_scope=global / override_reason`；人话：显式退出优先看“退出语义”，不要被同行旧 target 残值误导成账户层自己下的判断。
     - 若 `TradingPolicy` 只是因为“上游当天没有退出目标”而允许旧仓续持，`override_reason` 应读作 `trading_policy_hold_carry_forward_without_exit_signal`，不要误读成账户层主动看多加仓。
     - 若账户总暴露已经吃紧，而当天又有明确的新 raw 目标，missing-signal carry-forward 必须先给这些显式目标让路，不能长期占着仓位把新目标挤掉；人话：旧仓续持只是兼容桥，不是比当天新计划更高优先级。
-    - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此账户层暂时续持”的旧仓名单。
+    - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此系统按旧仓兼容桥暂时续持”的旧仓名单。
     - 若 `TradingPolicy` 是因为账户总仓位超过正式上限而裁剪目标，`override_reason` 应读作 `trading_policy_target_gross_exposure_cap`；人话：这是总暴露硬上限，不是账户层重新判断哪只票更看好。
     - 若 `TradingPolicy` 是因为当日买入/卖出换手预算不够而压缩执行，`override_reason` 应读作 `trading_policy_turnover_buy_budget_cap` / `trading_policy_turnover_sell_budget_cap`；人话：这是今天推进额度不够，不是上游方向判断被推翻。
     - 若 `TradingPolicy` 最终真的改了目标仓位，最终 `override_reason` 也必须由 `TradingPolicy` 自己改写成对应正式原因码，不能继续沿用上游旧原因；人话：最后是谁改了仓位，页面上就该显示谁的原因。
@@ -1168,8 +1171,28 @@
   - RL Optuna 结果读法：
     - 当前 runner 默认 `objective_mode=formal_delta_anchor_v1`；优先读 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
     - 若该主字段缺失，fallback 也会继续沿用正式 gate 的 `rolling_20d_profitability_after_fee_p50 -> rolling_20d_profitability_after_fee.mean` 读法，再不够才退到更弱口径；人话：research-only 搜索目标现在会尽量和正式晋级门看同一份 20d 费后收益事实
+    - 若本轮目标是“更贴近正式 champion replace 门禁”，可显式改用 `--objective-mode formal_gate_margin_v1`；它会综合 `model/release gate margin`、轻量 `score_delta`，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分
+    - 若本轮还要把 holding 风格对齐更早前置，可显式改用 `--objective-mode formal_gate_margin_hold_v1`；它会在 `formal_gate_margin_v1` 基础上，再按 `holding_alignment` 的 gap days 扣分，gap 越大排序越靠后
+    - 若本轮目标是“先筛掉 recent/扣费后/执行摩擦明显不行的组合”，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v2`
+      - 读法：在 `formal_gate_margin_hold_v1` 基础上，再对 `rolling_20d_profitability_after_fee` 过低、`profitability_after_fee` 过低、`risk_adjusted_return` 为负的 trial 追加绝对质量扣分
+      - 人话：不再只看“离 gate 差几分”，而是更早把“近窗不赚钱、扣费后明显发虚、风险收益比为负”的 trial 压下去
+    - 若本轮已确认主 blocker 更接近 `objective + execution friction + holding alignment`，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v3`
+      - 读法：在 `formal_gate_margin_hold_quality_v2` 基础上，继续把 `buy_partial_fill_count_mean`、`buy_lot_size_blocked_count_mean` 前置进 research 排序，并进一步收紧扣费后质量短板罚分
+      - 人话：避免继续把“20d 有时还行，但成交折损太重、扣费后仍亏、持有节奏还是不对”的 trial 送到前排
+    - 若下一轮要先搜 execution / holding / 分化旋钮，而不是继续主烧 PPO，可把 `--param-section` 切到 `schedule_overrides_execution_focus_v1`
+      - 会优先开放：`turnover_penalty_coef / invalid_action_penalty / preferred_holding_count_min / preferred_holding_count_max / holding_count_penalty_coef / risk_pressure_reward_scale / fine_selection_priority_mode / fine_selection_priority_ratio / fine_selection_min_ordered_count / fine_selection_backfill_shuffle`
+      - 人话：先搜“更少卡单、更少无效动作、更像目标 holding 风格、4 条腿别过度同质化”的旋钮，再把 PPO 放到次级确认
+    - 若本轮还要把“候选前排分化”一起纳入低风险搜索，可把 `--param-section` 切到 `schedule_overrides_diversify_v1`；它会在现有 holding / turnover 旋钮之外，再开放 `fine_selection_priority_mode / fine_selection_priority_ratio / fine_selection_min_ordered_count / fine_selection_backfill_shuffle`
     - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_drawdown_guard_v1`；若同一轮里存在“持仓风格对齐且回撤门通过”的 trial，会优先把它选成 `best_trial`
+    - 若你想把 recent/扣费后/fill_ratio 也前置成研究预筛，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v1`
+      - 当前 guard 会同时要求：holding 对齐、drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高
+      - 人话：先把“看起来像能上岗，但其实成交打折或近窗赚钱质量太差”的组合排在后面
+    - 若你想更早淘汰“明显不可能 formal”的 trial，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v2`
+      - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee`、`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean`，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
+      - 人话：先挡掉“扣费后仍明显亏、成交率太差、lot size 卡单太重、holding 还没对齐”的组合，再谈 confirm / challenger
     - 若你只想先看持仓风格，不想让 drawdown guard 参与二级验收，才显式改回 `--secondary-acceptance-mode holding_band_guard_v1`
+    - 当前 RL Optuna runner 的每个 trial 直接走底层单次 `run_scheduled_trader_rl_training_job`；即使 `schedule_mode=formal`，trial 内也不会自动展开 `formal_repeat_runs`
+    - 人话：Optuna 这一步负责“更宽覆盖地找方向”；`cross_seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger
     - `periodic_scratch_challenger` 现在默认不再把 `formal_repeat_runs` 强压成 `1`；若 base schedule 已配多次 repeat，会沿用它，避免 challenger 自己制造 `cross_seed=insufficient_runs`
     - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
     - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示“当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent”

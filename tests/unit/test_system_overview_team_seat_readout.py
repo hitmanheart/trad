@@ -285,6 +285,46 @@ def test_extract_team_seat_readout_from_offline_eval_missing_returns_none() -> N
     assert _extract_team_seat_readout_from_offline_eval({"inputs": {}}) is None
 
 
+def test_extract_team_seat_readout_from_offline_eval_keeps_prefilled_override_summary_line() -> None:
+    payload = {
+        "inputs": {
+            "trader_evidence_window_end": {
+                "default": {
+                    "seat_state_snapshot_summary": {
+                        "as_of_date": "2026-03-07",
+                        "seat_count": 4,
+                        "source_versions": {"budget_version": "team_seat_budget_v1"},
+                    }
+                }
+            },
+            "plan_diagnostics_window_end": {
+                "by_trader": {
+                    "default": {
+                        "diagnostics": {
+                            "team_seat_budget_summary": {
+                                "seat_count": 4,
+                            },
+                            "order_policy_scope_summary": {
+                                "seat_count": 1,
+                                "global_count": 1,
+                                "missing_count": 0,
+                                "override_reason_counts": {"industry_crowding": 1},
+                                "override_reason_counts_human": {"行业过于集中": 1},
+                                "override_reason_summary_line": "行业过于集中=1",
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    out = _extract_team_seat_readout_from_offline_eval(payload)
+    assert isinstance(out, dict)
+    order_scope = out.get("order_policy_scope_summary") if isinstance(out.get("order_policy_scope_summary"), dict) else {}
+    assert str(order_scope.get("override_reason_summary_line") or "") == "行业过于集中=1"
+
+
 @pytest.mark.parametrize(
     "trader_key,expected_label",
     [

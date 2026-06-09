@@ -1201,7 +1201,7 @@ class PromotionReviewPage(ZBasePage):
                 st.caption("证据来源：" + evidence_status_line)
             order_policy_scope_summary = team_review.get("order_policy_scope_summary") if isinstance(team_review.get("order_policy_scope_summary"), dict) else {}
             if order_policy_scope_summary:
-                st.caption("这块补充回答：今天下单到底主要是 Trader 自主，还是被全局护栏/覆盖改过。")
+                st.caption("这块补充回答：今天下单到底主要是席位自主，还是被全局护栏/覆盖改过。")
                 bits = [
                     f"席位自主(seat)={int(order_policy_scope_summary.get('seat_count') or 0)}",
                     f"全局覆盖(global)={int(order_policy_scope_summary.get('global_count') or 0)}",

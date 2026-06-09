@@ -16,6 +16,8 @@ import json
 import math
 import os
 import shutil
+import subprocess
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -63,6 +65,21 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return payload if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
+
+
+def _plan_root_covers_days(*, plan_root: Path, required_days: list[str]) -> bool:
+    required = [str(day).strip() for day in required_days if str(day).strip()]
+    if not required:
+        return False
+    available = set(_list_plan_days_iso_cached(plan_root.as_posix()))
+    return all(day in available for day in required)
+
+
+def _snapshot_history_covers_days(*, snapshot_root: Path, required_days: list[str]) -> bool:
+    required = [str(day).strip() for day in required_days if str(day).strip()]
+    if not required:
+        return False
+    return all((snapshot_root / f"{day}_account_snapshot.json").exists() for day in required)
 
 
 def _sha1_12(payload: dict[str, Any]) -> str:
@@ -165,6 +182,10 @@ def _resolve_existing_stage_plan_root(*, sandbox_root: Path, stage_label: str) -
         raise RuntimeError(f"{stage_label}_generated_plan_root_ambiguous")
 
     raise RuntimeError(f"{stage_label}_generated_plan_root_missing")
+
+
+def _build_expected_research_account_root(*, sandbox_root: Path, initial_cash: float, fp_sha12: str) -> Path:
+    return sandbox_root / "_research_accounts" / f"cash_{int(round(float(initial_cash)))}_{str(fp_sha12)}"
 
 
 @lru_cache(maxsize=64)
@@ -1081,6 +1102,160 @@ def _merge_generated_plan_days(*, source_root: Path, target_root: Path) -> None:
                 shutil.copy2(item, dst)
 
 
+def _prepare_segment_state_dir(*, sandbox_root: Path, stage_label: str) -> Path:
+    return sandbox_root / stage_label / "prepare_segments"
+
+
+def _prepare_segment_report_path(*, sandbox_root: Path, stage_label: str, segment_index: int) -> Path:
+    return _prepare_segment_state_dir(sandbox_root=sandbox_root, stage_label=stage_label) / (
+        f"segment_{segment_index:03d}.json"
+    )
+
+
+def _prepare_segment_payload_path(*, sandbox_root: Path, stage_label: str, segment_index: int) -> Path:
+    return _prepare_segment_state_dir(sandbox_root=sandbox_root, stage_label=stage_label) / (
+        f"segment_{segment_index:03d}_payload.json"
+    )
+
+
+def _prepare_segment_stdout_path(*, sandbox_root: Path, stage_label: str, segment_index: int) -> Path:
+    return _prepare_segment_state_dir(sandbox_root=sandbox_root, stage_label=stage_label) / (
+        f"segment_{segment_index:03d}_stdout.log"
+    )
+
+
+def _prepare_segment_stderr_path(*, sandbox_root: Path, stage_label: str, segment_index: int) -> Path:
+    return _prepare_segment_state_dir(sandbox_root=sandbox_root, stage_label=stage_label) / (
+        f"segment_{segment_index:03d}_stderr.log"
+    )
+
+
+def _try_resolve_existing_segment_plan_root(*, segment_base_root: Path, chunk_days: list[str]) -> Path | None:
+    if _plan_root_covers_days(plan_root=segment_base_root, required_days=chunk_days):
+        return segment_base_root
+    if not segment_base_root.exists():
+        return None
+    candidates: list[tuple[float, Path]] = []
+    for path in sorted([item for item in segment_base_root.iterdir() if item.is_dir()]):
+        if not _plan_root_covers_days(plan_root=path, required_days=chunk_days):
+            continue
+        try:
+            mtime = float(path.stat().st_mtime)
+        except OSError:
+            mtime = 0.0
+        candidates.append((mtime, path))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda row: (row[0], row[1].as_posix()))
+    return candidates[-1][1]
+
+
+def _load_reusable_prepare_segment_report(
+    *,
+    report_path: Path,
+    chunk_days: list[str],
+) -> dict[str, Any] | None:
+    report = _try_read_json_dict(report_path)
+    if not isinstance(report, dict) or not report:
+        return None
+    try:
+        effective_plan_root = _extract_effective_plan_root(report)
+    except RuntimeError:
+        return None
+    if not _plan_root_covers_days(plan_root=effective_plan_root, required_days=chunk_days):
+        return None
+    return report
+
+
+_PREPARE_SEGMENT_SUBPROCESS_CODE = """
+import json
+import logging
+import sys
+from pathlib import Path
+
+from zservices.trading.production_aligned_replay_service import generate_production_aligned_replay_report
+
+for logger_name in (
+    "trad_data.sources.local.local_loader",
+    "risk_manager",
+    "zservices.trading.calendar_service",
+):
+    logging.getLogger(logger_name).setLevel(logging.WARNING)
+
+payload_path = Path(sys.argv[1])
+report_path = Path(sys.argv[2])
+payload = json.loads(payload_path.read_text(encoding="utf-8"))
+report = generate_production_aligned_replay_report(**payload)
+report_path.parent.mkdir(parents=True, exist_ok=True)
+report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+raise SystemExit(0 if str(report.get("status") or "").strip().lower() not in {"error"} else 2)
+""".strip()
+
+
+def _run_prepare_segment_subprocess(
+    *,
+    sandbox_root: Path,
+    stage_label: str,
+    segment_index: int,
+    segment_kwargs: dict[str, Any],
+) -> dict[str, Any]:
+    payload_path = _prepare_segment_payload_path(
+        sandbox_root=sandbox_root,
+        stage_label=stage_label,
+        segment_index=segment_index,
+    )
+    report_path = _prepare_segment_report_path(
+        sandbox_root=sandbox_root,
+        stage_label=stage_label,
+        segment_index=segment_index,
+    )
+    stdout_path = _prepare_segment_stdout_path(
+        sandbox_root=sandbox_root,
+        stage_label=stage_label,
+        segment_index=segment_index,
+    )
+    stderr_path = _prepare_segment_stderr_path(
+        sandbox_root=sandbox_root,
+        stage_label=stage_label,
+        segment_index=segment_index,
+    )
+    _safe_write_json(payload_path, segment_kwargs)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _PREPARE_SEGMENT_SUBPROCESS_CODE,
+            payload_path.as_posix(),
+            report_path.as_posix(),
+        ],
+        cwd=Path.cwd(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    stdout_text = completed.stdout or ""
+    stderr_text = completed.stderr or ""
+    if stdout_text:
+        stdout_path.write_text(stdout_text, encoding="utf-8")
+    if stderr_text:
+        stderr_path.write_text(stderr_text, encoding="utf-8")
+    report = _try_read_json_dict(report_path)
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "prepare_segment_subprocess_failed:"
+            f"stage={stage_label}:seg={segment_index:03d}:rc={completed.returncode}:"
+            f"report={report_path.as_posix()}:stderr={stderr_path.as_posix()}"
+        )
+    if not isinstance(report, dict) or not report:
+        raise RuntimeError(
+            "prepare_segment_subprocess_report_missing:"
+            f"stage={stage_label}:seg={segment_index:03d}:report={report_path.as_posix()}"
+        )
+    return report
+
+
 def _run_prepare_only_replay_segments(
     *,
     stage_label: str,
@@ -1089,13 +1264,15 @@ def _run_prepare_only_replay_segments(
     segment_mode: str,
     segment_plan_day_limit: int,
     replay_kwargs: dict[str, Any],
+    segment_execution_mode: str = "inprocess",
+    reuse_existing_segments: bool = False,
 ) -> dict[str, Any]:
     chunks = _split_plan_day_chunks(
         trading_days=list(trading_days),
         segment_mode=str(segment_mode),
         segment_plan_day_limit=int(segment_plan_day_limit),
     )
-    if len(chunks) <= 1:
+    if len(chunks) <= 1 and str(segment_execution_mode).strip().lower() != "subprocess":
         return generate_production_aligned_replay_report(**replay_kwargs)
 
     merged_plan_root = sandbox_root / stage_label / "prepared_plans"
@@ -1118,7 +1295,40 @@ def _run_prepare_only_replay_segments(
         if runtime_channel:
             segment_kwargs["runtime_channel"] = f"{runtime_channel}_s{segment_index:03d}"[:64]
 
-        report = generate_production_aligned_replay_report(**segment_kwargs)
+        segment_base_root = sandbox_root / stage_label / "segment_generated_plans" / f"segment_{segment_index:03d}"
+        report_path = _prepare_segment_report_path(
+            sandbox_root=sandbox_root,
+            stage_label=stage_label,
+            segment_index=segment_index,
+        )
+        report: dict[str, Any] | None = None
+        reused_existing_segment = False
+        if reuse_existing_segments:
+            report = _load_reusable_prepare_segment_report(report_path=report_path, chunk_days=chunk_days)
+            if report is None:
+                existing_root = _try_resolve_existing_segment_plan_root(
+                    segment_base_root=segment_base_root,
+                    chunk_days=chunk_days,
+                )
+                if existing_root is not None:
+                    report = {
+                        "status": "prepare_only",
+                        "reason": "prepare_only_segment_reused_from_existing_plan_root",
+                        "results": {"effective_plan_root": existing_root.as_posix()},
+                    }
+            if report is not None:
+                reused_existing_segment = True
+        if report is None:
+            if str(segment_execution_mode).strip().lower() == "subprocess":
+                report = _run_prepare_segment_subprocess(
+                    sandbox_root=sandbox_root,
+                    stage_label=stage_label,
+                    segment_index=segment_index,
+                    segment_kwargs=segment_kwargs,
+                )
+            else:
+                report = generate_production_aligned_replay_report(**segment_kwargs)
+                _safe_write_json(report_path, report)
         _ensure_replay_prepare_ready(report=report, stage=f"{stage_label}_seg{segment_index:03d}")
         effective_plan_root = _extract_effective_plan_root(report)
         _merge_generated_plan_days(source_root=effective_plan_root, target_root=merged_plan_root)
@@ -1131,6 +1341,12 @@ def _run_prepare_only_replay_segments(
                 "status": str(report.get("status") or ""),
                 "reason": str(report.get("reason") or ""),
                 "effective_plan_root": effective_plan_root.as_posix(),
+                "execution_mode": (
+                    "reused"
+                    if reused_existing_segment
+                    else str(segment_execution_mode).strip().lower()
+                ),
+                "reused_existing_segment": bool(reused_existing_segment),
             }
         )
 
@@ -1144,6 +1360,8 @@ def _run_prepare_only_replay_segments(
                 "stage_label": str(stage_label),
                 "segment_mode": str(segment_mode),
                 "segment_plan_day_limit": int(segment_plan_day_limit),
+                "segment_execution_mode": str(segment_execution_mode).strip().lower(),
+                "reuse_existing_segments": bool(reuse_existing_segments),
                 "segment_count": int(len(segment_reports)),
                 "segments": segment_reports,
             },
@@ -1576,6 +1794,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=0,
         help="round1/round2 prepare_only 每段最多包含多少个交易日；0 表示仅按分段模式切块",
     )
+    parser.add_argument(
+        "--prepare-segment-execution-mode",
+        default="subprocess",
+        choices=["inprocess", "subprocess"],
+        help="round1/round2 prepare_only 分段执行方式；默认子进程隔离，避免长进程累积内存",
+    )
     parser.add_argument("--initial-cash", type=float, default=100000.0, help="研究链初始资金")
     parser.add_argument(
         "--frozen-raw-root",
@@ -1585,8 +1809,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--resume-mode",
         default="none",
-        choices=["none", "compare_only"],
-        help="失败后续跑模式；compare_only 复用已有 round1/round2 产物，只重跑 raw adapter + compare",
+        choices=["none", "compare_only", "continue_partial"],
+        help=(
+            "失败后续跑模式；compare_only 只重跑 raw adapter + compare；"
+            "continue_partial 会尽量复用已有 research/round1/paper/snapshot/已完成 segment，"
+            "并从未完成 prepare 段继续"
+        ),
     )
     parser.add_argument("--request-source", default="cli:raw_intent_vs_formal_long_window_compare", help="请求来源标签")
     return parser
@@ -1696,6 +1924,7 @@ def main(argv: list[str] | None = None) -> int:
             "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
             "prepare_segment_mode": str(args.prepare_segment_mode),
             "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+            "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
             "request_source": str(args.request_source),
             "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
         },
@@ -1708,6 +1937,8 @@ def main(argv: list[str] | None = None) -> int:
         round1_paper_path = sandbox_root / "round1" / "paper_trading_last.json"
         round2_snapshot_root = sandbox_root / "round2" / "accounting" / "account_snapshot_history"
         round2_snapshot_root.parent.mkdir(parents=True, exist_ok=True)
+        prepare_segment_execution_mode = str(args.prepare_segment_execution_mode).strip().lower()
+        continue_partial_resume = resume_mode == "continue_partial"
         if resume_mode == "compare_only":
             _persist_runtime_state(
                 runtime_status_path=runtime_status_path,
@@ -1749,119 +1980,202 @@ def main(argv: list[str] | None = None) -> int:
                 },
             }
         else:
-            _persist_runtime_state(
-                runtime_status_path=runtime_status_path,
-                runtime_state=runtime_state,
-                updates={"phase": "build_research_accounts"},
-            )
-            research_accounts = _build_research_account_snapshots(
-                days=list(snapshot_days),
+            expected_research_account_root = _build_expected_research_account_root(
+                sandbox_root=sandbox_root,
                 initial_cash=float(args.initial_cash),
                 fp_sha12=str(fp_sha12),
-                base_dir=sandbox_root / "_research_accounts",
             )
+            if continue_partial_resume and _snapshot_history_covers_days(
+                snapshot_root=expected_research_account_root / "account_snapshot_history",
+                required_days=list(snapshot_days),
+            ):
+                research_accounts = {
+                    "status": "reused",
+                    "reason": "resume_continue_partial",
+                    "account_snapshot_root": expected_research_account_root.as_posix(),
+                    "facts_only": True,
+                }
+            else:
+                _persist_runtime_state(
+                    runtime_status_path=runtime_status_path,
+                    runtime_state=runtime_state,
+                    updates={"phase": "build_research_accounts"},
+                )
+                research_accounts = _build_research_account_snapshots(
+                    days=list(snapshot_days),
+                    initial_cash=float(args.initial_cash),
+                    fp_sha12=str(fp_sha12),
+                    base_dir=sandbox_root / "_research_accounts",
+                )
             research_account_root = str(research_accounts.get("account_snapshot_root") or "").strip()
             if not research_account_root:
                 raise RuntimeError("research_account_snapshot_root_missing")
 
-            _persist_runtime_state(
-                runtime_status_path=runtime_status_path,
-                runtime_state=runtime_state,
-                updates={"phase": "round1_prepare"},
-            )
-            round1 = _run_prepare_only_replay_segments(
-                stage_label="round1",
-                sandbox_root=sandbox_root,
-                trading_days=list(trading_days),
-                segment_mode=str(args.prepare_segment_mode),
-                segment_plan_day_limit=int(args.prepare_segment_plan_days),
-                replay_kwargs={
-                    "start_date": str(args.start_date),
-                    "end_date": str(args.end_date),
-                    "trader_types": list(trader_types),
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "plan_root": "reports/trader_plans",
-                    "snapshot_root": str(snapshot_root),
-                    "account_snapshot_root": research_account_root,
-                    "generated_plan_root_base": str(sandbox_root / "round1" / "generated_plans"),
-                    "prepare_only": True,
-                    "write_reports": False,
-                    "write_last": False,
-                    "write_history": False,
-                    "runtime_channel": f"{trace_id}_r1",
-                    "request_source": str(args.request_source),
-                    "trace_id": f"{trace_id}__round1",
-                    "alignment_mode": "formal-current",
-                },
-            )
-            _ensure_replay_prepare_ready(report=round1, stage="round1")
-            round1_plan_root = _extract_effective_plan_root(round1)
+            existing_round1_root: Path | None = None
+            if continue_partial_resume and (sandbox_root / "round1").exists():
+                try:
+                    candidate_round1_root = _resolve_existing_stage_plan_root(
+                        sandbox_root=sandbox_root,
+                        stage_label="round1",
+                    )
+                except RuntimeError:
+                    candidate_round1_root = None
+                if candidate_round1_root is not None and _plan_root_covers_days(
+                    plan_root=candidate_round1_root,
+                    required_days=list(trading_days),
+                ):
+                    existing_round1_root = candidate_round1_root
 
-            _persist_runtime_state(
-                runtime_status_path=runtime_status_path,
-                runtime_state=runtime_state,
-                updates={"phase": "round1_paper"},
-            )
-            round1_paper = generate_paper_trading_last_report(
-                plan_root=str(round1_plan_root),
-                trader_type="default",
-                window_end=str(args.end_date),
-                horizon=horizon,
-                retention_days=9999,
-                apply_epoch_reset=False,
-                available_plan_days=list(_list_plan_days_iso_cached(round1_plan_root.as_posix())),
-                write=False,
-            )
-            _safe_write_json(round1_paper_path, round1_paper if isinstance(round1_paper, dict) else {"status": "error"})
+            if existing_round1_root is not None:
+                round1 = {
+                    "status": "reused",
+                    "reason": "resume_continue_partial",
+                    "results": {"effective_plan_root": existing_round1_root.as_posix()},
+                }
+                round1_plan_root = existing_round1_root
+            else:
+                _persist_runtime_state(
+                    runtime_status_path=runtime_status_path,
+                    runtime_state=runtime_state,
+                    updates={"phase": "round1_prepare"},
+                )
+                round1 = _run_prepare_only_replay_segments(
+                    stage_label="round1",
+                    sandbox_root=sandbox_root,
+                    trading_days=list(trading_days),
+                    segment_mode=str(args.prepare_segment_mode),
+                    segment_plan_day_limit=int(args.prepare_segment_plan_days),
+                    segment_execution_mode=prepare_segment_execution_mode,
+                    reuse_existing_segments=bool(continue_partial_resume),
+                    replay_kwargs={
+                        "start_date": str(args.start_date),
+                        "end_date": str(args.end_date),
+                        "trader_types": list(trader_types),
+                        "replay_mode": "rebuild_all_with_current_incumbents",
+                        "window_sampling": "latest_only",
+                        "plan_root": "reports/trader_plans",
+                        "snapshot_root": str(snapshot_root),
+                        "account_snapshot_root": research_account_root,
+                        "generated_plan_root_base": str(sandbox_root / "round1" / "generated_plans"),
+                        "prepare_only": True,
+                        "write_reports": False,
+                        "write_last": False,
+                        "write_history": False,
+                        "runtime_channel": f"{trace_id}_r1",
+                        "request_source": str(args.request_source),
+                        "trace_id": f"{trace_id}__round1",
+                        "alignment_mode": "formal-current",
+                    },
+                )
+                _ensure_replay_prepare_ready(report=round1, stage="round1")
+                round1_plan_root = _extract_effective_plan_root(round1)
 
-            _persist_runtime_state(
-                runtime_status_path=runtime_status_path,
-                runtime_state=runtime_state,
-                updates={"phase": "round2_snapshot_build"},
-            )
-            round2_snapshot_build = build_isolated_account_snapshots_from_portfolio_history(
-                portfolio_history=_extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {}),
-                order_history=_extract_order_history(round1_paper if isinstance(round1_paper, dict) else {}),
+            round1_paper = _try_read_json_dict(round1_paper_path) if continue_partial_resume else None
+            if not isinstance(round1_paper, dict) or not round1_paper:
+                _persist_runtime_state(
+                    runtime_status_path=runtime_status_path,
+                    runtime_state=runtime_state,
+                    updates={"phase": "round1_paper"},
+                )
+                round1_paper = generate_paper_trading_last_report(
+                    plan_root=str(round1_plan_root),
+                    trader_type="default",
+                    window_end=str(args.end_date),
+                    horizon=horizon,
+                    retention_days=9999,
+                    apply_epoch_reset=False,
+                    available_plan_days=list(_list_plan_days_iso_cached(round1_plan_root.as_posix())),
+                    write=False,
+                )
+                _safe_write_json(
+                    round1_paper_path,
+                    round1_paper if isinstance(round1_paper, dict) else {"status": "error"},
+                )
+
+            snapshot_days_required = list(trading_days[:-1]) if len(trading_days) > 1 else list(trading_days)
+            if continue_partial_resume and _snapshot_history_covers_days(
                 snapshot_root=round2_snapshot_root,
-                trace_id=trace_id,
-                paper_payload_path=round1_paper_path.as_posix(),
-                owner_trader="default",
-            )
+                required_days=snapshot_days_required,
+            ):
+                round2_snapshot_build = {
+                    "status": "reused",
+                    "reason": "resume_continue_partial",
+                    "snapshot_root": round2_snapshot_root.as_posix(),
+                    "facts_only": True,
+                }
+            else:
+                _persist_runtime_state(
+                    runtime_status_path=runtime_status_path,
+                    runtime_state=runtime_state,
+                    updates={"phase": "round2_snapshot_build"},
+                )
+                round2_snapshot_build = build_isolated_account_snapshots_from_portfolio_history(
+                    portfolio_history=_extract_portfolio_history(round1_paper if isinstance(round1_paper, dict) else {}),
+                    order_history=_extract_order_history(round1_paper if isinstance(round1_paper, dict) else {}),
+                    snapshot_root=round2_snapshot_root,
+                    trace_id=trace_id,
+                    paper_payload_path=round1_paper_path.as_posix(),
+                    owner_trader="default",
+                )
 
-            _persist_runtime_state(
-                runtime_status_path=runtime_status_path,
-                runtime_state=runtime_state,
-                updates={"phase": "round2_prepare"},
-            )
-            round2 = _run_prepare_only_replay_segments(
-                stage_label="round2",
-                sandbox_root=sandbox_root,
-                trading_days=list(trading_days),
-                segment_mode=str(args.prepare_segment_mode),
-                segment_plan_day_limit=int(args.prepare_segment_plan_days),
-                replay_kwargs={
-                    "start_date": str(args.start_date),
-                    "end_date": str(args.end_date),
-                    "trader_types": list(trader_types),
-                    "replay_mode": "rebuild_all_with_current_incumbents",
-                    "window_sampling": "latest_only",
-                    "plan_root": "reports/trader_plans",
-                    "snapshot_root": str(snapshot_root),
-                    "account_snapshot_root": str(round2_snapshot_root),
-                    "generated_plan_root_base": str(sandbox_root / "round2" / "generated_plans"),
-                    "prepare_only": True,
-                    "write_reports": False,
-                    "write_last": False,
-                    "write_history": False,
-                    "runtime_channel": f"{trace_id}_r2",
-                    "request_source": str(args.request_source),
-                    "trace_id": f"{trace_id}__round2",
-                    "alignment_mode": "formal-current",
-                },
-            )
-            _ensure_replay_prepare_ready(report=round2, stage="round2")
-            round2_plan_root = _extract_effective_plan_root(round2)
+            existing_round2_root: Path | None = None
+            if continue_partial_resume and (sandbox_root / "round2").exists():
+                try:
+                    candidate_round2_root = _resolve_existing_stage_plan_root(
+                        sandbox_root=sandbox_root,
+                        stage_label="round2",
+                    )
+                except RuntimeError:
+                    candidate_round2_root = None
+                if candidate_round2_root is not None and _plan_root_covers_days(
+                    plan_root=candidate_round2_root,
+                    required_days=list(trading_days),
+                ):
+                    existing_round2_root = candidate_round2_root
+
+            if existing_round2_root is not None:
+                round2 = {
+                    "status": "reused",
+                    "reason": "resume_continue_partial",
+                    "results": {"effective_plan_root": existing_round2_root.as_posix()},
+                }
+                round2_plan_root = existing_round2_root
+            else:
+                _persist_runtime_state(
+                    runtime_status_path=runtime_status_path,
+                    runtime_state=runtime_state,
+                    updates={"phase": "round2_prepare"},
+                )
+                round2 = _run_prepare_only_replay_segments(
+                    stage_label="round2",
+                    sandbox_root=sandbox_root,
+                    trading_days=list(trading_days),
+                    segment_mode=str(args.prepare_segment_mode),
+                    segment_plan_day_limit=int(args.prepare_segment_plan_days),
+                    segment_execution_mode=prepare_segment_execution_mode,
+                    reuse_existing_segments=bool(continue_partial_resume),
+                    replay_kwargs={
+                        "start_date": str(args.start_date),
+                        "end_date": str(args.end_date),
+                        "trader_types": list(trader_types),
+                        "replay_mode": "rebuild_all_with_current_incumbents",
+                        "window_sampling": "latest_only",
+                        "plan_root": "reports/trader_plans",
+                        "snapshot_root": str(snapshot_root),
+                        "account_snapshot_root": str(round2_snapshot_root),
+                        "generated_plan_root_base": str(sandbox_root / "round2" / "generated_plans"),
+                        "prepare_only": True,
+                        "write_reports": False,
+                        "write_last": False,
+                        "write_history": False,
+                        "runtime_channel": f"{trace_id}_r2",
+                        "request_source": str(args.request_source),
+                        "trace_id": f"{trace_id}__round2",
+                        "alignment_mode": "formal-current",
+                    },
+                )
+                _ensure_replay_prepare_ready(report=round2, stage="round2")
+                round2_plan_root = _extract_effective_plan_root(round2)
 
         formal_resolved_root = sandbox_root / "compare" / "formal_resolved"
         if frozen_raw_root is None:
@@ -1964,6 +2278,7 @@ def main(argv: list[str] | None = None) -> int:
                 "snapshot_aligned_segment_plan_days": int(args.snapshot_aligned_segment_plan_days),
                 "prepare_segment_mode": str(args.prepare_segment_mode),
                 "prepare_segment_plan_days": int(args.prepare_segment_plan_days),
+                "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
                 "initial_cash": float(args.initial_cash),
                 "request_source": str(args.request_source),
                 "compare_fingerprint": str(fp_sha12),

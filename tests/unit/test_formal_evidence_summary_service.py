@@ -2638,7 +2638,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "compat_signal_field_pre_sizing_not_final_capital_decision"
     )
     assert ws5_release["stable_contract_fields"]["local_intended_target_position_before_position_sizing"] == (
-        "primary_learning_intent_successor_field_for_position_sizing"
+        "primary_local_learning_intent_field_for_position_sizing"
     )
     assert ws5_release["released_owner_modules"] == ["position_sizing_to_order_builder"]
     assert "team_gate_order_position_takeover_in_this_scope" in (
@@ -2869,7 +2869,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert terms["status"] == "active_terms_replace_ambiguous_downgrade_wording"
     assert terms["allowed_decisions"] == [
         "rl_retains_output",
-        "successor_takes_output",
+        "replacement_strength_supplier_takes_output",
+        "independent_producer_shadow_takes_output",
+        "h3_independent_override_takes_output",
         "shared_contract_keep",
         "readonly_trace_keep",
         "delete_or_stop_output",
@@ -2927,7 +2929,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "signal_trace_retained_runtime_input_removed"
     )
     assert io_matrix_rows["confidence_raw_strength_effective_selection_score"]["decision"] == (
-        "successor_takes_output"
+        "replacement_strength_supplier_takes_output"
     )
     assert io_matrix_rows["confidence_raw_strength_effective_selection_score"]["owner_now"] == (
         "effective_scores_rank_based_strength_supplier"
@@ -2948,7 +2950,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_matrix_rows["ranked_symbols"]["field_deletion_required_for_current_phase"] is False
     assert io_matrix_rows["local_learning_intent_fields"][
         "decision"
-    ] == "successor_takes_output"
+    ] == "independent_producer_shadow_takes_output"
     assert io_matrix_rows["local_learning_intent_fields"][
         "field_retention"
     ] == "local_learning_intent_fields_primary_legacy_runtime_outputs_stopped"
@@ -2964,7 +2966,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_matrix_rows["target_position_action_hint_signal_action"]["field_retention"] == (
         "stable_signal_contract_retained_for_position_sizing_order_builder_training_and_review"
     )
-    assert io_matrix_rows["held_keep_reduce_exit_add"]["decision"] == "successor_takes_output"
+    assert io_matrix_rows["held_keep_reduce_exit_add"]["decision"] == "h3_independent_override_takes_output"
     assert io_matrix_rows["held_keep_reduce_exit_add"]["field_retention"] == (
         "shared_contract_keep_no_behavior_delta"
     )
@@ -3004,12 +3006,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "urgency",
         "trader_local_action_intent",
     ]
-    assert core_retained["successor_owner_available_now"] is True
-    assert core_retained["successor_owner"] == "learning_intent_independent_producer_shadow_v1"
+    assert core_retained["current_behavior_source_available_now"] is True
+    assert core_retained["current_behavior_source"] == "learning_intent_independent_producer_shadow_v1"
     assert core_retained["owner_now"] == "local_learning_intent_candidate_fields_compare_diagnostics_only"
     assert core_retained["legacy_field_policy"] == "unsupported_boundary_only_not_behavior_owner"
-    learning_intent_review = core_retained["learning_intent_successor_contract_review"]
-    assert learning_intent_review["status"] == "released_behavior_source_successor_local_fields_primary_legacy_readout_unsupported"
+    learning_intent_review = core_retained["learning_intent_behavior_source_contract_review"]
+    assert learning_intent_review["status"] == "released_behavior_source_independent_local_fields_primary_legacy_readout_unsupported"
     assert learning_intent_review["field_group"] == "local_learning_intent_fields"
     assert learning_intent_review["current_owner"] == "learning_intent_independent_producer_shadow_v1"
     assert learning_intent_review["primary_fields"] == [
@@ -3017,7 +3019,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "local_urgency_before_rebalance_scheduler",
         "local_action_intent_before_h3_team_gate_orders",
     ]
-    assert learning_intent_review["successor_contract_available_now"] is True
+    assert learning_intent_review["behavior_source_contract_available_now"] is True
     assert "position_sizing_final_target_position" in (
         learning_intent_review["candidate_successors_rejected_as_replacements"]
     )
@@ -3031,9 +3033,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["rename_allowed_now"] is False
     assert learning_intent_review["new_field_added"] is True
     feasibility_pre_review = learning_intent_review["feasibility_pre_review"]
-    assert feasibility_pre_review["status"] == "successor_contract_released_for_behavior_source"
+    assert feasibility_pre_review["status"] == "independent_producer_shadow_contract_released_for_behavior_source"
     assert feasibility_pre_review["decision"] == (
-        "use_learning_intent_successor_for_position_sizing_and_rebalance_scheduler_behavior_source"
+        "use_independent_producer_shadow_for_position_sizing_and_rebalance_scheduler_behavior_source"
     )
     assert feasibility_pre_review["candidate_contract_id"] == "rebalance_scheduler_intent_adapter_candidate_v1"
     assert feasibility_pre_review["candidate_contract_status"] == "candidate_contract_not_released"
@@ -3188,7 +3190,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         named_release_review["minimum_release_requirements"]
     )
     assert feasibility_pre_review["safe_action_now"] == "do_not_delete_or_rename;record_stop_condition_only"
-    assert "learning_intent_successor_owner_named" in (
+    assert "learning_intent_current_owner_named" in (
         learning_intent_review["required_before_any_output_stop_or_rename"]
     )
     assert learning_intent_review["next_action"] == (
@@ -3209,8 +3211,8 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "consumer_migration_contract_then_delete_or_rename_legacy_learning_intent_fields_in_same_change"
     )
     held_output = io_workflow["held_action_family_output_decision_review"]
-    assert held_output["status"] == "successor_takes_output_fields_retained_no_behavior_delta"
-    assert held_output["decision"] == "successor_takes_output"
+    assert held_output["status"] == "h3_independent_override_output_fields_retained_no_behavior_delta"
+    assert held_output["decision"] == "h3_independent_override_takes_output"
     assert held_output["owner_after"] == "h3_independent_override"
     assert held_output["field_retention_decision"] == "shared_contract_keep"
     assert held_output["behavior_change_allowed"] is False
@@ -3249,7 +3251,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert shared_signal_contract["rl_retained_responsibility"] == []
     assert "local_intended_target_position_before_position_sizing" in shared_signal_contract["successor_supplied_local_fields"]
     assert shared_signal_contract["local_intended_target_position_role"] == (
-        "primary_learning_intent_successor_field_for_position_sizing"
+        "primary_local_learning_intent_field_for_position_sizing"
     )
     assert "orders" in shared_signal_contract["not_rl_responsibility"]
     assert "position_sizing_final_target_position" in shared_signal_contract["forbid_feedback_to_rl"]
@@ -3258,7 +3260,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_in_same_change"
     )
     strength_owner = io_workflow["strength_explanation_field_owner_review"]
-    assert strength_owner["status"] == "successor_takes_output_fields_retained"
+    assert strength_owner["status"] == "replacement_strength_supplier_fields_retained"
     assert strength_owner["fields"] == [
         "confidence",
         "raw_strength",
@@ -3267,7 +3269,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert strength_owner["owner_after"] == "effective_scores_rank_based_strength_supplier"
     assert strength_owner["existing_strength_field_names_retained"] is True
     assert strength_owner["rename_or_stop_output_allowed_now"] is False
-    assert strength_owner["decision"] == "successor_takes_output"
+    assert strength_owner["decision"] == "replacement_strength_supplier_takes_output"
     strength_contract = strength_owner["replacement_consumer_contract"]
     assert strength_contract["status"] == "released_owner_source_contract_existing_values_retained"
     assert strength_contract["contract_scope"] == (
@@ -3571,7 +3573,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "step_c_system_review_still_explains_original_field_decision",
     ]
     assert migration_plan["held_action_family"]["migration_decision"] == (
-        "successor_takes_output_fields_retained_no_stop_or_rename"
+        "h3_independent_override_output_fields_retained_no_stop_or_rename"
     )
     assert migration_plan["held_action_family"]["successor_read_source"] == (
         "held_main_decision_owner_h3_independent_override_and_h3_held_main_decision"
@@ -3618,7 +3620,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "held_keep_reduce_exit_add",
     ]
     strength_stop = stop_candidate["strength_explanation_fields"]
-    assert strength_stop["decision"] == "successor_takes_output_but_keep_existing_fields"
+    assert strength_stop["decision"] == "replacement_strength_supplier_takes_output_but_keep_existing_fields"
     assert strength_stop["owner_now"] == "effective_scores_rank_based_strength_supplier"
     assert strength_stop["stop_or_delete_allowed_now"] is False
     assert "formal_signal_contract" in strength_stop["formal_consumers_still_read"]
@@ -3652,7 +3654,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         ranked_stop["specific_consequence_if_stopped_now"]
     )
     held_stop = stop_candidate["held_action_family_fields"]
-    assert held_stop["decision"] == "successor_takes_output_but_keep_existing_held_contract"
+    assert held_stop["decision"] == "h3_independent_override_takes_output_but_keep_existing_held_contract"
     assert held_stop["owner_now"] == "h3_independent_override"
     assert held_stop["stop_or_delete_allowed_now"] is False
     assert "order_builder_action_mapping" in held_stop["formal_consumers_still_read"]
@@ -3711,7 +3713,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert target_contract["signal_role_field"] == "target_position_role"
     assert target_contract["expected_signal_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
     assert target_contract["rl_intent_role_field"] == "local_intended_target_position_role"
-    assert target_contract["expected_rl_intent_role"] == "primary_learning_intent_successor_field_for_position_sizing"
+    assert target_contract["expected_rl_intent_role"] == "primary_local_learning_intent_field_for_position_sizing"
     assert "posterior_shrink" in target_contract["position_sizing_adjustment_fields"]
     assert "rl_final_capital_decision" in target_contract["must_not_read_as"]
     output_contract = out["rl_output_default_responsibility_contract"]

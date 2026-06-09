@@ -25,6 +25,21 @@ def _get_compare_main():
     return run_compare_main
 
 
+def _validate_sandbox_parent_under_temp(sandbox_parent: str) -> str:
+    raw_value = str(sandbox_parent or "").strip() or "temp/light_formal_vs_raw_compare"
+    candidate = Path(raw_value).expanduser()
+    candidate_abs = (Path.cwd() / candidate).resolve(strict=False) if not candidate.is_absolute() else candidate.resolve(strict=False)
+    temp_root_abs = (Path.cwd() / "temp").resolve(strict=False)
+    try:
+        candidate_abs.relative_to(temp_root_abs)
+    except ValueError as exc:
+        raise ValueError(
+            "light formal vs raw 标准 compare 的 sandbox-parent 只能写到 temp/ 下，"
+            f"当前传入: {raw_value}"
+        ) from exc
+    return raw_value
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="标准入口：light formal vs raw 两路长窗对比")
     parser.add_argument("--start-date", required=True, help="窗口开始日（YYYY-MM-DD）")
@@ -58,7 +73,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--prepare-segment-plan-days",
         type=int,
-        default=15,
+        default=30,
         help="prepare_only 每段最多 plan day 数",
     )
     parser.add_argument(
@@ -70,13 +85,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--snapshot-aligned-segment-plan-days",
         type=int,
-        default=15,
+        default=30,
         help="snapshot_aligned compare 每段最多 plan day 数",
     )
     parser.add_argument(
         "--resume-mode",
         default="none",
-        choices=["none", "compare_only"],
+        choices=["none", "compare_only", "continue_partial"],
         help="透传到底层 compare 工具的续跑模式",
     )
     parser.add_argument(
@@ -94,7 +109,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="只跑 compare，不补归因摘要",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    try:
+        args.sandbox_parent = _validate_sandbox_parent_under_temp(str(args.sandbox_parent))
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
 
 
 def _build_sandbox_root(*, sandbox_parent: str, start_date: str, end_date: str, label: str) -> Path:

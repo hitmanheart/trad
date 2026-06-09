@@ -2062,6 +2062,7 @@ class SystemOverviewPage(ZBasePage):
                 order_policy_scope_summary = team_readout.get("order_policy_scope_summary") if isinstance(team_readout.get("order_policy_scope_summary"), dict) else {}
                 if order_policy_scope_summary:
                     override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
+                    override_counts: dict[str, Any] = {}
                     bits = [
                         f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
                         f"global={int(order_policy_scope_summary.get('global_count') or 0)}",

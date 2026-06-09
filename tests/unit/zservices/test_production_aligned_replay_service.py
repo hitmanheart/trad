@@ -86,6 +86,7 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     )
 
     assert report["status"] == "ok"
+    assert report["alignment_mode"] == "historical-baseline"
     assert report["results"]["selected_window_ends"] == ["2026-01-07"]
     assert len(calls) == 1
     assert calls[0]["window_end"] == "2026-01-07"
@@ -317,6 +318,16 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert str(cfg.rl_serving_readonly_candidate_shadow_field) == "effective_scores_rank_based"
     assert float(cfg.offline_eval_weight_ema_alpha) == 1.0
     assert float(cfg.offline_eval_weight_max_delta_per_update) == 1.0
+    assert str(cfg.offline_eval_report_path).endswith("runtime_data/trading_plan_offline_eval_last.json")
+    assert str(cfg.offline_eval_report_path).startswith(effective_plan_root)
+    assert str(cfg.arbitration_weights_last_path_override).endswith(
+        "runtime_data/trading_plan_arbitration_weights_last.json"
+    )
+    assert str(cfg.arbitration_weights_last_path_override).startswith(effective_plan_root)
+    assert str(cfg.arbitration_weights_history_dir_override).endswith(
+        "runtime_data/trading_plan_arbitration_weights_history"
+    )
+    assert str(cfg.arbitration_weights_history_dir_override).startswith(effective_plan_root)
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
 

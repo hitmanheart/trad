@@ -22,7 +22,7 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
                 "signal_strength": 0.7,
                 "confidence": 0.9,
                 "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
-                "strength_explanation_owner_status": "successor_takes_output_fields_retained",
+                "strength_explanation_owner_status": "replacement_strength_supplier_fields_retained",
                 "strength_explanation_source": "rank_based_effective_score_v1",
                 "effective_scores_strength_consumer_source": "effective_scores_rank_based_strength_fields_only",
                 "effective_scores_strength_consumer_status": "rank_based_strength_fields_applied",
@@ -60,7 +60,7 @@ def test_export_signals_dataframe_from_trading_plan_has_stable_contract() -> Non
     assert row["supporting_traders"] == ["trend"]
     assert row["source_traders"] == ["stable", "trend"]
     assert row["strength_explanation_owner"] == "effective_scores_rank_based_strength_supplier"
-    assert row["strength_explanation_owner_status"] == "successor_takes_output_fields_retained"
+    assert row["strength_explanation_owner_status"] == "replacement_strength_supplier_fields_retained"
     assert row["strength_explanation_source"] == "rank_based_effective_score_v1"
     assert row["effective_scores_strength_consumer_source"] == "effective_scores_rank_based_strength_fields_only"
     assert row["effective_scores_strength_consumer_status"] == "rank_based_strength_fields_applied"

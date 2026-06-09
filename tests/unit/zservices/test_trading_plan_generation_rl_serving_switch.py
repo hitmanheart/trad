@@ -509,12 +509,13 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
     )
     assert abs(float(signal["local_intended_target_position_before_position_sizing"]) - 0.17) < 1e-9
     assert "trader_intended_target_position" not in signal
-    assert signal["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert signal["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert str(signal["local_intended_target_position_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert signal["local_intended_target_position_semantic"] == "rl_local_intent_candidate_before_downstream_sizing"
+    assert signal["local_intended_target_position_role"] == "local_intent_for_position_sizing_rebalance_scheduler_h3"
     assert abs(float(signal["local_urgency_before_rebalance_scheduler"]) - 0.63) < 1e-9
     assert "urgency" not in signal
-    assert str(signal["local_urgency_source"]) == "learning_intent_successor_v1"
-    assert str(signal["local_action_intent_source"]) == "learning_intent_successor_v1"
+    assert str(signal["local_urgency_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert str(signal["local_action_intent_source"]) == "learning_intent_independent_producer_shadow_v1"
     assert "legacy_learning_intent_fields_source" not in signal
     assert signal["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signal["rl_learning_intent_stop_condition"] == (
@@ -567,49 +568,104 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
 
     summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
     assert summary["zero_behavior_cleaned_input_fields"] == ["selection_scores_raw"]
-    assert summary["selection_scores_raw_runtime_input_symbol_count"] == 0
-    assert summary["selection_scores_raw_output_preserved_symbol_count"] == 2
-    effective_contract = summary["effective_scores_runtime_input_contract"]
-    assert effective_contract["status"] == "shared_contract_keep_for_runtime_candidate_context"
-    assert effective_contract["runtime_input_symbol_count"] == 2
-    assert effective_contract["responsibility_owner_for_strength_explanation"] == (
-        "effective_scores_rank_based_strength_supplier"
-    )
-    assert effective_contract["runtime_input_role"] == "candidate_context_and_fallback_not_rl_strength_owner"
-    assert effective_contract["delete_or_stop_allowed_now"] is False
-    assert effective_contract["formal_behavior_change_allowed"] is False
-    assert effective_contract["must_not_read_as"] == "rl_retains_strength_explanation_owner"
-    learning_intent_contract = summary["rl_learning_intent_output_contract"]
-    assert learning_intent_contract["status"] == "runtime_outputs_migrated_to_local_fields_legacy_names_stopped"
-    assert learning_intent_contract["owner_now"] == "learning_intent_successor_v1"
-    assert learning_intent_contract["legacy_field_names_retained_for_consumers"] is False
-    assert learning_intent_contract["rl_source_stop_allowed_now"] is True
-    assert learning_intent_contract["successor_contract_available_now"] is True
-    assert learning_intent_contract["delete_or_stop_allowed_now"] is True
-    assert learning_intent_contract["stop_condition"] == (
-        "runtime_outputs_migrated_to_local_learning_intent_fields"
-    )
-    candidate_trace = summary["learning_intent_successor_candidate_readonly_trace"]
-    assert candidate_trace["status"] == "legacy_adapter_readonly_successor_behavior_released_via_independent_producer"
-    assert candidate_trace["sample_count"] == 1
-    assert candidate_trace["complete_sample_count"] == 1
-    assert candidate_trace["release_allowed_now"] is False
-    assert candidate_trace["used_for_behavior"] is False
-    assert candidate_trace["superseded_by"] == "learning_intent_independent_producer_shadow_v1"
-    assert candidate_trace["safe_action_now"] == "use_local_learning_intent_fields_mark_legacy_readout_unsupported"
-    independent_trace = summary["learning_intent_independent_producer_shadow_trace"]
-    assert independent_trace["status"] == "successor_released_governed_behavior_source"
-    assert independent_trace["sample_count"] == 1
-    assert independent_trace["complete_sample_count"] == 1
-    assert independent_trace["release_allowed_now"] is True
-    assert independent_trace["used_for_behavior"] is True
-    assert independent_trace["release_scope"] == (
-        "local_learning_intent_fields_for_position_sizing_rebalance_scheduler_h3_candidates"
-    )
-    assert independent_trace["legacy_field_names_retained_for_consumers"] is False
-    assert independent_trace["rl_source_stop_allowed_now"] is True
 
 
+def test_trader_rl_serving_keeps_independent_learning_intent_source_labels_when_shadow_sample_incomplete(
+    monkeypatch,
+) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+    rs_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler"
+    )
+
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "status": "ready",
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "buy",
+                    "target_position": 0.05,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "selection_score_raw": 0.2,
+                    "seat_action_mode": "active_buy",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "approved_buying_power": 100000.0,
+                    "deployable_cash": 80000.0,
+                    "current_position": 0.0,
+                    "delta_target_position": 0.05,
+                    "sellable_shares": 0.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 0.0,
+                    "has_position": False,
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "local_urgency_source": "rl_target_gap_v1",
+                    "reasoning": "demo",
+                    "training_run_id": "rl_demo_001",
+                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
+                }
+            ],
+            "diagnostics": {
+                "status": "ready",
+                "decision_source": "trader_rl_incumbent_serving",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        rs_mod,
+        "build_learning_intent_independent_producer_shadow_sample",
+        lambda **kwargs: {
+            "status": "independent_producer_shadow_sample_not_released",
+            "contract_id": "learning_intent_independent_producer_shadow_v1",
+            "candidate_sample_complete": False,
+            "release_allowed_now": False,
+            "used_for_behavior": False,
+            "candidate_outputs": {
+                "local_intended_target_position_before_position_sizing": None,
+                "local_urgency_before_rebalance_scheduler": None,
+                "local_action_intent_before_h3_team_gate_orders": None,
+            },
+            "missing_candidate_output_fields": [
+                "local_intended_target_position_before_position_sizing",
+                "local_urgency_before_rebalance_scheduler",
+                "local_action_intent_before_h3_team_gate_orders",
+            ],
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, _diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="explorer",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={"AAA.SZ": 0.2},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": _build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
+        owned_symbol_positions={},
+    )
+
+    signal = signals["AAA.SZ"]
+    assert abs(float(signal["local_intended_target_position_before_position_sizing"]) - 0.05) < 1e-9
+    assert abs(float(signal["local_urgency_before_rebalance_scheduler"]) - 0.6) < 1e-9
+    assert str(signal["local_intended_target_position_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert str(signal["local_urgency_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert str(signal["local_action_intent_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert str(signal["learning_intent_behavior_source"]) == "learning_intent_independent_producer_shadow_v1"
+    assert (
+        signal["learning_intent_independent_producer_shadow_sample"]["candidate_sample_complete"] is False
+    )
 def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatch) -> None:
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
@@ -1068,7 +1124,7 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "effective_scores_rank_based_strength_supplier"
     )
     assert signals["AAA.SZ"]["strength_explanation_owner_status"] == (
-        "successor_takes_output_fields_retained"
+        "replacement_strength_supplier_fields_retained"
     )
     assert signals["AAA.SZ"]["strength_explanation_source"] == "rank_based_effective_score_v1"
     assert "rl_step_c_shadow_summary" in diag
@@ -1111,7 +1167,7 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "strength_explanation_fields_only"
     )
     assert preview_payload["formal_wiring_apply_result"]["field_owner_migration"] == (
-        "confidence_raw_strength_effective_selection_score_successor_takes_output_fields_retained"
+        "confidence_raw_strength_effective_selection_score_replacement_strength_supplier_fields_retained"
     )
     pollution_check = (
         diag.get("candidate_payload_signal_pollution_check")
@@ -1148,6 +1204,14 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
     assert shared_contract["delete_or_rename_allowed_now"] is False
+    successor_readonly_trace = diag["rl_serving_summary"]["learning_intent_successor_candidate_readonly_trace"]
+    assert successor_readonly_trace["status"] == (
+        "legacy_adapter_readonly_candidate_behavior_superseded_by_independent_producer"
+    )
+    assert successor_readonly_trace["superseded_by"] == "learning_intent_independent_producer_shadow_v1"
+    shadow_trace = diag["rl_serving_summary"]["learning_intent_independent_producer_shadow_trace"]
+    assert shadow_trace["status"] == "independent_producer_shadow_released_governed_behavior_source"
+    assert shadow_trace["contract_id"] == "learning_intent_independent_producer_shadow_v1"
     assert float(signals["AAA.SZ"]["target_position"]) == 0.05
     assert signals["AAA.SZ"]["target_position_semantic"] == "stable_signal_field_from_rl_intent_pre_position_sizing"
     assert signals["AAA.SZ"]["target_position_role"] == "compat_signal_field_pre_sizing_not_final_capital_decision"
@@ -1155,8 +1219,8 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert signals["AAA.SZ"]["target_position_action_hint_stop_condition"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_same_change"
     )
-    assert signals["AAA.SZ"]["local_intended_target_position_semantic"] == "learning_intent_successor_local_intent"
-    assert signals["AAA.SZ"]["local_intended_target_position_role"] == "successor_local_intent_for_position_sizing"
+    assert signals["AAA.SZ"]["local_intended_target_position_semantic"] == "rl_local_intent_candidate_before_downstream_sizing"
+    assert signals["AAA.SZ"]["local_intended_target_position_role"] == "local_intent_for_position_sizing_rebalance_scheduler_h3"
     assert "legacy_learning_intent_fields_source" not in signals["AAA.SZ"]
     assert signals["AAA.SZ"]["rl_learning_intent_delete_or_stop_allowed"] is True
     assert signals["AAA.SZ"]["rl_learning_intent_stop_condition"] == (

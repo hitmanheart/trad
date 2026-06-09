@@ -129,6 +129,63 @@ def test_trading_policy_must_respect_explicit_zero_target_without_re_growing_hol
     assert float(turnover.get("sell_forced") or 0.0) >= 0.39
 
 
+def test_trading_policy_explicit_sell_action_with_stale_positive_target_must_keep_upstream_exit_owner() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 1.0,
+                "max_daily_turnover_sell": 1.0,
+                "entry_delta_score": 0.0,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "min_cash_buffer_ratio": 0.0,
+            "deployment_fraction": 1.0,
+            "max_daily_turnover_buy_cap": 1.0,
+            "max_gross_exposure_by_risk": {"low": 1.0},
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_DummyCfg(),
+        signals={
+            "AAA": {"signal_action": "sell", "target_position": 0.4, "policy_entry_score": 0.90},
+            "DDD": {"target_position": 0.1, "policy_entry_score": 0.95},
+        },
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "strong", "used_for_behavior": True}},
+        portfolio={
+            "cash": 40000.0,
+            "total_value": 100000.0,
+            "positions": {"AAA": 0.4},
+            "market_data": {
+                "AAA": {"close": 10.0, "last_price": 10.0},
+                "DDD": {"close": 10.0, "last_price": 10.0},
+            },
+        },
+        shares_by_symbol={"AAA": 1000.0},
+        policy_config_override=policy_config,
+    )
+
+    turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
+    aaa_target = (out.get("AAA") or {}).get("target_position")
+    assert aaa_target is not None
+    assert float(aaa_target) == 0.0
+    assert str((out.get("AAA") or {}).get("policy_scope") or "") != "global"
+    assert str((out.get("AAA") or {}).get("override_reason") or "") == ""
+    assert ((diag.get("effects") or {}).get("carry_forward_without_exit_signal_symbols") or []) == []
+    assert float(turnover.get("sell_forced") or 0.0) >= 0.39
+
+
 def test_trading_policy_reserve_release_must_not_raise_formal_target_exposure() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 

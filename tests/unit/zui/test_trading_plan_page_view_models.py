@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, cast
 
-from zui.pages.trading_plan_page import _build_trader_raw_plan_compare_view
+from zui.pages.trading_plan_page import _build_trader_raw_plan_compare_view, _humanize_trader_label
 
 
 def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> None:
@@ -23,11 +23,11 @@ def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> N
             {
                 "symbol": "AAA.SZ",
                 "owner_trader": "stable",
-                "source_traders": ["stable"],
+                "source_traders": ["stable", "trend"],
                 "local_intended_target_position_before_position_sizing": 0.12,
                 "policy_original_target_position": 0.10,
                 "target_position": 0.05,
-                "override_reason": "position_sizing_cap",
+                "override_reason": "trading_policy_target_gross_exposure_cap",
             }
         ],
         "trading_plan": {
@@ -42,10 +42,46 @@ def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> N
     assert full_plan == before
     assert view["available"] is True
     raw_layer = view["raw_layer"]
+    assert raw_layer["title"] == "席位原始层"
     rows = cast(list[dict[str, Any]], raw_layer["rows"])
     raw_row = rows[0]
     assert raw_row["raw_target_position"] == 0.12
     assert raw_row["formal_target_position"] == 0.05
+    assert raw_row["owner_trader_human"] == "稳健席位"
+    assert raw_row["source_traders_human"] == "稳健席位、趋势席位"
+    assert raw_row["override_reason_human"] == "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位"
     signals = cast(list[dict[str, Any]], full_plan["signals"])
     assert "raw_target_position" not in signals[0]
     assert "formal_target_position" not in signals[0]
+
+
+def test_trader_raw_plan_compare_view_humanizes_unknown_reason_by_fallback_code() -> None:
+    view = _build_trader_raw_plan_compare_view(
+        {
+            "portfolio": {"total_value": 100000.0, "available_cash": 90000.0},
+            "signals": [
+                {
+                    "symbol": "BBB.SZ",
+                    "owner_trader": "unknown_custom",
+                    "source_traders": ["unknown_custom"],
+                    "local_intended_target_position_before_position_sizing": 0.10,
+                    "target_position": 0.10,
+                    "override_reason": "custom_reason_code",
+                }
+            ],
+            "trading_plan": {"orders": []},
+        }
+    )
+
+    raw_row = cast(list[dict[str, Any]], view["raw_layer"]["rows"])[0]
+    assert raw_row["owner_trader_human"] == "unknown_custom"
+    assert raw_row["source_traders_human"] == "unknown_custom"
+    assert raw_row["override_reason_human"] == "custom_reason_code"
+
+
+def test_humanize_trader_label_uses_business_chinese_names() -> None:
+    assert _humanize_trader_label("stable") == "稳健席位"
+    assert _humanize_trader_label("trend") == "趋势席位"
+    assert _humanize_trader_label("opportunistic") == "机会席位"
+    assert _humanize_trader_label("explorer") == "探索席位"
+    assert _humanize_trader_label("custom_trader") == "custom_trader"

@@ -700,12 +700,12 @@ def build_responsibility_layer_2_completion_summary(
         "rl_outputs_to_keep_for_held_mainline": [
             {
                 "field": "local_intended_target_position_before_position_sizing",
-                "current_decision": "keep_as_learning_intent_successor_local_held_intent",
+                "current_decision": "keep_as_local_learning_intent_held_candidate",
                 "reason": "h2_assist_does_not_own_base_held_target_or_exit_reduce_add_size",
             },
             {
                 "field": "local_urgency_before_rebalance_scheduler",
-                "current_decision": "keep_as_learning_intent_successor_local_action_intensity",
+                "current_decision": "keep_as_local_learning_intent_execution_urgency",
                 "reason": "h2_assist_does_not_set_execution_urgency",
             },
             {
@@ -1173,17 +1173,17 @@ def build_responsibility_layer_4_completion_summary(
         "rl_outputs_to_keep_for_local_trader_intent": [
             {
                 "field": "local_intended_target_position_before_position_sizing",
-                "current_decision": "keep_as_learning_intent_successor_local_intent",
+                "current_decision": "keep_as_local_learning_intent_before_downstream_sizing",
                 "reason": "team_gate_consumes_or_coordinates_intent_but_does_not_own_base_trader_intent",
             },
             {
                 "field": "local_urgency_before_rebalance_scheduler",
-                "current_decision": "keep_as_learning_intent_successor_local_action_intensity",
+                "current_decision": "keep_as_local_learning_intent_execution_urgency",
                 "reason": "team_gate_may_constrain_execution_but_must_not_relabel_rl_urgency",
             },
             {
                 "field": "local_action_intent_before_h3_team_gate_orders",
-                "current_decision": "keep_as_learning_intent_successor_local_action_intent",
+                "current_decision": "keep_as_local_learning_intent_action_intent",
                 "reason": "final_team_fusion_does_not_replace_trader_local_action_reasoning",
             },
             {
@@ -2199,7 +2199,7 @@ def build_responsibility_layers_completion_overview(
             ),
             "rl_intent_field": "local_intended_target_position_before_position_sizing",
             "rl_intent_role_field": "local_intended_target_position_role",
-            "expected_rl_intent_role": "primary_learning_intent_successor_field_for_position_sizing",
+            "expected_rl_intent_role": "primary_local_learning_intent_field_for_position_sizing",
             "position_sizing_adjustment_fields": [
                 "posterior_scale",
                 "posterior_shrink",

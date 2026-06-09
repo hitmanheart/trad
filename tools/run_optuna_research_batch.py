@@ -152,6 +152,33 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _resolve_param_target(config_payload: dict[str, Any], *, section: str) -> str:
+    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    raw_target = str(section_targets.get(section) or "algo_overrides").strip().lower()
+    return raw_target
+
+
+def _resolve_allowed_keys_for_section(
+    config_payload: dict[str, Any],
+    *,
+    section: str,
+    allowed_keys: list[str],
+    param_target: str,
+) -> list[str]:
+    if str(param_target) != "schedule_overrides":
+        return list(allowed_keys)
+    if list(allowed_keys) != ["learning_rate", "batch_size", "n_epochs"]:
+        return list(allowed_keys)
+    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
+    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    out: list[str] = []
+    for key in section_payload.keys():
+        key_str = str(key)
+        if key_str not in out:
+            out.append(key_str)
+    return out or list(allowed_keys)
+
+
 def _extract_trader_run(
     *,
     trader_type: str,
@@ -338,6 +365,14 @@ def run_optuna_research_batch(
     write_last_pointer: bool = True,
     extra_metadata_json: str = "",
 ) -> dict[str, Any]:
+    config_payload = _read_json_dict(config_path)
+    param_target = _resolve_param_target(config_payload, section=section)
+    allowed_keys = _resolve_allowed_keys_for_section(
+        config_payload,
+        section=section,
+        allowed_keys=allowed_keys,
+        param_target=param_target,
+    )
     normalized_traders = _normalize_trader_types(",".join(trader_types))
     normalized_study_tag = _normalize_token(study_tag)
     batch_id = _build_batch_id(study_tag=normalized_study_tag)
@@ -701,11 +736,15 @@ def main() -> int:
     parser.add_argument("--max-fine-symbols", type=int, default=2, help="每个 child 的 fine 池上限")
     parser.add_argument("--seed", type=int, default=123, help="child study 基础 seed")
     parser.add_argument("--schedule-mode", default="smoke", help="默认 smoke")
-    parser.add_argument("--objective-mode", default=_DEFAULT_OBJECTIVE_MODE, help="当前默认 formal_delta_anchor_v1")
+    parser.add_argument(
+        "--objective-mode",
+        default=_DEFAULT_OBJECTIVE_MODE,
+        help="当前默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序",
+    )
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收",
+        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 作为更贴近正式 replace 目标的研究预筛",
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")

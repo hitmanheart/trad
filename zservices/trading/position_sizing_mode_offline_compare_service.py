@@ -635,7 +635,7 @@ def _baseline_signals_for_position_sizing(plan: dict[str, Any]) -> dict[str, dic
             out_row["target_position"] = float(max(0.0, base))
             out_row.setdefault("local_intended_target_position_before_position_sizing", float(max(0.0, base)))
             out_row.setdefault("local_intended_target_position_semantic", "position_sizing_compare_archive_replay_local_intent")
-            out_row.setdefault("local_intended_target_position_role", "successor_local_intent_for_position_sizing")
+            out_row.setdefault("local_intended_target_position_role", "local_intent_for_position_sizing_rebalance_scheduler_h3")
             out_row.setdefault("local_intended_target_position_source", "position_sizing_mode_offline_compare_fair_replay_adapter")
         out[sym] = out_row
     return out

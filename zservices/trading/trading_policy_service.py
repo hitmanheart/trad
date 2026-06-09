@@ -34,7 +34,6 @@ POLICY_ENTRY_SCORE_CEILING = 1.0
 CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
 CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
 CONTINUATION_POLICY_SCHEMA_VERSION = "trading_policy_continuation_policy_v1"
-CONTINUATION_POLICY_LEGACY_SCHEMA_VERSION = "trading_policy_continuation_shadow_v1"
 CONTINUATION_POLICY_FORMAL_USE_SCOPE = "strong_confirmed_continuation_take_profit_slowdown_only"
 CONTINUATION_POLICY_STRONG_TIER = "strong_confirmed_continuation"
 CONTINUATION_POLICY_WATCH_TIER = "normal_watch_continuation"
@@ -42,6 +41,14 @@ CONTINUATION_POLICY_STRONG_TIER_LABEL = "strong_confirmed"
 CONTINUATION_POLICY_WATCH_TIER_LABEL = "normal_watch"
 CONTINUATION_POLICY_TAKE_PROFIT_SCOPE = "take_profit_slowdown_only"
 CONTINUATION_POLICY_DIAGNOSTIC_ONLY_SCOPE = "diagnostic_only"
+_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
+    "team": "team",
+    "default": "team",
+    "default/team": "team",
+    "default_team": "team",
+    "default_team_canonical": "team",
+    "canonical_default_team": "team",
+}
 
 
 def _safe_float(value: Any, default: float) -> float:
@@ -70,6 +77,11 @@ def _safe_float_or_none(value: Any) -> float | None:
     if out != out:
         return None
     return float(out)
+
+
+def _canonical_formal_plan_context(value: Any) -> str:
+    text = _safe_str(value, "team").lower().replace("-", "_").replace(" ", "_")
+    return str(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.get(text, ""))
 
 
 def _parse_iso_day(value: Any) -> str | None:
@@ -981,13 +993,16 @@ def _build_continuation_policy_v1(
     held_symbols = {str(sym) for sym, qty in (shares_by_symbol or {}).items() if _safe_float(qty, 0.0) > 0.0}
     out: dict[str, Any] = {
         "schema_version": CONTINUATION_POLICY_SCHEMA_VERSION,
-        "legacy_schema_version": CONTINUATION_POLICY_LEGACY_SCHEMA_VERSION,
-        "canonical_diagnostic_key": CONTINUATION_POLICY_DIAGNOSTIC_KEY,
-        "legacy_diagnostic_key": CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY,
         "business_strategy_version": "v3.2",
         "business_strategy_definition": (
             "v3.1 高置信字段从买入加速重定向到仓位管理 / 持仓续航 / 止盈节奏的收敛版"
         ),
+        "history_read_compatibility": {
+            "legacy_top_level_alias": CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY,
+            "legacy_top_level_alias_new_write_stopped": True,
+            "legacy_per_symbol_shadow_fields_retained": True,
+            "history_read_scope": "historical_plan_readback_only",
+        },
         "status": "ready",
         "as_of_date": str(as_of_date or ""),
         "used_for_behavior": False,
@@ -1166,11 +1181,6 @@ def _build_continuation_policy_v1(
     return out
 
 
-def _build_continuation_shadow_v1(**kwargs: Any) -> dict[str, Any]:
-    """Backward-compatible wrapper for the legacy diagnostic key."""
-    return _build_continuation_policy_v1(**kwargs)
-
-
 def derive_policy_params(
     *,
     market_env_evidence: dict[str, Any] | None,
@@ -1320,7 +1330,8 @@ def apply_trading_policy(
     Notes:
     - Deterministic; local-only; facts-only diagnostics.
     - Does not create/execute trades; it only adjusts target weights.
-    - Caller decides scope (default/team only vs per-trader).
+    - Formal behavior is locked to the canonical default/team plan boundary.
+      Non-default/team callers must fail closed and keep their evidence-only rows unchanged.
     """
 
     out_diag: dict[str, Any] = {
@@ -1329,10 +1340,24 @@ def apply_trading_policy(
         "schema_version": 1,
         "policy_version": "tp_policy_v1_formal_20260522",
     }
+    requested_plan_context = _safe_str(plan_context, "team")
+    effective_plan_context = _canonical_formal_plan_context(requested_plan_context)
+    out_diag["formal_boundary"] = {
+        "requested_plan_context": str(requested_plan_context),
+        "effective_plan_context": str(effective_plan_context or "unsupported"),
+        "allowed_plan_contexts": sorted(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.keys()),
+    }
+    if effective_plan_context != "team":
+        out_diag["reason"] = "unsupported_plan_context_formal_boundary"
+        out_diag["no_behavior_change"] = True
+        out_diag["formal_boundary"]["behavior_applied"] = False
+        return dict(signals or {}), out_diag
 
     if not isinstance(signals, dict) or not signals:
         out_diag["reason"] = "no_signals"
+        out_diag["formal_boundary"]["behavior_applied"] = False
         return dict(signals or {}), out_diag
+    out_diag["formal_boundary"]["behavior_applied"] = True
 
     params, params_diag, raw_cfg = derive_policy_params(
         market_env_evidence=market_env_evidence,
@@ -1413,8 +1438,9 @@ def apply_trading_policy(
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
 
     # Build desired target weights:
-    # - missing held rows may still carry forward;
+    # - missing held rows may still carry forward, but only as a compatibility bridge;
     # - explicit upstream exits (sell or target_position=0) must not be re-grown by account-level carry-forward;
+    # - explicit current-day raw targets keep priority under tight gross-cap pressure;
     # - entry threshold remains diagnostics-only so formal behavior preserves upstream new-buy intent.
     desired: dict[str, float] = dict(cur_w)
     missing_signal_carry_forward_soft_symbols: set[str] = {str(sym) for sym in cur_w.keys()}
@@ -1569,7 +1595,7 @@ def apply_trading_policy(
             stop_loss_diag = {
                 "status": "success",
                 "baseline_price": str(sl_raw.get("baseline_price") or "cost_price"),
-                "plan_context": str(plan_context or "team"),
+                "plan_context": str(effective_plan_context or "team"),
                 "market_env": _safe_str((market_env_evidence or {}).get("environment"), "unknown"),
                 "applied_symbols": [],
                 "per_symbol": {},
@@ -1602,7 +1628,7 @@ def apply_trading_policy(
             else:
                 env = stop_loss_diag.get("market_env") or "unknown"
                 ctx = sl_raw.get("thresholds_by_context") if isinstance(sl_raw.get("thresholds_by_context"), dict) else {}
-                ctx2 = ctx.get(str(plan_context or "team")) if isinstance(ctx, dict) else None
+                ctx2 = ctx.get(str(effective_plan_context or "team")) if isinstance(ctx, dict) else None
                 ctx2 = ctx2 if isinstance(ctx2, dict) else {}
                 env_cfg = ctx2.get(str(env)) if isinstance(ctx2.get(str(env)), dict) else None
                 if env_cfg is None:
@@ -2291,9 +2317,16 @@ def apply_trading_policy(
         existing_scope = _safe_str(base.get("policy_scope"), "").lower()
         source_traders = [str(item).strip() for item in list(base.get("source_traders") or []) if str(item).strip()]
         current_weight = float(cur_w.get(s2, 0.0))
+        signal_action = _safe_str(base.get("signal_action"), "").lower()
+        upstream_explicit_exit = bool(
+            signal_action == "sell"
+            or (current_weight > 0.0 and "target_position" in base and float(original_target) <= 0.0)
+        )
         missing_signal_carry_forward = "policy_hold_carry_forward" in source_traders and s2 not in signals
         policy_reason_reference_target = (
-            float(current_weight) if missing_signal_carry_forward else float(original_target)
+            float(current_weight)
+            if missing_signal_carry_forward
+            else (0.0 if upstream_explicit_exit else float(original_target))
         )
         changed_by_policy = abs(float(adjusted_target) - float(policy_reason_reference_target)) > 1e-12
         carry_forward_without_exit_signal = (
@@ -2340,11 +2373,10 @@ def apply_trading_policy(
                 base["override_reason"] = "trading_policy_turnover_buy_budget_cap"
             elif adjusted_target > float(policy_reason_reference_target) and s2 in regular_sell_request_symbols:
                 base["override_reason"] = "trading_policy_turnover_sell_budget_cap"
-            elif adjusted_target <= 0.0 < float(policy_reason_reference_target):
-                base["override_reason"] = "trading_policy_target_zeroed"
             # Current formal paths should prefer dedicated business-readable reasons above.
             # If we still land here, treat it as an explicit invariant gap instead of silently
-            # falling back to old generic target_raised/target_reduced codes.
+            # falling back to old generic target_raised/target_reduced codes or the old
+            # catch-all `target_zeroed` wording.
             elif adjusted_target < float(policy_reason_reference_target):
                 base["override_reason"] = "trading_policy_reason_unclassified_reduced"
                 unclassified_override_reason_symbols.add(str(s2))

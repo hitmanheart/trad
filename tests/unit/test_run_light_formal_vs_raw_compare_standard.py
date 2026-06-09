@@ -114,3 +114,35 @@ def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeyp
     assert compare_calls
     argv = compare_calls[0]
     assert argv[argv.index("--frozen-raw-root") + 1] == "temp/frozen_raw/run1"
+
+
+@pytest.mark.parametrize(
+    "sandbox_parent",
+    [
+        "reports/trader_plans",
+        "runtime_data/accounting",
+        "sandbox/light_formal_vs_raw_compare",
+        "temp/../reports/trader_plans",
+    ],
+)
+def test_run_light_formal_vs_raw_compare_standard_rejects_non_temp_sandbox_parent(
+    sandbox_parent: str,
+    capsys: CaptureFixture[str],
+) -> None:
+    module = _load_module()
+
+    with pytest.raises(SystemExit) as excinfo:
+        module.main(
+            [
+                "--start-date",
+                "2024-06-03",
+                "--end-date",
+                "2026-06-02",
+                "--sandbox-parent",
+                sandbox_parent,
+            ]
+        )
+
+    captured = capsys.readouterr()
+    assert excinfo.value.code == 2
+    assert "sandbox-parent 只能写到 temp/" in captured.err

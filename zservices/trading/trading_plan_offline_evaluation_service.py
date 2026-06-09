@@ -2504,6 +2504,10 @@ class ReplaySignalsWithTradingPolicyStrategy:
         key = ts.date().isoformat()
         raw_list = list(self._signals_by_date.get(key, []))
         if not raw_list:
+            # Replay-side no-op boundary:
+            # if the recorded day has no raw signals at all, the evaluation path
+            # should return `[]` immediately instead of re-interpreting that day as
+            # an account-level TradingPolicy exit/liquidation event.
             return []
 
         # If the engine doesn't provide portfolio state, fall back to raw signals (still deterministic).
@@ -2585,6 +2589,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
             portfolio=dict(portfolio),
             shares_by_symbol=dict(shares_by_symbol),
             cost_price_by_symbol=dict(cost_price_by_symbol),
+            plan_context="default_team_canonical",
             policy_config_override=dict(self._policy_cfg_override),
         )
 

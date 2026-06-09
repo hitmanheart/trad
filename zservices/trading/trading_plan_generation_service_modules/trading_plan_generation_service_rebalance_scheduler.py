@@ -58,6 +58,10 @@ _LEARNING_INTENT_TRADER_STYLE_PROFILES: dict[str, dict[str, float]] = {
 }
 
 _SUCCESSOR_MODE_SAFE_FALLBACK = "static_urgency_v1"
+_LOCAL_LEARNING_INTENT_BEHAVIOR_SOURCES = {
+    "learning_intent_successor_v1",
+    "learning_intent_independent_producer_shadow_v1",
+}
 
 
 def _resolve_learning_intent_trader_style(source: dict[str, Any]) -> tuple[str | None, str | None, dict[str, float] | None]:
@@ -378,7 +382,9 @@ def _build_scheduled_output(
 
         scheduled_delta = float(scheduled_target) - float(current_pos)
 
-        successor_behavior_enabled = str(sig.get("learning_intent_behavior_source") or "").strip() == "learning_intent_successor_v1"
+        successor_behavior_enabled = (
+            str(sig.get("learning_intent_behavior_source") or "").strip() in _LOCAL_LEARNING_INTENT_BEHAVIOR_SOURCES
+        )
         successor_outputs = _learning_intent_successor_outputs_from_signal(sig) if successor_behavior_enabled else {}
         successor_target = _try_float(successor_outputs.get("local_intended_target_position_before_position_sizing"))
         local_target = _try_float(sig.get("local_intended_target_position_before_position_sizing"))

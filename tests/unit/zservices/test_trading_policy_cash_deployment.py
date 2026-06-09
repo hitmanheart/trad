@@ -110,6 +110,76 @@ def test_trading_policy_idle_cash_deployment_supports_tuned_low_risk_cap() -> No
     assert 0.59 <= total_target <= 0.6000001
 
 
+def test_trading_policy_idle_cash_deployment_only_relaxes_buy_budget_without_picking_or_raising_symbols() -> None:
+    from zservices.trading.trading_policy_service import apply_trading_policy
+
+    class _WideCfg:
+        max_position_size = 0.9
+        target_gross_exposure = 1.0
+
+    signals = {
+        "AAA": {"target_position": 0.2, "policy_entry_score": 0.95},
+        "BBB": {"target_position": 0.2, "policy_entry_score": 0.60},
+        "CCC": {"target_position": 0.2, "policy_entry_score": 0.30},
+    }
+    policy_config = {
+        "schema_version": 1,
+        "policy_version": "test_policy",
+        "turnover_definition": "daily_turnover = trade_value / nav",
+        "risk_level_defaults": {
+            "low": {
+                "target_cash_ratio": 0.0,
+                "max_daily_turnover_buy": 0.2,
+                "max_daily_turnover_sell": 1.0,
+                "entry_delta_score": 0.0,
+            }
+        },
+        "idle_cash_deployment": {
+            "enabled": True,
+            "min_cash_ratio_above_target": 0.0,
+            "deployment_fraction": 0.2,
+            "max_daily_turnover_buy_cap": 0.4,
+            "max_daily_turnover_buy_cap_by_risk": {"low": 0.4},
+            "min_cash_buffer_ratio": 0.0,
+            "max_gross_exposure_by_risk": {"low": 1.0},
+        },
+    }
+
+    out, diag = apply_trading_policy(
+        as_of_date="2026-05-08",
+        cfg=_WideCfg(),
+        signals=signals,
+        market_env_evidence={"risk_level": "low"},
+        market_regime_evidence={"position_cap_4_state_read": {"bucket_4_state": "normal", "used_for_behavior": True}},
+        portfolio={
+            "cash": 100000.0,
+            "total_value": 100000.0,
+            "positions": {},
+            "market_data": {
+                "AAA": {"close": 10.0, "last_price": 10.0},
+                "BBB": {"close": 10.0, "last_price": 10.0},
+                "CCC": {"close": 10.0, "last_price": 10.0},
+            },
+        },
+        shares_by_symbol={},
+        policy_config_override=policy_config,
+    )
+
+    deployment = diag["effects"]["cash_deployment"]
+    turnover = diag["effects"]["turnover_estimated"]
+    assert deployment["status"] == "applied"
+    assert deployment["reason"] == "idle_cash_deployment_applied"
+    assert abs(float(deployment["base_max_daily_turnover_buy"]) - 0.2) < 1e-9
+    assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.4) < 1e-9
+    assert abs(float(turnover["buy_cap_effective"]) - 0.4) < 1e-9
+    assert set(out.keys()) == {"AAA", "BBB", "CCC"}
+    assert abs(sum(float((out[sym] or {}).get("target_position") or 0.0) for sym in out) - 0.4) < 1e-9
+    for sym in ("AAA", "BBB", "CCC"):
+        target = float((out.get(sym) or {}).get("target_position") or 0.0)
+        assert 0.0 < target < 0.2
+        assert str((out.get(sym) or {}).get("override_reason") or "") == "trading_policy_turnover_buy_budget_cap"
+
+
 def test_trading_policy_idle_cash_deployment_keeps_minimum_cash_buffer() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 

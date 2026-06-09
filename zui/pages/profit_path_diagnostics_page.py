@@ -67,7 +67,7 @@ _STYLE_ROWS_COLUMN_LABELS: dict[str, str] = {
     "avg_urgency": "平均紧迫度",
     "trader_intent_source_counts": "目标仓位来源分布",
     "local_urgency_source_counts": "紧迫度来源分布",
-    "learning_intent_successor_source_count": "高置信意图来源数",
+    "learning_intent_successor_source_count": "学习意图来源数",
     "avg_raw_strength": "平均原始强度",
     "active_symbol_count": "活跃标的数",
     "total_action_count": "动作总数",
@@ -98,7 +98,7 @@ _DILUTION_SUMMARY_COLUMN_LABELS: dict[str, str] = {
 
 _DILUTION_ROWS_COLUMN_LABELS: dict[str, str] = {
     "symbol": "标的",
-    "owner_trader": "归属 Trader",
+    "owner_trader": "归属席位",
     "seat_action_mode": "席位动作模式",
     "current_position": "当前仓位",
     "local_intended_target_position_before_position_sizing": "原始意图目标仓位",
@@ -180,10 +180,10 @@ _PROJECTION_LOSS_STATUS_LABELS: dict[str, str] = {
 }
 
 _SOURCE_LABELS: dict[str, str] = {
-    "learning_intent_successor_v1": "高置信学习意图 v1",
-    "learning_intent_successor_candidate_outputs": "高置信学习意图候选输出",
-    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子版 v1",
-    "learning_intent_successor_v1_fallback": "高置信学习意图 v1 兜底",
+    "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
+    "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
+    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子源v1（当前正式读口）",
+    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（仅隔离对照）",
     "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
     "static_urgency_v1_fallback": "静态紧迫度兜底",
     "paper_trading_last.trade_history": "模拟交易最新成交记录",

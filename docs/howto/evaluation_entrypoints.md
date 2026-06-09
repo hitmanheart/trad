@@ -114,7 +114,11 @@
   - 关键边界：
     - 默认不覆盖 `trading_plan_offline_eval_last.json`；
     - 默认不伪造缺件；
+    - 默认 `alignment_mode=historical-baseline`；
+    - 只有显式要求 `alignment_mode=formal-current` 时，`historical_artifacts_only` 才会被拦下；人话：普通历史证据回放默认可以直接读，但如果你说“我要按当前正式主链对齐重放”，那就必须改走 current-formal 的重建模式。
     - `rebuild_missing_artifacts` 也只允许复用正式计划生成主链补缺口。
+    - `rebuild_all_with_current_incumbents` 的研究/runtime 证据必须写在回放自己的隔离 `runtime_data/` 下；历史日生成计划时，不得读取正式全局 `runtime_data/trading_plan_offline_eval_last.json` 或 `runtime_data/trading_plan_arbitration_weights_last.json` 来给历史 Team Gate 调权。
+    - 若 `offline_eval` 或 `arbitration_weights` 的 `window_end` 晚于当前回放 `as_of_date`，必须视为“未来证据”，直接失效，不得按 `staleness=0` 继续使用。
   - 固定模式说明（很重要）：
     - `historical_artifacts_only`：只读取历史真实计划证据；如果区间内缺计划，直接报错，不偷偷补。
     - `rebuild_missing_artifacts`：仍以历史计划为主，只对缺口日期用正式计划主链补齐。
@@ -166,6 +170,20 @@
     - 再看 `results.order_sensitivity`：若 `weights_changed_but_orders_identical` 或 `conclusion=not_trade_sensitive`，说明权重变化没有进入订单，本轮不能证明 apply 有真钱价值；
     - 只有 `order_sensitivity` 显示订单有合理变化后，才继续看收益、回撤、换手、费用和平均仓位。
   - 人话：这是 Team Gate 的长期研究能力，不是一次性脚本；但它先证明“调权真的改变买卖”，再讨论“改变后是否更赚钱”。
+
+- **RAW vs light formal 长窗 compare（研究专用）**
+  - 入口：
+    - 标准包装入口：`tools/run_light_formal_vs_raw_compare_standard.py`
+    - 底层 compare：`tools/run_raw_intent_vs_formal_long_window_compare.py`
+    - 归因摘要：`tools/diagnostics/build_light_formal_vs_raw_compare_attribution.py`
+  - 适用场景：
+    - 比较 `raw 主脑` 与 `light formal` 在同窗下的长期收益、回撤、滚动表现；
+    - 做 `same-raw / snapshot_aligned` 隔离研究，不碰正式计划目录和正式账本目录。
+  - 关键边界：
+    - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
+    - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
+    - 需要长跑时优先 `scheduler_iofast`，且先说明窗口、预计时长、通过标准。
+  - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
 
 - **纸面回放**
   - 入口：`generate_paper_trading_last_report(...)`
@@ -621,6 +639,7 @@
       - 当前读法补充（2026-06-04）：优先看 `formal_boundary.target_owner_effective=upstream_target_position`、`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`；若显式请求了 `learning_intent_successor_v1` 候选读数，还应继续看到 `formal_boundary.successor_target_candidate_used_for_behavior=false`。人话：仓位层可以压上限、缩仓、证据不足时保守回退，但不再接管正式 target owner。
     - `trading_plan_default.json.diagnostics.rebalance_scheduler`（分批执行器：今日推进多少；默认 enforce 生效；如需先观测可设为 shadow）
       - 当前读法补充（2026-06-04）：即使显式请求 `learning_intent_successor_v1` 做隔离 compare / diagnostics，`per_symbol[*].target_position_source` 也应继续读成 `upstream_final_target_position_fallback`；人话：调度层今天推进的是上游已治理后的安全目标，successor 在这里最多只负责 `local_urgency_before_rebalance_scheduler` 的推进速度，不再接管正式 target owner。
+      - 来源命名补充（2026-06-08）：正式新计划里若看到 `local_intended_target_position_source / local_urgency_source / learning_intent_behavior_source = learning_intent_independent_producer_shadow_v1`，应读成“正式当前使用的本地学习意图主读口”；旧 `learning_intent_successor_v1` 主要留给历史计划兼容或隔离候选模式。人话：正式计划现在读的是独立影子生产者给出的学习意图，不是 successor 在主链里直接接管。
     - `trading_plan_default.json.diagnostics.degradation_events`（降级事件汇总，人话：哪些能力没生效/为何；禁止悄悄降级）
     - `trading_plan_default.json.diagnostics.trading_policy.thresholds.entry_threshold_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会挡掉哪些新买入”，但不得再据此把 upstream 已给出的新开仓 `target_position` 直接清零。人话：这条入场门槛现在只旁观留痕，不再直接替正式计划卡买入。
     - `trading_plan_default.json.diagnostics.trading_policy.thresholds.take_profit_ladder_behavior` 当前只允许作为 diagnostics/readback 预览；正式 `apply_trading_policy` 可以继续记录“按旧规则本会对哪些浮盈持仓做统一减仓”，但不得再据此改写 held winner 的正式 `target_position`。人话：这条统一止盈分批卖现在只旁观留痕，不再直接替正式计划提前卖赢家。

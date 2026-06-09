@@ -10,6 +10,7 @@ import json
 
 import zui.services.system_tools_data_service as data_service
 from zui.page_factory import PageFactory
+from zui.pages.profit_path_diagnostics_page import _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS
 
 
 def test_get_tools_readme_snapshot_reads_registered_markdown(tmp_path, monkeypatch) -> None:
@@ -739,7 +740,7 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     assert compare_rows[0]["近20交易日最终收益（含成本）"] == "2.49%"
     assert compare_rows[0]["平均仓位"] == "64.00%"
     assert compare_rows[0]["学习意图仓位"] == "12.00%"
-    assert compare_rows[0]["意图来源"] == "候选学习意图v1（隔离对照）"
+    assert compare_rows[0]["意图来源"] == "候选学习意图v1（仅隔离对照）"
     assert compare_rows[1]["角色"] == "稳健席位(stable)"
     assert compare_rows[1]["近20交易日最终收益（含成本）"] == "3.02%"
     assert compare_rows[1]["平均仓位"] == "52.00%"
@@ -831,3 +832,12 @@ def test_page_factory_registers_profit_path_diagnostics_page() -> None:
 
     assert "profit_path_diagnostics" in pages
     assert pages["profit_path_diagnostics"]["title"] == "赚钱诊断"
+
+
+def test_profit_path_diagnostics_page_uses_light_formal_source_labels() -> None:
+    assert PROFIT_PATH_SOURCE_LABELS["learning_intent_successor_v1"] == "候选学习意图v1（仅隔离对照）"
+    assert PROFIT_PATH_SOURCE_LABELS["learning_intent_successor_candidate_outputs"] == "候选学习意图输出（只读）"
+    assert (
+        PROFIT_PATH_SOURCE_LABELS["learning_intent_independent_producer_shadow_v1"]
+        == "独立学习意图影子源v1（当前正式读口）"
+    )

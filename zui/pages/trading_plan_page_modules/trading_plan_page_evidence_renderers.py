@@ -53,7 +53,7 @@ _CONSTRAINT_LABELS: dict[str, str] = {
     "trading_policy_target_zeroed": "全局交易策略把目标仓位降到 0",
     "trading_policy_target_reduced": "旧兼容原因码：全局交易策略下调了目标仓位",
     "trading_policy_target_raised": "旧兼容原因码：全局交易策略上调了目标仓位",
-    "trading_policy_hold_carry_forward_without_exit_signal": "上游今天没有退出信号，因此账户层允许旧仓续持",
+    "trading_policy_hold_carry_forward_without_exit_signal": "上游今天没有退出信号，因此系统按旧仓兼容桥暂时续持，不代表新增看多",
     "trading_policy_stop_loss_enforced": "止损规则触发后，账户层下调了目标仓位",
     "trading_policy_max_position_size_cap": "单票仓位超过上限，账户层按上限裁剪了目标仓位",
     "trading_policy_target_gross_exposure_cap": "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位",
@@ -116,10 +116,10 @@ _STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, dict[str, Any]] = {
 }
 
 _LEARNING_INTENT_SOURCE_LABELS: dict[str, str] = {
-    "learning_intent_successor_v1": "候选学习意图v1（隔离对照）",
+    "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
     "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
-    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子版v1（只读）",
-    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（隔离对照）",
+    "learning_intent_independent_producer_shadow_v1": "独立学习意图影子源v1（当前正式读口）",
+    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（仅隔离对照）",
     "local_intended_target_position_before_position_sizing": "学习意图主读口",
     "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
     "static_urgency_v1": "正式静态推进v1",
@@ -542,14 +542,14 @@ def _humanize_position_sizing_mode(value: Any, *, formal_boundary: dict[str, Any
     key = str(value or "").strip()
     boundary = formal_boundary if isinstance(formal_boundary, dict) else {}
     if key == "learning_intent_successor_v1" and boundary.get("target_owner_effective") == "upstream_target_position":
-        return "候选学习意图v1（只读，不接管正式仓位）"
+        return "候选学习意图v1（仅隔离对照，不接管正式仓位）"
     mapping = {
         "off": "关闭",
         "kelly_cap_only": "基础仓位上限",
         "bayes_kelly": "Bayes/Kelly 候选缩仓模式",
-        "bayes_kelly_sizing_overlay_v0": "Bayes/Kelly overlay 候选模式",
+        "bayes_kelly_sizing_overlay_v0": "Bayes/Kelly overlay 候选模式（仅研究对照）",
         "market_regime_position_overlay_v1": "市场四态仓位上限v1（正式默认）",
-        "market_regime_position_overlay_4state_candidate_v1": "四态仓位候选v1（隔离对照）",
+        "market_regime_position_overlay_4state_candidate_v1": "四态仓位候选v1（仅隔离对照）",
     }
     return mapping.get(key, key or "未知")
 
@@ -1764,9 +1764,9 @@ def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> di
         else:
             missing_count += 1
     if global_count > 0:
-        headline = f"今天有 {global_count} 条全局覆盖订单，不能全部算 Trader 自主动作"
+        headline = f"今天有 {global_count} 条全局覆盖订单，不能全部算席位自主动作"
     elif seat_count > 0:
-        headline = f"今天订单以 Trader 自主动作 为主（seat={seat_count}）"
+        headline = f"今天订单以席位自主动作为主（seat={seat_count}）"
     else:
         headline = "今天订单缺少清晰动作归因"
     bits = [f"seat={seat_count}", f"global={global_count}"]

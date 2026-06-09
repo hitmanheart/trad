@@ -927,7 +927,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         overview["rl_responsibility_migration_progress_summary"]
         ["rl_mainline_io_deletion_independent_workflow"]
         ["core_rl_retained_output_review"]
-        ["learning_intent_successor_contract_review"]
+        ["learning_intent_behavior_source_contract_review"]
         ["feasibility_pre_review"]
         ["readonly_candidate_sample_precheck"]
     )

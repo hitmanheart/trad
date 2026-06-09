@@ -185,7 +185,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                     "current_position": 0.02,
                     "target_position": 0.10,
                     "local_intended_target_position_before_position_sizing": 0.12,
-                    "learning_intent_behavior_source": "learning_intent_successor_v1",
+                    "learning_intent_behavior_source": "learning_intent_independent_producer_shadow_v1",
                     "learning_intent_independent_producer_shadow_sample": {
                         "candidate_sample_complete": True,
                         "candidate_outputs": {
@@ -221,7 +221,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
                             "desired_delta_position": 0.08,
                             "scheduled_target_today": 0.07,
                             "target_position_source": "upstream_final_target_position_fallback",
-                            "local_urgency_source": "learning_intent_successor_v1",
+                            "local_urgency_source": "learning_intent_independent_producer_shadow_v1",
                         }
                     }
                 }
@@ -250,14 +250,14 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["style_fit_bucket"] == "fit"
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["feature_scope_by_trader_ref"] == "trend_minus_legacy_noise_keep_core_v1"
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_intent_source_counts"] == {
-        "learning_intent_successor_v1": 1
+        "learning_intent_independent_producer_shadow_v1": 1
     }
     assert payload["results"]["trader_style_authenticity"]["rows"][0]["learning_intent_successor_source_count"] == 1
     assert payload["results"]["trader_style_authenticity"]["aggregate"]["style_fit_fit_trader_count"] == 1
     assert payload["results"]["buy_path_dilution"]["rows"][0]["execution_gap"] == "missing_execution_fact"
     assert payload["results"]["buy_path_dilution"]["rows"][0]["scheduled_target_today"] == 0.07
     assert payload["results"]["buy_path_dilution"]["rows"][0]["local_intended_target_position_source"] == (
-        "learning_intent_successor_v1"
+        "learning_intent_independent_producer_shadow_v1"
     )
     assert "trader_intended_target_position" not in payload["results"]["buy_path_dilution"]["rows"][0]
     assert "trader_intended_target_position_source" not in payload["results"]["buy_path_dilution"]["rows"][0]
@@ -265,7 +265,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         "local_fields_required_legacy_fields_readonly_compat_only"
     )
     assert payload["results"]["buy_path_dilution"]["rows"][0]["learning_intent_behavior_source"] == (
-        "learning_intent_successor_v1"
+        "learning_intent_independent_producer_shadow_v1"
     )
     assert payload["results"]["buy_path_dilution"]["aggregate"]["team_or_upstream_gap_abs_sum"] == 0.02
     assert payload["results"]["buy_path_dilution"]["by_trader"]["stable"]["symbol_count"] == 1

@@ -668,16 +668,16 @@ def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tup
         row_out["h3_candidate_held_action"] = str(local_action)
     if existing_target is None:
         row_out["h3_candidate_target_position"] = float(local_target)
-    row_out["h3_candidate_source"] = "learning_intent_successor_v1"
-    row_out["h3_candidate_reason"] = "auto_generated_from_learning_intent_successor"
+    row_out["h3_candidate_source"] = "learning_intent_independent_producer_shadow_v1"
+    row_out["h3_candidate_reason"] = "auto_generated_from_learning_intent_independent_producer_shadow"
     row_out["h3_candidate_confidence"] = float(
         max(0.0, min(1.0, float(row_out.get("confidence") or row_out.get("policy_entry_score") or 0.0)))
     )
     generated.update(
         {
             "generated": True,
-            "source": "learning_intent_successor_v1",
-            "reason": "auto_generated_from_learning_intent_successor",
+            "source": "learning_intent_independent_producer_shadow_v1",
+            "reason": "auto_generated_from_learning_intent_independent_producer_shadow",
             "candidate_held_action": _infer_h3_candidate_held_action(row_out),
             "candidate_target_position": _infer_h3_candidate_target_position(row_out),
             "current_held_action": str(held_action),
@@ -731,7 +731,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         if allowed:
             row_out["held_main_decision_owner"] = "h3_independent_override"
             row_out["held_main_decision_source"] = "h3_formal_owner_handoff_no_behavior_delta"
-            row_out["held_action_family_output_decision"] = "successor_takes_output_fields_retained"
+            row_out["held_action_family_output_decision"] = "h3_independent_override_output_fields_retained"
             row_out["held_action_family_field_retention"] = "shared_contract_keep_no_behavior_delta"
             row_out["held_action_family_delete_or_stop_allowed"] = False
             row_out["held_action_family_stop_condition"] = (
@@ -839,7 +839,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "formal_owner_handoff_applied": True,
                 "formal_behavior_delta_allowed": bool(formal_apply_applied),
                 "behavior_changed": bool(formal_apply_applied),
-                "output_decision": "successor_takes_output",
+                "output_decision": "h3_independent_override_takes_output",
                 "field_retention": "shared_contract_keep_no_behavior_delta",
                 "delete_or_stop_allowed": False,
                 "stop_condition": (
@@ -977,7 +977,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         "consumer_migration_source": "h3_held_main_decision" if allowed and applied_count > 0 else "",
         "consumer_migration_applied": bool(allowed and applied_count > 0),
         "held_action_family_output_decision": (
-            "successor_takes_output_fields_retained" if allowed and applied_count > 0 else "not_applied"
+            "h3_independent_override_output_fields_retained" if allowed and applied_count > 0 else "not_applied"
         ),
         "held_action_family_field_retention": (
             "shared_contract_keep_no_behavior_delta" if allowed and applied_count > 0 else "not_applied"
@@ -1872,7 +1872,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
                 try_load_local_ohlcv=try_load_local_ohlcv,
                 get_unified_data_manager=get_unified_data_manager,
             ),
-            plan_context="team",
+            plan_context="default_team_canonical",
             per_name_cap=_resolve_per_name_cap_from_risk_hard_limits(risk_hard_limits),
             policy_config_override=policy_override,
         )
@@ -2429,6 +2429,10 @@ def generate_trading_plan_for_date(
                     dict(snapshot_universe_exclusions),
                 )
             if not signals:
+                # Canonical default/team no-op boundary:
+                # when the fused team stage yields no signals, the mainline exits as
+                # `no_signals` before TradingPolicy. This must not be re-read as an
+                # account-level forced exit or liquidation decision.
                 team_reason = (
                     (team_diagnostics or {}).get("reason") if isinstance(team_diagnostics, dict) else None
                 )

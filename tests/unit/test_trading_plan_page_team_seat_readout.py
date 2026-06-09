@@ -155,7 +155,7 @@ def test_build_order_policy_scope_readout_distinguishes_seat_vs_global() -> None
         {"symbol": "000003.SZ", "policy_scope": "global", "override_reason": "industry_crowding"},
     ])
     assert isinstance(out, dict)
-    assert out.get("headline") == "今天有 2 条全局覆盖订单，不能全部算 trader 自主动作"
+    assert out.get("headline") == "今天有 2 条全局覆盖订单，不能全部算席位自主动作"
     assert "seat=1" in str(out.get("summary_line") or "")
     assert "global=2" in str(out.get("summary_line") or "")
     assert "行业过于集中=2" in str(out.get("note") or "")
@@ -176,7 +176,7 @@ def test_build_order_policy_scope_readout_humanizes_new_trading_policy_override_
     human = out.get("override_reason_counts_human") or {}
     assert int(human.get("止损规则触发后，账户层下调了目标仓位") or 0) == 1
     assert int(human.get("单票仓位超过上限，账户层按上限裁剪了目标仓位") or 0) == 1
-    assert int(human.get("上游今天没有退出信号，因此账户层允许旧仓续持") or 0) == 1
+    assert int(human.get("上游今天没有退出信号，因此系统按旧仓兼容桥暂时续持，不代表新增看多") or 0) == 1
     assert int(human.get("账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位") or 0) == 1
     assert int(human.get("今日买入预算不够，系统按买入换手上限下调了目标仓位") or 0) == 1
     assert int(human.get("今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏") or 0) == 1
@@ -540,9 +540,9 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(tmp_p
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["当前仓位"] == "2.00%"
     assert rows[0]["学习意图仓位"] == "12.00%"
-    assert rows[0]["意图来源"] == "候选学习意图v1（隔离对照）"
+    assert rows[0]["意图来源"] == "候选学习意图v1（仅隔离对照）"
     assert rows[0]["意图缺口"] == "10.00%"
-    assert rows[0]["推进速度"] == "88.00%｜候选学习意图v1（隔离对照）"
+    assert rows[0]["推进速度"] == "88.00%｜候选学习意图v1（仅隔离对照）"
     assert rows[0]["预算状态"] == "受阻｜席位可买资金已耗尽；可动用现金已耗尽"
     assert rows[0]["模型工件"] == "artifact-stable-001"
     assert rows[0]["分数来源"] == "trader_rl_serving_composite_v1"
@@ -1602,7 +1602,7 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["学习意图仓位"] == "3.0%"
-    assert rows[0]["目标来源"] == "候选学习意图v1（隔离对照）"
+    assert rows[0]["目标来源"] == "候选学习意图v1（仅隔离对照）"
 
 
 def test_build_reduce_readout_does_not_fallback_to_legacy_learning_intent() -> None:
@@ -1664,7 +1664,7 @@ def test_build_signal_top_line_surfaces_learning_intent_successor_source() -> No
     )
     assert out == (
         "000001.SZ：稳健席位｜已持仓后保守加仓｜学习意图仓位=6.0%"
-        "｜来源=候选学习意图v1（隔离对照）｜原因=已有持仓且趋势继续稳健，先保守加仓"
+        "｜来源=候选学习意图v1（仅隔离对照）｜原因=已有持仓且趋势继续稳健，先保守加仓"
     )
 
 

@@ -184,6 +184,8 @@ def test_position_sizing_mode_compare_baseline_signals_adapt_archive_learning_in
     row = out["000001.SZ"]
     assert row["target_position"] == 0.40
     assert row["local_intended_target_position_before_position_sizing"] == 0.40
+    assert row["local_intended_target_position_semantic"] == "position_sizing_compare_archive_replay_local_intent"
+    assert row["local_intended_target_position_role"] == "local_intent_for_position_sizing_rebalance_scheduler_h3"
     assert row["local_intended_target_position_source"] == "position_sizing_mode_offline_compare_fair_replay_adapter"
 
 

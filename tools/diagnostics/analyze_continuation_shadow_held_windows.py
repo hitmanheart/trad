@@ -87,7 +87,9 @@ def _load_market_ctx(plan_path: Path) -> str:
     payload = _read_json(plan_path) or {}
     diagnostics = _as_dict(payload.get("diagnostics"))
     tp = _as_dict(diagnostics.get("trading_policy"))
-    cont = _as_dict(tp.get("continuation_shadow_v1"))
+    cont = _as_dict(tp.get("continuation_policy_v1"))
+    if not cont:
+        cont = _as_dict(tp.get("continuation_shadow_v1"))
     ctx = _as_dict(cont.get("market_regime_4state_context"))
     return str(ctx.get("bucket_4_state") or "unknown")
 

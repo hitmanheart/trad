@@ -45,6 +45,7 @@ _RL_LEARNING_INTENT_STOP_CONDITION = (
     "runtime_outputs_migrated_to_local_learning_intent_fields"
 )
 READONLY_RL_SERVING_PLAN_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+_INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE = "learning_intent_independent_producer_shadow_v1"
 
 
 def _rebalance_scheduler() -> Any:
@@ -136,7 +137,7 @@ def _apply_effective_scores_rank_based_formal_wiring(
         row["effective_scores_strength_consumer_source"] = "effective_scores_rank_based_strength_fields_only"
         row["effective_scores_strength_consumer_status"] = "rank_based_strength_fields_applied"
         row["strength_explanation_owner"] = "effective_scores_rank_based_strength_supplier"
-        row["strength_explanation_owner_status"] = "successor_takes_output_fields_retained"
+        row["strength_explanation_owner_status"] = "replacement_strength_supplier_fields_retained"
         row["strength_explanation_source"] = "rank_based_effective_score_v1"
         applied_symbols.append(str(symbol))
     return {
@@ -161,7 +162,7 @@ def _apply_effective_scores_rank_based_formal_wiring(
             "strength_explanation_source",
         ],
         "consumer_migration_scope": "strength_explanation_fields_only",
-        "field_owner_migration": "confidence_raw_strength_effective_selection_score_successor_takes_output_fields_retained",
+        "field_owner_migration": "confidence_raw_strength_effective_selection_score_replacement_strength_supplier_fields_retained",
         "applied_symbols": list(applied_symbols),
         "applied_symbol_count": int(len(applied_symbols)),
         "kept_unchanged": [
@@ -322,16 +323,16 @@ def build_trader_signals_from_rl_serving(
             "reasoning": str(row.get("reasoning") or "") or None,
             "decision_source": "trader_rl_incumbent_serving",
             "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
-            "local_intended_target_position_source": "rl_incumbent_local_intent_v1",
+            "local_intended_target_position_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
             "local_intended_target_position_semantic": _LOCAL_INTENT_SEMANTIC,
             "local_intended_target_position_role": _LOCAL_INTENT_ROLE,
             "local_urgency_before_rebalance_scheduler": float(
                 row.get("local_urgency_before_rebalance_scheduler") or 0.0
             ),
-            "local_urgency_source": str(row.get("local_urgency_source") or "") or "rl_target_gap_v1",
+            "local_urgency_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
             "local_action_intent_before_h3_team_gate_orders": str(action_hint),
-            "local_action_intent_source": "rl_incumbent_action_hint_v1",
-            "learning_intent_behavior_source": "rl_incumbent_local_intent_v1",
+            "local_action_intent_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
+            "learning_intent_behavior_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
             "legacy_learning_intent_fields_stopped": True,
             "rl_learning_intent_delete_or_stop_allowed": True,
             "rl_learning_intent_stop_condition": "runtime_outputs_migrated_to_local_learning_intent_fields",
@@ -396,16 +397,16 @@ def build_trader_signals_from_rl_serving(
         if independent_shadow_sample.get("candidate_sample_complete") is True:
             if successor_target is not None:
                 signals[sym]["local_intended_target_position_before_position_sizing"] = float(_clamp01(successor_target))
-                signals[sym]["local_intended_target_position_source"] = "learning_intent_successor_v1"
-                signals[sym]["local_intended_target_position_semantic"] = "learning_intent_successor_local_intent"
-                signals[sym]["local_intended_target_position_role"] = "successor_local_intent_for_position_sizing"
+                signals[sym]["local_intended_target_position_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
+                signals[sym]["local_intended_target_position_semantic"] = _LOCAL_INTENT_SEMANTIC
+                signals[sym]["local_intended_target_position_role"] = _LOCAL_INTENT_ROLE
             if successor_urgency is not None:
                 signals[sym]["local_urgency_before_rebalance_scheduler"] = float(_clamp01(successor_urgency))
-                signals[sym]["local_urgency_source"] = "learning_intent_successor_v1"
+                signals[sym]["local_urgency_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
             if successor_action_intent:
                 signals[sym]["local_action_intent_before_h3_team_gate_orders"] = str(successor_action_intent)
-                signals[sym]["local_action_intent_source"] = "learning_intent_successor_v1"
-            signals[sym]["learning_intent_behavior_source"] = "learning_intent_successor_v1"
+                signals[sym]["local_action_intent_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
+            signals[sym]["learning_intent_behavior_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
         if row.get("target_position_ratio_raw") is not None:
             signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
         if row.get("target_bucket_id") is not None:
@@ -497,7 +498,7 @@ def build_trader_signals_from_rl_serving(
                     "local_urgency_before_rebalance_scheduler",
                     "local_action_intent_before_h3_team_gate_orders",
                 ],
-                "owner_now": "learning_intent_successor_v1",
+                "owner_now": "learning_intent_independent_producer_shadow_v1_behavior_source",
                 "legacy_field_names_retained_for_consumers": False,
                 "rl_source_stop_allowed_now": True,
                 "successor_contract_available_now": True,
@@ -506,7 +507,7 @@ def build_trader_signals_from_rl_serving(
                 "must_not_read_as": "local_field_name_means_downstream_final_decision",
             },
             "learning_intent_successor_candidate_readonly_trace": {
-                "status": "legacy_adapter_readonly_successor_behavior_released_via_independent_producer",
+                "status": "legacy_adapter_readonly_candidate_behavior_superseded_by_independent_producer",
                 "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
                 "sample_count": int(len(learning_intent_candidate_samples)),
                 "complete_sample_count": int(
@@ -533,7 +534,7 @@ def build_trader_signals_from_rl_serving(
                 ],
             },
             "learning_intent_independent_producer_shadow_trace": {
-                "status": "successor_released_governed_behavior_source",
+                "status": "independent_producer_shadow_released_governed_behavior_source",
                 "contract_id": "learning_intent_independent_producer_shadow_v1",
                 "sample_count": int(len(learning_intent_independent_shadow_samples)),
                 "complete_sample_count": int(

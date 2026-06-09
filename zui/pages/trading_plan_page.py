@@ -1668,6 +1668,10 @@ def _humanize_override_reason_counts(
     return _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
 
 
+def _humanize_trader_label(value: Any) -> str:
+    return _call_trading_plan_evidence_renderer("_label_trader", value)
+
+
 def _sell_readout_scope_caption() -> str:
     return _call_trading_plan_evidence_renderer("_sell_readout_scope_caption")
 
@@ -2901,7 +2905,7 @@ class TradingPlanPage(ZBasePage):
     def _render_action_recommendations_section(self, full_plan: dict[str, Any]) -> bool:
         """把最关键的买卖建议放在前面，降低页面阅读负担。"""
         st.markdown("### 📋 今日建议动作")
-        st.caption("先看这块：这里直接回答“今天买什么、卖什么、继续持有什么”。")
+        st.caption("先看这块：这里直接回答“今天计划买什么、卖什么、当前持仓如何处理”。")
 
         trading_plan = full_plan.get("trading_plan", {})
         orders = trading_plan.get("orders", [])
@@ -2957,7 +2961,7 @@ class TradingPlanPage(ZBasePage):
                             ) + str(row.get("symbol") or ""),
                             "持股(股)": int(float(row.get("shares") or 0.0)),
                             "可卖(股)": int(float(row.get("sellable_shares") or 0.0)),
-                            "席位": str(row.get("owner_trader") or "-"),
+                            "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
                             "成本": _format_money_metric(row.get("avg_cost")),
                         }
                         for row in holdings_rows
@@ -2985,7 +2989,7 @@ class TradingPlanPage(ZBasePage):
                             "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
                             "计划金额": _format_money_metric(row.get("value")),
                             "目标仓位": _format_ratio_metric(row.get("target_position")),
-                            "席位": str(row.get("owner_trader") or "-"),
+                            "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
                         }
                         for row in plan_rows
                         if isinstance(row, dict)
@@ -3097,8 +3101,10 @@ class TradingPlanPage(ZBasePage):
                                 if str(_lookup_stock_name_for_ui(row.get("symbol"), name_map) or "").strip()
                                 else ""
                             ) + str(row.get("symbol") or ""),
-                            "归属席位": str(row.get("owner_trader") or ""),
-                            "信号来源席位": str(row.get("source_traders") or ""),
+                            "归属席位": str(row.get("owner_trader_human") or row.get("owner_trader") or ""),
+                            "信号来源席位": str(
+                                row.get("source_traders_human") or row.get("source_traders") or ""
+                            ),
                             "采纳情况": _humanize_plan_adoption_status(
                                 raw_target=row.get("raw_target_position"),
                                 formal_target=row.get("formal_target_position"),
@@ -3106,7 +3112,9 @@ class TradingPlanPage(ZBasePage):
                             "原始计划仓位": _format_ratio_metric(row.get("raw_target_position")),
                             "最终采用仓位": _format_ratio_metric(row.get("formal_target_position")),
                             "计划金额": _format_money_metric(row.get("implied_value")),
-                            "调整原因": str(row.get("override_reason") or ""),
+                            "调整原因": str(
+                                row.get("override_reason_human") or row.get("override_reason") or ""
+                            ),
                         }
                         for row in ordered_raw_rows
                     ]

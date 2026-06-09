@@ -131,6 +131,70 @@ def test_generate_light_formal_vs_raw_compare_attribution_builds_reason_and_carr
         "trading_policy_hold_carry_forward_without_exit_signal": 1,
         "trading_policy_max_position_size_cap": 1,
     }
+    assert out["constraint_attribution"]["override_reason_summary"] == {
+        "trading_policy_hold_carry_forward_without_exit_signal": {
+            "count": 1,
+            "owner_counts": {
+                "unknown": 1,
+            },
+            "source_trader_counts": {
+                "policy_hold_carry_forward": 1,
+            },
+            "unique_day_count": 1,
+            "unique_day_segment_return_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_value_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_win_counts": {
+                "flat": 1,
+            },
+        },
+        "trading_policy_max_position_size_cap": {
+            "count": 1,
+            "owner_counts": {
+                "unknown": 1,
+            },
+            "source_trader_counts": {
+                "trend": 1,
+            },
+            "unique_day_count": 1,
+            "unique_day_segment_return_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_value_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_win_counts": {
+                "flat": 1,
+            },
+        },
+    }
     aging = out["carry_forward_aging"]
     assert aging["sample_count"] == 1
     assert aging["lot_metadata_ready_count"] == 1
@@ -202,11 +266,15 @@ def test_generate_light_formal_vs_raw_compare_attribution_infers_position_sizing
                 {
                     "symbol": "AAA",
                     "target_position": 0.2,
+                    "local_intended_target_position_before_position_sizing": 0.2,
+                    "policy_original_target_position": 0.0,
                     "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
                 },
                 {
                     "symbol": "BBB",
                     "target_position": 0.16,
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "policy_original_target_position": 0.3,
                     "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
                 },
             ]
@@ -242,4 +310,767 @@ def test_generate_light_formal_vs_raw_compare_attribution_infers_position_sizing
     }
     assert out["constraint_attribution"]["override_reason_counts"] == {
         "position_sizing_formal_boundary_keep_policy_target": 2,
+    }
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source"] == {
+        "from_local_intended": {
+            "formal_above_raw": 1,
+            "raw_positive_formal_zero": 1,
+        }
+    }
+    assert out["constraint_attribution"]["override_reason_counts_by_actual_raw_source"] == {
+        "from_local_intended": {
+            "position_sizing_formal_boundary_keep_policy_target": 2,
+        }
+    }
+    assert out["constraint_attribution"]["from_local_intended_constraint_effect_counts_by_reason"] == {
+        "position_sizing_formal_boundary_keep_policy_target": {
+            "formal_kept_at_policy_original_above_local": 1,
+            "local_alpha_zeroed": 1,
+        }
+    }
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source_and_reason"] == {
+        "from_local_intended": {
+            "position_sizing_formal_boundary_keep_policy_target": {
+                "formal_above_raw": 1,
+                "raw_positive_formal_zero": 1,
+            }
+        }
+    }
+    assert out["same_source_formal_row_attribution"]["inferred_raw_target_source_counts"] == {
+        "from_local_intended": 2,
+    }
+    assert out["raw_adapter_source_breakdown"]["actual_raw_root_source_counts"] == {
+        "from_local_intended": 2,
+    }
+    assert out["same_source_formal_row_attribution"]["sample_differences"][0][
+        "same_source_inferred_raw_target_source"
+    ] == "from_local_intended"
+
+
+def test_generate_light_formal_vs_raw_compare_attribution_excludes_surface_mismatch_from_override_counts(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    sandbox = tmp_path / "sandbox"
+    formal_root = sandbox / "compare" / "formal_resolved"
+    raw_root = sandbox / "compare" / "raw_intent"
+    seat_ledger_root = sandbox / "round2" / "accounting" / "seat_ledger_history"
+
+    _write_json(
+        formal_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.1,
+                    "policy_original_target_position": 0.3,
+                    "override_reason": "trading_policy_target_gross_exposure_cap",
+                    "source_traders": ["stable"],
+                },
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.2,
+                    "policy_original_target_position": 0.3,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "source_traders": ["trend"],
+                },
+            ]
+        },
+    )
+    _write_json(
+        raw_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.15,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "source_traders": ["trend"],
+                },
+                {
+                    "symbol": "CCC",
+                    "target_position": 0.12,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "source_traders": ["explorer"],
+                },
+            ]
+        },
+    )
+    _write_json(seat_ledger_root / "2026-06-02_seat_ledger.json", {"seats": {}})
+    compare_last = sandbox / "raw_intent_vs_formal_long_window_compare_last.json"
+    _write_json(
+        compare_last,
+        {
+            "compare_plan_roots": {
+                "formal_resolved_root": formal_root.as_posix(),
+                "raw_root": raw_root.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": {
+                    "seat_ledger_history_dir": seat_ledger_root.as_posix(),
+                }
+            },
+        },
+    )
+
+    out = module.generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last,
+        output_path=sandbox / "light_formal_vs_raw_compare_attribution_last.json",
+        write=False,
+    )
+
+    assert out["status"] == "ok"
+    assert out["constraint_attribution"]["comparison_scope"] == "shared_symbol_rows_only"
+    assert out["constraint_attribution"]["surface_mismatch_excluded_from_override_attribution"] is True
+    assert out["constraint_attribution"]["surface_mismatch_counts"] == {
+        "formal_only_symbol": 1,
+        "raw_only_symbol": 1,
+    }
+    assert out["constraint_attribution"]["surface_mismatch_summary_by_type"] == {
+        "formal_only_symbol": {
+            "count": 1,
+            "unique_day_count": 1,
+            "reason_counts": {
+                "trading_policy_target_gross_exposure_cap": 1,
+            },
+            "owner_counts": {
+                "unknown": 1,
+            },
+            "source_trader_counts": {
+                "stable": 1,
+            },
+            "unique_day_segment_return_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_value_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_win_counts": {
+                "flat": 1,
+            },
+            "reason_summary": {
+                "trading_policy_target_gross_exposure_cap": {
+                    "count": 1,
+                    "owner_counts": {
+                        "unknown": 1,
+                    },
+                    "source_trader_counts": {
+                        "stable": 1,
+                    },
+                    "unique_day_count": 1,
+                    "unique_day_segment_return_delta_raw_minus_formal": {
+                        "count": 1,
+                        "min": 0.0,
+                        "p50": 0.0,
+                        "p80": 0.0,
+                        "p90": 0.0,
+                        "max": 0.0,
+                        "mean": 0.0,
+                    },
+                    "unique_day_value_delta_raw_minus_formal": {
+                        "count": 1,
+                        "min": 0.0,
+                        "p50": 0.0,
+                        "p80": 0.0,
+                        "p90": 0.0,
+                        "max": 0.0,
+                        "mean": 0.0,
+                    },
+                    "unique_day_win_counts": {
+                        "flat": 1,
+                    },
+                }
+            },
+        },
+        "raw_only_symbol": {
+            "count": 1,
+            "unique_day_count": 1,
+            "reason_counts": {
+                "raw_trader_adapter_no_formal_downstream_constraints": 1,
+            },
+            "owner_counts": {
+                "unknown": 1,
+            },
+            "source_trader_counts": {
+                "explorer": 1,
+            },
+            "unique_day_segment_return_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_value_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_win_counts": {
+                "flat": 1,
+            },
+            "reason_summary": {
+                "raw_trader_adapter_no_formal_downstream_constraints": {
+                    "count": 1,
+                    "owner_counts": {
+                        "unknown": 1,
+                    },
+                    "source_trader_counts": {
+                        "explorer": 1,
+                    },
+                    "unique_day_count": 1,
+                    "unique_day_segment_return_delta_raw_minus_formal": {
+                        "count": 1,
+                        "min": 0.0,
+                        "p50": 0.0,
+                        "p80": 0.0,
+                        "p90": 0.0,
+                        "max": 0.0,
+                        "mean": 0.0,
+                    },
+                    "unique_day_value_delta_raw_minus_formal": {
+                        "count": 1,
+                        "min": 0.0,
+                        "p50": 0.0,
+                        "p80": 0.0,
+                        "p90": 0.0,
+                        "max": 0.0,
+                        "mean": 0.0,
+                    },
+                    "unique_day_win_counts": {
+                        "flat": 1,
+                    },
+                }
+            },
+        },
+    }
+    assert out["constraint_attribution"]["delta_pattern_counts"] == {
+        "formal_above_raw": 1,
+    }
+    assert out["constraint_attribution"]["override_reason_counts"] == {
+        "trading_policy_turnover_buy_budget_cap": 1,
+    }
+    assert out["constraint_attribution"]["override_reason_summary"] == {
+        "trading_policy_turnover_buy_budget_cap": {
+            "count": 1,
+            "owner_counts": {
+                "unknown": 1,
+            },
+            "source_trader_counts": {
+                "trend": 1,
+            },
+            "unique_day_count": 1,
+            "unique_day_segment_return_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_value_delta_raw_minus_formal": {
+                "count": 1,
+                "min": 0.0,
+                "p50": 0.0,
+                "p80": 0.0,
+                "p90": 0.0,
+                "max": 0.0,
+                "mean": 0.0,
+            },
+            "unique_day_win_counts": {
+                "flat": 1,
+            },
+        }
+    }
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source"] == {
+        "from_target_position_fallback": {
+            "formal_above_raw": 1,
+        }
+    }
+    assert out["constraint_attribution"]["override_reason_counts_by_actual_raw_source"] == {
+        "from_target_position_fallback": {
+            "trading_policy_turnover_buy_budget_cap": 1,
+        }
+    }
+    assert out["constraint_attribution"]["from_local_intended_constraint_effect_counts_by_reason"] == {}
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source_and_reason"] == {
+        "from_target_position_fallback": {
+            "trading_policy_turnover_buy_budget_cap": {
+                "formal_above_raw": 1,
+            }
+        }
+    }
+    assert out["upstream_target_owner_attribution"]["comparison_scope"] == "formal_rows_vs_upstream_target_position"
+    assert out["upstream_target_owner_attribution"]["delta_pattern_counts"] == {
+        "formal_below_raw": 2,
+    }
+    assert out["upstream_target_owner_attribution"]["override_reason_counts"] == {
+        "trading_policy_target_gross_exposure_cap": 1,
+        "trading_policy_turnover_buy_budget_cap": 1,
+    }
+    assert out["same_source_formal_row_attribution"]["comparison_scope"] == "formal_rows_reconstructed_to_same_source_raw"
+    assert out["same_source_formal_row_attribution"]["delta_pattern_counts"] == {
+        "formal_below_raw": 2,
+    }
+    assert out["same_source_formal_row_attribution"]["override_reason_counts"] == {
+        "trading_policy_target_gross_exposure_cap": 1,
+        "trading_policy_turnover_buy_budget_cap": 1,
+    }
+
+
+def test_generate_light_formal_vs_raw_compare_attribution_reports_policy_original_raw_adapter_source(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    sandbox = tmp_path / "sandbox"
+    formal_root = sandbox / "compare" / "formal_resolved"
+    raw_root = sandbox / "compare" / "raw_intent"
+    seat_ledger_root = sandbox / "round2" / "accounting" / "seat_ledger_history"
+
+    _write_json(
+        formal_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.0,
+                    "policy_original_target_position": 0.2,
+                    "override_reason": "trading_policy_stop_loss_enforced",
+                    "source_traders": ["policy_hold_carry_forward"],
+                }
+            ]
+        },
+    )
+    _write_json(
+        raw_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.2,
+                    "policy_original_target_position": 0.2,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "source_traders": ["policy_hold_carry_forward"],
+                }
+            ]
+        },
+    )
+    _write_json(seat_ledger_root / "2026-06-02_seat_ledger.json", {"seats": {}})
+    compare_last = sandbox / "raw_intent_vs_formal_long_window_compare_last.json"
+    _write_json(
+        compare_last,
+        {
+            "compare_plan_roots": {
+                "formal_resolved_root": formal_root.as_posix(),
+                "raw_root": raw_root.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": {
+                    "seat_ledger_history_dir": seat_ledger_root.as_posix(),
+                }
+            },
+        },
+    )
+
+    out = module.generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last,
+        output_path=sandbox / "light_formal_vs_raw_compare_attribution_last.json",
+        write=False,
+    )
+
+    assert out["status"] == "ok"
+    assert out["same_source_formal_row_attribution"]["inferred_raw_target_source_counts"] == {
+        "from_policy_original_target_position": 1,
+    }
+    assert out["same_source_formal_row_attribution"]["delta_pattern_counts"] == {
+        "raw_positive_formal_zero": 1,
+    }
+    assert out["raw_adapter_source_breakdown"]["actual_raw_root_source_counts"] == {
+        "from_policy_original_target_position": 1,
+    }
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source"] == {
+        "from_policy_original_target_position": {
+            "raw_positive_formal_zero": 1,
+        }
+    }
+    assert out["constraint_attribution"]["override_reason_counts_by_actual_raw_source"] == {
+        "from_policy_original_target_position": {
+            "trading_policy_stop_loss_enforced": 1,
+        }
+    }
+    assert out["constraint_attribution"]["from_local_intended_constraint_effect_counts_by_reason"] == {}
+    assert out["constraint_attribution"]["delta_pattern_by_actual_raw_source_and_reason"] == {
+        "from_policy_original_target_position": {
+            "trading_policy_stop_loss_enforced": {
+                "raw_positive_formal_zero": 1,
+            }
+        }
+    }
+
+
+def test_generate_light_formal_vs_raw_compare_attribution_splits_turnover_buy_budget_cap_from_source_formal_surface_drift(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    sandbox = tmp_path / "sandbox"
+    current_formal_root = sandbox / "current_compare" / "formal_resolved"
+    raw_root = sandbox / "source_compare" / "raw_intent"
+    seat_ledger_root = sandbox / "round2" / "accounting" / "seat_ledger_history"
+
+    # Current formal has two turnover-buy rows.
+    _write_json(
+        current_formal_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.24,
+                    "current_position": 0.0,
+                    "policy_original_target_position": 0.3,
+                    "local_intended_target_position_before_position_sizing": 0.16,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.22,
+                    "current_position": 0.0,
+                    "policy_original_target_position": 0.3,
+                    "local_intended_target_position_before_position_sizing": 0.2,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+            ]
+        },
+    )
+    # raw_root only keeps BBB, aligned to source formal local_intended.
+    _write_json(
+        raw_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.2,
+                    "policy_original_target_position": 0.3,
+                    "local_intended_target_position_before_position_sizing": 0.2,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                }
+            ]
+        },
+    )
+    # The raw_root source formal keeps BBB but not AAA.
+    _write_json(
+        raw_root.parent / "formal_resolved" / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.18,
+                    "policy_original_target_position": 0.3,
+                    "local_intended_target_position_before_position_sizing": 0.2,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                }
+            ]
+        },
+    )
+    _write_json(seat_ledger_root / "2026-06-02_seat_ledger.json", {"seats": {}})
+    compare_last = sandbox / "raw_intent_vs_formal_long_window_compare_last.json"
+    _write_json(
+        compare_last,
+        {
+            "compare_plan_roots": {
+                "formal_resolved_root": current_formal_root.as_posix(),
+                "raw_root": raw_root.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": {
+                    "seat_ledger_history_dir": seat_ledger_root.as_posix(),
+                }
+            },
+        },
+    )
+
+    out = module.generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last,
+        output_path=sandbox / "light_formal_vs_raw_compare_attribution_last.json",
+        write=False,
+    )
+
+    assert out["status"] == "ok"
+    turnover_alignment = out["turnover_buy_budget_cap_source_formal_alignment"]
+    assert turnover_alignment["status"] == "ok"
+    assert turnover_alignment["comparison_scope"] == (
+        "current_formal_turnover_buy_budget_cap_rows_vs_raw_root_source_formal"
+    )
+    assert turnover_alignment["alignment_counts"] == {
+        "raw_equals_source_formal_local_intended": 1,
+        "source_formal_missing": 1,
+    }
+    assert turnover_alignment["owner_counts"] == {"stable": 2}
+    assert turnover_alignment["alignment_owner_counts"] == {
+        "raw_equals_source_formal_local_intended": {"stable": 1},
+        "source_formal_missing": {"stable": 1},
+    }
+    assert turnover_alignment["alignment_source_trader_counts"] == {
+        "raw_equals_source_formal_local_intended": {"stable": 1},
+        "source_formal_missing": {"stable": 1},
+    }
+    assert turnover_alignment["alignment_current_position_buckets"] == {
+        "raw_equals_source_formal_local_intended": {"eq0": 1},
+        "source_formal_missing": {"eq0": 1},
+    }
+    assert turnover_alignment["alignment_policy_original_buckets"] == {
+        "raw_equals_source_formal_local_intended": {"eq_0.3": 1},
+        "source_formal_missing": {"eq_0.3": 1},
+    }
+    assert turnover_alignment["alignment_local_intended_buckets"] == {
+        "raw_equals_source_formal_local_intended": {"eq_0.2": 1},
+        "source_formal_missing": {"gt0_other": 1},
+    }
+    assert turnover_alignment["alignment_unique_day_counts"] == {
+        "raw_equals_source_formal_local_intended": 1,
+        "source_formal_missing": 1,
+    }
+    turnover_effect = out["turnover_buy_budget_cap_local_intended_effect_summary"]
+    assert turnover_effect["status"] == "ok"
+    assert turnover_effect["effect_counts"] == {
+        "upstream_high_target_capped_but_still_above_local": 1,
+    }
+    assert turnover_effect["focus_effects"]["local_alpha_trimmed_below_local"] == {
+        "count": 0,
+    }
+    assert turnover_effect["focus_effects"]["upstream_high_target_capped_but_still_above_local"]["count"] == 1
+    assert turnover_effect["focus_effects"]["upstream_high_target_capped_but_still_above_local"][
+        "owner_counts"
+    ] == {
+        "stable": 1,
+    }
+
+
+def test_generate_light_formal_vs_raw_compare_attribution_builds_turnover_buy_budget_cap_effect_summary(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    sandbox = tmp_path / "sandbox"
+    formal_root = sandbox / "compare" / "formal_resolved"
+    raw_root = sandbox / "compare" / "raw_intent"
+    seat_ledger_root = sandbox / "round2" / "accounting" / "seat_ledger_history"
+
+    _write_json(
+        formal_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.18,
+                    "policy_original_target_position": 0.30,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.25,
+                    "policy_original_target_position": 0.30,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+            ]
+        },
+    )
+    _write_json(
+        raw_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.20,
+                    "policy_original_target_position": 0.30,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.20,
+                    "policy_original_target_position": 0.30,
+                    "local_intended_target_position_before_position_sizing": 0.20,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+            ]
+        },
+    )
+    _write_json(seat_ledger_root / "2026-06-02_seat_ledger.json", {"seats": {}})
+    compare_last = sandbox / "raw_intent_vs_formal_long_window_compare_last.json"
+    _write_json(
+        compare_last,
+        {
+            "compare_plan_roots": {
+                "formal_resolved_root": formal_root.as_posix(),
+                "raw_root": raw_root.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": {
+                    "seat_ledger_history_dir": seat_ledger_root.as_posix(),
+                }
+            },
+        },
+    )
+
+    out = module.generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last,
+        output_path=sandbox / "light_formal_vs_raw_compare_attribution_last.json",
+        write=False,
+    )
+
+    summary = out["turnover_buy_budget_cap_local_intended_effect_summary"]
+    assert summary["status"] == "ok"
+    assert summary["comparison_scope"] == "shared_symbol_rows_only_actual_raw_source_from_local_intended"
+    assert summary["effect_counts"] == {
+        "local_alpha_trimmed_below_local": 1,
+        "upstream_high_target_capped_but_still_above_local": 1,
+    }
+    assert summary["focus_effects"]["local_alpha_trimmed_below_local"]["count"] == 1
+    assert summary["focus_effects"]["local_alpha_trimmed_below_local"]["owner_counts"] == {
+        "stable": 1,
+    }
+    assert summary["focus_effects"]["local_alpha_trimmed_below_local"]["source_trader_counts"] == {
+        "stable": 1,
+    }
+    assert summary["focus_effects"]["local_alpha_trimmed_below_local"]["unique_day_count"] == 1
+    assert summary["focus_effects"]["local_alpha_trimmed_below_local"]["unique_day_win_counts"] == {
+        "flat": 1,
+    }
+    assert summary["focus_effects"]["upstream_high_target_capped_but_still_above_local"]["count"] == 1
+    assert summary["focus_effects"]["upstream_high_target_capped_but_still_above_local"]["owner_counts"] == {
+        "stable": 1,
+    }
+    assert summary["focus_effects"]["upstream_high_target_capped_but_still_above_local"][
+        "source_trader_counts"
+    ] == {
+        "stable": 1,
+    }
+    assert summary["focus_effects"]["upstream_high_target_capped_but_still_above_local"][
+        "unique_day_count"
+    ] == 1
+    assert summary["focus_effects"]["upstream_high_target_capped_but_still_above_local"][
+        "unique_day_win_counts"
+    ] == {
+        "flat": 1,
+    }
+
+
+def test_generate_light_formal_vs_raw_compare_attribution_keeps_formal_only_turnover_buy_budget_cap_out_of_shared_override_counts(
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    sandbox = tmp_path / "sandbox"
+    formal_root = sandbox / "compare" / "formal_resolved"
+    raw_root = sandbox / "compare" / "raw_intent"
+    seat_ledger_root = sandbox / "round2" / "accounting" / "seat_ledger_history"
+
+    _write_json(
+        formal_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "AAA",
+                    "target_position": 0.22,
+                    "policy_original_target_position": 0.30,
+                    "override_reason": "trading_policy_turnover_buy_budget_cap",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.00,
+                    "policy_original_target_position": 0.20,
+                    "override_reason": "trading_policy_stop_loss_enforced",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                },
+            ]
+        },
+    )
+    _write_json(
+        raw_root / "2026-06-02" / "trading_plan_final.json",
+        {
+            "signals": [
+                {
+                    "symbol": "BBB",
+                    "target_position": 0.20,
+                    "override_reason": "raw_trader_adapter_no_formal_downstream_constraints",
+                    "owner_trader": "stable",
+                    "source_traders": ["stable"],
+                }
+            ]
+        },
+    )
+    _write_json(seat_ledger_root / "2026-06-02_seat_ledger.json", {"seats": {}})
+    compare_last = sandbox / "raw_intent_vs_formal_long_window_compare_last.json"
+    _write_json(
+        compare_last,
+        {
+            "compare_plan_roots": {
+                "formal_resolved_root": formal_root.as_posix(),
+                "raw_root": raw_root.as_posix(),
+            },
+            "round2": {
+                "snapshot_build": {
+                    "seat_ledger_history_dir": seat_ledger_root.as_posix(),
+                }
+            },
+        },
+    )
+
+    out = module.generate_light_formal_vs_raw_compare_attribution(
+        compare_last_path=compare_last,
+        output_path=sandbox / "light_formal_vs_raw_compare_attribution_last.json",
+        write=False,
+    )
+
+    assert out["status"] == "ok"
+    assert out["constraint_attribution"]["surface_mismatch_counts"] == {
+        "formal_only_symbol": 1,
+    }
+    assert out["constraint_attribution"]["surface_mismatch_summary_by_type"]["formal_only_symbol"]["reason_counts"] == {
+        "trading_policy_turnover_buy_budget_cap": 1,
+    }
+    assert out["constraint_attribution"]["override_reason_counts"] == {
+        "trading_policy_stop_loss_enforced": 1,
+    }
+    assert out["upstream_target_owner_attribution"]["override_reason_counts"] == {
+        "trading_policy_stop_loss_enforced": 1,
+        "trading_policy_turnover_buy_budget_cap": 1,
     }

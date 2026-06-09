@@ -1826,7 +1826,7 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert source == "h3_formal_owner_handoff_no_behavior_delta"
     assert consumer_source == "h3_held_main_decision"
     assert consumer_action == "held_exit"
-    assert output_decision == "successor_takes_output_fields_retained"
+    assert output_decision == "h3_independent_override_output_fields_retained"
     assert field_retention == "shared_contract_keep_no_behavior_delta"
     assert delete_or_stop_allowed is False
     assert stop_condition == (
@@ -1837,7 +1837,7 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert h3_decision["h3_candidate_held_action"] == ""
     assert h3_decision["formal_owner_handoff_applied"] is True
     assert h3_decision["behavior_changed"] is False
-    assert h3_decision["output_decision"] == "successor_takes_output"
+    assert h3_decision["output_decision"] == "h3_independent_override_takes_output"
     assert h3_decision["field_retention"] == "shared_contract_keep_no_behavior_delta"
     assert h3_decision["delete_or_stop_allowed"] is False
     assert h3_decision["stop_condition"] == (
@@ -1856,7 +1856,7 @@ def test_h3_formal_owner_handoff_replaces_held_owner_without_behavior_delta(tmp_
     assert summary["h3_behavior_delta_dry_run"]["changed_candidate_count"] == 0
     assert summary["consumer_migration_source"] == "h3_held_main_decision"
     assert summary["consumer_migration_applied"] is True
-    assert summary["held_action_family_output_decision"] == "successor_takes_output_fields_retained"
+    assert summary["held_action_family_output_decision"] == "h3_independent_override_output_fields_retained"
     assert summary["held_action_family_field_retention"] == "shared_contract_keep_no_behavior_delta"
     assert summary["delete_or_stop_output_allowed"] is False
     assert summary["held_action_family_stop_condition"] == (
@@ -2153,7 +2153,7 @@ def test_h3_stable_held_signals_auto_generates_candidate_from_learning_intent(
         h3_formal_apply_mode="stable_held_signals",
     )
 
-    assert rows[0]["h3_candidate_source"] == "learning_intent_successor_v1"
+    assert rows[0]["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
     assert rows[0]["h3_candidate_held_action"] == "held_reduce"
     assert rows[0]["h3_candidate_target_position"] == 0.3
     assert rows[0]["seat_action_mode"] == "held_reduce"
@@ -2195,7 +2195,7 @@ def test_h3_auto_candidate_does_not_fallback_to_legacy_learning_intent_field(
         h3_formal_apply_mode="stable_held_signals",
     )
 
-    assert rows[0]["h3_candidate_source"] == "learning_intent_successor_v1"
+    assert rows[0]["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
     assert rows[0]["h3_candidate_held_action"] == "held_reduce"
     assert rows[0]["h3_candidate_target_position"] == 0.5
     assert rows[0]["h3_candidate_target_position"] != 0.2
@@ -2297,7 +2297,7 @@ def test_h3_all_held_signals_auto_candidates_use_learning_intent_for_all_traders
     assert summary["h3_behavior_delta_dry_run"]["current_apply_decision"] == "all_held_signals_applied"
     for row in rows:
         trader = row["owner_trader"]
-        assert row["h3_candidate_source"] == "learning_intent_successor_v1"
+        assert row["h3_candidate_source"] == "learning_intent_independent_producer_shadow_v1"
         assert row["h3_candidate_held_action"] == "held_reduce"
         assert row["seat_action_mode"] == "held_reduce"
         assert row["signal_action"] == "reduce"
@@ -2306,7 +2306,7 @@ def test_h3_all_held_signals_auto_candidates_use_learning_intent_for_all_traders
         assert row["h3_formal_apply_contract"]["trader"] == trader
         assert row["h3_formal_apply_contract"]["mode"] == "all_held_signals"
         assert row["h3_held_main_decision"]["mode"] == "all_held_signals_formal_apply"
-        assert row["h3_held_main_decision"]["auto_candidate"]["source"] == "learning_intent_successor_v1"
+        assert row["h3_held_main_decision"]["auto_candidate"]["source"] == "learning_intent_independent_producer_shadow_v1"
         assert row["h3_held_behavior_delta_dry_run"]["status"] == (
             "candidate_detected_formal_behavior_delta_applied_all_held_signals"
         )

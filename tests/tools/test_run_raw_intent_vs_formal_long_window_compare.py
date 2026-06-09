@@ -268,6 +268,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_ch
             str(snapshot_root),
             "--sandbox-root",
             "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
         ],
     )
 
@@ -470,6 +472,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_resume_compare_only_reuses
             str(snapshot_root),
             "--sandbox-root",
             "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
             "--resume-mode",
             "compare_only",
         ],
@@ -646,6 +650,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_can_reuse_frozen_raw_root(
             str(snapshot_root),
             "--sandbox-root",
             "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
             "--frozen-raw-root",
             str(frozen_raw_root),
         ],
@@ -835,6 +841,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_single_seed_mode_keeps_leg
             str(snapshot_root),
             "--sandbox-root",
             "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
             "--compare-mode",
             "single_seed",
         ],
@@ -1096,3 +1104,299 @@ def test_prepare_only_replay_segments_merge_multi_segment_outputs(
     assert (merged_root / "2026-04-02" / "trading_plan_default.json").exists()
     segments = ((out.get("results") or {}).get("prepare_segments") or {}).get("segments") or []
     assert len(segments) == 2
+
+
+def test_prepare_only_replay_segments_reuses_existing_completed_segments(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    existing_root = (
+        tmp_path
+        / "sandbox"
+        / "round2"
+        / "segment_generated_plans"
+        / "segment_001"
+        / "existing_fp"
+    )
+    _write_json(
+        existing_root / "2026-03-31" / "trading_plan_default.json",
+        {"trading_plan": {"status": "ok"}},
+    )
+    _write_json(
+        tmp_path / "sandbox" / "round2" / "prepare_segments" / "segment_001.json",
+        {
+            "status": "prepare_only",
+            "results": {"effective_plan_root": str(existing_root).replace("\\", "/")},
+        },
+    )
+
+    calls: list[dict[str, object]] = []
+
+    def _fake_replay(**kwargs):
+        calls.append(dict(kwargs))
+        start_date = str(kwargs.get("start_date") or "")
+        end_date = str(kwargs.get("end_date") or "")
+        root = tmp_path / "segments" / f"{start_date}_{end_date}"
+        for day in (start_date, end_date):
+            _write_json(root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+        return {
+            "status": "prepare_only",
+            "results": {"effective_plan_root": str(root).replace("\\", "/")},
+        }
+
+    monkeypatch.setattr(m, "generate_production_aligned_replay_report", _fake_replay)
+
+    out = m._run_prepare_only_replay_segments(
+        stage_label="round2",
+        sandbox_root=tmp_path / "sandbox",
+        trading_days=["2026-03-31", "2026-04-01", "2026-04-02"],
+        segment_mode="quarter",
+        segment_plan_day_limit=0,
+        segment_execution_mode="inprocess",
+        reuse_existing_segments=True,
+        replay_kwargs={
+            "start_date": "2026-03-31",
+            "end_date": "2026-04-02",
+            "runtime_channel": "demo_channel",
+            "request_source": "demo_request",
+            "trace_id": "demo_trace",
+        },
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["start_date"] == "2026-04-01"
+    segments = ((out.get("results") or {}).get("prepare_segments") or {}).get("segments") or []
+    assert segments[0]["reused_existing_segment"] is True
+    assert segments[0]["execution_mode"] == "reused"
+    merged_root = Path(str(out["results"]["effective_plan_root"]))
+    assert (merged_root / "2026-03-31" / "trading_plan_default.json").exists()
+    assert (merged_root / "2026-04-01" / "trading_plan_default.json").exists()
+    assert (merged_root / "2026-04-02" / "trading_plan_default.json").exists()
+
+
+def test_prepare_only_replay_segments_can_dispatch_segments_via_subprocess_helper(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def _fake_subprocess_helper(**kwargs):
+        calls.append(dict(kwargs))
+        segment_index = int(kwargs["segment_index"])
+        segment_kwargs = dict(kwargs["segment_kwargs"])
+        root = tmp_path / "subproc_segments" / f"seg_{segment_index:03d}"
+        start_date = str(segment_kwargs.get("start_date") or "")
+        end_date = str(segment_kwargs.get("end_date") or "")
+        for day in (start_date, end_date):
+            _write_json(root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+        return {
+            "status": "prepare_only",
+            "results": {"effective_plan_root": str(root).replace("\\", "/")},
+        }
+
+    monkeypatch.setattr(m, "_run_prepare_segment_subprocess", _fake_subprocess_helper)
+
+    out = m._run_prepare_only_replay_segments(
+        stage_label="round1",
+        sandbox_root=tmp_path / "sandbox",
+        trading_days=["2026-03-31", "2026-04-01", "2026-04-02"],
+        segment_mode="quarter",
+        segment_plan_day_limit=0,
+        segment_execution_mode="subprocess",
+        replay_kwargs={
+            "start_date": "2026-03-31",
+            "end_date": "2026-04-02",
+            "runtime_channel": "demo_channel",
+            "request_source": "demo_request",
+            "trace_id": "demo_trace",
+        },
+    )
+
+    assert len(calls) == 2
+    assert calls[0]["segment_index"] == 1
+    assert calls[1]["segment_index"] == 2
+    segments = ((out.get("results") or {}).get("prepare_segments") or {}).get("segments") or []
+    assert segments[0]["execution_mode"] == "subprocess"
+    assert segments[1]["execution_mode"] == "subprocess"
+
+
+def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_prior_stages_and_resumes_round2(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    for day in ("2026-03-03", "2026-03-04"):
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    compare_identity = {
+        "start_date": "2026-03-03",
+        "end_date": "2026-03-04",
+        "snapshot_root": snapshot_root.as_posix(),
+        "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
+        "compare_mode": "snapshot_aligned",
+        "snapshot_aligned_segment_mode": "quarter",
+        "snapshot_aligned_segment_plan_days": 0,
+        "prepare_segment_mode": "quarter",
+        "prepare_segment_plan_days": 0,
+        "initial_cash": 100000.0,
+        "frozen_raw_root": "",
+    }
+    fp_sha12 = m._sha1_12(compare_identity)
+    research_root = tmp_path / "sandbox" / "_research_accounts" / f"cash_100000_{fp_sha12}"
+    for day in ("2026-03-03", "2026-03-04"):
+        _write_json(
+            research_root / "account_snapshot_history" / f"{day}_account_snapshot.json",
+            {"as_of_date": day, "cash": 100000.0, "current_portfolio_value": 100000.0, "positions": {}},
+        )
+
+    round1_root = tmp_path / "sandbox" / "round1" / "prepared_plans"
+    for day in ("2026-03-03", "2026-03-04"):
+        _write_json(round1_root / day / "trading_plan_default.json", {"trading_plan": {"status": "ok"}})
+    _write_json(
+        tmp_path / "sandbox" / "round1" / "paper_trading_last.json",
+        {
+            "status": "ok",
+            "result": {
+                "metrics_basic": {
+                    "total_return": 0.01,
+                    "final_value": 101000.0,
+                    "max_drawdown": -0.02,
+                    "sharpe_ratio": 1.0,
+                    "trade_count": 1,
+                },
+                "portfolio_history": [
+                    {"date": "2026-03-03", "cash": 100000.0, "portfolio_value": 100000.0, "positions": {}},
+                    {"date": "2026-03-04", "cash": 99000.0, "portfolio_value": 101000.0, "positions": {"AAA": 10.0}},
+                ],
+                "order_history": [],
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "sandbox" / "round2" / "accounting" / "account_snapshot_history" / "2026-03-03_account_snapshot.json",
+        {"as_of_date": "2026-03-03", "cash": 100000.0, "current_portfolio_value": 100000.0, "positions": {}},
+    )
+
+    monkeypatch.setattr(
+        m,
+        "_build_research_account_snapshots",
+        lambda **_kwargs: pytest.fail("continue_partial should reuse research accounts"),
+    )
+    monkeypatch.setattr(
+        m,
+        "generate_paper_trading_last_report",
+        lambda **kwargs: {
+            "status": "ok",
+            "window_end": "2026-03-04",
+            "result": {
+                "metrics_basic": {
+                    "total_return": 0.03 if "compare/formal_resolved" not in str(kwargs.get("plan_root") or "") else 0.02,
+                    "final_value": 103000.0 if "compare/formal_resolved" not in str(kwargs.get("plan_root") or "") else 102000.0,
+                    "max_drawdown": -0.02,
+                    "sharpe_ratio": 1.0,
+                    "trade_count": 2,
+                },
+                "execution_diagnostics": {"cash_utilization": {"avg_invested_ratio": 0.5, "avg_cash_ratio": 0.5}},
+                "portfolio_history": [
+                    {"date": "2026-03-03", "cash": 100000.0, "portfolio_value": 100000.0, "positions": {}},
+                    {"date": "2026-03-04", "cash": 98000.0, "portfolio_value": 102000.0, "positions": {"AAA": 20.0}},
+                ],
+                "order_history": [],
+            },
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "build_isolated_account_snapshots_from_portfolio_history",
+        lambda **_kwargs: pytest.fail("continue_partial should reuse round2 snapshots"),
+    )
+
+    round2_calls: list[dict[str, object]] = []
+
+    def _fake_round2_prepare(**kwargs):
+        round2_calls.append(dict(kwargs))
+        root = tmp_path / "sandbox" / "round2" / "prepared_plans"
+        for day in ("2026-03-03", "2026-03-04"):
+            _write_json(
+                root / day / "trading_plan_default.json",
+                {
+                    "trading_plan": {"status": "ok"},
+                    "diagnostics": {
+                        "reason": "ok",
+                        "team_seat_budget": {
+                            "evidence_source_summary": {
+                                "risk_hard_limits": {
+                                    "status": "risk_ok",
+                                    "global_risk_blocked": False,
+                                    "permission_mode": "normal",
+                                }
+                            },
+                            "change_reason_summary": {"top_constraint_reasons": []},
+                        },
+                    },
+                },
+            )
+        return {
+            "status": "prepare_only",
+            "results": {
+                "effective_plan_root": str(root).replace("\\", "/"),
+                "prepare_segments": {"segments": []},
+            },
+        }
+
+    monkeypatch.setattr(m, "_run_prepare_only_replay_segments", _fake_round2_prepare)
+    monkeypatch.setattr(
+        m,
+        "build_raw_trader_plan_sandbox",
+        lambda **kwargs: (
+            _write_json(
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                {"signals": [{"symbol": "AAA", "target_position": 0.1}]},
+            ),
+            _write_json(
+                Path(str(kwargs["sandbox_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+            ),
+            _write_json(
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-03" / "trading_plan_default.json",
+                {"signals": [{"symbol": "AAA", "target_position": 0.08}]},
+            ),
+            _write_json(
+                Path(str(kwargs["formal_resolved_plan_root"])) / "2026-03-04" / "trading_plan_default.json",
+                {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
+            ),
+            {"status": "ok", "counts": {"written": 2}}
+        )[-1],
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_raw_intent_vs_formal_long_window_compare.py",
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(snapshot_root),
+            "--sandbox-root",
+            "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
+            "--resume-mode",
+            "continue_partial",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 0
+    assert len(round2_calls) >= 1
+    assert round2_calls[-1]["stage_label"] == "round2"
+    assert round2_calls[-1]["reuse_existing_segments"] is True
+    payload = json.loads((tmp_path / "sandbox" / "raw_intent_vs_formal_long_window_compare_last.json").read_text(encoding="utf-8"))
+    assert payload["inputs"]["resume_mode"] == "continue_partial"
+    assert payload["research_account_bootstrap"]["status"] == "reused"
+    assert payload["round2"]["snapshot_build"]["status"] == "reused"
