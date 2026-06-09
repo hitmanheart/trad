@@ -1857,6 +1857,7 @@
 - `[进行中]` 修复后 2 年隔离主 compare 仍未重跑完成；因此 `2026-06-08` 那组 `same-raw` 结果当前只能作为方向判断，不可直接当 `raw-only vs light formal` 的最终签出证据。正式路线取舍仍需等待“修复后隔离链路 + 同窗 2 年重跑”结果。
   - 当前待跑标准命令（用户确认长跑后再执行）：
     - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m tools.run_light_formal_vs_raw_compare_standard --start-date 2024-06-03 --end-date 2026-06-02 --label two_year_runtime_isolation_rerun_20260609 --frozen-raw-root temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main/compare/raw_intent --resume-mode continue_partial"`
+    - 当前推荐续跑方式固定为：`--resume-mode continue_partial`
   - 当前通过标准：
     - 新产物只允许写入 `temp/light_formal_vs_raw_compare/...`
     - 必须重新产出 `raw_intent_vs_formal_long_window_compare_last.json`
