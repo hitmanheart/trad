@@ -289,6 +289,47 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     }
 
 
+def test_max_position_size_research_initial_cash_requires_formal_named_seats(tmp_path, monkeypatch) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "_list_formal_named_seats", lambda: [])
+
+    try:
+        svc._build_research_account_snapshots(  # noqa: SLF001
+            days=["2026-01-06"],
+            initial_cash=100000.0,
+            fp_sha12="abc123",
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "formal_named_seats_missing_for_max_position_size_compare"
+    else:  # pragma: no cover - assertion branch
+        raise AssertionError("expected missing formal named seats to fail")
+
+
+def test_max_position_size_research_initial_cash_requires_formal_seat_cash_seed(tmp_path, monkeypatch) -> None:
+    from zservices.accounting import account_snapshot_service
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        account_snapshot_service,
+        "_build_reset_formal_seat_cash_seed",
+        lambda **_kwargs: ({}, {"source": "test_empty_seed"}),
+    )
+
+    try:
+        svc._build_research_account_snapshots(  # noqa: SLF001
+            days=["2026-01-06"],
+            initial_cash=100000.0,
+            fp_sha12="abc123",
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "formal_named_seat_cash_seed_missing_for_max_position_size_compare"
+    else:  # pragma: no cover - assertion branch
+        raise AssertionError("expected missing formal seat cash seed to fail")
+
+
 def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_path, monkeypatch) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 

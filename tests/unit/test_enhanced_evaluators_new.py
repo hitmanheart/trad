@@ -211,6 +211,25 @@ class TestSupervisedEnhancedEvaluator:
         assert result.error_message is not None
         assert (result.metadata or {}).get("evaluation_type") == "supervised_enhanced_degraded_failure_result"
 
+    def test_evaluate_supervised_enhanced_rejects_invalid_prediction_output(self, test_data):
+        """Invalid prediction output must fail instead of being replaced with zero predictions."""
+        config = EvaluationConfig(
+            evaluator_type=EvaluatorType.UNIFIED,
+            evaluation_mode=EvaluationMode.TRAINING,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
+        )
+        model = Mock()
+        model.predict = Mock(return_value=Mock())
+
+        result = evaluate_supervised_enhanced(model, test_data, config, {})
+
+        assert isinstance(result, EvaluationResult)
+        assert result.success is False
+        assert result.error_message is not None
+        assert "prediction output cannot be converted" in str(result.error_message)
+
 
 class TestUnifiedTrainingEvaluatorIntegration:
     """Unified training evaluator integration tests"""

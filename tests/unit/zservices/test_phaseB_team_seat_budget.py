@@ -50,6 +50,28 @@ class _FakeLocalExposureUDM:
         )
 
 
+class _FakeLocalExposureUDMWithLatestOnly:
+    def load_sector_member(self, date: str | None = None) -> pd.DataFrame:
+        if date is None:
+            return pd.DataFrame([{"con_code": "000001.SZ", "ts_code": "THS_LATEST"}])
+        return pd.DataFrame(columns=["con_code", "ts_code"])
+
+
+def _formal_test_seats(*, total_cash: float, positions_by_seat: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    seats = ["stable", "trend", "opportunistic", "explorer"]
+    per_seat_cash = float(total_cash) / float(len(seats))
+    positions_by_seat = positions_by_seat if isinstance(positions_by_seat, dict) else {}
+    return {
+        seat: {
+            "cash": float(per_seat_cash),
+            "reserved_cash": 0.0,
+            "deployable_cash": float(per_seat_cash),
+            "positions": dict(positions_by_seat.get(seat) or {}),
+        }
+        for seat in seats
+    }
+
+
 def _prepare_stock_basic_snapshot(tmp_path: Path, *, as_of_yyyymmdd: str) -> Path:
     root = tmp_path / "trad_data" / "test_unified" / "raw" / "stock" / "basic"
     root.mkdir(parents=True, exist_ok=True)
@@ -137,6 +159,35 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
     assert out["theme_exposure"]["status"] == "ok"
     assert out["theme_exposure"]["crowded"] == ["THS_A"]
     assert Path(out["artifacts"]["last_path"]).exists()
+
+
+def test_team_account_exposure_does_not_use_latest_theme_member_when_date_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from zservices.trading.team_account_exposure_service import build_team_account_exposure_snapshot
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TRAD_DATA_DIR", str((tmp_path / "trad_data").as_posix()))
+    monkeypatch.setattr(
+        "zservices.trading.team_account_exposure_service.get_local_unified_data_manager",
+        lambda force_new=False: _FakeLocalExposureUDMWithLatestOnly(),
+    )
+    _prepare_stock_basic_snapshot(tmp_path, as_of_yyyymmdd="20260108")
+
+    out = build_team_account_exposure_snapshot(
+        as_of_date="2026-01-08",
+        account_config={
+            "source": "test",
+            "positions": {"000001.SZ": {"shares": 100.0}},
+        },
+        signals_list=[{"symbol": "000001.SZ", "owner_trader": "stable"}],
+    )
+
+    theme = out.get("theme_exposure") or {}
+    source = theme.get("source") or {}
+    assert theme.get("status") == "missing"
+    assert theme.get("symbol_index") == {}
+    assert source.get("reason") == "sector_member_snapshot_missing_for_date"
 
 
 def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
@@ -491,17 +542,17 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
                 "schema_version": 1,
                 "as_of_date": "2026-01-08",
                 "status": "ok",
-                "seats": {
-                    "legacy_unassigned": {
-                        "cash": 50000.0,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 50000.0,
-                        "positions": {
+                "seats": _formal_test_seats(
+                    total_cash=50000.0,
+                    positions_by_seat={
+                        "stable": {
                             "000001.SZ": {"shares_total": 100.0},
+                        },
+                        "trend": {
                             "000002.SZ": {"shares_total": 100.0},
                         },
-                    }
-                },
+                    },
+                ),
                 "symbol_ownership": {},
                 "summary": {
                     "facts_only": True,
@@ -613,7 +664,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
     assert seat_state_snapshot_summary.get("seat_count") == 4
     assert (seat_state_snapshot_summary.get("source_versions") or {}).get("budget_version") == "team_seat_budget_v1"
     assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("seat_id")) == "stable"
-    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("positions_summary") or {}).get("symbol_count") == 0
+    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("positions_summary") or {}).get("symbol_count") == 1
     assert ((by_trader_feedback.get("trend") or {}).get("status")) == str(trend_feedback.get("status") or "")
     assert str(stable_feedback.get("apply_mode_effective") or "") == "preview"
     assert isinstance(stable_feedback.get("constraints_applied"), list)
@@ -869,14 +920,7 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: P
                 "schema_version": 1,
                 "as_of_date": "2026-04-17",
                 "status": "ok",
-                "seats": {
-                    "legacy_unassigned": {
-                        "cash": 91741.71,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 91741.71,
-                        "positions": {},
-                    }
-                },
+                "seats": _formal_test_seats(total_cash=91741.71),
                 "summary": {
                     "facts_only": True,
                     "owned_symbols": [],
@@ -980,14 +1024,7 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
                 "schema_version": 1,
                 "as_of_date": "2026-04-17",
                 "status": "ok",
-                "seats": {
-                    "legacy_unassigned": {
-                        "cash": 91741.71,
-                        "reserved_cash": 0.0,
-                        "deployable_cash": 91741.71,
-                        "positions": {},
-                    }
-                },
+                "seats": _formal_test_seats(total_cash=91741.71),
             },
             ensure_ascii=False,
             indent=2,

@@ -67,7 +67,7 @@ def test_select_best_model_prefers_fitness_score() -> None:
     assert details["selected_index"] == 1
 
 
-def test_select_best_model_marks_degraded_composite_selection_when_fitness_evidence_missing() -> None:
+def test_select_best_model_blocks_when_fitness_evidence_missing() -> None:
     m1 = object()
     m2 = object()
 
@@ -79,12 +79,12 @@ def test_select_best_model_marks_degraded_composite_selection_when_fitness_evide
     trader = _DummyTrader(evaluations)
     best_model, details = trader.select_best_model([m1, m2])
 
-    assert best_model is m1
-    assert details["selection_method"] == "degraded_composite_score_when_fitness_evidence_missing"
-    assert details["selected_index"] == 0
+    assert best_model is None
+    assert details["selection_method"] == "blocked_missing_fitness_evidence"
+    assert details["selected_index"] is None
 
 
-def test_select_best_model_marks_degraded_first_candidate_when_selection_errors(
+def test_select_best_model_fails_without_first_candidate_when_selection_errors(
 ) -> None:
     m1 = object()
     m2 = object()
@@ -96,9 +96,9 @@ def test_select_best_model_marks_degraded_first_candidate_when_selection_errors(
     trader = _DummyTrader({})
     best_model, details = trader.select_best_model(_BrokenModelList([m1, m2]))
 
-    assert best_model is m1
-    assert details["selection_method"] == "degraded_first_candidate_when_selection_error"
-    assert details["selected_index"] == 0
+    assert best_model is None
+    assert details["selection_method"] == "failed_selection_error"
+    assert details["selected_index"] is None
 
 
 def test_base_env_trader_predict_prefers_generate_signals_over_legacy_alias() -> None:

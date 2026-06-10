@@ -489,8 +489,8 @@ class BaseEnvTrader(IExpertModel):
                         }
                     )
 
-            # Phase-2: 优先使用 unified FitnessPolicy 作为“最终选择依据”（ok-first）。
-            # 若全部 no_data/error，则显式降级到历史残留 composite_score（避免假装“已基于证据选择”）。
+            # Phase-2: unified FitnessPolicy is the only evidence-backed selection basis.
+            # Missing evidence must block selection instead of falling back to legacy scores.
             ok_evaluations = [
                 e for e in model_evaluations if str(e.get("fitness_status", "")) == "ok"
             ]
@@ -499,12 +499,20 @@ class BaseEnvTrader(IExpertModel):
                 selection_method = "fitness_score"
                 best_score = float(best_evaluation.get("fitness_score", 0.0) or 0.0)
             else:
-                best_evaluation = max(
-                    model_evaluations,
-                    key=lambda x: x["composite_score"],
-                )
-                selection_method = "degraded_composite_score_when_fitness_evidence_missing"
-                best_score = float(best_evaluation.get("composite_score", 0.0) or 0.0)
+                return None, {
+                    "selected_index": None,
+                    "selection_method": "blocked_missing_fitness_evidence",
+                    "total_candidates": len(models),
+                    "fitness_policy_version": "fitness_v1",
+                    "all_fitness_statuses": [
+                        str(eval_data.get("fitness_status") or "")
+                        for eval_data in model_evaluations
+                    ],
+                    "all_fitness_scores": [
+                        float(eval_data.get("fitness_score", 0.0) or 0.0)
+                        for eval_data in model_evaluations
+                    ],
+                }
             best_model = best_evaluation["model"]
 
             selection_details = {
@@ -537,10 +545,9 @@ class BaseEnvTrader(IExpertModel):
 
         except _MODEL_SELECTION_EXCEPTIONS as e:
             logger.error(f"历史残留模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
-            # 异常情况下选择第一个模型
-            return models[0], {
-                "selected_index": 0,
-                "selection_method": "degraded_first_candidate_when_selection_error",
+            return None, {
+                "selected_index": None,
+                "selection_method": "failed_selection_error",
                 "error": str(e),
                 "total_candidates": len(models),
             }

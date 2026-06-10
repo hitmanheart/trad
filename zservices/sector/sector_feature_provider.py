@@ -479,12 +479,10 @@ class SectorFeatureProvider:
         self._range_summary_frame: pd.DataFrame | None = None
         self._range_summary_cache_path: Path | None = None
         self._stock_feature_frame_mem_cache: dict[tuple[str, str, str, str], pd.DataFrame] = {}
-        # Facts-only diagnostics (not SSOT): record whether we had to fallback to the latest member snapshot.
-        # Rationale: THS_MEMBER is effectively "current membership" (historical membership may be unavailable),
-        # but training can request member_date<=as_of_date; if no <= snapshot exists, we must fail-open to avoid
-        # silently producing all-NaN sector features.
+        # Facts-only diagnostics (not SSOT): record member snapshot coverage gaps.
         self._member_snapshot_fallback_used: bool = False
         self._member_snapshot_earliest_anchor_used: bool = False
+        self._member_snapshot_missing_reason: str = ""
         self._member_snapshot_effective_date: str | None = None
         self._member_snapshot_requested_date: str | None = None
 
@@ -519,48 +517,35 @@ class SectorFeatureProvider:
         self._member_snapshot_effective_date = self._best_effective_snapshot_date(day)
         self._member_snapshot_fallback_used = False
         self._member_snapshot_earliest_anchor_used = False
+        self._member_snapshot_missing_reason = ""
+
+        dates = self._get_member_snapshot_dates()
+        if day and dates and not self._member_snapshot_effective_date:
+            self._member_snapshot_missing_reason = "sector_member_snapshot_not_covered_for_requested_date"
+            return pd.DataFrame()
+
+        load_date = self._member_snapshot_effective_date or day
 
         try:
-            member = self._udm.load_sector_member(date=day)
+            member = self._udm.load_sector_member(date=load_date)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             logger.debug("load_sector_member failed: %s", exc)
             member = pd.DataFrame()
         if isinstance(member, pd.DataFrame) and not member.empty:
             return member
 
-        dates = self._get_member_snapshot_dates()
-        earliest_date = str(dates[0]) if dates else None
-        if day and earliest_date and day < earliest_date:
-            loader = getattr(self._udm, "load_sector_member_earliest", None)
-            try:
-                anchored = loader() if callable(loader) else pd.DataFrame()
-            except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
-                logger.debug("load_sector_member_earliest failed: %s", exc)
-                anchored = pd.DataFrame()
-            if isinstance(anchored, pd.DataFrame) and not anchored.empty:
-                self._member_snapshot_earliest_anchor_used = True
-                self._member_snapshot_effective_date = earliest_date
-                return anchored
-
-        try:
-            latest = self._udm.load_sector_member(date=None)
-        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
-            logger.debug("load_sector_member(latest) failed: %s", exc)
-            latest = pd.DataFrame()
-        if isinstance(latest, pd.DataFrame) and not latest.empty:
-            self._member_snapshot_fallback_used = True
-            self._member_snapshot_effective_date = str(dates[-1]) if dates else None
-            return latest
+        self._member_snapshot_missing_reason = "sector_member_snapshot_missing_for_requested_date"
         return pd.DataFrame()
 
     def diagnostics(self) -> dict[str, Any]:
         """仅用于诊断/证据输出，不作为 SSOT。
 
-        - member_snapshot_fallback_used：是否发生“取不到 <=member_date 的快照 -> 退化到最新快照”的 fail-open。
+        - member_snapshot_missing_reason：请求日期没有可用成员快照时的显式原因。
         """
         return {
             "member_snapshot_fallback_used": bool(self._member_snapshot_fallback_used),
             "member_snapshot_earliest_anchor_used": bool(self._member_snapshot_earliest_anchor_used),
+            "member_snapshot_missing_reason": str(self._member_snapshot_missing_reason or ""),
             "member_snapshot_requested_date": str(self._member_snapshot_requested_date or ""),
             "member_snapshot_effective_date": str(self._member_snapshot_effective_date or ""),
         }

@@ -134,7 +134,6 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
     diag: dict[str, Any] = {
         "status": "missing",
         "as_of_yyyymmdd": str(as_of_yyyymmdd),
-        "fallback_used": False,
         "source": "local_ssot(ths_member)",
     }
     try:
@@ -149,16 +148,8 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
         member = pd.DataFrame()
         diag["reason"] = f"load_member_error:{exc}"
 
-    if isinstance(member, pd.DataFrame) and member.empty:
-        try:
-            fallback = udm.load_sector_member(date=None)
-            if isinstance(fallback, pd.DataFrame) and not fallback.empty:
-                member = fallback
-                diag["fallback_used"] = True
-        except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
-            diag["fallback_reason"] = f"load_member_latest_error:{exc}"
-
     if member is None or member.empty or not {"con_code", "ts_code"}.issubset(set(member.columns)):
+        diag.setdefault("reason", "sector_member_snapshot_missing_for_date")
         return pd.DataFrame(), diag
 
     member = member[["con_code", "ts_code"]].dropna().copy()

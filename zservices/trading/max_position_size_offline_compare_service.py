@@ -298,7 +298,7 @@ def _list_formal_named_seats() -> list[str]:
 def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
     formal_seats = _list_formal_named_seats()
     if not formal_seats:
-        return {}, {}
+        raise RuntimeError("formal_named_seats_missing_for_max_position_size_compare")
 
     normalized_cash = float(max(0.0, float(total_cash)))
     if normalized_cash <= 0.0:
@@ -312,12 +312,9 @@ def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[di
             },
         )
 
-    try:
-        from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+    from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
 
-        seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
-    except (ImportError, OSError, TypeError, ValueError, AttributeError):
-        seat_cash_by_id, evidence = {}, {}
+    seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
 
     if seat_cash_by_id:
         normalized = {
@@ -330,17 +327,7 @@ def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[di
         evidence_out["seed_total_cash"] = float(normalized_cash)
         return normalized, evidence_out
 
-    per_seat_cash = float(normalized_cash) / float(len(formal_seats))
-    return (
-        {seat_id: float(per_seat_cash) for seat_id in formal_seats},
-        {
-            "source": "research_named_seat_cash_seed",
-            "mode": "equal_cash_fallback_v1",
-            "trader_types": list(formal_seats),
-            "seed_total_cash": float(normalized_cash),
-            "per_seat_cash": float(per_seat_cash),
-        },
-    )
+    raise RuntimeError("formal_named_seat_cash_seed_missing_for_max_position_size_compare")
 
 
 def _build_research_account_snapshot(
@@ -353,10 +340,6 @@ def _build_research_account_snapshot(
     seat_cash_by_id, seat_seed_evidence = _build_research_formal_named_seat_cash_map(total_cash=float(cash))
     reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
     deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
-    if not seat_cash_by_id:
-        seat_cash_by_id = {"default": float(cash)}
-        reserved_cash_by_id = {"default": 0.0}
-        deployable_cash_by_id = {"default": float(cash)}
     return {
         "schema_version": 1,
         "as_of_date": str(day),

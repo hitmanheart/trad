@@ -199,14 +199,7 @@ def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> N
                     raise ValueError("Mock 对象转换后的数组包含无效值")
                 logger.info(f"Mock 对象成功转换为数组: {predictions}")
             except (TypeError, ValueError) as e:
-                logger.warning(f"Mock 对象无法转换为有效数组: {e}")
-                fallback_len = (
-                    expected_len
-                    if expected_len is not None
-                    else (len(X_test) if hasattr(X_test, "__len__") else 1)
-                )
-                predictions = np.zeros(fallback_len, dtype=float)
-                logger.info(f"使用零填充的预测作为回退，长度={fallback_len}")
+                raise ValueError("prediction output cannot be converted to finite numeric array") from e
 
         # 确保预测结果是 numpy 数组
         predictions = np.asarray(predictions)

@@ -287,10 +287,10 @@ def test_sector_feature_provider_global_summary_reuses_cache(tmp_path: Path, mon
     pd.testing.assert_frame_equal(out1, out3)
 
 
-def test_sector_feature_provider_member_snapshot_fail_open_to_latest() -> None:
+def test_sector_feature_provider_member_snapshot_missing_does_not_use_latest() -> None:
     """契约语义（人话）：
-    - 当按 member_date 取不到 <= 版本时，provider 应 fail-open 使用最新 member 快照；
-    - 否则会导致板块特征全 NaN，训练/选股会被“假无信号”污染。
+    - 当按 member_date 取不到成员快照时，provider 应显式缺失；
+    - 不得用最新 member 快照伪造历史/研究窗口的板块特征。
     """
 
     udm = _FakeUdmMemberFallback()
@@ -301,8 +301,11 @@ def test_sector_feature_provider_member_snapshot_fail_open_to_latest() -> None:
         index=pd.to_datetime(["2026-02-27"]),
     )
     out = p.attach_sector_features_to_stock_df(stock_df=stock_df, con_code="000001.SZ", member_date="20260227")
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 2.0
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_pct_change"]) == 1.0
+    diag = p.diagnostics()
+    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 0.0
+    assert pd.isna(out.loc[pd.Timestamp("2026-02-27"), "sector_pct_change"])
+    assert bool(diag.get("member_snapshot_fallback_used")) is False
+    assert str(diag.get("member_snapshot_missing_reason") or "") == "sector_member_snapshot_missing_for_requested_date"
 
 
 class _FakeUdmMemberEarliestAnchor:
@@ -340,7 +343,7 @@ class _FakeUdmMemberEarliestAnchor:
         )
 
 
-def test_sector_feature_provider_anchors_to_earliest_snapshot_for_early_windows() -> None:
+def test_sector_feature_provider_does_not_anchor_to_future_earliest_snapshot_for_early_windows() -> None:
     udm = _FakeUdmMemberEarliestAnchor()
     p = SectorFeatureProvider(udm)  # type: ignore[arg-type]
 
@@ -350,10 +353,11 @@ def test_sector_feature_provider_anchors_to_earliest_snapshot_for_early_windows(
     )
     out = p.attach_sector_features_to_stock_df(stock_df=stock_df, con_code="000001.SZ", member_date="20260227")
     diag = p.diagnostics()
-    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 2.0
-    assert bool(diag.get("member_snapshot_earliest_anchor_used")) is True
+    assert float(out.loc[pd.Timestamp("2026-02-27"), "sector_count"]) == 0.0
+    assert bool(diag.get("member_snapshot_earliest_anchor_used")) is False
     assert bool(diag.get("member_snapshot_fallback_used")) is False
-    assert str(diag.get("member_snapshot_effective_date") or "") == "20260301"
+    assert str(diag.get("member_snapshot_missing_reason") or "") == "sector_member_snapshot_not_covered_for_requested_date"
+    assert str(diag.get("member_snapshot_effective_date") or "") == ""
     assert str(diag.get("member_snapshot_requested_date") or "") == "20260227"
 
 
