@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from zservices.trading.trading_plan_generation_service import (
     with_plan_input_seat_state_snapshot,
 )
@@ -127,66 +129,53 @@ def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team
     assert row.get("override_reason") == "seat_state_snapshot_fallback_from_ledger"
 
 
-def test_with_plan_input_seat_state_snapshot_uses_budget_limit_when_named_seat_missing_in_ledger() -> None:
-    out = with_plan_input_seat_state_snapshot(
-        plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
-        as_of_date="2026-04-10",
-        trader_type="stable",
-        account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
-        diagnostics={
-            "team_seat_budget": {
-                "budget_version": "team_seat_budget_v1",
-                "seats": {
-                    "stable": {
-                        "status": "active",
-                        "max_new_risk_this_cycle": 0.0,
-                        "deployable_cash": 0.0,
-                        "deployable_cash_limit_value": 25000.0,
-                        "reserved_cash": 0.0,
-                        "constraints_applied": [],
+def test_with_plan_input_seat_state_snapshot_fails_fast_when_named_seat_missing_in_ledger() -> None:
+    with pytest.raises(RuntimeError, match="seat_ledger_named_seat_missing:stable"):
+        with_plan_input_seat_state_snapshot(
+            plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
+            as_of_date="2026-04-10",
+            trader_type="stable",
+            account_config={"seat_ledger": {"path": "runtime_data/accounting/seat_ledger_last.json"}},
+            diagnostics={
+                "team_seat_budget": {
+                    "budget_version": "team_seat_budget_v1",
+                    "seats": {
+                        "stable": {
+                            "status": "active",
+                            "max_new_risk_this_cycle": 0.0,
+                            "deployable_cash": 0.0,
+                            "deployable_cash_limit_value": 25000.0,
+                            "reserved_cash": 0.0,
+                            "constraints_applied": [],
+                            "performance_evidence": {"status": "ok"},
+                        }
+                    },
+                    "evidence_source_summary": {
+                        "seat_ledger": {"status": "ok"},
+                        "account_exposure": {"status": "ok"},
                         "performance_evidence": {"status": "ok"},
+                        "risk_hard_limits": {"status": "ok"},
+                    },
+                },
+                "team_account_exposure": {
+                    "exposure_version": "team_account_exposure_v1",
+                    "artifacts": {"last_path": "runtime_data/accounting/team_account_exposure_last.json"},
+                },
+            },
+            load_json=lambda path: {
+                "schema_version": 1,
+                "seats": {
+                    "legacy_unassigned": {
+                        "deployable_cash": 90000.0,
+                        "reserved_cash": 0.0,
+                        "positions": {},
                     }
                 },
-                "evidence_source_summary": {
-                    "seat_ledger": {"status": "ok"},
-                    "account_exposure": {"status": "ok"},
-                    "performance_evidence": {"status": "ok"},
-                    "risk_hard_limits": {"status": "ok"},
-                },
             },
-            "team_account_exposure": {
-                "exposure_version": "team_account_exposure_v1",
-                "artifacts": {"last_path": "runtime_data/accounting/team_account_exposure_last.json"},
-            },
-        },
-        load_json=lambda path: {
-            "schema_version": 1,
-            "seats": {
-                "legacy_unassigned": {
-                    "deployable_cash": 90000.0,
-                    "reserved_cash": 0.0,
-                    "positions": {},
-                }
-            },
-        },
-    )
-
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
-
-    assert float(stable.get("deployable_cash") or 0.0) == 25000.0
-    assert float(stable.get("approved_buying_power") or 0.0) == 25000.0
-    assert str(stable.get("override_reason") or "") == "seat_ledger_named_seat_missing_budget_limit_fallback"
-    evidence = stable.get("evidence_source_summary") if isinstance(stable.get("evidence_source_summary"), dict) else {}
-    assert str(evidence.get("deployable_cash_source") or "") == "team_seat_budget.deployable_cash_limit_value"
-    constraints = [str(x) for x in list(stable.get("constraints_applied") or []) if str(x)]
-    assert "seat_ledger_named_seat_missing_budget_limit_fallback" in constraints
+        )
 
 
-def test_with_plan_input_seat_state_snapshot_does_not_treat_ratio_budget_as_cash_value() -> None:
+def test_with_plan_input_seat_state_snapshot_uses_budget_limit_value_when_named_ledger_exists() -> None:
     out = with_plan_input_seat_state_snapshot(
         plan_inputs={"stable": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-04-10",
@@ -217,8 +206,8 @@ def test_with_plan_input_seat_state_snapshot_does_not_treat_ratio_budget_as_cash
         load_json=lambda path: {
             "schema_version": 1,
             "seats": {
-                "legacy_unassigned": {
-                    "deployable_cash": 90000.0,
+                "stable": {
+                    "deployable_cash": 12000.0,
                     "reserved_cash": 0.0,
                     "positions": {},
                 }
@@ -233,3 +222,4 @@ def test_with_plan_input_seat_state_snapshot_does_not_treat_ratio_budget_as_cash
     stable = seats.get("stable") if isinstance(seats.get("stable"), dict) else {}
 
     assert float(stable.get("approved_buying_power") or 0.0) == 25000.0
+    assert float(stable.get("deployable_cash") or 0.0) == 12000.0

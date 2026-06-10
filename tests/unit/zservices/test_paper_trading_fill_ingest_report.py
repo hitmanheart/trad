@@ -209,7 +209,7 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
     assert ledger.load_events() == []
 
 
-def test_generate_paper_trading_last_report_no_data_when_epoch_reset_window_has_one_day(
+def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset_window_has_one_day(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -270,7 +270,7 @@ def test_generate_paper_trading_last_report_no_data_when_epoch_reset_window_has_
         write=True,
     )
 
-    assert out["status"] == "no_data"
+    assert out["status"] == "partial_data"
     assert out["reasons"] == ["paper_window_too_short_after_epoch_reset"]
     assert out["window_start"] == "2026-04-17"
     assert out["window_end"] == "2026-04-17"
@@ -280,4 +280,13 @@ def test_generate_paper_trading_last_report_no_data_when_epoch_reset_window_has_
     assert out["plan_coverage_ratio"] == 1.0
     assert out["universe_size"] == 2
     assert out["result"]["metrics"]["reason"] == "paper_window_too_short_after_epoch_reset"
+    assert out["result"]["replay_available"] is False
+    assert out["result"]["portfolio_history"] == [
+        {
+            "date": "2026-04-17",
+            "cash": 100000.0,
+            "portfolio_value": 100000.0,
+            "positions": {},
+        }
+    ]
     assert (tmp_path / "runtime_data" / "paper_trading_last.json").exists()

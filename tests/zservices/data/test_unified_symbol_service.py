@@ -25,7 +25,7 @@ class TestUnifiedSymbolService:
         self.config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,  # Default filter ST stocks
-            config_manager=self.mock_config_manager
+            config_manager=self.mock_config_manager,
         )
         self.service = UnifiedSymbolService(manager_name="test_symbol_service", config=self.config.__dict__)
 
@@ -59,7 +59,7 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=False,  # Don't filter ST stocks
-            config_manager=self.mock_config_manager
+            config_manager=self.mock_config_manager,
         )
 
         mock_stock_data = pd.DataFrame({
@@ -100,7 +100,7 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            config_manager=self.mock_config_manager
+            config_manager=self.mock_config_manager,
         )
 
         # Mock exception scenario
@@ -121,13 +121,33 @@ class TestUnifiedSymbolService:
             )
 
     @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_missing_symbol_fields(self, mock_factory):
-        """缺少符号字段时应回退安全默认列表"""
+    def test_get_stock_symbols_missing_symbol_fields_returns_error_without_fallback(self, mock_factory):
+        """缺少符号字段时正式链不返回占位符股票"""
         mock_spm = Mock()
         mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
         mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
 
         result = self.service.get_stock_symbols(self.config)
+
+        assert isinstance(result, SymbolResult)
+        assert result.total_count == 0
+        assert result.source == "error"
+        assert (result.metadata or {}).get("reason") == "stock_pool_missing_symbol_fields"
+
+    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
+    def test_get_stock_symbols_missing_symbol_fields_fallback_requires_explicit_flag(self, mock_factory):
+        """占位符股票只允许测试/诊断显式打开"""
+        cfg = SymbolServiceConfig(
+            source=SymbolSource.STOCK_POOL_MANAGER,
+            filter_st_stocks=True,
+            config_manager=self.mock_config_manager,
+            allow_fallback_symbols=True,
+        )
+        mock_spm = Mock()
+        mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
+        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+
+        result = self.service.get_stock_symbols(cfg)
 
         assert isinstance(result, SymbolResult)
         assert result.total_count == 4
@@ -173,7 +193,7 @@ class TestUnifiedSymbolService:
         config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,
-            config_manager=self.mock_config_manager
+            config_manager=self.mock_config_manager,
         )
 
         try:
@@ -272,7 +292,7 @@ class TestUnifiedSymbolService:
             empty_config = SymbolServiceConfig(
                 source=SymbolSource.STOCK_POOL_MANAGER,
                 filter_st_stocks=True,
-                config_manager=None
+                config_manager=None,
             )
             result = self.service.get_stock_symbols(empty_config)
         except (TypeError, ValueError, AttributeError, RuntimeError) as e:

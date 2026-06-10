@@ -4,7 +4,7 @@
 文件职责：
 - 统一加载 `stock_basic` 的 global_versioned 快照；
 - 统一行业名清洗语义（空值/NaN/None -> `unknown`）；
-- 统一处理“训练日拿不到 <= as_of 快照，但能拿到近未来周更归档”的 best-effort fallback。
+- 默认只读取 `<= as_of` 的历史快照，避免正式链发生时间穿越数据污染。
 """
 
 from __future__ import annotations
@@ -52,12 +52,13 @@ def load_latest_stock_basic_snapshot(
     as_of_yyyymmdd: str,
     basic_dir: Path | None = None,
     max_future_days: int = 7,
+    allow_future_fallback: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """加载最新可用的 stock_basic 快照。
 
     业务语义：
     - 优先使用 `<= as_of_yyyymmdd` 的最新快照；
-    - 若不存在，则允许退化到最近未来版本（默认仅容忍 7 天）；
+    - 默认禁止读取未来版本；研究/测试兼容必须显式打开 `allow_future_fallback`；
     - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入“伪有效行业”。
     """
     d = basic_dir or (PathManager().get_data_dir("raw") / "stock" / "basic")
@@ -68,6 +69,7 @@ def load_latest_stock_basic_snapshot(
         "as_of_yyyymmdd": str(as_of_yyyymmdd),
         "fallback_used": False,
         "fallback_reason": "",
+        "allow_future_fallback": bool(allow_future_fallback),
         "max_future_days": int(max_future_days),
     }
     if not d.exists():
@@ -90,7 +92,7 @@ def load_latest_stock_basic_snapshot(
 
     if historical:
         best_ymd, best = sorted(historical, key=lambda x: x[0])[-1]
-    elif future:
+    elif bool(allow_future_fallback) and future:
         future.sort(key=lambda x: x[0])
         cand_ymd, cand_path = future[0]
         gap_days = _days_between(cand_ymd, str(as_of_yyyymmdd))

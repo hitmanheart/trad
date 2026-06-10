@@ -186,7 +186,7 @@ def _resolve_compare_profitability_metric(summary: dict[str, Any]) -> tuple[floa
     profitability_after_fee = summary.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), "profitability_after_fee"
-    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean"
+    return 0.0, "profitability_after_fee_missing"
 
 
 def _resolve_compare_score_profitability_metric(summary: dict[str, Any]) -> tuple[float, str]:
@@ -202,8 +202,8 @@ def _resolve_recent_profitability_metric(summary: dict[str, Any]) -> tuple[float
         return float(recent_profitability_after_fee), "recent_profitability_after_fee"
     profitability_after_fee = summary.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
-        return float(profitability_after_fee), "profitability_after_fee_degraded_read"
-    return _safe_float(summary.get("profitability_mean"), 0.0), "profitability_mean_degraded_read"
+        return float(profitability_after_fee), "profitability_after_fee"
+    return 0.0, "recent_profitability_after_fee_missing"
 
 
 def _resolve_summary_metric(
@@ -821,9 +821,6 @@ def _resolve_window_eval_summary(
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"{window_key}.profitability_after_fee", dict(node)
-    profitability_mean = node.get("profitability_mean")
-    if isinstance(profitability_mean, (int, float)):
-        return float(profitability_mean), f"{window_key}.profitability_mean_degraded_read", dict(node)
     return 0.0, f"{window_key}_missing", dict(node)
 
 
@@ -953,9 +950,6 @@ def _resolve_gate_rolling_20d_profitability_after_fee_mean(summary: dict[str, An
     rolling_mean = summary.get("rolling_20d_profitability_after_fee_mean")
     if isinstance(rolling_mean, (int, float)):
         return float(rolling_mean), "rolling_20d_profitability_after_fee_mean"
-    rolling_p50 = summary.get("rolling_20d_profitability_after_fee_p50")
-    if isinstance(rolling_p50, (int, float)):
-        return float(rolling_p50), "rolling_20d_profitability_after_fee_p50_degraded_read"
     return None, "rolling_20d_profitability_after_fee_mean_missing"
 
 

@@ -244,7 +244,7 @@ class GapAnalysisInitConfigMixin:
     def _get_trading_days(self, start_date: str, end_date: str):  # noqa: ANN001
         """获取交易日并检测降级来源。
 
-        若检测到 WORKDAY_FALLBACK，直接抛出 BusinessLogicError（缺口分析需要精确日历）。
+        若检测到历史工作日推断来源，直接抛出 BusinessLogicError（缺口分析需要精确日历）。
         """
         calendar_service = get_calendar_service()
         if hasattr(calendar_service, "get_trading_days"):
@@ -252,7 +252,8 @@ class GapAnalysisInitConfigMixin:
                 start_date=start_date,
                 end_date=end_date,
             )
-            if getattr(result, "source", None) == CalendarSource.WORKDAY_FALLBACK:
+            source_value = getattr(getattr(result, "source", None), "value", getattr(result, "source", None))
+            if str(source_value) == "workday_fallback":
                 audit_logger.log(
                     "calendar_fallback_detected",
                     start_date=start_date,

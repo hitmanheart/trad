@@ -475,7 +475,7 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
     assert int(diag.get("risk_permission_sell_blocked_count") or 0) == 0
 
 
-def test_order_builder_allows_signal_budget_fallback_when_snapshot_is_limited(monkeypatch) -> None:
+def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_has_budget(monkeypatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "_get_unified_data_manager", lambda: object())
@@ -516,11 +516,10 @@ def test_order_builder_allows_signal_budget_fallback_when_snapshot_is_limited(mo
     )
 
     buys = [row for row in orders if str(row.get("action") or "") == "buy"]
-    assert len(buys) == 1
-    assert float(buys[0].get("value") or 0.0) <= 5000.0 + 1e-9
-    assert int(diag.get("seat_budget_signal_fallback_count") or 0) >= 1
-    preview = diag.get("seat_budget_signal_fallback_preview")
-    assert isinstance(preview, list) and preview
+    assert buys == []
+    assert int(diag.get("seat_budget_buy_qty_blocked_count") or 0) == 1
+    assert "seat_budget_signal_fallback_count" not in diag
+    assert "seat_budget_signal_fallback_preview" not in diag
 
 
 def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch) -> None:

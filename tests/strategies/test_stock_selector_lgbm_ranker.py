@@ -70,6 +70,7 @@ def test_lgbm_ranker_path_scores_and_orders_symbols(tmp_path, monkeypatch) -> No
         "feature_set_version": "stock_selection_features_v2",
         "trained_at": datetime.now().isoformat(),
         "label_version": "label_v2_open_open_h5",
+        "style_fit_formal_blend_weight": 0.0,
     }
     model_path.write_bytes(pickle.dumps(payload))
 
@@ -181,6 +182,7 @@ def test_lgbm_ranker_v3_loads_ssot_snapshots_best_effort(tmp_path, monkeypatch) 
         "industry_code_map": {"银行": 0},
         "trained_at": datetime.now().isoformat(),
         "label_version": "label_v2_open_open_h5",
+        "style_fit_formal_blend_weight": 0.0,
     }
     model_path.write_bytes(pickle.dumps(payload))
 
@@ -297,6 +299,7 @@ def test_lgbm_ranker_v3_train_predict_smoke(tmp_path, monkeypatch) -> None:
         "feature_set_version": "stock_selection_features_v3",
         "industry_code_map": {"银行": 0},
         "label_version": "label_v2_open_open_h5",
+        "style_fit_formal_blend_weight": 0.0,
     }
     scored, diag = score_candidates_with_lgbm_ranker(
         data_manager=dm,
@@ -408,6 +411,7 @@ def test_lgbm_ranker_v5_uses_stock_behavior_and_market_env(tmp_path, monkeypatch
         "feature_set_version": "stock_selection_features_v5",
         "industry_code_map": {"银行": 0},
         "label_version": "label_v2_open_open_h5",
+        "style_fit_formal_blend_weight": 0.0,
     }
     scored, diag = score_candidates_with_lgbm_ranker(
         data_manager=dm,
@@ -453,6 +457,7 @@ def test_lgbm_ranker_infers_v5_from_unique_marker_cols_when_version_missing(tmp_
             "model": _DummyRanker(),
             "feature_cols": ["avg_amount_60d", "return_20d", "market_env_prob_trend_up"],
             "label_version": "label_v2_open_open_h5",
+            "style_fit_formal_blend_weight": 0.0,
         },
         trader_type="stable",
     )
@@ -503,6 +508,7 @@ def test_lgbm_ranker_accepts_v11_structure_stable_heat_serving(tmp_path, monkeyp
             ],
             "feature_set_version": "stock_selection_features_v11_structure_stable_heat",
             "label_version": "label_v7_industry_neutral_quality_guard_v2_h12",
+            "style_fit_formal_blend_weight": 0.0,
         },
         trader_type="stable",
     )
@@ -598,6 +604,7 @@ def test_lgbm_ranker_accepts_v11_1_energy_profile_trader_specific_serving(tmp_pa
             "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
             "industry_code_map": {"电子": 0},
             "label_version": "label_v7_industry_neutral_quality_guard_v2_h5",
+            "style_fit_formal_blend_weight": 0.0,
         },
         trader_type="trend",
     )
@@ -638,6 +645,7 @@ def test_lgbm_ranker_rejects_missing_feature_set_version_when_no_unique_marker_c
             "model": _DummyRanker(),
             "feature_cols": ["avg_amount_60d", "avg_volume_60d", "return_20d"],
             "label_version": "label_v2_open_open_h5",
+            "style_fit_formal_blend_weight": 0.0,
         },
         trader_type="stable",
     )
@@ -714,7 +722,7 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
     assert by_symbol["CCC"]["score_final"] > by_symbol["BBB"]["score_final"]
 
 
-def test_lgbm_ranker_retains_ranker_result_with_degraded_style_fit_when_supervised_model_missing(tmp_path, monkeypatch) -> None:
+def test_lgbm_ranker_fails_fast_when_formal_style_fit_model_missing(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     as_of = "2026-01-26"
@@ -755,12 +763,11 @@ def test_lgbm_ranker_retains_ranker_result_with_degraded_style_fit_when_supervis
         trader_type="stable",
     )
 
-    assert [symbol for symbol, _score in scored] == ["AAA", "BBB", "CCC"]
+    assert scored == []
+    assert diag.get("status") == "error"
+    assert diag.get("reason") == "style_fit_shadow_model_missing_for_formal_blend"
     assert diag.get("style_fit_formal_blend_enabled") is False
     assert diag.get("style_fit_formal_blend_applied_count") == 0
+    assert diag.get("style_fit_formal_blend_missing_count") == 3
     assert diag.get("style_fit_shadow_model_load_status") == "not_supervised_source"
-    assert diag.get("style_fit_missing_policy") == "style_fit_missing_degraded_ranker_result_retained"
-    by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
-    assert by_symbol["AAA"]["score_final"] == 1.0
-    assert by_symbol["CCC"]["score_final"] == 0.0
-    assert by_symbol["CCC"]["score_style_fit_source"] == "missing_supervised_shadow_model_degraded_read"
+    assert diag.get("style_fit_missing_policy") == "style_fit_missing_fail_fast_for_formal_blend"

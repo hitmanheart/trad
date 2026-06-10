@@ -33,11 +33,6 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
-from share.validation import (
-    append_pandera_readonly_alert,
-    get_pandera_readonly_alerts_path,
-    validate_feature_matrix_contract,
-)
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_supervised_features import (
     build_ranker_label_from_multi_horizon_outcomes,
@@ -48,6 +43,11 @@ from share.utils.stock_selection_supervised_features import (
     requires_experimental_multi_horizon_label_gate,
 )
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
+from share.validation import (
+    append_pandera_readonly_alert,
+    get_pandera_readonly_alerts_path,
+    validate_feature_matrix_contract,
+)
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
 
 logger = logging.getLogger(__name__)
@@ -2452,6 +2452,7 @@ def iter_ssot_cross_section_ranker_groups(
     max_symbols_per_day: int | None = None,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     progress_interval_days: int = 20,
+    pandera_strictness: str = _PANDERA_WARNING_ONLY,
 ) -> tuple[Iterator[dict[str, Any]], dict[str, Any]]:
     """Yield per-day cross-section groups with features and encoded relevance labels.
 
@@ -2467,6 +2468,7 @@ def iter_ssot_cross_section_ranker_groups(
     lookahead = int(cfg.entry_delay_days) + int(cfg.horizon_days)
     if lookahead <= 0:
         raise ValueError("invalid lookahead (entry_delay_days + horizon_days must be > 0)")
+    pandera_mode = _normalize_pandera_strictness(pandera_strictness)
 
     daily_dir = _resolve_stock_daily_daily_snapshot_dir()
     fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
@@ -2489,6 +2491,7 @@ def iter_ssot_cross_section_ranker_groups(
         snapshot_days=len(paths),
         lookahead=lookahead,
         purge_set_days=len(purge_set),
+        pandera_strictness=pandera_mode,
     )
     preflight_error = _validate_label_family_preflight(cfg=cfg)
     if preflight_error:

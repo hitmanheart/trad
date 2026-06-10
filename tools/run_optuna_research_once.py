@@ -53,6 +53,7 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
 _SECONDARY_DRAWDOWN_MISSING_PENALTY = 0.10
+_SECONDARY_QUALITY_GUARD_FAILED_CHECK_PENALTY = 5.0
 _FORMAL_GATE_MARGIN_MODEL_WEIGHT = 0.40
 _FORMAL_GATE_MARGIN_RELEASE_WEIGHT = 0.60
 _FORMAL_GATE_MARGIN_MODEL_DELTA_WEIGHT = 0.25
@@ -870,7 +871,18 @@ def _secondary_acceptance_proxy_score(trial_record: dict[str, Any]) -> float:
         drawdown_penalty = float(_SECONDARY_DRAWDOWN_FAILED_PENALTY)
     else:
         drawdown_penalty = float(_SECONDARY_DRAWDOWN_MISSING_PENALTY)
-    return float(objective_value) - holding_penalty - drawdown_penalty
+    quality_guard = (
+        secondary_acceptance.get("quality_guard")
+        if isinstance(secondary_acceptance.get("quality_guard"), dict)
+        else {}
+    )
+    failed_checks = (
+        quality_guard.get("failed_checks")
+        if isinstance(quality_guard.get("failed_checks"), list)
+        else []
+    )
+    quality_penalty = float(len(failed_checks)) * float(_SECONDARY_QUALITY_GUARD_FAILED_CHECK_PENALTY)
+    return float(objective_value) - holding_penalty - drawdown_penalty - quality_penalty
 
 
 def _extract_objective_snapshot(

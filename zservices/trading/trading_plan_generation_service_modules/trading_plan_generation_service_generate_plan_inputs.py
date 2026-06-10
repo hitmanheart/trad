@@ -130,6 +130,8 @@ def build_plan_input_seat_state_snapshot(
     for seat_id, budget_row_raw in list(seats_budget.items()):
         budget_row = budget_row_raw if isinstance(budget_row_raw, dict) else {}
         ledger_row = ledger_seats.get(str(seat_id)) if isinstance(ledger_seats.get(str(seat_id)), dict) else {}
+        if not ledger_row:
+            raise RuntimeError(f"seat_ledger_named_seat_missing:{seat_id}")
         positions = ledger_row.get("positions") if isinstance(ledger_row.get("positions"), dict) else {}
         perf = budget_row.get("performance_evidence") if isinstance(budget_row.get("performance_evidence"), dict) else {}
 
@@ -172,26 +174,14 @@ def build_plan_input_seat_state_snapshot(
         if ledger_row:
             deployable_cash = _num(ledger_row.get("deployable_cash"), budget_deployable_cash)
             deployable_cash_source = "seat_ledger.deployable_cash"
-        else:
-            if budget_deployable_cash_limit >= 0.0:
-                deployable_cash = float(budget_deployable_cash_limit)
-                deployable_cash_source = "team_seat_budget.deployable_cash_limit_value"
-            else:
-                deployable_cash = float(budget_deployable_cash)
-                deployable_cash_source = "team_seat_budget.deployable_cash"
-        if not ledger_row and approved_buying_power <= 0.0 and budget_deployable_cash_limit >= 0.0:
-            approved_buying_power = float(budget_deployable_cash_limit)
+        else:  # pragma: no cover - kept defensive after fail-fast above
+            deployable_cash = 0.0
+            deployable_cash_source = "missing_seat_ledger_named_seat"
         reserved_cash = _num(ledger_row.get("reserved_cash"), _num(budget_row.get("reserved_cash"), 0.0))
         approved_buying_power = float(max(0.0, approved_buying_power))
         total_capital_estimate = float(max(1.0, committed_capital + deployable_cash + reserved_cash, approved_buying_power))
         constraints_applied = list(budget_row.get("constraints_applied") or [])
-        if not ledger_row and deployable_cash_source != "team_seat_budget.deployable_cash":
-            constraints_applied = list(
-                dict.fromkeys(constraints_applied + ["seat_ledger_named_seat_missing_budget_limit_fallback"])
-            )
         override_reason = str(budget_row.get("status_reason") or budget.get("reason") or "")
-        if not ledger_row and deployable_cash_source == "team_seat_budget.deployable_cash_limit_value":
-            override_reason = "seat_ledger_named_seat_missing_budget_limit_fallback"
 
         seats_out[str(seat_id)] = {
             "owner_trader": str(owner_trader or seat_id),

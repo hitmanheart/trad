@@ -57,7 +57,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         self._has_stock_cache = False  # 首次调用不视为缓存
 
     def _build_fallback_stock_symbols(self, cached: bool = False) -> SymbolResult:
-        """提供安全的离线默认股票列表，避免依赖外部数据源。"""
+        """仅供显式测试/诊断使用的离线占位符股票列表。"""
         fallback_symbols = ["000001.SZ", "600000.SH", "300001.SZ", "688001.SH"]
         return SymbolResult(
             symbols=fallback_symbols,
@@ -66,6 +66,28 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             source="Fallback",
             cached=cached,
         )
+
+    def _build_stock_symbol_error_result(
+        self,
+        *,
+        reason: str,
+        cached: bool = False,
+    ) -> SymbolResult:
+        return SymbolResult(
+            symbols=[],
+            symbol_type=SymbolType.STOCK,
+            total_count=0,
+            source="error",
+            cached=cached,
+            metadata={
+                "status": "error",
+                "reason": str(reason),
+                "fallback_symbols_allowed": False,
+            },
+        )
+
+    def _stock_fallback_allowed(self, config: SymbolServiceConfig | None) -> bool:
+        return bool(getattr(config, "allow_fallback_symbols", False))
 
     def _get_stock_pool_manager(
         self, config: SymbolServiceConfig | None = None
@@ -124,8 +146,14 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             try:
                 stock_pool = stock_pool_manager.get_stock_pool()
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
-                logger.warning(f"获取股票池失败，使用默认符号: {exc}")
-                return self._build_fallback_stock_symbols(cached=cached)
+                if self._stock_fallback_allowed(config):
+                    logger.warning(f"获取股票池失败，使用显式允许的默认符号: {exc}")
+                    return self._build_fallback_stock_symbols(cached=cached)
+                logger.error(f"获取股票池失败，正式链不返回占位符股票: {exc}")
+                return self._build_stock_symbol_error_result(
+                    reason=f"stock_pool_error:{exc}",
+                    cached=cached,
+                )
 
             if stock_pool is None or stock_pool.empty:
                 logger.warning("获得的股票池为空")
@@ -164,7 +192,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 symbols = [f"{code}.SZ" for code in base_codes]
             else:
                 logger.error("股票数据中未找到符号字段")
-                return self._build_fallback_stock_symbols(cached=False)
+                if self._stock_fallback_allowed(config):
+                    return self._build_fallback_stock_symbols(cached=False)
+                return self._build_stock_symbol_error_result(
+                    reason="stock_pool_missing_symbol_fields",
+                    cached=False,
+                )
 
             # 规范化符号，避免出现重复后缀（如 000001.SZ.SZ），并统一补全/截断交易所后缀
             symbols = [self._normalize_symbol(sym) for sym in symbols]
@@ -187,7 +220,12 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得股票符号失败: {e}")
-            return self._build_fallback_stock_symbols(cached=False)
+            if self._stock_fallback_allowed(config):
+                return self._build_fallback_stock_symbols(cached=False)
+            return self._build_stock_symbol_error_result(
+                reason=f"stock_symbols_error:{e}",
+                cached=False,
+            )
 
     def get_index_symbols(self, config: SymbolServiceConfig | None = None) -> SymbolResult:
         """获得指数符号列表"""
@@ -315,7 +353,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             # 仅验证依赖可实例化，无需真实数据
             factory.get_stock_pool_manager(self.config_manager)
             return {"status": "healthy", "service_name": "UnifiedSymbolService"}
-        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        except Exception as exc:
             logger.error(f"健康检查失败: {exc}")
             return {"status": "unhealthy", "service_name": "UnifiedSymbolService", "error": str(exc)}
 

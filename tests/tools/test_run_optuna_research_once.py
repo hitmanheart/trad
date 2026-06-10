@@ -1293,6 +1293,176 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
     assert summary["best_trial"]["secondary_acceptance"]["status"] == "holding_alignment_mismatch"
 
 
+def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failures(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    config_root = repo_root / "config"
+    data_root.mkdir(parents=True, exist_ok=True)
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    config_root.mkdir(parents=True, exist_ok=True)
+
+    (config_root / "optuna_research_config.json").write_text(
+        json.dumps(
+            {
+                "hpo_settings": {"direction": "maximize"},
+                "param_space": {
+                    "ppo_train_config": {
+                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
+                        "batch_size": {"type": "categorical", "values": [32, 64]},
+                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        hold_p50 = 6.0
+        objective = 0.20 if trial_number == 0 else 0.17
+        after_fee = -0.18 if trial_number == 0 else -0.04
+        fill_ratio = 0.40 if trial_number == 0 else 0.46
+        blocked_ratio = 0.63 if trial_number == 0 else 0.59
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {
+                        "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                        "training_mode": str(meta.get("schedule_mode") or ""),
+                    },
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": objective,
+                                    "rolling_20d_profitability_after_fee_mean": objective,
+                                    "profitability_after_fee": after_fee,
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": objective - 0.01,
+                                        }
+                                    },
+                                    "position_holding_days": {"p50": hold_p50, "mean": hold_p50},
+                                    "max_drawdown_mean": -0.10,
+                                    "profitability_mean": objective,
+                                },
+                                "model_gate_metric_breakdown": {
+                                    "max_drawdown_gate": {
+                                        "passed": True,
+                                        "reason": "drawdown_gate_passed",
+                                        "challenger_max_drawdown_mean": -0.10,
+                                        "incumbent_max_drawdown_mean": -0.09,
+                                        "degradation": 0.01,
+                                        "soft_tol": 0.02,
+                                        "hard_cap": 0.04,
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": objective,
+                        "mean": objective,
+                    },
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 100.0,
+                        "buy_zero_fill_count_mean": blocked_ratio * 100.0,
+                        "buy_partial_fill_count_mean": 0.0,
+                        "buy_lot_size_blocked_count_mean": blocked_ratio * 100.0,
+                        "buy_fill_ratio_total_mean": fill_ratio,
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="smoke",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_anchor_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2",
+    )
+
+    assert summary["best_objective_trial"]["trial_number"] == 0
+    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["best_trial_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
+    assert summary["best_trial"]["secondary_acceptance"]["accepted"] is False
+    assert (
+        summary["best_objective_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
+        == [
+            "profitability_after_fee_too_low",
+            "buy_fill_ratio_too_low",
+            "buy_blocked_ratio_too_high",
+            "buy_lot_size_blocked_ratio_too_high",
+        ]
+    )
+    assert (
+        summary["best_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
+        == []
+    )
+
+
 def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_last(
     tmp_path: Path,
     monkeypatch,

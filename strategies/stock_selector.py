@@ -199,6 +199,12 @@ class StockSelector:
 
         logger.info("股票选择器初始化完成 [formal_selection_mode=traditional_or_model_ranker_only]")
 
+    def _allow_legacy_traditional_fallback(self) -> bool:
+        return bool(self.config.get("allow_legacy_traditional_fallback", False))
+
+    def _formal_selection_fail_fast_enabled(self) -> bool:
+        return bool(self.config.get("lgbm_ranker_enabled", False)) and not self._allow_legacy_traditional_fallback()
+
     def _mark_selector_runtime_path(
         self,
         *,
@@ -603,6 +609,8 @@ class StockSelector:
         except SELECTOR_TOPLEVEL_SELECTION_EXCEPTIONS as e:
             logger.error(f"选择股票时发生错误 [trace_id={trace_id}]: {e}")
             self.performance_stats["error_count"] += 1
+            if self._formal_selection_fail_fast_enabled():
+                raise
             return []
 
     def _select_stocks_traditional(
@@ -643,6 +651,19 @@ class StockSelector:
                 if bool(self.config.get("lgbm_ranker_enabled", False))
                 else "lgbm_ranker_disabled"
             )
+            if bool(self.config.get("lgbm_ranker_enabled", False)) and not self._allow_legacy_traditional_fallback():
+                diagnostics = (
+                    dict(self._pending_diagnostics)
+                    if isinstance(self._pending_diagnostics, dict)
+                    else {}
+                )
+                diagnostics["selector_runtime_path"] = "formal_lgbm_ranker_primary_unavailable"
+                diagnostics["legacy_fallback_active"] = False
+                diagnostics["legacy_fallback_blocked"] = True
+                diagnostics["legacy_fallback_reason"] = str(legacy_fallback_reason)
+                diagnostics["legacy_runtime_path_status"] = "formal_primary_unavailable_fail_fast"
+                self._pending_diagnostics = diagnostics
+                raise RuntimeError(f"formal_lgbm_ranker_unavailable:{legacy_fallback_reason}")
 
             # 判断市场环境
             mj = self.market_judge
@@ -707,6 +728,8 @@ class StockSelector:
 
         except SELECTOR_DIAGNOSTIC_EXCEPTIONS as e:
             logger.error(f"传统选股过程出错 [trace_id={trace_id}]: {e}")
+            if self._formal_selection_fail_fast_enabled():
+                raise
             return []
 
     def _select_explorer_stocks(

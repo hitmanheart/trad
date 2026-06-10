@@ -18,8 +18,12 @@ from zservices.training.rl_training_runtime_promotion import (
     _apply_training_release_gate as _apply_training_release_gate_impl,
     _build_model_gate_metric_breakdown as _build_model_gate_metric_breakdown_impl,
     _evaluate_promotion_decision as _evaluate_promotion_decision_impl,
+    _resolve_compare_profitability_metric,
     _resolve_gate_rolling_20d_profitability_after_fee,
+    _resolve_gate_rolling_20d_profitability_after_fee_mean,
     _resolve_model_gate_profile,
+    _resolve_recent_profitability_metric,
+    _resolve_window_eval_summary,
 )
 
 
@@ -575,6 +579,30 @@ def test_compute_compare_score_prefers_rolling_20d_profitability_after_fee_when_
     )
 
     assert score == pytest.approx(0.07)
+
+
+def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean() -> None:
+    summary = {
+        "profitability_mean": 0.40,
+        "rolling_20d_profitability_after_fee_p50": 0.30,
+        "trader_window_eval_summaries": {
+            "window_20d": {"profitability_mean": 0.25},
+        },
+    }
+
+    compare_value, compare_source = _resolve_compare_profitability_metric(summary)
+    recent_value, recent_source = _resolve_recent_profitability_metric(summary)
+    rolling_mean, rolling_mean_source = _resolve_gate_rolling_20d_profitability_after_fee_mean(summary)
+    window_value, window_source, _payload = _resolve_window_eval_summary(summary, "window_20d")
+
+    assert compare_value == 0.0
+    assert compare_source == "profitability_after_fee_missing"
+    assert recent_value == 0.0
+    assert recent_source == "recent_profitability_after_fee_missing"
+    assert rolling_mean is None
+    assert rolling_mean_source == "rolling_20d_profitability_after_fee_mean_missing"
+    assert window_value == 0.0
+    assert window_source == "window_20d_missing"
 
 
 def test_evaluate_promotion_decision_records_profitability_metric_used() -> None:

@@ -66,10 +66,36 @@ def test_select_stocks_records_used_moe_false_even_if_requested(monkeypatch) -> 
     assert last.get("used_moe") is False
 
 
-def test_select_stocks_marks_legacy_degraded_runtime_path_when_lgbm_unavailable(
+def test_select_stocks_fail_fast_when_formal_lgbm_unavailable_by_default(
     monkeypatch,
 ) -> None:
     selector = StockSelector({"lgbm_ranker_enabled": True})
+    selector.set_stock_pool(["000001.SZ"])
+
+    monkeypatch.setattr(
+        StockSelector,
+        "_select_stocks_lgbm_ranker",
+        lambda *args, **kwargs: None,
+    )
+
+    market_data = pd.DataFrame(
+        [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
+    ).set_index("symbol")
+
+    import pytest
+
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
+        selector.select_stocks(market_data, trader_type="stable")
+
+    assert selector.performance_stats["error_count"] == 1
+
+
+def test_select_stocks_marks_legacy_degraded_runtime_path_only_when_explicitly_allowed(
+    monkeypatch,
+) -> None:
+    selector = StockSelector(
+        {"lgbm_ranker_enabled": True, "allow_legacy_traditional_fallback": True}
+    )
     selector.set_stock_pool(["000001.SZ"])
 
     monkeypatch.setattr(
@@ -154,7 +180,9 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
 
 
 def test_select_stocks_accumulates_legacy_fallback_runtime_stats(monkeypatch) -> None:
-    selector = StockSelector({"lgbm_ranker_enabled": True})
+    selector = StockSelector(
+        {"lgbm_ranker_enabled": True, "allow_legacy_traditional_fallback": True}
+    )
     selector.set_stock_pool(["000001.SZ"])
 
     monkeypatch.setattr(

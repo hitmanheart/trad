@@ -245,6 +245,7 @@
 
 - 自 `2026-05-25` 起，正式 `model_gate` 默认口径切到 `rl_model_gate_v2`：
   - 主门优先消费完整 eval 交易路径上的 `rolling_20d_profitability_after_fee_p50 / mean`
+  - 若 `rolling_20d_profitability_after_fee`、`profitability_after_fee` 或窗口级 `profitability_after_fee` 缺失，必须按缺证据处理；禁止退读 `profitability_mean` 或输出 `*_degraded_read` 作为正式晋级比较指标。人话：没有扣费后真实收益证据，就不能用弱收益口径把候选抬上去。
   - `5d / 10d / 20d / 60d` 邻域窗口只保留为 trader 风格辅助解释，不再承担赚钱硬门
   - `120d recent market window` 只保留在 `business_advisory`
   - `730d long horizon` 只保留为训练窗口 / manifest metadata reference，不再参与正式 `model_gate` 计分或硬阻断，也不再作为训练页主表字段

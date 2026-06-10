@@ -16,7 +16,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
+from zservices.accounting.seat_ledger_service import (
+    LEGACY_UNASSIGNED_SEAT,
+    SeatLedgerPaths,
+    SeatLedgerService,
+)
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
@@ -187,6 +191,74 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
+def _list_formal_named_seats() -> list[str]:
+    try:
+        from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+
+        return [str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)]
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
+        return []
+
+
+def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
+    formal_seats = _list_formal_named_seats()
+    if not formal_seats:
+        return {}, {}
+
+    normalized_cash = float(max(0.0, float(total_cash)))
+    if normalized_cash <= 0.0:
+        return (
+            {seat_id: 0.0 for seat_id in formal_seats},
+            {
+                "source": "held_action_replay_named_seat_cash_seed",
+                "mode": "zero_cash_named_seats_v1",
+                "trader_types": list(formal_seats),
+                "seed_total_cash": 0.0,
+            },
+        )
+
+    try:
+        from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+
+        seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
+        seat_cash_by_id, evidence = {}, {}
+
+    if seat_cash_by_id:
+        normalized = {
+            seat_id: float(max(0.0, _safe_float((seat_cash_by_id or {}).get(seat_id), 0.0)))
+            for seat_id in formal_seats
+        }
+        evidence_out = dict(evidence or {})
+        evidence_out["source"] = "held_action_replay_named_seat_cash_seed"
+        evidence_out["upstream_source"] = str((evidence or {}).get("source") or "")
+        evidence_out["seed_total_cash"] = float(normalized_cash)
+        return normalized, evidence_out
+
+    per_seat_cash = float(normalized_cash) / float(len(formal_seats))
+    return (
+        {seat_id: float(per_seat_cash) for seat_id in formal_seats},
+        {
+            "source": "held_action_replay_named_seat_cash_seed",
+            "mode": "equal_cash_fallback_v1",
+            "trader_types": list(formal_seats),
+            "seed_total_cash": float(normalized_cash),
+            "per_seat_cash": float(per_seat_cash),
+        },
+    )
+
+
+def _resolve_snapshot_owner_trader(*, owner_trader: str, formal_seats: set[str]) -> tuple[str, str]:
+    owner = str(owner_trader or "").strip()
+    if not owner:
+        return LEGACY_UNASSIGNED_SEAT, "missing_owner_fallback_to_legacy_unassigned"
+    if owner == "default":
+        return LEGACY_UNASSIGNED_SEAT, "default_owner_fallback_to_legacy_unassigned"
+    if owner in formal_seats:
+        return owner, "named_seat_owner"
+    return owner, "passthrough_custom_owner"
+
+
 def _build_remaining_purchase_lots_by_date(
     *,
     order_history: list[dict[str, Any]],
@@ -281,6 +353,24 @@ def build_isolated_account_snapshots_from_portfolio_history(
         except (TypeError, ValueError):
             continue
         peak_value = max(float(peak_value), float(portfolio_value))
+        formal_seat_cash_by_id, seat_seed_evidence = _build_formal_named_seat_cash_map(total_cash=float(cash))
+        formal_seats = set(formal_seat_cash_by_id.keys())
+        resolved_owner_trader, owner_mode = _resolve_snapshot_owner_trader(
+            owner_trader=str(owner_trader),
+            formal_seats=formal_seats,
+        )
+        if formal_seats and resolved_owner_trader in formal_seats and str(owner_trader).strip() != "default":
+            seat_cash_by_id = {seat_id: 0.0 for seat_id in formal_seats}
+            seat_cash_by_id[str(resolved_owner_trader)] = float(max(0.0, cash))
+            seat_cash_mode = "single_named_owner_full_cash_v1"
+        elif formal_seat_cash_by_id:
+            seat_cash_by_id = dict(formal_seat_cash_by_id)
+            seat_cash_mode = "formal_named_seed_from_cash_v1"
+        else:
+            seat_cash_by_id = {str(resolved_owner_trader): float(max(0.0, cash))}
+            seat_cash_mode = "owner_full_cash_fallback_v1"
+        seat_reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
+        seat_deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
         positions_raw = row.get("positions") if isinstance(row.get("positions"), dict) else {}
         positions: dict[str, Any] = {}
         for symbol, qty in positions_raw.items():
@@ -330,8 +420,8 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 "cost_price": float(avg_cost),
                 "seat_holdings": [
                     {
-                        "owner_trader": str(owner_trader),
-                        "seat_id": str(owner_trader),
+                        "owner_trader": str(resolved_owner_trader),
+                        "seat_id": str(resolved_owner_trader),
                         "shares_total": float(shares),
                         "sellable_shares": float(max(0.0, min(shares, sellable_shares))),
                         "locked_shares_today": float(max(0.0, locked_shares_today)),
@@ -347,9 +437,9 @@ def build_isolated_account_snapshots_from_portfolio_history(
             "positions_schema_version": "account_positions_v1",
             "cash": float(cash),
             "positions": positions,
-            "seat_cash_by_id": {str(owner_trader): float(max(0.0, cash))},
-            "seat_reserved_cash_by_id": {str(owner_trader): 0.0},
-            "seat_deployable_cash_by_id": {str(owner_trader): float(max(0.0, cash))},
+            "seat_cash_by_id": dict(seat_cash_by_id),
+            "seat_reserved_cash_by_id": dict(seat_reserved_cash_by_id),
+            "seat_deployable_cash_by_id": dict(seat_deployable_cash_by_id),
             "current_portfolio_value": float(portfolio_value),
             "peak_portfolio_value": float(peak_value),
             "day_start_portfolio_value": float(portfolio_value),
@@ -358,6 +448,9 @@ def build_isolated_account_snapshots_from_portfolio_history(
                 "source": "held_action_replay_sandbox.paper_trading",
                 "trace_id": str(trace_id),
                 "paper_payload_path": str(paper_payload_path),
+                "snapshot_owner_mode": str(owner_mode),
+                "seat_cash_mode": str(seat_cash_mode),
+                "formal_named_seat_cash_seed": dict(seat_seed_evidence or {}),
             },
         }
         latest_path = snapshot_root / f"{as_of_date}_account_snapshot.json"

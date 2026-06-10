@@ -16,12 +16,12 @@ from typing import Any
 
 import pandas as pd
 
+import zservices.trading.trading_plan_offline_evaluation_service as svc
 from share.validation import (
     append_pandera_readonly_alert,
     get_pandera_readonly_alerts_path,
     validate_dataframe_contract,
 )
-import zservices.trading.trading_plan_offline_evaluation_service as svc
 
 # NOTE: 禁止在 internal module 顶层使用 from canonical import name（会导致静态绑定与 monkeypatch drift）。
 
@@ -414,7 +414,7 @@ def generate_paper_trading_last_report(
             present_days = int(max(0, expected_days - missing_cnt))
             universe_before_replay = svc._dedup_keep_order([s for s in uni_syms_before_replay if s])
 
-            out["status"] = "no_data"
+            out["status"] = "partial_data"
             out["reasons"].append("paper_window_too_short_after_epoch_reset")
             out["window_start"] = str(days2[0])
             out["window_end"] = str(days2[-1])
@@ -429,12 +429,34 @@ def generate_paper_trading_last_report(
             out["universe_size"] = int(len(universe_before_replay))
             out["inputs"]["effective_window_trading_days"] = expected_days
             out["inputs"]["min_effective_window_trading_days_for_replay"] = 2
+            seed_capital = float(out["inputs"].get("initial_capital") or 0.0)
+            cold_start_portfolio_history = [
+                {
+                    "date": str(days2[-1]),
+                    "cash": seed_capital,
+                    "portfolio_value": seed_capital,
+                    "positions": {},
+                }
+            ]
             out["result"] = {
                 "metrics": {
                     "success": False,
                     "reason": "paper_window_too_short_after_epoch_reset",
                 },
+                "metrics_basic": {
+                    "success": False,
+                    "reason": "paper_window_too_short_after_epoch_reset",
+                },
+                "metrics_periodic": {
+                    "success": False,
+                    "reason": "insufficient_portfolio_history",
+                },
+                "portfolio_history": cold_start_portfolio_history,
+                "trade_history": [],
+                "order_history": [],
                 "facts_only": True,
+                "replay_available": False,
+                "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
             }
             if write:
                 svc._cleanup_paper_history(retention_days=int(retention_days))

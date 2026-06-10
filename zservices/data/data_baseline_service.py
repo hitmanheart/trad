@@ -22,7 +22,7 @@ from enum import Enum
 from typing import Any
 
 import pandas as pd
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+from zservices.trading.calendar_service import get_calendar_service
 
 from zinfra.persistence.baseline_result_cache import BaselineResultCache
 from zinfra.persistence.stock_pool_cache import StockPoolCache
@@ -433,7 +433,8 @@ class DataBaselineService:
                 raise RuntimeError(
                     f"交易日历返回空结果: start={start_date}, end={end_date}"
                 )
-            if result.source == CalendarSource.WORKDAY_FALLBACK:
+            source_value = getattr(result.source, "value", result.source)
+            if str(source_value) == "workday_fallback":
                 raise RuntimeError("交易日历处于工作日回退模式")
             self._trading_days_cache[cache_key] = result.trading_days
             self.logger.debug(

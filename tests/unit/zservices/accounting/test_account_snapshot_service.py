@@ -453,3 +453,143 @@ def test_build_account_config_from_paper_trading_augments_seat_holdings_from_led
     assert str(holdings[0].get("seat_id") or "") == "stable"
     assert float(holdings[0].get("shares_total") or 0.0) == 100.0
     assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0
+
+
+def test_build_account_config_from_epoch_cold_start_partial_paper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2026-04-17",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "paper_trading_last.json").write_text(
+        json.dumps(
+            {
+                "run_id": "paper_cold_start",
+                "status": "partial_data",
+                "reasons": ["paper_window_too_short_after_epoch_reset"],
+                "window_end": "2026-04-17",
+                "result": {
+                    "replay_available": False,
+                    "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+                    "portfolio_history": [
+                        {
+                            "date": "2026-04-17",
+                            "cash": 200000.0,
+                            "portfolio_value": 200000.0,
+                            "positions": {},
+                        }
+                    ],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    svc = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2026-04-17")
+
+    assert isinstance(account_config, dict)
+    assert account_config["cash"] == 200000.0
+    assert account_config["available_cash"] == 200000.0
+    assert account_config["positions"] == {}
+    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    assert snap_last["status"] == "ok"
+    assert snap_last["evidence"]["paper_trading_status"] == "partial_data"
+    assert snap_last["seat_cash_by_id"] == {
+        "stable": 45000.0,
+        "trend": 45000.0,
+        "opportunistic": 45000.0,
+        "explorer": 45000.0,
+    }
+    seat_seed = snap_last["evidence"]["formal_seat_cash_seed"]
+    assert seat_seed["source"] == "account_epoch_reset_initial_capital"
+    assert seat_seed["unassigned_cash"] == 20000.0
+
+    seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
+    seats = seat_ledger.get("seats") or {}
+    assert float((seats.get("stable") or {}).get("deployable_cash") or 0.0) == 45000.0
+    assert float((seats.get("trend") or {}).get("deployable_cash") or 0.0) == 45000.0
+    assert float((seats.get("opportunistic") or {}).get("deployable_cash") or 0.0) == 45000.0
+    assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 45000.0
+    assert float((seats.get("legacy_unassigned") or {}).get("cash") or 0.0) == 20000.0
+
+
+def test_epoch_cold_start_seed_expires_after_reset_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2026-04-17",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (runtime_dir / "paper_trading_last.json").write_text(
+        json.dumps(
+            {
+                "run_id": "paper_cold_start",
+                "status": "partial_data",
+                "reasons": ["paper_window_too_short_after_epoch_reset"],
+                "window_end": "2026-04-17",
+                "result": {
+                    "replay_available": False,
+                    "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+                    "portfolio_history": [
+                        {
+                            "date": "2026-04-17",
+                            "cash": 200000.0,
+                            "portfolio_value": 200000.0,
+                            "positions": {},
+                        }
+                    ],
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    svc = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2026-04-20")
+
+    assert account_config is None
+    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    assert snap_last["status"] == "no_data"
+    assert "account_epoch_cold_start_seed_expired" in snap_last["reasons"]

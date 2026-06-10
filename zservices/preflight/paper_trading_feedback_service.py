@@ -231,7 +231,13 @@ def generate_paper_trading_feedback_report(
     #   yet the replay and metrics are still valid for the kept universe.
     paper_status_norm = paper_status.strip().lower()
     warnings: list[str] = []
-    if paper_status_norm in {"ok", "partial_data"} and mb_success:
+    if (
+        paper_status_norm == "partial_data"
+        and "paper_window_too_short_after_epoch_reset" in {str(item) for item in reasons}
+    ):
+        status = "no_data"
+        reason = "paper_window_too_short_after_epoch_reset"
+    elif paper_status_norm in {"ok", "partial_data"} and mb_success:
         status = "ok"
         reason = ""
         if paper_status_norm == "partial_data":

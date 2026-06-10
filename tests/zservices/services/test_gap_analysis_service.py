@@ -829,14 +829,12 @@ def test_ensure_dependency_health_baseline_failure(monkeypatch):
 
 def test_get_trading_days_fallback_detection(monkeypatch):
     import zservices.data.gap_analysis_service as gap_module
-    from zservices.trading.calendar_service import CalendarSource
-
     service = GapAnalysisService.__new__(GapAnalysisService)
     service.logger = Mock()
 
     fallback_calendar = Mock()
     fallback_calendar.get_trading_days.return_value = Mock(
-        trading_days=[], source=CalendarSource.WORKDAY_FALLBACK, cache_hit=False, error_message=None
+        trading_days=[], source="workday_fallback", cache_hit=False, error_message=None
     )
     monkeypatch.setattr(
         "zservices.data.gap_analysis.mixins.init_config_mixin.get_calendar_service",

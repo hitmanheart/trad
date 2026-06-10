@@ -50,9 +50,6 @@ def _resolve_window_profitability_proxy(
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"trader_window_eval_summaries.{window_key}.profitability_after_fee"
-    profitability_mean = node.get("profitability_mean")
-    if isinstance(profitability_mean, (int, float)):
-        return float(profitability_mean), f"trader_window_eval_summaries.{window_key}.profitability_mean_degraded_read"
     return None, ""
 
 
@@ -65,9 +62,6 @@ def _resolve_band_profitability_proxy(
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"trader_window_band_eval_summaries.{band_key}.profitability_after_fee"
-    profitability_mean = node.get("profitability_mean")
-    if isinstance(profitability_mean, (int, float)):
-        return float(profitability_mean), f"trader_window_band_eval_summaries.{band_key}.profitability_mean_degraded_read"
     return None, ""
 
 

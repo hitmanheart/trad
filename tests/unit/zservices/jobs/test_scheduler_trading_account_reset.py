@@ -1,0 +1,118 @@
+"""
+文件路径：tests/unit/zservices/jobs/test_scheduler_trading_account_reset.py
+文件名：test_scheduler_trading_account_reset.py
+文件职责：回归保护 TRADING_ACCOUNT_RESET 调度入口的首批正式计划导出日期语义。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from zservices.jobs.data_update_scheduler.scheduler_trading_account_reset import (
+    execute_trading_account_reset,
+)
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+def _write_selection_snapshot(path: Path, *, as_of_date: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "as_of_date": as_of_date,
+                "snapshot_schema_version": "v2",
+                "stock_selection_by_trader": {
+                    "stable": {"selected_symbols": ["600000.SH"], "scores": [0.1]},
+                    "trend": {"selected_symbols": ["300750.SZ"], "scores": [0.2]},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+class _Scheduler:
+    def __init__(self, *, allow_export: bool) -> None:
+        self.logger = logging.getLogger("test_scheduler_trading_account_reset")
+        self.export_tasks: list[DataUpdateTask] = []
+        self.allow_export = bool(allow_export)
+
+    def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+        if not self.allow_export:
+            raise AssertionError("initial export should wait for a snapshot on or after reset_at")
+        self.export_tasks.append(task)
+        return True
+
+
+def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_selection_snapshot(
+        Path("runtime_data/stock_selection_history/2026-06-09_stock_selection_by_trader.json"),
+        as_of_date="2026-06-09",
+    )
+
+    task = DataUpdateTask(
+        task_id="reset_waits_for_real_snapshot",
+        task_type=DataUpdateTaskType.TRADING_ACCOUNT_RESET,
+        metadata={
+            "reset_at": "2026-06-10",
+            "initial_capital": 200000.0,
+            "reason": "unit_test",
+            "request_id": "req-reset-wait",
+        },
+    )
+
+    ok = execute_trading_account_reset(_Scheduler(allow_export=False), task, "trace-reset-wait")
+
+    assert ok is True
+    initial_export = task.metadata["trading_account_reset_initial_export"]
+    assert initial_export["status"] == "waiting_for_stock_selection_snapshot"
+    assert initial_export["reason"] == "latest_stock_selection_snapshot_before_reset_at"
+    assert initial_export["reset_at"] == "2026-06-10"
+    assert initial_export["latest_snapshot_as_of_date"] == "2026-06-09"
+    assert (Path("runtime_data") / "accounting" / "account_epoch.json").exists()
+
+
+def test_reset_initial_export_uses_real_snapshot_date_and_reset_account_seed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snapshot_path = Path("runtime_data/stock_selection_history/2026-06-10_stock_selection_by_trader.json")
+    _write_selection_snapshot(snapshot_path, as_of_date="2026-06-10")
+
+    scheduler = _Scheduler(allow_export=True)
+    task = DataUpdateTask(
+        task_id="reset_exports_when_snapshot_ready",
+        task_type=DataUpdateTaskType.TRADING_ACCOUNT_RESET,
+        metadata={
+            "reset_at": "2026-06-10",
+            "initial_capital": 200000.0,
+            "reason": "unit_test",
+            "request_id": "req-reset-export",
+        },
+    )
+
+    ok = execute_trading_account_reset(scheduler, task, "trace-reset-export")
+
+    assert ok is True
+    assert len(scheduler.export_tasks) == 1
+    export_metadata: dict[str, Any] = scheduler.export_tasks[0].metadata
+    assert export_metadata["as_of_date"] == "2026-06-10"
+    assert export_metadata["account_epoch_reset_at"] == "2026-06-10"
+    assert export_metadata["account_config"]["as_of_date"] == "2026-06-10"
+    assert export_metadata["account_config"]["total_value"] == 200000.0
+    assert export_metadata["stock_selection_snapshot_paths"] == {
+        "runtime_history": snapshot_path.as_posix(),
+    }
+    assert task.metadata["trading_account_reset_initial_export"]["status"] == "ok"

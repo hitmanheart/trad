@@ -118,3 +118,50 @@ def test_paper_trading_feedback_partial_data_is_treated_as_ok(
     out = generate_paper_trading_feedback_report(write=False)
     assert out["status"] == "ok"
     assert "warnings" in out
+
+
+def test_paper_trading_feedback_epoch_reset_cold_start_partial_data_stays_no_data(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.preflight.paper_trading_feedback_service import generate_paper_trading_feedback_report
+
+    monkeypatch.chdir(tmp_path)
+    paper_last = tmp_path / "runtime_data" / "paper_trading_last.json"
+    _write_json(
+        paper_last,
+        {
+            "run_id": "cold_start",
+            "generated_at": "2026-04-17T00:00:00Z",
+            "status": "partial_data",
+            "reasons": ["paper_window_too_short_after_epoch_reset"],
+            "window_start": "2026-04-17",
+            "window_end": "2026-04-17",
+            "plan_coverage_ratio": 1.0,
+            "plan_days_expected": 1,
+            "plan_days_present": 1,
+            "plan_missing_days_count": 0,
+            "universe_size": 3,
+            "result": {
+                "replay_available": False,
+                "metrics_basic": {
+                    "success": False,
+                    "reason": "paper_window_too_short_after_epoch_reset",
+                },
+                "portfolio_history": [
+                    {
+                        "date": "2026-04-17",
+                        "cash": 200000.0,
+                        "portfolio_value": 200000.0,
+                        "positions": {},
+                    }
+                ],
+            },
+        },
+    )
+
+    out = generate_paper_trading_feedback_report(write=False)
+
+    assert out["status"] == "no_data"
+    assert out["reason"] == "paper_window_too_short_after_epoch_reset"
+    assert out["metrics_basic"]["success"] is False

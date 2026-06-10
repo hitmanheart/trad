@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -14,15 +15,70 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
 
-def _resolve_snapshot_path(as_of_date: str) -> str:
-    exact = Path("runtime_data") / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json"
-    if exact.exists():
-        return exact.as_posix()
+def _parse_iso_date(value: str) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
     snapshot_dir = Path("runtime_data") / "stock_selection_history"
     if not snapshot_dir.exists():
-        return ""
-    candidates = sorted(snapshot_dir.glob("*_stock_selection_by_trader.json"))
-    return candidates[-1].as_posix() if candidates else ""
+        return {
+            "status": "waiting_for_stock_selection_snapshot_on_or_after_reset_at",
+            "reason": "stock_selection_history_missing",
+            "reset_at": str(reset_at),
+        }
+
+    exact = snapshot_dir / f"{reset_at}_stock_selection_by_trader.json"
+    candidates = [exact] if exact.exists() else sorted(snapshot_dir.glob("*_stock_selection_by_trader.json"))
+    if not candidates:
+        return {
+            "status": "waiting_for_stock_selection_snapshot_on_or_after_reset_at",
+            "reason": "stock_selection_snapshot_missing",
+            "reset_at": str(reset_at),
+        }
+
+    snapshot_path = candidates[-1]
+    from zservices.preflight.local_data_coverage_service import (
+        resolve_effective_as_of_date_from_snapshot_paths,
+    )
+
+    snapshot_as_of, diag = resolve_effective_as_of_date_from_snapshot_paths(
+        snapshot_paths={"runtime_history": snapshot_path.as_posix()},
+    )
+    if isinstance(diag, dict) and str(diag.get("status") or "").lower() == "error":
+        raise RuntimeError(f"stock_selection_snapshot_as_of_date_mismatch:{diag}")
+    if not snapshot_as_of:
+        return {
+            "status": "waiting_for_stock_selection_snapshot_on_or_after_reset_at",
+            "reason": "stock_selection_snapshot_missing_as_of_date",
+            "reset_at": str(reset_at),
+            "snapshot_path": snapshot_path.as_posix(),
+            "snapshot_resolution": dict(diag),
+        }
+
+    reset_day = _parse_iso_date(str(reset_at))
+    snapshot_day = _parse_iso_date(str(snapshot_as_of))
+    if reset_day is not None and snapshot_day is not None and snapshot_day < reset_day:
+        return {
+            "status": "waiting_for_stock_selection_snapshot_on_or_after_reset_at",
+            "reason": "latest_stock_selection_snapshot_before_reset_at",
+            "reset_at": str(reset_at),
+            "latest_snapshot_as_of_date": str(snapshot_as_of),
+            "latest_snapshot_path": snapshot_path.as_posix(),
+            "snapshot_resolution": dict(diag),
+        }
+
+    return {
+        "status": "ready",
+        "reset_at": str(reset_at),
+        "export_as_of_date": str(snapshot_as_of),
+        "snapshot_as_of_date": str(snapshot_as_of),
+        "snapshot_path": snapshot_path.as_posix(),
+        "snapshot_resolution": dict(diag),
+    }
 
 
 def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
@@ -53,7 +109,25 @@ def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id
         if not isinstance(account_config, dict):
             raise RuntimeError("reset_account_config_missing")
 
-        snapshot_path = _resolve_snapshot_path(str(reset_at))
+        snapshot_candidate = _resolve_initial_export_snapshot(reset_at=str(reset_at))
+        task.metadata["trading_account_reset_initial_export_preflight"] = dict(snapshot_candidate)
+        if str(snapshot_candidate.get("status") or "") != "ready":
+            task.metadata["trading_account_reset_initial_export"] = {
+                "status": "waiting_for_stock_selection_snapshot",
+                "reason": str(snapshot_candidate.get("reason") or ""),
+                "reset_at": str(reset_at),
+                "latest_snapshot_as_of_date": str(snapshot_candidate.get("latest_snapshot_as_of_date") or ""),
+                "latest_snapshot_path": str(snapshot_candidate.get("latest_snapshot_path") or ""),
+            }
+            logger.warning(
+                "[%s] 纸面账户重置已完成，但首批正式计划等待真实选股快照: %s",
+                trace_id,
+                json.dumps(snapshot_candidate, ensure_ascii=False),
+            )
+            return True
+
+        export_as_of_date = str(snapshot_candidate.get("export_as_of_date") or reset_at)
+        snapshot_path = str(snapshot_candidate.get("snapshot_path") or "")
         export_task = DataUpdateTask(
             task_id=f"{task.task_id}_initial_trader_plan_export",
             task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
@@ -61,7 +135,7 @@ def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id
             max_retries=1,
             metadata={
                 "workflow_id": f"{task.task_id}_initial_export",
-                "as_of_date": str(reset_at),
+                "as_of_date": str(export_as_of_date),
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
                 "trade_executability_snapshot_gate_enabled": True,
@@ -69,6 +143,8 @@ def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id
                 "plan_generation": {"mode": "force_regenerate"},
                 "trader_types": ["stable", "trend", "opportunistic", "explorer"],
                 "account_config": account_config,
+                "account_epoch_reset_at": str(reset_at),
+                "account_config_source": "trading_account_reset_seed",
                 "request_id": request_id,
                 "request_source": str(metadata.get("request_source") or ""),
                 "trading_account_reset_initial_export": True,
@@ -88,7 +164,9 @@ def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id
         plan_dirs = sorted([p.name for p in plan_root.iterdir() if p.is_dir()]) if plan_root.exists() else []
         task.metadata["trading_account_reset_initial_export"] = {
             "status": "ok",
-            "as_of_date": str(reset_at),
+            "as_of_date": str(export_as_of_date),
+            "account_epoch_reset_at": str(reset_at),
+            "snapshot_as_of_date": str(snapshot_candidate.get("snapshot_as_of_date") or ""),
             "plan_dirs": plan_dirs,
             "export_metadata": dict(export_task.metadata),
         }

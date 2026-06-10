@@ -213,13 +213,17 @@
   - 人话：
     - 先把新钱包和空仓事实立住，再开始生第一天正式计划。
 
-- **步骤 8：手动导出首批正式计划（显式带 `account_config`）**
+- **步骤 8：导出首批正式计划或明确等待真实快照**
   - 当 `reports/trader_plans/` 已被清空时，第一次正式 `trader_plan_export` 不应完全依赖默认主链自动推导账户。
   - 原因：
     - 默认导出链会尝试先基于 `reports/trader_plans` 刷 `paper_trading_last`；如果计划根目录还是空的，可能先卡在 `account_config_missing`
   - 正确做法：
-    - 第一次手动导出时，显式传入“新纪元空仓账户”的 `account_config`
+    - 第一次导出时，必须显式传入“新纪元空仓账户”的 `account_config`
+    - 但导出的 `as_of_date` 只能来自真实 `stock_selection_history` 快照；若最新快照日期早于 `account_epoch.reset_at`，不得用旧快照伪装 reset 当日计划
+    - 此时 reset 任务应保持账户重置成功，并在 metadata 写 `waiting_for_stock_selection_snapshot`；等 reset 当日或之后的真实选股快照出现后，再由正式 `TRADER_PLAN_EXPORT` 生成新计划
     - 导出成功后，新的 `reports/trader_plans/<as_of_date>/trading_plan_*.json` 才重新成为正式基线
+  - 人话：
+    - 今天上午重置账户时，如果今天收盘后的选股快照还没出来，就只立新钱包，不造一个假“今天计划”。
 
 - **步骤 9：重新启动正式链**
   - 首批正式计划写出后，再恢复周期性主链
@@ -247,6 +251,9 @@
 - **计划验收**
   - 新生成的 `reports/trader_plans/<新日期>/trading_plan_default.json`
     - 应基于空仓新账户生成
+  - 如果 reset 当日真实选股快照尚未出现：
+    - `trading_account_reset_initial_export.status = waiting_for_stock_selection_snapshot`
+    - `reports/trader_plans/` 可以暂时为空；这不是 fallback，也不是失败，而是等待真实正式输入
 - **证据链验收**
   - 新的 `paper_trading_last.json`、`offline_eval`、`promotion_evidence` 都应来自新纪元，不得继续引用旧 replay/旧正式计划目录
 

@@ -1276,8 +1276,22 @@ def score_candidates_with_lgbm_ranker(
     style_models = dict(style_fit_shadow_models.get("models") or {})
     trader_style_model_loaded = str(trader_type or "").strip().lower() in style_models
     style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(payload)
+    style_fit_blend_requested = bool(style_fit_blend_weight > 0.0)
     style_fit_blend_enabled = bool(trader_style_model_loaded and style_fit_blend_weight > 0.0)
     style_fit_by_symbol: dict[str, dict[str, Any]] = {}
+    if style_fit_blend_requested and not trader_style_model_loaded:
+        diag["score_contract_version"] = STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION
+        diag["score_contract"] = "scores_are_final_style_fit_blended_score; raw_lgbm_score_is_in_diagnostics"
+        diag["style_fit_formal_blend_enabled"] = False
+        diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
+        diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
+        diag["style_fit_missing_policy"] = "style_fit_missing_fail_fast_for_formal_blend"
+        diag["style_fit_formal_blend_applied_count"] = 0
+        diag["style_fit_formal_blend_missing_count"] = int(len(raw_score_by_symbol))
+        diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
+        diag["style_fit_shadow_loaded_trader_count"] = int(len(style_models))
+        diag["style_fit_shadow_trader_model_loaded"] = False
+        return [], {"status": "error", "reason": "style_fit_shadow_model_missing_for_formal_blend", **diag}
     if style_fit_blend_enabled:
         for sym in raw_score_by_symbol.keys():
             raw_for_style_fit = raw_by_symbol.get(str(sym))
@@ -1303,6 +1317,7 @@ def score_candidates_with_lgbm_ranker(
     scored: list[tuple[str, float]] = []
     style_fit_blend_applied_count = 0
     style_fit_blend_missing_count = 0
+    style_fit_blend_missing_symbols: list[str] = []
     final_score_by_symbol: dict[str, float] = {}
     for sym, lgbm_percentile in lgbm_percentile_by_symbol.items():
         style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
@@ -1323,8 +1338,23 @@ def score_candidates_with_lgbm_ranker(
             final_score = float(lgbm_percentile)
             if style_fit_blend_enabled:
                 style_fit_blend_missing_count += 1
+                style_fit_blend_missing_symbols.append(str(sym))
         final_score = float(np.clip(final_score, 0.0, 1.0))
         final_score_by_symbol[str(sym)] = final_score
+    if style_fit_blend_enabled and style_fit_blend_missing_count > 0:
+        diag["score_contract_version"] = STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION
+        diag["score_contract"] = "scores_are_final_style_fit_blended_score; raw_lgbm_score_is_in_diagnostics"
+        diag["style_fit_formal_blend_enabled"] = True
+        diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
+        diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
+        diag["style_fit_missing_policy"] = "style_fit_missing_fail_fast_for_formal_blend"
+        diag["style_fit_formal_blend_applied_count"] = int(style_fit_blend_applied_count)
+        diag["style_fit_formal_blend_missing_count"] = int(style_fit_blend_missing_count)
+        diag["style_fit_formal_blend_missing_symbols_preview"] = list(style_fit_blend_missing_symbols[:10])
+        diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
+        diag["style_fit_shadow_loaded_trader_count"] = int(len(style_models))
+        diag["style_fit_shadow_trader_model_loaded"] = bool(trader_style_model_loaded)
+        return [], {"status": "error", "reason": "style_fit_prediction_missing_for_formal_blend", **diag}
     for sym, final_score in final_score_by_symbol.items():
         scored.append((str(sym), float(final_score)))
     scored.sort(key=lambda x: x[1], reverse=True)
@@ -1334,7 +1364,7 @@ def score_candidates_with_lgbm_ranker(
     diag["style_fit_formal_blend_enabled"] = bool(style_fit_blend_enabled)
     diag["style_fit_formal_blend_weight"] = float(style_fit_blend_weight)
     diag["style_fit_formal_blend_source"] = "supervised_shadow_model"
-    diag["style_fit_missing_policy"] = "style_fit_missing_degraded_ranker_result_retained"
+    diag["style_fit_missing_policy"] = "style_fit_missing_fail_fast_for_formal_blend"
     diag["style_fit_formal_blend_applied_count"] = int(style_fit_blend_applied_count)
     diag["style_fit_formal_blend_missing_count"] = int(style_fit_blend_missing_count)
     diag["style_fit_shadow_model_load_status"] = str(style_fit_shadow_models.get("status") or "")
@@ -1358,7 +1388,7 @@ def score_candidates_with_lgbm_ranker(
             )
             style_fit_prediction = style_fit_by_symbol.get(str(sym), {})
             style_fit_score = _clip01(style_fit_prediction.get("score"))
-            style_fit_source = "missing_supervised_shadow_model_degraded_read"
+            style_fit_source = "style_fit_disabled"
             style_fit_raw_model_score = None
             style_fit_raw_percentile = None
             style_fit_calibration_mode = ""

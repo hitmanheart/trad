@@ -259,6 +259,7 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
     assert any("签名不兼容" in text for text in write_calls)
     assert any("feature_set_id" in text for text in write_calls)
     assert any("scheduler_iofast_busy_with_conflicting_tasks" in text for text in write_calls)
+    assert not any("run_raw_intent_vs_formal_long_window_compare" in text for text in write_calls)
     assert any("reports/research/quantstats/quantstats_demo/tear_sheet.html" in text for text in write_calls)
     assert any("旧入口已改成 fail-fast" in text for text in write_calls)
     assert any("param_space.env_config 可列为删除候选" in text for text in write_calls)

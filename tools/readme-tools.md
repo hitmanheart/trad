@@ -218,6 +218,11 @@
     - 推荐容器：`scheduler_iofast`
     - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/checks/check_unified_download_dry_run.py"`
     - 关键边界：只读检查，不写正式数据、不刷新 latest/history、不替代正式下载任务
+  - `tools/diagnostics/formal_fallback_inventory.py`
+    - 用途：只读生成正式生产链 fallback / 降级面清单，区分有害业务兜底、短期过渡和保护性 fail-closed
+    - 推荐容器：`app`
+    - 结果：`runtime_data/formal_fallback_inventory_last.json`、`runtime_data/formal_fallback_inventory_history/`
+    - 关键边界：只写诊断报告，不改交易计划、账户、订单、仓位、selector、RL 模型或正式 latest/manifest
   - `tools/diagnostics/build_market_env_validation.py`
     - 用途：生成 `MarketEnv` 验证闭环报告，回答“当前大盘环境判断到底准不准、哪里偏、是否存在多指数分歧”
     - 推荐容器：`scheduler_iofast`

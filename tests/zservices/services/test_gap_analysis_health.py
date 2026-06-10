@@ -189,7 +189,6 @@ import pytest
 import zservices.data.gap_analysis_service as gap_module
 from zinfra.exceptions import BusinessLogicError
 from zservices.data.gap_analysis_service import GapAnalysisService
-from zservices.trading.calendar_service import CalendarSource
 
 
 def _make_service_for_health_checks() -> GapAnalysisService:
@@ -228,7 +227,7 @@ def test_get_trading_days_detects_calendar_fallback(monkeypatch) -> None:
     fallback_calendar = Mock()
     fallback_calendar.get_trading_days.return_value = Mock(
         trading_days=[],
-        source=CalendarSource.WORKDAY_FALLBACK,
+        source="workday_fallback",
         cache_hit=False,
         error_message=None,
     )

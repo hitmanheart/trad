@@ -286,6 +286,63 @@ def _build_compare_account_config_from_snapshot(*, snapshot: dict[str, Any], sou
     return out
 
 
+def _list_formal_named_seats() -> list[str]:
+    try:
+        from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+
+        return [str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)]
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
+        return []
+
+
+def _build_research_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
+    formal_seats = _list_formal_named_seats()
+    if not formal_seats:
+        return {}, {}
+
+    normalized_cash = float(max(0.0, float(total_cash)))
+    if normalized_cash <= 0.0:
+        return (
+            {seat_id: 0.0 for seat_id in formal_seats},
+            {
+                "source": "research_named_seat_cash_seed",
+                "mode": "zero_cash_named_seats_v1",
+                "trader_types": list(formal_seats),
+                "seed_total_cash": 0.0,
+            },
+        )
+
+    try:
+        from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+
+        seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
+    except (ImportError, OSError, TypeError, ValueError, AttributeError):
+        seat_cash_by_id, evidence = {}, {}
+
+    if seat_cash_by_id:
+        normalized = {
+            seat_id: float(max(0.0, float((seat_cash_by_id or {}).get(seat_id) or 0.0)))
+            for seat_id in formal_seats
+        }
+        evidence_out = dict(evidence or {})
+        evidence_out["source"] = "research_named_seat_cash_seed"
+        evidence_out["upstream_source"] = str((evidence or {}).get("source") or "")
+        evidence_out["seed_total_cash"] = float(normalized_cash)
+        return normalized, evidence_out
+
+    per_seat_cash = float(normalized_cash) / float(len(formal_seats))
+    return (
+        {seat_id: float(per_seat_cash) for seat_id in formal_seats},
+        {
+            "source": "research_named_seat_cash_seed",
+            "mode": "equal_cash_fallback_v1",
+            "trader_types": list(formal_seats),
+            "seed_total_cash": float(normalized_cash),
+            "per_seat_cash": float(per_seat_cash),
+        },
+    )
+
+
 def _build_research_account_snapshot(
     *,
     day: str,
@@ -293,6 +350,13 @@ def _build_research_account_snapshot(
     source: str,
 ) -> dict[str, Any]:
     cash = float(initial_cash)
+    seat_cash_by_id, seat_seed_evidence = _build_research_formal_named_seat_cash_map(total_cash=float(cash))
+    reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
+    deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
+    if not seat_cash_by_id:
+        seat_cash_by_id = {"default": float(cash)}
+        reserved_cash_by_id = {"default": 0.0}
+        deployable_cash_by_id = {"default": float(cash)}
     return {
         "schema_version": 1,
         "as_of_date": str(day),
@@ -301,9 +365,9 @@ def _build_research_account_snapshot(
         "positions_schema_version": "account_positions_v1",
         "cash": float(cash),
         "positions": {},
-        "seat_cash_by_id": {"default": float(cash)},
-        "seat_reserved_cash_by_id": {"default": 0.0},
-        "seat_deployable_cash_by_id": {"default": float(cash)},
+        "seat_cash_by_id": dict(seat_cash_by_id),
+        "seat_reserved_cash_by_id": dict(reserved_cash_by_id),
+        "seat_deployable_cash_by_id": dict(deployable_cash_by_id),
         "current_portfolio_value": float(cash),
         "peak_portfolio_value": float(cash),
         "day_start_portfolio_value": float(cash),
@@ -312,6 +376,7 @@ def _build_research_account_snapshot(
             "source": str(source),
             "research_only": True,
             "not_governed_safe": True,
+            "formal_named_seat_cash_seed": dict(seat_seed_evidence or {}),
         },
     }
 

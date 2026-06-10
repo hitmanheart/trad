@@ -24,7 +24,6 @@ class CalendarSource(Enum):
     LOCAL_FILE = "local_file"
     LOCAL_CACHE = "local_cache"
     TUSHARE = "tushare"
-    WORKDAY_FALLBACK = "workday_fallback"
 
 
 @dataclass(frozen=True)
@@ -260,26 +259,11 @@ class TradingCalendarService:
                 self._tushare_pro = ts.pro_api()
                 logger.info("Tushare API初始化成功")
             else:
-                logger.warning("未配置Tushare token，将使用工作日降级方案")
+                logger.warning("未配置Tushare token")
                 self._tushare_pro = None
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             logger.warning(f"Tushare初始化失败: {e}")
             self._tushare_pro = None
-
-    def _get_workday_fallback(self, start_date: str, end_date: str) -> list[str]:
-        """工作日降级方案（排除周末）"""
-        try:
-            # 使用pandas工作日范围
-            trading_days = pd.bdate_range(
-                start=start_date,
-                end=end_date,
-                freq="C",  # 自定义工作日
-                weekmask="Mon Tue Wed Thu Fri",  # 周一到周五
-            )
-            return [day.strftime("%Y-%m-%d") for day in trading_days]
-        except (RuntimeError, TypeError, ValueError) as e:
-            logger.error(f"工作日降级方案失败: {e}")
-            return []
 
 
 # 全局单例实例

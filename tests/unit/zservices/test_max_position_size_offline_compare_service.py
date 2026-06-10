@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from argparse import Namespace
 
 
@@ -260,6 +261,32 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     assert cfg.get("positions") == {}
     assert "isolated_account_snapshot_root" in str(cfg.get("source") or "")
     assert (cfg.get("seat_ledger") or {}).get("path")
+    snapshot_path = (
+        tmp_path
+        / str(out.get("account_snapshot_root") or "")
+        / "account_snapshot_history"
+        / "2026-01-07_account_snapshot.json"
+    )
+    payload = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    assert set((payload.get("seat_cash_by_id") or {}).keys()) >= {
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    }
+    seat_ledger_path = (
+        tmp_path
+        / str(out.get("account_snapshot_root") or "")
+        / "seat_ledger_history"
+        / "2026-01-07_seat_ledger.json"
+    )
+    seat_ledger = json.loads(seat_ledger_path.read_text(encoding="utf-8"))
+    assert set((seat_ledger.get("seats") or {}).keys()) >= {
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    }
 
 
 def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_path, monkeypatch) -> None:

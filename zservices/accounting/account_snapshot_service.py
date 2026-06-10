@@ -17,6 +17,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
+
 from .account_ledger import AccountLedger, AccountLedgerPaths
 from .seat_ledger_service import LEGACY_UNASSIGNED_SEAT, SeatLedgerPaths, SeatLedgerService
 
@@ -73,6 +75,83 @@ def _to_float(v: Any, default: float = 0.0) -> float:
         return float(v)
     except (TypeError, ValueError):
         return float(default)
+
+
+def _to_int(v: Any, default: int = 0) -> int:
+    try:
+        if v is None or v == "":
+            return int(default)
+        return int(v)
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _get_trading_plan_seed_value(path: str, default: Any) -> Any:
+    try:
+        from config.unified_config_v2 import get_config_value
+
+        return get_config_value(path, default)
+    except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        return default
+
+
+def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str, float], dict[str, Any]]:
+    formal_traders = [str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)]
+    if total_value <= 0.0 or not formal_traders:
+        return {}, {}
+
+    target_gross_exposure = max(
+        0.0,
+        _to_float(
+            _get_trading_plan_seed_value("trading_plan_generation.target_gross_exposure", 1.0),
+            1.0,
+        ),
+    )
+    exposure_cap = max(
+        0.0,
+        _to_float(_get_trading_plan_seed_value("trading_plan_generation.exposure_cap", 0.9), 0.9),
+    )
+    max_position_size = max(
+        0.0,
+        _to_float(
+            _get_trading_plan_seed_value("trading_plan_generation.max_position_size", 0.1),
+            0.1,
+        ),
+    )
+    max_orders_per_trader = max(
+        1,
+        _to_int(
+            _get_trading_plan_seed_value("trading_plan_generation.max_orders_per_trader", 3),
+            3,
+        ),
+    )
+
+    seat_count = len(formal_traders)
+    total_gross_budget = min(target_gross_exposure, exposure_cap)
+    base_nav_target_ratio = float(total_gross_budget) / float(seat_count)
+    per_seat_gross_cap = min(base_nav_target_ratio, max_position_size * float(max_orders_per_trader))
+    per_seat_cash = min(float(total_value) / float(seat_count), float(total_value) * per_seat_gross_cap)
+    per_seat_cash = max(0.0, float(per_seat_cash))
+    if per_seat_cash <= 0.0:
+        return {}, {}
+
+    seat_cash = {seat_id: float(per_seat_cash) for seat_id in formal_traders}
+    allocated_cash = sum(float(v) for v in seat_cash.values())
+    evidence = {
+        "source": "account_epoch_reset_initial_capital",
+        "trader_types": list(formal_traders),
+        "mode": "equal_weight_hard_limits_v1",
+        "target_gross_exposure": float(target_gross_exposure),
+        "exposure_cap": float(exposure_cap),
+        "max_position_size": float(max_position_size),
+        "max_orders_per_trader": int(max_orders_per_trader),
+        "base_nav_target_ratio": float(base_nav_target_ratio),
+        "per_seat_gross_cap": float(per_seat_gross_cap),
+        "per_seat_cash": float(per_seat_cash),
+        "allocated_cash": float(allocated_cash),
+        "unassigned_cash": float(max(0.0, float(total_value) - allocated_cash)),
+    }
+    return seat_cash, evidence
 
 
 def _resolve_fill_seat_fields(payload: dict[str, Any]) -> tuple[str, str]:
@@ -499,6 +578,49 @@ class AccountSnapshotService:
                 "paper_path": str(paper_path).replace("\\", "/"),
             },
         }
+        raw_reasons = raw.get("reasons") if isinstance(raw.get("reasons"), list) else []
+        seed_source = str(result.get("account_seed_source") or "").strip()
+        is_reset_seed = bool(
+            str(raw.get("purpose") or "") == "trading_account_reset_seed"
+            or str(raw.get("run_id") or "").endswith("_seed_paper")
+            or seed_source == "ssot(runtime_data/accounting/account_epoch.json)"
+            or "paper_window_too_short_after_epoch_reset" in {str(item) for item in raw_reasons}
+        )
+        if is_reset_seed:
+            reset_day = self._resolve_epoch_reset_day()
+            if reset_day is not None and d > reset_day:
+                return {
+                    "as_of_date": str(as_of_date),
+                    "timezone": str(self.timezone),
+                    "status": "no_data",
+                    "reasons": [
+                        "account_epoch_cold_start_seed_expired",
+                        f"account_epoch_reset_at:{reset_day.isoformat()}",
+                    ],
+                    "cash": 0.0,
+                    "positions": {},
+                    "current_portfolio_value": 0.0,
+                    "peak_portfolio_value": 0.0,
+                    "day_start_portfolio_value": 0.0,
+                    "intraday_peak_portfolio_value": 0.0,
+                    "evidence": {
+                        "source": "ssot(runtime_data/paper_trading_last.json)",
+                        "paper_trading_status": str(status),
+                        "paper_run_id": raw.get("run_id"),
+                        "paper_window_end": raw.get("window_end"),
+                        "account_epoch_reset_at": reset_day.isoformat(),
+                    },
+                }
+        if is_reset_seed and not positions and cash > 0.0 and current_value > 0.0:
+            seat_cash_by_id, seat_seed_evidence = _build_reset_formal_seat_cash_seed(
+                total_value=float(current_value)
+            )
+            if seat_cash_by_id:
+                out["seat_cash_by_id"] = dict(seat_cash_by_id)
+                out["seat_deployable_cash_by_id"] = dict(seat_cash_by_id)
+                evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+                evidence["formal_seat_cash_seed"] = dict(seat_seed_evidence)
+                out["evidence"] = evidence
         if out_evidence:
             evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
             evidence.update(out_evidence)

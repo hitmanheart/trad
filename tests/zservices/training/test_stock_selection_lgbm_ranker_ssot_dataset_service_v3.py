@@ -290,7 +290,7 @@ def test_iter_ssot_cross_section_ranker_groups_v3_maps_blank_industry_to_unknown
     assert "unknown" in (stats.get("industry_code_map") or {})
 
 
-def test_iter_ssot_cross_section_ranker_groups_v3_uses_future_stock_basic_snapshot_within_grace(
+def test_iter_ssot_cross_section_ranker_groups_v3_rejects_future_stock_basic_snapshot_by_default(
     monkeypatch,
     tmp_path,
 ) -> None:
@@ -414,4 +414,5 @@ def test_iter_ssot_cross_section_ranker_groups_v3_uses_future_stock_basic_snapsh
     X = g["X"]
     col_idx = {c: i for i, c in enumerate(cfg.feature_cols)}
     assert np.isfinite(X[0, col_idx["industry_code"]])
-    assert bool((stats.get("stock_basic_snapshot") or {}).get("fallback_used")) is True
+    assert bool((stats.get("stock_basic_snapshot") or {}).get("fallback_used")) is False
+    assert str((stats.get("stock_basic_snapshot") or {}).get("status") or "") == "missing"

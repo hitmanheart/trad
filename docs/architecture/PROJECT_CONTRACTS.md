@@ -942,6 +942,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 当前正式语义
   - `LGBM` 周度正式训练成功后，允许自动把新 manifest 绑定进 `stock_selector_registry`，避免正式候选池、RL 训练、正式计划生成继续吃旧股票池。
+  - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则 `legacy_traditional_fallback_lane` 继续产正式选股。旧规则选股只允许在显式 `allow_legacy_traditional_fallback=True` 的测试/研究兼容入口使用，不得接入 scheduler 正式 `STOCK_SELECTION`。
   - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新正式 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。
 
 - 业务语义
@@ -960,8 +961,9 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
     - 若当前 formal selector current 来自 `runtime_data/stock_selector_registry__global.json::current` 的 4-trader mixed context，则这次 formal `style_fit shadow` retrain 也必须以该 mixed context 为训练上下文：按 current 的 per-trader `model_path / feature_scope / label_version / metadata` 一次性产出 `stable / trend / opportunistic / explorer` 四个 trader 的监督式 shadow。禁止默认降级成“只吃某个 targeted manifest”的单 trader retrain，并把结果覆盖 formal current 对应的正式 shadow。
     - 若某次监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并显式写 `style_fit_shadow_status=stale_previous_version_kept`；禁止清空 registry / manifest 里的 shadow 追踪字段
     - 自 `2026-04-18` 起，正式 registry / manifest 若缺少上述 `style_fit shadow` 追踪字段，必须在下一次 registry bootstrap / adopt 时自动补齐，禁止让 UI、读板或 AI 只能靠运行时猜测当前 shadow 来源
-    - 自 `2026-04-19` 起，监督式 `style_fit` 已进入正式排序小权重混分：只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`，正式 `scores` 表示混分后的最终排序分；原始 LGBM 分、LGBM 分位、`style_fit` 分、最终分和缺失原因必须留在 diagnostics。禁止再保留 `style_fit` 专用 compare 总分服务。
-    - 正式混分缺失策略：当前 trader 没有监督式模型、单票特征缺失、标定缺失或来源不是 `supervised_shadow_model` 时，候选票必须 fail-closed 到纯 LGBM 分位排序；不得回退旧人工启发式 `_style_fit`，不得把缺证据包装成 `fit`。
+    - 自 `2026-04-19` 起，监督式 `style_fit` 已进入正式排序小权重混分：只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`，正式 `scores` 表示混分后的最终排序分；原始 LGBM 分、LGBM 分位、`style_fit` 分、最终分和缺失原因必须留在 diagnostics。若正式 blend 权重 > 0 但对应 trader 的 shadow 模型或逐票预测缺失，正式选股必须返回明确错误并阻断本次排序，禁止保留纯 LGBM 排序冒充混分结果。禁止再保留 `style_fit` 专用 compare 总分服务。
+    - 正式混分缺失策略：当前 trader 没有监督式模型、单票特征缺失、标定缺失或来源不是 `supervised_shadow_model` 时，候选票必须 fail-fast，不得回退纯 LGBM 分位排序，不得回退旧人工启发式 `_style_fit`，不得把缺证据包装成 `fit`。
+    - `stock_basic` 行业快照属于按时间点读取的事实源：正式推理、训练数据集和账户暴露读板默认只能使用 `snapshot_yyyymmdd <= as_of_yyyymmdd` 的最新快照。近未来版本只允许显式研究/测试兼容参数打开，正式链不得用未来快照补缺，否则会形成时间穿越数据污染。
     - `supervised_source_guard` 为硬前置：`runtime_data/stock_selector_registry__global.json` 的 `current.metadata.style_fit_source_mode`、`style_fit_shadow_artifact_path` 与 `runtime_data/tmp/style_fit_shadow_report_last.json.style_fit_source_mode` 必须同时指向 `supervised`；任一缺失、非监督式或互相矛盾，都只允许视为研究线索，禁止做正式晋级判断。
     - `style_fit_shadow_report(supervised_bound)` 只回答候选是否符合对应 trader 风格：先看 4 个 trader 的 `style_fit_bucket`，再看各自 `top_candidates[*].style_fit_bucket` 分布。
     - 自 `2026-04-18` 起，`style_fit_shadow_report(supervised_bound)` 必须消费监督式 shadow 模型推理结果，并在候选项写明 `style_fit_score_source=supervised_shadow_model`；监督式模型缺失、加载失败或单票特征不可用时，只能显式写 `missing_supervised_shadow_model`，不得回退旧人工规则。
@@ -2258,12 +2260,14 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 重置/出入金语义（强约束）
   - 重置（epoch）：以 `account_epoch.reset_at` 为新起点，忽略该日期之前的回放历史与出入金事件；持仓清零；现金=initial_capital
+  - 重置冷启动席位预算：reset seed 账户快照在空仓现金场景必须按正式 4 个 Trader（`stable/trend/opportunistic/explorer`）和当前 `trading_plan_generation` 总暴露/单票/订单上限配置，写出 `seat_cash_by_id / seat_deployable_cash_by_id`，由 `seat_ledger_last.json` 自然形成 named seats；未分配现金保留在 `legacy_unassigned` 作为 reserve。人话：重置后可以没有持仓归属，但不能让正式计划靠计划层/订单层 fallback 猜每个席位今天能用多少钱。
   - 出入金事件：仅允许 `deposit/withdraw`（不允许通过 UI 手填仓位/总资产）；事件按日期生效并被回放/快照纳入
 
 - 调度器行为（强约束）
   - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
   - scheduler 启动补洞必须尊重 `account_epoch.reset_at`：若近期缺口日期早于 reset_at，只能跳过并记录为旧纪元缺口，禁止尝试补旧纪元正式计划。
-  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档正式账户/正式计划核心资产、清理账户核心污染、写新 epoch、播种空仓账户、显式 `account_config` 导出首批正式计划、post-check 回写任务 metadata。`review/context_hub/trading_plan_offline_eval_history` 等非账户核心证据必须走独立清理动作，不再绑在正式账户 reset 里。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；辅助证据要不要下线，单独处理。
+  - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档正式账户/正式计划核心资产、清理账户核心污染、写新 epoch、播种空仓账户、首批正式计划导出就绪检查、post-check 回写任务 metadata。首批正式计划只能在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已覆盖 `account_epoch.reset_at` 当日或之后时，显式带 reset seed `account_config` 走 `TRADER_PLAN_EXPORT`；若最新真实选股快照早于 `reset_at`，reset 任务应成功完成账户播种并写入 `waiting_for_stock_selection_snapshot`，禁止用旧快照伪装 reset 当日计划，也禁止因预期内的数据未就绪把账户重置整体判失败。`review/context_hub/trading_plan_offline_eval_history` 等非账户核心证据必须走独立清理动作，不再绑在正式账户 reset 里。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；辅助证据要不要下线，单独处理；当天收盘数据没出来前，宁可明确等待，也不能生成假“今天计划”。
+  - reset seed `paper_trading_last` 只允许作为 `account_epoch.reset_at` 当日的空仓初始账户事实；reset 后续日期若真实 paper replay 仍未接上，`AccountSnapshotService` 必须输出 `account_epoch_cold_start_seed_expired` / `no_data`，让 `TRADER_PLAN_EXPORT` 因 `account_config_missing` 显式失败。禁止把初始资金 seed 无限期当成正式账户状态。
   - 交易可执行性快照门禁（强约束，赚钱语义优先）
     - 目的：避免在“停牌/涨跌停证据缺失”时生成次日计划（否则会把不可成交机会当成可成交，污染离线评估与策略选择）。
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
@@ -2402,6 +2406,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 - 覆盖要求: SSOT 必须覆盖"过去窗口 + 未来窗口(例如未来 2 个月)"; 覆盖不足时:
   - 非离线模式: 允许调用 tushare.trade_cal 补齐并覆盖写回 CSV (source=tushare.trade_cal)。
   - 离线模式: 必须 fail-fast 或返回空并由上游显式处理(不得静默回退为"工作日推断")。
+- 生产服务不得再生成周一至周五工作日兜底结果；`TradingCalendarService` 覆盖缺失时只能返回空结果和明确错误，由上游 fail-fast 或标记不可发布。
 
 5. 架构契约（Import Linter）
 
@@ -2625,7 +2630,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - team/default diagnostics 应额外提供 `learned_fields_team_summary`，用于聚合 `per_trader.*.learned_fields_summary` 的总览事实；建议至少汇总 `hook / learning_fields_emitted / training_evidence_ready / shadow_symbol` 的 trader 数，以及 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / training_reference` 等计数总量；若已进入 D1-V2 桶位实验，也应继续汇总 `seat_target_bucket_count_counts / bucket_experiment_label_counts / dominant_seat_target_bucket_count / dominant_bucket_experiment_label`，避免把 5/6/7/8 档实验结果混读。该字段只做汇总展示，不得反向改写 trader 或执行层语义。当前它已纳入 `TradingPlanArtifact.validate_minimal()` 的最小契约校验，避免关键读板静默脑裂。
     - team/default diagnostics 建议继续给 `per_trader.{trader}.team_seat_budget_feedback` 提供只读席位回传摘要，至少包含 `seat_id / status / constraints_applied / deployable_cash / performance_evidence_status / evidence_source_summary.*`，用于回答“这个 trader 今天为什么受限、还能动多少、证据是否齐全”；该字段只做团队到席位的事实回传，不得直接驱动订单语义。
     - default/team 正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于“当前最终团队信号”现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
-    - 订单层最小修正规则（2026-04-19 起写死，避免 stale snapshot 误杀）：若 `seat_state_snapshot.seats.{seat_id}.status=limited` 且 `constraints_applied` 包含 `no_owned_signals_today`，但当前信号本身已经携带正的 `approved_buying_power / deployable_cash`，则 `order_builder` 允许仅对该信号使用 `signal_meta_budget_fallback` 作为预算上限。该回退不得用于 `frozen / risk_blocked / sell_only / global_risk_blocked` 场景。
+    - 订单层预算口径（2026-06-10 起）：`order_builder` 只能消费 `seat_state_snapshot.seats.{seat_id}.approved_buying_power / deployable_cash` 作为买入预算约束；不得再从 signal meta 反向补预算。若 seat snapshot 缺 named seat、预算为 0 或状态不可买，正式链应阻断该买单或在上游 fail-fast，而不是用 `approved_buying_power / deployable_cash` 的信号副本兜底。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：团队席位与 trader 主链之间的唯一正式输入命名（文档先行，强约束）。
     - 历史规则消费契约已退役出正式 per-trader 主链：`generate_signals(ohlcv, **kwargs)` 仅保留在 trader 类自身测试、训练/诊断兼容链中；正式交易计划主链只允许 `RL incumbent serving` 成功输出，或显式 `rl_error + fallback_blocked=true` 阻断，禁止借别名字段恢复旧规则回退。
     - `diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 只允许输出只读预算/持仓解释字段，用于回答“为什么没买/少买、是否已进入 held add、是否已有可卖仓位准备”；不得直接改订单执行。
@@ -2636,6 +2641,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - `technical_feature_snapshot` 当前允许继续 best-effort 暴露 `industry_net_amount / industry_flow_balance_ratio / industry_net_amount_per_company / concept_net_amount / concept_flow_balance_ratio` 五个只读字段；语义分别对应“所属行业板块平均净流入额 / 行业买卖额平衡比 / 行业单家公司平均净流入力度 / 所属概念板块平均净流入额 / 概念买卖额平衡比”。人话：让 trader 看见“有没有真钱在推、推得均不均匀、力度是不是落到单家公司层面”，但这些仍只是观察事实，不直接改订单语义。
       - `technical_feature_snapshot` 当前还允许 best-effort 暴露 `cyq_winner_rate / cyq_cost_50pct / cyq_cost_band_width / cyq_price_to_cost50` 四个只读字段；语义分别对应“当前获利盘比例 / 中位筹码成本 / 主要筹码成本带宽度 / 当前价格相对中位筹码成本的位置”。人话：让 trader 先看见“现在追进去更像顺风抬轿，还是更像给上方套牢盘接盘”，但这些仍只是观察事实，不直接改订单语义。
       - `cyq_perf` 当前允许在数据管理页 `initial_download` 中被显式勾选，但正式业务语义限定为“基础股票池（来自 `stock_pool_manager`）+ 用户所选时间范围”的初始化下载；禁止把该 UI 选项误解为全市场 `cyq_perf` 一键全量初始化。
+      - 基础股票池 SSOT 必须来自 `stock_pool_manager` / `UnifiedSymbolService` 的真实数据；正式链默认禁止返回占位符股票。`UnifiedSymbolService` 只有在显式 `allow_fallback_symbols=True` 的测试/诊断入口才可返回 `source=Fallback`，scheduler 正式 `STOCK_SELECTION` 遇到空股票池或 fallback source 必须失败，不得用 4 个示例股票继续生成候选池。
       - `cyq_perf` 当前已纳入交易日当日增量更新主链，但范围仍限定为基础股票池（来自 `stock_pool_manager`），禁止把 daily update 误解为全市场 `cyq_perf` 日更。
       - 自 `2026-03-13` 起，`cyq_perf` daily 主链还需对“基础股票池里本地尚无 `cyq_perf` 文件的新标的”自动补一段历史窗口（默认近 `2` 年），随后再继续当日增量更新。人话：新进池股票不能只拿到当天一条筹码数据，否则训练会像刚看见这只股票就硬做判断。
       - 自 `2026-03-13` 起，RL 训练默认 `universe` 也正式收口到基础股票池；若调用方显式传入 `universe_symbols` 或复用旧 `selection_artifact`，也只能在基础股票池范围内再缩小，禁止再默认从本地全量日线目录直接放大 universe。人话：训练默认只看系统真正会交易的那批股票，不再把池外股票混进来白训练。
