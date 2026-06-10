@@ -31,6 +31,34 @@ class _DummyCfg:
         )
 
 
+def test_governed_inverse_vol_blocks_when_volatility_evidence_missing() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_inverse_vol_governance import (
+        _apply_inverse_vol_governance_to_signals,
+    )
+
+    signals = {
+        "AAA": {"target_position": 0.20},
+        "BBB": {"target_position": 0.10},
+    }
+    out, diag = _apply_inverse_vol_governance_to_signals(
+        signals=signals,
+        vol_evidence={
+            "status": "success",
+            "annualized_volatility_by_symbol": {"AAA": 0.20},
+        },
+        cfg=_DummyCfg(max_position_size=0.30, target_gross_exposure=1.0),
+        cap=1.0,
+    )
+
+    assert out == {}
+    assert diag["status"] == "blocked"
+    assert diag["reason"] == "inverse_vol_evidence_missing_no_synthetic_weights"
+    assert diag["vol_mode"] == "blocked_missing_volatility"
+    assert diag["missing_vol_symbols"] == ["BBB"]
+    assert diag["weights_by_symbol"] == {}
+    assert diag["final_target_position_by_symbol"] == {}
+
+
 def test_position_sizer_off_is_noop() -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -480,7 +508,7 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
     signals = {
         "AAA": {
             "target_position": 0.10,
-            "confidence": 0.8,
+            "policy_entry_score": 0.8,
             "team_score": 1.0,
             "strength_explanation_owner": "effective_scores_rank_based_strength_supplier",
             "strength_explanation_owner_status": "replacement_strength_supplier_fields_retained",
@@ -499,15 +527,15 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
         apply_mode_requested="enforce",
         max_trade_fraction_per_day=0.5,
     )
-    # AAA: buy/increase, urgency=0.8 from confidence fallback, move=0.4 -> 0.04
+    # AAA: buy/increase, urgency=0.8 from formal policy_entry_score, move=0.4 -> 0.04
     assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
     # BBB: sell/decrease, urgency=0.5, move=0.25 -> 0.075
     assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
-    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "static_urgency_v1_fallback"
-    assert diag["per_symbol"]["AAA"]["policy_entry_fallback_read_source"] == "confidence"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
+    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "static_urgency_v1_baseline"
+    assert diag["per_symbol"]["AAA"]["policy_entry_strength_read_source"] == "policy_entry_score"
     assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["consumer"] == (
         "rebalance_scheduler_policy_entry_fallback"
     )
@@ -542,6 +570,36 @@ def test_rebalance_scheduler_enforce_bypasses_fraction_for_explicit_sell() -> No
     assert diag["apply_mode_effective"] == "enforce"
     assert str(diag["per_symbol"]["BBB"]["local_urgency_source"] or "") == "explicit_sell_bypass"
     assert abs(float(diag["per_symbol"]["BBB"]["scheduled_target_today"]) - 0.0) < 1e-12
+
+
+def test_rebalance_scheduler_blocks_buy_when_policy_entry_score_missing() -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_rebalance_scheduler import (
+        _apply_rebalance_scheduler_static_urgency_v1,
+    )
+
+    signals = {
+        "AAA": {
+            "target_position": 0.10,
+            "confidence": 0.8,
+            "team_score": 1.0,
+        },
+    }
+
+    out, diag = _apply_rebalance_scheduler_static_urgency_v1(
+        as_of_date="2026-03-02",
+        signals=signals,
+        current_position_by_symbol={"AAA": 0.00},
+        mode_requested="static_urgency_v1",
+        apply_mode_requested="enforce",
+        max_trade_fraction_per_day=0.5,
+    )
+
+    row = diag["per_symbol"]["AAA"]
+    assert abs(out["AAA"]["target_position"] - 0.0) < 1e-12
+    assert row["local_urgency_source"] == "policy_entry_score_missing_blocked"
+    assert row["policy_entry_strength_read_source"] == "policy_entry_score_missing_blocked"
+    assert row["blocked_reasons"] == ["policy_entry_score_missing_blocked"]
+    assert "policy_entry_score_missing_blocked" in diag["degradation_events"]
 
 
 def test_trading_plan_contract_accepts_rebalance_scheduler_canonical_fields() -> None:
@@ -1556,7 +1614,7 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
     assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
     assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
     assert abs(out["AAA"]["local_urgency_before_rebalance_scheduler"] - 0.64) < 1e-9
@@ -1810,11 +1868,11 @@ def test_rebalance_scheduler_successor_reduce_signal_without_local_intent_degrad
     )
 
     assert out == signals
-    assert diag["status"] == "degraded"
-    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["status"] == "blocked"
+    assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "shadow"
     assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
     assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
     assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None
 
@@ -1843,10 +1901,10 @@ def test_rebalance_scheduler_successor_sell_to_zero_without_local_intent_degrade
     )
 
     assert out == signals
-    assert diag["status"] == "degraded"
-    assert diag["mode_effective"] == "static_urgency_v1"
+    assert diag["status"] == "blocked"
+    assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "shadow"
     assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position_fallback"
+    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
     assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
     assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None

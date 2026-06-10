@@ -66,10 +66,6 @@ class _DummySelector:
             "selector_runtime_path_summary": {
                 "last_runtime_path": "formal_lgbm_ranker_primary",
                 "formal_lgbm_primary_count": 7,
-                "legacy_fallback_count": 1,
-                "legacy_fallback_reason_counts": {
-                    "lgbm_ranker_unavailable_or_failed": 1
-                },
             },
         }
 
@@ -422,10 +418,8 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     runtime_summary = status_snapshot.get("selector_runtime_path_summary") or {}
     assert runtime_summary.get("last_runtime_path") == "formal_lgbm_ranker_primary"
     assert runtime_summary.get("formal_lgbm_primary_count") == 7
-    assert runtime_summary.get("legacy_fallback_count") == 1
-    assert runtime_summary.get("legacy_fallback_reason_counts") == {
-        "lgbm_ranker_unavailable_or_failed": 1
-    }
+    assert "legacy_fallback_count" not in runtime_summary
+    assert "legacy_fallback_reason_counts" not in runtime_summary
 
 
 def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_partial_snapshot(tmp_path: Path, monkeypatch) -> None:

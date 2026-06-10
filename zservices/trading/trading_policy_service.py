@@ -281,7 +281,7 @@ def _is_continuation_take_profit_slowdown_eligible(
 
 
 def _default_policy_config() -> dict[str, Any]:
-    """In-code fallback (must remain deterministic)."""
+    """Built-in deterministic baseline used when no override is supplied."""
     return {
         "schema_version": 1,
         "policy_version": "tp_policy_v1_formal_20260522",
@@ -331,7 +331,7 @@ def _default_policy_config() -> dict[str, Any]:
 
 
 def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
-    """Load policy config from SSOT json. Missing file is allowed (fallback defaults)."""
+    """Load policy config from SSOT json. Missing file uses built-in baseline defaults."""
     diag: dict[str, Any] = {
         "status": "skipped",
         "path": str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/"),
@@ -392,7 +392,7 @@ def _infer_risk_level(
     if regime_risk_level in {"low", "medium", "high"}:
         return str(regime_risk_level), str(regime_source or "market_regime_4state"), dict(regime_diag)
     if gate.get("allowed") is False:
-        return "medium", "market_env_behavior_gate_fallback", {}
+        return "medium", "market_env_behavior_gate_conservative_default", {}
     return "medium", "market_regime_missing_conservative_default", {}
 
 
@@ -1239,7 +1239,7 @@ def derive_policy_params(
         "config": {
             "source": str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/")
             if cfg_diag.get("status") == "success"
-            else "fallback_defaults",
+            else "built_in_baseline_defaults",
             "load_diag": dict(cfg_diag),
         },
         "budgets": {
@@ -2137,8 +2137,8 @@ def apply_trading_policy(
             cash_ratio = float(min(1.0, max(0.0, cash / total_value)))
             cash_ratio_source = "portfolio_cash_over_total_value"
         else:
-            cash_ratio = float(max(0.0, min(1.0, 1.0 - float(sum(cur_w.values())))))
-            cash_ratio_source = "fallback_one_minus_current_gross_exposure"
+            cash_ratio = float(params.target_cash_ratio)
+            cash_ratio_source = "portfolio_cash_missing_no_idle_cash_deployment"
         cash_gap = float(max(0.0, cash_ratio - float(params.target_cash_ratio)))
         exposure_room = float(max(0.0, target_exposure - float(sum(cur_w.values()))))
         deployable_gap = float(min(cash_gap, exposure_room))

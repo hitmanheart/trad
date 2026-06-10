@@ -209,7 +209,7 @@ def test_rebalance_scheduler_static_formal_path_only_changes_today_schedule_not_
         signals={
             "AAA": {
                 "target_position": 0.10,
-                "confidence": 0.8,
+                "policy_entry_score": 0.8,
                 "team_score": 1.0,
             }
         },
@@ -222,8 +222,8 @@ def test_rebalance_scheduler_static_formal_path_only_changes_today_schedule_not_
     row = ((diag.get("per_symbol") or {}).get("AAA") or {})
     assert diag.get("mode_effective") == "static_urgency_v1"
     assert diag.get("apply_mode_effective") == "enforce"
-    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
-    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
+    assert row.get("target_position_source") == "upstream_final_target_position"
+    assert row.get("local_urgency_source") == "static_urgency_v1_baseline"
     assert abs(float(row.get("final_target_position") or 0.0) - 0.10) < 1e-9
     assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.04) < 1e-9
     assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.04) < 1e-9
@@ -267,7 +267,7 @@ def test_rebalance_scheduler_successor_enforce_must_only_change_today_schedule_n
     row = ((diag.get("per_symbol") or {}).get("AAA") or {})
     assert diag.get("status") == "success"
     assert diag.get("mode_effective") == "learning_intent_successor_v1"
-    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
+    assert row.get("target_position_source") == "upstream_final_target_position"
     assert abs(float(row.get("final_target_position") or 0.0) - 0.16) < 1e-9
     assert abs(float(row.get("learning_intent_successor_target_position") or 0.0) - 0.28) < 1e-9
     assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.0512) < 1e-9

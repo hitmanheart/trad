@@ -199,7 +199,7 @@ def test_build_window_end_plan_diagnostics_snapshot_keeps_reduce_summary(tmp_pat
                             "current_position": 0.08,
                             "final_target_position": 0.03,
                             "scheduled_target_today": 0.05,
-                            "local_urgency_source": "static_urgency_v1_fallback",
+                            "local_urgency_source": "static_urgency_v1_baseline",
                         }
                     }
                 },

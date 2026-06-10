@@ -56,17 +56,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         self._symbol_pattern = re.compile(r"^\d{6}\.[A-Z]{2}$")  # 默认的格式为XXXXXX.XX
         self._has_stock_cache = False  # 首次调用不视为缓存
 
-    def _build_fallback_stock_symbols(self, cached: bool = False) -> SymbolResult:
-        """仅供显式测试/诊断使用的离线占位符股票列表。"""
-        fallback_symbols = ["000001.SZ", "600000.SH", "300001.SZ", "688001.SH"]
-        return SymbolResult(
-            symbols=fallback_symbols,
-            symbol_type=SymbolType.STOCK,
-            total_count=len(fallback_symbols),
-            source="Fallback",
-            cached=cached,
-        )
-
     def _build_stock_symbol_error_result(
         self,
         *,
@@ -85,9 +74,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 "fallback_symbols_allowed": False,
             },
         )
-
-    def _stock_fallback_allowed(self, config: SymbolServiceConfig | None) -> bool:
-        return bool(getattr(config, "allow_fallback_symbols", False))
 
     def _get_stock_pool_manager(
         self, config: SymbolServiceConfig | None = None
@@ -146,9 +132,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             try:
                 stock_pool = stock_pool_manager.get_stock_pool()
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
-                if self._stock_fallback_allowed(config):
-                    logger.warning(f"获取股票池失败，使用显式允许的默认符号: {exc}")
-                    return self._build_fallback_stock_symbols(cached=cached)
                 logger.error(f"获取股票池失败，正式链不返回占位符股票: {exc}")
                 return self._build_stock_symbol_error_result(
                     reason=f"stock_pool_error:{exc}",
@@ -192,8 +175,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 symbols = [f"{code}.SZ" for code in base_codes]
             else:
                 logger.error("股票数据中未找到符号字段")
-                if self._stock_fallback_allowed(config):
-                    return self._build_fallback_stock_symbols(cached=False)
                 return self._build_stock_symbol_error_result(
                     reason="stock_pool_missing_symbol_fields",
                     cached=False,
@@ -220,8 +201,6 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error(f"获得股票符号失败: {e}")
-            if self._stock_fallback_allowed(config):
-                return self._build_fallback_stock_symbols(cached=False)
             return self._build_stock_symbol_error_result(
                 reason=f"stock_symbols_error:{e}",
                 cached=False,

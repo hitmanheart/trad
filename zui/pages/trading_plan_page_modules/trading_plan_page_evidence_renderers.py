@@ -119,11 +119,13 @@ _LEARNING_INTENT_SOURCE_LABELS: dict[str, str] = {
     "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
     "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
     "learning_intent_independent_producer_shadow_v1": "独立学习意图影子源v1（当前正式读口）",
-    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（仅隔离对照）",
+    "learning_intent_successor_v1_fallback": "历史候选学习意图v1来源（旧名兼容）",
     "local_intended_target_position_before_position_sizing": "学习意图主读口",
-    "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
+    "upstream_final_target_position": "上游最终目标仓位",
+    "upstream_final_target_position_fallback": "上游最终目标仓位（历史旧名兼容）",
     "static_urgency_v1": "正式静态推进v1",
-    "static_urgency_v1_fallback": "静态推进v1兜底",
+    "static_urgency_v1_baseline": "正式静态推进v1基线",
+    "static_urgency_v1_fallback": "正式静态推进v1基线（历史旧名兼容）",
     "explicit_sell_bypass": "显式卖出直通",
 }
 
@@ -518,8 +520,9 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
         "auto_policy_invalid_default_kelly_cap_only": "自动模式读到的 policy 结论无效，回退到基线模式",
         "missing_score_return_calibration": "缺少 score→return 校准证据，Bayes 不能正式上",
         "missing_position_sizing_posterior": "缺少 Bayes 后验证据，Bayes 不能正式上",
-        "candidate_mode_blocked_formal_mainline_default_kelly_cap_only": (
-            "当前是正式主链默认口径，Bayes 候选模式未获 research/compare 显式放行，已 fail-closed 回到 `kelly_cap_only`"
+        "candidate_mode_blocked_formal_mainline_default_kelly_cap_only": "历史原因码：Bayes 候选未放行，旧口径回到 `kelly_cap_only`",
+        "candidate_mode_blocked_formal_mainline_no_synthetic_result": (
+            "当前是正式主链默认口径，候选模式未获 research/compare 显式放行，已 blocked 并返回原信号，不生成替代业务结果"
         ),
         "shrink_by_low_posterior": "Bayes 后验偏弱，所以整体缩仓",
         "shrink_by_low_bucket_p10": "该分数桶保守收益偏弱，所以额外缩仓",
@@ -557,7 +560,7 @@ def _humanize_position_sizing_mode(value: Any, *, formal_boundary: dict[str, Any
 def _humanize_position_sizing_behavior_scope(value: Any) -> str:
     key = str(value or "").strip()
     mapping = {
-        "cap_shrink_fail_closed_only": "只允许压上限、缩仓、证据不足时保守回退",
+        "cap_shrink_fail_closed_only": "只允许压上限、缩仓、证据不足时阻断或保守约束",
     }
     return mapping.get(key, key or "未知")
 
@@ -904,10 +907,11 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
                         "值": _yes_no(formal_boundary.get("candidate_mode_blocked")),
                     },
                     {
-                        "字段": "Bayes候选安全回退",
-                        "值": _humanize_position_sizing_mode(
-                            formal_boundary.get("candidate_mode_safe_fallback"),
-                            formal_boundary=formal_boundary,
+                        "字段": "Bayes候选阻断输出",
+                        "值": str(
+                            formal_boundary.get("candidate_mode_blocked_output_policy")
+                            or formal_boundary.get("candidate_mode_safe_fallback")
+                            or "未记录"
                         ),
                     },
                 ]

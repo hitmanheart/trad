@@ -23,6 +23,8 @@ OUT_HIST_DIR = RUNTIME_DIR / "formal_fallback_inventory_history"
 
 DEFAULT_SCAN_ROOTS: tuple[str, ...] = (
     "zservices/trading",
+    "zservices/training",
+    "zservices/preflight",
     "zservices/accounting",
     "zservices/jobs/data_update_scheduler",
     "zservices/data",
@@ -49,10 +51,10 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "trading_plan_order_builder",
         "formal_behavior_impact": "orders",
         "business_harm": "high",
-        "retirement_priority": "P0_replace_with_data_quality_fix",
-        "current_policy": "retire_candidate",
-        "recommendation": "修正 live seat budget / seat_state_snapshot 供给，订单层不再从 signal meta 反向兜底预算。",
-        "retirement_condition": "team_account_exposure + team_seat_budget + seat_state_snapshot 对所有正式 seat 输出完整预算，且连续交易日 fallback_count=0。",
+        "retirement_priority": "P0_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "订单层 signal meta 预算兜底源码已退役；预算必须来自 live seat budget / seat_state_snapshot。",
+        "retirement_condition": "源码扫描无生产引用；若历史计划产物仍出现该字符串，按旧产物污染处理，不恢复兜底。",
         "patterns": (r"signal_meta_budget_fallback", r"seat_budget_signal_fallback_count"),
     },
     {
@@ -62,10 +64,10 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "trading_plan_generate_plan_inputs",
         "formal_behavior_impact": "orders",
         "business_harm": "high",
-        "retirement_priority": "P0_replace_with_data_quality_fix",
-        "current_policy": "retire_candidate",
-        "recommendation": "补齐 seat ledger 命名席位预算字段，避免交易计划输入层用 team_seat_budget 限制字段替代。",
-        "retirement_condition": "seat_ledger_history/last 对正式 4 seat 均有命名预算字段，计划产物不再出现该 constraint。",
+        "retirement_priority": "P0_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "命名席位缺预算限制兜底源码已退役；正式计划输入必须消费 seat ledger 的命名席位预算事实。",
+        "retirement_condition": "源码扫描无生产引用；若历史计划产物仍出现该 constraint，按旧产物污染处理，不恢复兜底。",
         "patterns": (r"seat_ledger_named_seat_missing_budget_limit_fallback",),
     },
     {
@@ -75,24 +77,24 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "StockSelector",
         "formal_behavior_impact": "selection",
         "business_harm": "high",
-        "retirement_priority": "P1_retire_to_fail_fast",
-        "current_policy": "formal_disabled_compat_explicit_only",
-        "recommendation": "正式选股主链不可用时应显式失败，推动修 registry/模型/数据；旧规则仅允许显式测试/研究兼容开关。",
-        "retirement_condition": "正式默认已禁用；后续若测试/研究兼容入口无消费者，再物理删除 legacy_traditional_fallback_lane。",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "正式选股主链不可用时显式失败，推动修 registry/模型/数据；旧规则回退入口已移除。",
+        "retirement_condition": "源码已改为 fail-fast；后续验收重点是确保正式 LGBM registry、模型、as_of_date、data_manager 和 stock pool 持续可用。",
         "patterns": (r"legacy_traditional_fallback_lane", r"legacy_fallback_active"),
     },
     {
         "surface_id": "account_epoch_cold_start_seed",
-        "title": "账户 reset 后冷启动 seed",
+        "title": "账户 reset 后初始状态 seed",
         "category": "accounting",
         "production_layer": "paper_trading/account_snapshot",
         "formal_behavior_impact": "account_config",
-        "business_harm": "medium",
-        "retirement_priority": "P1_add_expiry_guard",
-        "current_policy": "reset_day_only",
-        "recommendation": "仅允许 reset 当日产生空仓初始资金快照；后续日期仍未接上真实 replay 应显式报错。",
-        "retirement_condition": "已加 reset_day 过期保护；paper replay 足够窗口后自动切回真实回放，超期 seed 阻断正式计划导出。",
-        "patterns": (r"paper_window_too_short_after_epoch_reset", r"account_seed_source"),
+        "business_harm": "not_fallback",
+        "retirement_priority": "KEEP_RESET_SEED",
+        "current_policy": "not_fallback_reset_seed",
+        "recommendation": "保留 reset 当日 20 万现金、0 持股的初始状态事实；它不是替代业务结果，后续日期仍必须等待真实 replay / 正式工作流。",
+        "retirement_condition": "不退役 reset seed；只禁止把 reset seed 延用到 reset 后续交易日或伪装成历史 replay。",
+        "patterns": (r"paper_window_too_short_after_epoch_reset", r"account_seed_source", r"formal_account_epoch_initial_state"),
     },
     {
         "surface_id": "rl_serving_rule_fallback_blocked",
@@ -114,11 +116,11 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "stock_basic_snapshot",
         "formal_behavior_impact": "selection_features",
         "business_harm": "medium",
-        "retirement_priority": "P2_retired_formal_default",
-        "current_policy": "formal_disabled_compat_explicit_only",
-        "recommendation": "正式推理、训练和账户暴露默认只读 <= as_of_date 的 stock_basic 快照；近未来快照只允许显式研究/测试兼容。",
-        "retirement_condition": "正式默认已禁用；后续若研究/测试兼容入口无消费者，可物理删除 allow_future_fallback 分支。",
-        "patterns": (r"nearest_future_global_versioned_snapshot", r"fallback_used"),
+        "retirement_priority": "P2_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "正式推理、训练和账户暴露只读 <= as_of_date 的 stock_basic 快照；未来快照兼容入口已移除。",
+        "retirement_condition": "源码已删除 allow_future_fallback 分支；后续缺历史快照时应修数据更新，而不是读取未来版本。",
+        "patterns": (r"nearest_future_global_versioned_snapshot", r"allow_future_fallback"),
     },
     {
         "surface_id": "style_fit_missing_degraded_ranker_result_retained",
@@ -140,11 +142,11 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "position_sizing",
         "formal_behavior_impact": "position_size",
         "business_harm": "low",
-        "retirement_priority": "KEEP_UNTIL_CANDIDATE_RETIRED",
-        "current_policy": "keep_fail_closed",
-        "recommendation": "保留显式 fail-closed，但候选模式长期不推进时应删除候选开关，减少读板噪音。",
-        "retirement_condition": "候选 sizing 模式正式退役或正式晋级后，删除 safe fallback 分支。",
-        "patterns": (r"candidate_mode_safe_fallback", r"bayes_kelly_not_ready"),
+        "retirement_priority": "P2_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "候选 sizing 模式未放行时返回原信号并写 blocked 诊断，不再自动改用 kelly_cap_only / market_regime_position_overlay_v1 生成替代业务结果。",
+        "retirement_condition": "源码已删除 candidate_mode_safe_fallback 分支；后续候选模式要么显式放行，要么明确 blocked。",
+        "patterns": (r"candidate_mode_safe_fallback", r"candidate_mode_blocked_formal_mainline_default"),
     },
     {
         "surface_id": "rebalance_scheduler_candidate_safe_fallback",
@@ -153,11 +155,24 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "rebalance_scheduler",
         "formal_behavior_impact": "order_timing",
         "business_harm": "low",
-        "retirement_priority": "KEEP_UNTIL_CANDIDATE_RETIRED",
-        "current_policy": "keep_fail_closed",
-        "recommendation": "正式默认已是 static_urgency_v1；若 successor 长期不用，应退役候选 fallback 分支。",
-        "retirement_condition": "learning_intent_successor_v1 在调度层晋级或退役后，删除候选 safe fallback。",
+        "retirement_priority": "P2_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "正式默认 static_urgency_v1 是基线路径；候选 successor 未放行或缺字段时返回原信号并写 blocked，不再伪装成 static fallback 业务结果。",
+        "retirement_condition": "源码已删除 candidate safe fallback；静态默认来源改名为 static_urgency_v1_baseline。",
         "patterns": (r"fallback_to_static_urgency_v1", r"static_urgency_v1_fallback"),
+    },
+    {
+        "surface_id": "rebalance_scheduler_policy_entry_strength_fallback",
+        "title": "RebalanceScheduler 买入强度缺 policy_entry_score 时读 confidence/signal_strength/default",
+        "category": "rebalance_scheduler",
+        "production_layer": "rebalance_scheduler",
+        "formal_behavior_impact": "order_timing",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "正式 static_urgency_v1 买入/加仓只允许读取 policy_entry_score；缺失或非法时该标的不推进并写 blocked。",
+        "retirement_condition": "源码已删除 policy_entry_fallback_read_source/default_full_urgency 路径；后续缺 policy_entry_score 应修上游信号供给。",
+        "patterns": (r"policy_entry_fallback_read_source", r"default_full_urgency"),
     },
     {
         "surface_id": "trading_calendar_workday_fallback",
@@ -179,11 +194,11 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "unified_symbol_service",
         "formal_behavior_impact": "selection_universe",
         "business_harm": "high",
-        "retirement_priority": "P1_fail_fast_for_formal_selection",
-        "current_policy": "formal_disabled_compat_explicit_only",
-        "recommendation": "正式选股遇到 fallback 股票池必须失败；底层占位符只可在显式 allow_fallback_symbols 的测试/诊断入口使用。",
-        "retirement_condition": "正式默认已禁用；后续若测试/诊断入口无消费者，再物理删除 _build_fallback_stock_symbols。",
-        "patterns": (r"_build_fallback_stock_symbols", r"source.*fallback"),
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "正式选股遇到股票池缺失或字段缺失必须返回 error，不再返回 4 个示例股票。",
+        "retirement_condition": "源码已删除 _build_fallback_stock_symbols 与 allow_fallback_symbols；后续缺股票池时应修 StockPoolManager / 数据源。",
+        "patterns": (r"_build_fallback_stock_symbols", r"allow_fallback_symbols"),
     },
     {
         "surface_id": "rl_promotion_degraded_read_metrics",
@@ -192,11 +207,114 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "production_layer": "rl_incumbent_registry",
         "formal_behavior_impact": "model_promotion",
         "business_harm": "medium",
-        "retirement_priority": "P1_rebuild_evidence_quality",
-        "current_policy": "controlled_degraded_read",
-        "recommendation": "晋级评估应逐步替换 degraded_read 来源，避免弱证据长期支撑 promote 结论；历史 registry 中已存在的 degraded_read 只能作为旧证据提示。",
-        "retirement_condition": "生产端已修订为缺 after-fee 证据时输出 missing，不再新写 *_degraded_read 指标；当前 registry 的 degraded_read 只读标记为历史证据，等新训练/晋级刷新后自然退出。",
-        "patterns": (r"degraded_read", r"profitability_mean_degraded_read"),
+        "retirement_priority": "P1_retired_current_epoch",
+        "current_policy": "retired_current_epoch_missing_on_weak_evidence",
+        "recommendation": "当前新纪元 registry 为空且不含 degraded_read；后续晋级缺 after-fee 证据时必须输出 missing，不得用 profitability_mean 降级替代。",
+        "retirement_condition": "当前 registry 不含 degraded_read；inventory 只扫描当前 registry，不再把无关研究/诊断 degraded_read 字符串计入正式晋级 fallback。",
+        "patterns": (r"profitability_mean_degraded_read",),
+    },
+    {
+        "surface_id": "score_return_input_plan_root_fallback",
+        "title": "Score→Return 缺 history 计划根时读取输入 plan_root",
+        "category": "calibration",
+        "production_layer": "score_return_calibration",
+        "formal_behavior_impact": "governed_evidence",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "Score→Return governed 样本只能消费 offline-eval history 绑定的 official-like 计划根；输入 plan_root 只保留为留痕，不再作为缺证据回退。",
+        "retirement_condition": "源码扫描无 prefer_governed_safe_history_plan_root_then_input_fallback / fallback_plan_root / input_fallback 生产引用；缺 history 计划根时应显式 missing。",
+        "patterns": (
+            r"prefer_governed_safe_history_plan_root_then_input_fallback",
+            r"fallback_plan_root",
+            r"input_fallback",
+        ),
+    },
+    {
+        "surface_id": "inverse_vol_equal_weight_fallback",
+        "title": "inverse-vol 缺波动率证据时合成等权重",
+        "category": "position_sizing",
+        "production_layer": "governed_inverse_vol_position_sizing",
+        "formal_behavior_impact": "governed_artifacts",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "governed inverse-vol 缺任一基线标的波动率证据时应 blocked，不再生成 equal-weight 替代仓位结果。",
+        "retirement_condition": "源码扫描无 inverse-vol equal_weight_fallback；缺证据时治理产物写 blocked_missing_volatility。",
+        "patterns": (
+            r"Step 2: inverse-vol weights if available; otherwise fallback to equal weights",
+            r"Equal-weight fallback across baseline symbols",
+            r'diag\["vol_mode"\]\s*=\s*"equal_weight_fallback"',
+        ),
+    },
+    {
+        "surface_id": "market_env_training_prediction_fallback",
+        "title": "RL 训练侧 MarketEnv 模型缺失时调用规则预测 fallback",
+        "category": "model_governance",
+        "production_layer": "rl_training_market_env_features",
+        "formal_behavior_impact": "training_features",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "RL 训练侧 MarketEnv 特征必须来自 active 模型或显式缺失默认特征；不得调用规则 fallback prediction 伪造模型输出。",
+        "retirement_condition": "源码扫描无 _fallback_prediction 调用；缺 active 模型时应修模型/registry/daily facts，而不是生成规则替代预测。",
+        "patterns": (r"_fallback_prediction",),
+    },
+    {
+        "surface_id": "trading_policy_cash_ratio_fallback",
+        "title": "TradingPolicy 缺现金事实时用 1-当前仓位反推现金",
+        "category": "trading_policy",
+        "production_layer": "trading_policy_idle_cash_deployment",
+        "formal_behavior_impact": "position_size",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "idle cash deployment 只能使用 portfolio.cash / total_value 事实；缺现金事实时不放大买入预算。",
+        "retirement_condition": "源码扫描无 fallback_one_minus_current_gross_exposure；缺现金事实时写 portfolio_cash_missing_no_idle_cash_deployment。",
+        "patterns": (r"fallback_one_minus_current_gross_exposure",),
+    },
+    {
+        "surface_id": "local_data_coverage_empty_symbols_sentinel_fallback",
+        "title": "本地行情覆盖预检空股票池时检查 sentinel 标的",
+        "category": "data_quality",
+        "production_layer": "local_market_data_preflight",
+        "formal_behavior_impact": "data_window",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "本地行情覆盖预检必须收到真实 symbols；空股票池应 fail-fast，不得用 000001.SZ 代表整体覆盖。",
+        "retirement_condition": "源码扫描无 symbol_fallback=sentinel(000001.SZ)；调用方空股票池时应修上游选股/候选供给。",
+        "patterns": (r"sentinel\(000001\.SZ\)", r"symbol_fallback"),
+    },
+    {
+        "surface_id": "risk_manager_stop_take_terminal_defaults",
+        "title": "RiskManager 缺止损止盈阈值时使用终端默认值",
+        "category": "risk",
+        "production_layer": "risk_manager",
+        "formal_behavior_impact": "orders",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "止损/止盈动作只能来自显式阈值配置；缺失或非法时缺失侧保持 hold 并写日志，不再使用 6%/15% 默认值触发动作。",
+        "retirement_condition": "源码扫描无 terminal fallback 标记和 0.06/0.15 默认阈值分支；缺阈值时应修配置或风险参数注入。",
+        "patterns": (
+            r"used_stop_loss_terminal_fallback",
+            r"used_take_profit_terminal_fallback",
+            r"止损止盈阈值缺失，已触发最终兜底默认值",
+        ),
+    },
+    {
+        "surface_id": "stock_selector_market_env_score_fallback",
+        "title": "StockSelector 缺 MarketEnvJudge 时构造中性市场环境分数",
+        "category": "stock_selection",
+        "production_layer": "stock_selector",
+        "formal_behavior_impact": "selection",
+        "business_harm": "medium",
+        "retirement_priority": "P2_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "显式传统选股缺 MarketEnvJudge 时应失败；未引用的中性 market_env fallback 死代码已删除。",
+        "retirement_condition": "源码扫描无 _build_market_env_score_fallback；后续缺 MarketEnvJudge 应修 DI/调用入口。",
+        "patterns": (r"_build_market_env_score_fallback",),
     },
 )
 
@@ -233,6 +351,8 @@ def _iter_python_files(*, repo_root: Path, scan_roots: tuple[str, ...]) -> list[
         for path in root.rglob("*.py"):
             rel = path.relative_to(repo_root)
             if _is_excluded(rel):
+                continue
+            if rel.as_posix() == "zservices/preflight/formal_fallback_inventory_service.py":
                 continue
             files.append(path)
     return sorted({str(path): path for path in files}.values(), key=lambda p: p.as_posix())
@@ -361,7 +481,7 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
             if isinstance(position_sizing.get("formal_boundary"), dict)
             else {}
         )
-        if formal_boundary.get("candidate_mode_safe_fallback") or str(position_sizing.get("status") or "") == "degraded":
+        if formal_boundary.get("candidate_mode_safe_fallback"):
             _append(
                 evidence,
                 "position_sizing_candidate_safe_fallback",
@@ -379,22 +499,6 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: dict[str, list[dict[str, An
 
 def _scan_runtime_files(*, repo_root: Path, evidence: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
     runtime_summary: dict[str, Any] = {}
-    selector_status = _safe_read_json(repo_root / "runtime_data" / "stock_selector_status.json")
-    if isinstance(selector_status, dict):
-        stats = selector_status.get("performance_stats") if isinstance(selector_status.get("performance_stats"), dict) else {}
-        legacy_count = int(stats.get("legacy_fallback_count") or 0)
-        if legacy_count > 0:
-            _append(
-                evidence,
-                "selector_legacy_traditional_fallback_lane",
-                {
-                    "path": "runtime_data/stock_selector_status.json",
-                    "legacy_fallback_count": legacy_count,
-                    "legacy_fallback_reason_counts": stats.get("legacy_fallback_reason_counts") or {},
-                },
-            )
-        runtime_summary["selector_legacy_fallback_count"] = legacy_count
-
     stock_selection = _safe_read_json(repo_root / "runtime_data" / "stock_selection_by_trader.json")
     if isinstance(stock_selection, dict):
         by_trader = (
@@ -468,10 +572,21 @@ def _surface_status(*, surface: dict[str, Any], evidence_count: int) -> str:
     if evidence_count > 0:
         if policy == "keep_fail_closed":
             return "protective_triggered"
+        if policy == "not_fallback_reset_seed":
+            return "reset_seed_observed"
         return "active_triggered"
     if policy == "keep_fail_closed":
         return "protective_not_triggered"
+    if policy == "not_fallback_reset_seed":
+        return "reset_seed_not_observed"
     return "not_observed_in_current_runtime"
+
+
+def _counts_as_active_fallback(row: dict[str, Any]) -> bool:
+    if not bool(row.get("current_runtime_triggered")):
+        return False
+    policy = str(row.get("current_policy") or "")
+    return policy not in {"keep_fail_closed", "not_fallback_reset_seed"}
 
 
 def generate_formal_fallback_inventory(
@@ -515,12 +630,18 @@ def generate_formal_fallback_inventory(
     policy_counts = Counter(str(row.get("current_policy") or "") for row in surfaces)
     status_counts = Counter(str(row.get("status") or "") for row in surfaces)
     behavior_counts = Counter(str(row.get("formal_behavior_impact") or "") for row in surfaces)
-    active = [row for row in surfaces if bool(row.get("current_runtime_triggered"))]
+    active = [row for row in surfaces if _counts_as_active_fallback(row)]
     retire_first = [
         row
         for row in surfaces
         if str(row.get("retirement_priority") or "").startswith(("P0", "P1"))
-        and str(row.get("current_policy") or "") != "keep_fail_closed"
+        and str(row.get("current_policy") or "")
+        not in {
+            "keep_fail_closed",
+            "not_fallback_reset_seed",
+            "retired_current_epoch_missing_on_weak_evidence",
+            "retired_source_removed",
+        }
     ]
     run_id = uuid.uuid4().hex[:12]
     out: dict[str, Any] = {

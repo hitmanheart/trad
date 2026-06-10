@@ -135,23 +135,19 @@ class TestUnifiedSymbolService:
         assert (result.metadata or {}).get("reason") == "stock_pool_missing_symbol_fields"
 
     @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_missing_symbol_fields_fallback_requires_explicit_flag(self, mock_factory):
-        """占位符股票只允许测试/诊断显式打开"""
-        cfg = SymbolServiceConfig(
-            source=SymbolSource.STOCK_POOL_MANAGER,
-            filter_st_stocks=True,
-            config_manager=self.mock_config_manager,
-            allow_fallback_symbols=True,
-        )
+    def test_get_stock_symbols_missing_symbol_fields_never_returns_placeholder_symbols(self, mock_factory):
+        """缺少真实股票池字段时不再返回占位符股票"""
         mock_spm = Mock()
         mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
         mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
 
-        result = self.service.get_stock_symbols(cfg)
+        result = self.service.get_stock_symbols(self.config)
 
         assert isinstance(result, SymbolResult)
-        assert result.total_count == 4
-        assert result.source == "Fallback"
+        assert result.total_count == 0
+        assert result.symbols == []
+        assert result.source == "error"
+        assert (result.metadata or {}).get("reason") == "stock_pool_missing_symbol_fields"
 
     @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
     def test_filter_st_by_ts_code(self, mock_factory):

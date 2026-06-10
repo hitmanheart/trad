@@ -53,11 +53,13 @@ _LEARNING_INTENT_SOURCE_LABELS_MINIMAL: dict[str, str] = {
     "learning_intent_successor_v1": "候选学习意图v1（仅隔离对照）",
     "learning_intent_successor_candidate_outputs": "候选学习意图输出（只读）",
     "learning_intent_independent_producer_shadow_v1": "独立学习意图影子源v1（当前正式读口）",
-    "learning_intent_successor_v1_fallback": "候选学习意图v1兜底（仅隔离对照）",
+    "learning_intent_successor_v1_fallback": "历史候选学习意图v1来源（旧名兼容）",
     "local_intended_target_position_before_position_sizing": "学习意图主读口",
-    "upstream_final_target_position_fallback": "上游最终目标仓位兜底",
+    "upstream_final_target_position": "上游最终目标仓位",
+    "upstream_final_target_position_fallback": "上游最终目标仓位（历史旧名兼容）",
     "static_urgency_v1": "正式静态推进v1",
-    "static_urgency_v1_fallback": "静态推进v1兜底",
+    "static_urgency_v1_baseline": "正式静态推进v1基线",
+    "static_urgency_v1_fallback": "正式静态推进v1基线（历史旧名兼容）",
     "explicit_sell_bypass": "显式卖出直通",
 }
 

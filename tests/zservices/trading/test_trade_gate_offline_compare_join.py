@@ -49,7 +49,9 @@ def test_join_days_exact_match(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert stats["date_fallback_joined_days"] == 0
 
 
-def test_join_days_date_only_fallback_when_unique(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_join_days_date_only_fallback_is_retired_even_when_requested(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     a_dir = tmp_path / "a"
     b_dir = tmp_path / "b"
     monkeypatch.setattr(svc, "A_POST_SIGNAL_HISTORY_DIR", a_dir)
@@ -74,13 +76,10 @@ def test_join_days_date_only_fallback_when_unique(monkeypatch: pytest.MonkeyPatc
     )
 
     days, stats = svc._join_days_internal(window_days=0, allow_date_fallback=True)
-    assert len(days) == 1
-    assert days[0].as_of_date == "2025-01-02"
-    assert days[0].workflow_id == "wf_pre"  # B is final SSOT
-    assert days[0].post_workflow_id == "wf_post"
-    assert days[0].join_mode == "date_only_unique"
+    assert days == []
     assert stats["exact_joined_days"] == 0
-    assert stats["date_fallback_joined_days"] == 1
+    assert stats["date_fallback_enabled"] is False
+    assert stats["date_fallback_joined_days"] == 0
 
 
 def test_join_days_no_fallback_when_ambiguous(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -104,5 +103,5 @@ def test_join_days_no_fallback_when_ambiguous(monkeypatch: pytest.MonkeyPatch, t
 
     days, stats = svc._join_days_internal(window_days=0, allow_date_fallback=True)
     assert days == []
+    assert stats["date_fallback_enabled"] is False
     assert stats["date_fallback_joined_days"] == 0
-    assert stats["ambiguous_unjoined_dates"] >= 1

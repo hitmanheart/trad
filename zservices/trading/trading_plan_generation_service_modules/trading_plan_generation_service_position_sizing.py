@@ -788,7 +788,7 @@ def _apply_position_sizing_to_signals(
             "candidate_mode_requested": None,
             "candidate_mode_blocked": False,
             "candidate_mode_blocked_reason": None,
-            "candidate_mode_safe_fallback": None,
+            "candidate_mode_blocked_output_policy": None,
         },
         "cap_method": None,
         "cap_reference": {},
@@ -921,36 +921,36 @@ def _apply_position_sizing_to_signals(
             auto_res["selected_mode_applied"] = "kelly_cap_only"
             auto_res["reason"] = "auto_policy_missing_default_kelly_cap_only"
 
-    candidate_mode_safe_fallbacks: dict[str, str] = {
-        "bayes_kelly": "kelly_cap_only",
-        BAYES_KELLY_SIZING_OVERLAY_V0: "kelly_cap_only",
-        MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1: MARKET_REGIME_POSITION_OVERLAY_V1,
+    candidate_modes = {
+        "bayes_kelly",
+        BAYES_KELLY_SIZING_OVERLAY_V0,
+        MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1,
     }
-    if mode_req in candidate_mode_safe_fallbacks and not candidate_behavior_allowed:
-        safe_fallback = str(candidate_mode_safe_fallbacks.get(str(mode_req)) or "kelly_cap_only")
-        blocked_reason = (
-            "candidate_mode_blocked_formal_mainline_default_kelly_cap_only"
-            if safe_fallback == "kelly_cap_only"
-            else "candidate_mode_blocked_formal_mainline_default_market_regime_position_overlay_v1"
-        )
+    if mode_req in candidate_modes and not candidate_behavior_allowed:
+        blocked_reason = "candidate_mode_blocked_formal_mainline_no_synthetic_result"
         formal_boundary = diag.get("formal_boundary") if isinstance(diag.get("formal_boundary"), dict) else {}
         formal_boundary["candidate_mode_requested"] = str(mode_req)
         formal_boundary["candidate_mode_blocked"] = True
         formal_boundary["candidate_mode_blocked_reason"] = str(blocked_reason)
-        formal_boundary["candidate_mode_safe_fallback"] = str(safe_fallback)
+        formal_boundary["candidate_mode_blocked_output_policy"] = "return_original_signals"
+        diag["formal_boundary"] = formal_boundary
         if mode_req in {"bayes_kelly", BAYES_KELLY_SIZING_OVERLAY_V0}:
             bayes_gate = diag.get("bayes_gate") if isinstance(diag.get("bayes_gate"), dict) else {}
             bayes_gate["status"] = "blocked_formal_mainline_candidate"
             bayes_gate["selected_mode"] = str(mode_req)
             bayes_gate["reason"] = str(blocked_reason)
+            diag["bayes_gate"] = bayes_gate
         if mode_req0 == "auto":
             auto_res = diag.get("auto_mode_resolution") if isinstance(diag.get("auto_mode_resolution"), dict) else {}
             auto_res["status"] = "blocked_formal_mainline_candidate"
-            auto_res["selected_mode_applied"] = str(safe_fallback)
+            auto_res["selected_mode_applied"] = None
             auto_res["reason"] = str(blocked_reason)
-        diag["status"] = "degraded"
+            diag["auto_mode_resolution"] = auto_res
+        diag["mode_effective"] = str(mode_req)
+        diag["apply_mode_effective"] = "shadow"
+        diag["status"] = "blocked"
         diag["reason"] = str(blocked_reason)
-        mode_req = str(safe_fallback)
+        return dict(signals), diag
 
     if mode_req not in {
         "kelly_cap_only",

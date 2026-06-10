@@ -441,12 +441,12 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
         }
     )
 
-    assert "今天最终仓位模式：kelly_cap_only" in str(out.get("headline") or "")
+    assert "今天最终仓位模式：基础仓位上限" in str(out.get("headline") or "")
     assert out["decision_rows"][0]["值"] == "auto"
-    assert any(row["字段"] == "本周 policy 结论" and row["值"] == "kelly_cap_only" for row in out["governance_rows"])
+    assert any(row["字段"] == "本周策略结论" and row["值"] == "kelly_cap_only" for row in out["governance_rows"])
     assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score→return 校准证据" in row["值"] for row in out["bayes_rows"])
-    assert out["per_symbol_rows"][0]["symbol"] == "000001.SZ"
-    assert out["per_symbol_rows"][0]["final"] == "10.00%"
+    assert out["per_symbol_rows"][0]["标的"] == "000001.SZ"
+    assert out["per_symbol_rows"][0]["最终目标仓位"] == "10.00%"
 
 
 def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(tmp_path, monkeypatch) -> None:
@@ -1056,7 +1056,7 @@ def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> 
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000002.SZ": {
-                        "local_urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_baseline",
                     }
                 }
             },
@@ -1070,7 +1070,7 @@ def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> 
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["reason"] == "团队层保留了席位显式清仓意图"
     assert rows[0]["execution"] == "今天未生成卖单"
-    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_fallback）"
+    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_baseline）"
     assert rows[0]["未落原因"] == "今天仍按日内分批推进，今天可能因 A 股一手凑整未落单"
 
 
@@ -1170,7 +1170,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000005.SZ": {
-                        "local_urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_baseline",
                         "current_position": 0.08,
                         "final_target_position": 0.03,
                         "scheduled_target_today": 0.05,
@@ -1199,7 +1199,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
             "plan_action": "减仓到计划目标",
             "reason": "持仓轻度走弱，先减仓保护利润",
             "execution": "已生成卖单",
-            "scheduler": "按调度推进（static_urgency_v1_fallback）",
+            "scheduler": "按调度推进（static_urgency_v1_baseline）",
             "学习意图仓位": "3.0%",
             "输入配方": "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311",
         }
@@ -1230,7 +1230,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000006.SZ": {
-                        "local_urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_baseline",
                         "current_position": 0.08,
                         "final_target_position": 0.03,
                         "scheduled_target_today": 0.05,
@@ -1251,7 +1251,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
     assert rows[0]["trader"] == "趋势席位"
     assert rows[0]["reason"] == "团队层保留了席位减仓意图"
     assert rows[0]["execution"] == "今天未生成卖单"
-    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_fallback）"
+    assert rows[0]["scheduler"] == "按调度推进（static_urgency_v1_baseline）"
     assert rows[0]["学习意图仓位"] == "3.0%"
     assert rows[0]["未落原因"] == "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单"
     assert rows[0]["输入配方"] == "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
@@ -1288,7 +1288,7 @@ def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
 
     out = _build_seat_state_snapshot_readout(trader_evidence)
     assert isinstance(out, dict)
-    assert out.get("summary_line") == "as_of=2026-03-07；seat_count=2；budget=team_seat_budget_v1"
+    assert out.get("summary_line") == "计划日=2026-03-07；席位数=2；预算版本=team_seat_budget_v1"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["trader"] == "稳健席位"
     assert rows[0]["approved_buying_power"] == "6,000.00"
@@ -1334,9 +1334,9 @@ def test_build_single_trader_seat_state_action_readout_surfaces_held_add_separat
     )
     assert isinstance(out, dict)
     assert out.get("trader") == "稳健席位"
-    assert out.get("headline") == "已出现已持仓后保守加仓 1 次"
+    assert out.get("headline") == "已出现持仓后谨慎加仓 1 次"
     assert "buy=1" in str(out.get("summary_line") or "")
-    assert "持仓保守加仓=1" in str(out.get("summary_line") or "")
+    assert "持仓谨慎加仓=1" in str(out.get("summary_line") or "")
     assert "保留现金均值=15.0%" in str(out.get("summary_line") or "")
 
 
@@ -1363,8 +1363,8 @@ def test_build_single_trader_seat_state_action_readout_surfaces_structured_held_
         },
     )
     assert isinstance(out, dict)
-    assert "held原因=保守加仓1次" in str(out.get("summary_line") or "")
-    assert "结构化样例=000001.SZ 保守加仓" in str(out.get("note") or "")
+    assert "持仓原因=保守加仓1次" in str(out.get("summary_line") or "")
+    assert "样例=000001.SZ 保守加仓" in str(out.get("note") or "")
     assert "当前仓位=2.0%→目标=5.0%" in str(out.get("note") or "")
     assert "可批资金=2,000.00" in str(out.get("note") or "")
     assert "可动用=8,000.00" in str(out.get("note") or "")
@@ -1480,7 +1480,7 @@ def test_build_team_trader_held_reasoning_comparison_summary_line_humanizes_core
             {"席位": "趋势席位", "主动作": "减仓保护"},
         ]
     )
-    assert text == "4席位 held 对比：稳健席位=保守加仓；趋势席位=减仓保护"
+    assert text == "4个席位持仓动作对比：稳健席位=保守加仓；趋势席位=减仓保护"
 
 
 def test_build_team_trader_held_reasoning_comparison_rows_marks_anomalies() -> None:
@@ -1545,7 +1545,7 @@ def test_build_team_trader_held_add_summary_line_surfaces_business_sentence() ->
             "held_add_count": 0,
         },
     ])
-    assert text == "本轮已观察到持仓后保守加仓：稳健席位 1 次"
+    assert text == "本轮已观察到持仓后谨慎加仓：稳健席位 1 次"
 
 
 def test_build_single_trader_seat_state_action_readout_surfaces_active_buy() -> None:
@@ -1587,7 +1587,7 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000007.SZ": {
-                        "local_urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_baseline",
                         "current_position": 0.08,
                         "final_target_position": 0.05,
                         "scheduled_target_today": 0.06,
@@ -1899,7 +1899,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
             "rebalance_scheduler": {
                 "per_symbol": {
                     "000010.SZ": {
-                        "local_urgency_source": "static_urgency_v1_fallback",
+                        "local_urgency_source": "static_urgency_v1_baseline",
                         "current_position": 0.08,
                         "final_target_position": 0.02,
                         "scheduled_target_today": 0.05,
@@ -1920,7 +1920,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
             "plan_action": "减仓到计划目标",
             "reason": "持仓轻度走弱，先减仓保护利润",
             "execution": "今天未生成卖单",
-            "scheduler": "按调度推进（static_urgency_v1_fallback）",
+            "scheduler": "按调度推进（static_urgency_v1_baseline）",
             "学习意图仓位": "2.0%",
             "未落原因": "今天仍按日内分批推进，减仓只先推进一部分，A 股一手凑整下可能未落单",
         }

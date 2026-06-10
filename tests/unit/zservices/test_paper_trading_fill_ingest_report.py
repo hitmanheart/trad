@@ -138,7 +138,7 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger(tmp_
     assert ingest.get("appended") == 1
     assert ingest.get("skipped_existing") == 0
     source = (out.get("accounting") or {}).get("paper_fill_source") if isinstance(out.get("accounting"), dict) else {}
-    assert source.get("source_scope") == "official_default_plan"
+    assert source.get("source_scope") == "official_team_plan"
     assert source.get("allow_account_ledger_write") is True
 
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
@@ -149,7 +149,7 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger(tmp_
     assert payload["owner_trader"] == "stable"
     assert payload["seat_id"] == "stable"
     assert payload["source"] == "paper_trading_replay"
-    assert payload["source_scope"] == "official_default_plan"
+    assert payload["source_scope"] == "official_team_plan"
     assert payload["source_plan_identity"].endswith("|default|2025-01-03")
     assert payload["source_trace_id"] == out["run_id"]
 
@@ -270,8 +270,9 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
         write=True,
     )
 
-    assert out["status"] == "partial_data"
-    assert out["reasons"] == ["paper_window_too_short_after_epoch_reset"]
+    assert out["status"] == "ok"
+    assert out["purpose"] == "formal_account_epoch_initial_state"
+    assert out["reasons"] == []
     assert out["window_start"] == "2026-04-17"
     assert out["window_end"] == "2026-04-17"
     assert out["epoch"]["epoch_id"] == "trading_reset_20260419_091327"
@@ -279,7 +280,8 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
     assert out["plan_days_present"] == 1
     assert out["plan_coverage_ratio"] == 1.0
     assert out["universe_size"] == 2
-    assert out["result"]["metrics"]["reason"] == "paper_window_too_short_after_epoch_reset"
+    assert out["result"]["metrics"]["reason"] == "new_formal_epoch_initial_state"
+    assert out["result"]["account_source"] == "account_epoch_initial_state"
     assert out["result"]["replay_available"] is False
     assert out["result"]["portfolio_history"] == [
         {

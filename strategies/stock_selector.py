@@ -13,12 +13,6 @@ from typing import Any
 import pandas as pd
 
 from share.interfaces import IMarketEnvJudge
-from share.types.market_environment_types import (
-    MarketEnvironment,
-    MarketEnvironmentScore,
-    TrendDirection,
-    VolatilityState,
-)
 from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
 )
@@ -192,26 +186,20 @@ class StockSelector:
             "error_count": 0,
             "last_selection_count": 0,
             "formal_lgbm_primary_count": 0,
-            "legacy_fallback_count": 0,
-            "legacy_fallback_reason_counts": {},
             "selector_runtime_path_last": "",
         }
 
         logger.info("股票选择器初始化完成 [formal_selection_mode=traditional_or_model_ranker_only]")
 
-    def _allow_legacy_traditional_fallback(self) -> bool:
-        return bool(self.config.get("allow_legacy_traditional_fallback", False))
-
     def _formal_selection_fail_fast_enabled(self) -> bool:
-        return bool(self.config.get("lgbm_ranker_enabled", False)) and not self._allow_legacy_traditional_fallback()
+        return bool(self.config.get("lgbm_ranker_enabled", False))
 
     def _mark_selector_runtime_path(
         self,
         *,
         runtime_path: str,
         trader_type: str,
-        legacy_fallback_active: bool,
-        legacy_fallback_reason: str | None = None,
+        runtime_path_status: str,
     ) -> None:
         """补运行路径诊断，不改变正式选股结果。"""
         diagnostics = (
@@ -221,25 +209,11 @@ class StockSelector:
         )
         diagnostics["selector_runtime_path"] = str(runtime_path)
         diagnostics["selector_runtime_trader_type"] = str(trader_type)
-        diagnostics["legacy_fallback_active"] = bool(legacy_fallback_active)
-        if legacy_fallback_active:
-            diagnostics["legacy_runtime_path_status"] = (
-                "legacy_lane_degraded_formal_primary_unavailable"
-            )
-            diagnostics["legacy_fallback_reason"] = str(
-                legacy_fallback_reason or "lgbm_ranker_unavailable_or_failed"
-            )
-            diagnostics["legacy_fallback_fundamental_contract_mode"] = (
-                "daily_basic_only"
-                if bool(self._uses_daily_basic_fundamental_only())
-                else "mixed_or_comprehensive"
-            )
-        else:
-            diagnostics["legacy_runtime_path_status"] = "formal_primary_path"
+        diagnostics["selector_runtime_path_status"] = str(runtime_path_status)
         self._pending_diagnostics = diagnostics
 
     def _record_selector_runtime_path_stats(self) -> None:
-        """把运行路径诊断沉淀到轻量统计状态，便于后续评估 legacy 删除条件。"""
+        """把运行路径诊断沉淀到轻量统计状态。"""
         diagnostics = self._pending_diagnostics
         if not isinstance(diagnostics, dict):
             return
@@ -248,33 +222,8 @@ class StockSelector:
         if runtime_path:
             self.performance_stats["selector_runtime_path_last"] = runtime_path
 
-        if bool(diagnostics.get("legacy_fallback_active")):
-            self.performance_stats["legacy_fallback_count"] += 1
-            reason = str(
-                diagnostics.get("legacy_fallback_reason")
-                or "lgbm_ranker_unavailable_or_failed"
-            ).strip()
-            reason_counts = self.performance_stats.get("legacy_fallback_reason_counts")
-            if not isinstance(reason_counts, dict):
-                reason_counts = {}
-            reason_counts[reason] = int(reason_counts.get(reason, 0)) + 1
-            self.performance_stats["legacy_fallback_reason_counts"] = reason_counts
-        elif runtime_path == "formal_lgbm_ranker_primary":
+        if runtime_path == "formal_lgbm_ranker_primary":
             self.performance_stats["formal_lgbm_primary_count"] += 1
-
-    def _build_market_env_score_fallback(self) -> MarketEnvironmentScore:
-        """在缺失 MarketEnvJudge 时返回稳定默认（避免在 MoE 研究链路里硬崩）。"""
-        from datetime import datetime
-
-        return MarketEnvironmentScore(
-            environment=MarketEnvironment.NEUTRAL,
-            confidence=0.5,
-            probability_distribution={MarketEnvironment.NEUTRAL: 1.0},
-            volatility_state=VolatilityState.MEDIUM,
-            trend_direction=TrendDirection.SIDEWAYS,
-            trend_strength=0.0,
-            timestamp=datetime.now(),
-        )
 
     def _build_lgbm_runtime_readiness(self, trader_type: str) -> dict[str, Any]:
         """只读诊断：汇总 formal LGBM path 的前置可用性，不改变行为。"""
@@ -574,6 +523,14 @@ class StockSelector:
 
             if self.stock_pool is None:
                 logger.warning("股票池未设置")
+                if self._formal_selection_fail_fast_enabled():
+                    self._pending_diagnostics = {
+                        "selector_runtime_path": "formal_lgbm_ranker_primary_unavailable",
+                        "formal_lgbm_unavailable_blocked": True,
+                        "formal_lgbm_unavailable_reason": "stock_pool_missing",
+                        "selector_runtime_path_status": "formal_primary_unavailable_fail_fast",
+                    }
+                    raise RuntimeError("formal_lgbm_ranker_unavailable:stock_pool_missing")
                 return []
 
             logger.info(f"使用正式选股主链选择股票 [trace_id={trace_id}]")
@@ -642,34 +599,33 @@ class StockSelector:
                 self._mark_selector_runtime_path(
                     runtime_path="formal_lgbm_ranker_primary",
                     trader_type=str(trader_type),
-                    legacy_fallback_active=False,
+                    runtime_path_status="formal_primary_path",
                 )
                 return lgbm_ranker
 
-            legacy_fallback_reason = (
+            unavailable_reason = (
                 "lgbm_ranker_unavailable_or_failed"
                 if bool(self.config.get("lgbm_ranker_enabled", False))
                 else "lgbm_ranker_disabled"
             )
-            if bool(self.config.get("lgbm_ranker_enabled", False)) and not self._allow_legacy_traditional_fallback():
+            if bool(self.config.get("lgbm_ranker_enabled", False)):
                 diagnostics = (
                     dict(self._pending_diagnostics)
                     if isinstance(self._pending_diagnostics, dict)
                     else {}
                 )
                 diagnostics["selector_runtime_path"] = "formal_lgbm_ranker_primary_unavailable"
-                diagnostics["legacy_fallback_active"] = False
-                diagnostics["legacy_fallback_blocked"] = True
-                diagnostics["legacy_fallback_reason"] = str(legacy_fallback_reason)
-                diagnostics["legacy_runtime_path_status"] = "formal_primary_unavailable_fail_fast"
+                diagnostics["formal_lgbm_unavailable_blocked"] = True
+                diagnostics["formal_lgbm_unavailable_reason"] = str(unavailable_reason)
+                diagnostics["selector_runtime_path_status"] = "formal_primary_unavailable_fail_fast"
                 self._pending_diagnostics = diagnostics
-                raise RuntimeError(f"formal_lgbm_ranker_unavailable:{legacy_fallback_reason}")
+                raise RuntimeError(f"formal_lgbm_ranker_unavailable:{unavailable_reason}")
 
             # 判断市场环境
             mj = self.market_judge
-            market_env_result = (
-                mj.judge_market_state(market_data) if mj is not None else self._build_market_env_score_fallback()
-            )
+            if mj is None:
+                raise RuntimeError("market_judge_missing_for_explicit_traditional_selection")
+            market_env_result = mj.judge_market_state(market_data)
 
             # 将新版接口结果转换为旧版格式
             market_env = {
@@ -686,28 +642,25 @@ class StockSelector:
             if trader_type == "stable":
                 out = self._select_stable_stocks(market_env, trace_id)
                 self._mark_selector_runtime_path(
-                    runtime_path="legacy_traditional_fallback_lane",
+                    runtime_path="explicit_traditional_selection",
                     trader_type=str(trader_type),
-                    legacy_fallback_active=True,
-                    legacy_fallback_reason=legacy_fallback_reason,
+                    runtime_path_status="explicit_non_lgbm_mode",
                 )
                 return out
             if trader_type == "trend":
                 out = self._select_trend_stocks(market_env, trace_id)
                 self._mark_selector_runtime_path(
-                    runtime_path="legacy_traditional_fallback_lane",
+                    runtime_path="explicit_traditional_selection",
                     trader_type=str(trader_type),
-                    legacy_fallback_active=True,
-                    legacy_fallback_reason=legacy_fallback_reason,
+                    runtime_path_status="explicit_non_lgbm_mode",
                 )
                 return out
             if trader_type == "opportunistic":
                 out = self._select_opportunistic_stocks(market_env, trace_id)
                 self._mark_selector_runtime_path(
-                    runtime_path="legacy_traditional_fallback_lane",
+                    runtime_path="explicit_traditional_selection",
                     trader_type=str(trader_type),
-                    legacy_fallback_active=True,
-                    legacy_fallback_reason=legacy_fallback_reason,
+                    runtime_path_status="explicit_non_lgbm_mode",
                 )
                 return out
             if trader_type == "explorer":
@@ -717,10 +670,9 @@ class StockSelector:
                     trace_id=trace_id,
                 )
                 self._mark_selector_runtime_path(
-                    runtime_path="legacy_traditional_fallback_lane",
+                    runtime_path="explicit_traditional_selection",
                     trader_type=str(trader_type),
-                    legacy_fallback_active=True,
-                    legacy_fallback_reason=legacy_fallback_reason,
+                    runtime_path_status="explicit_non_lgbm_mode",
                 )
                 return out
             logger.error(f"未知的交易员类型: {trader_type} [trace_id={trace_id}]")
@@ -1066,12 +1018,6 @@ class StockSelector:
                 "formal_lgbm_primary_count": int(
                     self.performance_stats.get("formal_lgbm_primary_count", 0)
                 ),
-                "legacy_fallback_count": int(
-                    self.performance_stats.get("legacy_fallback_count", 0)
-                ),
-                "legacy_fallback_reason_counts": dict(
-                    self.performance_stats.get("legacy_fallback_reason_counts") or {}
-                ),
             },
         }
 
@@ -1097,12 +1043,6 @@ class StockSelector:
                 ),
                 "formal_lgbm_primary_count": int(
                     self.performance_stats.get("formal_lgbm_primary_count", 0)
-                ),
-                "legacy_fallback_count": int(
-                    self.performance_stats.get("legacy_fallback_count", 0)
-                ),
-                "legacy_fallback_reason_counts": dict(
-                    self.performance_stats.get("legacy_fallback_reason_counts") or {}
                 ),
             },
         }

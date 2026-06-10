@@ -57,7 +57,6 @@ _LEARNING_INTENT_TRADER_STYLE_PROFILES: dict[str, dict[str, float]] = {
     "explorer": {"target_scale": 0.80, "urgency_scale": 0.90, "target_cap": 0.14},
 }
 
-_SUCCESSOR_MODE_SAFE_FALLBACK = "static_urgency_v1"
 _LOCAL_LEARNING_INTENT_BEHAVIOR_SOURCES = {
     "learning_intent_successor_v1",
     "learning_intent_independent_producer_shadow_v1",
@@ -268,29 +267,28 @@ def _is_team_plan_signals(signals: dict[str, dict[str, Any]]) -> bool:
 
 
 def _static_urgency_from_signal(sig: dict[str, Any], *, desired_delta: float) -> tuple[float, str]:
-    """静态回退口径：只在 learned 缺字段或显式请求 static 时使用。"""
+    """静态基线路径：显式 static 模式使用，不作为候选模式失败后的伪结果。"""
     if float(desired_delta) > 0.0:
-        base = None
-        for k in ("policy_entry_score", "confidence", "signal_strength"):
-            if k in sig:
-                try:
-                    base = float(sig.get(k) or 0.0)
-                    break
-                except (TypeError, ValueError, OverflowError):
-                    base = None
-        if base is None:
-            base = 1.0
-        return float(max(0.2, min(1.0, float(base)))), "static_urgency_v1_fallback"
-    return 0.5, "static_urgency_v1_fallback"
+        if "policy_entry_score" not in sig:
+            return 0.0, "policy_entry_score_missing_blocked"
+        try:
+            base = float(sig.get("policy_entry_score") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            return 0.0, "policy_entry_score_invalid_blocked"
+        return float(max(0.2, min(1.0, float(base)))), "static_urgency_v1_baseline"
+    return 0.5, "static_urgency_v1_baseline"
 
 
-def _policy_entry_fallback_read_source(sig: dict[str, Any], *, desired_delta: float) -> str:
+def _policy_entry_strength_read_source(sig: dict[str, Any], *, desired_delta: float) -> str:
     if float(desired_delta) <= 0.0:
         return "not_used_for_reduce_or_sell"
-    for key in ("policy_entry_score", "confidence", "signal_strength"):
-        if key in sig:
-            return str(key)
-    return "default_full_urgency"
+    if "policy_entry_score" not in sig:
+        return "policy_entry_score_missing_blocked"
+    try:
+        float(sig.get("policy_entry_score") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return "policy_entry_score_invalid_blocked"
+    return "policy_entry_score"
 
 
 def _base_diag(
@@ -315,7 +313,7 @@ def _base_diag(
         "candidate_mode_requested": None,
         "candidate_mode_blocked": False,
         "candidate_mode_blocked_reason": None,
-        "candidate_mode_safe_fallback": None,
+        "candidate_mode_blocked_output_policy": None,
         "status": "disabled",
         "reason": None,
         "degradation_events": [],
@@ -403,7 +401,14 @@ def _build_scheduled_output(
         # the already-governed upstream target_position/final_target_position.
         # Keep successor/local target readouts only in dedicated diagnostic
         # fields such as `learning_intent_successor_target_position`.
-        target_position_source = "upstream_final_target_position_fallback"
+        target_position_source = "upstream_final_target_position"
+        blocked_reasons: list[str] = []
+        if str(local_urgency_source) in {
+            "policy_entry_score_missing_blocked",
+            "policy_entry_score_invalid_blocked",
+        }:
+            blocked_reasons.append(str(local_urgency_source))
+            degradation_events.append(str(local_urgency_source))
 
         per_symbol[s] = {
             "current_position": float(current_pos),
@@ -415,7 +420,7 @@ def _build_scheduled_output(
             "intended_delta_position": float(intended_delta_position) if intended_delta_position is not None else None,
             "local_urgency_before_rebalance_scheduler": float(urgency),
             "local_urgency_source": str(local_urgency_source),
-            "policy_entry_fallback_read_source": _policy_entry_fallback_read_source(
+            "policy_entry_strength_read_source": _policy_entry_strength_read_source(
                 sig,
                 desired_delta=float(desired_delta_position),
             ),
@@ -430,7 +435,7 @@ def _build_scheduled_output(
             "desired_delta": float(desired_delta_position),
             "scheduled_delta_today": float(scheduled_delta),
             "scheduled_target_today": float(scheduled_target),
-            "blocked_reasons": [],
+            "blocked_reasons": list(blocked_reasons),
             "notes": str(local_urgency_source),
         }
 
@@ -543,24 +548,17 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         diag["apply_mode_effective"] = "shadow"
         return dict(signals), diag
     if not bool(candidate_behavior_allowed):
-        blocked_reason = "candidate_mode_blocked_formal_mainline_default_static_urgency_v1"
-        fallback_signals, fallback_diag = _apply_rebalance_scheduler_static_urgency_v1(
-            as_of_date=str(as_of_date),
-            signals=dict(signals or {}),
-            current_position_by_symbol=dict(current_position_by_symbol or {}),
-            mode_requested="static_urgency_v1",
-            apply_mode_requested=str(apply_req),
-            max_trade_fraction_per_day=float(max_trade_fraction_per_day),
-        )
-        fallback_diag["mode_requested"] = "learning_intent_successor_v1"
-        fallback_diag["candidate_behavior_allowed"] = False
-        fallback_diag["candidate_mode_requested"] = "learning_intent_successor_v1"
-        fallback_diag["candidate_mode_blocked"] = True
-        fallback_diag["candidate_mode_blocked_reason"] = str(blocked_reason)
-        fallback_diag["candidate_mode_safe_fallback"] = _SUCCESSOR_MODE_SAFE_FALLBACK
-        fallback_diag["status"] = "degraded"
-        fallback_diag["reason"] = str(blocked_reason)
-        return fallback_signals, fallback_diag
+        blocked_reason = "candidate_mode_blocked_formal_mainline_no_synthetic_result"
+        diag["mode_effective"] = "learning_intent_successor_v1"
+        diag["apply_mode_effective"] = "shadow"
+        diag["candidate_behavior_allowed"] = False
+        diag["candidate_mode_requested"] = "learning_intent_successor_v1"
+        diag["candidate_mode_blocked"] = True
+        diag["candidate_mode_blocked_reason"] = str(blocked_reason)
+        diag["candidate_mode_blocked_output_policy"] = "return_original_signals"
+        diag["status"] = "blocked"
+        diag["reason"] = str(blocked_reason)
+        return dict(signals), diag
 
     is_team = _is_team_plan_signals(signals)
     diag["inputs"]["is_team_plan_signals"] = bool(is_team)
@@ -606,10 +604,10 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
     diag["degradation_events"] = list(extra.get("degradation_events") or [])
 
     if missing_any:
-        diag["mode_effective"] = "static_urgency_v1"
+        diag["mode_effective"] = "learning_intent_successor_v1"
         diag["apply_mode_effective"] = "shadow"
-        diag["status"] = "degraded"
-        diag["reason"] = "fallback_to_static_urgency_v1_missing_learning_intent_successor_fields"
+        diag["status"] = "blocked"
+        diag["reason"] = "learning_intent_successor_missing_urgency_no_synthetic_result"
         return dict(signals), diag
 
     if apply_req == "enforce":

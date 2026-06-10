@@ -459,8 +459,8 @@
 
 - RebalanceScheduler 候选边界
   - 正式默认主路径固定为 `static_urgency_v1(enforce)`；`learning_intent_successor_v1` 只保留给隔离 compare/diagnostics。
-  - 若正式主链显式请求 `learning_intent_successor_v1`，而没有显式 research/compare 放行，则必须显式阻断并回退到 `static_urgency_v1`；只有隔离对比/诊断在显式 `rebalance_scheduler_candidate_behavior_allowed_override=true` 时，才允许 successor urgency 真正进入执行节奏。
-  - 即使显式请求 successor 做隔离 compare，它也只能改 urgency，不得接管 `target_position` owner；`per_symbol[*].target_position_source` 仍必须读成 `upstream_final_target_position_fallback`。
+  - 若正式主链显式请求 `learning_intent_successor_v1`，而没有显式 research/compare 放行，则必须显式阻断并返回原信号；只有隔离对比/诊断在显式 `rebalance_scheduler_candidate_behavior_allowed_override=true` 时，才允许 successor urgency 真正进入执行节奏。
+  - 即使显式请求 successor 做隔离 compare，它也只能改 urgency，不得接管 `target_position` owner；`per_symbol[*].target_position_source` 仍必须读成 `upstream_final_target_position`。
   - 人话：执行层可以在隔离研究里比较“今天推进快一点还是慢一点”，但正式默认不能把 successor 半发布地挂回主链。
 
 - 失败回退
@@ -841,6 +841,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - 任何会影响交易行为的 `gate_v*_enforce`，必须以“离线对照证据充分”为前置条件；否则视为违反进化边界。
   - 离线对照证据的最小交付物（强约束）：
     - 必须生成可回放的“离线对照报告”并落盘为 SSOT（例如 `runtime_data/trade_gate_offline_compare_last.json`、`runtime_data/trading_plan_offline_eval_last.json` + history）；
+    - TradeGate 离线对照必须按同一 `as_of_date + workflow_id` 精确配对 post-signal 与 pre-execution 事实；禁止用 date-only 或 prefix-latest 近似拼接不同 workflow 的证据。人话：研究对照可以隔离数据和产物，但不能把两次不同流水的 A/B 证据拼成一次“看起来完整”的结果。
     - 报告只用于“人工审核与发布级决策”，禁止自动切换/自动晋升/自动启用 enforce；
     - Web/UI 只能做“提示与跳转 + 记录审核确认（ack）”，不得在 UI 内发明门禁规则或绕过发布级流程。
 - 实现边界（强约束）
@@ -942,7 +943,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
 
 - 当前正式语义
   - `LGBM` 周度正式训练成功后，允许自动把新 manifest 绑定进 `stock_selector_registry`，避免正式候选池、RL 训练、正式计划生成继续吃旧股票池。
-  - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则 `legacy_traditional_fallback_lane` 继续产正式选股。旧规则选股只允许在显式 `allow_legacy_traditional_fallback=True` 的测试/研究兼容入口使用，不得接入 scheduler 正式 `STOCK_SELECTION`。
+  - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则继续产正式选股。旧规则选股 fallback 入口已退役，旧 `allow_legacy_traditional_fallback` 口径不得恢复或接入 scheduler 正式 `STOCK_SELECTION`。
   - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新正式 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下“已生效、待人工知悉”的通知快照。
 
 - 业务语义
@@ -1210,7 +1211,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
               - 当前正式允许：`kelly_cap_only / market_regime_position_overlay_v1`。
               - 当前正式不允许：因为 `posterior_scale>1`、overlay 看多或 successor 候选 target 更高，就把正式 `target_position` 往上放大。
               - `bayes_kelly / bayes_kelly_sizing_overlay_v0` 只有在隔离 compare/诊断显式打开 `position_sizing_candidate_behavior_allowed_override=true` 时，才允许候选行为真正改动目标仓位；正式主链若显式请求，必须 fail-closed 回到 `kelly_cap_only` 并写清阻断原因。
-              - 正式边界透明化（2026-06-04 起）：`diagnostics.position_sizing.formal_boundary` 至少应包含 `target_owner_effective / behavior_scope_effective / no_amplify_above_baseline / target_owner_handoff_retired / posterior_scale_up_retired / candidate_behavior_allowed / candidate_mode_blocked / candidate_mode_safe_fallback`；当显式请求 `learning_intent_successor_v1` 时，还应稳定写出 `successor_target_candidate_used_for_behavior=false`。人话：读板必须能直接确认“正式 target owner 还是上游安全目标，PositionSizing 只做 cap / shrink / fail-closed”，以及“Bayes 候选有没有被正式主链拦住”。
+              - 正式边界透明化（2026-06-04 起；2026-06-10 更新）：`diagnostics.position_sizing.formal_boundary` 至少应包含 `target_owner_effective / behavior_scope_effective / no_amplify_above_baseline / target_owner_handoff_retired / posterior_scale_up_retired / candidate_behavior_allowed / candidate_mode_blocked / candidate_mode_blocked_output_policy`；当显式请求 `learning_intent_successor_v1` 时，还应稳定写出 `successor_target_candidate_used_for_behavior=false`。人话：读板必须能直接确认“正式 target owner 还是上游安全目标，PositionSizing 只做 cap / shrink / fail-closed”，以及“Bayes 候选有没有被正式主链拦住；若未放行，就返回原信号，不用别的模式伪造业务结果”。
               - `bayes_kelly` 仍可显式落盘 `posterior_scale / posterior_shrink / reason`，但当 `posterior_scale>1` 时只允许保留为候选证据，不得直接形成正式加仓。
               - Horizon 成熟口径（2026-05-11 起强约束）：`bayes_kelly` 只能消费已成熟、样本达标且未过期的 horizon；`60d` 证据缺失或未来收益未成熟不得阻断 `5d/20d` 的已成熟证据进入 shadow/paper 验证。若没有任何可用 horizon，必须 fail-closed 回落 `kelly_cap_only`。人话：不能偷看未来，但也不能因为 60 天结果今天还没有，就永远不让 5/20 天历史证据参与仓位缩放。
               - `bayes_kelly_sizing_overlay_v0` 只允许作为显式请求的仓位缩放候选模式：先复用 `bayes_kelly` 的后验/校准缩放，再用 `market_breadth_daily_history` 与 `stock_daily` 的当日及历史事实做 `scale_up / keep_or_cap / scale_down / cash_cap / watch_only` 解释和候选目标仓位。它不得输出买入、卖出、止盈、清仓等 Trader/RL 动作，不得进入 `auto` 默认选择；若市场宽度或个股价格事实缺失，必须回退到原 `bayes_kelly` 结果并写明 `sizing_overlay_skipped:*`。当前即使 overlay 或 posterior 给出 `scale_up` 候选，正式层也不得据此把 baseline target 往上放大。人话：它是资金分配官的候选增强，不是第 5 个交易员，也不是正式加仓开关。
@@ -1229,16 +1230,16 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
             - `per_symbol` 最小字段（字段语义一旦发布不得改写；只允许新增字段）：
               - `current_position`
               - `local_intended_target_position_before_position_sizing`（可选；`learning_intent_successor_v1` 推荐必填；只代表学习层本地意图，不代表正式调度目标 owner）
-              - `target_position_source`（当前正式兼容读法固定为 `upstream_final_target_position_fallback`；人话：调度层今天推进的是上游已治理后的安全目标，不是 successor candidate target）
+              - `target_position_source`（当前正式读法固定为 `upstream_final_target_position`；人话：调度层今天推进的是上游已治理后的安全目标，不是 successor candidate target；历史 `upstream_final_target_position_fallback` 只作旧产物兼容）
               - `final_target_position`
               - `desired_delta_position`（规范口径：`final_target_position - current_position`；执行层真正推进的目标差额）
               - `local_urgency_before_rebalance_scheduler`
-              - `local_urgency_source`（例如 `local_urgency_before_rebalance_scheduler` / `static_urgency_v1_fallback`）
+              - `local_urgency_source`（例如 `local_urgency_before_rebalance_scheduler` / `static_urgency_v1_baseline`）
               - `scheduled_delta_today`
               - `scheduled_target_today`
               - `blocked_reasons`
               - `notes`
-            - 降级/待确认（强约束）：当隔离 compare 显式请求 `mode_requested=learning_intent_successor_v1` 但 urgency 输入证据不足、契约字段缺失或治理未放行时，必须 fail-closed 到 `shadow` 或回落 `static_urgency_v1`，并显式记录 `status/reason/degradation_events`；禁止 silent fallback。若仅 successor 目标仓位被 `learning_intent_governed_apply_guard` 阻断，不得阻断本层 urgency-only 调度，但必须显式记录 `learning_intent_target_guard_blocked_urgency_only`。兼容期允许 `static_urgency_v1` 继续双写 legacy `desired_delta`，但新契约字段以 `desired_delta_position` 为准。
+            - 降级/待确认（强约束）：当隔离 compare 显式请求 `mode_requested=learning_intent_successor_v1` 但 urgency 输入证据不足、契约字段缺失或治理未放行时，必须 fail-closed 到 `shadow` 并返回原信号，显式记录 `status/reason/degradation_events`；禁止 silent fallback。正式 `static_urgency_v1` 买入/加仓只允许读取 `policy_entry_score` 作为推进强度，缺失或非法时该标的本轮不推进并写入 `policy_entry_score_missing_blocked` / `policy_entry_score_invalid_blocked`，禁止从 `confidence / signal_strength / default_full_urgency` 推导替代业务结果。若仅 successor 目标仓位被 `learning_intent_governed_apply_guard` 阻断，不得阻断本层 urgency-only 调度，但必须显式记录 `learning_intent_target_guard_blocked_urgency_only`。兼容期允许 `static_urgency_v1` 继续双写 legacy `desired_delta`，但新契约字段以 `desired_delta_position` 为准。
             - 离线 A/B 验证（facts-only）：`phase0_offline_compare` 可显式固定两侧 `position_sizing.mode_requested=market_regime_position_overlay_v1`，只切换 `rebalance_scheduler.mode_requested=static_urgency_v1 / learning_intent_successor_v1`；该入口只写 compare 报告与隔离计划根，不得写 `reports/trader_plans` 或 `runtime_data/accounting`，也不得把 backfill 结果冒充 governed-safe。研究扩窗可显式传隔离 `account_snapshot_root`，但快照必须包含有效资金或持仓上下文；空账户快照不得生成伪空仓计划。
             - 护栏优先级（强约束）：ExitPolicy / `trading_policy_stop_loss` 对目标仓位拥有“只减不增”的最终裁决权；Scheduler 不得绕过护栏放大仓位。
           - `diagnostics.exit_policy`：卖出/减仓证据（Phase 1 先 diagnostics-only），必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, calibration_* , per_symbol}`。
@@ -2267,7 +2268,7 @@ TradeGate 的目标不是“预测”，而是把“是否允许交易/为何允
   - `TRADER_PLAN_EXPORT` 在生成计划前必须确保 `account_config` 可用（默认优先使用 PaperTrading 派生快照）；缺失时 fail-fast，禁止静默回退为默认资金值。
   - scheduler 启动补洞必须尊重 `account_epoch.reset_at`：若近期缺口日期早于 reset_at，只能跳过并记录为旧纪元缺口，禁止尝试补旧纪元正式计划。
   - `TRADING_ACCOUNT_RESET` 是高危维护任务，只允许由 scheduler 消费 `trading_account_reset` request 执行；最小流程必须包含归档正式账户/正式计划核心资产、清理账户核心污染、写新 epoch、播种空仓账户、首批正式计划导出就绪检查、post-check 回写任务 metadata。首批正式计划只能在 `runtime_data/stock_selection_history/{day}_stock_selection_by_trader.json` 已覆盖 `account_epoch.reset_at` 当日或之后时，显式带 reset seed `account_config` 走 `TRADER_PLAN_EXPORT`；若最新真实选股快照早于 `reset_at`，reset 任务应成功完成账户播种并写入 `waiting_for_stock_selection_snapshot`，禁止用旧快照伪装 reset 当日计划，也禁止因预期内的数据未就绪把账户重置整体判失败。`review/context_hub/trading_plan_offline_eval_history` 等非账户核心证据必须走独立清理动作，不再绑在正式账户 reset 里。人话：UI 可以发起重置，但真正动账本只能由 scheduler 正式链做；辅助证据要不要下线，单独处理；当天收盘数据没出来前，宁可明确等待，也不能生成假“今天计划”。
-  - reset seed `paper_trading_last` 只允许作为 `account_epoch.reset_at` 当日的空仓初始账户事实；reset 后续日期若真实 paper replay 仍未接上，`AccountSnapshotService` 必须输出 `account_epoch_cold_start_seed_expired` / `no_data`，让 `TRADER_PLAN_EXPORT` 因 `account_config_missing` 显式失败。禁止把初始资金 seed 无限期当成正式账户状态。
+  - reset seed `paper_trading_last` 只允许作为 `account_epoch.reset_at` 当日的空仓初始账户事实；新产物必须写 `purpose=formal_account_epoch_initial_state`、`account_source=account_epoch_initial_state`，不得再写 `paper_window_too_short_after_epoch_reset` / `account_seed_source` 这类降级口径。reset 后续日期若真实 paper replay 仍未接上，`AccountSnapshotService` 必须输出 `account_epoch_cold_start_seed_expired` / `no_data`，让 `TRADER_PLAN_EXPORT` 因 `account_config_missing` 显式失败。禁止把初始资金 seed 无限期当成正式账户状态。
   - 交易可执行性快照门禁（强约束，赚钱语义优先）
     - 目的：避免在“停牌/涨跌停证据缺失”时生成次日计划（否则会把不可成交机会当成可成交，污染离线评估与策略选择）。
     - required_keys SSOT：`config/config.json::trading_plan_generation.trade_executability_snapshot_gate.required_keys`
@@ -2641,7 +2642,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - `technical_feature_snapshot` 当前允许继续 best-effort 暴露 `industry_net_amount / industry_flow_balance_ratio / industry_net_amount_per_company / concept_net_amount / concept_flow_balance_ratio` 五个只读字段；语义分别对应“所属行业板块平均净流入额 / 行业买卖额平衡比 / 行业单家公司平均净流入力度 / 所属概念板块平均净流入额 / 概念买卖额平衡比”。人话：让 trader 看见“有没有真钱在推、推得均不均匀、力度是不是落到单家公司层面”，但这些仍只是观察事实，不直接改订单语义。
       - `technical_feature_snapshot` 当前还允许 best-effort 暴露 `cyq_winner_rate / cyq_cost_50pct / cyq_cost_band_width / cyq_price_to_cost50` 四个只读字段；语义分别对应“当前获利盘比例 / 中位筹码成本 / 主要筹码成本带宽度 / 当前价格相对中位筹码成本的位置”。人话：让 trader 先看见“现在追进去更像顺风抬轿，还是更像给上方套牢盘接盘”，但这些仍只是观察事实，不直接改订单语义。
       - `cyq_perf` 当前允许在数据管理页 `initial_download` 中被显式勾选，但正式业务语义限定为“基础股票池（来自 `stock_pool_manager`）+ 用户所选时间范围”的初始化下载；禁止把该 UI 选项误解为全市场 `cyq_perf` 一键全量初始化。
-      - 基础股票池 SSOT 必须来自 `stock_pool_manager` / `UnifiedSymbolService` 的真实数据；正式链默认禁止返回占位符股票。`UnifiedSymbolService` 只有在显式 `allow_fallback_symbols=True` 的测试/诊断入口才可返回 `source=Fallback`，scheduler 正式 `STOCK_SELECTION` 遇到空股票池或 fallback source 必须失败，不得用 4 个示例股票继续生成候选池。
+      - 基础股票池 SSOT 必须来自 `stock_pool_manager` / `UnifiedSymbolService` 的真实数据；`UnifiedSymbolService` 遇到股票池异常或缺少符号字段必须返回 `source=error` 与空列表，不得返回占位符股票。scheduler 正式 `STOCK_SELECTION` 遇到空股票池、error source 或历史 fallback source 必须失败，不得用 4 个示例股票继续生成候选池。
       - `cyq_perf` 当前已纳入交易日当日增量更新主链，但范围仍限定为基础股票池（来自 `stock_pool_manager`），禁止把 daily update 误解为全市场 `cyq_perf` 日更。
       - 自 `2026-03-13` 起，`cyq_perf` daily 主链还需对“基础股票池里本地尚无 `cyq_perf` 文件的新标的”自动补一段历史窗口（默认近 `2` 年），随后再继续当日增量更新。人话：新进池股票不能只拿到当天一条筹码数据，否则训练会像刚看见这只股票就硬做判断。
       - 自 `2026-03-13` 起，RL 训练默认 `universe` 也正式收口到基础股票池；若调用方显式传入 `universe_symbols` 或复用旧 `selection_artifact`，也只能在基础股票池范围内再缩小，禁止再默认从本地全量日线目录直接放大 universe。人话：训练默认只看系统真正会交易的那批股票，不再把池外股票混进来白训练。
@@ -3082,6 +3083,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 口径：`horizons_days`（建议至少 5/20/60）与 `label_definition`（扣费后净收益口径；是否应用 TradingPolicy 必须写清）
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead
+        - `inputs.plan_root_resolution_policy.mode=governed_safe_history_plan_root_only`：Score→Return governed 样本只能读取 offline-eval history 中绑定的 official-like 计划根（`reports/trader_plans` 或 `runtime_data/reset_archives/**/reports__trader_plans`）；显式输入 `plan_root` 只作为运行参数留痕，不得在缺 history 绑定时回退读取。人话：缺正式计划根证据就报缺样本，不能拿调用方随手传入的沙盒目录凑真钱级校准。
       - 过期/样本不足策略：`stale_policy`（例如 max_age_days/min_samples）；必须 fail-closed（输出 `insufficient_calibration_data` 并要求消费者走降级路径）
         - `min_total_samples` 只控制 `ready_for_governed_enforce`（生产/真钱级接管）；`paper_min_total_samples` 只控制 `ready_for_paper_enforce`（研发/纸面对照）。禁止为了让 paper 对照先跑起来而降低 governed 门槛。
       - 结果字段族：`results` 按 `trader_type × horizon × bucket` 输出 `expected_net_return_* / uncertainty / n_samples`

@@ -52,12 +52,14 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     assert snapshot["as_of_date"] == "2026-04-17"
     assert snapshot["cash"] == 100000.0
     assert snapshot["positions"] == {}
-    assert snapshot["evidence"]["paper_trading_status"] == "partial_data"
+    assert snapshot["evidence"]["paper_trading_status"] == "ok"
 
     paper = json.loads((Path("runtime_data") / "paper_trading_last.json").read_text(encoding="utf-8"))
-    assert paper["status"] == "partial_data"
-    assert paper["reasons"] == ["paper_window_too_short_after_epoch_reset"]
-    assert paper["result"]["account_seed_source"] == "ssot(runtime_data/accounting/account_epoch.json)"
+    assert paper["status"] == "ok"
+    assert paper["purpose"] == "formal_account_epoch_initial_state"
+    assert paper["reasons"] == []
+    assert paper["result"]["account_source"] == "account_epoch_initial_state"
+    assert paper["result"]["metrics"]["reason"] == "new_formal_epoch_initial_state"
 
     seat_ledger = json.loads(
         (Path("runtime_data") / "accounting" / "seat_ledger_last.json").read_text(encoding="utf-8")

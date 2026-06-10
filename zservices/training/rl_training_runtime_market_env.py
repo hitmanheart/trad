@@ -97,14 +97,14 @@ def _load_market_env_service_for_version(
     version_id: str | None,
     cache: dict[str, Any],
 ) -> Any:
-    cache_key = str(version_id or "__fallback__")
+    cache_key = str(version_id or "__missing_active_model__")
     if cache_key in cache:
         return cache[cache_key]
     from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 
     service = MarketEnvJudgeService(
         config=ServiceConfig(
-            model_version=str(version_id or "fallback"),
+            model_version=str(version_id or "missing_active_model"),
         )
     )
     if version_id:
@@ -294,12 +294,12 @@ def _predict_market_env_feature_row(
             index_data=index_window,
             timestamp=timestamp,
         )
-        if bool(getattr(market_env_service, "_is_model_loaded", False)) and bool(
-            market_env_service.is_model_trained()
+        if not (
+            bool(getattr(market_env_service, "_is_model_loaded", False))
+            and bool(market_env_service.is_model_trained())
         ):
-            prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
-        else:
-            prediction_result = market_env_service._fallback_prediction(features)  # noqa: SLF001
+            return dict(default_row)
+        prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
         probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
             prediction_result.get("probability_distribution"),
             preferred_env=prediction_result.get("environment"),

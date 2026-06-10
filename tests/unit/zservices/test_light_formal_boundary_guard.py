@@ -607,14 +607,14 @@ def test_position_sizing_bayes_candidate_mode_must_not_enter_formal_mainline_wit
 
     formal_boundary = (diag.get("formal_boundary") or {})
     bayes_gate = (diag.get("bayes_gate") or {})
-    assert str(diag.get("mode_effective") or "") == "kelly_cap_only"
-    assert str(diag.get("status") or "") == "degraded"
-    assert "candidate_mode_blocked_formal_mainline_default_kelly_cap_only" in str(diag.get("reason") or "")
+    assert str(diag.get("mode_effective") or "") == "bayes_kelly"
+    assert str(diag.get("status") or "") == "blocked"
+    assert "candidate_mode_blocked_formal_mainline_no_synthetic_result" in str(diag.get("reason") or "")
     assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
     assert formal_boundary.get("candidate_behavior_allowed") is False
     assert formal_boundary.get("candidate_mode_blocked") is True
     assert formal_boundary.get("candidate_mode_requested") == "bayes_kelly"
-    assert formal_boundary.get("candidate_mode_safe_fallback") == "kelly_cap_only"
+    assert formal_boundary.get("candidate_mode_blocked_output_policy") == "return_original_signals"
     assert bayes_gate.get("status") == "blocked_formal_mainline_candidate"
     assert bayes_gate.get("selected_mode") == "bayes_kelly"
 
@@ -659,19 +659,18 @@ def test_position_sizing_market_regime_4state_candidate_must_not_enter_formal_ma
 
     formal_boundary = (diag.get("formal_boundary") or {})
     row = ((diag.get("per_symbol") or {}).get("AAA") or {})
-    assert diag.get("mode_effective") == "market_regime_position_overlay_v1"
-    assert diag.get("status") == "degraded"
+    assert diag.get("mode_effective") == "market_regime_position_overlay_4state_candidate_v1"
+    assert diag.get("status") == "blocked"
     assert (
-        "candidate_mode_blocked_formal_mainline_default_market_regime_position_overlay_v1"
+        "candidate_mode_blocked_formal_mainline_no_synthetic_result"
         in str(diag.get("reason") or "")
     )
     assert formal_boundary.get("candidate_behavior_allowed") is False
     assert formal_boundary.get("candidate_mode_requested") == "market_regime_position_overlay_4state_candidate_v1"
     assert formal_boundary.get("candidate_mode_blocked") is True
-    assert formal_boundary.get("candidate_mode_safe_fallback") == "market_regime_position_overlay_v1"
+    assert formal_boundary.get("candidate_mode_blocked_output_policy") == "return_original_signals"
     assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.12) < 1e-9
-    assert row.get("market_regime_position_bucket_4_state") == "normal"
-    assert row.get("market_regime_position_cap_4_state") == 0.30
+    assert row == {}
 
 
 def test_rebalance_scheduler_successor_candidate_must_not_enter_formal_mainline_without_override() -> None:
@@ -712,19 +711,15 @@ def test_rebalance_scheduler_successor_candidate_must_not_enter_formal_mainline_
 
     row = ((diag.get("per_symbol") or {}).get("AAA") or {})
     assert diag.get("mode_requested") == "learning_intent_successor_v1"
-    assert diag.get("mode_effective") == "static_urgency_v1"
-    assert diag.get("apply_mode_effective") == "enforce"
-    assert diag.get("status") == "degraded"
+    assert diag.get("mode_effective") == "learning_intent_successor_v1"
+    assert diag.get("apply_mode_effective") == "shadow"
+    assert diag.get("status") == "blocked"
     assert (
-        "candidate_mode_blocked_formal_mainline_default_static_urgency_v1"
+        "candidate_mode_blocked_formal_mainline_no_synthetic_result"
         in str(diag.get("reason") or "")
     )
     assert diag.get("candidate_behavior_allowed") is False
     assert diag.get("candidate_mode_blocked") is True
-    assert diag.get("candidate_mode_safe_fallback") == "static_urgency_v1"
-    assert row.get("target_position_source") == "upstream_final_target_position_fallback"
-    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
-    # Formal mainline fallback must use static_urgency_v1 pacing against the
-    # upstream safe target. With policy_entry_score=0.1, static urgency floors
-    # to 0.2, so scheduled target = 0.16 * (0.5 * 0.2) = 0.016.
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.016) < 1e-9
+    assert diag.get("candidate_mode_blocked_output_policy") == "return_original_signals"
+    assert row == {}
+    assert out == signals

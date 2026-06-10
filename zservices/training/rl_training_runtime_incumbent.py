@@ -3,14 +3,13 @@
 文件名：rl_training_runtime_incumbent.py
 文件职责：
 - 承接 `rl_training_runtime.py` 中 incumbent 候选解析与 shadow reset policy helper；
-- 不改变 registry 优先级、fallback incumbent 查询、续训顺序、模型加载或 registry 写入语义。
+- 约束 registry current 优先级，阻止 research/formal 训练静默续训 historical fallback incumbent。
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-
 
 _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES = {
     "same_pool_paired_control",
@@ -75,8 +74,9 @@ def _evaluate_fallback_incumbent_continue_guard(
         return out
 
     if training_release_lane == "research_only":
-        out["status"] = "allowed_research_only"
-        out["reason"] = "research_only_lane_allows_historical_fallback_compare"
+        out["blocked"] = True
+        out["status"] = "blocked_research_only_lane"
+        out["reason"] = "research_only_lane_requires_registry_current_incumbent"
         return out
 
     if bool(diagnostic_only):

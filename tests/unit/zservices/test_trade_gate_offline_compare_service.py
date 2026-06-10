@@ -1,7 +1,7 @@
 """Regression: TradeGate offline compare should be robust and replayable.
 
 Guarantees:
-- If exact join days have empty signals but a prefix-latest join has signals, the report selects that join.
+- The default report only accepts exact workflow_id joins; date/prefix joins are explicit diagnostics.
 - The function writes SSOT report (OUT_LAST) when `write=True`.
 - Single-day evidence windows still produce a usable evaluation window.
 """
@@ -120,7 +120,7 @@ def _write_pre_exec_history(tmp: Path, *, as_of: str, wid: str) -> Path:
     return out
 
 
-def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path, monkeypatch) -> None:
+def test_trade_gate_offline_compare_uses_exact_workflow_join_only(tmp_path, monkeypatch) -> None:
     from zservices.trading import trade_gate_offline_compare_service as m
 
     # Patch output locations into tmp.
@@ -135,19 +135,13 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
     m.A_POST_SIGNAL_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
     m.B_PRE_EXEC_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Create two post-signal records for the same date and prefix:
-    # - exact match workflow has empty signals
-    # - prefix-latest workflow has 1 signal
+    # Create two post-signal records for the same date and prefix. The report
+    # must use the exact workflow_id pair and ignore the later prefix match.
     as_of = "2026-01-08"
     pre_wid = "daily_workflow_20260108_164313"
     post_exact = "daily_workflow_20260108_164313"
     post_latest = "daily_workflow_20260108_173000"
 
-    empty_csv = tmp_path / "empty.csv"
-    empty_csv.write_text(
-        "symbol,position_size,signal_strength,analysis_date\n",
-        encoding="utf-8",
-    )
     ok_csv = tmp_path / "ok.csv"
     pd.DataFrame(
         [
@@ -160,7 +154,7 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
         ]
     ).to_csv(ok_csv, index=False)
 
-    _write_post_signal_history(m.A_POST_SIGNAL_HISTORY_DIR, as_of=as_of, wid=post_exact, csv_path=str(empty_csv))
+    _write_post_signal_history(m.A_POST_SIGNAL_HISTORY_DIR, as_of=as_of, wid=post_exact, csv_path=str(ok_csv))
     _write_post_signal_history(m.A_POST_SIGNAL_HISTORY_DIR, as_of=as_of, wid=post_latest, csv_path=str(ok_csv))
     _write_pre_exec_history(m.B_PRE_EXEC_HISTORY_DIR, as_of=as_of, wid=pre_wid)
 
@@ -174,8 +168,8 @@ def test_trade_gate_offline_compare_prefers_prefix_latest_with_signals(tmp_path,
 
     assert report.get("inputs", {}).get("joined_days")
     joined = report["inputs"]["joined_days"][0]
-    assert joined.get("join_mode") == "prefix_latest"
-    assert joined.get("post_workflow_id") == post_latest
+    assert joined.get("join_mode") == "exact"
+    assert joined.get("post_workflow_id") is None
 
     ew = report.get("evaluation_window") or {}
     assert ew.get("end_date") == as_of

@@ -2010,7 +2010,7 @@ def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise(
     assert 'trading_policy_target_gross_exposure_cap' in reasons
     assert ((diag.get('effects') or {}).get('gross_exposure_capped_symbols') or []) == ['AAA', 'BBB', 'CCC']
     assert ((diag.get('effects') or {}).get('unclassified_override_reason_symbols') or []) == []
-    assert int(((diag.get('effects') or {}).get('unclassified_override_reason_count') or 0)) == 0
+    assert int((diag.get('effects') or {}).get('unclassified_override_reason_count') or 0) == 0
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
     assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
     assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
@@ -2149,7 +2149,7 @@ def test_policy_prefers_market_regime_4state_over_low_confidence_market_env() ->
     assert regime.get('bucket_4_state') == 'strong'
 
 
-def test_policy_keeps_behavior_gate_fallback_when_market_regime_4state_missing() -> None:
+def test_policy_keeps_behavior_gate_conservative_default_when_market_regime_4state_missing() -> None:
     policy_override = {
         'schema_version': 1,
         'policy_version': 'tp_policy_v1',
@@ -2188,7 +2188,7 @@ def test_policy_keeps_behavior_gate_fallback_when_market_regime_4state_missing()
     )
 
     assert params.risk_level == 'medium'
-    assert diag.get('risk_level_source') == 'market_env_behavior_gate_fallback'
+    assert diag.get('risk_level_source') == 'market_env_behavior_gate_conservative_default'
     gate = diag.get('market_env_behavior_gate') or {}
     assert gate.get('probability_top2_margin_scope') == 'direction_volatility_axis_combined'
 

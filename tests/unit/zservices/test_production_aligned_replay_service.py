@@ -419,6 +419,122 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
     assert str(generate_calls[0]["policy_config_override_source"]).endswith("policy_override.json")
 
 
+def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    snapshot_root = tmp_path / "snapshots"
+    generated_root = tmp_path / "generated"
+    runtime_dir = tmp_path / "runtime_data"
+    override_snapshot_path = tmp_path / "override" / "current_incumbents_snapshot.json"
+    override_registry_path = tmp_path / "override" / "trader_rl_incumbent_registry.json"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    trading_days = ["2026-01-05"]
+    for day in trading_days:
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+    _write_valid_account_snapshots(runtime_dir, trading_days)
+
+    override_snapshot = {
+        "generated_at": "2026-01-04T12:00:00+00:00",
+        "stock_selector": {
+            "status": "ok",
+            "version_id": "selector_demo",
+            "manifest_path": str((tmp_path / "selector_manifest.json").as_posix()),
+            "manifest_exists": True,
+            "model_paths": {"stable": str((tmp_path / "selector_model.bin").as_posix())},
+        },
+        "rl_incumbents": {
+            "status": "ok",
+            "updated_at_utc": "2026-01-04T12:00:00+00:00",
+            "by_trader": {
+                "stable": {
+                    "status": "ok",
+                    "artifact_id": "stable_rl_demo",
+                    "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                    "manifest_exists": True,
+                    "updated_at_utc": "2026-01-04T12:00:00+00:00",
+                    "as_of_date": "2026-01-04",
+                }
+            },
+        },
+        "facts_only": True,
+    }
+    override_registry = {
+        "updated_at_utc": "2026-01-04T12:00:00+00:00",
+        "incumbents": {
+            "stable": {
+                "artifact_id": "stable_rl_demo",
+                "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                "updated_at_utc": "2026-01-04T12:00:00+00:00",
+                "as_of_date": "2026-01-04",
+            }
+        },
+    }
+    (tmp_path / "selector_manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "selector_model.bin").write_text("demo", encoding="utf-8")
+    (tmp_path / "stable_rl_manifest.json").write_text("{}", encoding="utf-8")
+    override_snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    override_snapshot_path.write_text(json.dumps(override_snapshot, ensure_ascii=False), encoding="utf-8")
+    override_registry_path.write_text(json.dumps(override_registry, ensure_ascii=False), encoding="utf-8")
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str):
+            return SimpleNamespace(trading_days=list(trading_days), error_message=None)
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_build_current_incumbents_snapshot",
+        lambda trader_types: (_ for _ in ()).throw(AssertionError("should_use_override_snapshot")),
+    )
+    monkeypatch.setattr(svc, "_try_build_trading_plan_generation_config_from_ssot", lambda: svc.TradingPlanGenerationConfig())
+    monkeypatch.setattr(svc, "_validate_current_incumbents", lambda snapshot: [])
+    generate_calls: list[dict[str, Any]] = []
+
+    def _fake_generate_plan(**kwargs):
+        generate_calls.append(dict(kwargs))
+        out_dir = Path(str(kwargs["output_dir"]))
+        for trader_type in list(kwargs["trader_types"]):
+            _write_plan_file(out_dir.parent, out_dir.name, str(trader_type))
+
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate_plan)
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {}},
+    )
+    monkeypatch.setattr(svc, "RUNTIME_DIR", runtime_dir)
+    monkeypatch.setattr(svc, "LOCK_PATH", tmp_path / "locks" / "production_replay.lock")
+    monkeypatch.setattr(svc, "RUNTIME_STATUS_PATH", tmp_path / "runtime" / "status.json")
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "history")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default", "stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        snapshot_root=str(snapshot_root),
+        generated_plan_root_base=str(generated_root),
+        runtime_channel="research_compare",
+        current_incumbents_snapshot_override_path=str(override_snapshot_path),
+        trader_rl_serving_registry_override_path=str(override_registry_path),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "ok"
+    assert report["results"]["current_incumbents_snapshot_override"]["status"] == "loaded"
+    assert report["results"]["trader_rl_serving_registry_override"]["status"] == "loaded"
+    assert report["results"]["current_incumbents_snapshot"]["rl_incumbents"]["by_trader"]["stable"]["artifact_id"] == "stable_rl_demo"
+    assert generate_calls
+    cfg = generate_calls[0]["config"]
+    assert cfg is not None
+    assert str(cfg.trader_rl_serving_registry_path) == str(override_registry_path.as_posix())
+
+
 def test_production_aligned_replay_blocks_trading_policy_override_on_official_channel(tmp_path: Path) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -437,8 +553,36 @@ def test_production_aligned_replay_blocks_trading_policy_override_on_official_ch
     )
 
     assert report["status"] == "error"
-    assert report["reason"] == "invalid_trading_policy_override_request"
+    assert report["reason"] == "invalid_research_override_request"
     assert "official_runtime_channel_cannot_use_trading_policy_override_path" in str(report.get("error") or "")
+
+
+def test_production_aligned_replay_blocks_incumbent_overrides_on_official_channel(tmp_path: Path) -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    override_path = tmp_path / "current_incumbents_snapshot.json"
+    registry_path = tmp_path / "trader_rl_incumbent_registry.json"
+    override_path.write_text(
+        json.dumps({"stock_selector": {"status": "ok"}, "rl_incumbents": {"status": "ok"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    registry_path.write_text(json.dumps({"incumbents": {"stable": {"artifact_id": "demo"}}}, ensure_ascii=False), encoding="utf-8")
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trader_types=["default"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        runtime_channel="official",
+        current_incumbents_snapshot_override_path=str(override_path),
+        trader_rl_serving_registry_override_path=str(registry_path),
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "official_runtime_channel_cannot_use_current_incumbents_snapshot_override_path" in str(report.get("error") or "")
 
 
 def test_production_aligned_replay_rebuild_all_freezes_arbitration_weight_smoothing_for_off_lane(

@@ -44,13 +44,22 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(
         },
     )
 
-    rc = module.main(["--start-date", "2026-01-05", "--end-date", "2026-01-06"])
+    rc = module.main(
+        [
+            "--start-date",
+            "2026-01-05",
+            "--end-date",
+            "2026-01-06",
+            "--paper-trader-type",
+            "trend",
+        ]
+    )
     captured = capsys.readouterr().out
 
     assert rc == 0
     assert captured_kwargs["plan_root"] == "reports/trader_plans"
     assert captured_kwargs["round1_replay_mode"] == "rebuild_all_with_current_incumbents"
-    assert captured_kwargs["paper_trader_type"] == "default"
+    assert captured_kwargs["paper_trader_type"] == "trend"
     assert captured_kwargs["enable_opportunistic_research_candidate_a"] is False
     assert "build_held_action_replay_sandbox ok" in captured
     assert "trace_id demo_trace" in captured
@@ -77,6 +86,8 @@ def test_build_held_action_replay_sandbox_cli_can_enable_candidate_a(monkeypatch
             "2026-01-05",
             "--end-date",
             "2026-01-06",
+            "--paper-trader-type",
+            "opportunistic",
             "--enable-opportunistic-research-candidate-a",
         ]
     )

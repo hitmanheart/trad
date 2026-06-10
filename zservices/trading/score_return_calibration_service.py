@@ -550,9 +550,10 @@ def generate_score_return_calibration_report(
                 "note_human": "人话：为了让 60 天这类长周期不等现实时间，这里会额外选取一批“足够久远、能算出真实收益”的 window_end；同时保留最近窗口以保证短周期校准的新鲜度。",
             },
             "plan_root_resolution_policy": {
-                "mode": "prefer_governed_safe_history_plan_root_then_input_fallback",
+                "mode": "governed_safe_history_plan_root_only",
                 "allowed_history_roots": ["reports/trader_plans", "runtime_data/reset_archives/**/reports__trader_plans"],
-                "fallback_plan_root": str(plan_root).replace("\\", "/"),
+                "input_plan_root": str(plan_root).replace("\\", "/"),
+                "input_plan_root_ignored_for_governed": True,
                 "research_roots_excluded_from_governed": True,
             },
         },
@@ -627,7 +628,6 @@ def generate_score_return_calibration_report(
     plan_root_by_window_end: dict[str, str] = {}
     plan_root_resolution_counts: dict[str, int] = {
         "history_governed_safe": 0,
-        "input_fallback": 0,
         "missing": 0,
     }
 
@@ -635,7 +635,6 @@ def generate_score_return_calibration_report(
         candidates: list[str] = []
         for root_s in plan_roots_by_window_governed.get(str(window_end), []):
             _append_unique(candidates, root_s)
-        _append_unique(candidates, str(plan_root))
 
         empty_payload: tuple[dict[str, Any], str, str] | None = None
         for root_s in candidates:
@@ -643,7 +642,7 @@ def generate_score_return_calibration_report(
             payload = _load_json_dict(p)
             if payload is None:
                 continue
-            source = "history_governed_safe" if root_s in plan_roots_by_window_governed.get(str(window_end), []) else "input_fallback"
+            source = "history_governed_safe"
             if _extract_signals(payload):
                 return payload, _norm_path_str(root_s), source
             if empty_payload is None:

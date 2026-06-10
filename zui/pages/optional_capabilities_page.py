@@ -25,7 +25,7 @@ _STATUS_LABELS: dict[str, str] = {
     "registry_signature_mismatch": "签名不兼容",
     "registry_missing_artifact_id": "正式冠军缺少 artifact",
     "registry_formal_ineligible": "正式冠军不满足 formal 条件",
-    "fallback_best_eligible": "已回退到兼容 fallback",
+    "fallback_best_eligible": "历史兼容 incumbent（当前研究不应续训）",
     "no_incumbent_candidate": "没有 incumbent 候选",
     "missing_training_manifest": "缺少训练清单",
     "missing_registry_entry": "缺少 registry 条目",

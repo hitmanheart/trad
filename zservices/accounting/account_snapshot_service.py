@@ -580,10 +580,14 @@ class AccountSnapshotService:
         }
         raw_reasons = raw.get("reasons") if isinstance(raw.get("reasons"), list) else []
         seed_source = str(result.get("account_seed_source") or "").strip()
+        account_source = str(result.get("account_source") or "").strip()
+        purpose = str(raw.get("purpose") or "").strip()
         is_reset_seed = bool(
-            str(raw.get("purpose") or "") == "trading_account_reset_seed"
+            purpose in {"trading_account_reset_seed", "formal_account_epoch_initial_state"}
             or str(raw.get("run_id") or "").endswith("_seed_paper")
+            or str(raw.get("run_id") or "").endswith("_initial_account")
             or seed_source == "ssot(runtime_data/accounting/account_epoch.json)"
+            or account_source == "account_epoch_initial_state"
             or "paper_window_too_short_after_epoch_reset" in {str(item) for item in raw_reasons}
         )
         if is_reset_seed:

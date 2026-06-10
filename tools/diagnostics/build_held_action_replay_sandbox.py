@@ -35,7 +35,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-dates-per-root", type=int, default=120)
     parser.add_argument("--paper-horizon", type=int, default=120)
     parser.add_argument("--example-limit", type=int, default=20)
-    parser.add_argument("--paper-trader-type", default="default")
+    parser.add_argument("--paper-trader-type", required=True)
     parser.add_argument(
         "--enable-opportunistic-research-candidate-a",
         action="store_true",
@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         max_dates_per_root=int(args.max_dates_per_root),
         paper_horizon=int(args.paper_horizon),
         example_limit=int(args.example_limit),
-        paper_trader_type=str(args.paper_trader_type or "default"),
+        paper_trader_type=str(args.paper_trader_type or ""),
         enable_opportunistic_research_candidate_a=bool(
             args.enable_opportunistic_research_candidate_a
         ),

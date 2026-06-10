@@ -138,7 +138,8 @@ def _apply_inverse_vol_governance_to_signals(
     diag["total_exposure_before"] = float(total_base)
     diag["budget"] = float(budget)
 
-    # Step 2: inverse-vol weights if available; otherwise fallback to equal weights.
+    # Step 2: inverse-vol weights. Missing volatility evidence blocks governed artifacts
+    # instead of synthesizing equal-weight business results.
     raw_scores: dict[str, float] = {}
     missing_vol: list[str] = []
     for sym, tp2 in baseline.items():
@@ -152,6 +153,18 @@ def _apply_inverse_vol_governance_to_signals(
             continue
         raw_scores[sym] = float(tp2) / float(v)
 
+    diag["missing_vol_symbols"] = list(missing_vol)
+    diag["raw_inverse_vol_score_by_symbol"] = dict(raw_scores)
+    if missing_vol:
+        diag["status"] = "blocked"
+        diag["reason"] = "inverse_vol_evidence_missing_no_synthetic_weights"
+        diag["vol_mode"] = "blocked_missing_volatility"
+        diag["weights_by_symbol"] = {}
+        diag["final_target_position_by_symbol"] = {}
+        diag["total_exposure_after"] = 0.0
+        diag["symbol_count_after"] = 0
+        return {}, diag
+
     weights: dict[str, float] = {}
     if raw_scores and sum(raw_scores.values()) > 0:
         s = float(sum(raw_scores.values()))
@@ -159,15 +172,16 @@ def _apply_inverse_vol_governance_to_signals(
             weights[sym] = float(r) / s
         diag["vol_mode"] = "inverse_vol"
     else:
-        # Equal-weight fallback across baseline symbols.
-        n = int(len(baseline))
-        for sym in baseline:
-            weights[sym] = 1.0 / float(n)
-        diag["vol_mode"] = "equal_weight_fallback"
+        diag["status"] = "blocked"
+        diag["reason"] = "inverse_vol_evidence_missing_no_synthetic_weights"
+        diag["vol_mode"] = "blocked_missing_volatility"
+        diag["weights_by_symbol"] = {}
+        diag["final_target_position_by_symbol"] = {}
+        diag["total_exposure_after"] = 0.0
+        diag["symbol_count_after"] = 0
+        return {}, diag
 
-    diag["missing_vol_symbols"] = list(missing_vol)
     diag["weights_by_symbol"] = dict(weights)
-    diag["raw_inverse_vol_score_by_symbol"] = dict(raw_scores)
 
     # Step 3: allocate budget and enforce per-symbol caps with redistribution.
     remaining = float(budget)

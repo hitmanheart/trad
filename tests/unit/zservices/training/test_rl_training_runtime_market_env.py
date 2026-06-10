@@ -9,6 +9,32 @@ from __future__ import annotations
 import pandas as pd
 
 
+def test_predict_market_env_feature_row_does_not_call_rule_fallback_when_model_missing() -> None:
+    from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from zservices.training import rl_training_runtime_market_env as mod
+
+    class _Service:
+        _is_model_loaded = False
+
+        def is_model_trained(self) -> bool:
+            return False
+
+        def extract_market_features(self, *, index_data, timestamp):  # noqa: ANN001
+            _ = index_data, timestamp
+            return {"ok": 1.0}
+
+        def _fallback_prediction(self, _features):  # noqa: ANN001
+            raise AssertionError("rule fallback prediction must not be used for training features")
+
+    row = mod._predict_market_env_feature_row(
+        market_env_service=_Service(),
+        index_window=pd.DataFrame({"close": [100.0 + float(i) for i in range(20)]}),
+        timestamp=pd.Timestamp("2026-01-20").to_pydatetime(),
+    )
+
+    assert sorted(row) == sorted(str(name) for name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
+
+
 def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_facts(monkeypatch) -> None:
     from zservices.training import rl_training_runtime_market_env as mod
 

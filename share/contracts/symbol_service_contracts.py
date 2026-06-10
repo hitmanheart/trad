@@ -33,7 +33,6 @@ class SymbolServiceConfig:
     source: SymbolSource = SymbolSource.STOCK_POOL_MANAGER  # 数据源
     filter_st_stocks: bool = False  # 是否过滤ST股票
     config_manager: Any = None  # 配置管理器实例
-    allow_fallback_symbols: bool = False  # 是否允许测试/诊断使用占位符股票
 
 
 @dataclass

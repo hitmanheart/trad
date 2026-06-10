@@ -97,17 +97,17 @@ def _build_seed_paper_trading_payload(
 ) -> dict[str, Any]:
     return {
         "schema_version": 1,
-        "status": "partial_data",
-        "reasons": ["paper_window_too_short_after_epoch_reset"],
-        "run_id": f"{epoch_id}_seed_paper",
+        "status": "ok",
+        "reasons": [],
+        "run_id": f"{epoch_id}_initial_account",
         "window_end": str(reset_at),
         "generated_at": datetime.now(tz=ZoneInfo(timezone)).isoformat(timespec="seconds"),
-        "purpose": "trading_account_reset_seed",
+        "purpose": "formal_account_epoch_initial_state",
         "result": {
             "replay_available": False,
-            "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+            "account_source": "account_epoch_initial_state",
             "metrics": {
-                "reason": "paper_window_too_short_after_epoch_reset",
+                "reason": "new_formal_epoch_initial_state",
                 "portfolio_days": 1,
             },
             "portfolio_history": [

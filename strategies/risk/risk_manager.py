@@ -540,49 +540,43 @@ class RiskManager:
         except (AttributeError, TypeError):
             asset_params = {}
 
-        used_stop_loss_terminal_fallback = False
+        stop_loss_threshold: float | None = None
         try:
             stop_loss_raw = asset_params.get("stop_loss_threshold")
             if stop_loss_raw is None:
                 raw_config = self.config if isinstance(self.config, dict) else {}
                 stop_loss_raw = raw_config.get("stop_loss_threshold")
-                if stop_loss_raw is None:
-                    used_stop_loss_terminal_fallback = True
-                    stop_loss_raw = 0.06
-            stop_loss_threshold = float(stop_loss_raw)
+            if stop_loss_raw is not None:
+                stop_loss_threshold = float(stop_loss_raw)
         except (TypeError, ValueError, OverflowError):
-            used_stop_loss_terminal_fallback = True
-            stop_loss_threshold = 0.06
+            stop_loss_threshold = None
 
-        used_take_profit_terminal_fallback = False
+        take_profit_threshold: float | None = None
         try:
             take_profit_raw = asset_params.get("take_profit_threshold")
             if take_profit_raw is None:
                 raw_config = self.config if isinstance(self.config, dict) else {}
                 take_profit_raw = raw_config.get("take_profit_threshold")
-                if take_profit_raw is None:
-                    used_take_profit_terminal_fallback = True
-                    take_profit_raw = 0.15
-            take_profit_threshold = float(take_profit_raw)
+            if take_profit_raw is not None:
+                take_profit_threshold = float(take_profit_raw)
         except (TypeError, ValueError, OverflowError):
-            used_take_profit_terminal_fallback = True
-            take_profit_threshold = 0.15
+            take_profit_threshold = None
 
-        if used_stop_loss_terminal_fallback or used_take_profit_terminal_fallback:
+        if stop_loss_threshold is None or take_profit_threshold is None:
             self.logger.warning(
-                "止损止盈阈值缺失，已触发最终兜底默认值 asset_id=%s stop_loss_fallback=%s take_profit_fallback=%s",
+                "止损止盈阈值缺失或非法，缺失侧不触发动作 asset_id=%s stop_loss_missing=%s take_profit_missing=%s",
                 str(asset_id),
-                bool(used_stop_loss_terminal_fallback),
-                bool(used_take_profit_terminal_fallback),
+                stop_loss_threshold is None,
+                take_profit_threshold is None,
             )
 
-        if price_change <= -stop_loss_threshold:
+        if stop_loss_threshold is not None and price_change <= -stop_loss_threshold:
             self.logger.info(
                 f"资产 {asset_id} 触发止损: "
                 f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",
             )
             return "stop_loss", safe_current_price
-        if price_change >= take_profit_threshold:
+        if take_profit_threshold is not None and price_change >= take_profit_threshold:
             self.logger.info(
                 f"资产 {asset_id} 触发止盈: "
                 f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",

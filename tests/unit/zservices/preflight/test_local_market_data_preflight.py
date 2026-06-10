@@ -121,6 +121,25 @@ def test_ensure_local_stock_daily_covers_as_of_date_behind(monkeypatch, tmp_path
     assert exc.value.diag["status"] == "error"
 
 
+def test_ensure_local_stock_daily_covers_as_of_date_fails_on_empty_symbols(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from zservices.preflight.local_data_coverage_service import (
+        LocalMarketDataCoverageError,
+        ensure_local_stock_daily_covers_as_of_date,
+    )
+
+    with pytest.raises(LocalMarketDataCoverageError) as exc:
+        ensure_local_stock_daily_covers_as_of_date(
+            symbols=[],
+            as_of_date="2026-01-23",
+        )
+
+    assert "local_market_data_empty_symbols" in str(exc.value)
+    assert exc.value.diag["status"] == "error"
+    assert exc.value.diag["reason"] == "empty_symbols"
+
+
 def test_ensure_local_stock_daily_covers_trading_day_window_success(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -143,6 +162,34 @@ def test_ensure_local_stock_daily_covers_trading_day_window_success(monkeypatch,
     )
     assert diag["status"] == "success"
     assert diag["need_start_yyyymmdd"] == "20260121"
+
+
+def test_ensure_local_stock_daily_covers_trading_day_window_fails_on_empty_symbols(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
+
+    from config.path_manager import PathManager
+    from zservices.preflight.local_data_coverage_service import (
+        LocalMarketDataCoverageError,
+        ensure_local_stock_daily_covers_trading_day_window,
+    )
+
+    pm = PathManager()
+    data_dir = pm.get_data_dir()
+    _write_trading_calendar(data_dir, ["2026-01-21", "2026-01-22", "2026-01-23"])
+
+    with pytest.raises(LocalMarketDataCoverageError) as exc:
+        ensure_local_stock_daily_covers_trading_day_window(
+            symbols=[],
+            window_end="2026-01-23",
+            horizon_trading_days=3,
+        )
+
+    assert "local_market_data_empty_symbols" in str(exc.value)
+    assert exc.value.diag["status"] == "error"
+    assert exc.value.diag["reason"] == "empty_symbols"
 
 
 def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history(monkeypatch, tmp_path: Path) -> None:

@@ -67,6 +67,82 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
+def _extract_current_incumbents_snapshot(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(payload, dict) or not payload:
+        return None
+    if isinstance(payload.get("current_incumbents_snapshot"), dict):
+        return dict(payload.get("current_incumbents_snapshot") or {})
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    if isinstance(results.get("current_incumbents_snapshot"), dict):
+        return dict(results.get("current_incumbents_snapshot") or {})
+    if isinstance(payload.get("stock_selector"), dict) and isinstance(payload.get("rl_incumbents"), dict):
+        return dict(payload)
+    return None
+
+
+def _build_frozen_incumbent_registry_from_snapshot(
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    rl_incumbents = snapshot.get("rl_incumbents") if isinstance(snapshot.get("rl_incumbents"), dict) else {}
+    by_trader = rl_incumbents.get("by_trader") if isinstance(rl_incumbents.get("by_trader"), dict) else {}
+    incumbents: dict[str, Any] = {}
+    for trader_type, row in by_trader.items():
+        if not isinstance(row, dict):
+            continue
+        trader = str(trader_type or "").strip()
+        if not trader:
+            continue
+        artifact_id = str(row.get("artifact_id") or "").strip()
+        manifest_path = str(row.get("manifest_path") or "").strip()
+        if not artifact_id or not manifest_path:
+            continue
+        incumbents[trader] = {
+            "artifact_id": artifact_id,
+            "manifest_path": manifest_path,
+            "updated_at_utc": str(row.get("updated_at_utc") or ""),
+            "as_of_date": str(row.get("as_of_date") or ""),
+        }
+    return {
+        "updated_at_utc": str(rl_incumbents.get("updated_at_utc") or snapshot.get("generated_at") or _utc_now_iso()),
+        "incumbents": incumbents,
+        "facts_only": True,
+    }
+
+
+def _bootstrap_frozen_current_incumbents(
+    *,
+    sandbox_root: Path,
+    source_path: Path | None,
+) -> dict[str, Any]:
+    if source_path is None:
+        return {
+            "status": "not_requested",
+            "facts_only": True,
+        }
+    payload = _try_read_json_dict(source_path)
+    snapshot = _extract_current_incumbents_snapshot(payload)
+    if not isinstance(snapshot, dict) or not snapshot:
+        raise RuntimeError(f"bootstrap_current_incumbents_source_invalid:{source_path.as_posix()}")
+    registry_payload = _build_frozen_incumbent_registry_from_snapshot(snapshot)
+    registry_incumbents = registry_payload.get("incumbents") if isinstance(registry_payload.get("incumbents"), dict) else {}
+    if not registry_incumbents:
+        raise RuntimeError(f"bootstrap_current_incumbents_registry_empty:{source_path.as_posix()}")
+    frozen_dir = sandbox_root / "_frozen_incumbents"
+    snapshot_override_path = frozen_dir / "current_incumbents_snapshot.json"
+    rl_registry_override_path = frozen_dir / "trader_rl_incumbent_registry.json"
+    _safe_write_json(snapshot_override_path, snapshot)
+    _safe_write_json(rl_registry_override_path, registry_payload)
+    return {
+        "status": "ok",
+        "source_path": source_path.as_posix(),
+        "snapshot_override_path": snapshot_override_path.as_posix(),
+        "trader_rl_serving_registry_override_path": rl_registry_override_path.as_posix(),
+        "trader_count": int(len(registry_incumbents)),
+        "traders": sorted(str(item) for item in registry_incumbents.keys()),
+        "facts_only": True,
+    }
+
+
 def _plan_root_covers_days(*, plan_root: Path, required_days: list[str]) -> bool:
     required = [str(day).strip() for day in required_days if str(day).strip()]
     if not required:
@@ -1807,6 +1883,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="可选：复用外部已冻结 raw-intent 计划根目录，只替换当前 formal 下游链做同一份 raw 对比",
     )
     parser.add_argument(
+        "--bootstrap-current-incumbents-source",
+        default="",
+        help="可选：从已有 segment/report JSON 提取 current incumbents，并在新 sandbox 内冻结 override，避免读取 live runtime registry",
+    )
+    parser.add_argument(
         "--resume-mode",
         default="none",
         choices=["none", "compare_only", "continue_partial"],
@@ -1833,6 +1914,22 @@ def main(argv: list[str] | None = None) -> int:
     frozen_raw_root = Path(frozen_raw_root_text) if frozen_raw_root_text else None
     if frozen_raw_root is not None and not frozen_raw_root.exists():
         raise SystemExit(f"frozen_raw_root_not_found:{frozen_raw_root.as_posix()}")
+    bootstrap_current_incumbents_source_text = str(
+        args.bootstrap_current_incumbents_source or ""
+    ).strip()
+    bootstrap_current_incumbents_source = (
+        Path(bootstrap_current_incumbents_source_text)
+        if bootstrap_current_incumbents_source_text
+        else None
+    )
+    if (
+        bootstrap_current_incumbents_source is not None
+        and not bootstrap_current_incumbents_source.exists()
+    ):
+        raise SystemExit(
+            "bootstrap_current_incumbents_source_not_found:"
+            f"{bootstrap_current_incumbents_source.as_posix()}"
+        )
     trader_types = _split_csv(str(args.trader_types))
     if "default" not in trader_types:
         trader_types = ["default", *trader_types]
@@ -1865,6 +1962,10 @@ def main(argv: list[str] | None = None) -> int:
         "initial_cash": float(args.initial_cash),
         "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
     }
+    if bootstrap_current_incumbents_source is not None:
+        compare_identity["bootstrap_current_incumbents_source"] = (
+            bootstrap_current_incumbents_source.as_posix()
+        )
     resume_mode = str(args.resume_mode)
     fp_sha12 = _sha1_12(compare_identity)
     run_identity = {
@@ -1894,6 +1995,11 @@ def main(argv: list[str] | None = None) -> int:
                 "resume_mode": resume_mode,
                 "request_source": str(args.request_source),
                 "compare_fingerprint": str(fp_sha12),
+                "bootstrap_current_incumbents_source": (
+                    bootstrap_current_incumbents_source.as_posix()
+                    if bootstrap_current_incumbents_source is not None
+                    else ""
+                ),
             },
             "diagnostics": {
                 "lock_path": lock_path.as_posix(),
@@ -1927,6 +2033,11 @@ def main(argv: list[str] | None = None) -> int:
             "prepare_segment_execution_mode": str(args.prepare_segment_execution_mode),
             "request_source": str(args.request_source),
             "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+            "bootstrap_current_incumbents_source": (
+                bootstrap_current_incumbents_source.as_posix()
+                if bootstrap_current_incumbents_source is not None
+                else ""
+            ),
         },
         "facts_only": True,
     }
@@ -1938,6 +2049,10 @@ def main(argv: list[str] | None = None) -> int:
         round2_snapshot_root = sandbox_root / "round2" / "accounting" / "account_snapshot_history"
         round2_snapshot_root.parent.mkdir(parents=True, exist_ok=True)
         prepare_segment_execution_mode = str(args.prepare_segment_execution_mode).strip().lower()
+        frozen_current_incumbents = _bootstrap_frozen_current_incumbents(
+            sandbox_root=sandbox_root,
+            source_path=bootstrap_current_incumbents_source,
+        )
         continue_partial_resume = resume_mode == "continue_partial"
         if resume_mode == "compare_only":
             _persist_runtime_state(
@@ -2065,6 +2180,12 @@ def main(argv: list[str] | None = None) -> int:
                         "request_source": str(args.request_source),
                         "trace_id": f"{trace_id}__round1",
                         "alignment_mode": "formal-current",
+                        "current_incumbents_snapshot_override_path": str(
+                            frozen_current_incumbents.get("snapshot_override_path") or ""
+                        ),
+                        "trader_rl_serving_registry_override_path": str(
+                            frozen_current_incumbents.get("trader_rl_serving_registry_override_path") or ""
+                        ),
                     },
                 )
                 _ensure_replay_prepare_ready(report=round1, stage="round1")
@@ -2172,6 +2293,12 @@ def main(argv: list[str] | None = None) -> int:
                         "request_source": str(args.request_source),
                         "trace_id": f"{trace_id}__round2",
                         "alignment_mode": "formal-current",
+                        "current_incumbents_snapshot_override_path": str(
+                            frozen_current_incumbents.get("snapshot_override_path") or ""
+                        ),
+                        "trader_rl_serving_registry_override_path": str(
+                            frozen_current_incumbents.get("trader_rl_serving_registry_override_path") or ""
+                        ),
                     },
                 )
                 _ensure_replay_prepare_ready(report=round2, stage="round2")
@@ -2283,6 +2410,11 @@ def main(argv: list[str] | None = None) -> int:
                 "request_source": str(args.request_source),
                 "compare_fingerprint": str(fp_sha12),
                 "frozen_raw_root": frozen_raw_root.as_posix() if frozen_raw_root is not None else "",
+                "bootstrap_current_incumbents_source": (
+                    bootstrap_current_incumbents_source.as_posix()
+                    if bootstrap_current_incumbents_source is not None
+                    else ""
+                ),
             },
             "window": {
                 "calendar_trading_day_count": int(len(trading_days)),
@@ -2310,6 +2442,7 @@ def main(argv: list[str] | None = None) -> int:
                 "adapter_summary": adapter_summary,
                 "raw_root_source": raw_root_source,
                 "raw_root_validation": raw_root_validation,
+                "frozen_current_incumbents": frozen_current_incumbents,
                 "initial_account_snapshot_path": str(compare_result.get("initial_account_snapshot_path") or ""),
             },
             "formal": {

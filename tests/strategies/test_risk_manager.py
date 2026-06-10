@@ -33,8 +33,8 @@ def test_check_stop_loss_take_profit_preserves_current_price_on_bad_asset_params
     assert signal_price == 9.2
 
 
-def test_check_stop_loss_take_profit_uses_updated_defaults_when_config_missing() -> None:
-    rm = RiskManager(config={})
+def test_check_stop_loss_take_profit_holds_when_threshold_config_missing() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
 
     stop_signal, stop_price = rm.check_stop_loss_take_profit(
         asset_id="000001.SZ",
@@ -47,15 +47,14 @@ def test_check_stop_loss_take_profit_uses_updated_defaults_when_config_missing()
         current_price=11.5,
     )
 
-    assert stop_signal == "stop_loss"
+    assert stop_signal == "hold"
     assert stop_price == 9.39
-    assert take_signal == "take_profit"
+    assert take_signal == "hold"
     assert take_price == 11.5
 
 
-def test_check_stop_loss_take_profit_warns_when_terminal_fallback_is_used(caplog: pytest.LogCaptureFixture) -> None:
-    rm = RiskManager(config={})
-    rm.config = {}
+def test_check_stop_loss_take_profit_warns_when_thresholds_missing(caplog: pytest.LogCaptureFixture) -> None:
+    rm = RiskManager(config={"max_position_size": 0.2})
 
     with caplog.at_level("WARNING"):
         signal, _price = rm.check_stop_loss_take_profit(
@@ -64,8 +63,8 @@ def test_check_stop_loss_take_profit_warns_when_terminal_fallback_is_used(caplog
             current_price=9.39,
         )
 
-    assert signal == "stop_loss"
-    assert "止损止盈阈值缺失，已触发最终兜底默认值" in caplog.text
+    assert signal == "hold"
+    assert "止损止盈阈值缺失或非法，缺失侧不触发动作" in caplog.text
 
 
 def test_size_positions_falls_back_to_normalized_original_targets_when_adjustment_errors() -> None:

@@ -412,7 +412,7 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
     assert sched.get("mode_requested") == "static_urgency_v1"
     assert sched.get("mode_effective") == "static_urgency_v1"
     assert sched.get("apply_mode_effective") == "enforce"
-    assert row.get("local_urgency_source") == "static_urgency_v1_fallback"
+    assert row.get("local_urgency_source") == "static_urgency_v1_baseline"
     assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.1) < 1e-9
     assert len(orders) == 1
     assert orders[0]["symbol"] == "000001.SZ"

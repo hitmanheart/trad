@@ -16,11 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from zservices.accounting.seat_ledger_service import (
-    LEGACY_UNASSIGNED_SEAT,
-    SeatLedgerPaths,
-    SeatLedgerService,
-)
+from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedgerService
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
@@ -92,9 +88,11 @@ def _normalize_trace_id(trace_id: str | None) -> str:
 
 
 def _normalize_paper_trader_type(*, paper_trader_type: str | None, trader_types: list[str]) -> str:
-    trader = str(paper_trader_type or "default").strip().lower()
+    trader = str(paper_trader_type or "").strip().lower()
     if not trader:
-        trader = "default"
+        raise ValueError("paper_trader_type_required_for_held_action_replay")
+    if trader == "default":
+        raise ValueError("paper_trader_type_default_not_allowed_for_held_action_replay")
     allowed = {str(item).strip().lower() for item in trader_types if str(item).strip()}
     if trader not in allowed:
         raise ValueError(
@@ -203,7 +201,7 @@ def _list_formal_named_seats() -> list[str]:
 def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, float], dict[str, Any]]:
     formal_seats = _list_formal_named_seats()
     if not formal_seats:
-        return {}, {}
+        raise RuntimeError("formal_named_seats_missing_for_held_action_replay")
 
     normalized_cash = float(max(0.0, float(total_cash)))
     if normalized_cash <= 0.0:
@@ -217,12 +215,9 @@ def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, f
             },
         )
 
-    try:
-        from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
+    from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
 
-        seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
-    except (ImportError, OSError, TypeError, ValueError, AttributeError):
-        seat_cash_by_id, evidence = {}, {}
+    seat_cash_by_id, evidence = _build_reset_formal_seat_cash_seed(total_value=normalized_cash)
 
     if seat_cash_by_id:
         normalized = {
@@ -235,28 +230,18 @@ def _build_formal_named_seat_cash_map(*, total_cash: float) -> tuple[dict[str, f
         evidence_out["seed_total_cash"] = float(normalized_cash)
         return normalized, evidence_out
 
-    per_seat_cash = float(normalized_cash) / float(len(formal_seats))
-    return (
-        {seat_id: float(per_seat_cash) for seat_id in formal_seats},
-        {
-            "source": "held_action_replay_named_seat_cash_seed",
-            "mode": "equal_cash_fallback_v1",
-            "trader_types": list(formal_seats),
-            "seed_total_cash": float(normalized_cash),
-            "per_seat_cash": float(per_seat_cash),
-        },
-    )
+    raise RuntimeError("formal_named_seat_cash_seed_missing_for_held_action_replay")
 
 
 def _resolve_snapshot_owner_trader(*, owner_trader: str, formal_seats: set[str]) -> tuple[str, str]:
     owner = str(owner_trader or "").strip()
     if not owner:
-        return LEGACY_UNASSIGNED_SEAT, "missing_owner_fallback_to_legacy_unassigned"
+        raise ValueError("held_action_replay_owner_trader_missing")
     if owner == "default":
-        return LEGACY_UNASSIGNED_SEAT, "default_owner_fallback_to_legacy_unassigned"
+        raise ValueError("held_action_replay_owner_trader_default_not_allowed")
     if owner in formal_seats:
         return owner, "named_seat_owner"
-    return owner, "passthrough_custom_owner"
+    raise ValueError(f"held_action_replay_owner_trader_not_formal_named_seat:{owner}")
 
 
 def _build_remaining_purchase_lots_by_date(
@@ -363,12 +348,9 @@ def build_isolated_account_snapshots_from_portfolio_history(
             seat_cash_by_id = {seat_id: 0.0 for seat_id in formal_seats}
             seat_cash_by_id[str(resolved_owner_trader)] = float(max(0.0, cash))
             seat_cash_mode = "single_named_owner_full_cash_v1"
-        elif formal_seat_cash_by_id:
+        else:
             seat_cash_by_id = dict(formal_seat_cash_by_id)
             seat_cash_mode = "formal_named_seed_from_cash_v1"
-        else:
-            seat_cash_by_id = {str(resolved_owner_trader): float(max(0.0, cash))}
-            seat_cash_mode = "owner_full_cash_fallback_v1"
         seat_reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
         seat_deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
         positions_raw = row.get("positions") if isinstance(row.get("positions"), dict) else {}
@@ -499,20 +481,20 @@ def run_held_action_replay_sandbox(
     max_dates_per_root: int = 120,
     paper_horizon: int = 120,
     example_limit: int = 20,
-    paper_trader_type: str = "default",
+    paper_trader_type: str = "",
     enable_opportunistic_research_candidate_a: bool = False,
     trace_id: str | None = None,
 ) -> dict[str, Any]:
     normalized_trace_id = _normalize_trace_id(trace_id)
     trader_types_resolved = _normalize_trader_types(trader_types)
-    paper_trader_type_resolved = _normalize_paper_trader_type(
-        paper_trader_type=paper_trader_type,
-        trader_types=trader_types_resolved,
-    )
     round1_replay_mode_resolved = _normalize_round1_replay_mode(round1_replay_mode)
     runtime_input_root_path = Path(runtime_input_root)
     sandbox_root = Path(sandbox_root_base) / normalized_trace_id
     _validate_held_action_replay_sandbox_root(sandbox_root)
+    paper_trader_type_resolved = _normalize_paper_trader_type(
+        paper_trader_type=paper_trader_type,
+        trader_types=trader_types_resolved,
+    )
     sandbox_root.mkdir(parents=True, exist_ok=True)
 
     round1_dir = sandbox_root / "round1"

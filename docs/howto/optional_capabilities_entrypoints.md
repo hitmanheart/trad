@@ -253,9 +253,9 @@
     - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee`、`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean`，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
     - 人话：先挡掉“扣费后仍明显亏、成交率太差、lot size 卡单太重、holding 还没对齐”的 trial，再谈后续 confirm 或 challenger
   - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna 的 research-only 覆盖项；默认会把 `action_space_family / observation_schema_version / env_family` 对齐到正式训练口径，避免研究链无意退回旧 bucketed 分支
-  - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名查 incumbent；若 metadata / manifest 里看到：
+  - 当前 runner 会先把正式 `trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按正式 registry current 对齐 incumbent；若 metadata / manifest 里看到历史产物：
     - `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`
-    - 人话：正式冠军是存在的，但和本轮训练签名不兼容，所以这次研究自动退回“兼容 fallback incumbent”做对照，不应误读成“正式冠军丢了”
+    - 人话：正式冠军是存在的，但和本轮训练签名不兼容。当前研究链不再默认允许用兼容 fallback incumbent 续训；应修签名/registry 对齐，或显式关闭 incumbent continue 走 scratch。只有 diagnostic-only 历史复核可读取这类旧证据，不能当成正式研究结论。
   - 重要边界补充：
     - `research-only` RL Optuna 只负责找“更值得正式重训/挑战冠军”的候选参数，不直接产出可替换 current 的正式冠军
     - 当前 Optuna trial 不会在内部自动消费 `formal_repeat_runs`；因此 `cross_seed=stable/unstable/insufficient_runs` 这类结论，仍应优先在后续 confirm / challenger 阶段确认
@@ -269,7 +269,7 @@
     - 若想从“Optuna batch 完成”自动衔接到“scheduler_iofast 空闲后启动 formal challenger”，可跑：`python tools/watch_rl_optuna_batch_to_challenger.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json`
     - 该 watcher 会主动扫描 `docker compose exec scheduler_iofast` 的冲突训练进程，因此默认应在宿主机工作区运行；若运行环境缺少 `docker` 二进制，脚本会返回 `scan_failed`，而不是误判容器空闲
     - 若 formal challenger 是后台启动，想自动等它完成并自动命中真正 final 的 `4-trader formal batch`，可跑：`python tools/watch_rl_periodic_scratch_challenger_finish.py --report-path runtime_data/tmp/rl_periodic_scratch_challenger/<report>.json`；若不传 `--report-path`，默认读取 `runtime_data/tmp/rl_periodic_scratch_challenger_last.json`
-    - 2026-06-04 起，formal / promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`
+    - 2026-06-10 起，formal / research promotion-oriented 训练链若发现自己不是接着 registry current，而是试图偷偷使用 `fallback_best_eligible` 续训，会直接失败并在 manifest 里留痕 `fallback_incumbent_guard`；diagnostic-only 历史对照仍可只读保留。
   - 外挂能力看板 / 最新 summary 现在会额外展示：
     - `incumbent_alignment.status`
     - `incumbent_alignment.incumbent_candidate_source`

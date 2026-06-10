@@ -2768,7 +2768,7 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     assert str(source) == "none"
 
 
-def test_evaluate_fallback_incumbent_continue_guard_allows_research_only_lane() -> None:
+def test_evaluate_fallback_incumbent_continue_guard_blocks_research_only_lane() -> None:
     guard = _evaluate_fallback_incumbent_continue_guard(
         meta={
             "schedule_mode": "formal",
@@ -2780,9 +2780,9 @@ def test_evaluate_fallback_incumbent_continue_guard_allows_research_only_lane() 
     )
 
     assert bool(guard.get("applicable")) is True
-    assert bool(guard.get("blocked")) is False
-    assert str(guard.get("status") or "") == "allowed_research_only"
-    assert str(guard.get("reason") or "") == "research_only_lane_allows_historical_fallback_compare"
+    assert bool(guard.get("blocked")) is True
+    assert str(guard.get("status") or "") == "blocked_research_only_lane"
+    assert str(guard.get("reason") or "") == "research_only_lane_requires_registry_current_incumbent"
 
 
 def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp_path: Path) -> None:

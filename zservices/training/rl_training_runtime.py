@@ -102,8 +102,8 @@ from zservices.training.rl_training_runtime_data import (
     _load_universe_symbols_from_stock_pool,  # noqa: F401
     _pick_symbols_with_data,
     _prune_rl_training_prepared_cache_dir,  # noqa: F401
-    _resolve_symbol_daily_dir,  # noqa: F401
     _resolve_selection_artifact_path,
+    _resolve_symbol_daily_dir,  # noqa: F401
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
 )
@@ -153,8 +153,8 @@ from zservices.training.rl_training_runtime_finalization import (
     _write_training_run_manifest as _finalization_write_training_run_manifest,
 )
 from zservices.training.rl_training_runtime_incumbent import (
-    _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
+    _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
     _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
@@ -168,12 +168,12 @@ from zservices.training.rl_training_runtime_market_env import (
     _resolve_fine_market_env_feature_frame as _market_env_resolve_fine_market_env_feature_frame,
 )
 from zservices.training.rl_training_runtime_metadata import (
-    _apply_reward_candidate_pack_overrides as _metadata_apply_reward_candidate_pack_overrides,
     _apply_algo_overrides as _metadata_apply_algo_overrides,
     _apply_completed_manifest_metadata,
     _apply_completed_vector_runtime_timing_metadata,
     _apply_observation_profile_effective_metadata as _metadata_apply_observation_profile_effective_metadata,
     _apply_optimization_context_metadata,
+    _apply_reward_candidate_pack_overrides as _metadata_apply_reward_candidate_pack_overrides,
     _apply_serving_model_snapshots_metadata,
     _assert_formal_schedule_does_not_use_legacy_env_family as _metadata_assert_formal_schedule_does_not_use_legacy_env_family,
     _attach_cyq_features_to_fine_map as _metadata_attach_cyq_features_to_fine_map,
@@ -5103,7 +5103,7 @@ def run_scheduled_trader_rl_training_job(
                     raise RuntimeError(
                         "formal_fallback_incumbent_continue_blocked:"
                         f" trader={tt}; source={incumbent_source}; "
-                        "formal promotion-oriented lanes must continue from current registry incumbent "
+                        "formal/research promotion-oriented lanes must continue from current registry incumbent "
                         "or run scratch/disable incumbent continue explicitly"
                     )
                 training_mode = "self_bootstrap_continue"

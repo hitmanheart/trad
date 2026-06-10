@@ -414,8 +414,8 @@ def generate_paper_trading_last_report(
             present_days = int(max(0, expected_days - missing_cnt))
             universe_before_replay = svc._dedup_keep_order([s for s in uni_syms_before_replay if s])
 
-            out["status"] = "partial_data"
-            out["reasons"].append("paper_window_too_short_after_epoch_reset")
+            out["status"] = "ok"
+            out["purpose"] = "formal_account_epoch_initial_state"
             out["window_start"] = str(days2[0])
             out["window_end"] = str(days2[-1])
             out["missing_days"] = list(missing_days_before_replay)
@@ -441,11 +441,11 @@ def generate_paper_trading_last_report(
             out["result"] = {
                 "metrics": {
                     "success": False,
-                    "reason": "paper_window_too_short_after_epoch_reset",
+                    "reason": "new_formal_epoch_initial_state",
                 },
                 "metrics_basic": {
                     "success": False,
-                    "reason": "paper_window_too_short_after_epoch_reset",
+                    "reason": "new_formal_epoch_initial_state",
                 },
                 "metrics_periodic": {
                     "success": False,
@@ -456,7 +456,7 @@ def generate_paper_trading_last_report(
                 "order_history": [],
                 "facts_only": True,
                 "replay_available": False,
-                "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+                "account_source": "account_epoch_initial_state",
             }
             if write:
                 svc._cleanup_paper_history(retention_days=int(retention_days))

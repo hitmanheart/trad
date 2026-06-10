@@ -58,14 +58,14 @@ def test_generate_buy_path_compression_trace(tmp_path: Path) -> None:
                         "current_position": 0.02,
                         "desired_delta_position": 0.06,
                         "scheduled_target_today": 0.05,
-                        "target_position_source": "upstream_final_target_position_fallback",
+                        "target_position_source": "upstream_final_target_position",
                         "local_urgency_source": "learning_intent_successor_v1",
                     },
                     "BBB.SZ": {
                         "current_position": 0.00,
                         "desired_delta_position": 0.10,
                         "scheduled_target_today": 0.10,
-                        "target_position_source": "upstream_final_target_position_fallback",
+                        "target_position_source": "upstream_final_target_position",
                         "local_urgency_source": "learning_intent_successor_v1",
                     },
                 }

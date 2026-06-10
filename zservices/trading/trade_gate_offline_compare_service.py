@@ -244,6 +244,12 @@ def _join_days_internal(
     allow_date_fallback: bool,
     allow_prefix_latest: bool = False,
 ) -> tuple[list[JoinedDay], dict[str, Any]]:
+    # Research/offline evidence must preserve production workflow identity.
+    # Date-only or prefix-latest joins can pair different workflow runs and are
+    # therefore retired even if an old caller still passes the legacy flags.
+    allow_date_fallback = False
+    allow_prefix_latest = False
+
     def _dedup_keep_order(items: list[str]) -> list[str]:
         return list(dict.fromkeys(items))
 
@@ -433,7 +439,7 @@ def _join_days_internal(
 
 
 def join_days(*, window_days: int) -> list[JoinedDay]:
-    joined, _stats = _join_days_internal(window_days=window_days, allow_date_fallback=True)
+    joined, _stats = _join_days_internal(window_days=window_days, allow_date_fallback=False)
     return joined
 
 
@@ -533,8 +539,8 @@ def generate_trade_gate_offline_compare_report(
     # must NOT change production behavior; failures should be recorded as SSOT.
     days, join_stats = _join_days_internal(
         window_days=0,
-        allow_date_fallback=True,
-        allow_prefix_latest=True,
+        allow_date_fallback=False,
+        allow_prefix_latest=False,
     )  # filter later by window_mode
 
     if window_mode == "calendar_month_last_full":

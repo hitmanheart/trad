@@ -78,7 +78,7 @@ def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_
     assert seat_ledger["seats"]["trend"]["positions"]["000002.SZ"]["purchase_lots"][0]["buy_date"] == "2026-01-06"
 
 
-def test_build_isolated_account_snapshots_from_portfolio_history_seeds_named_seats_for_default_owner(
+def test_build_isolated_account_snapshots_from_portfolio_history_rejects_default_owner(
     tmp_path: Path,
 ) -> None:
     from zservices.trading.held_action_replay_sandbox_service import (
@@ -86,40 +86,22 @@ def test_build_isolated_account_snapshots_from_portfolio_history_seeds_named_sea
     )
 
     snapshot_root = tmp_path / "sandbox" / "accounting" / "account_snapshot_history"
-    out = build_isolated_account_snapshots_from_portfolio_history(
-        portfolio_history=[
-            {
-                "date": "2026-01-05",
-                "portfolio_value": 100000.0,
-                "cash": 85000.0,
-                "positions": {"000001.SZ": 1000.0},
-            }
-        ],
-        order_history=[],
-        snapshot_root=snapshot_root,
-        trace_id="demo_trace_default",
-        paper_payload_path="runtime_data/demo/paper_trading_last.json",
-        owner_trader="default",
-    )
-
-    assert out["status"] == "ok"
-    latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    seat_cash_by_id = latest.get("seat_cash_by_id") or {}
-    assert set(seat_cash_by_id.keys()) >= {"stable", "trend", "opportunistic", "explorer"}
-    assert "default" not in seat_cash_by_id
-    holding = latest["positions"]["000001.SZ"]["seat_holdings"][0]
-    assert holding["seat_id"] == "legacy_unassigned"
-    assert latest["evidence"]["snapshot_owner_mode"] == "default_owner_fallback_to_legacy_unassigned"
-    seat_ledger = json.loads(
-        (snapshot_root.parent / "seat_ledger_history" / "2026-01-05_seat_ledger.json").read_text(encoding="utf-8")
-    )
-    assert set((seat_ledger.get("seats") or {}).keys()) >= {
-        "stable",
-        "trend",
-        "opportunistic",
-        "explorer",
-        "legacy_unassigned",
-    }
+    with pytest.raises(ValueError, match="held_action_replay_owner_trader_default_not_allowed"):
+        build_isolated_account_snapshots_from_portfolio_history(
+            portfolio_history=[
+                {
+                    "date": "2026-01-05",
+                    "portfolio_value": 100000.0,
+                    "cash": 85000.0,
+                    "positions": {"000001.SZ": 1000.0},
+                }
+            ],
+            order_history=[],
+            snapshot_root=snapshot_root,
+            trace_id="demo_trace_default",
+            paper_payload_path="runtime_data/demo/paper_trading_last.json",
+            owner_trader="default",
+        )
 
 
 def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, monkeypatch) -> None:
@@ -296,6 +278,7 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, m
         end_date="2026-01-06",
         sandbox_root_base=str(tmp_path / "sandbox"),
         trace_id="trace_demo",
+        paper_trader_type="opportunistic",
         enable_opportunistic_research_candidate_a=True,
     )
 

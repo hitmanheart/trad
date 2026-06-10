@@ -455,7 +455,7 @@ def test_build_account_config_from_paper_trading_augments_seat_holdings_from_led
     assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0
 
 
-def test_build_account_config_from_epoch_cold_start_partial_paper(
+def test_build_account_config_from_epoch_initial_account_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -479,13 +479,14 @@ def test_build_account_config_from_epoch_cold_start_partial_paper(
     (runtime_dir / "paper_trading_last.json").write_text(
         json.dumps(
             {
-                "run_id": "paper_cold_start",
-                "status": "partial_data",
-                "reasons": ["paper_window_too_short_after_epoch_reset"],
+                "run_id": "trading_reset_demo_initial_account",
+                "status": "ok",
+                "purpose": "formal_account_epoch_initial_state",
+                "reasons": [],
                 "window_end": "2026-04-17",
                 "result": {
                     "replay_available": False,
-                    "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+                    "account_source": "account_epoch_initial_state",
                     "portfolio_history": [
                         {
                             "date": "2026-04-17",
@@ -515,7 +516,7 @@ def test_build_account_config_from_epoch_cold_start_partial_paper(
     assert account_config["positions"] == {}
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert snap_last["status"] == "ok"
-    assert snap_last["evidence"]["paper_trading_status"] == "partial_data"
+    assert snap_last["evidence"]["paper_trading_status"] == "ok"
     assert snap_last["seat_cash_by_id"] == {
         "stable": 45000.0,
         "trend": 45000.0,
@@ -559,13 +560,14 @@ def test_epoch_cold_start_seed_expires_after_reset_day(
     (runtime_dir / "paper_trading_last.json").write_text(
         json.dumps(
             {
-                "run_id": "paper_cold_start",
-                "status": "partial_data",
-                "reasons": ["paper_window_too_short_after_epoch_reset"],
+                "run_id": "trading_reset_demo_initial_account",
+                "status": "ok",
+                "purpose": "formal_account_epoch_initial_state",
+                "reasons": [],
                 "window_end": "2026-04-17",
                 "result": {
                     "replay_available": False,
-                    "account_seed_source": "ssot(runtime_data/accounting/account_epoch.json)",
+                    "account_source": "account_epoch_initial_state",
                     "portfolio_history": [
                         {
                             "date": "2026-04-17",

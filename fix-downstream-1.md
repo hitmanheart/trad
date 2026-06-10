@@ -190,6 +190,23 @@
   - 因此：
     - 后续 compare 必须优先保证 `offline_eval / arbitration_weights` 走隔离 runtime；
     - 未来 `window_end > as_of_date` 的权重/评估不得再被历史 replay 当成有效证据。
+- 当前新增根因线索（2026-06-10）：
+  - 仅把 compare 输出目录切到新 `sandbox_root` 仍然不够；旧实现下，`rebuild_all_with_current_incumbents` 还会继续硬读 live：
+    - `runtime_data/trader_rl_incumbent_registry.json`
+    - 以及 current incumbents 里的 live selector / RL snapshot
+  - 当别的训练或长任务把全局 incumbent registry 改空、改旧或改到别的实验态时，即使 compare 自己写的是隔离目录，也会在 prepare 阶段失败或误读“今天的 incumbent”。
+  - 当前已落地的修法是：
+    - `production_aligned_replay_service` 支持 research-only 的
+      - `current_incumbents_snapshot_override_path`
+      - `trader_rl_serving_registry_override_path`
+    - `tools/run_raw_intent_vs_formal_long_window_compare.py` 支持从已有成功 `segment/report` 提取 current incumbents，并在**新 sandbox** 内冻结：
+      - `_frozen_incumbents/current_incumbents_snapshot.json`
+      - `_frozen_incumbents/trader_rl_incumbent_registry.json`
+  - 当前正式读法：
+    - 研究 compare 若目标是“避免与其他进程互相污染”，必须同时做到两件事：
+      - 输出目录隔离；
+      - incumbents / RL serving registry 冻结隔离
+    - 只做前者，不足以保证 `runtime-isolated compare` 真的隔离。
 - 当前默认研究窗口也应随之收口：
   - 业务主判断优先使用“最近 2 年”；
   - 更早历史只在回答某个特定压力问题时再定向补充；

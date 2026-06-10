@@ -197,7 +197,7 @@ def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_
         "`diagnostic_only`",
         "`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`",
         "`apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费“上游已治理后的安全 target_position`",
-        "`target_position_source` 当前固定读成 `upstream_final_target_position_fallback`",
+        "`target_position_source` 当前固定读成 `upstream_final_target_position`",
     ]
     for snippet in required_snippets:
         assert snippet in doc

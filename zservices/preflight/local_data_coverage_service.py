@@ -663,8 +663,12 @@ def ensure_local_stock_daily_covers_as_of_date(
     syms = out[: int(sample_limit)]
 
     if not syms:
-        syms = ["000001.SZ"]
-        diag["symbol_fallback"] = "sentinel(000001.SZ)"
+        diag["status"] = "error"
+        diag["reason"] = "empty_symbols"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_empty_symbols: no symbols supplied for coverage preflight",
+            diag=diag,
+        )
 
     missing: list[str] = []
     behind: list[dict[str, Any]] = []
@@ -796,8 +800,12 @@ def ensure_local_stock_daily_covers_trading_day_window(
     syms = out[: int(sample_limit)]
 
     if not syms:
-        syms = ["000001.SZ"]
-        diag["symbol_fallback"] = "sentinel(000001.SZ)"
+        diag["status"] = "error"
+        diag["reason"] = "empty_symbols"
+        raise LocalMarketDataCoverageError(
+            "local_market_data_empty_symbols: no symbols supplied for coverage preflight",
+            diag=diag,
+        )
 
     # Optional cache: safe only when the symbols set and window params match.
     symbols_key = "|".join(syms)

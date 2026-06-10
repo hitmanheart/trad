@@ -30,10 +30,9 @@ def test_load_latest_stock_basic_snapshot_rejects_future_snapshot_by_default(tmp
     assert df.empty
     assert diag["status"] == "missing"
     assert diag["fallback_used"] is False
-    assert diag["allow_future_fallback"] is False
 
 
-def test_load_latest_stock_basic_snapshot_allows_explicit_research_future_fallback(tmp_path: Path) -> None:
+def test_load_latest_stock_basic_snapshot_never_uses_future_snapshot(tmp_path: Path) -> None:
     basic_dir = tmp_path / "stock" / "basic"
     _write_basic(
         basic_dir / "stock_basic_20260321.csv",
@@ -43,16 +42,12 @@ def test_load_latest_stock_basic_snapshot_allows_explicit_research_future_fallba
     df, diag = load_latest_stock_basic_snapshot(
         as_of_yyyymmdd="20260320",
         basic_dir=basic_dir,
-        allow_future_fallback=True,
     )
 
-    assert not df.empty
-    assert diag["status"] == "ok"
-    assert diag["fallback_used"] is True
-    assert diag["allow_future_fallback"] is True
-    assert diag["snapshot_relation"] == "future_fallback"
-    assert diag["snapshot_yyyymmdd"] == "20260321"
-    assert df.iloc[0]["industry"] == "银行"
+    assert df.empty
+    assert diag["status"] == "missing"
+    assert diag["fallback_used"] is False
+    assert diag["fallback_reason"] == ""
 
 
 def test_normalize_industry_name_maps_empty_tokens_to_unknown() -> None:

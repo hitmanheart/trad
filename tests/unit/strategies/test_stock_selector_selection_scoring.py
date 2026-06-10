@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from strategies.stock_selector import StockSelector
 
@@ -82,15 +83,27 @@ def test_select_stocks_fail_fast_when_formal_lgbm_unavailable_by_default(
         [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
     ).set_index("symbol")
 
-    import pytest
-
     with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
         selector.select_stocks(market_data, trader_type="stable")
 
     assert selector.performance_stats["error_count"] == 1
 
 
-def test_select_stocks_marks_legacy_degraded_runtime_path_only_when_explicitly_allowed(
+def test_select_stocks_fail_fast_when_formal_stock_pool_missing() -> None:
+    selector = StockSelector({"lgbm_ranker_enabled": True})
+    market_data = pd.DataFrame(
+        [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
+    ).set_index("symbol")
+
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable:stock_pool_missing"):
+        selector.select_stocks(market_data, trader_type="stable")
+
+    diag = selector._pending_diagnostics or {}
+    assert diag.get("formal_lgbm_unavailable_reason") == "stock_pool_missing"
+    assert selector.performance_stats["error_count"] == 1
+
+
+def test_select_stocks_rejects_legacy_degraded_runtime_path_even_when_old_flag_is_present(
     monkeypatch,
 ) -> None:
     selector = StockSelector(
@@ -104,33 +117,18 @@ def test_select_stocks_marks_legacy_degraded_runtime_path_only_when_explicitly_a
         lambda *args, **kwargs: None,
     )
 
-    def _fake_select(
-        self: StockSelector,
-        market_env: pd.DataFrame,
-        trace_id: str | None = None,
-    ) -> list[str]:
-        _ = market_env
-        _ = trace_id
-        self._pending_scores = [1.0]
-        self._pending_diagnostics = {"mode": "traditional", "selection_kind": "stable"}
-        return ["000001.SZ"]
-
-    monkeypatch.setattr(StockSelector, "_select_stable_stocks", _fake_select)
-
     market_data = pd.DataFrame(
         [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
     ).set_index("symbol")
 
-    selected = selector.select_stocks(market_data, trader_type="stable")
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
+        selector.select_stocks(market_data, trader_type="stable")
 
-    assert selected == ["000001.SZ"]
-    last = selector.get_last_selection_payload() or {}
-    diag = last.get("diagnostics") or {}
-    assert diag.get("selector_runtime_path") == "legacy_traditional_fallback_lane"
-    assert diag.get("legacy_fallback_active") is True
-    assert diag.get("legacy_fallback_reason") == "lgbm_ranker_unavailable_or_failed"
-    assert diag.get("legacy_runtime_path_status") == "legacy_lane_degraded_formal_primary_unavailable"
-    assert diag.get("legacy_fallback_fundamental_contract_mode") == "daily_basic_only"
+    diag = selector._pending_diagnostics or {}
+    assert diag.get("selector_runtime_path") == "formal_lgbm_ranker_primary_unavailable"
+    assert diag.get("formal_lgbm_unavailable_blocked") is True
+    assert diag.get("selector_runtime_path_status") == "formal_primary_unavailable_fail_fast"
+    assert selector.get_last_selection_payload() is None
 
 
 def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
@@ -164,9 +162,9 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
     last = selector.get_last_selection_payload() or {}
     diag = last.get("diagnostics") or {}
     assert diag.get("selector_runtime_path") == "formal_lgbm_ranker_primary"
-    assert diag.get("legacy_fallback_active") is False
-    assert diag.get("legacy_runtime_path_status") == "formal_primary_path"
+    assert diag.get("selector_runtime_path_status") == "formal_primary_path"
     assert "legacy_fallback_reason" not in diag
+    assert "legacy_fallback_active" not in diag
 
     report = selector.get_performance_report()
     status = selector.get_status()
@@ -174,12 +172,12 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
     status_summary = status.get("selector_runtime_path_summary") or {}
     assert summary.get("last_runtime_path") == "formal_lgbm_ranker_primary"
     assert summary.get("formal_lgbm_primary_count") == 1
-    assert summary.get("legacy_fallback_count") == 0
-    assert summary.get("legacy_fallback_reason_counts") == {}
+    assert "legacy_fallback_count" not in summary
+    assert "legacy_fallback_reason_counts" not in summary
     assert status_summary == summary
 
 
-def test_select_stocks_accumulates_legacy_fallback_runtime_stats(monkeypatch) -> None:
+def test_select_stocks_does_not_accumulate_legacy_fallback_runtime_stats(monkeypatch) -> None:
     selector = StockSelector(
         {"lgbm_ranker_enabled": True, "allow_legacy_traditional_fallback": True}
     )
@@ -191,36 +189,21 @@ def test_select_stocks_accumulates_legacy_fallback_runtime_stats(monkeypatch) ->
         lambda *args, **kwargs: None,
     )
 
-    def _fake_select(
-        self: StockSelector,
-        market_env: pd.DataFrame,
-        trace_id: str | None = None,
-    ) -> list[str]:
-        _ = market_env
-        _ = trace_id
-        self._pending_scores = [1.0]
-        self._pending_diagnostics = {"mode": "traditional", "selection_kind": "stable"}
-        return ["000001.SZ"]
-
-    monkeypatch.setattr(StockSelector, "_select_stable_stocks", _fake_select)
-
     market_data = pd.DataFrame(
         [{"symbol": "000001.SZ", "open": 10.0, "close": 10.0, "volume": 1000.0}]
     ).set_index("symbol")
 
-    selected_first = selector.select_stocks(market_data, trader_type="stable")
-    selected_second = selector.select_stocks(market_data, trader_type="stable")
-
-    assert selected_first == ["000001.SZ"]
-    assert selected_second == ["000001.SZ"]
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
+        selector.select_stocks(market_data, trader_type="stable")
+    with pytest.raises(RuntimeError, match="formal_lgbm_ranker_unavailable"):
+        selector.select_stocks(market_data, trader_type="stable")
 
     report = selector.get_performance_report()
     summary = report.get("selector_runtime_path_summary") or {}
     perf = report.get("performance_stats") or {}
-    assert summary.get("last_runtime_path") == "legacy_traditional_fallback_lane"
+    assert summary.get("last_runtime_path") == ""
     assert summary.get("formal_lgbm_primary_count") == 0
-    assert summary.get("legacy_fallback_count") == 2
-    assert summary.get("legacy_fallback_reason_counts") == {
-        "lgbm_ranker_unavailable_or_failed": 2
-    }
-    assert perf.get("legacy_fallback_count") == 2
+    assert "legacy_fallback_count" not in summary
+    assert "legacy_fallback_reason_counts" not in summary
+    assert "legacy_fallback_count" not in perf
+    assert perf.get("error_count") == 2

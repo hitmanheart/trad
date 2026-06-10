@@ -51,14 +51,12 @@ def load_latest_stock_basic_snapshot(
     *,
     as_of_yyyymmdd: str,
     basic_dir: Path | None = None,
-    max_future_days: int = 7,
-    allow_future_fallback: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """加载最新可用的 stock_basic 快照。
 
     业务语义：
     - 优先使用 `<= as_of_yyyymmdd` 的最新快照；
-    - 默认禁止读取未来版本；研究/测试兼容必须显式打开 `allow_future_fallback`；
+    - 禁止读取未来版本，避免正式链发生时间穿越数据污染；
     - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入“伪有效行业”。
     """
     d = basic_dir or (PathManager().get_data_dir("raw") / "stock" / "basic")
@@ -69,38 +67,23 @@ def load_latest_stock_basic_snapshot(
         "as_of_yyyymmdd": str(as_of_yyyymmdd),
         "fallback_used": False,
         "fallback_reason": "",
-        "allow_future_fallback": bool(allow_future_fallback),
-        "max_future_days": int(max_future_days),
     }
     if not d.exists():
         return pd.DataFrame(), diag
 
     historical: list[tuple[str, Path]] = []
-    future: list[tuple[str, Path]] = []
     for p in d.glob("stock_basic_*.csv"):
         ymd = _parse_snapshot_yyyymmdd(p.name)
         if not ymd:
             continue
         if ymd <= str(as_of_yyyymmdd):
             historical.append((ymd, p))
-        else:
-            future.append((ymd, p))
 
     best: Path | None = None
     best_ymd = ""
-    relation = "historical"
 
     if historical:
         best_ymd, best = sorted(historical, key=lambda x: x[0])[-1]
-    elif bool(allow_future_fallback) and future:
-        future.sort(key=lambda x: x[0])
-        cand_ymd, cand_path = future[0]
-        gap_days = _days_between(cand_ymd, str(as_of_yyyymmdd))
-        if gap_days is not None and gap_days <= int(max_future_days):
-            best_ymd, best = cand_ymd, cand_path
-            relation = "future_fallback"
-            diag["fallback_used"] = True
-            diag["fallback_reason"] = "nearest_future_global_versioned_snapshot"
 
     if best is None:
         return pd.DataFrame(), diag
@@ -124,7 +107,7 @@ def load_latest_stock_basic_snapshot(
             "path": str(best).replace("\\", "/"),
             "status": "ok",
             "snapshot_yyyymmdd": str(best_ymd),
-            "snapshot_relation": relation,
+            "snapshot_relation": "historical",
             "snapshot_gap_days": gap_days,
         }
     )
