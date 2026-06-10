@@ -87,7 +87,7 @@ def test_with_plan_input_seat_state_snapshot_injects_default_snapshot_for_non_de
     assert trend.get("status") == "active"
 
 
-def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team_budget_missing() -> None:
+def test_with_plan_input_seat_state_snapshot_does_not_fallback_to_ledger_when_team_budget_missing() -> None:
     out = with_plan_input_seat_state_snapshot(
         plan_inputs={"opportunistic": {"candidate_pool": {"symbols": ["000001.SZ"]}}},
         as_of_date="2026-01-30",
@@ -116,17 +116,9 @@ def test_with_plan_input_seat_state_snapshot_falls_back_to_seat_ledger_when_team
     )
 
     assert isinstance(out, dict)
-    default_payload = out.get("default") if isinstance(out.get("default"), dict) else {}
-    portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
-    snapshot = portfolio_context.get("seat_state_snapshot") if isinstance(portfolio_context.get("seat_state_snapshot"), dict) else {}
-    seats = snapshot.get("seats") if isinstance(snapshot.get("seats"), dict) else {}
-    row = seats.get("opportunistic") if isinstance(seats.get("opportunistic"), dict) else {}
-
-    assert snapshot.get("as_of_date") == "2026-01-30"
-    assert (snapshot.get("source_versions") or {}).get("budget_version") == "seat_ledger_only_fallback_v1"
-    assert float(row.get("deployable_cash") or 0.0) == 7800.0
-    assert float(row.get("approved_buying_power") or 0.0) == 7800.0
-    assert row.get("override_reason") == "seat_state_snapshot_fallback_from_ledger"
+    assert "default" not in out
+    opportunistic_payload = out.get("opportunistic") if isinstance(out.get("opportunistic"), dict) else {}
+    assert opportunistic_payload.get("candidate_pool") == {"symbols": ["000001.SZ"]}
 
 
 def test_with_plan_input_seat_state_snapshot_fails_fast_when_named_seat_missing_in_ledger() -> None:

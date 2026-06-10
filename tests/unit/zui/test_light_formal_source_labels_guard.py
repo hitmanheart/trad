@@ -20,6 +20,8 @@ def test_learning_intent_source_labels_stay_aligned_across_ui_surfaces() -> None
         "learning_intent_successor_candidate_outputs",
         "learning_intent_independent_producer_shadow_v1",
         "learning_intent_successor_v1_fallback",
+        "upstream_final_target_position_fallback",
+        "static_urgency_v1_fallback",
     ]
 
     for key in shared_keys:
@@ -36,6 +38,7 @@ def test_learning_intent_ui_labels_keep_formal_vs_candidate_boundary_clear() -> 
 
     assert "仅隔离对照" in successor_label
     assert "仅隔离对照" in successor_fallback_label
+    assert "不代表当前回退" in successor_fallback_label
     assert "当前正式读口" in independent_label
 
 

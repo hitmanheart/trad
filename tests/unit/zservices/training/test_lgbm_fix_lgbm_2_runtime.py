@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 _MARKET_PROBABILITY_TEST_FEATURES = (
     "market_env_prob_high_volatility",
@@ -164,6 +165,19 @@ def test_resolve_lgbm_ranker_hyperparams_accepts_research_overrides() -> None:
     assert out["max_depth"] == 7
     assert out["min_child_samples"] == 15
     assert out["colsample_bytree"] == 0.7
+
+
+def test_resolve_lgbm_cost_assumptions_fails_when_ssot_cost_missing(monkeypatch) -> None:
+    import config.unified_config_v2 as unified_config
+    from zservices.training import lgbm_training_runtime as runtime_mod
+
+    def _raise_missing_cost():
+        raise RuntimeError("backtest_config_unavailable")
+
+    monkeypatch.setattr(unified_config, "get_backtest_config", _raise_missing_cost)
+
+    with pytest.raises(runtime_mod.LGBMCostAssumptionError, match="lgbm_cost_assumptions_missing"):
+        runtime_mod._resolve_lgbm_cost_assumptions()
 
 
 def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:

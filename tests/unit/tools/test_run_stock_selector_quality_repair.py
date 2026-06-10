@@ -881,17 +881,18 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     row = plan["recommendations"][0]
     assert row["trader_type"] == "explorer"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
-    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
+    assert row["next_action"] == "do_not_adopt_same_preset_review_alternative_label_hypothesis"
     assert row["suggested_command"] == ""
-    assert row["fallback_label_domain_experiment"] == "selector_explorer_repair_horizon_confirmation_v1"
-    assert row["fallback_label_paired_control_role"] == "explorer_label_only_delta"
-    assert (
-        "--retrain-trader-label-domain-experiment selector_explorer_repair_horizon_confirmation_v1"
-        in row["fallback_label_suggested_command"]
+    assert row["alternative_label_domain_experiment"] == "selector_explorer_repair_horizon_confirmation_v1"
+    assert row["alternative_label_paired_control_role"] == "explorer_label_only_delta"
+    assert row["alternative_label_review_paired_control_run_id"]
+    assert row["alternative_label_review_required_reason"] == (
+        "negative_scope_result_requires_new_label_hypothesis_review"
     )
+    assert "research_label_suggested_command" not in row
     assert row["paired_target_delta_summaries"][0]["delta_weighted_top10_avg_return"] < 0.0
     assert "旧方案为负需新设计=explorer" in plan["summary_line"]
-    assert "标签新方案可跑=explorer" in plan["summary_line"]
+    assert "标签新方案待复核=explorer" in plan["summary_line"]
 
 
 def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes_weak_label_evidence(tmp_path: Path) -> None:
@@ -997,14 +998,12 @@ def test_priority_repair_plan_suggests_formal_label_for_negative_opportunistic_s
     row = plan["recommendations"][0]
     assert row["trader_type"] == "opportunistic"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
-    assert row["next_action"] == "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
-    assert row["fallback_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
-    assert row["fallback_label_paired_control_role"] == "opportunistic_label_only_delta"
-    assert (
-        "--retrain-trader-label-domain-experiment selector_opportunistic_style_horizon_weighting_v1"
-        in row["fallback_label_suggested_command"]
-    )
-    assert "标签新方案可跑=opportunistic" in plan["summary_line"]
+    assert row["next_action"] == "do_not_adopt_same_preset_review_alternative_label_hypothesis"
+    assert row["alternative_label_domain_experiment"] == "selector_opportunistic_style_horizon_weighting_v1"
+    assert row["alternative_label_paired_control_role"] == "opportunistic_label_only_delta"
+    assert row["alternative_label_review_paired_control_run_id"]
+    assert "research_label_suggested_command" not in row
+    assert "标签新方案待复核=opportunistic" in plan["summary_line"]
 
 
 def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt_without_rerun(tmp_path: Path) -> None:
@@ -1093,12 +1092,12 @@ def test_priority_repair_plan_marks_latest_negative_stable_scope_as_do_not_adopt
     assert row["trader_type"] == "stable"
     assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
     assert row["next_action"] == "do_not_adopt_same_preset_design_new_hypothesis"
-    assert row["fallback_label_domain_experiment"] == ""
-    assert row["fallback_label_suggested_command"] == ""
+    assert row["alternative_label_domain_experiment"] == ""
+    assert row["alternative_label_review_required_reason"] == ""
     assert row["paired_target_delta_summaries"][-1]["candidate_run_id"] == "stable_latest_negative"
     assert row["paired_target_delta_summaries"][-1]["top10_delta_materiality"] == "material_negative"
     assert "旧方案为负需新设计=stable" in plan["summary_line"]
-    assert "标签新方案可跑=stable" not in plan["summary_line"]
+    assert "标签新方案待复核=stable" not in plan["summary_line"]
 
 
 def test_run_stock_selector_quality_repair_applies_stable_compounding_quality_floor_label_domain_experiment(

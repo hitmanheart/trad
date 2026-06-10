@@ -90,8 +90,9 @@ def _evaluate_fallback_incumbent_continue_guard(
         out["reason"] = "formal_lane_requires_registry_current_incumbent"
         return out
 
-    out["status"] = "allowed_non_formal_lane"
-    out["reason"] = "non_formal_schedule_mode"
+    out["blocked"] = True
+    out["status"] = "blocked_non_diagnostic_lane"
+    out["reason"] = "non_diagnostic_lanes_require_registry_current_incumbent"
     return out
 
 

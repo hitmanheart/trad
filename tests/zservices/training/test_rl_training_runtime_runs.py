@@ -2785,6 +2785,37 @@ def test_evaluate_fallback_incumbent_continue_guard_blocks_research_only_lane() 
     assert str(guard.get("reason") or "") == "research_only_lane_requires_registry_current_incumbent"
 
 
+def test_evaluate_fallback_incumbent_continue_guard_blocks_non_diagnostic_lane() -> None:
+    guard = _evaluate_fallback_incumbent_continue_guard(
+        meta={
+            "schedule_mode": "smoke",
+            "request_purpose": "training",
+        },
+        incumbent_source="fallback_best_eligible",
+        disable_incumbent_continue=False,
+    )
+
+    assert bool(guard.get("applicable")) is True
+    assert bool(guard.get("blocked")) is True
+    assert str(guard.get("status") or "") == "blocked_non_diagnostic_lane"
+    assert str(guard.get("reason") or "") == "non_diagnostic_lanes_require_registry_current_incumbent"
+
+
+def test_evaluate_fallback_incumbent_continue_guard_allows_diagnostic_only_lane() -> None:
+    guard = _evaluate_fallback_incumbent_continue_guard(
+        meta={
+            "schedule_mode": "smoke",
+            "request_purpose": "diagnostic_only",
+        },
+        incumbent_source="fallback_best_eligible",
+        disable_incumbent_continue=False,
+    )
+
+    assert bool(guard.get("applicable")) is True
+    assert bool(guard.get("blocked")) is False
+    assert str(guard.get("status") or "") == "allowed_diagnostic_only"
+
+
 def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)

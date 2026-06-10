@@ -535,3 +535,31 @@ def test_volatility_evidence_reuses_calendar_service(monkeypatch) -> None:
     assert calendar.calls == 2
     assert first == second == 2
     assert first_diag["status"] == second_diag["status"] == "success"
+
+
+def test_volatility_evidence_blocks_when_annualization_missing(monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_service as svc
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_volatility_evidence as mod,
+    )
+
+    monkeypatch.setattr(
+        svc,
+        "_estimate_trading_days_per_year",
+        lambda **_kwargs: (
+            None,
+            {"status": "missing", "reason": "calendar_missing"},
+        ),
+    )
+
+    out = mod._compute_local_volatility_evidence(  # noqa: SLF001
+        data_manager=object(),
+        symbols=["000001.SZ"],
+        as_of_date="2026-01-08",
+        lookback_days=30,
+    )
+
+    assert out.get("status") == "blocked"
+    assert out.get("reason") == "annualization_trading_days_missing"
+    assert (out.get("annualization") or {}).get("status") == "blocked_missing_annualization"
+    assert "annualized_volatility_by_symbol" not in out

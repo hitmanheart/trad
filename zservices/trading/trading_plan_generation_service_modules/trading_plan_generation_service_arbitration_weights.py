@@ -1083,7 +1083,7 @@ def _try_carry_forward_last_weights(
 
     weights_raw = (last or {}).get("weights") if isinstance(last, dict) else None
     if not isinstance(weights_raw, dict) or not weights_raw:
-        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["mode"] = "blocked_missing_arbitration_weights"
         out_diag["carry_forward"] = {"applied": False, "reason": "weights_last_missing_or_empty"}
         return {}, out_diag
 
@@ -1101,19 +1101,19 @@ def _try_carry_forward_last_weights(
         "staleness_trading_days": gap,
     }
     if last_end_ymd and as_of_ymd and last_end_ymd > as_of_ymd:
-        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["mode"] = "blocked_missing_arbitration_weights"
         out_diag["carry_forward"]["applied"] = False
         out_diag["carry_forward"]["reason"] = "weights_future_window_end"
         return {}, out_diag
     if gap is None:
-        out_diag["mode"] = "equal_weight_fallback"
+        out_diag["mode"] = "blocked_missing_arbitration_weights"
         out_diag["carry_forward"]["applied"] = False
         out_diag["carry_forward"]["reason"] = "weights_staleness_unknown"
         return {}, out_diag
 
     max_gap = int(cfg.offline_eval_carry_forward_max_staleness_trading_days)
     if gap > max_gap:
-        out_diag["mode"] = "equal_weight_due_to_expired_weights"
+        out_diag["mode"] = "blocked_missing_arbitration_weights"
         out_diag["carry_forward"]["applied"] = False
         out_diag["carry_forward"]["reason"] = "weights_expired"
         out_diag["carry_forward"]["max_staleness_trading_days"] = int(max_gap)

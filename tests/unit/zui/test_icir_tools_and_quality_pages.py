@@ -373,10 +373,11 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                         "official_divergence_status": "partially_diverged",
                     },
                     "trader_style_divergence_review_readiness": {
-                        "status": "fallback_to_latest_informative_sample",
-                        "summary_line": "latest official 当前无票可比；先参考最近一次 informative 样本 2026-04-03。",
-                        "next_focus": "继续积累 official 样本，确认差异是否被计划链吃掉。",
+                        "status": "blocked_latest_official_sample_without_symbols",
+                        "summary_line": "latest official 当前无票可比；最近一次 informative 样本只作为历史参考。",
+                        "next_focus": "wait_next_official_signal",
                         "official_latest_symbol_count_total": 0,
+                        "latest_informative_sample_role": "historical_reference_only",
                         "latest_informative_sample_as_of_date": "2026-04-03",
                         "latest_informative_sample_total_symbol_count": 7,
                     },
@@ -465,7 +466,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["selector_cache_summary"]["cache_dir_count"] == 1
     assert out["intervention_summary"]["severity"] == "warning"
     assert "人工介入修 selector" in out["intervention_summary"]["title"]
-    assert out["homogeneity_summary"]["review_readiness_status"] == "fallback_to_latest_informative_sample"
+    assert out["homogeneity_summary"]["review_readiness_status"] == "blocked_latest_official_sample_without_symbols"
     assert out["homogeneity_summary"]["selector_divergence_status"] == "diverged"
     assert out["homogeneity_summary"]["latest_informative_sample_as_of_date"] == "2026-04-03"
 

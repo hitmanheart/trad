@@ -163,3 +163,29 @@ def test_formal_fallback_inventory_flags_only_current_registry_degraded_read(tmp
     assert rl["status"] == "active_triggered"
     assert "rl_promotion_degraded_read_metrics" in report["summary"]["active_triggered_surface_ids"]
     assert "rl_promotion_degraded_read_metrics" not in report["summary"]["retire_first_surface_ids"]
+
+
+def test_formal_fallback_inventory_flags_stock_selector_repair_fallback_label_source(tmp_path: Path) -> None:
+    root = tmp_path
+    src = root / "tools" / "run_stock_selector_quality_repair.py"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "\n".join(
+            [
+                "def demo():",
+                "    return 'fallback_label_suggested_command'",
+                "def demo2():",
+                "    return 'do_not_adopt_same_preset_run_fallback_label_domain_experiment'",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("tools",), write=False)
+
+    by_id = {row["surface_id"]: row for row in report["surfaces"]}
+    surface = by_id["stock_selector_quality_repair_fallback_label_suggestion"]
+    assert surface["source_ref_count"] == 2
+    assert surface["current_policy"] == "retired_source_removed"
+    assert surface["current_runtime_triggered"] is False
+    assert surface["status"] == "not_observed_in_current_runtime"

@@ -4333,6 +4333,7 @@ def run_scheduled_trader_rl_training_job(
             member_snapshot_earliest_anchor_used = False
             member_snapshot_requested_date = ""
             member_snapshot_effective_date = ""
+            member_snapshot_missing_reason = ""
             try:
                 diag = sector_provider.diagnostics() if hasattr(sector_provider, "diagnostics") else {}
                 diag = diag if isinstance(diag, dict) else {}
@@ -4340,11 +4341,13 @@ def run_scheduled_trader_rl_training_job(
                 member_snapshot_earliest_anchor_used = bool(diag.get("member_snapshot_earliest_anchor_used", False))
                 member_snapshot_requested_date = str(diag.get("member_snapshot_requested_date") or "")
                 member_snapshot_effective_date = str(diag.get("member_snapshot_effective_date") or "")
+                member_snapshot_missing_reason = str(diag.get("member_snapshot_missing_reason") or "")
             except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
                 member_snapshot_fallback_used = False
                 member_snapshot_earliest_anchor_used = False
                 member_snapshot_requested_date = ""
                 member_snapshot_effective_date = ""
+                member_snapshot_missing_reason = ""
 
             for sym, df in list(broad_map.items()):
                 df2 = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
@@ -4368,7 +4371,8 @@ def run_scheduled_trader_rl_training_job(
                     "member_snapshot_earliest_anchor_used": bool(member_snapshot_earliest_anchor_used),
                     "member_snapshot_requested_date": str(member_snapshot_requested_date or ""),
                     "member_snapshot_effective_date": str(member_snapshot_effective_date or ""),
-                    "member_snapshot_policy": "earliest_anchor_or_fail_open_to_latest_if_missing",
+                    "member_snapshot_missing_reason": str(member_snapshot_missing_reason or ""),
+                    "member_snapshot_policy": "no_future_or_latest_member_snapshot_fallback",
                     **sector_coverage,
                 }
             )

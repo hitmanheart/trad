@@ -14,9 +14,9 @@ import argparse
 import importlib
 import json
 import re
+import shutil
 import signal
 import sqlite3
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -900,11 +900,6 @@ def _extract_objective_snapshot(
         compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
     )
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
-    incumbent_summary = (
-        promotion_decision.get("incumbent_compare_summary")
-        if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
-        else {}
-    )
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
     eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
     normalized_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
@@ -959,27 +954,7 @@ def _extract_objective_snapshot(
             "rolling_20d_profitability_after_fee"
         )
         if not isinstance(objective_value, (int, float)):
-            challenger_roll20d, challenger_roll20d_source = _resolve_rolling_20d_metric(
-                challenger_summary,
-                prefer_p50=True,
-            )
-            incumbent_roll20d, incumbent_roll20d_source = _resolve_rolling_20d_metric(
-                incumbent_summary,
-                prefer_p50=True,
-            )
-            if isinstance(challenger_roll20d, (int, float)) and isinstance(incumbent_roll20d, (int, float)):
-                objective_value = float(challenger_roll20d - incumbent_roll20d)
-                objective_source = (
-                    "fallback_delta:"
-                    f"challenger_compare_summary.{challenger_roll20d_source}-"
-                    f"incumbent_compare_summary.{incumbent_roll20d_source}"
-                )
-        if not isinstance(objective_value, (int, float)):
-            objective_value = promotion_decision.get("model_gate_score_delta")
-            objective_source = "manifest.metrics.compare.promotion_decision.model_gate_score_delta"
-        if not isinstance(objective_value, (int, float)):
-            objective_value = promotion_decision.get("release_gate_score_delta")
-            objective_source = "manifest.metrics.compare.promotion_decision.release_gate_score_delta"
+            raise RuntimeError("formal_delta_anchor_missing")
     elif normalized_mode in {
         "formal_gate_margin_v1",
         "formal_gate_margin_hold_v1",
@@ -1176,6 +1151,8 @@ def _extract_objective_snapshot(
         objective_source = "manifest.metrics.compare.challenger_score"
     else:
         raise ValueError(f"unsupported_objective_mode:{objective_mode}")
+    if normalized_mode == "formal_delta_anchor_v1" and not isinstance(objective_value, (int, float)):
+        raise RuntimeError("formal_delta_anchor_missing")
     if not isinstance(objective_value, (int, float)):
         objective_value = compare.get("challenger_score")
         objective_source = "manifest.metrics.compare.challenger_score"
@@ -1275,7 +1252,7 @@ def run_optuna_research_once(
         allowed_keys=allowed_keys,
         param_target=param_target,
     )
-    direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
+    direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
     normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
@@ -1406,13 +1383,31 @@ def run_optuna_research_once(
             raise RuntimeError(str(result.get("error") or "training_failed"))
 
         training_manifest_path = Path(str(result.get("manifest_path") or ""))
-        snapshot = _extract_objective_snapshot(
-            result=result,
-            manifest_path=training_manifest_path,
-            trader_type=str(trader_type),
-            objective_mode=str(normalized_objective_mode),
-            secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
-        )
+        try:
+            snapshot = _extract_objective_snapshot(
+                result=result,
+                manifest_path=training_manifest_path,
+                trader_type=str(trader_type),
+                objective_mode=str(normalized_objective_mode),
+                secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+            )
+        except Exception as exc:
+            trial_records.append(
+                {
+                    "trial_number": int(getattr(trial, "number", 0) or 0),
+                    "status": "failed",
+                    "param_target": str(param_target),
+                    "params": dict(sampled_params),
+                    "algo_overrides_requested": dict(algo_overrides),
+                    "schedule_overrides_requested": dict(schedule_overrides),
+                    "error": str(exc),
+                    "training_run_id": str(result.get("run_id") or ""),
+                    "training_manifest_path": str(result.get("manifest_path") or ""),
+                    "training_history_path": str(result.get("history_path") or ""),
+                    "runtime_dir": _normalize_path(trial_runtime_root),
+                }
+            )
+            raise
         trial_record = {
             "trial_number": int(getattr(trial, "number", 0) or 0),
             "status": "completed",
@@ -1474,7 +1469,7 @@ def run_optuna_research_once(
     accepted_trials = [
         item
         for item in completed_trials
-        if bool(((item.get("secondary_acceptance") or {}).get("accepted")))
+        if bool((item.get("secondary_acceptance") or {}).get("accepted"))
     ]
     best_objective_trial_record = (
         max(completed_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
@@ -1649,12 +1644,22 @@ def main() -> int:
     parser.add_argument(
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
-        help="research-only objective 口径；默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序",
+        help=(
+            "research-only objective 口径；默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 "
+            "model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 "
+            "holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的"
+            "绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / "
+            "lot_size_blocked 前置进执行摩擦排序"
+        ),
     )
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 holding_band_guard_v1 仅按风格 band 验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 把 recent/after-fee/fill_ratio/lot_blocked 前置为研究预筛",
+        help=(
+            "research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 "
+            "holding_band_guard_v1 仅按风格 band 验收，或 formal_quality_guard_v1 / "
+            "formal_quality_guard_v2 把 recent/after-fee/fill_ratio/lot_blocked 前置为研究预筛"
+        ),
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")

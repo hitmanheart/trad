@@ -140,6 +140,26 @@ class TestRLEnhancedEvaluator:
         assert metrics.offline_eval_window_average_return_20d == pytest.approx(0.015)
         assert metrics.profitable_month_ratio_20d == pytest.approx(0.55)
 
+    def test_evaluate_rl_enhanced_fails_when_portfolio_evidence_missing(self, mock_rl_model):
+        """缺组合价值证据时不得成功产出零化 RL 评估指标。"""
+        env = Mock()
+        env.reset = Mock(return_value=(np.array([1.0, 2.0, 3.0]), {}))
+        env.step = Mock(return_value=(np.array([1.1, 2.1, 3.1]), 10.0, True, False, {}))
+        config = EvaluationConfig(
+            evaluator_type=EvaluatorType.RL_UNIFIED,
+            evaluation_mode=EvaluationMode.TRAINING,
+            symbol="AAPL",
+            start_date="2023-01-01",
+            end_date="2023-12-31",
+            evaluator_specific_config={"n_episodes": 1},
+        )
+
+        result = evaluate_rl_enhanced(mock_rl_model, env, config, {"n_episodes": 1})
+
+        assert result.success is False
+        assert "env_info_missing_portfolio_value" in str(result.error_message or "")
+        assert (result.metadata or {}).get("evaluation_type") == "rl_enhanced_degraded_failure_result"
+
 
 class TestSupervisedEnhancedEvaluator:
     """Supervised learning enhanced evaluation functionality tests"""

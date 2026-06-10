@@ -480,6 +480,8 @@ def generate_sector_env_validation_report(
         claim_boundary = "research_only_member_snapshot_fallback"
     elif bool(diagnostics.get("member_snapshot_earliest_anchor_used")):
         claim_boundary = "research_only_member_snapshot_earliest_anchor"
+    elif str(diagnostics.get("member_snapshot_missing_reason") or "").strip():
+        claim_boundary = "partial_evidence_member_snapshot_missing"
 
     feature_checks = {
         feature_name: _build_feature_check(frame=working, feature_name=feature_name, cfg=cfg)
@@ -513,6 +515,7 @@ def generate_sector_env_validation_report(
         "member_snapshot_effective_date": str(diagnostics.get("member_snapshot_effective_date") or ""),
         "member_snapshot_fallback_used": bool(diagnostics.get("member_snapshot_fallback_used")),
         "member_snapshot_earliest_anchor_used": bool(diagnostics.get("member_snapshot_earliest_anchor_used")),
+        "member_snapshot_missing_reason": str(diagnostics.get("member_snapshot_missing_reason") or ""),
         "member_snapshot_proxy_window_used": member_snapshot_proxy_window_used,
         "governed_reference_candidate_start_date": (
             f"{governed_candidate_start_compact[:4]}-{governed_candidate_start_compact[4:6]}-{governed_candidate_start_compact[6:]}"

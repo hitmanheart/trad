@@ -808,7 +808,7 @@ def _resolve_window_eval_summary(
     window_key: str,
     *,
     prefer_band: bool = False,
-) -> tuple[float, str, dict[str, Any]]:
+) -> tuple[float | None, str, dict[str, Any]]:
     summaries_key = (
         "trader_window_band_eval_summaries"
         if prefer_band or str(window_key).startswith("band_")
@@ -821,7 +821,19 @@ def _resolve_window_eval_summary(
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"{window_key}.profitability_after_fee", dict(node)
-    return 0.0, f"{window_key}_missing", dict(node)
+    return None, f"{window_key}_missing", dict(node)
+
+
+def _optional_metric_delta(left: Any, right: Any) -> float | None:
+    if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+        return float(left - right)
+    return None
+
+
+def _metric_value_or_none(value: Any) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 def _resolve_window_eval_metric(
@@ -1175,7 +1187,7 @@ def _build_model_gate_metric_breakdown(
             "window_key": str(primary_window_key),
             "score_range": dict(primary_window_range),
             "max_score": float(primary_window_weight),
-            "challenger_value": float(challenger_primary_window_profitability),
+            "challenger_value": _metric_value_or_none(challenger_primary_window_profitability),
             "challenger_source": str(challenger_primary_window_source),
             "challenger_window_payload": dict(challenger_primary_window_payload),
             "challenger_score": _linear_score(
@@ -1184,7 +1196,7 @@ def _build_model_gate_metric_breakdown(
                 max_value=_safe_float(primary_window_range.get("max"), 0.20),
                 max_score=primary_window_weight,
             ),
-            "incumbent_value": float(incumbent_primary_window_profitability),
+            "incumbent_value": _metric_value_or_none(incumbent_primary_window_profitability),
             "incumbent_source": str(incumbent_primary_window_source),
             "incumbent_window_payload": dict(incumbent_primary_window_payload),
             "incumbent_score": _linear_score(
@@ -1198,7 +1210,7 @@ def _build_model_gate_metric_breakdown(
             "window_key": str(secondary_window_key),
             "score_range": dict(secondary_window_range),
             "max_score": float(secondary_window_weight),
-            "challenger_value": float(challenger_secondary_window_profitability),
+            "challenger_value": _metric_value_or_none(challenger_secondary_window_profitability),
             "challenger_source": str(challenger_secondary_window_source),
             "challenger_window_payload": dict(challenger_secondary_window_payload),
             "challenger_score": _linear_score(
@@ -1207,7 +1219,7 @@ def _build_model_gate_metric_breakdown(
                 max_value=_safe_float(secondary_window_range.get("max"), 0.20),
                 max_score=secondary_window_weight,
             ),
-            "incumbent_value": float(incumbent_secondary_window_profitability),
+            "incumbent_value": _metric_value_or_none(incumbent_secondary_window_profitability),
             "incumbent_source": str(incumbent_secondary_window_source),
             "incumbent_window_payload": dict(incumbent_secondary_window_payload),
             "incumbent_score": _linear_score(
@@ -1221,7 +1233,7 @@ def _build_model_gate_metric_breakdown(
             "window_key": str(tertiary_window_key),
             "score_range": dict(tertiary_window_range),
             "max_score": float(tertiary_window_weight),
-            "challenger_value": float(challenger_tertiary_window_profitability),
+            "challenger_value": _metric_value_or_none(challenger_tertiary_window_profitability),
             "challenger_source": str(challenger_tertiary_window_source),
             "challenger_window_payload": dict(challenger_tertiary_window_payload),
             "challenger_score": _linear_score(
@@ -1230,7 +1242,7 @@ def _build_model_gate_metric_breakdown(
                 max_value=_safe_float(tertiary_window_range.get("max"), 0.20),
                 max_score=tertiary_window_weight,
             ),
-            "incumbent_value": float(incumbent_tertiary_window_profitability),
+            "incumbent_value": _metric_value_or_none(incumbent_tertiary_window_profitability),
             "incumbent_source": str(incumbent_tertiary_window_source),
             "incumbent_window_payload": dict(incumbent_tertiary_window_payload),
             "incumbent_score": _linear_score(
@@ -1684,17 +1696,22 @@ def _apply_training_release_gate(
     secondary_window_key = str(model_window_metric_keys.get("secondary") or "")
     challenger_primary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, primary_window_key)
     incumbent_primary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, primary_window_key)
-    primary_window_profitability_delta = float(challenger_primary_window_profitability - incumbent_primary_window_profitability)
+    primary_window_profitability_delta = _optional_metric_delta(
+        challenger_primary_window_profitability,
+        incumbent_primary_window_profitability,
+    )
     challenger_secondary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, secondary_window_key)
     incumbent_secondary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, secondary_window_key)
-    secondary_window_profitability_delta = float(
-        challenger_secondary_window_profitability - incumbent_secondary_window_profitability
+    secondary_window_profitability_delta = _optional_metric_delta(
+        challenger_secondary_window_profitability,
+        incumbent_secondary_window_profitability,
     )
     tertiary_window_key = str(model_window_metric_keys.get("tertiary") or "")
     challenger_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(challenger_summary, tertiary_window_key)
     incumbent_tertiary_window_profitability, _, _ = _resolve_window_eval_summary(incumbent_summary, tertiary_window_key)
-    tertiary_window_profitability_delta = float(
-        challenger_tertiary_window_profitability - incumbent_tertiary_window_profitability
+    tertiary_window_profitability_delta = _optional_metric_delta(
+        challenger_tertiary_window_profitability,
+        incumbent_tertiary_window_profitability,
     )
     if style_windows_advisory_only:
         recent_profitability_after_fee, _ = _resolve_gate_rolling_20d_profitability_after_fee_mean(challenger_summary)
@@ -1830,6 +1847,14 @@ def _apply_training_release_gate(
     hard_failures: list[str] = []
     diagnostic_flags: list[str] = []
     drawdown_gate: dict[str, Any] = {}
+    model_score_weights = (
+        model_gate_profile.get("score_weights") if isinstance(model_gate_profile.get("score_weights"), dict) else {}
+    )
+    weighted_window_labels = {
+        "primary": _safe_float(model_score_weights.get("primary_window_profitability_after_fee"), 0.0),
+        "secondary": _safe_float(model_score_weights.get("secondary_window_profitability_after_fee"), 0.0),
+        "tertiary": _safe_float(model_score_weights.get("tertiary_window_profitability_after_fee"), 0.0),
+    }
     challenger_window_coverage = {
         "primary": _has_window_profitability_metric(challenger_summary, primary_window_key),
         "secondary": _has_window_profitability_metric(challenger_summary, secondary_window_key),
@@ -1851,10 +1876,14 @@ def _apply_training_release_gate(
         _append_unique_reason(hard_failures, "challenger_rolling_20d_profitability_after_fee_missing")
     if isinstance(incumbent_candidate, dict):
         if not isinstance(incumbent_rolling_20d_profitability_after_fee, (int, float)):
-            _append_unique_reason(diagnostic_flags, "incumbent_rolling_20d_profitability_after_fee_missing")
+            _append_unique_reason(hard_failures, "incumbent_rolling_20d_profitability_after_fee_missing")
         for required_label in ("primary", "secondary", "tertiary"):
+            window_is_weighted = (
+                not style_windows_advisory_only
+                and _safe_float(weighted_window_labels.get(required_label), 0.0) > 0.0
+            )
             if not bool(challenger_window_coverage.get(required_label)):
-                if required_label == "primary" and not style_windows_advisory_only:
+                if window_is_weighted:
                     _append_unique_reason(
                         hard_failures,
                         f"challenger_{required_label}_window_profitability_missing",
@@ -1865,10 +1894,8 @@ def _apply_training_release_gate(
                         f"challenger_{required_label}_window_profitability_missing",
                     )
             if not bool(incumbent_window_coverage.get(required_label)):
-                _append_unique_reason(
-                    diagnostic_flags,
-                    f"incumbent_{required_label}_window_profitability_missing",
-                )
+                target = hard_failures if window_is_weighted else diagnostic_flags
+                _append_unique_reason(target, f"incumbent_{required_label}_window_profitability_missing")
         if style_windows_advisory_only:
             drawdown_gate = _evaluate_summary_max_drawdown_gate(
                 challenger_summary=dict(challenger_summary or {}),
@@ -1885,15 +1912,22 @@ def _apply_training_release_gate(
                     hard_failures,
                     str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"),
                 )
-        elif bool(challenger_window_coverage.get("primary")) and bool(incumbent_window_coverage.get("primary")):
+        elif all(
+            isinstance(delta, (int, float))
+            for delta in (
+                primary_window_profitability_delta,
+                secondary_window_profitability_delta,
+                tertiary_window_profitability_delta,
+            )
+        ):
             drawdown_gate = _evaluate_max_drawdown_gate(
                 challenger_summary=dict(challenger_summary or {}),
                 incumbent_summary=dict(incumbent_summary or {}),
                 compare_cfg=dict(compare_cfg or {}),
                 gate_profile=dict(model_gate_profile or {}),
-                primary_window_profitability_delta=primary_window_profitability_delta,
-                secondary_window_profitability_delta=secondary_window_profitability_delta,
-                tertiary_window_profitability_delta=tertiary_window_profitability_delta,
+                primary_window_profitability_delta=float(primary_window_profitability_delta),
+                secondary_window_profitability_delta=float(secondary_window_profitability_delta),
+                tertiary_window_profitability_delta=float(tertiary_window_profitability_delta),
                 risk_adjusted_return_delta=risk_adjusted_return_delta,
                 challenger_primary_window_rar=challenger_primary_window_rar,
             )
@@ -2022,9 +2056,21 @@ def _apply_training_release_gate(
                     if isinstance(rolling_20d_profitability_after_fee_delta, (int, float))
                     else None
                 ),
-                "primary_window_profitability_after_fee": float(primary_window_profitability_delta),
-                "secondary_window_profitability_after_fee": float(secondary_window_profitability_delta),
-                "tertiary_window_profitability_after_fee": float(tertiary_window_profitability_delta),
+                "primary_window_profitability_after_fee": (
+                    float(primary_window_profitability_delta)
+                    if isinstance(primary_window_profitability_delta, (int, float))
+                    else None
+                ),
+                "secondary_window_profitability_after_fee": (
+                    float(secondary_window_profitability_delta)
+                    if isinstance(secondary_window_profitability_delta, (int, float))
+                    else None
+                ),
+                "tertiary_window_profitability_after_fee": (
+                    float(tertiary_window_profitability_delta)
+                    if isinstance(tertiary_window_profitability_delta, (int, float))
+                    else None
+                ),
                 "recent_profitability_after_fee": float(recent_profitability_delta),
                 "risk_adjusted_return_mean": float(risk_adjusted_return_delta),
                 "max_drawdown_mean": float(max_drawdown_delta),
@@ -2259,27 +2305,43 @@ def _evaluate_promotion_decision(
         fallback_summary_key="risk_adjusted_return_mean",
         default=0.0,
     )
-    drawdown_gate = _evaluate_max_drawdown_gate(
-        challenger_summary=dict(challenger_summary or {}),
-        incumbent_summary=dict(incumbent_summary or {}),
-        compare_cfg=dict(compare_cfg or {}),
-        gate_profile=dict(model_gate_profile or {}),
-        primary_window_profitability_delta=float(
-            challenger_primary_window_profitability - incumbent_primary_window_profitability
-        ),
-        secondary_window_profitability_delta=float(
-            challenger_secondary_window_profitability - incumbent_secondary_window_profitability
-        ),
-        tertiary_window_profitability_delta=float(
-            challenger_tertiary_window_profitability - incumbent_tertiary_window_profitability
-        ),
-        risk_adjusted_return_delta=float(
-            challenger_primary_window_rar - incumbent_primary_window_rar
-        ),
-        challenger_primary_window_rar=float(challenger_primary_window_rar),
+    primary_window_profitability_delta = _optional_metric_delta(
+        challenger_primary_window_profitability,
+        incumbent_primary_window_profitability,
     )
-    if not bool(drawdown_gate.get("passed")):
-        decision_reasons.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
+    secondary_window_profitability_delta = _optional_metric_delta(
+        challenger_secondary_window_profitability,
+        incumbent_secondary_window_profitability,
+    )
+    tertiary_window_profitability_delta = _optional_metric_delta(
+        challenger_tertiary_window_profitability,
+        incumbent_tertiary_window_profitability,
+    )
+    if all(
+        isinstance(delta, (int, float))
+        for delta in (
+            primary_window_profitability_delta,
+            secondary_window_profitability_delta,
+            tertiary_window_profitability_delta,
+        )
+    ):
+        drawdown_gate = _evaluate_max_drawdown_gate(
+            challenger_summary=dict(challenger_summary or {}),
+            incumbent_summary=dict(incumbent_summary or {}),
+            compare_cfg=dict(compare_cfg or {}),
+            gate_profile=dict(model_gate_profile or {}),
+            primary_window_profitability_delta=float(primary_window_profitability_delta),
+            secondary_window_profitability_delta=float(secondary_window_profitability_delta),
+            tertiary_window_profitability_delta=float(tertiary_window_profitability_delta),
+            risk_adjusted_return_delta=float(
+                challenger_primary_window_rar - incumbent_primary_window_rar
+            ),
+            challenger_primary_window_rar=float(challenger_primary_window_rar),
+        )
+        if not bool(drawdown_gate.get("passed")):
+            decision_reasons.append(str(drawdown_gate.get("reason") or "max_drawdown_degraded_too_much"))
+    else:
+        decision_reasons.append("window_profitability_missing_for_drawdown_gate")
 
     cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
     if _safe_float(challenger_summary.get("turnover_cost_ratio"), 0.0) > (

@@ -2,8 +2,8 @@
 文件路径：tests/tools/test_run_optuna_research_once_fallback_delta_alignment.py
 文件名：test_run_optuna_research_once_fallback_delta_alignment.py
 文件职责：
-- 锁住 `formal_delta_anchor_v1` 在缺少 `model_gate_metric_breakdown.deltas` 时的 fallback 读法；
-- 确保 Optuna fallback 会优先沿用正式 promotion gate 的 20d after-fee `p50` 口径，而不是被 `mean` 抢先。
+- 锁住 `formal_delta_anchor_v1` 缺少正式 `model_gate_metric_breakdown.deltas` 时的 fail-fast 语义；
+- 防止 Optuna 研究链自行重算 fallback delta，避免研究 objective 与正式 promotion gate 脑裂。
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ class _FakeOptunaModule:
         return _FakeStudy()
 
 
-def test_formal_delta_anchor_fallback_prefers_p50_over_mean(tmp_path: Path, monkeypatch) -> None:
+def test_formal_delta_anchor_fails_when_formal_delta_missing(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
     data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
@@ -81,7 +81,7 @@ def test_formal_delta_anchor_fallback_prefers_p50_over_mean(tmp_path: Path, monk
         del window_days, trigger_source
         meta = dict(extra_metadata or {})
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
-        run_id = f"rl_{trader_type}_fallback"
+        run_id = f"rl_{trader_type}_missing_delta"
         run_dir = trial_runtime_root / "training_runs" / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = run_dir / "manifest.json"
@@ -176,9 +176,10 @@ def test_formal_delta_anchor_fallback_prefers_p50_over_mean(tmp_path: Path, monk
         objective_mode="formal_delta_anchor_v1",
     )
 
-    assert summary["best_value"] == 0.03
-    assert summary["best_trial"]["objective_source"] == (
-        "fallback_delta:"
-        "challenger_compare_summary.rolling_20d_profitability_after_fee_p50-"
-        "incumbent_compare_summary.rolling_20d_profitability_after_fee_p50"
-    )
+    assert summary["status"] == "failed"
+    assert summary["completed_trial_count"] == 0
+    assert summary["failed_trial_count"] == 1
+    assert summary["best_value"] is None
+    assert summary["caught_error"] == "formal_delta_anchor_missing"
+    assert summary["trials"][0]["status"] == "failed"
+    assert summary["trials"][0]["error"] == "formal_delta_anchor_missing"

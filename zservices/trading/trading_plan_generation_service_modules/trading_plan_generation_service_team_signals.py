@@ -69,8 +69,8 @@ def _build_training_sufficiency_readout(*args: Any, **kwargs: Any) -> dict[str, 
     return _verify_module()._build_training_sufficiency_readout(*args, **kwargs)
 
 
-def _fallback_verify_business_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    return _verify_module()._fallback_verify_business_readout(*args, **kwargs)
+def _build_verify_business_readout_from_counts(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return _verify_module()._build_verify_business_readout_from_counts(*args, **kwargs)
 
 
 def _read_json_dict(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
@@ -1432,6 +1432,16 @@ def _build_team_signals_from_trader_models(
         as_of_date=str(as_of_date),
         market_env_trader_suggestions=market_env_trader_suggestions,
     )
+    if bool(getattr(cfg, "enable_offline_eval_weights", False)) and str((weights_diag or {}).get("mode") or "") == "blocked_missing_arbitration_weights":
+        return {}, {
+            "reason": "arbitration_weights_blocked",
+            "per_trader": per_trader_diag,
+            "learned_fields_team_summary": _aggregate_team_learned_fields_summary(per_trader_diag),
+            "learned_fields_verify_summary": _load_team_learned_fields_verify_summary(per_trader_diag),
+            "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
+            "arbitration_weights": dict(weights_diag or {}),
+            "fail_fast": True,
+        }
 
     contribs: dict[str, list[tuple[str, float, float]]] = {}
     sell_contribs: dict[str, list[tuple[str, float, float]]] = {}

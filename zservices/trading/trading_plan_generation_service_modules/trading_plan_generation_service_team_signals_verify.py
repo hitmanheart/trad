@@ -31,7 +31,13 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
 
 
 
-def _fallback_verify_business_readout(*, report_found: bool, traders_total: int, ready_count: int, sell_path_count: int) -> dict[str, Any]:
+def _build_verify_business_readout_from_counts(
+    *,
+    report_found: bool,
+    traders_total: int,
+    ready_count: int,
+    sell_path_count: int,
+) -> dict[str, Any]:
     if not report_found:
         return {
             "facts_only": True,
@@ -477,6 +483,7 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
             "traders_total": len(trader_types),
             "by_trader": {},
             "business_readout": _fallback_verify_business_readout(
+            "business_readout": _build_verify_business_readout_from_counts(
                 report_found=False,
                 traders_total=len(trader_types),
                 ready_count=0,
@@ -561,7 +568,7 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
         "traders_with_training_evidence_gap": list(training_gap),
         "traders_missing_from_report": list(missing_traders),
         "by_trader": filtered_by_trader,
-        "business_readout": dict(readout) if isinstance(readout, dict) else _fallback_verify_business_readout(
+        "business_readout": dict(readout) if isinstance(readout, dict) else _build_verify_business_readout_from_counts(
             report_found=True,
             traders_total=len(trader_types),
             ready_count=int(ready_count),

@@ -244,7 +244,7 @@ def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(
             "stage2_split": {"decision": "prefer_3B_supervised"},
             "homogeneity_section": {
                 "trader_style_divergence_review_readiness": {
-                    "status": "fallback_to_latest_informative_sample",
+                    "status": "blocked_latest_official_sample_without_symbols",
                     "official_latest_symbol_count_total": 0,
                 }
             },
@@ -276,7 +276,7 @@ def test_offline_eval_helper_refreshes_fix_jiaqiang_downstream_evidence(
     assert task.metadata["fix_jiaqiang_stage1_rootcause"]["stage2_split_decision"] == "prefer_3B_supervised"
     assert (
         task.metadata["fix_jiaqiang_stage1_rootcause"]["trader_style_divergence_readiness"]
-        == "fallback_to_latest_informative_sample"
+        == "blocked_latest_official_sample_without_symbols"
     )
     assert task.metadata["context_hub_manifest"]["generated"] is True
     assert task.metadata["context_hub_manifest"]["output_path"] == "runtime_data/context_hub/manifest/context_hub_last.json"

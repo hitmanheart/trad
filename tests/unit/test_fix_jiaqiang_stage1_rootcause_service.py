@@ -498,9 +498,10 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
     assert divergence_facts["official_latest_informative"] is False
     assert divergence_facts["official_latest_symbol_count_total"] == 0
     assert divergence_facts["latest_informative_signal_sample"]["as_of_date"] == "2026-04-17"
-    assert divergence_facts["review_focus"] == "wait_next_official_signal_and_use_latest_informative_sample"
-    assert divergence_readiness["status"] == "fallback_to_latest_informative_sample"
+    assert divergence_facts["review_focus"] == "wait_next_official_signal"
+    assert divergence_readiness["status"] == "blocked_latest_official_sample_without_symbols"
     assert divergence_readiness["official_latest_informative"] is False
+    assert divergence_readiness["latest_informative_sample_role"] == "historical_reference_only"
     assert divergence_readiness["latest_informative_sample_as_of_date"] == "2026-04-17"
     assert divergence_readiness["latest_informative_sample_total_symbol_count"] == 4
     assert "official_latest_sample_without_symbols" in set(divergence_readiness["blocking_reasons"])

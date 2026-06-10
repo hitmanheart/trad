@@ -601,7 +601,7 @@ def test_rl_promotion_profitability_metrics_do_not_degrade_to_profitability_mean
     assert recent_source == "recent_profitability_after_fee_missing"
     assert rolling_mean is None
     assert rolling_mean_source == "rolling_20d_profitability_after_fee_mean_missing"
-    assert window_value == 0.0
+    assert window_value is None
     assert window_source == "window_20d_missing"
 
 
@@ -2020,7 +2020,7 @@ def test_apply_training_release_gate_keeps_opportunistic_primary_window_lag_as_s
     assert "fixed_window_profitability_after_fee_20d_delta_negative" not in hard_failures
 
 
-def test_apply_training_release_gate_marks_incumbent_without_window_summaries_incomparable() -> None:
+def test_apply_training_release_gate_blocks_incumbent_without_weighted_window_summaries() -> None:
     decision = _apply_training_release_gate(
         promotion_decision={
             "decision": "promote",
@@ -2034,12 +2034,15 @@ def test_apply_training_release_gate_marks_incumbent_without_window_summaries_in
             "quality_gate_passed": True,
             "evidence_gate_passed": True,
             "profitability_after_fee": 0.20,
+            "rolling_20d_profitability_after_fee_p50": 0.16,
+            "rolling_20d_profitability_after_fee": {"mean": 0.15},
             "recent_profitability_after_fee": 0.05,
             "max_drawdown_mean": -0.10,
             "risk_adjusted_return_mean": 0.88,
             "win_rate_mean": 0.57,
             "turnover_cost_ratio": 0.0012,
             "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.11},
                 "window_10d": {"profitability_after_fee": 0.12},
                 "window_20d": {
                     "profitability_after_fee": 0.16,
@@ -2059,6 +2062,8 @@ def test_apply_training_release_gate_marks_incumbent_without_window_summaries_in
                 "quality_gate_passed": True,
                 "evidence_gate_passed": True,
                 "profitability_after_fee": 0.30,
+                "rolling_20d_profitability_after_fee_p50": 0.12,
+                "rolling_20d_profitability_after_fee": {"mean": 0.11},
                 "recent_profitability_after_fee": 0.04,
                 "max_drawdown_mean": -0.09,
                 "risk_adjusted_return_mean": 0.70,
@@ -2071,20 +2076,23 @@ def test_apply_training_release_gate_marks_incumbent_without_window_summaries_in
             "turnover_cost_degrade_tolerance": 0.003,
         },
         training_release_lane="",
-        release_gate_version="unified_champion_replace_gate_v1",
+        release_gate_version="rl_model_gate_v1",
     )
 
-    assert str(decision.get("model_gate_reason") or "") != "incumbent_primary_window_profitability_missing"
+    assert bool(decision.get("model_gate_passed")) is False
+    assert str(decision.get("model_gate_reason") or "") == "incumbent_primary_window_profitability_missing"
     hard_failures = list(((decision.get("model_gate_metric_breakdown") or {}).get("hard_failures")) or [])
     diagnostic_flags = list(((decision.get("model_gate_metric_breakdown") or {}).get("diagnostic_flags")) or [])
     assert "incumbent_fixed_window_profitability_after_fee_20d_missing" not in hard_failures
-    assert "incumbent_primary_window_profitability_missing" not in hard_failures
-    assert "incumbent_secondary_window_profitability_missing" not in hard_failures
-    assert "incumbent_tertiary_window_profitability_missing" not in hard_failures
-    assert "incumbent_primary_window_profitability_missing" in diagnostic_flags
-    assert "incumbent_secondary_window_profitability_missing" in diagnostic_flags
-    assert "incumbent_tertiary_window_profitability_missing" in diagnostic_flags
-    assert "max_drawdown_gate_skipped_due_to_missing_primary_window_metrics" not in diagnostic_flags
+    assert "incumbent_primary_window_profitability_missing" in hard_failures
+    assert "incumbent_secondary_window_profitability_missing" in hard_failures
+    assert "incumbent_tertiary_window_profitability_missing" in hard_failures
+    assert "incumbent_primary_window_profitability_missing" not in diagnostic_flags
+    assert "incumbent_secondary_window_profitability_missing" not in diagnostic_flags
+    assert "incumbent_tertiary_window_profitability_missing" not in diagnostic_flags
+    assert "max_drawdown_gate_skipped_due_to_missing_primary_window_metrics" in diagnostic_flags
+    deltas = (decision.get("model_gate_metric_breakdown") or {}).get("deltas") or {}
+    assert deltas.get("primary_window_profitability_after_fee") is None
 
 
 def test_apply_training_release_gate_v2_treats_secondary_and_tertiary_windows_as_auxiliary_only() -> None:

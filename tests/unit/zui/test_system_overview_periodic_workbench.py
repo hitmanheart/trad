@@ -378,7 +378,7 @@ def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downst
                                 "generated": True,
                                 "status": "ok",
                                 "stage2_split_decision": "prefer_3B_supervised",
-                                "trader_style_divergence_readiness": "fallback_to_latest_informative_sample",
+                                "trader_style_divergence_readiness": "blocked_latest_official_sample_without_symbols",
                             },
                             "context_hub_manifest": {"generated": True, "status": "ok"},
                         },
@@ -392,7 +392,7 @@ def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downst
     assert "证据刷新=profit:ok/rootcause:ok/context:ok" in offline_eval["last_result_summary"]
     assert "context_mongo=mongo/ok/assets=61/topics=10/missing_required=0" in offline_eval["last_result_summary"]
     assert "split=prefer_3B_supervised" in offline_eval["last_result_summary"]
-    assert "homogeneity=fallback_to_latest_informative_sample" in offline_eval["last_result_summary"]
+    assert "homogeneity=blocked_latest_official_sample_without_symbols" in offline_eval["last_result_summary"]
 
 
 def test_format_context_hub_index_readout_file_fallback_summary() -> None:

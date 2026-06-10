@@ -548,13 +548,16 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
     cap_4_state = _try_float(multi_index_read.get("cap_if_promoted"))
     position_cap_4_status = str(multi_index_read.get("status") or "degraded")
     position_cap_4_reason = str(multi_index_read.get("reason") or "multi_index_read_unavailable")
-    if bucket_4_state == "unknown" and risk_floor_bucket != "unknown":
-        bucket_4_state = str(risk_floor_bucket)
-        cap_4_state = float(risk_floor_cap)
-        position_cap_4_status = "fallback_compat_floor"
-        position_cap_4_reason = "multi_index_unavailable_fallback_to_compat_floor"
-    if cap_4_state is None:
-        cap_4_state = float(MARKET_REGIME_DEFAULT_CAP)
+    multi_index_ready = bool(
+        position_cap_4_status == "ready"
+        and bucket_4_state != "unknown"
+        and cap_4_state is not None
+    )
+    if not multi_index_ready:
+        bucket_4_state = "unknown"
+        cap_4_state = None
+        position_cap_4_status = "blocked_multi_index_unavailable"
+        position_cap_4_reason = str(position_cap_4_reason or "multi_index_read_unavailable")
     position_cap_4_state_read = {
         "schema_version": "position_cap_4_state_read_v1",
         "status": position_cap_4_status,
@@ -562,7 +565,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         "bucket_4_state": str(bucket_4_state),
         "risk_floor_state": str(multi_index_read.get("risk_floor_state") or risk_floor_bucket),
         "risk_floor_cap": float(risk_floor_cap),
-        "cap_if_promoted": float(cap_4_state),
+        "cap_if_promoted": float(cap_4_state) if cap_4_state is not None else None,
         "cap_policy": str(multi_index_read.get("cap_policy") or "strong_equals_normal_30pct_no_auto_boost"),
         "reason": position_cap_4_reason,
         "strong_confirmations": (
@@ -618,6 +621,17 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
             {
                 "status": "degraded",
                 "reason": "insufficient_market_regime_index_history",
+                "cap": float(MARKET_REGIME_DEFAULT_CAP),
+                "bucket": "unknown",
+                "available_observations_before_asof": int(data_quality.get("valid_rows") or 0),
+            }
+        )
+        return facts
+    if not multi_index_ready:
+        facts.update(
+            {
+                "status": "degraded",
+                "reason": str(position_cap_4_reason or "multi_index_read_unavailable"),
                 "cap": float(MARKET_REGIME_DEFAULT_CAP),
                 "bucket": "unknown",
                 "available_observations_before_asof": int(data_quality.get("valid_rows") or 0),

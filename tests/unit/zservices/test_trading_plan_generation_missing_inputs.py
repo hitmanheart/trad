@@ -241,3 +241,6 @@ def test_missing_offline_eval_report_is_observable(tmp_path, monkeypatch) -> Non
     aw = diag.get("arbitration_weights") or {}
     assert aw.get("enabled") is True
     assert str(aw.get("reason") or "") == "offline_eval_missing"
+    assert str(aw.get("mode") or "") == "blocked_missing_arbitration_weights"
+    assert str(diag.get("reason") or "") == "arbitration_weights_blocked"
+    assert bool(diag.get("fail_fast")) is True

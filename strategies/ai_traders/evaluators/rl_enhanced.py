@@ -301,32 +301,29 @@ def _collect_episode_data_enhanced(
     enhanced_config: dict[str, Any],
 ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
     """收集增强的回合数据"""
-    if not GYM_AVAILABLE:
-        logger.warning("gym未安装，返回空数据")
-        return pd.DataFrame(), []
-
     portfolio_values = []
     trades = []
     missing_portfolio_value_count = 0
 
     try:
         for episode in range(n_episodes):
-            obs, _ = env.reset()
+            obs = _reset_env_safe(env)
             episode_portfolio = []
             episode_trades = []
 
             done = False
+            truncated = False
             step = 0
             max_steps = enhanced_config.get("max_steps_per_episode", 1000)
 
-            while not done and step < max_steps:
+            while not (done or truncated) and step < max_steps:
                 # 获取动作
                 if not hasattr(model, "predict"):
                     raise ValueError("rl model missing predict() (no random fallback allowed)")
                 action, _ = model.predict(obs, deterministic=True)
 
                 # 执行动作
-                obs, reward, done, truncated, info = env.step(action)
+                obs, reward, done, truncated, info = _step_env_safe(env, action)
 
                 # 记录投资组合数据
                 if not isinstance(info, dict) or "portfolio_value" not in info:
@@ -374,13 +371,13 @@ def _collect_episode_data_enhanced(
 
                 # 检查是否被截断
                 if hasattr(env, "truncated") and env.truncated:
-                    done = True
+                    truncated = True
 
             portfolio_values.extend(episode_portfolio)
             trades.extend(episode_trades)
 
     except RL_ENHANCED_COLLECTION_EXCEPTIONS as e:
-        logger.warning(f"数据收集失败: {e}")
+        raise RuntimeError(f"rl_episode_data_collection_failed:{e}") from e
 
     # 转换为DataFrame
     portfolio_df = pd.DataFrame(portfolio_values) if portfolio_values else pd.DataFrame()

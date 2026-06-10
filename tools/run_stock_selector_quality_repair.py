@@ -996,7 +996,7 @@ def _build_priority_repair_command(
 def _resolve_priority_repair_next_action(
     *,
     recommendation_status: str,
-    has_fallback_label_preset: bool,
+    has_alternative_label_preset: bool,
 ) -> str:
     if recommendation_status == "positive_ready_for_production_candidate":
         return "manual_adopt_positive_manifest_to_production"
@@ -1006,8 +1006,8 @@ def _resolve_priority_repair_next_action(
         return "adopt_review_before_registry_write"
     if recommendation_status == "pending_review_negative_do_not_adopt":
         return (
-            "do_not_adopt_same_preset_run_fallback_label_domain_experiment"
-            if has_fallback_label_preset
+            "do_not_adopt_same_preset_review_alternative_label_hypothesis"
+            if has_alternative_label_preset
             else "do_not_adopt_same_preset_design_new_hypothesis"
         )
     if recommendation_status == "ready_to_run":
@@ -1114,14 +1114,12 @@ def _analyze_priority_repair_review_state(
 def _build_priority_repair_followup_fields(
     *,
     recommendation_status: str,
-    fallback_label_preset_code: str,
-    fallback_label_preset: dict[str, Any],
-    fallback_label_run_id: str,
-    fallback_label_command: str,
+    alternative_label_preset_code: str,
+    alternative_label_preset: dict[str, Any],
+    alternative_label_run_id: str,
     research_label_preset_code: str,
     research_label_preset: dict[str, Any],
     research_label_run_id: str,
-    research_label_command: str,
     production_candidate_pending: list[dict[str, Any]],
 ) -> dict[str, Any]:
     negative_scope_status = recommendation_status == "pending_review_negative_do_not_adopt"
@@ -1129,14 +1127,12 @@ def _build_priority_repair_followup_fields(
     return {
         **_build_priority_repair_label_followup_fields(
             enabled=negative_scope_status,
-            fallback_label_preset_code=fallback_label_preset_code,
-            fallback_label_preset=fallback_label_preset,
-            fallback_label_run_id=fallback_label_run_id,
-            fallback_label_command=fallback_label_command,
+            alternative_label_preset_code=alternative_label_preset_code,
+            alternative_label_preset=alternative_label_preset,
+            alternative_label_run_id=alternative_label_run_id,
             research_label_preset_code=research_label_preset_code,
             research_label_preset=research_label_preset,
             research_label_run_id=research_label_run_id,
-            research_label_command=research_label_command,
         ),
         **_build_priority_repair_production_candidate_fields(
             production_candidate_pending=production_candidate_pending,
@@ -1148,41 +1144,45 @@ def _build_priority_repair_followup_fields(
 def _build_priority_repair_label_followup_fields(
     *,
     enabled: bool,
-    fallback_label_preset_code: str,
-    fallback_label_preset: dict[str, Any],
-    fallback_label_run_id: str,
-    fallback_label_command: str,
+    alternative_label_preset_code: str,
+    alternative_label_preset: dict[str, Any],
+    alternative_label_run_id: str,
     research_label_preset_code: str,
     research_label_preset: dict[str, Any],
     research_label_run_id: str,
-    research_label_command: str,
 ) -> dict[str, Any]:
+    alternative_enabled = bool(enabled and alternative_label_preset_code)
+    research_enabled = bool(enabled and research_label_preset_code)
     return {
-        "fallback_label_domain_experiment": fallback_label_preset_code if enabled else "",
-        "fallback_label_paired_control_role": (
-            str(fallback_label_preset.get("paired_control_role") or "") if enabled else ""
+        "alternative_label_domain_experiment": alternative_label_preset_code if alternative_enabled else "",
+        "alternative_label_paired_control_role": (
+            str(alternative_label_preset.get("paired_control_role") or "") if alternative_enabled else ""
         ),
-        "fallback_label_experiment_note": (
-            str(fallback_label_preset.get("experiment_note") or "") if enabled else ""
+        "alternative_label_experiment_note": (
+            str(alternative_label_preset.get("experiment_note") or "") if alternative_enabled else ""
         ),
-        "fallback_label_suggested_paired_control_run_id": (
-            fallback_label_run_id if enabled else ""
+        "alternative_label_review_paired_control_run_id": (
+            alternative_label_run_id if alternative_enabled else ""
         ),
-        "fallback_label_suggested_command": fallback_label_command if enabled else "",
-        "research_label_domain_experiment": research_label_preset_code if enabled else "",
+        "alternative_label_review_required_reason": (
+            "negative_scope_result_requires_new_label_hypothesis_review" if alternative_enabled else ""
+        ),
+        "research_label_domain_experiment": research_label_preset_code if research_enabled else "",
         "research_label_paired_control_role": (
-            str(research_label_preset.get("paired_control_role") or "") if enabled else ""
+            str(research_label_preset.get("paired_control_role") or "") if research_enabled else ""
         ),
         "research_label_evidence_strength": (
-            str(research_label_preset.get("evidence_strength") or "") if enabled else ""
+            str(research_label_preset.get("evidence_strength") or "") if research_enabled else ""
         ),
         "research_label_experiment_note": (
-            str(research_label_preset.get("experiment_note") or "") if enabled else ""
+            str(research_label_preset.get("experiment_note") or "") if research_enabled else ""
         ),
-        "research_label_suggested_paired_control_run_id": (
-            research_label_run_id if enabled else ""
+        "research_label_review_paired_control_run_id": (
+            research_label_run_id if research_enabled else ""
         ),
-        "research_label_suggested_command": research_label_command if enabled else "",
+        "research_label_review_required_reason": (
+            "negative_scope_result_requires_research_label_hypothesis_review" if research_enabled else ""
+        ),
     }
 
 
@@ -1250,7 +1250,7 @@ def _build_priority_repair_recommendation_row(
     suggested_run_id: str,
     suggested_command: str,
     followup_fields: dict[str, Any],
-    has_fallback_label_preset: bool,
+    has_alternative_label_preset: bool,
 ) -> dict[str, Any]:
     return {
         "trader_type": trader_type,
@@ -1278,7 +1278,7 @@ def _build_priority_repair_recommendation_row(
         **followup_fields,
         "next_action": _resolve_priority_repair_next_action(
             recommendation_status=recommendation_status,
-            has_fallback_label_preset=has_fallback_label_preset,
+            has_alternative_label_preset=has_alternative_label_preset,
         ),
     }
 
@@ -1356,7 +1356,6 @@ def _priority_repair_should_focus_row(recommendation_status: str) -> bool:
 def _priority_repair_recommendation_is_actionable(recommendation: dict[str, Any]) -> bool:
     return bool(
         recommendation.get("recommendation_status") == "ready_to_run"
-        or str(recommendation.get("fallback_label_suggested_command") or "").strip()
         or recommendation.get("recommendation_status") == "positive_ready_for_production_candidate"
     )
 
@@ -1375,15 +1374,15 @@ def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -
         ("建议先跑", summary_groups["ready"]),
         ("旧方案为负需新设计", summary_groups["redesign"]),
         (
-            "标签新方案可跑",
+            "标签新方案待复核",
             [
                 item
                 for item in summary_groups["redesign"]
-                if str(item.get("fallback_label_domain_experiment") or "").strip()
+                if str(item.get("alternative_label_domain_experiment") or "").strip()
             ],
         ),
         (
-            "研究标签新方案可跑",
+            "研究标签新方案待复核",
             [
                 item
                 for item in summary_groups["redesign"]
@@ -1624,32 +1623,30 @@ def _build_priority_repair_followup_command_context(
     recommendation_status: str,
     production_candidate_pending: list[dict[str, Any]],
 ) -> tuple[str, str, dict[str, Any], bool]:
-    fallback_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
-    fallback_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(fallback_label_preset_code) or {})
-    fallback_label_run_id, fallback_label_command = _build_priority_repair_command(
+    alternative_label_preset_code = str(_TRADER_LABEL_DOMAIN_PRIORITY_PRESETS.get(trader_type) or "").strip()
+    alternative_label_preset = dict(TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(alternative_label_preset_code) or {})
+    alternative_label_run_id, _alternative_label_command = _build_priority_repair_command(
         as_of_date=as_of_date,
         arg_name="retrain-trader-label-domain-experiment",
-        experiment_code=fallback_label_preset_code,
+        experiment_code=alternative_label_preset_code,
     )
     research_label_preset = dict(RESEARCH_ONLY_TRADER_LABEL_DOMAIN_EXPERIMENT_PRESETS.get(research_label_preset_code) or {})
-    research_label_run_id, research_label_command = _build_priority_repair_command(
+    research_label_run_id, _research_label_command = _build_priority_repair_command(
         as_of_date=as_of_date,
         arg_name="retrain-research-trader-label-domain-experiment",
         experiment_code=research_label_preset_code,
     )
     followup_fields = _build_priority_repair_followup_fields(
         recommendation_status=recommendation_status,
-        fallback_label_preset_code=fallback_label_preset_code,
-        fallback_label_preset=fallback_label_preset,
-        fallback_label_run_id=fallback_label_run_id,
-        fallback_label_command=fallback_label_command,
+        alternative_label_preset_code=alternative_label_preset_code,
+        alternative_label_preset=alternative_label_preset,
+        alternative_label_run_id=alternative_label_run_id,
         research_label_preset_code=research_label_preset_code,
         research_label_preset=research_label_preset,
         research_label_run_id=research_label_run_id,
-        research_label_command=research_label_command,
         production_candidate_pending=production_candidate_pending,
     )
-    return fallback_label_preset_code, fallback_label_run_id, followup_fields, bool(fallback_label_preset_code)
+    return alternative_label_preset_code, alternative_label_run_id, followup_fields, bool(alternative_label_preset_code)
 
 
 def _resolve_priority_repair_recommendation_context(
@@ -1744,7 +1741,7 @@ def _build_priority_repair_recommendation_from_priority_row(
         arg_name="retrain-feature-scope-experiment",
         experiment_code=preset_code,
     )
-    _, _, followup_fields, has_fallback_label_preset = _build_priority_repair_followup_command_context(
+    _, _, followup_fields, has_alternative_label_preset = _build_priority_repair_followup_command_context(
         as_of_date=as_of_date,
         trader_type=trader_type,
         research_label_preset_code=research_label_preset_code,
@@ -1769,7 +1766,7 @@ def _build_priority_repair_recommendation_from_priority_row(
         suggested_run_id=suggested_run_id,
         suggested_command=suggested_command,
         followup_fields=followup_fields,
-        has_fallback_label_preset=has_fallback_label_preset,
+        has_alternative_label_preset=has_alternative_label_preset,
     )
     focus_trader = trader_type if _priority_repair_should_focus_row(recommendation_status) else None
     return recommendation, focus_trader

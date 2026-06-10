@@ -772,7 +772,7 @@ def _build_homogeneity_section(
         "review_focus": (
             "observe_latest_official_sample"
             if bool(latest_signal_full_ready and latest_signal_symbol_count > 0)
-            else "wait_next_official_signal_and_use_latest_informative_sample"
+            else "wait_next_official_signal"
             if bool(latest_informative_full_trader)
             else "collect_more_full_trader_samples"
         ),
@@ -789,15 +789,25 @@ def _build_homogeneity_section(
     divergence_readiness_status = (
         "ready_on_latest_official_sample"
         if bool(latest_signal_full_ready and latest_signal_symbol_count > 0)
-        else "fallback_to_latest_informative_sample"
+        else "blocked_latest_official_sample_without_symbols"
+        if bool(latest_signal_full_ready)
+        else "blocked_latest_official_not_full_trader_ready"
         if bool(latest_informative_full_trader)
         else "insufficient_signal_samples"
     )
     divergence_readiness_summary_line = (
         f"可直接复核 latest official 样本：latest symbol_count_total={latest_signal_symbol_count}。"
         if divergence_readiness_status == "ready_on_latest_official_sample"
-        else f"latest official 当前无票可比；先参考最近一次 informative 样本 {latest_informative_summary.get('as_of_date') or '-'}。"
-        if divergence_readiness_status == "fallback_to_latest_informative_sample"
+        else (
+            "latest official 当前无票可比；最近一次 informative 样本只作为历史参考，"
+            f"不作为当前复核依据：{latest_informative_summary.get('as_of_date') or '-'}。"
+        )
+        if divergence_readiness_status == "blocked_latest_official_sample_without_symbols"
+        else (
+            "latest official 尚未覆盖全 Trader；最近一次 informative 样本只作为历史参考，"
+            f"不作为当前复核依据：{latest_informative_summary.get('as_of_date') or '-'}。"
+        )
+        if divergence_readiness_status == "blocked_latest_official_not_full_trader_ready"
         else "当前还缺少可用于 trader 风格差异复核的 full-trader 信号样本。"
     )
     trader_style_divergence_review_readiness = {
@@ -809,6 +819,7 @@ def _build_homogeneity_section(
         "official_latest_informative": bool(latest_signal_full_ready and latest_signal_symbol_count > 0),
         "official_latest_symbol_count_total": int(latest_signal_symbol_count),
         "latest_informative_sample_available": bool(latest_informative_full_trader),
+        "latest_informative_sample_role": "historical_reference_only",
         "latest_informative_sample_as_of_date": str(latest_informative_summary.get("as_of_date") or ""),
         "latest_informative_sample_total_symbol_count": int(latest_informative_summary.get("total_symbol_count") or 0),
     }

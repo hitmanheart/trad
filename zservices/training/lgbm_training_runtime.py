@@ -111,6 +111,11 @@ LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+class LGBMCostAssumptionError(RuntimeError):
+    """Raised when LGBM training cannot resolve the formal cost assumptions."""
+
 LGBM_RUNTIME_MARKET_ENV_HELPER_EXCEPTIONS = (
     AttributeError,
     IndexError,
@@ -2372,8 +2377,8 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
 
         bt = get_backtest_config()
         return float(bt.commission), float(bt.slippage), "ssot(config.backtest)"
-    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
-        return 0.0, 0.0, "runtime_zero_default_degraded_read"
+    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS as exc:
+        raise LGBMCostAssumptionError(f"lgbm_cost_assumptions_missing:{exc}") from exc
 
 
 def _build_lgbm_ranker_formal_context() -> dict[str, Any]:
@@ -2458,7 +2463,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     except LGBM_RUNTIME_DATASET_SERVICE_IMPORT_EXCEPTIONS as exc:
         return {"success": False, "error": f"dataset_service_unavailable:{exc}", "models": []}
 
-    commission, slippage, cost_source = _resolve_lgbm_cost_assumptions()
+    try:
+        commission, slippage, cost_source = _resolve_lgbm_cost_assumptions()
+    except LGBMCostAssumptionError as exc:
+        return {"success": False, "error": str(exc), "models": []}
     formal_context = _build_lgbm_ranker_formal_context()
     entry_delay_days = int(formal_context["entry_delay_days"])
     TRADER_HORIZON = dict(formal_context["trader_horizon_days"])
@@ -3830,17 +3838,10 @@ def _train_supervised_baseline_models(
     except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"sklearn_unavailable:{exc}", "models": []}
 
-    # 成本口径（长期 SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
     try:
-        from config.unified_config_v2 import get_backtest_config
-
-        bt = get_backtest_config()
-        commission = float(bt.commission)
-        slippage = float(bt.slippage)
-    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
-        # 保持训练可运行：异常时回退为 0 成本（并在训练产物里暴露口径问题）。
-        commission = 0.0
-        slippage = 0.0
+        commission, slippage, _cost_source = _resolve_lgbm_cost_assumptions()
+    except LGBMCostAssumptionError as exc:
+        return {"success": False, "error": str(exc), "models": []}
     horizon_days = 5
     lookback_days = 90
 
@@ -4026,16 +4027,10 @@ def _train_lgbm_ranker_models_from_selection_history(
     except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
         return {"success": False, "error": f"lightgbm_unavailable:{exc}", "models": []}
 
-    # 成本口径（SSOT）：优先读取统一配置 config.backtest，避免训练/回测口径漂移。
     try:
-        from config.unified_config_v2 import get_backtest_config
-
-        bt = get_backtest_config()
-        commission = float(bt.commission)
-        slippage = float(bt.slippage)
-    except LGBM_RUNTIME_COST_CONFIG_EXCEPTIONS:
-        commission = 0.0
-        slippage = 0.0
+        commission, slippage, _cost_source = _resolve_lgbm_cost_assumptions()
+    except LGBMCostAssumptionError as exc:
+        return {"success": False, "error": str(exc), "models": []}
 
     entry_delay_days = 1
     horizon_days = 5

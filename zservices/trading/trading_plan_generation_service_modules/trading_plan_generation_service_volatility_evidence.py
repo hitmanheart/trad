@@ -90,11 +90,11 @@ def _compute_local_volatility_evidence(
     tdpy, tdpy_diag = _estimate_trading_days_per_year(as_of_date=str(as_of_date))
     out["annualization"] = dict(tdpy_diag)
     if tdpy is None or tdpy <= 0:
-        # Fallback is allowed but must be observable.
-        tdpy = 252
+        out["status"] = "blocked"
+        out["reason"] = "annualization_trading_days_missing"
         out["annualization"] = dict(out["annualization"])
-        out["annualization"]["status"] = "fallback"
-        out["annualization"]["fallback_trading_days_per_year"] = int(tdpy)
+        out["annualization"]["status"] = "blocked_missing_annualization"
+        return out
 
     ann_sqrt = float(tdpy) ** 0.5
 
