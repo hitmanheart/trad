@@ -2200,8 +2200,9 @@ def apply_trading_policy(
     target: dict[str, float] = {}
     for sym in sorted(union):
         d = float(deltas.get(sym, 0.0))
+        diagnostic_target_weight = float(desired.get(sym, cur_w.get(sym, 0.0)))
         if d > 0.0:
-            d *= scale_buy
+            diagnostic_delta = float(d) * float(scale_buy)
             min_buy_delta = _estimate_min_executable_buy_delta(
                 symbol=str(sym),
                 total_value=float(total_value_for_execution),
@@ -2210,11 +2211,11 @@ def apply_trading_policy(
             if (
                 float(scale_buy) < 1.0 - 1e-12
                 and min_buy_delta is not None
-                and float(d) > 1e-12
-                and float(d) + 1e-12 < float(min_buy_delta)
+                and float(diagnostic_delta) > 1e-12
+                and float(diagnostic_delta) + 1e-12 < float(min_buy_delta)
             ):
-                d = 0.0
                 turnover_buy_micro_blocked_symbols.add(str(sym))
+                diagnostic_delta = 0.0
         elif d < 0.0:
             if sym not in forced_sell_symbols:
                 d *= scale_sell_regular
@@ -2222,18 +2223,17 @@ def apply_trading_policy(
         if w < 0.0:
             w = 0.0
         w = float(min(w, max_pos))
-        desired_weight_after_budget = float(desired.get(sym, cur_w.get(sym, 0.0)))
         if (
             float(deltas.get(sym, 0.0)) > 1e-12
             and float(scale_buy) < 1.0 - 1e-12
-            and float(w) + 1e-12 < float(desired_weight_after_budget)
+            and float(cur_w.get(sym, 0.0)) + float(diagnostic_delta) + 1e-12 < float(diagnostic_target_weight)
         ):
             turnover_buy_budget_capped_symbols.add(str(sym))
         elif (
             float(deltas.get(sym, 0.0)) < -1e-12
             and sym not in forced_sell_symbols
             and float(scale_sell_regular) < 1.0 - 1e-12
-            and float(w) > float(desired_weight_after_budget) + 1e-12
+            and float(w) > float(diagnostic_target_weight) + 1e-12
         ):
             turnover_sell_budget_capped_symbols.add(str(sym))
         if w > 0.0:
@@ -2242,7 +2242,7 @@ def apply_trading_policy(
     carry_forward_max_pos_dropped_symbols: set[str] = set()
     buy_side_pressure_active = bool(
         buy_request_symbols
-        and (float(scale_buy) < 1.0 - 1e-12 or bool(gross_cap_binding))
+        and bool(gross_cap_binding)
     )
     if buy_side_pressure_active:
         for sym in sorted(missing_signal_carry_forward_soft_symbols):
@@ -2267,6 +2267,14 @@ def apply_trading_policy(
     out_diag["status"] = "success"
     out_diag["budgets"]["max_daily_turnover_buy_base"] = float(max_buy_base)
     out_diag["budgets"]["max_daily_turnover_buy_effective"] = float(max_buy)
+    out_diag["budgets"]["turnover_buy_budget_behavior_boundary"] = {
+        "status": "diagnostic_only",
+        "used_for_behavior": False,
+        "no_behavior_change": True,
+        "reason": "formal_target_rewrite_retired_keep_raw_target_owner",
+        "formal_target_owner": "upstream_raw_target_position",
+        "today_execution_owner": "rebalance_scheduler_and_order_builder",
+    }
     out_diag["budgets"]["idle_cash_deployment"] = dict(cash_deployment_diag)
     out_diag["effects"]["gross_exposure_before"] = float(sum(cur_w.values()))
     out_diag["effects"]["gross_exposure_after"] = float(sum(target.values()))

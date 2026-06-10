@@ -1141,7 +1141,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
         "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_effective_scores_rank_based_strength_wiring"
     )
     assert burden_contract["current_allowed_claim"] == (
-        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion;learning_intent_successor_behavior_source_released;h3_guarded_all_held_signals_owner_handoff;team_gate_default_weight_apply_fail_safe;position_sizing_default_auto_fail_safe"
+        "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion;learning_intent_successor_behavior_source_released;h3_guarded_all_held_signals_owner_handoff;team_gate_default_weight_shadow_readonly;position_sizing_default_auto_fail_safe"
     )
     assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
     overview_output_contract = overview["rl_output_default_responsibility_contract"]

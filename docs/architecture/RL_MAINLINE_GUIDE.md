@@ -39,7 +39,7 @@
 - 第 1 层：`selection_scores_raw` 已清零行为输入，`effective_scores / ranked_symbols` 仍保留。
 - 第 2 层：H2 只做同方向辅助，H3 接 held 主裁决 owner；缺候选字段时 no-op。
 - 第 3 层：`position_sizing / bayes_kelly` 默认 auto + fail-safe，证据不足退回 safe baseline/no-op。
-- 第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明；`market_env_weight_policy_mode=apply` 只按 fail-safe 发布，席位预算和风险硬线仍冻结。
+- 第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明；当前正式默认 `market_env_weight_policy_mode=shadow`，只旁观不改权重；若未来恢复 `apply`，仍需另走 fail-safe 正式签出，席位预算和风险硬线继续冻结。
 - 第 5 层：`learning_intent_independent_producer_shadow_v1` 已成为 `position_sizing / rebalance_scheduler` 的默认 governed 行为源。
 
 ### 第 5 层学习意图主读口

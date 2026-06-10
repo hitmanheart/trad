@@ -123,6 +123,18 @@
     - 用途：Team Gate 长窗研究正式请求入口
     - 推荐容器：`scheduler_iofast`
     - 参考文档：`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`
+  - `tools/run_light_formal_vs_raw_compare_standard.py`
+    - 用途：`RAW 主脑 vs light formal 薄层` 的标准长窗 compare 包装入口；统一 sandbox 目录、compare 参数与 attribution 产物
+    - 推荐容器：`scheduler_iofast`
+    - 结果：
+      - `temp/light_formal_vs_raw_compare/<start>_<end>_<label>/raw_intent_vs_formal_long_window_compare_last.json`
+      - `temp/light_formal_vs_raw_compare/<start>_<end>_<label>/light_formal_vs_raw_compare_attribution_last.json`
+    - 关键边界：
+      - `--sandbox-parent` 只能写到 `temp/` 下
+      - 默认会打印本地冲突长跑提醒：`local_conflicts_warning scheduler_iofast_or_local_busy`
+      - 若显式传 `--fail-on-local-conflicts`，发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时会直接退出
+      - 只服务隔离研究 compare，不得写回 `reports/trader_plans/`、`runtime_data/accounting/`
+    - 参考文档：`docs/howto/evaluation_entrypoints.md`
 
 - **训练/训练验收**
   - `tools/run_rl_training_from_schedule.py`

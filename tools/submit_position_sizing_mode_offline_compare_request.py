@@ -4,13 +4,14 @@
 文件职责：提交 PositionSizing 模式离线对照任务请求到 canonical inbox，供 scheduler 容器消费。
 
 我们想做什么（目标）：
-- 给运维/新人一个稳定、易用的正式入口，避免继续直接运行旧诊断脚本。
+- 给运维/新人一个稳定、易用的统一提交入口，避免继续直接运行旧诊断脚本。
 
 为什么要做（贴近炒股赚钱）：
-- 仓位模式对照是决定 bayes_kelly 是否值得启用的重要证据入口；入口越统一，结论越不容易被临时脚本分叉误导。
+- 仓位模式对照是决定 bayes_kelly 是否值得启用的重要研究证据入口；入口越统一，结论越不容易被临时脚本分叉误导。
 
 做完如何判断有没有用（验收）：
 - 执行脚本后，`runtime_data/task_requests/inbox/` 下会出现一份 `position_sizing_mode_offline_compare` 请求 JSON。
+- 注意：这只是研究/治理对照任务入口，不是正式交易计划生成入口，也不会改正式生产配置。
 """
 
 from __future__ import annotations

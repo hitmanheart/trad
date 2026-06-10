@@ -228,6 +228,7 @@
   - 2026-05-11 起，TradingPolicy 在空闲现金显著高于目标留现且存在合格买入信号时，会按 `idle_cash_deployment` 有界提高当日买入上限；它当前只允许放宽 `buy_cap_effective`，不得新增股票、不得挑票、不得把任何 symbol 的正式 `target_position` 抬到超过 upstream target。人话：空仓时不要长期只买一点点，但 formal 只能多给一点买入预算，不能借机自己变成第二个选股/加仓大脑。
   - 2026-05-11 起，`idle_cash_deployment` 同时承担防满仓安全线：`min_cash_buffer_ratio` 给所有风险档保留最低现金，`max_gross_exposure_by_risk` 给 low/medium/high 设置总仓位上限，`max_daily_turnover_buy_cap_by_risk.high` 限制高风险日的扩仓速度；人话：牛市可以加仓，但不能因为连续买入把账户自然推到接近满仓；熊市或高风险状态下即使有信号，也只能慢慢买。
   - TradingPolicy 正式 apply 调用边界：当前只允许作用在 canonical `default/team` 正式计划与离线评估回放；非 `default/team` 调用必须 `fail-closed` 原样返回，不得把账户层裁剪误接到 per-trader/evidence-only 计划。若 `default/team` 当天一开始就没有 `team_signals`，主链会先直接输出 `status=no_signals`，不会把“无新信号”误读成账户层主动清仓。人话：当天没新计划动作，不等于账户层替 RAW 做了卖出判断。
+  - `generation_limits` / `effective_limits` 当前只允许根据 `market_env + TradingPolicy params` 推导当天总预算与下单上限，例如 `target_gross_exposure_effective / max_orders_per_trader_effective`；它不得直接改单票 `target_position`，也不得绕开 `apply_trading_policy` 长成第二条 formal 行为链。人话：这条线现在只回答“今天账户总共能做多大、最多下几单”，不负责替 RAW 改票或改单票目标。
   - 2026-05-11 起曾试过 `reserve_release_extra_gross_exposure_by_risk`：它会在低风险且买入信号质量很高时释放一小段现金缓冲；当前已退出正式行为路径，只保留 diagnostics/readback 兼容，不再改写正式 `target_exposure`。人话：最后 10% 现金的额外释放这条实验线已经退回研究态，正式计划现在只旁观留痕，不再默认上手加仓。
   - 2026-05-11 起曾试过 `exposure_entry_score_curve_by_risk`：它会对买入做“仓位越高、门槛越高”的阶梯控制；但自 2026-05-22 起已退出正式行为路径，当前只保留 diagnostics/readback 兼容，不再改写正式 `target_position`。人话：高仓位更严的买入门槛这条实验线已经退回研究态，正式计划现在只旁观留痕，不再默认上手调仓。
   - 2026-05-14 起，`diagnostics.trading_policy.market_fact_shadow_advice` 允许只读记录 TradingPolicy 高置信市场事实 shadow 建议：只消费 `market_index_risk_facts` 里的原始多指数收益、回撤、波动、成交额分位聚合，不消费低置信 MarketEnv 语义标签；它只回答“如果未来让 TradingPolicy 看这些硬事实，可能建议提高现金、降低买入预算、提高高仓位买入门槛或限制总仓位”，不得改变当前 `target_position`、订单、仓位、RL 输入或 selector。人话：先让账户纪律多一张大盘硬事实体检表，但只旁观打分，不上手调仓。
@@ -934,7 +935,8 @@
 - Team/default 交易团队权重门控（MarketEnv policy）
   - 背景：避免“写了门控但永远不开启”。
     - 系统层缺省值：当 SSOT 未配置时，默认 `shadow`（只产出诊断证据，不改变实际下单语义）。
-    - 本仓库当前配置：`config/config.json` 已设置为 `apply`（会影响 default/team 的融合权重；仍受样本量/clip/新鲜度门禁约束；证据不足会自动 no-op）。
+    - 本仓库当前配置：`config/config.json` 当前已设置为 `shadow`（只记录“如果 apply 会怎样改权重”，不改变 default/team 的实际融合权重）。
+    - `apply` 当前只保留为显式候选/历史发布语义：若未来要恢复，必须先重新给出多窗口收益/回撤/换手证据，并确认它仍严格属于 trader 预算分配，而不是第二个策略脑。
   - UI（只读面板）：可在 Web UI 的“交易开关”页面查看当前状态与其影响（避免靠人记开关）。
   - 配置（SSOT：`config/config.json`）
     - `trading_plan_generation.market_env_weight_policy_mode`：`off|shadow|apply`
@@ -1099,7 +1101,9 @@
     - 若账户总暴露已经吃紧，而当天又有明确的新 raw 目标，missing-signal carry-forward 必须先给这些显式目标让路，不能长期占着仓位把新目标挤掉；人话：旧仓续持只是兼容桥，不是比当天新计划更高优先级。
     - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此系统按旧仓兼容桥暂时续持”的旧仓名单。
     - 若 `TradingPolicy` 是因为账户总仓位超过正式上限而裁剪目标，`override_reason` 应读作 `trading_policy_target_gross_exposure_cap`；人话：这是总暴露硬上限，不是账户层重新判断哪只票更看好。
-    - 若 `TradingPolicy` 是因为当日买入/卖出换手预算不够而压缩执行，`override_reason` 应读作 `trading_policy_turnover_buy_budget_cap` / `trading_policy_turnover_sell_budget_cap`；人话：这是今天推进额度不够，不是上游方向判断被推翻。
+    - 自 `2026-06-10` 起，`TradingPolicy` 的买入换手预算不再直接改写正式 `target_position`；应优先看 `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` 和 `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`。人话：这是账户层记录“今天若按旧预算推进会受限”，但正式 target owner 仍是 RAW。
+    - 若 `TradingPolicy` 是因为当日卖出换手预算不够而压缩执行，`override_reason` 仍读作 `trading_policy_turnover_sell_budget_cap`；人话：这是今天普通减仓推进额度不够，不是上游方向判断被推翻。
+    - 若上游已经明确给出退出语义（`signal_action=sell` 或持仓票 `target_position=0`），这类显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`，不得再被普通 `max_daily_turnover_sell` 预算按比例压缩；人话：账户层可以慢别的普通减仓，但不能把“今天明确要退出”的票又拖成半退出。
     - 若 `TradingPolicy` 最终真的改了目标仓位，最终 `override_reason` 也必须由 `TradingPolicy` 自己改写成对应正式原因码，不能继续沿用上游旧原因；人话：最后是谁改了仓位，页面上就该显示谁的原因。
     - 自 `2026-06-04` 起，新计划不再新写 generic `trading_policy_target_reduced / trading_policy_target_raised`；若仍出现 `trading_policy_reason_unclassified_reduced / trading_policy_reason_unclassified_raised`，应直接视为正式原因码漏分类并优先审计，而不是当成正常业务原因。人话：正式层现在要把“为什么改仓位”说清楚，不能再用笼统的“上调/下调”糊过去。
     - 若 `idle_cash_deployment` 显示 `reason=no_upstream_buy_intent`，表示当天根本没有上游新增/加仓买入意图，现金闲置放松器没有介入；不要把它误读成“正式层本来想加仓但预算不够”。人话：当天没想买，就谈不上“多给一点买入额度”。

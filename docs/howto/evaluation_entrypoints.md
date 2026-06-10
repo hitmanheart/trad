@@ -181,8 +181,19 @@
     - 做 `same-raw / snapshot_aligned` 隔离研究，不碰正式计划目录和正式账本目录。
   - 关键边界：
     - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
+    - 标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`；只有显式传 `--skip-attribution` 时，才会只跑 compare 不补归因；
     - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
+    - 自 `2026-06-09` 晚起，标准入口启动前会先扫描当前容器/宿主机本地长跑冲突；默认只打印 `local_conflicts_warning scheduler_iofast_or_local_busy` 作为显式提醒，若显式传 `--fail-on-local-conflicts`，则在发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时直接退出；
     - 需要长跑时优先 `scheduler_iofast`，且先说明窗口、预计时长、通过标准。
+  - 固定读法：
+    - 先看 `raw_intent_vs_formal_long_window_compare_last.json` 的收益、回撤、交易次数；
+    - 再看同目录 `light_formal_vs_raw_compare_attribution_last.json`：
+      - `constraint_attribution.override_reason_summary`
+      - `constraint_attribution.surface_mismatch_summary_by_type`
+      - `upstream_target_owner_attribution`
+      - `same_source_formal_row_attribution`
+      - `raw_adapter_source_breakdown`
+      - `turnover_buy_budget_cap_local_intended_effect_summary`
   - 人话：这个入口只服务隔离研究 compare，不能把研究产物写回正式交易计划或正式钱包。
 
 - **纸面回放**
@@ -662,8 +673,8 @@
         - 汇总 SSOT：`runtime_data/exit_policy_offline_compare_batch_last.json`（+ `runtime_data/exit_policy_offline_compare_batch_history/*.json`）
   - Phase 1.5（仓位模式 A/B 对照，SSOT；用于决定 `kelly_cap_only` vs `bayes_kelly`）：
     - canonical service：`zservices/trading/position_sizing_mode_offline_compare_service.py`
-    - 正式提交入口：`tools/submit_position_sizing_mode_offline_compare_request.py`
-    - 人话：统一生成“bayes_kelly 到底有没有更赚钱、会不会更不稳”的数字化证据，不再直接跑旧诊断脚本。
+    - 统一提交入口（研究对照任务）：`tools/submit_position_sizing_mode_offline_compare_request.py`
+    - 人话：统一生成“bayes_kelly 到底有没有更赚钱、会不会更不稳”的数字化证据，不再直接跑旧诊断脚本；它不是正式交易计划生成入口，也不直接改生产配置。
     - 汇总 SSOT：`runtime_data/position_sizing_mode_offline_compare_batch_last.json`（+ history）
     - 收口补充（2026-06-04）：当前只有这类隔离 compare/诊断入口会显式打开 `position_sizing_candidate_behavior_allowed_override=true`，允许 `bayes_kelly / bayes_kelly_sizing_overlay_v0` 真正改动候选目标仓位；`market_regime_position_overlay_4state_candidate_v1` 也只允许在这种隔离入口里被请求。正式主链默认不放行：若误请求 Bayes 候选会 fail-closed 回到 `kelly_cap_only`，若误请求四态 candidate 会显式回到 `market_regime_position_overlay_v1`。
     - 研究扩窗入口（只读；不得冒充 governed-safe）：允许显式传入 `account_snapshot_root`/`--account-snapshot-root`，让 compare 读取隔离 `account_snapshot_history`；默认仍读取正式 `runtime_data/accounting`，不得覆盖正式账本。
@@ -672,8 +683,8 @@
     - 你要看的“是否真的生效”：`artifacts.phase0_effects_on_window_end_plan.position_sizing` 与 `mode_effective / apply_mode_effective / status / reason`
   - Phase 1.6（单票仓位上限多档对照，SSOT；用于决定 `max_position_size` 是否应从 `0.10` 提到 `0.15/0.20/0.25/0.30`）：
     - canonical service：`zservices/trading/max_position_size_offline_compare_service.py`
-    - 正式提交入口：`tools/submit_max_position_size_offline_compare_request.py`
-    - 人话：统一生成“单票上限从 10% 提到更高，到底是更赚钱，还是只是把回撤放大”的数字化证据，不再靠口头判断。
+    - 统一提交入口（研究对照任务）：`tools/submit_max_position_size_offline_compare_request.py`
+    - 人话：统一生成“单票上限从 10% 提到更高，到底是更赚钱，还是只是把回撤放大”的数字化证据，不再靠口头判断；它不是正式交易计划生成入口，也不直接改生产配置。
     - 汇总 SSOT：`runtime_data/max_position_size_offline_compare_batch_last.json`（+ history）
     - 账户输入：默认按 `AccountSnapshotService` 读取当天账户/席位资金；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根，避免可用资金被空配置误判为 0。
       - 若历史正式账户快照本身是 0 资金，可显式传 `--research-initial-cash 100000`，服务会在 `runtime_data/max_position_size_compare_research_accounts/...` 下生成隔离研究账户快照，再用于计划生成；该路径不得覆盖 `runtime_data/accounting`，也不得冒充 governed-safe。

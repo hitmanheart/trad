@@ -4,7 +4,7 @@
 文件职责：提交 Team Gate 长窗 apply/off 对照任务请求到 canonical inbox，供 scheduler 容器消费。
 
 我们想做什么（目标）：
-- 给运维/新人一个稳定、易用的正式入口，避免继续直接把旧 wrapper 当成唯一入口。
+- 给运维/新人一个稳定、易用的统一提交入口，避免继续直接把旧 wrapper 当成唯一入口。
 
 为什么要做（贴近炒股赚钱）：
 - 长窗对照用于判断 Team Gate apply 是否值得上线；入口越统一，结论越不容易被脚本分叉误导。
@@ -21,6 +21,9 @@
 - `--resume`：已有阶段产物时优先续跑，减少重复耗时。
 - `--reuse-existing-artifacts`：优先复用 sandbox 现有产物，避免重复生成。
 - `--stop-after-stage`：跑到某个阶段就停，适合 fix-rl-2 当前只需要轻量读板时使用。
+
+边界提醒：
+- 这只是长窗研究/治理任务入口，不是正式交易计划生成入口，也不会直接改生产配置。
 """
 
 from __future__ import annotations

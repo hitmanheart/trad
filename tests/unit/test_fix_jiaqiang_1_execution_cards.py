@@ -42,7 +42,7 @@ def test_fix_jiaqiang_doc_locks_five_layers_and_route_maps() -> None:
         "第 2 层：H2 只做同方向辅助",
         "第 3 层：`position_sizing / bayes_kelly` 默认 auto + fail-safe",
         "第 4 层：Team Gate 只做团队协调、默认权重、席位和风险边界说明",
-        "`market_env_weight_policy_mode=apply`",
+        "`market_env_weight_policy_mode=shadow`",
         "第 5 层：`learning_intent_independent_producer_shadow_v1` 已成为",
         "### H1-H3 状态",
         "### Step A-D 状态",

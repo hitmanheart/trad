@@ -4,6 +4,7 @@
 文件职责：
 - 生成“单日隔离交易计划”，验证 PositionSizing 在 mode_requested=auto 下是否按 policy SSOT 选择 bayes_kelly，
   并且 diagnostics 里可解释、可追溯（facts-only，不改生产配置）。
+- 注意：这是一条显式 `auto` 验证工具，不代表当前正式默认已经启用 `auto/Bayes`。
 
 我们想做什么（目标）：
 - 在真正上线前，用一次性工具把“auto 选择 + 实际生效模式”验收清楚。

@@ -1,16 +1,17 @@
 """
 文件路径：tools/submit_max_position_size_offline_compare_request.py
 文件名：submit_max_position_size_offline_compare_request.py
-文件职责：提交单票仓位上限多档离线对照任务到 canonical inbox，供 scheduler 正式消费。
+文件职责：提交单票仓位上限多档离线对照任务到 canonical inbox，供 scheduler 容器消费。
 
 我们想做什么（目标）：
-- 给运维/新人一个稳定、易用的正式入口，避免继续手工拼装多档 `max_position_size` 对照参数。
+- 给运维/新人一个稳定、易用的统一提交入口，避免继续手工拼装多档 `max_position_size` 对照参数。
 
 为什么要做（贴近炒股赚钱）：
 - 单票仓位上限直接决定“赚得更快”还是“亏得更猛”；入口越统一，越不容易因为一次临时命令把结论做偏。
 
 做完如何判断有没有用（验收）：
 - 执行脚本后，`runtime_data/task_requests/inbox/` 下会出现一份 `max_position_size_offline_compare` 请求 JSON。
+- 注意：这只是研究/治理对照任务入口，不是正式交易计划生成入口，也不会直接改生产配置。
 """
 
 from __future__ import annotations

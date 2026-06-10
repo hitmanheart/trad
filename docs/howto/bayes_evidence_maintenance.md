@@ -12,7 +12,10 @@
   - `runtime_data/score_return_calibration_last.json`
   - `runtime_data/position_sizing_posterior_last.json`
   - `runtime_data/position_sizing_mode_policy_last.json`
-- 业务收益：让仓位在有证据时可放大、证据不足时能明确降级原因，避免长期误退回 `kelly_cap_only` 或把噪声放大成真钱仓位。
+- 当前正式默认边界：
+  - 当前正式默认 `PositionSizing` 仍以 `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1` 为准；
+  - `position_sizing_mode_policy_last.json` 主要服务治理读板、周评审与显式 `mode_requested=auto` 请求，不应误读成“今天正式默认已经切到 auto/Bayes”。
+- 业务收益：让仓位在有证据时可为 `auto/Bayes` 提供可审计放行依据，证据不足时能明确降级原因，避免长期误退回 `kelly_cap_only` 或把噪声放大成真钱仓位。
 
 ## 2. 固定验收口径
 
@@ -28,13 +31,13 @@
 - 看交易计划诊断
   - `diagnostics.position_sizing.auto_mode_resolution`
   - `diagnostics.position_sizing.bayes_gate`
-  - 人话：能直接看出今天为什么用了 Bayes，或者为什么没用。
+  - 人话：若当天显式请求了 `mode_requested=auto`，这里能直接看出为什么用了 Bayes，或者为什么没用。
 
 ## 3. 只读历史背景
 
 - RL 职责迁移阶段曾重点澄清 Bayes/Kelly 的边界：它只解释“该不该信、该不该放大、为什么保守”。
 - 判断赚钱链条时，仍按 `stock_selection_quality`、`position_sizing_posterior`、`profit_path_diagnostics` 三层串起来看：先区分是票选错、仓位放错，还是团队调权把利润吃掉。
-- Bayes/Kelly 的正式输出优先给项目直接使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
+- Bayes/Kelly 的治理输出优先给项目读板、周评审和显式 `auto` 请求使用；如需给 RL 做只读参考，必须遵守 `docs/architecture/PROJECT_CONTRACTS.md` 的字段边界。
 
 ## 4. 当前 Bayes 常见降级原因
 

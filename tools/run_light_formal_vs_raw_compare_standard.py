@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+from typing import Any
 
 
 def _get_attribution_builder():
@@ -38,6 +40,56 @@ def _validate_sandbox_parent_under_temp(sandbox_parent: str) -> str:
             f"当前传入: {raw_value}"
         ) from exc
     return raw_value
+
+
+_LOCAL_CONFLICT_PATTERNS = (
+    "run_raw_intent_vs_formal_long_window_compare",
+    "run_light_formal_vs_raw_compare_standard",
+    "run_optuna_research",
+    "run_optuna_research_batch",
+    "run_rl_training_from_schedule",
+    "run_rl_high_budget_training",
+)
+
+
+def _scan_local_conflicting_processes(proc_root: Path | None = None) -> dict[str, Any]:
+    root = proc_root if proc_root is not None else Path("/proc")
+    if not root.exists():
+        return {
+            "status": "unsupported",
+            "reason": "proc_root_missing",
+            "conflicting_processes": [],
+        }
+
+    ignore_pids = {os.getpid(), os.getppid()}
+    matches: list[str] = []
+    for path in sorted(root.iterdir(), key=lambda item: item.name):
+        if not path.is_dir() or not path.name.isdigit():
+            continue
+        pid = int(path.name)
+        if pid in ignore_pids:
+            continue
+        cmdline_path = path / "cmdline"
+        try:
+            raw = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", "ignore").strip()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        if any(pattern in raw for pattern in _LOCAL_CONFLICT_PATTERNS):
+            matches.append(raw)
+
+    if matches:
+        return {
+            "status": "busy",
+            "reason": "local_conflicting_long_tasks_detected",
+            "conflicting_processes": matches,
+        }
+    return {
+        "status": "ok",
+        "reason": "no_local_conflicting_long_tasks",
+        "conflicting_processes": [],
+    }
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -109,6 +161,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="只跑 compare，不补归因摘要",
     )
+    parser.add_argument(
+        "--fail-on-local-conflicts",
+        action="store_true",
+        help="若当前容器/宿主机已存在本地冲突长跑，则直接失败退出",
+    )
     args = parser.parse_args(argv)
     try:
         args.sandbox_parent = _validate_sandbox_parent_under_temp(str(args.sandbox_parent))
@@ -127,6 +184,19 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     generate_light_formal_vs_raw_compare_attribution = _get_attribution_builder()
     run_compare_main = _get_compare_main()
+    local_scan = _scan_local_conflicting_processes()
+    local_scan_status = str(local_scan.get("status") or "")
+    if local_scan_status == "busy":
+        matches = [str(item).strip() for item in list(local_scan.get("conflicting_processes") or []) if str(item).strip()]
+        print("local_conflicts_warning scheduler_iofast_or_local_busy")
+        print(f"local_conflicts_count {len(matches)}")
+        if matches:
+            print(f"local_conflicts_sample {matches[0]}")
+        if bool(args.fail_on_local_conflicts):
+            print("local_conflicts_blocked fail_on_local_conflicts")
+            return 2
+    elif local_scan_status == "unsupported":
+        print(f"local_conflicts_scan_skipped {str(local_scan.get('reason') or 'unknown')}")
 
     sandbox_root = _build_sandbox_root(
         sandbox_parent=str(args.sandbox_parent),

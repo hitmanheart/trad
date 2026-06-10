@@ -82,7 +82,7 @@ _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
         "served_capabilities": [
             "candidate_order_trace",
             "effective_scores_rank_based_derivation_context",
-            "formal_candidate_order_successor_owner_handoff",
+            "formal_candidate_order_current_behavior_source_handoff",
         ],
         "retention_reasons": [
             "candidate_order_owner_handoff_applied_but_field_trace_still_required",
@@ -90,7 +90,7 @@ _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE: dict[str, dict[str, Any]] = {
             "field_deletion_not_released_until_remaining_consumers_are_cleaned",
         ],
         "deletion_policy": "formal_owner_handoff_applied_but_field_not_deletable_until_remaining_consumers_cleanup",
-        "human_read": "ranked_symbols 候选顺序 owner 已可由 successor 接手；字段仍服务留痕、Step C/brief/兼容读取，当前不能删。",
+        "human_read": "ranked_symbols 候选顺序当前已可按行为来源口径接手；字段仍服务留痕、Step C/brief/兼容读取，当前不能删。",
     },
 }
 _RL_STEP_C_NEXT_APPLY_REASON_BY_FIELD: dict[str, str] = {

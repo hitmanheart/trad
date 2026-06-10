@@ -26,34 +26,29 @@
 ## 0.1 新人速读
 
 - 当前最重要结论：
-  - `2026-06-08` 那组 2 年 `same-raw + snapshot_aligned` 结果，当前仍可作为**方向性证据**：
-    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_same_raw_current_formal_20260608/raw_intent_vs_formal_long_window_compare_last.json`
-    - 在 `2024-06-03 -> 2026-06-02` 的 2 年 `strict same-raw + snapshot_aligned` 全窗口里：
-      - `formal total_return = +31.99%`
-      - `raw total_return = +50.13%`
-      - `raw - formal = +18.14pct`
-      - `formal max_drawdown = -12.26%`
-      - `raw max_drawdown = -15.29%`
-  - 但它**不再能直接当最终定案主证据**：
-    - `2026-06-09` 已坐实：历史 `replay / compare` 曾可能读到当前全局 `offline_eval_last / arbitration_weights_last`，存在“未来权重 / 全局 runtime 污染历史日”的风险；
-    - 对应修复已经落地到当前代码与测试：
-      - `production_aligned_replay` 改为优先读隔离 `generated_plan_root/runtime_data`
-      - `offline_eval_future_window_end`
-      - `weights_future_window_end`
-    - 因此下一步必须用**修复后的隔离链路**重跑同窗 2 年 compare，才能把 `raw-only vs light formal` 的正式链取舍结论签实。
+  - `2026-06-09` 修复后隔离链路的 2 年 rerun，已经产出**当前最终主证据**：
+    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/raw_intent_vs_formal_long_window_compare_last.json`
+    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/light_formal_vs_raw_compare_attribution_last.json`
+    - 在 `2024-06-03 -> 2026-06-02` 的 2 年 `snapshot_aligned + frozen-raw + runtime-isolated` 全窗口里：
+      - `formal total_return = +25.25%`
+      - `raw total_return = +30.88%`
+      - `raw - formal = +5.63pct`
+      - `formal max_drawdown = -19.73%`
+      - `raw max_drawdown = -15.48%`
+      - `formal sharpe = 0.621`
+      - `raw sharpe = 0.786`
+      - `formal trade_count = 516`
+      - `raw trade_count = 373`
+  - 这次结果的关键点，不只是 `raw` 更赚钱：
+    - `raw` 这次连最大回撤都更小；
+    - `raw` 夏普更高；
+    - `raw` 交易更少；
+    - 因此当前 `formal` 已不能再被解释成“少赚一点，换一点回撤保护”。
   - 当前真正可确认的是：
-    - 在当前仓库现状下，旧 2 年结果仍稳定指向：`raw` 的收益明显更高，但 `formal` 的最大回撤更浅；
-    - `raw` 不是靠更高换手获胜，反而交易更少、夏普更高、20 日滚动表现也更强；
-    - `heavy formal` 职责仍然过厚，必须收窄成 `light formal`；
-    - `Bayes/Kelly` 不是当前问题主因，它只是更下游的仓位缩放部件。
-    - 当前可信研究链基础设施已经补到“可以重跑最终主证据”：
-      - `snapshot_aligned` 是默认主 compare 口径；
-      - compare 路径已补计划日缓存，避免重复全盘扫描；
-      - 同一 `sandbox_root` 已有并发锁保护；
-      - 已支持 `--resume-mode compare_only / continue_partial`，失败后可只重跑 compare，或从未完成 segment 续跑。
-      - 已补 replay 隔离 runtime 与 future-window-end 防污染护栏。
-  - 这不等于“formal 全删”。
-  - 当前更合理方向是：保留 `formal` 的预算、硬风控、执行约束；尽量把策略判断还给 `raw RL`。
+    - `heavy formal` 职责仍然过厚，必须继续收窄；
+    - 当前正式路线应明显向 `raw-only` 语义靠拢；
+    - 但按架构约束，不是新建 `raw-only` 正式生成器，而是在现有唯一正式主链内，把 `formal` 继续削到接近 `raw-pass-through`；
+    - `Bayes/Kelly` 不是当前 2 年劣化主因，主伤害来自更上游的 `TradingPolicy` 级改写与 symbol surface 改写。
 - 当前最不该做的事：
   - 不要新造 `raw-only` 正式计划生成器；
   - 不要把 Team Gate / PositionSizing / RebalanceScheduler / OrderBuilder 一起推翻重写；
@@ -64,17 +59,20 @@
 
 - 第一次接手本题时，先按下面顺序读，不要跳步：
   1. 先看本文 `2 / 6 / 8 / 11`
-  2. 再看旧 2 年方向证据产物：
+  2. 再看 `2026-06-09` 的 2 年最终主证据：
+     - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/raw_intent_vs_formal_long_window_compare_last.json`
+  3. 再看对应归因：
+     - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/light_formal_vs_raw_compare_attribution_last.json`
+  4. 再看旧 2 年方向证据与 `runtime isolation smoke`，只作为历史来路与交叉核对：
      - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_same_raw_current_formal_20260608/raw_intent_vs_formal_long_window_compare_last.json`
-  3. 再看 `2026-06-09` runtime isolation smoke：
      - `temp/light_formal_vs_raw_compare/2024-06-03_2024-06-10_smoke_same_raw_runtime_isolation_20260609/`
-  4. 再看研究入口：
+  5. 再看研究入口：
      - `tools/run_raw_intent_vs_formal_long_window_compare.py`
 - 当前推荐工作顺序也固定为：
-  1. 先补分层证据
-  2. 再用修复后的隔离链路重跑 2 年主 compare
-  3. 再出 `保留 / 减重 / 降级 / 删除候选` 清单
-  4. 最后才允许碰正式主链减重编码
+  1. 先读 final rerun 结果与 attribution
+  2. 再出 `保留 / 减重 / 降级 / 删除候选` 清单
+  3. 再决定哪些正式默认约束继续保留
+  4. 最后才允许碰正式主链后续减重编码
 - 禁止新人一上来就：
   - 改 `trading_policy_service` 正式 apply 语义
   - 新建 `raw-only` 主链
@@ -105,39 +103,50 @@
   - `snapshot_aligned`
   - 人话：每个计划日都从当天真实账户快照重新起跑，只度量“这一天的计划，对下一交易日收盘的影响”，然后把这些日段复利汇总。
 - 当前可复核证据分 4 层：
-  - `A层：2 年 strict same-raw + snapshot_aligned（当前方向性主证据，待修复链路重跑确认）`
-    - 目录：`temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_same_raw_current_formal_20260608`
+  - `A层：2 年 runtime-isolated rerun（当前最终主证据）`
+    - 目录：`temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609`
     - 顶层产物：
       - `raw_intent_vs_formal_long_window_compare_last.json`
-      - `generated_at = 2026-06-08T10:05:47+00:00`
+      - `light_formal_vs_raw_compare_attribution_last.json`
+      - `generated_at = 2026-06-09T17:31:56+00:00`
     - 已确认事实：
       - 使用冻结 `raw_root`，对当前 formal 下游链做同窗 `frozen-raw vs current-formal` 对比
-      - 这组结果仍可回答“当前两套路大方向谁更赚钱”，但不默认等于“同一 upstream raw 的 symbol 级归因审计”
-      - `2026-06-09` 起，它也不再能直接当最终签出证据；必须先通过修复后隔离链路重跑同窗 2 年 compare 复核
+      - 已经过 `runtime isolation + future_window_end` 修复，当前就是正式路线判读的主证据
       - `calendar_trading_day_count = 484`
       - `snapshot_day_count = 484`
       - `segment_days_evaluated = 483`
       - `plan_coverage_ratio = 1.0`
       - `resume_mode = continue_partial`
     - 当前主结论数字：
-      - `formal total_return = +31.99%`
-      - `raw total_return = +50.13%`
-      - `raw - formal total_return = +18.14pct`
-      - `formal final_value = 131,992.00`
-      - `raw final_value = 150,130.28`
-      - `formal max_drawdown = -12.26%`
-      - `raw max_drawdown = -15.29%`
-      - `formal sharpe_ratio = 0.876`
-      - `raw sharpe_ratio = 1.164`
-      - `formal trade_count = 631`
-      - `raw trade_count = 389`
+      - `formal total_return = +25.25%`
+      - `raw total_return = +30.88%`
+      - `raw - formal total_return = +5.63pct`
+      - `formal final_value = 125,249.95`
+      - `raw final_value = 130,875.12`
+      - `formal max_drawdown = -19.73%`
+      - `raw max_drawdown = -15.48%`
+      - `formal sharpe_ratio = 0.621`
+      - `raw sharpe_ratio = 0.786`
+      - `formal trade_count = 516`
+      - `raw trade_count = 373`
     - 当前可直接下的业务结论：
-      - 在这个 2 年主证据窗口里，`raw` 明显优于当前 `formal` 的赚钱能力；
-      - `formal` 的主要价值收缩为“把最大回撤压浅约 3pct”，但代价是吞掉约 18pct 收益。
+      - 在这个 2 年最终主证据窗口里，`raw` 明显优于当前 `formal` 的赚钱能力；
+      - 这次已经不能再说“formal 至少换来了更浅回撤”，因为当前结果里 `formal` 连回撤都更差；
+      - 当前 `formal` 更像会同时吞收益、抬回撤、增交易次数的第二策略脑。
     - 当前必须同时记住的边界：
       - 这组 `raw/formal` 数字不是“raw 零执行成本、formal 真执行成本”的比较；
       - 两边都走同一套 `generate_paper_trading_last_report()` 离线评估引擎，使用同类纸面账户、成本和成交诊断口径；
       - 但它仍不是实盘成交回放，不能替代真实市场冲击、滑点漂移、部分成交、停牌/涨跌停细节带来的正式真钱证据。
+    - 当前归因结论：
+      - `formal_only_symbol = 657`，`raw_only_symbol = 358`
+      - 同源重建后 `formal_below_raw = 401`，`formal_above_raw = 275`
+      - `raw_zero_formal_positive = 18`，说明 formal 仍存在把 raw 已归零仓位重新抬回正仓的残留
+      - 主要原因码集中在：
+        - `trading_policy_turnover_buy_budget_cap`
+        - `trading_policy_max_position_size_cap`
+        - `trading_policy_target_gross_exposure_cap`
+        - 少量 `trading_policy_stop_loss_enforced`
+        - 少量 `trading_policy_hold_carry_forward_without_exit_signal`
   - `B层：2 年 snapshot_aligned_02（历史主证据，现降级为辅助对照）`
     - 目录：`temp/raw_intent_vs_formal_long_window_compare_20240603_20260602_snapshot_aligned_02`
     - 它曾经证明：
@@ -163,15 +172,15 @@
     - 人话：
       - 这更像一次“研究链能跑”的短窗冒烟，不足以支持业务方向判断。
 - 当前可由数据支持的结论：
-  - 现在已经可以用仓库现状宣称“旧 2 年方向证据持续显示 raw 胜出当前 formal”；
+  - 现在已经可以用仓库现状宣称“修复后 2 年最终主证据仍显示 raw 胜出当前 formal，而且这次连回撤也更小”；
   - 但仍不能把 `single_seed` 老结果包装成正式主结论；
-  - 也不能把 `2026-06-08` 这组结果直接包装成最终签出结论；因为 `2026-06-09` 已确认 compare / replay 历史链路曾存在全局 runtime 污染风险，必须先重跑同窗 2 年 compare；
+  - `2026-06-08` 旧结果现在只保留为方向性交叉证据，不再是最终签出主依据；
   - 也不能把这组结果误读成“raw 完全没执行成本、formal 才有执行成本”；
-  - 也不能把当前结果简化成“formal 一无是处”；它确实保留了回撤压制能力，只是当前代价过大；
+  - 也不能简单把这组结果翻译成“立刻新建 raw-only 正式主链”；当前更合理的做法仍是在现有唯一正式主链里继续把 formal 削到接近 raw-pass-through；
   - 下一步重点不再是继续改页面或补外围材料，而是：
-    - 先用修复后的隔离链路重跑 2 年 compare；
-    - 再做分状态 / 分席位 / 极端期归因；
-    - 最后再决定 `raw-only` 还是 `light formal` 的正式链取舍。
+    - 基于这次最终主证据，继续删除会重写 raw 语义的 formal 默认能力；
+    - 再做分状态 / 分席位 / 极端期归因，判断剩余极少数硬约束是否真的有保留价值；
+    - 而不是再回到 UI 或旧 heavy formal 解释框架。
 - 当前新增根因线索（2026-06-09）：
   - 已定位到一条会污染 `historical replay / raw vs formal compare` 的重要链路：
     - `production_aligned_replay` 在历史日生成 `default/team` 计划时，可能读取到当前全局 `runtime_data/trading_plan_offline_eval_last.json`
@@ -918,6 +927,65 @@
     - 现在 `TradingPolicy` 更像一个“预算/风险/执行收缩器”了；
     - 但买入预算这条线还没有被完全证明是“只有益、无额外 alpha 损耗”。
 
+- 第四遍复核补充代码事实（2026-06-09，同日补充）：
+  - `derive_policy_params()` 的旁路消费者当前也已盘清：
+    - 正式生成限额 caller：
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_effective_limits.py`
+      - 当前只把 `target_cash_ratio / risk_level` 这类参数折算成：
+        - `target_gross_exposure_effective`
+        - `max_orders_per_trader_effective`
+      - 不直接改 symbol 级 `target_position`
+      - 人话：这是“当天账户总预算/可下单数量”的 facts-only 推导，不是另一条改单票 target 的 formal 主链
+    - 只读审计 caller：
+      - `tools/audit_trading_plan_exposure.py`
+      - 当前只做 exposure 审计摘要，不回写计划、不改正式行为
+    - 当前未发现新的生产 caller 会绕过 `apply_trading_policy()` 直接把 `derive_policy_params()` 接成 symbol 级行为改写
+  - `idle_cash_deployment` 当前正式只剩 `turnover relax only`
+    - 真实代码事实：
+      - 只有当 `buy_turn > base_max_daily_turnover_buy`
+      - 且 `cash_gap / exposure_room / deployable_gap` 同时满足条件
+      - 才允许把 `max_daily_turnover_buy_effective` 有界放宽
+    - 当前不会做的事：
+      - 不会新增 symbol
+      - 不会把任何单票 `target_position` 抬到超过 upstream target
+      - 不会通过 `reserve_release` 抬高 `target_gross_exposure_after_policy_cash`
+    - 当前固定只读证据：
+      - 当上游根本没有买入意图时，diagnostics 固定写 `reason=no_upstream_buy_intent`
+      - 避免误读成“formal 想买，只是预算刚好够”
+  - `reserve_release_extra_gross_exposure_by_risk`
+    - 当前仍会被读取并生成 diagnostics
+    - 但 `used_for_behavior=False`
+    - `extra_gross_exposure_applied=0.0`
+    - 人话：这条线现在只保留“如果还开着本来会怎么做”的读板，不再正式抬高账户总仓位
+  - `exposure_entry_score_curve_by_risk`
+    - 当前仍会跑 preview 计算
+    - 但正式调用固定 `apply_behavior=False`
+    - 因此只能生成 `diagnostic_only / formal_behavior_retired`
+    - 不再正式改写 `target_position`
+  - `gross exposure cap`
+    - 当前正式实现已经收口为中性的账户层硬裁剪：
+      - 先保留 `base_after_sells_hard`
+      - 再按剩余空间压缩显式 buy deltas
+      - 最后只有在有余量时，soft carry-forward 才能吃到剩余空间
+    - 当 cap 紧张且当天存在显式 raw 目标时：
+      - 会优先 `drop_soft_carry_forward_to_preserve_explicit_targets`
+      - 而不是按 `policy_entry_score` 去二次挑票
+    - 人话：
+      - 现在这条线的读法更接近“先保 signed raw，再裁兼容续持”，而不是“formal 自己决定谁更值得保”
+  - `turnover budgets`
+    - 当前正式行为是：
+      - buy side 按 `scale_buy` 统一比例压缩
+      - regular sell side 按 `scale_sell_regular` 统一比例压缩
+      - `forced_sell_turn` 不受常规卖出预算限制
+      - 缩到低于 A 股最小可执行门槛的碎片买入，会落 `turnover_buy_micro_blocked_symbols`
+    - 当前不做的事：
+      - 不因分数高低临时挑票放行
+      - 不补新票
+      - 不把 formal 自己变成第二个选股器
+    - 但它仍然是当前最值得继续审计的正式行为：
+      - 因为它仍会在 symbol 级重写最终 `target_position`
+      - 只是这类改写当前属于 `budget / executability`，还不能仅凭直觉直接删除
+
 ### 4.2 不应继续由 heavy formal 主导的职责
 
 - 不应继续由 heavy formal 主导：
@@ -1654,6 +1722,9 @@
 - `[已完成]` `continuation_policy_v1` 在 `README / PROJECT_CONTRACTS` 中已统一收口为 diagnostics-only 候选证据口径，不再同时写成“当前正式行为生效”与“formal_use_allowed=false”
 - `[已完成]` `continuation_shadow_v1` 顶层兼容别名已停止在新计划 diagnostics 中双写；交易计划页仍保留对历史计划的 fallback 读取，单票 `*_shadow` 旧字段暂继续兼容
 - `[已完成]` 交易计划页已补“新旧续航字段同时存在时优先读 `continuation_policy_v1`”回归测试，防止历史 `continuation_shadow_v1` 兼容别名重新压过当前正式 diagnostics 主读口
+- `[已完成]` `market_env_weight_policy` 当前正式默认口径已再次按代码事实收口：`config/config.json` 与 `TradingPlanGenerationConfig` 当前都以 `shadow` 为正式默认；README / PROJECT_CONTRACTS 已同步改读为“默认只观察，不改 Team/default 权重”，`apply` 只保留为显式候选/历史发布语义，避免 Team Gate 再被误读成正式第二策略脑
+- `[已完成]` `formal_evidence_summary / trading_plan_brief / review_case_pack / RL_MAINLINE_GUIDE` 中，关于 Team Gate 第 4 层的默认口径也已同步从“默认 apply 已发布”收口回“当前默认 shadow、apply 需显式恢复签出”；对应守卫测试已补齐，避免读板继续把 formal 预算层误读成正式第二策略脑
+- `[已完成]` `formal_evidence_summary_payload` 的 `post_archive_focus_completion.team_gate_seat_risk_boundary_evaluation` 也已补最后两处 Team Gate 旧口径收口：`market_env_weight_policy_mode` 不再写 `apply_with_fail_safe`，改为 `shadow_default_apply_requires_explicit_signoff`；`result` 不再写 `default_weight_apply_released_*`，改为 `default_weight_shadow_readonly_*`。对应单测已同步更新，避免归档后摘要链还有一小段旧 `apply default` 话术漏网
 - `[已完成]` `continuation_policy_v1` 在新计划里不再继续双写 `legacy_schema_version / legacy_diagnostic_key` 这类旧契约元信息；改为单一 `history_read_compatibility` 说明历史兼容范围，减少新人把旧别名误读成正式输出字段
 - `[已完成]` 系统工具页 / 交易计划页 / 赚钱诊断页的学习意图与候选仓位标签继续收紧：`learning_intent_successor_v1`、`learning_intent_successor_v1_fallback`、`bayes_kelly_sizing_overlay_v0`、`market_regime_position_overlay_4state_candidate_v1` 统一强调“仅隔离对照/仅研究对照”，避免研究候选继续伪装成正式默认行为源
 - `[已完成]` `TradingPolicy carry-forward` 的页面人话读法继续收紧：`trading_policy_hold_carry_forward_without_exit_signal` 现统一解释为“旧仓兼容桥暂时续持，不代表新增看多”，避免读板继续把 missing-signal carry-forward 误读成 formal 第二次看多判断
@@ -1662,6 +1733,10 @@
 - `[已完成]` `system_overview_page` 的 `order_policy_scope_summary` 展示分支已补未定义变量保护；当 `override_reason_summary_line` 已预先存在时，不会再因为局部变量遗漏导致展示异常
 - `[已完成]` 交易计划页“当前持仓 / 今日最终计划”两块表格的 `席位` 列已统一改为中文席位名；不再在页面直接显示 `stable/trend/opportunistic/explorer`
 - `[已完成]` 页面残留英文业务词继续收口：`Trader 自主动作` 改为 `席位自主动作`，`Trader 原始层` 改为 `席位原始层`，`profit_path_diagnostics_page` 中 `owner_trader` 列名改为 `归属席位`
+- `[已完成]` `position_sizing_mode_offline_compare` 的任务入口读法已继续去“正式主链”化：`tools/submit_position_sizing_mode_offline_compare_request.py` 与 `docs/howto/evaluation_entrypoints.md` 现统一改读为“统一提交入口 / 研究对照任务”，并显式说明它不是正式交易计划生成入口、不会直接改生产配置；避免后续把仓位模式研究 compare 误读成另一条正式计划主链
+- `[已完成]` 同类研究/治理入口的“去正式主链化”已扩到 `Phase0 / ExitPolicy / MaxPositionSize / Team Gate`：对应 submit 脚本文件头与 `docs/howto/evaluation_entrypoints.md` 现统一改读为“统一提交入口 / 研究对照任务”，不再把这些 compare/request 工具写成“正式入口”；避免后续实施时把研究 A/B、长窗 compare 或治理任务误接成正式交易计划生成链
+- `[已完成]` 已修正一组会直接误导实施的旧契约口径：`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/POSITION_GOVERNANCE.md`、`zservices/trading/position_sizing_mode_policy_service.py` 现统一改回“当前正式默认 PositionSizing 仍是 `market_regime_position_overlay_v1`；`auto/Bayes` 只是受治理能力、可供显式请求或未来重新签出”，不再继续保留“当前正式默认已是 auto/Bayes”这类与 `config/config.json` 冲突的旧说法；Docker/app 已补最小验证：`tests/services/test_position_sizing_mode_policy_service.py` + `tests/unit/zservices/test_downstream_module_inventory_guard.py`，结果 `18 passed`
+- `[已完成]` `Bayes/auto` 相关说明也已同步收口到同一口径：`docs/howto/bayes_evidence_maintenance.md` 与 `tools/checks/check_position_sizing_auto_once.py` 现明确区分“当前正式默认仍是 `market_regime_position_overlay_v1`”和“显式 `mode_requested=auto` 的验证/未来重签能力”，避免后续把治理闭环或一次性检查工具误读成当前生产默认已经切到 `auto/Bayes`
 - `[已完成]` TradingPolicy 正式 apply 路径第一轮盘点已完成，并已在当前仓库状态下完成第二遍复核，当前确认：
   - 正式主调用点：
     - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py::_apply_trading_policy_to_canonical_default_team_signals`
@@ -1813,11 +1888,71 @@
 - `[已完成]` 正式 `local_* learning intent` 字段的语义标签已继续收口到通用“本地学习意图”口径：`local_intended_target_position_semantic / role` 不再新写 `learning_intent_successor_local_intent / successor_local_intent_for_position_sizing`，而统一改读为更中性的 `rl_local_intent_candidate_before_downstream_sizing / local_intent_for_position_sizing_rebalance_scheduler_h3`；`formal_evidence_summary` 里对应角色说明也同步去掉 “successor owner” 话术，避免正式行为已退成 shadow/read-only 后，运行态和证据摘要还继续把它误读成正式 owner。
 - `[已完成]` RL serving 顶层 trace 的新写状态值继续去 `successor owner` 化：`learning_intent_successor_candidate_readonly_trace.status` 改为 `legacy_adapter_readonly_candidate_behavior_superseded_by_independent_producer`，`learning_intent_independent_producer_shadow_trace.status` 改为 `independent_producer_shadow_released_governed_behavior_source`；人话：一个表示“旧候选适配器还可读，但已被独立影子源取代”，另一个表示“当前正式 local learning intent 的行为来源是独立影子源”，不再把当前正式行为说成是 successor 自己接管。
 - `[已完成]` `formal_evidence_summary` 的本地学习意图 retained-output 读板也已继续去 `successor owner` 化：`core_rl_retained_output_review` 下原 `successor_owner_* / learning_intent_successor_contract_review` 命名，现已收口为更贴事实的 `current_behavior_source_* / learning_intent_behavior_source_contract_review`。人话：这块现在明确表达“当前行为来源是谁”，而不是继续把已退成历史候选口径的 successor 当成当前正式 owner。
+- `[已完成]` `formal_evidence_summary` 的 `ranked_symbols / held-main` 只读状态值也已继续去 `successor owner` 化：
+  - 文件：
+    - `zservices/preflight/formal_evidence_summary_service.py`
+    - `zservices/preflight/formal_evidence_summary_layers.py`
+    - `zservices/preflight/formal_evidence_summary_payload.py`
+    - `tests/unit/test_formal_evidence_summary_service.py`
+  - 当前已收口的新读法：
+    - `formal_candidate_order_current_behavior_source_handoff`
+    - `h3_or_current_behavior_source_has_formal_held_main_decision_contract`
+    - `rl_retains_held_mainline_until_h3_or_current_behavior_source_formal_handoff`
+    - `current_behavior_source_named_as_formal_candidate_order_owner`
+    - `current_behavior_source_handoff_applied_or_named_and_original_fields_kept_as_shared_contract_until_consumers_are_migrated`
+  - 人话：
+    - 这轮只读证据层现在更明确地区分“当前正式行为来源”和“历史 successor / candidate 语境”；
+    - 不再继续把已退回 diagnostics / candidate 的 successor 口径误写成当前正式 owner。
+  - Docker/app：
+    - `pytest --no-cov -q tests/unit/test_formal_evidence_summary_service.py` 通过
+- `[已完成]` `formal_evidence_summary` 的 `consumer_signout["ranked_symbols"]` 也已继续去误导 owner 口径：
+  - 文件：
+    - `zservices/preflight/formal_evidence_summary_payload.py`
+    - `tests/unit/test_formal_evidence_summary_service.py`
+  - 当前不再把这块写成：
+    - `successor_owner`
+  - 当前改成：
+    - `candidate_order_trace_owner`
+    - 并补 `alias_only_boundary / must_not_read_as`
+  - 人话：
+    - 这块现在更明确地表达“它只是历史 candidate-order trace 的 owner 名”，
+    - 不是今天正式 `learning_intent_behavior_source`、正式 target owner、正式 positions/orders owner。
+  - 影响边界：
+    - 只影响 diagnostics/readout 与单测，不影响正式交易行为。
+- `[已完成]` `formal_evidence_summary` 的 `ranked_symbols` 人话读板也已同步收口：
+  - 文件：
+    - `zservices/preflight/formal_evidence_summary_payload.py`
+    - `tests/unit/test_formal_evidence_summary_service.py`
+  - 当前不再写：
+    - `deterministic successor 接手`
+  - 当前改写为：
+    - `按当前行为来源接手`
+  - 业务意义：
+    - 继续避免把历史 candidate/successor 语境误读成当前正式 owner；
+    - 这轮仍只影响读板，不影响正式交易行为。
+  - Docker/app：
+    - `pytest --no-cov -q tests/unit/test_formal_evidence_summary_service.py` 通过
+- `[已完成]` `formal_evidence_summary_payload` 的 `ranked_symbols` 只读对象已补 `alias-only` 边界：`ranked_symbols_candidate_order_owner_review / ranked_symbols_candidate_order_successor_contract_review` 现显式写出 `alias_only_boundary=historical_candidate_order_trace_name_only_not_current_formal_learning_intent_owner` 与 `must_not_read_as=[current_formal_learning_intent_behavior_source, current_formal_target_position_owner, current_formal_positions_orders_owner]`。人话：就算读板里还出现 `deterministic_candidate_order_successor` 这个历史 trace 名，也只能把它理解成 `ranked_symbols` 候选顺序的只读别名，不能再误读成“当前正式 learning intent / target / 仓位 owner 还是 successor”。
+- `[已完成]` `PROJECT_CONTRACTS` 中 `ranked_symbols` 的历史 candidate-order 话术已补清晰边界：`deterministic_candidate_order_successor / formal_owner_handoff_applied_zero_behavior_guarded` 现明确只表示 `ranked_symbols` 候选顺序 trace 的零行为 handoff，不再允许被误读成“当前正式 learning intent 行为来源 / 正式 target owner / 正式仓位 owner 仍由 successor 接管”；当前正式行为来源仍按 `learning_intent_independent_producer_shadow_v1` 解读
 - `[已完成]` 上述 `formal_evidence_summary` 命名收口的 3 个直接消费者已在 Docker/app 精确验证通过，不再停留在“代码已改、但下游未证实”的状态：
   - `tests/unit/test_formal_evidence_summary_service.py`：`29 passed`
   - `tests/unit/test_review_case_pack_service.py`：`3 passed`
   - `tests/unit/test_trading_plan_briefing_service.py`：`4 passed`
   - 当前读法：`current_behavior_source_* / learning_intent_behavior_source_contract_review` 这一轮收口，已贯穿 `formal_evidence_summary -> review_case_pack -> trading_plan_brief` 三个核心只读消费者。
+- `[已完成]` 近期几轮收口后，主线边界回归套件已在 Docker/app 再次整组通过，当前工作树与 `RAW 主脑 + light formal` 边界口径保持一致：
+  - `tests/unit/zservices/test_downstream_module_inventory_guard.py`
+  - `tests/unit/zservices/test_raw_intent_preservation.py`
+  - `tests/unit/zservices/test_light_formal_boundary_guard.py`
+  - `tests/zservices/trading/test_trading_policy_service.py`
+  - `tests/unit/test_formal_evidence_summary_service.py`
+  - `tests/unit/test_review_case_pack_service.py`
+  - `tests/unit/test_trading_plan_briefing_service.py`
+  - `tests/unit/test_run_light_formal_vs_raw_compare_standard.py`
+  - `tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py`
+  - `tests/unit/zservices/test_production_aligned_replay_service.py`
+  - 当前读法：
+    - 最近这些只读命名/文案收口，没有破坏正式单主链边界；
+    - compare 入口、replay 隔离护栏、TradingPolicy 边界、formal evidence 读板消费者，当前是一致的。
 - `[已完成]` `TradingPolicy` 的显式退出 owner/readout 边界又补强了一层：当上游已经给出 `signal_action=sell` 时，即使同一行还残留旧的正仓 `target_position` 元数据，只要最终卖到 `0` 仍完全是在执行上游退出，正式层也不得强行改成自己的 `policy_scope=global / override_reason`
   - 代码：
     - `zservices/trading/trading_policy_service.py`
@@ -1854,19 +1989,69 @@
       - 这部分首先是“源计划面差异”，不是已被坐实的 `turnover_buy_budget_cap` 单点越权。
   - 对剩下能在 `main formal_resolved` 中对齐的 `40` 条同票样本：
     - `raw_root` 导出的 `raw target` 与 `main formal_resolved.local_intended_target_position_before_position_sizing` 当前完全对齐；
-- `[进行中]` 修复后 2 年隔离主 compare 仍未重跑完成；因此 `2026-06-08` 那组 `same-raw` 结果当前只能作为方向判断，不可直接当 `raw-only vs light formal` 的最终签出证据。正式路线取舍仍需等待“修复后隔离链路 + 同窗 2 年重跑”结果。
-  - 当前待跑标准命令（用户确认长跑后再执行）：
-    - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python -m tools.run_light_formal_vs_raw_compare_standard --start-date 2024-06-03 --end-date 2026-06-02 --label two_year_runtime_isolation_rerun_20260609 --frozen-raw-root temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main/compare/raw_intent --resume-mode continue_partial"`
-    - 当前推荐续跑方式固定为：`--resume-mode continue_partial`
-  - 当前通过标准：
-    - 新产物只允许写入 `temp/light_formal_vs_raw_compare/...`
-    - 必须重新产出 `raw_intent_vs_formal_long_window_compare_last.json`
-    - 必须重新产出 attribution 读板
-    - 必须基于新结果重新回答 `raw-only vs light formal` 的正式链取舍
-  - 当前失败标准：
-    - 仍读到正式 `reports/trader_plans/` 或 `runtime_data/accounting/`
-    - 仍出现未隔离 runtime 依赖导致的历史日污染
-    - compare 只产出部分 segment 且无 `continue_partial` 可续跑留痕
+- `[已完成]` 已完成一轮正式链只读反脑裂复核，当前未发现 compare 之外仍会越权改写 RAW 主脑语义的正式入口：
+  - `PositionSizing`
+    - 当前仍固定读成 `formal_target_owner_effective=upstream_target_position`
+    - `learning_intent_successor_v1` 的 candidate target 仍是 `diagnostic_only`
+    - `bayes_kelly / market_regime_position_overlay_4state_candidate_v1` 若无显式 override，仍会 fail-closed 到正式安全模式，不会接管正式 target owner
+  - `RebalanceScheduler`
+    - 正式默认仍是 `static_urgency_v1`
+    - `learning_intent_successor_v1` 当前只允许在候选放行时消费 urgency；若 target guard 已挡住 successor target，也只允许 `urgency_only`
+    - 未放行 candidate mode 时，当前仍会安全回退到 `static_urgency_v1`
+  - `OrderBuilder`
+    - 当前只在上游已给 `0` 仓位且账户真实持仓存在时保留 `zero-weight` 信号，用于生成卖到零订单
+    - 对“当天未被 RAW 提及的旧仓”仍固定 `auto_sell_unmentioned_holdings_policy=disabled_requires_explicit_sell_signal`
+    - 人话：执行层当前不会把“RAW 今天没再提这只票”自动解释成强制卖出
+    - 对应测试：
+      - `tests/unit/zservices/test_trading_plan_order_builder.py`
+      - `tests/zservices/trading/test_trading_plan_rebalance_orders.py`
+  - 本轮 Docker/app 验证：
+    - `tests/unit/zservices/test_downstream_module_inventory_guard.py`：`14 passed`
+    - `tests/unit/zservices/test_raw_intent_preservation.py`：`5 passed`
+    - `tests/unit/zservices/test_light_formal_boundary_guard.py`：`13 passed`
+    - `tests/zservices/trading/test_trading_policy_service.py`：`44 passed`
+    - `tests/unit/zservices/test_trading_plan_order_builder.py -k auto_sell_unmentioned_holdings`：`1 passed`
+    - `tests/zservices/trading/test_trading_plan_rebalance_orders.py`：`3 passed`
+  - 当前收口结论：
+    - 在修复后 2 年隔离 compare 跑完前，主线阻塞仍是“最终证据未产出”，不是“正式边界又退回 heavy formal”
+- `[已完成]` `PositionSizing / RebalanceScheduler` 正式 apply 路径已完成一轮代码事实盘点，当前固定读法如下：
+  - `PositionSizing` 当前 caller 分层：
+    - 正式主调用点：
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py::_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`
+    - 正式 canonical wrapper：
+      - `zservices/trading/trading_plan_generation_service.py::_apply_position_sizing_to_signals`
+    - 研究/对照调用点：
+      - `zservices/trading/position_sizing_mode_offline_compare_service.py::_write_fair_replay_position_sizing_plan`
+    - 当前读法：
+      - 正式 default/team 主链只允许经 `generate -> apply_position_sizing_to_signals`
+      - `position_sizing_mode_offline_compare_service` 只属于隔离 compare/fair replay，不得误读成第二套正式计划主链
+      - `formal_boundary.target_owner_effective=upstream_target_position`
+      - `formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`
+      - `learning_intent_successor_v1` 的 candidate target 当前只允许 `diagnostic_only`
+      - `bayes_kelly / bayes_kelly_sizing_overlay_v0 / market_regime_position_overlay_4state_candidate_v1` 若无显式 candidate override，必须 fail-closed 到正式安全模式
+  - `RebalanceScheduler` 当前 caller 分层：
+    - 正式唯一调用点：
+      - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`
+    - 当前读法：
+      - `apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费“上游已治理后的安全 target_position`
+      - 正式默认仍是 `static_urgency_v1`
+      - `learning_intent_successor_v1` 当前只允许在候选放行时消费 urgency，不得接管 target owner
+      - 未放行 candidate mode 时，必须安全回退到 `static_urgency_v1`
+      - `target_position_source` 当前固定读成 `upstream_final_target_position_fallback`
+  - 当前反脑裂判断：
+    - 未发现新的正式 caller、第二套 formal mainline，或绕过 `generate/order_builder` 的旁路 apply 入口
+    - 因此当前待解决主问题仍是 2 年隔离主 compare 最终证据，不是正式调用链又长出第二脑
+- `[已完成]` 修复后 2 年隔离主 compare 已重跑完成；当前最终主证据与归因已更新到本文 `11.2B`
+  - 当前最终主证据目录：
+    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/`
+  - 当前通过事实：
+    - 新产物只写入 `temp/light_formal_vs_raw_compare/...`
+    - 已重新产出 `raw_intent_vs_formal_long_window_compare_last.json`
+    - 已重新产出 `light_formal_vs_raw_compare_attribution_last.json`
+    - 已基于新结果重新回答 `raw-only vs light formal` 的正式链取舍
+  - 当前失败标准已不再是“compare 未完成”，而是：
+    - 后续若再保留 formal 默认改写，必须能单独证明它真在降回撤而不是白吃 alpha
+    - 否则应继续降级到 diagnostics / research-only / shadow
 - `[已完成]` 已用修复后的标准入口补跑一轮短窗 runtime-isolation smoke，当前确认 compare 主链本身可用：
   - 目录：`temp/light_formal_vs_raw_compare/2026-05-29_2026-06-02_smoke_runtime_isolation_20260609`
   - 运行态：`raw_intent_vs_formal_long_window_compare_runtime.json.status=completed`
@@ -1966,6 +2151,29 @@
     - `turnover_buy_budget_cap` 现在不能被简单读成“主要是在做上游修正”或“主要是在真压 raw alpha”；它两类样本都很多，但以当前 2 年窗口看，`真压 local alpha (20)` 已经略多于 `上游修正但仍高于 local (15)`；
     - `max_position_size_cap` 更接近“半保护、半压 alpha”的混合层，`上游修正(11)` 与 `真压 alpha(9)` 接近五五开；
     - `stop_loss_enforced / target_gross_exposure_cap / position_sizing_formal_boundary_keep_policy_target` 则更明显属于保护型约束，因为它们几乎不再表现为“仍高于 local 的上游修正”，而是直接把 local 意图压低或压零
+- `[已完成]` 已再次确认：`position_sizing_formal_boundary_keep_policy_target / position_sizing_formal_boundary_keep_upstream_target` 当前首先是**归因工具推断标签**，不是正式链运行时新写入的一组 `override_reason`
+  - 代码依据：
+    - `tools/diagnostics/build_light_formal_vs_raw_compare_attribution.py::_resolve_formal_override_reason`
+    - 当前逻辑只有在：
+      - `raw_reason = raw_trader_adapter_no_formal_downstream_constraints`
+      - 且 formal 行 `policy_applied = true`
+      - 且 `raw_target == local_intended`
+      - 且 formal 目标恰好等于 `policy_original`，或保留了高于 `local_intended` 的上游/共享 target
+      - 才会在人类可读归因里标成：
+        - `position_sizing_formal_boundary_keep_policy_target`
+        - `position_sizing_formal_boundary_keep_upstream_target`
+  - 当前正式运行态代码事实：
+    - `PositionSizing` 自己继续固定：
+      - `formal_target_owner_effective = upstream_target_position`
+      - `formal_behavior_scope_effective = cap_shrink_fail_closed_only`
+    - 并没有在正式运行时额外新写同名 `override_reason`
+  - 当前测试依据：
+    - `tests/unit/test_build_light_formal_vs_raw_compare_attribution_cli.py`
+    - `tests/unit/zservices/test_raw_intent_preservation.py`
+    - `tests/unit/zservices/test_light_formal_boundary_guard.py`
+  - 当前业务读法：
+    - 这类标签应读成“归因工具在解释 formal 与 raw 的差异时，识别出 formal 当前是在保留 policy/upstream 边界，而不是跟随 raw-adapter 的 local_intended”
+    - 不应误读成“正式 PositionSizing 还在偷偷长出第二条运行时策略原因码”
 - `[已完成]` attribution 工具现已把上面这段手工读法沉淀成稳定只读字段：
   - 字段：`turnover_buy_budget_cap_local_intended_effect_summary`
   - 位置：`light_formal_vs_raw_compare_attribution_last.json`
@@ -1976,6 +2184,24 @@
     - `focus_effects.upstream_high_target_capped_but_still_above_local`
   - 人话：
     - 后面 2 年主 compare 重跑完，不需要再靠人工翻 diff 和手抄数字，就能直接看 `turnover_buy_budget_cap` 到底更像“真压 local alpha”，还是“把更高 upstream target 压回但仍高于 local”
+- `[已完成]` attribution 工具当前已经具备“正式路线判断所需的最小读板集合”，修复后 2 年主 compare 一旦跑完，可直接用同一份 `light_formal_vs_raw_compare_attribution_last.json` 回答：
+  - 共享 symbol 上，哪些正式约束真的在改写最终 target：
+    - `constraint_attribution.comparison_scope=shared_symbol_rows_only`
+    - `constraint_attribution.override_reason_summary`
+  - 大头收益差究竟来自 shared-row 正式约束，还是来自计划面 source drift：
+    - `constraint_attribution.surface_mismatch_summary_by_type`
+  - 若按 formal 自己的 upstream/shared target 口径看，哪些正式约束是在压 upstream target：
+    - `upstream_target_owner_attribution`
+  - 若按 formal 行重建到 same-source raw 口径看，哪些正式约束是在偏离 raw-adapter 当前真实读法：
+    - `same_source_formal_row_attribution`
+  - 当前 raw_root 自己到底主要在读哪一层 target 来源：
+    - `raw_adapter_source_breakdown`
+  - `turnover_buy_budget_cap` 在 local-intended 主战场里，到底更像“真压 local alpha”，还是“仍在高于 local 的 upstream 修正”：
+    - `turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.local_alpha_trimmed_below_local`
+    - `turnover_buy_budget_cap_local_intended_effect_summary.focus_effects.upstream_high_target_capped_but_still_above_local`
+  - 人话：
+    - 现在这套 attribution 读板，已经足够支持 compare 跑完后的路线判断；
+    - 后续不需要再临时补一次性脚本，重点只剩读取新 2 年主证据本身。
 - `[已完成]` 已补“turnover / maxpos 的 trimmed-below-local 样本分布”只读复核：
   - `trading_policy_turnover_buy_budget_cap` 的 `local_alpha_trimmed_below_local=20`：
     - `owner_trader = stable` 共 `20/20`
@@ -2099,29 +2325,37 @@
       - formal 预算/风险约束压缩后仍留下一个正仓 formal target；
     - 当前不应把 `formal_only_symbol` 一律误读成“下游凭空补票”；真正需要优先清的，是其中“预算层越权保留/新增 symbol”的那一部分。
 
-## 11.0 当前主线读法（2026-06-09）
+## 11.0 当前主线读法（2026-06-10）
 
 - 本轮主线纠偏已经明确：
   - 当前真正要解决的不是页面展示，而是：
     - `RAW` 与 `formal` 的长期交易能力差异到底怎么读；
     - 正式主链最终应收口到多薄的 `light formal`；
     - 是否已经有足够证据把正式链直接签成更接近 `raw-only`。
-- 当前基于仓库内现有可信证据，只能先下 3 条结论：
-  1. `RAW` 方向仍明显更强：
-     - 旧 2 年 `same-raw + snapshot_aligned` 主证据虽然还只是方向性证据，但结论很稳定：
-       - `formal total_return = +31.99%`
-       - `raw total_return = +50.13%`
-       - `raw - formal = +18.14pct`
-       - `formal max_drawdown = -12.26%`
-       - `raw max_drawdown = -15.29%`
-     - 人话：到目前为止，多轮结论仍是 `RAW` 更赚钱，只是回撤略大。
-  2. 当前还不能直接把“正式链切 raw-only”签成最终结论：
-     - 因为 `2026-06-09` 已确认历史 replay / compare 曾受全局 runtime 污染；
-     - 修复后的隔离链路虽然已用 short smoke 跑通，但同窗 2 年主 compare 还没完成重跑。
-     - 人话：方向基本看清了，但最终签字证据还差最后一轮修复后 2 年重跑。
-  3. 因此当前最稳妥主线不是继续磨 UI，也不是直接再造 raw-only 正式主链，而是：
-     - 继续把 `formal` 削成只保留真钱必需薄层；
-     - 同时准备好修复后 2 年主 compare，给 `raw-only vs light formal` 做最终签出。
+- 当前基于仓库内现有可信证据，主线结论已经可以收口为 3 条：
+  1. `RAW` 当前不只是更赚钱，而是整体更强：
+     - `formal total_return = +25.25%`
+     - `raw total_return = +30.88%`
+     - `raw - formal = +5.63pct`
+     - `formal max_drawdown = -19.73%`
+     - `raw max_drawdown = -15.48%`
+     - `formal sharpe = 0.621`
+     - `raw sharpe = 0.786`
+     - `formal trade_count = 516`
+     - `raw trade_count = 373`
+     - 人话：这次不是“RAW 更赚但更莽”，而是“RAW 更赚、回撤更小、交易更少”。
+  2. 当前正式路线判断，应收口到“单一正式主链里的近似 raw-only 语义”：
+     - 不是新建 `raw-only` 正式生成器；
+     - 而是在现有唯一正式主链内，让默认 formal 行为继续收敛到 `raw-pass-through`；
+     - 只有 `trader 预算分配 / 账户硬风控 / 可交易性执行约束` 才允许继续作为正式默认保留候选。
+  3. 当前最该继续清的，不是 UI，也不是 `Bayes/Kelly`：
+     - 而是仍在大量改写 raw symbol surface 与 target owner 的 formal 默认行为；
+     - 其中第一嫌疑层已经很清楚：
+       - `trading_policy_turnover_buy_budget_cap`
+       - `trading_policy_target_gross_exposure_cap`
+       - `trading_policy_max_position_size_cap`
+       - 少量 `trading_policy_hold_carry_forward_without_exit_signal`
+       - 少量 `trading_policy_stop_loss_enforced`
 
 - 当前 2 年主证据里，shared-row 真实 formal 改写原因码已可直接这样读：
   - `trading_policy_turnover_buy_budget_cap`
@@ -2133,9 +2367,9 @@
     - `unique_day_segment_return_delta_raw_minus_formal.mean ≈ -0.011%`
     - `owner_counts = stable 40/40`
     - 当前读法：
-      - 它不是“formal 一定在白吃 alpha”的铁证；
-      - 但保护优势也非常弱，而且完全集中在 `stable`；
-      - 因此它仍是最该继续审的预算层嫌疑点，而不是可以放心保留的正式核心能力。
+      - 它不是唯一问题，但它仍是当前 formal 吃掉 alpha 的最大嫌疑点；
+      - 同时它还伴随大量 `source_formal_missing`，说明它不只是缩仓，还在持续改写 symbol surface；
+      - 因此它不应继续作为默认正式能力放行。
   - `trading_policy_max_position_size_cap`
     - `count = 25`
     - `unique_day_count = 25`
@@ -2247,6 +2481,186 @@
   - 只做研究链，不改正式主链
   - 只删代码，不补契约/测试
   - 只改代码，不核对 RAW 优势是否被保住
+
+### 11.2A 当前完成度审计（北京时间 2026-06-10 09:00）
+
+- 按上面 6 条完成标准，当前仓库状态应读成：
+  1. `P3-PR1 ~ P3-PR3`：
+     - 当前证据：`已完成`
+     - 依据：本文 `1609-1615`、`1645-1649`、`1799-1801` 段落与对应测试/契约同步
+  2. `TradingPolicy / PositionSizing / RebalanceScheduler` 正式职责与 `4.3 / 4.4` 一致：
+     - 当前证据：`已完成`
+     - 依据：本文 `1767-1801`、`1857` 段落；Docker/app 已跑 `test_trading_policy_service / test_light_formal_boundary_guard / test_raw_intent_preservation / test_downstream_module_inventory_guard`
+  3. `light_formal_boundary_guard` 与相关回归测试：
+     - 当前证据：`已完成`
+     - 依据：本文 `1619`、`1857` 段落；Docker/app 已跑 `tests/unit/zservices/test_light_formal_boundary_guard.py`
+  4. `README / PROJECT_CONTRACTS / evaluation_entrypoints` 同步：
+     - 当前证据：`已完成`
+     - 依据：本文 `1801`；并已由 `test_downstream_module_inventory_guard.py` 锁定关键片段
+  5. 页面 / UI / diagnostics 不再用旧名词误导正式行为：
+     - 当前证据：`基本完成`
+     - 依据：本文 `1625`、`1650-1664`、`1813-1816`；当前已覆盖主要正式读板与关键消费者
+     - 当前读法：这条已足够支撑继续主线，但若后续发现零散旧标签，不应影响“正式单主链边界已收口”的主判断
+  6. 至少完成一轮基于新主链的 compare / replay 验证，并确认：
+     - `没有重新长出第二策略脑`
+     - `RAW 优势没有被无意义吃掉`
+     - 当前证据：`已完成`
+     - 已完成部分：
+       - 本文 `1802-1803` 的 smoke / 近窗审计已证明“当前新主链没有重新长出第二策略脑”
+       - `2026-06-09` 修复后的隔离 2 年主 compare 已完成，并给出最终主证据：
+         - `raw` 收益更高
+         - `raw` 回撤更小
+         - `raw` 夏普更高
+         - `raw` 交易更少
+       - 这已经足够支持“当前 formal 仍在无意义吃掉 RAW 优势”的正式路线判断
+
+- 因此当前最准确结论是：
+  - `fix-downstream-1` 的正式边界收口与测试保护，当前已基本到位；
+  - `/goal 完成fix-downstream-1实施` 当前已经可以标记完成；
+  - 本轮 goal 的最后闭环项，正是：`修复后隔离 2 年主 compare 的最终结果与据此给出的正式路线判读`，而这一项现在已完成。
+
+### 11.2B 修复后 2 年隔离主 compare 最终结果（北京时间 2026-06-10 09:00）
+
+- 当前最终运行事实应读成：
+  - 运行入口：
+    - `python -m tools.run_light_formal_vs_raw_compare_standard --start-date 2024-06-03 --end-date 2026-06-02 --label two_year_runtime_isolation_rerun_20260609 --frozen-raw-root temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main/compare/raw_intent --resume-mode continue_partial`
+  - runtime：
+    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_runtime_isolation_rerun_20260609/raw_intent_vs_formal_long_window_compare_runtime.json`
+    - 当前已完成：
+      - `status=completed`
+      - `phase=done`
+      - `result_status=ok`
+      - `compare_mode=snapshot_aligned`
+      - `resume_mode=continue_partial`
+  - 顶层结果：
+    - `headline = RAW 长窗收益高于 formal`
+    - `total_return_delta_raw_minus_formal = +5.63pct`
+    - `final_value_delta_raw_minus_formal = +5625.17`
+    - `max_drawdown_delta_raw_minus_formal = +4.25pct`
+    - `sharpe_ratio_delta_raw_minus_formal = +0.1648`
+    - `trade_count_delta_raw_minus_formal = -143`
+  - 当前最重要的业务结论：
+    - `raw` 不只赢收益，还赢回撤、夏普和交易效率；
+    - 旧的“formal 用收益换来保护”读法，在当前 rerun 主证据下不成立；
+    - 因此当前正式默认行为必须继续向 `raw-pass-through` 收缩。
+
+- 当前 attribution 应直接这样读：
+  - `surface_mismatch`：
+    - `formal_only_symbol = 657`
+    - `raw_only_symbol = 358`
+    - 人话：当前 formal 仍然大量改写 symbol surface，不只是做预算缩放。
+  - `same_source_formal_row_attribution`：
+    - `formal_below_raw = 401`
+    - `formal_above_raw = 275`
+    - `raw_zero_formal_positive = 18`
+    - `raw_positive_formal_zero = 1`
+    - 人话：formal 仍经常把 raw target 往下压，而且还有少量把 raw 已归零仓位重新抬回正仓的残留。
+  - 当前主伤害原因码：
+    - `trading_policy_turnover_buy_budget_cap = 378~379`
+    - `trading_policy_max_position_size_cap = 195~201`
+    - `trading_policy_target_gross_exposure_cap = 65~74`
+    - `trading_policy_stop_loss_enforced = 35`
+    - `trading_policy_hold_carry_forward_without_exit_signal = 15`
+    - 人话：伤害主因集中在 `TradingPolicy` 级 symbol/target 改写，不在更下游的 `Bayes/Kelly`。
+  - `carry_forward_aging`：
+    - `sample_count = 40`
+    - `latest_buy_trading_day_age.mean ≈ 0.41`
+    - `oldest_lot_trading_day_age.mean ≈ 0.51`
+    - 人话：carry-forward 有问题，但不是“长期老仓拖累”的主因，更像短期残留语义问题。
+  - `formal_generation_blockers`：
+    - `no_signals_days_count = 263`
+    - `global_risk_blocked_days_count = 253`
+    - `global_risk_blocked_longest_streak = 248`
+    - 人话：当前 formal 默认层仍然过度进入 `sell_only / risk_capped / no_signals`，已经不是薄层保护，而是在长期压制表达。
+
+- 当前正式路线判断：
+  - 从业务结果看，当前方向已经明显更接近 `raw-only`；
+  - 从架构执行看，不建议新建 `raw-only` 正式生成器；
+  - 当前更合理的正式收口是：
+    - 保留唯一正式主链；
+    - 继续把默认 formal 行为削到接近 `raw-pass-through`；
+    - 未被单独证明确有正收益的 formal 默认改写，原则上继续降级到 diagnostics / research-only / shadow。
+
+- `[已完成]` 标准 compare 入口已补本地冲突预检与可选 fail-fast（2026-06-09 晚）
+  - 变更文件：
+    - `tools/run_light_formal_vs_raw_compare_standard.py`
+    - `tests/unit/test_run_light_formal_vs_raw_compare_standard.py`
+    - `tests/unit/zservices/test_downstream_module_inventory_guard.py`
+  - 当前事实：
+    - 标准入口现在会在启动 compare 前扫描当前容器/宿主机本地进程；
+    - 默认只做显式提醒：
+      - `local_conflicts_warning scheduler_iofast_or_local_busy`
+    - 若显式传：
+      - `--fail-on-local-conflicts`
+      - 则在发现 `run_optuna_research* / run_rl_training_from_schedule / run_rl_high_budget_training / sibling compare` 等冲突长跑时直接退出，不再盲目开新的 2 年 compare。
+  - 人话：
+    - 这不是改交易逻辑；
+    - 只是避免以后又在 `scheduler_iofast` 里一边跑 2 年 compare，一边跑 RL/Optuna 长任务，导致 ETA 被严重拉长却没人提醒。
+
+- `[已完成]` `TradingPolicy` 显式退出 vs 普通卖出预算边界已补回归测试与契约同步（2026-06-09 晚）
+  - 变更文件：
+    - `tests/zservices/trading/test_trading_policy_service.py`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+  - 当前事实：
+    - 当天若同时存在：
+      - `RAW` 显式退出（`signal_action=sell` 或 held `target_position=0`）
+      - 以及普通减仓请求
+    - 则显式退出必须完整计入 `sell_forced`，不得再被普通 `max_daily_turnover_sell` 预算按比例压缩；
+    - `sell budget` 只允许压普通减仓，不允许把明确退出做成“只卖一半”。
+    - 本轮又补了一条更细的 held 回归：即使没有显式 `signal_action=sell`，只要当天对已有持仓给出 `target_position=0`，也必须按同样的 forced-sell 语义执行，不能被普通卖出预算拖成半退出。
+  - 人话：
+    - 上游已经明确说“今天这只要退出”，账户层可以慢别的普通减仓，但不能借卖出预算把这只明确退出也拖成半退出。
+
+- `[已完成]` 已用当前最新版 attribution 工具重刷 `2026-06-08` 那组 2 年方向性证据，补齐此前旧产物缺失的 `turnover_buy_budget_cap_local_intended_effect_summary`
+  - 输出：
+    - `temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_same_raw_current_formal_20260608/light_formal_vs_raw_compare_attribution_last_rerun_20260609.json`
+  - 当前新增只读事实：
+    - `same_source_formal_row_attribution` 已明确输出：
+      - `from_local_intended = 1278`
+      - `from_policy_original_target_position = 87`
+    - `raw_adapter_source_breakdown` 已明确输出：
+      - `actual_raw_root_source_counts.from_local_intended = 465`
+      - `actual_raw_root_source_counts.from_policy_original_target_position = 192`
+    - `turnover_buy_budget_cap_local_intended_effect_summary.effect_counts` 当前为：
+      - `local_alpha_trimmed_below_local = 20`
+      - `upstream_high_target_capped_but_still_above_local = 15`
+  - 当前更稳妥的业务读法：
+    - `turnover_buy_budget_cap` 仍然不是“已被完全坐实的纯第二策略脑”；
+    - 但在当前 2 年方向性证据里，它也**不能**被包装成“主要只是在修正 upstream 过高 target”；
+    - 因为以 `from_local_intended` 主战场看，`真压 local alpha (20)` 已略多于 `上游修正但仍高于 local (15)`；
+    - 同时两类 effect 的 `unique_day_segment_return_delta_raw_minus_formal.mean` 都接近 0、且 `formal_better/raw_better` 基本五五开；
+    - 因此目前最稳妥结论仍是：
+      - `turnover_buy_budget_cap` 继续保留“重点审计嫌疑点”身份；
+      - 但在修复后隔离 2 年主 compare 跑完前，还不足以单凭这一条正式改写理由，就直接推动 `raw-only` 最终签字或直接改 TradingPolicy 正式 apply。
+
+- `[已完成]` 本轮阶段文档更新后，`inventory_guard` 已在 Docker/app 复核通过：
+  - `tests/unit/zservices/test_downstream_module_inventory_guard.py`
+  - 结果：`14 passed`
+  - 当前读法：
+    - 这次把 compare 最新运行态与 `turnover_buy_budget_cap` 新版 attribution 结论补进文档后，
+    - 没有破坏现有阶段护栏、调用边界和文档契约锁定。
+
+- `[已完成]` `TradingPolicy turnover_buy_budget_cap` 已进一步收口为 formal diagnostics-only（2026-06-10）
+  - 变更文件：
+    - `zservices/trading/trading_policy_service.py`
+    - `tests/zservices/trading/test_trading_policy_service.py`
+    - `tests/unit/zservices/test_raw_intent_preservation.py`
+    - `README.md`
+    - `docs/architecture/PROJECT_CONTRACTS.md`
+  - 当前事实：
+    - 买入换手预算仍保留诊断留痕：
+      - `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols`
+      - `diagnostics.trading_policy.effects.turnover_buy_micro_blocked_symbols`
+      - `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`
+    - 但它不再直接改写正式 `target_position`；
+    - 同时也不再通过 `buy_side_pressure_active` 这类侧分支，借“买入预算吃紧”去间接挤掉 raw 目标。
+  - 当前固定读法：
+    - RAW 继续负责“今天想买什么、目标仓位是多少”；
+    - `target_gross_exposure_cap / max_position_size_cap` 继续保留为正式硬边界；
+    - 今天实际先推进多少，后续优先交给 `rebalance_scheduler + order_builder` 这条执行层。
+  - 人话：
+    - 账户层现在可以继续提示“如果按旧预算推进，今天会受限”；
+    - 但不再因为这个理由直接把 RAW 的正式目标仓位改小。
 
 ## 12. 当前唯一推荐方向
 

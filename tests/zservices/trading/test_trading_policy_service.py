@@ -1444,7 +1444,7 @@ def test_policy_target_gross_exposure_cap_soft_carry_forward_sell_is_not_throttl
     assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
 
 
-def test_policy_turnover_buy_budget_cap_uses_dedicated_override_reason() -> None:
+def test_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_target() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -1490,13 +1490,15 @@ def test_policy_turnover_buy_budget_cap_uses_dedicated_override_reason() -> None
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) < 0.6
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) > 0.0
-    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_buy_budget_cap'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.6
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    boundary = ((diag.get('budgets') or {}).get('turnover_buy_budget_behavior_boundary') or {})
+    assert boundary.get('status') == 'diagnostic_only'
+    assert boundary.get('used_for_behavior') is False
 
 
-def test_policy_turnover_buy_budget_cap_keeps_dedicated_reason_when_new_buy_is_zeroed() -> None:
+def test_policy_turnover_buy_budget_cap_zeroed_buy_stays_diagnostics_only() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -1547,12 +1549,14 @@ def test_policy_turnover_buy_budget_cap_keeps_dedicated_reason_when_new_buy_is_z
         policy_config_override=policy_override,
     )
 
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_buy_budget_cap'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.2
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
     assert ((diag.get('effects') or {}).get('turnover_buy_budget_capped_symbols') or []) == ['AAA']
+    boundary = ((diag.get('budgets') or {}).get('turnover_buy_budget_behavior_boundary') or {})
+    assert boundary.get('status') == 'diagnostic_only'
 
 
-def test_policy_turnover_buy_budget_cap_drops_micro_buy_below_one_lot_threshold() -> None:
+def test_policy_turnover_buy_budget_cap_micro_buy_is_diagnostics_only() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -1597,8 +1601,8 @@ def test_policy_turnover_buy_budget_cap_drops_micro_buy_below_one_lot_threshold(
         policy_config_override=policy_override,
     )
 
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
-    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_buy_budget_cap'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
     assert ((diag.get('effects') or {}).get('turnover_buy_micro_blocked_symbols') or []) == ['AAA']
 
 
@@ -1651,6 +1655,132 @@ def test_policy_turnover_sell_budget_cap_uses_dedicated_override_reason() -> Non
     assert abs(float((adjusted.get('AAA') or {}).get('target_position') or 0.0) - 0.4) < 1e-9
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+
+
+def test_policy_explicit_sell_must_not_be_scaled_down_by_regular_sell_budget() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 0.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.6, 'BBB': 0.4},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+    signals = {
+        'AAA': {'target_position': 0.0, 'signal_action': 'sell', 'policy_entry_score': 0.95},
+        'BBB': {'target_position': 0.1, 'policy_entry_score': 0.40},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 0.2,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'BBB': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'BBB': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    turnover = ((diag.get('effects') or {}).get('turnover_estimated') or {})
+    assert diag.get('status') == 'success'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    assert abs(float((adjusted.get('BBB') or {}).get('target_position') or 0.0) - 0.2) < 1e-9
+    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    assert abs(float(turnover.get('sell_forced') or 0.0) - 0.6) < 1e-9
+    assert abs(float(turnover.get('sell_raw') or 0.0) - 0.9) < 1e-9
+    assert abs(float(turnover.get('sell') or 0.0) - 0.8) < 1e-9
+
+
+def test_policy_explicit_zero_target_for_held_position_must_not_be_scaled_down_by_regular_sell_budget() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 0.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.6, 'BBB': 0.4},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+    signals = {
+        'AAA': {'target_position': 0.0, 'policy_entry_score': 0.95},
+        'BBB': {'target_position': 0.1, 'policy_entry_score': 0.40},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 0.2,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0, 'BBB': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0, 'BBB': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    turnover = ((diag.get('effects') or {}).get('turnover_estimated') or {})
+    assert diag.get('status') == 'success'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    assert abs(float((adjusted.get('BBB') or {}).get('target_position') or 0.0) - 0.2) < 1e-9
+    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    assert abs(float(turnover.get('sell_forced') or 0.0) - 0.6) < 1e-9
+    assert abs(float(turnover.get('sell_raw') or 0.0) - 0.9) < 1e-9
+    assert abs(float(turnover.get('sell') or 0.0) - 0.8) < 1e-9
 
 
 def test_policy_carry_forward_with_stop_loss_uses_dedicated_override_reason() -> None:
@@ -1759,7 +1889,7 @@ def test_policy_carry_forward_with_max_position_cap_uses_dedicated_override_reas
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_max_position_size_cap'
 
 
-def test_policy_carry_forward_over_max_position_is_dropped_when_buy_side_pressure_is_active() -> None:
+def test_policy_carry_forward_over_max_position_is_kept_at_max_pos_when_only_buy_budget_is_tight() -> None:
     cfg = _Cfg(max_position_size=0.3, target_gross_exposure=1.0)
 
     portfolio = {
@@ -1807,9 +1937,9 @@ def test_policy_carry_forward_over_max_position_is_dropped_when_buy_side_pressur
     )
 
     assert diag.get('status') == 'success'
-    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.0
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.3
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_max_position_size_cap'
-    assert ((diag.get('effects') or {}).get('carry_forward_max_position_dropped_symbols') or []) == ['AAA']
+    assert ((diag.get('effects') or {}).get('carry_forward_max_position_dropped_symbols') or []) == []
 
 
 def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise() -> None:
@@ -1875,17 +2005,16 @@ def test_policy_current_formal_paths_do_not_emit_generic_target_reduce_or_raise(
     assert 'trading_policy_target_raised' not in reasons
     assert 'trading_policy_reason_unclassified_reduced' not in reasons
     assert 'trading_policy_reason_unclassified_raised' not in reasons
-    assert 'trading_policy_hold_carry_forward_without_exit_signal' in reasons
-    assert 'trading_policy_turnover_buy_budget_cap' in reasons
+    assert 'trading_policy_hold_carry_forward_without_exit_signal' not in reasons
     assert 'trading_policy_turnover_sell_budget_cap' in reasons
-    assert ((diag.get('effects') or {}).get('gross_exposure_capped_symbols') or []) == []
+    assert 'trading_policy_target_gross_exposure_cap' in reasons
+    assert ((diag.get('effects') or {}).get('gross_exposure_capped_symbols') or []) == ['AAA', 'BBB', 'CCC']
     assert ((diag.get('effects') or {}).get('unclassified_override_reason_symbols') or []) == []
     assert int(((diag.get('effects') or {}).get('unclassified_override_reason_count') or 0)) == 0
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
-    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == (
-        'trading_policy_hold_carry_forward_without_exit_signal'
-    )
-    assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_turnover_buy_budget_cap'
+    assert str((adjusted.get('BBB') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str((adjusted.get('CCC') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert ((diag.get('effects') or {}).get('turnover_buy_budget_capped_symbols') or []) == ['CCC']
 
 
 def test_policy_preserves_trader_sell_as_seat_scope_when_target_unchanged() -> None:

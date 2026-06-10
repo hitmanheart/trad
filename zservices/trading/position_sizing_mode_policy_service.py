@@ -2,10 +2,11 @@
 文件路径：zservices/trading/position_sizing_mode_policy_service.py
 文件名：position_sizing_mode_policy_service.py
 文件职责：
-- fix-RL-1（建议2）：把“仓位模式 A/B 对照结果”变成一个可落盘、可审计、可被生产消费的 policy SSOT。
+- fix-RL-1（建议2）：把“仓位模式 A/B 对照结果”变成一个可落盘、可审计的 policy SSOT，供治理读板、周评审和 `mode_requested=auto` 的显式请求读取。
 
 我们想做什么（目标）：
-- 让系统自动选择 PositionSizer 模式（kelly_cap_only vs bayes_kelly），而不是靠人拍板。
+- 为 `PositionSizing auto` 提供可审计的模式选择证据（`kelly_cap_only vs bayes_kelly`），而不是靠人拍板。
+- 注意：这不等于“当前正式默认已经启用 auto”；当前正式默认配置仍以 `market_regime_position_overlay_v1` 为准，除非后续重新签出。
 
 为什么要做（贴近炒股赚钱）：
 - “更稳/更赚”不是口号，必须用历史回放的同口径指标做门禁（Gate，门禁=最低合格线），并且把选择理由数字化展示。

@@ -41,6 +41,11 @@ def test_run_light_formal_vs_raw_compare_standard_builds_standard_sandbox_and_ru
 
     monkeypatch.setattr(module, "_get_compare_main", lambda: _fake_compare)
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: _fake_attribution)
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
+    )
 
     code = module.main(
         [
@@ -77,6 +82,11 @@ def test_run_light_formal_vs_raw_compare_standard_can_skip_attribution(monkeypat
 
     monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: pytest.fail("skip-attribution should not call attribution")))
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
+    )
 
     code = module.main(
         [
@@ -98,6 +108,11 @@ def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeyp
 
     monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
+    )
 
     code = module.main(
         [
@@ -146,3 +161,92 @@ def test_run_light_formal_vs_raw_compare_standard_rejects_non_temp_sandbox_paren
     captured = capsys.readouterr()
     assert excinfo.value.code == 2
     assert "sandbox-parent 只能写到 temp/" in captured.err
+
+
+def test_scan_local_conflicting_processes_reads_proc_and_ignores_self(tmp_path: Path) -> None:
+    module = _load_module()
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    busy_pid = proc_root / "301"
+    busy_pid.mkdir()
+    (busy_pid / "cmdline").write_bytes(b"python\x00tools/run_optuna_research_batch.py\x00")
+    idle_pid = proc_root / "302"
+    idle_pid.mkdir()
+    (idle_pid / "cmdline").write_bytes(b"python\x00app.py\x00")
+
+    out = module._scan_local_conflicting_processes(proc_root)
+
+    assert out["status"] == "busy"
+    matches = out["conflicting_processes"]
+    assert len(matches) == 1
+    assert "run_optuna_research_batch.py" in matches[0]
+
+
+def test_run_light_formal_vs_raw_compare_standard_warns_on_local_conflicts(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {
+            "status": "busy",
+            "reason": "local_conflicting_long_tasks_detected",
+            "conflicting_processes": ["python tools/run_optuna_research_batch.py"],
+        },
+    )
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+        ]
+    )
+    captured = capsys.readouterr().out
+
+    assert code == 0
+    assert compare_calls
+    assert "local_conflicts_warning scheduler_iofast_or_local_busy" in captured
+    assert "local_conflicts_count 1" in captured
+
+
+def test_run_light_formal_vs_raw_compare_standard_can_fail_on_local_conflicts(
+    capsys: CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {
+            "status": "busy",
+            "reason": "local_conflicting_long_tasks_detected",
+            "conflicting_processes": ["python tools/run_optuna_research_batch.py"],
+        },
+    )
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+            "--fail-on-local-conflicts",
+        ]
+    )
+    captured = capsys.readouterr().out
+
+    assert code == 2
+    assert not compare_calls
+    assert "local_conflicts_blocked fail_on_local_conflicts" in captured

@@ -84,7 +84,7 @@ def test_trading_policy_keeps_all_raw_buy_symbols_positive_under_normal_day_gros
         assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
 
 
-def test_trading_policy_turnover_buy_budget_cap_compresses_all_executable_upstream_buys_without_picking_symbols() -> None:
+def test_trading_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_targets() -> None:
     from zservices.trading.trading_policy_service import apply_trading_policy
 
     class _Cfg:
@@ -148,9 +148,12 @@ def test_trading_policy_turnover_buy_budget_cap_compresses_all_executable_upstre
     assert capped_symbols == ["AAA", "BBB", "CCC"]
     assert abs(float(turnover.get("buy_raw") or 0.0) - 0.60) < 1e-9
     assert abs(float(turnover.get("buy") or 0.0) - 0.30) < 1e-9
+    boundary = ((diag.get("budgets") or {}).get("turnover_buy_budget_behavior_boundary") or {})
+    assert boundary.get("status") == "diagnostic_only"
+    assert boundary.get("used_for_behavior") is False
     for sym in ("AAA", "BBB", "CCC"):
-        assert abs(float((adjusted[sym] or {}).get("target_position") or 0.0) - 0.10) < 1e-9
-        assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_turnover_buy_budget_cap"
+        assert abs(float((adjusted[sym] or {}).get("target_position") or 0.0) - 0.20) < 1e-9
+        assert str((adjusted[sym] or {}).get("override_reason") or "") == ""
 
 
 def test_position_sizing_formal_default_market_regime_mode_must_not_amplify_raw_target_from_shadow_candidate(

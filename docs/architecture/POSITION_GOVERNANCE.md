@@ -100,17 +100,25 @@
 - 入口：
   - `zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py`
 - 当前口径：
-  - `config/config.json::trading_plan_generation.position_sizing.mode_requested=auto`
-  - `auto` 会根据证据决定走：
-    - `kelly_cap_only`
-    - `bayes_kelly`
-  - 若校准/后验证据不够，会显式降级到更保守路径。
+  - 当前正式默认配置：
+    - `config/config.json::trading_plan_generation.position_sizing.mode_requested=market_regime_position_overlay_v1`
+  - 当前正式主路径：
+    - `market_regime_position_overlay_v1`
+    - 人话：先按市场风险四档 cap 做 split-only 安全上限，不默认走 `auto/Bayes`
+  - `auto` 仍是受支持的显式请求模式：
+    - 会根据 `runtime_data/position_sizing_mode_policy_last.json` 的证据决定走：
+      - `kelly_cap_only`
+      - `bayes_kelly`
+    - 若校准/后验证据不够，会显式降级到更保守路径。
+  - 但当前读法必须区分：
+    - `auto/Bayes` 代表“系统具备这条受治理能力”
+    - 不代表“当前正式默认已经切回 auto/Bayes”
   - 当前并不只是“0.7~1.0 shrink”：
     - 可能因波动率 cap 收缩；
     - 可能因 bucket/posterior 再收缩；
     - 极强后验下也允许受控小幅放大。
 - 人话：
-  - 这层回答的是“同样 10% 基线，这只票今天到底该买满、少买一点，还是极少数情况下可以略微多买一点”。
+  - 这层回答的是“同样 10% 基线，这只票今天到底该买满、少买一点”；当前正式默认先走市场风险上限主路径，`auto/Bayes` 仍属于需要显式请求或未来重新签出的受治理模式。
 
 ### E. 风险硬闸层
 
