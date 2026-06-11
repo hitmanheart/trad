@@ -2,10 +2,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pandas as pd
 import pytest
+
+
+class _DummyCalendarService:
+    def __init__(self, trading_days: list[str]) -> None:
+        self._trading_days = list(trading_days)
+
+    def is_trading_day(self, day: str) -> bool:
+        return str(day) in set(self._trading_days)
+
+    def get_trading_days(self, *, start_date: str, end_date: str) -> SimpleNamespace:
+        days = [d for d in self._trading_days if str(start_date) <= d <= str(end_date)]
+        return SimpleNamespace(source="unit_test", cache_hit=True, error_message="", trading_days=days)
 
 
 def _write_plan(*, path: Path, symbols: list[str]) -> None:
@@ -27,8 +40,12 @@ def test_offline_eval_filters_missing_bar_symbol_to_avoid_full_window_failure(
     import zservices.preflight.data_readiness_service as preflight
     import zservices.trading.trading_plan_offline_evaluation_service as svc
 
-    # Force report to use directory-based days (avoid dependence on real calendar SSOT).
-    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))
+    # Use an explicit unit-test calendar instead of depending on real calendar SSOT.
+    monkeypatch.setattr(
+        svc,
+        "get_calendar_service",
+        lambda: _DummyCalendarService(["2026-01-01", "2026-01-02", "2026-01-03"]),
+    )
 
     # Deterministic "trading days" for the engine.
     monkeypatch.setattr(

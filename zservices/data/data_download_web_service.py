@@ -51,6 +51,7 @@ DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+DOWNLOAD_SINGLE_TYPE_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (Exception,)
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
 DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + (PyMongoError,)
 
@@ -1418,7 +1419,7 @@ class DataDownloadWebService:
                     results.append(row)
                     current_data_type = None
 
-                except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
+                except DOWNLOAD_SINGLE_TYPE_EXCEPTIONS as e:
                     self.status_manager.record_download_attempt(
                         date=date,
                         data_type=data_type,
@@ -1442,8 +1443,12 @@ class DataDownloadWebService:
                     results.append(fail_row)
                     current_data_type = None
 
-            # 完成任务（状态字段仍用 completed，失败信息由 details/failed_types 表达）
-            self.status_manager.complete_daily_update(task_id, status="completed")
+            final_status = (
+                "failed"
+                if any(isinstance(row, dict) and row.get("status") == "failed" for row in results)
+                else "completed"
+            )
+            self.status_manager.complete_daily_update(task_id, status=final_status)
             daily_update_completed = True
         except BaseException as exc:
             if not daily_update_completed:
@@ -1502,7 +1507,7 @@ class DataDownloadWebService:
 
         return {
             'date': date,
-            'status': 'completed',
+            'status': final_status,
             'results': results,
             "raw_snapshot_coverage_audit": raw_cov,
             "unified_metadata_recent_consistency": metadata_consistency,
@@ -1580,18 +1585,13 @@ class DataDownloadWebService:
         trading_days: list[str] = []
         try:
             trading_days = self.calendar.get_trading_dates(start_iso, end_iso)
-        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             trading_days = []
-
+            diag["calendar_error"] = str(exc)
         if not trading_days:
-            # Local-only fallback: derive trading days from index_daily snapshots (no network).
-            try:
-                trading_days = self._derive_trading_days_from_local_index_daily(start_iso, end_iso)
-                diag["calendar_fallback"] = "derive_from_local_index_daily"
-            except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:  # pragma: no cover - defensive
-                diag["status"] = "failed"
-                diag["error"] = f"trading_days_unavailable: {exc}"
-                return diag
+            diag["status"] = "failed"
+            diag["error"] = "trading_days_unavailable:calendar_empty_or_unavailable"
+            return diag
 
         last_days = trading_days[-lb:] if len(trading_days) >= lb else list(trading_days)
         diag["trading_days_checked"] = list(last_days)

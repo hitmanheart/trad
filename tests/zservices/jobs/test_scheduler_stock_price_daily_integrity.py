@@ -370,6 +370,131 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     assert delayed.get("next_attempt") == 1
 
 
+def test_daily_stock_price_index_minute_30m_failure_is_non_blocking_in_default_daily(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-04-08"})
+
+    class _IndexMinuteFailWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            self._calls.append(
+                {
+                    "date": str(date),
+                    "force": bool(force),
+                    "post_process_symbol": bool(post_process_symbol),
+                    "data_types": data_types,
+                }
+            )
+            return {
+                "date": str(date),
+                "status": "failed",
+                "results": [
+                    {
+                        "data_type": "index_minute_30m",
+                        "status": "failed",
+                        "error": "schema validation failed",
+                    }
+                ],
+            }
+
+    svc = _IndexMinuteFailWebService(calendar=cal, calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+    monkeypatch.setattr(
+        _Handlers,
+        "_refresh_stock_behavior_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        _Handlers,
+        "_sync_trad_data_snapshot_after_stock_price_update",
+        lambda self, task, today: None,
+        raising=False,
+    )
+
+    task = _make_task(mode="daily", date="2026-04-08")
+    _Handlers()._handle_stock_price_update(task, context=None)
+
+    dc = task.metadata.get("data_collection") or {}
+    assert dc.get("success") is True
+    assert dc.get("non_blocking_failed_types") == ["index_minute_30m"]
+    assert dc.get("blocking_failed_types") == []
+
+
+def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
+
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-04-08"})
+
+    class _AdjFactorFailWebService(_StubWebService):
+        def download_single_day(
+            self,
+            *,
+            date: str,
+            data_types: list[Any] | None = None,
+            force: bool = False,
+            post_process_symbol: bool = True,
+        ) -> dict[str, Any]:
+            self._calls.append(
+                {
+                    "date": str(date),
+                    "force": bool(force),
+                    "post_process_symbol": bool(post_process_symbol),
+                    "data_types": data_types,
+                }
+            )
+            return {
+                "date": str(date),
+                "status": "failed",
+                "results": [
+                    {
+                        "data_type": "adj_factor",
+                        "status": "failed",
+                        "error": "provider failed",
+                    }
+                ],
+            }
+
+    svc = _AdjFactorFailWebService(calendar=cal, calls=calls)
+
+    import zservices.data.data_download_web_service as web_mod
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
+
+    task = _make_task(mode="daily", date="2026-04-08")
+    with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
+        _Handlers()._handle_stock_price_update(task, context=None)
+
+    dc = task.metadata.get("data_collection") or {}
+    assert dc.get("success") is False
+    assert dc.get("non_blocking_failed_types") == []
+    assert dc.get("blocking_failed_types") == ["adj_factor"]
+
+
 def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,

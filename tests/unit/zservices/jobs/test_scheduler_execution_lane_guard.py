@@ -7,18 +7,29 @@
 from __future__ import annotations
 
 from collections import deque
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from share.types import TaskStatus
-from zservices.jobs.data_update_scheduler.runner import get_runnable_tasks
+from zservices.jobs.data_update_scheduler import runner
+from zservices.jobs.data_update_scheduler.runner import execute_task, expire_timed_out_running_tasks, get_runnable_tasks
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
 class _Logger:
     def info(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def warning(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def error(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def debug(self, *_args: object, **_kwargs: object) -> None:
         return None
 
 
@@ -82,3 +93,57 @@ def test_get_runnable_tasks_allows_research_iofast_task_on_matching_lane(
     assert runnable == [task]
     assert list(scheduler.task_queues[TaskPriority.LOW]) == []
     assert "lane_guard_status" not in task.metadata
+
+
+def test_expire_timed_out_running_tasks_fails_closed_without_downstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts: list[dict] = []
+    monkeypatch.setattr(runner, "write_alert_fact", lambda **kwargs: alerts.append(dict(kwargs)))
+    task = DataUpdateTask(
+        task_id="stuck-data-collection",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.HIGH,
+        started_at=datetime.now() - timedelta(seconds=61),
+        status=TaskStatus.RUNNING,
+        dependent_tasks=["plan-export"],
+    )
+    scheduler = _Scheduler(task)
+    scheduler.config.task_timeout = 60
+    scheduler.running_tasks[task.task_id] = task
+    scheduler.task_queues[TaskPriority.LOW].clear()
+
+    expired = expire_timed_out_running_tasks(scheduler)
+
+    assert expired == [task]
+    assert task.task_id not in scheduler.running_tasks
+    assert scheduler.completed_tasks[task.task_id] is task
+    assert task.status == TaskStatus.FAILED
+    assert str(task.error_message or "").startswith("scheduler_task_timeout:")
+    assert task.metadata["scheduler_timeout"]["policy"] == "fail_closed_no_downstream"
+    assert scheduler.persisted == 1
+    assert alerts and alerts[0]["dedupe_key"] == "scheduler_task_timeout:stuck-data-collection"
+
+
+def test_execute_task_does_not_mark_late_timeout_result_completed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    task = DataUpdateTask(
+        task_id="late-task",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.HIGH,
+        started_at=datetime.now() - timedelta(seconds=61),
+        status=TaskStatus.FAILED,
+        metadata={"scheduler_timeout": {"timed_out": True}},
+        dependent_tasks=["plan-export"],
+    )
+    scheduler = _Scheduler(task)
+    scheduler.task_queues[TaskPriority.LOW].clear()
+    scheduler._task_handlers = {DataUpdateTaskType.STOCK_PRICE: lambda _task, _context: None}
+
+    execute_task(scheduler, task)
+
+    assert task.status == TaskStatus.FAILED
+    assert scheduler.completed_tasks == {}
+    assert scheduler.persisted == 0

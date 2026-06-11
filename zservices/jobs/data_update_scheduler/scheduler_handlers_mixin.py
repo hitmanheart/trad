@@ -142,7 +142,10 @@ class DataUpdateSchedulerHandlersMixin:
         try:
             from datetime import datetime, timedelta, timezone
 
-            from config.data_download_config import DAILY_UPDATE_DATA_TYPES
+            from config.data_download_config import (
+                DAILY_UPDATE_DATA_TYPES,
+                DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
+            )
             from share.types import DataType
             from zservices.data.data_download_web_service import DataDownloadWebService
 
@@ -185,6 +188,16 @@ class DataUpdateSchedulerHandlersMixin:
                 return [
                     row for row in rows
                     if isinstance(row, dict) and str(row.get("status") or "").strip().lower() == "failed"
+                ]
+
+            def _blocking_failed_rows(
+                rows: list[dict[str, Any]],
+                *,
+                non_blocking_values: set[str],
+            ) -> list[dict[str, Any]]:
+                return [
+                    row for row in rows
+                    if str(row.get("data_type") or "").strip().lower() not in non_blocking_values
                 ]
 
             def _find_retryable_margin_failure(result: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -445,6 +458,11 @@ class DataUpdateSchedulerHandlersMixin:
             selected_daily_type_values = {dt.value for dt in selected_daily_types}
             default_daily_type_values = {dt.value for dt in DAILY_UPDATE_DATA_TYPES}
             targeted_daily_retry = selected_daily_type_values != default_daily_type_values
+            non_blocking_daily_type_values = (
+                {dt.value for dt in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES}
+                if not targeted_daily_retry
+                else set()
+            )
             margin_retry_attempt = int(task.metadata.get("margin_retry_attempt") or 0)
             today_raw = task.metadata.get("date")
             today = (
@@ -624,9 +642,12 @@ class DataUpdateSchedulerHandlersMixin:
                 force=False,
                 post_process_symbol=True,
             )
-            day_ok = r.get("status") == "completed" and all(
-                x.get("status") == "success" for x in r.get("results", [])
+            failed_rows = _extract_failed_rows(r)
+            blocking_failed_rows = _blocking_failed_rows(
+                failed_rows,
+                non_blocking_values=non_blocking_daily_type_values,
             )
+            day_ok = not blocking_failed_rows
             trace_id = None
             try:
                 trace_id = getattr(context, "metadata", {}).get("trace_id")
@@ -638,7 +659,6 @@ class DataUpdateSchedulerHandlersMixin:
                 "selected_data_types": sorted(selected_daily_type_values),
             }
             retryable_margin_failure = _find_retryable_margin_failure(r)
-            failed_rows = _extract_failed_rows(r)
             if retryable_margin_failure is not None:
                 if targeted_daily_retry and margin_retry_attempt < 2:
                     margin_retry = _schedule_margin_retry_request(
@@ -649,7 +669,7 @@ class DataUpdateSchedulerHandlersMixin:
                         trace_id=str(trace_id) if trace_id else None,
                     )
                     day_ok = False
-                elif (not targeted_daily_retry) and len(failed_rows) == 1:
+                elif (not targeted_daily_retry) and len(blocking_failed_rows) == 1:
                     margin_retry = _schedule_margin_retry_request(
                         trade_date=str(today),
                         next_attempt=1,
@@ -791,9 +811,32 @@ class DataUpdateSchedulerHandlersMixin:
                     "selected_data_types": sorted(selected_daily_type_values),
                     "targeted_daily_retry": bool(targeted_daily_retry),
                     "margin_delayed_retry": margin_retry,
+                    "non_blocking_failed_types": [
+                        str(row.get("data_type") or "")
+                        for row in failed_rows
+                        if str(row.get("data_type") or "").strip().lower()
+                        in non_blocking_daily_type_values
+                    ],
+                    "blocking_failed_types": [
+                        str(row.get("data_type") or "")
+                        for row in blocking_failed_rows
+                    ],
                 }
             )
             task.metadata["margin_delayed_retry"] = dict(margin_retry)
+            if not bool(day_ok) and not bool(margin_retry.get("scheduled")):
+                failed_preview = [
+                    {
+                        "data_type": str(row.get("data_type") or ""),
+                        "error": str(row.get("error") or ""),
+                    }
+                    for row in blocking_failed_rows[:5]
+                    if isinstance(row, dict)
+                ]
+                raise RuntimeError(
+                    "daily_data_collection_incomplete:"
+                    f" date={today}; failed_types={len(blocking_failed_rows)}; preview={failed_preview}"
+                )
             if bool(day_ok) and not targeted_daily_retry:
                 self._refresh_stock_behavior_after_stock_price_update(
                     task=task,

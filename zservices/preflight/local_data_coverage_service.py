@@ -106,34 +106,6 @@ def _read_local_trading_calendar_open_dates() -> list[str]:
         return []
 
 
-def _read_local_index_daily_open_dates(*, symbol: str = "000300.SH") -> list[str]:
-    """Fallback: derive open dates from local index daily SSOT (per-symbol file).
-
-    This is used only when trading_calendar.csv is missing/empty. It must stay local-only
-    and deterministic (no downloader/UDM calls).
-    """
-    pm = PathManager()
-    p = pm.get_data_dir("raw") / "index" / "daily" / f"{str(symbol)}_daily.csv"
-    if not p.exists():
-        return []
-    try:
-        header = pd.read_csv(p, nrows=0)
-        cols = {str(c) for c in header.columns}
-        date_col = "date" if "date" in cols else ("trade_date" if "trade_date" in cols else None)
-        if date_col is None:
-            return []
-        d = pd.read_csv(p, usecols=[date_col])
-        if d.empty:
-            return []
-        s = d[date_col].astype(str).str.replace("-", "", regex=False)
-        s = s[s.str.len() >= 8]
-        if s.empty:
-            return []
-        return sorted({str(x)[:8] for x in s.tolist()})
-    except (KeyError, TypeError, ValueError):
-        return []
-
-
 def _resolve_open_day_range(*, end_date: str, lookback_trading_days: int) -> tuple[str, str]:
     """Resolve [start,end] dates for recent open days using local calendar."""
     end_ymd = _normalize_yyyymmdd(end_date)[:8]
@@ -142,11 +114,10 @@ def _resolve_open_day_range(*, end_date: str, lookback_trading_days: int) -> tup
         end_ymd = today_ymd
     open_days = _read_local_trading_calendar_open_dates()
     if not open_days:
-        # Fallback: derive open days from index daily (local SSOT).
-        open_days = _read_local_index_daily_open_dates(symbol="000300.SH")
+        raise RuntimeError("local_trading_calendar_unavailable")
     open_days = [d for d in open_days if d <= end_ymd]
     if not open_days:
-        return end_ymd, end_ymd
+        raise RuntimeError(f"local_trading_calendar_no_open_days_leq_end:{end_ymd}")
     end_ymd = open_days[-1]
     lb = int(max(0, lookback_trading_days))
     if lb <= 0:
@@ -185,10 +156,10 @@ def _resolve_open_day_range_by_calendar_lookback(
 
     open_days = _read_local_trading_calendar_open_dates()
     if not open_days:
-        open_days = _read_local_index_daily_open_dates(symbol="000300.SH")
+        raise RuntimeError("local_trading_calendar_unavailable")
     open_days = [d for d in open_days if d <= end_ymd]
     if not open_days:
-        return end_ymd, end_ymd
+        raise RuntimeError(f"local_trading_calendar_no_open_days_leq_end:{end_ymd}")
 
     # Pick the first open day that is >= start_min; if none, fall back to the earliest available.
     start_ymd = None

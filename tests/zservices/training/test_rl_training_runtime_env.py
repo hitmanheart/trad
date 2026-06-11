@@ -480,6 +480,63 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
     assert call_counter["count"] == 2
 
 
+def test_seat_portfolio_env_does_not_zero_fill_market_observation_failure(monkeypatch) -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=80, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    def _raise_market_observation_error(*_args, **_kwargs):
+        raise RuntimeError("market_observation_fixture_error")
+
+    monkeypatch.setattr(
+        rl_runtime,
+        "build_symbol_market_observation_view",
+        _raise_market_observation_error,
+    )
+
+    with pytest.raises(RuntimeError, match="rl_market_observation_build_failed"):
+        _SeatPortfolioEnv(
+            symbol_to_df={"000001.SZ": df},
+            window_size=20,
+            initial_balance=10_000.0,
+            trader_id="stable_rl_trainer",
+            seed=42,
+            seat_symbol_count=1,
+            disable_dynamic_risk_scaling=True,
+            enable_fundamental=False,
+            enable_sector_features=False,
+            enable_cyq_features=False,
+        )
+
+
 def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -> None:
     import numpy as np
 
@@ -1262,7 +1319,12 @@ def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace
         def get_trader_risk_params(self, _trader_id: str) -> dict:
             self.call_count += 1
             if self.call_count == 1:
-                return {"max_position_size": 0.8, "buy_step_ratio": 0.1}
+                return {
+                    "max_position_size": 0.8,
+                    "buy_step_ratio": 0.1,
+                    "stop_loss_threshold": 0.06,
+                    "take_profit_threshold": 0.15,
+                }
             raise RuntimeError("risk_params_unavailable")
 
         def check_stop_loss_take_profit(self, *_args, **_kwargs):
@@ -1315,11 +1377,14 @@ def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
 
     symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    assert "stop_loss_threshold" not in symbol_env.risk_params
+    assert "take_profit_threshold" not in symbol_env.risk_params
     runtime_meta = rl_runtime._extract_runtime_risk_meta_from_env(symbol_env)
     assert runtime_meta["max_position_size"] == 0.37
     assert runtime_meta["buy_step_ratio"] == 0.23
     assert runtime_meta["runtime_state_status"] == "error"
     assert "risk_params_unavailable" in str(runtime_meta["runtime_state_error"])
+    assert "missing_required_risk_thresholds" in str(runtime_meta["runtime_state_error"])
 
     summary = env._build_runtime_risk_manager_state_summary()
     assert bool(summary["has_error"]) is True

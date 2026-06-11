@@ -161,3 +161,35 @@ def test_repair_recent_stock_daily_snapshot_gaps_offline_mode_skips_repair(
     assert diag["missing_before"] == ["2026-02-10"]
     assert diag["still_missing_after"] == ["2026-02-10"]
     assert core.calls == []
+
+
+def test_repair_recent_stock_daily_snapshot_gaps_fails_when_calendar_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("zservices.data.data_download_web_service.is_offline_mode", lambda: False)
+    monkeypatch.setattr("zservices.data.data_download_web_service.write_alert_fact", lambda **_: None)
+
+    svc, core = _make_service(
+        tmp_path,
+        trading_days=[],
+        preexisting_yyyymmdd=["20260211"],
+    )
+
+    def _unexpected_derive(*_args, **_kwargs):
+        raise AssertionError("local index_daily calendar fallback must not run")
+
+    svc._derive_trading_days_from_local_index_daily = _unexpected_derive
+
+    diag = svc.repair_recent_stock_daily_snapshot_gaps(
+        end_date="2026-02-11",
+        lookback_trading_days=2,
+        max_repair_days=5,
+        force=False,
+        write_alerts=False,
+    )
+
+    assert diag["status"] == "failed"
+    assert diag["error"] == "trading_days_unavailable:calendar_empty_or_unavailable"
+    assert diag["trading_days_checked"] == []
+    assert core.calls == []

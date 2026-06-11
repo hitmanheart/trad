@@ -299,19 +299,19 @@ def generate_paper_trading_last_report(
     }
 
     plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
+    if not plan_days_iso:
+        out["reasons"].append("no_plan_days_for_window_end")
+        return out
 
-    # Use calendar service when possible to avoid weekend gaps; fallback to directories.
+    # Calendar is required; paper trading must not infer trading windows from plan directories.
     trading_days: list[str] = []
     calendar_meta: dict[str, Any] = {}
     try:
         cal = svc.get_calendar_service()
         start_guess = (window_end_day - timedelta(days=400)).isoformat()
         effective_plan_days = plan_days_iso[-hz:] if len(plan_days_iso) > hz else list(plan_days_iso)
-        if effective_plan_days:
-            start_guess = str(effective_plan_days[0])
-            out["inputs"]["calendar_start_guess_source"] = "plan_window_start"
-        else:
-            out["inputs"]["calendar_start_guess_source"] = "fixed_400d_fallback"
+        start_guess = str(effective_plan_days[0])
+        out["inputs"]["calendar_start_guess_source"] = "plan_window_start"
         out["inputs"]["calendar_start_guess"] = str(start_guess)
         cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
         calendar_meta = {
@@ -326,8 +326,9 @@ def generate_paper_trading_last_report(
         trading_days = []
 
     if not trading_days:
-        trading_days = [d.isoformat() for d in days] or [str(window_end)]
-        calendar_meta.setdefault("fallback", "directory_days")
+        out["calendar"] = calendar_meta
+        out["reasons"].append("trading_calendar_unavailable")
+        return out
 
     out["calendar"] = calendar_meta
 
@@ -338,14 +339,14 @@ def generate_paper_trading_last_report(
     days2 = days2[-hz:] if len(days2) > hz else list(days2)
 
     # If the system has fewer plan-day directories than the requested horizon,
-    # fall back to plan-day window to avoid "pre-system-start" cash dilution.
+    # use the available plan-day window to avoid "pre-system-start" cash dilution.
     # We keep calendar_meta for observability, but the effective evaluation window becomes plan-based.
     if plan_days_iso and len(plan_days_iso) < hz:
-        out["inputs"]["window_mode"] = "plan_days_fallback"
+        out["inputs"]["window_mode"] = "available_plan_days_window"
         out["inputs"]["plan_days_available"] = int(len(plan_days_iso))
         out["inputs"]["calendar_days_available"] = int(len(days2))
         if isinstance(out.get("calendar"), dict):
-            out["calendar"]["effective_window_mode"] = "plan_days_fallback"
+            out["calendar"]["effective_window_mode"] = "available_plan_days_window"
         days2 = list(plan_days_iso)
     else:
         out["inputs"]["window_mode"] = "calendar_trading_days"
@@ -1006,29 +1007,26 @@ def generate_trading_plan_offline_evaluation_report(
         raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
 
     # Support backfill / deterministic replay by allowing callers to request a specific window_end.
-    # NOTE: window_end is a *trading day* concept; if the exact day dir is missing, we fall back
-    # to the latest available plan day <= requested (facts-only, explicit in diagnostics).
+    # NOTE: an explicit window_end is a strict trading-day request; missing plan dirs must fail
+    # visibly instead of reusing older plans and producing stale evaluation facts.
     if window_end is not None:
         wed = svc._try_parse_iso_date(window_end)
         if wed is None:
             raise RuntimeError(f"Invalid window_end: {window_end}")
+        if wed not in days_all:
+            available_leq = [d for d in days_all if d <= wed]
+            latest_leq = available_leq[-1].isoformat() if available_leq else ""
+            raise RuntimeError(
+                "requested window_end plan day missing: "
+                f"plan_root={plan_root_path} window_end={window_end} latest_available_leq={latest_leq}"
+            )
         days = [d for d in days_all if d <= wed]
-        if not days:
-            raise RuntimeError(f"No plan days <= window_end under {plan_root_path}: window_end={window_end}")
-        if wed in days:
-            window_end_day = wed
-            window_end_resolution = {
-                "requested_window_end": str(window_end),
-                "resolved_window_end_day": wed.isoformat(),
-                "reason": "requested_day_exists",
-            }
-        else:
-            window_end_day = days[-1]
-            window_end_resolution = {
-                "requested_window_end": str(window_end),
-                "resolved_window_end_day": window_end_day.isoformat(),
-                "reason": "fallback_to_latest_available_leq",
-            }
+        window_end_day = wed
+        window_end_resolution = {
+            "requested_window_end": str(window_end),
+            "resolved_window_end_day": wed.isoformat(),
+            "reason": "requested_day_exists",
+        }
         window_end = window_end_day.isoformat()
     else:
         days = list(days_all)
@@ -1223,7 +1221,7 @@ def generate_trading_plan_offline_evaluation_report(
             trader_types=["default", *trader_types_norm],
         )
 
-    # calendar: use trading day calendar to avoid holiday drift; fallback to directory days.
+    # Calendar is required; offline evaluation must not infer trading windows from plan directories.
     trading_days: list[str] = []
     calendar_meta: dict[str, Any] = {}
     try:
@@ -1243,8 +1241,10 @@ def generate_trading_plan_offline_evaluation_report(
         trading_days = []
 
     if not trading_days:
-        trading_days = [d.isoformat() for d in days]
-        calendar_meta.setdefault("fallback", "directory_days")
+        raise RuntimeError(
+            "trading calendar unavailable for offline evaluation report: "
+            f"plan_root={plan_root_path} window_end={window_end}"
+        )
 
     out["calendar"] = calendar_meta
 

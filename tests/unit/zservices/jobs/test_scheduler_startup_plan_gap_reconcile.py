@@ -73,6 +73,8 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     existing_plan_dir.mkdir(parents=True, exist_ok=True)
     for name in [
         "trading_plan_default.json",
+        "trading_plan_final.json",
+        "trading_plan_baseline.json",
         "trading_plan_stable.json",
         "trading_plan_trend.json",
         "trading_plan_opportunistic.json",
@@ -102,6 +104,8 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
         day_dir.mkdir(parents=True, exist_ok=True)
         for name in [
             "trading_plan_default.json",
+            "trading_plan_final.json",
+            "trading_plan_baseline.json",
             "trading_plan_stable.json",
             "trading_plan_trend.json",
             "trading_plan_opportunistic.json",

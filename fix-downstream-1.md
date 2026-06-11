@@ -207,6 +207,25 @@
       - 输出目录隔离；
       - incumbents / RL serving registry 冻结隔离
     - 只做前者，不足以保证 `runtime-isolated compare` 真的隔离。
+  - 当前新人默认入口补充（2026-06-10）：
+    - `tools/run_light_formal_vs_raw_compare_standard.py` 现已补成新人默认安全入口：
+      - 默认把 sandbox 写到 `temp/light_formal_vs_raw_compare/<start>_<end>_<label>/`
+      - 若未显式传 `--bootstrap-current-incumbents-source`，会在本次 sandbox 启动时自动冻结一份 current incumbents 快照
+      - 底层 compare 整轮固定使用这份 sandbox 内快照，不再中途跟随 live registry 变化
+    - 因此后续新人若按标准入口运行，不需要手工再记“先找哪个旧 segment_010.json”这类细节。
+  - 当前底层 compare 补充（2026-06-11）：
+    - `tools/run_raw_intent_vs_formal_long_window_compare.py` 若被直接调用，在未显式传 `--bootstrap-current-incumbents-source` 时，也会自动在本次 sandbox 启动时冻结 current incumbents；
+    - 这样即便新人绕过标准入口，默认也不会再误读 live incumbents / RL registry；
+    - 但默认推荐口径仍是“标准入口优先，底层入口只在确有必要时直调”。
+  - 续跑保护补充（2026-06-11）：
+    - 若旧 sandbox 使用 `resume_mode=compare_only/continue_partial`，但缺少：
+      - `_launcher/current_incumbents_source.json`
+      - `_frozen_incumbents/current_incumbents_snapshot.json`
+      - `_frozen_incumbents/trader_rl_incumbent_registry.json`
+    - compare 现在会直接报错，不再隐式 fallback；
+    - 允许的修复动作仅两种：
+      - 显式传 `--bootstrap-current-incumbents-source <old_source_or_known_good_segment.json>` 修复后再续跑
+      - 直接新开一轮 compare
 - 当前默认研究窗口也应随之收口：
   - 业务主判断优先使用“最近 2 年”；
   - 更早历史只在回答某个特定压力问题时再定向补充；
@@ -1723,6 +1742,7 @@
 - `[已完成]` `TradingPolicy` 的旧残留原因码 `trading_policy_target_zeroed` 已停止新写；light formal 当前只保留专用正式原因码，剩余未归类改写统一落 `trading_policy_reason_unclassified_reduced / raised` 便于后续继续审计收口
 - `[已完成]` `build_light_formal_vs_raw_compare_attribution.py` 已修正“缺行即当 0”误读：当前 compare 会先把 `formal_only_symbol / raw_only_symbol` 归为 `surface_mismatch` 并从 override 归因中剔除，只对同日同 symbol 共享行做 formal downstream 归因；对应 Docker 单测 `tests/unit/test_build_light_formal_vs_raw_compare_attribution_cli.py` 已补保护
 - `[已完成]` `TradingPolicy` 若最终改写了 `target_position`，现在也会同步改写最终 `override_reason` 为对应的正式 policy 原因码，不再沿用上游旧原因导致读板误判
+- `[已完成]` `TradingPolicy` 的正式原因码覆盖边界继续补强：即使上游行在进入账户层前已经带着旧的 `policy_scope=global / override_reason`，只要 `TradingPolicy` 当天再次正式改单，最终 `override_reason` 仍必须刷新成当天真实生效的 policy 原因码，避免旧 global 原因残留污染读板
 - `[已完成]` 已确认并补测试锁定：`RAW` 的显式退出语义（如 `signal_action=sell` 或持仓票 `target_position=0`）当前仍由 upstream 自己持有 owner；若 `TradingPolicy` 没有额外改写目标，就不应强行写 `policy_scope=global` 或补一个虚假的 policy `override_reason`。人话：正式层要尊重“上游明确说今天要卖”，不能一边照卖、一边又把功劳或责任抢成账户层自己的判断
 - `[已完成]` `TradingPolicy` 已补 carry-forward symbol 级 diagnostics 汇总；`idle_cash_deployment` 在“根本没有上游买入意图”时，也改为显式写 `reason=no_upstream_buy_intent`，避免把“没想买”误读成“买入预算已足够”
 - `[已完成]` `carry_forward_aging` 已明确降级为次级诊断：正式计划 diagnostics 与 compare attribution 都会显式落 `diagnostic_priority=secondary / not_primary_optimization_target=true`，避免后续把它继续当成第一优先优化方向

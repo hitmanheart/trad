@@ -1782,6 +1782,92 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
     assert str(stable_row.get("artifact_id") or "") == str(first.get("artifact_id") or "")
 
 
+def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_scratch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+    frame = pd.DataFrame(
+        {
+            "open": [10.0] * 30,
+            "high": [10.0] * 30,
+            "low": [10.0] * 30,
+            "close": [10.0] * 30,
+            "volume": [1000.0] * 30,
+        },
+        index=pd.date_range("2026-01-01", periods=30, freq="D"),
+    )
+
+    def _fake_pick_symbols_with_data(**kwargs):  # noqa: ANN001
+        pool = [str(s) for s in list(kwargs.get("pool") or []) if str(s)]
+        loaded = pool[: int(kwargs.get("max_loaded") or len(pool) or 0)]
+        return loaded, {sym: frame.copy() for sym in loaded}, {"pool_size": len(pool), "loaded": len(loaded)}
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._pick_symbols_with_data", _fake_pick_symbols_with_data)
+
+    data_root, runtime_dir, symbols, first = _run_training_fixture(
+        tmp_path,
+        extra_metadata={
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "seed": 21,
+        },
+    )
+    first_manifest_path, first_manifest = _load_manifest_from_result(first)
+    _write_incumbent_registry(
+        runtime_dir,
+        trader_type="stable",
+        run_result=first,
+        manifest=first_manifest,
+        manifest_path=first_manifest_path,
+        promotion_decision={
+            "decision": "promote_initial_incumbent",
+            "promoted": True,
+            "reason": "test_seed_registry_bootstrap",
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.ModelArtifactStore.load_model",
+        lambda self, *, artifact_id: (_ for _ in ()).throw(RuntimeError("fixture_load_failed")),
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="stable",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "continue_stage1_scale": 0.5,
+            "continue_stage2_scale": 0.5,
+            "continue_lr_scale": 0.25,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 22,
+        },
+    )
+
+    assert second.get("success") is False
+    assert "self_bootstrap_incumbent_load_failed" in str(second.get("error") or "")
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    self_bootstrap = (second_meta or {}).get("self_bootstrap") if isinstance(second_meta, dict) else {}
+    assert str(second_manifest.get("status") or "") == "failed"
+    assert str((second_meta or {}).get("training_mode") or "") == "self_bootstrap_continue"
+    assert str((second_meta or {}).get("parent_artifact_id") or "") == str(first.get("artifact_id") or "")
+    assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
+    assert str((self_bootstrap or {}).get("load_status") or "") == "failed"
+    assert "fixture_load_failed" in str((self_bootstrap or {}).get("load_error") or "")
+
+
 def test_rl_training_runtime_disable_incumbent_resolution_ignores_existing_registry(tmp_path: Path) -> None:
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
     runtime_dir = tmp_path / "runtime_data"
@@ -3203,6 +3289,120 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
     assert set(selection.get("broad_symbols") or []) <= {"000001.SZ", "000002.SZ"}
     assert set(selection.get("fine_symbols") or []) <= {"000001.SZ", "000002.SZ"}
     assert int((filters.get("candidate_formal_stock_pool") or {}).get("removed_count") or 0) == 1
+
+
+def test_rl_training_runtime_fails_when_fine_candidate_pool_empty(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": []},
+    )
+    frame = pd.DataFrame(
+        {
+            "open": [10.0] * 30,
+            "high": [10.0] * 30,
+            "low": [10.0] * 30,
+            "close": [10.0] * 30,
+            "volume": [1000.0] * 30,
+        },
+        index=pd.date_range("2026-01-01", periods=30, freq="D"),
+    )
+
+    def _fake_pick_symbols_with_data(**kwargs):  # noqa: ANN001
+        pool = [str(s) for s in list(kwargs.get("pool") or []) if str(s)]
+        loaded = pool[: int(kwargs.get("max_loaded") or len(pool) or 0)]
+        return loaded, {sym: frame.copy() for sym in loaded}, {"pool_size": len(pool), "loaded": len(loaded)}
+
+    monkeypatch.setattr("zservices.training.rl_training_runtime._pick_symbols_with_data", _fake_pick_symbols_with_data)
+
+    with pytest.raises(RuntimeError, match="candidate_pool_missing_or_empty"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="stable",
+            window_days=90,
+            trigger_source="test",
+            extra_metadata={
+                "runtime_dir": str(runtime_dir),
+                "data_root": str(data_root),
+                "universe_symbols": symbols,
+                "enable_sector_features": False,
+                "enable_cyq_features": False,
+                "max_broad_symbols": 2,
+                "max_fine_symbols": 2,
+                "stage1_timesteps": 24,
+                "stage2_timesteps": 12,
+                "eval_episodes": 1,
+                "window_size": 20,
+                "initial_balance": 10_000.0,
+                "seed": 123,
+            },
+        )
+
+
+def test_rl_training_runtime_reuse_artifact_requires_fine_symbols(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(tmp_path)
+    selection_path = runtime_dir / "training_runs" / "seed_run" / "selection_artifact.json"
+    selection_path.parent.mkdir(parents=True, exist_ok=True)
+    selection_path.write_text(
+        json.dumps(
+            {
+                "trader_type": "stable",
+                "broad_symbols": symbols,
+                "broad_train_symbols": symbols,
+                "holdout_symbols": [],
+                "fine_symbols": [],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    frame = pd.DataFrame(
+        {
+            "open": [10.0] * 30,
+            "high": [10.0] * 30,
+            "low": [10.0] * 30,
+            "close": [10.0] * 30,
+            "volume": [1000.0] * 30,
+        },
+        index=pd.date_range("2026-01-01", periods=30, freq="D"),
+    )
+
+    def _fake_load_fixed_symbols_with_data(**kwargs):  # noqa: ANN001
+        syms = [str(s) for s in list(kwargs.get("symbols") or []) if str(s)]
+        return syms, {sym: frame.copy() for sym in syms}, {"pool_size": len(syms), "loaded": len(syms)}
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._load_fixed_symbols_with_data",
+        _fake_load_fixed_symbols_with_data,
+    )
+
+    with pytest.raises(RuntimeError, match="selection_artifact_missing_fine_symbols"):
+        run_scheduled_trader_rl_training_job(
+            trader_type="stable",
+            window_days=90,
+            trigger_source="test",
+            extra_metadata={
+                "runtime_dir": str(runtime_dir),
+                "data_root": str(data_root),
+                "universe_symbols": symbols,
+                "selection_artifact_path": str(selection_path),
+                "enable_sector_features": False,
+                "enable_cyq_features": False,
+                "max_broad_symbols": 2,
+                "max_fine_symbols": 2,
+                "stage1_timesteps": 24,
+                "stage2_timesteps": 12,
+                "eval_episodes": 1,
+                "window_size": 20,
+                "initial_balance": 10_000.0,
+                "seed": 124,
+            },
+        )
 
 
 def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(tmp_path: Path) -> None:

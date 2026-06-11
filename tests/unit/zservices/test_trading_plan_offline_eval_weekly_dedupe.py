@@ -14,6 +14,11 @@ from typing import Any, cast
 import pytest
 
 
+class _TradingDayCalendar:
+    def is_trading_day(self, day: str) -> bool:
+        return True
+
+
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -62,6 +67,10 @@ def test_should_generate_new_offline_eval_skip_same_window_end(
     )
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
+        lambda: _TradingDayCalendar(),
+    )
     _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
 
@@ -81,6 +90,10 @@ def test_should_generate_new_offline_eval_generate_when_new_window_end(
     )
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
+        lambda: _TradingDayCalendar(),
+    )
     _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
     _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-11")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
@@ -101,6 +114,10 @@ def test_should_generate_new_offline_eval_force_rerun(
     )
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_calendar_service",
+        lambda: _TradingDayCalendar(),
+    )
     _write_min_plan_day(tmp_path / "reports" / "trader_plans", "2026-01-10")
     _write_json(tmp_path / OUT_LAST, {"window_end": "2026-01-10"})
 
@@ -111,6 +128,37 @@ def test_should_generate_new_offline_eval_force_rerun(
     )
     assert out["should_generate"] is True
     assert out["reason"] == "force_rerun"
+
+
+def test_offline_eval_explicit_window_end_requires_exact_plan_day(tmp_path: Path) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_min_plan_day(plan_root, "2026-03-05")
+
+    with pytest.raises(RuntimeError, match="requested window_end plan day missing"):
+        svc.generate_trading_plan_offline_evaluation_report(
+            plan_root=str(plan_root),
+            window_end="2026-03-06",
+            write=False,
+        )
+
+
+def test_offline_eval_default_window_requires_trading_calendar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as svc
+
+    plan_root = tmp_path / "reports" / "trader_plans"
+    _write_min_plan_day(plan_root, "2026-03-05")
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))
+
+    with pytest.raises(RuntimeError, match="trading calendar unavailable"):
+        svc.generate_trading_plan_offline_evaluation_report(
+            plan_root=str(plan_root),
+            write=False,
+        )
 
 
 def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missing_or_mismatched_metadata(

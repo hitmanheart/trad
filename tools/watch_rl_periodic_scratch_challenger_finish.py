@@ -5,7 +5,7 @@
 文件职责：
 - 轮询 `run_rl_periodic_scratch_challenger.py` 的 report，等待 formal challenger 结束；
 - 优先从 report.execution.stdout 的 `result_path` 提取真正的 final batch，但只在它确认为 `4-trader formal batch` 时才采用；
-- 若 stdout 里的路径缺失或不是 final batch，则回退搜索 `runtime_data/tmp/rl_training_batch/*.json` 中匹配的最终 formal 4-trader batch；
+- 若 stdout 里的路径缺失或不是 final batch，则保持未匹配，等待上游 report 修正或超时；
 - 完成后自动生成首屏 summary 与 handoff，避免误读单 trader child batch。
 """
 
@@ -82,8 +82,9 @@ def _resolve_repo_path(repo_root: Path, raw_path: str) -> Path | None:
     if candidate.is_absolute():
         return candidate
     if text.startswith("runtime_data/") or text.startswith("runtime_data\\"):
-        return repo_root / text.replace("/", "\\")
-    return repo_root / candidate
+        normalized = text.replace("\\", "/")
+        return repo_root.joinpath(*[part for part in normalized.split("/") if part])
+    return repo_root.joinpath(*[part for part in text.replace("\\", "/").split("/") if part])
 
 
 def _infer_trader_count(payload: dict[str, Any]) -> int:
@@ -119,35 +120,14 @@ def _is_final_formal_four_trader_batch(path: Path) -> bool:
     )
 
 
-def _find_matching_finished_batch(*, repo_root: Path, not_before_utc: datetime) -> Path | None:
-    batch_dir = repo_root / "runtime_data" / "tmp" / "rl_training_batch"
-    if not batch_dir.exists():
-        return None
-    candidates = sorted(batch_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for candidate in candidates:
-        meta = _read_batch_meta(candidate)
-        if not (
-            str(meta.get("status") or "") == "finished"
-            and str(meta.get("mode") or "") == "formal"
-            and int(meta.get("trader_count") or 0) == 4
-        ):
-            continue
-        started_at = meta.get("started_at_utc")
-        if isinstance(started_at, datetime) and started_at < not_before_utc:
-            continue
-        return candidate
-    return None
-
-
 def resolve_batch_path_from_report_payload(*, report: dict[str, Any], repo_root: Path) -> Path | None:
-    generated_at = _parse_utc(report.get("generated_at_utc")) or datetime.min.replace(tzinfo=timezone.utc)
     execution = report.get("execution") if isinstance(report.get("execution"), dict) else {}
     stdout = str(execution.get("stdout") or "")
     result_path = _extract_result_path(stdout)
     candidate = _resolve_repo_path(repo_root, result_path) if result_path else None
     if isinstance(candidate, Path) and _is_final_formal_four_trader_batch(candidate):
         return candidate
-    return _find_matching_finished_batch(repo_root=repo_root, not_before_utc=generated_at)
+    return None
 
 
 def _run_and_capture(*, repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:

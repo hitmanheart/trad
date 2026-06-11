@@ -181,10 +181,20 @@
     - 做 `same-raw / snapshot_aligned` 隔离研究，不碰正式计划目录和正式账本目录。
   - 关键边界：
     - 标准入口默认写 `temp/light_formal_vs_raw_compare/...`；
+    - 若未显式传 `--bootstrap-current-incumbents-source`，标准入口会在本次 sandbox 启动时自动冻结一份 current incumbents 快照，并把整轮 compare 固定在这份快照上，不再中途跟随 live registry 变化；
+    - 自 `2026-06-11` 起，底层 compare `tools/run_raw_intent_vs_formal_long_window_compare.py` 若未显式传 `--bootstrap-current-incumbents-source`，也会在自己的 sandbox 启动时自动冻结一份 current incumbents 快照；但新人默认仍应优先走标准入口；
+    - 自 `2026-06-11` 起，若旧 sandbox 走 `resume-mode=compare_only/continue_partial`，但缺少 `_launcher/current_incumbents_source.json` 或两份 `_frozen_incumbents/*` 文件，compare 会直接报错，不再静默补齐；修复方式只有两种：显式传 `--bootstrap-current-incumbents-source` 修旧 sandbox，或直接新开一轮 compare；
     - 标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`；只有显式传 `--skip-attribution` 时，才会只跑 compare 不补归因；
     - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
     - 自 `2026-06-09` 晚起，标准入口启动前会先扫描当前容器/宿主机本地长跑冲突；默认只打印 `local_conflicts_warning scheduler_iofast_or_local_busy` 作为显式提醒，若显式传 `--fail-on-local-conflicts`，则在发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时直接退出；
     - 需要长跑时优先 `scheduler_iofast`，且先说明窗口、预计时长、通过标准。
+  - 新人最简用法：
+    - 默认只用 `tools/run_light_formal_vs_raw_compare_standard.py` 开新 compare；
+    - 若 compare 跑很久，中途 live incumbents / RL serving registry 又发生晋级替换，当前这轮 compare 不会跟着变；只有下一轮新启动 compare，才会重新冻结一次；
+    - 启动后至少检查本次 sandbox 内 3 个文件是否存在：
+      - `_launcher/current_incumbents_source.json`
+      - `_frozen_incumbents/current_incumbents_snapshot.json`
+      - `_frozen_incumbents/trader_rl_incumbent_registry.json`
   - 固定读法：
     - 先看 `raw_intent_vs_formal_long_window_compare_last.json` 的收益、回撤、交易次数；
     - 再看同目录 `light_formal_vs_raw_compare_attribution_last.json`：

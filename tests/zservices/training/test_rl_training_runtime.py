@@ -198,7 +198,7 @@ def test_resolve_vector_env_runtime_config_enables_dummy_for_seat_env() -> None:
     assert cfg["compatibility_status"] == "enabled_dummy"
 
 
-def test_resolve_vector_env_runtime_config_falls_back_subproc_to_dummy_when_fundamental_enabled() -> None:
+def test_resolve_vector_env_runtime_config_blocks_subproc_when_fundamental_enabled() -> None:
     cfg = _resolve_vector_env_runtime_config(
         meta={
             "vector_env_enabled": True,
@@ -211,10 +211,10 @@ def test_resolve_vector_env_runtime_config_falls_back_subproc_to_dummy_when_fund
         fundamental_analyzer=object(),
     )
 
-    assert cfg["enabled_effective"] is True
-    assert cfg["backend_effective"] == "dummy"
+    assert cfg["enabled_effective"] is False
+    assert cfg["backend_effective"] == "disabled"
     assert cfg["fallback_reason"] == "subproc_backend_incompatible_with_fundamental_phase_a"
-    assert cfg["compatibility_status"] == "fallback_subproc_to_dummy_phase_a"
+    assert cfg["compatibility_status"] == "blocked_subproc_fundamental_incompatible_phase_a"
 
 
 def test_formal_schedule_runtime_rejects_legacy_single_symbol_env_family() -> None:

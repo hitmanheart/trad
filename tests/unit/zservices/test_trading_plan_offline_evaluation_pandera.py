@@ -12,11 +12,24 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from share.types import ValidationIssue, ValidationReport, ValidationSeverity
+
+
+class _DummyCalendarService:
+    def __init__(self, trading_days: list[str]) -> None:
+        self._trading_days = list(trading_days)
+
+    def is_trading_day(self, day: str) -> bool:
+        return str(day) in set(self._trading_days)
+
+    def get_trading_days(self, *, start_date: str, end_date: str) -> SimpleNamespace:
+        days = [d for d in self._trading_days if str(start_date) <= d <= str(end_date)]
+        return SimpleNamespace(source="unit_test", cache_hit=True, error_message="", trading_days=days)
 
 
 def _write_plan(*, path: Path, symbols: list[str]) -> None:
@@ -31,7 +44,11 @@ def _write_plan(*, path: Path, symbols: list[str]) -> None:
 def _patch_offline_eval_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
 
-    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no_calendar")))
+    monkeypatch.setattr(
+        svc,
+        "get_calendar_service",
+        lambda: _DummyCalendarService(["2026-01-01", "2026-01-02", "2026-01-03"]),
+    )
     monkeypatch.setattr(
         svc,
         "_resolve_cost_model_for_report",

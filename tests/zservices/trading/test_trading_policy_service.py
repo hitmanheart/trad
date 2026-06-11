@@ -1322,6 +1322,74 @@ def test_policy_target_gross_exposure_cap_overwrites_stale_upstream_override_rea
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') != 'seat_local_budget_reduce'
 
 
+def test_policy_target_gross_exposure_cap_overwrites_stale_global_override_reason() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=0.5)
+
+    portfolio = {
+        'cash': 100000.0,
+        'total_value': 100000.0,
+        'positions': {},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+            'BBB': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+    signals = {
+        'AAA': {
+            'target_position': 0.3,
+            'policy_entry_score': 0.95,
+            'policy_scope': 'global',
+            'override_reason': 'legacy_global_reason_should_be_replaced',
+        },
+        'BBB': {'target_position': 0.3, 'policy_entry_score': 0.20},
+    }
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        market_regime_evidence={
+            'position_cap_4_state_read': {
+                'bucket_4_state': 'normal',
+                'used_for_behavior': True,
+            }
+        },
+        portfolio=portfolio,
+        shares_by_symbol={},
+        cost_price_by_symbol={},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_target_gross_exposure_cap'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') != 'legacy_global_reason_should_be_replaced'
+
+
 def test_policy_target_gross_exposure_cap_drops_soft_carry_forward_when_explicit_targets_need_room() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 

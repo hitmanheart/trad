@@ -455,6 +455,54 @@ def test_build_account_config_from_paper_trading_augments_seat_holdings_from_led
     assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0
 
 
+def test_paper_trading_snapshot_requires_exact_as_of_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "paper_trading_last.json").write_text(
+        json.dumps(
+            {
+                "run_id": "paper_run_1",
+                "status": "ok",
+                "window_end": "2025-01-03",
+                "result": {
+                    "portfolio_history": [
+                        {
+                            "date": "2025-01-03",
+                            "cash": 98999.88,
+                            "portfolio_value": 99999.88,
+                            "positions": {"AAA": 100.0},
+                        }
+                    ]
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot_paths = AccountSnapshotPaths(base_dir=accounting_dir)
+    svc = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-04")
+
+    assert account_config is None
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["as_of_date"] == "2025-01-04"
+    assert snap_last["status"] == "no_data"
+    assert "ledger_empty" in snap_last["reasons"]
+    assert snap_last["cash"] == 0.0
+    assert snap_last["positions"] == {}
+
+
 def test_build_account_config_from_epoch_initial_account_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

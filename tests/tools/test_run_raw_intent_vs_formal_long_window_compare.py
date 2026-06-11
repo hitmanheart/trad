@@ -21,11 +21,116 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _install_auto_bootstrap_current_incumbents_source(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "selector_manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "selector_model.bin").write_text("demo", encoding="utf-8")
+    (tmp_path / "stable_rl_manifest.json").write_text("{}", encoding="utf-8")
+
+    def _fake_auto_bootstrap(**kwargs):
+        source_path = Path(str(kwargs.get("sandbox_root") or "sandbox")) / "_launcher" / "current_incumbents_source.json"
+        _write_json(
+            source_path,
+            {
+                "current_incumbents_snapshot": {
+                    "generated_at": "2026-03-02T12:00:00+00:00",
+                    "stock_selector": {
+                        "status": "ok",
+                        "version_id": "selector_demo",
+                        "manifest_path": str((tmp_path / "selector_manifest.json").as_posix()),
+                        "manifest_exists": True,
+                        "model_paths": {"stable": str((tmp_path / "selector_model.bin").as_posix())},
+                    },
+                    "rl_incumbents": {
+                        "status": "ok",
+                        "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                        "by_trader": {
+                            "stable": {
+                                "status": "ok",
+                                "artifact_id": "stable_rl_demo",
+                                "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                                "manifest_exists": True,
+                                "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                                "as_of_date": "2026-03-02",
+                            }
+                        },
+                    },
+                },
+                "source_mode": "auto_live_snapshot_at_launch",
+                "facts_only": True,
+            },
+        )
+        return source_path
+
+    monkeypatch.setattr(m, "_materialize_auto_bootstrap_current_incumbents_source", _fake_auto_bootstrap)
+
+
+def _seed_existing_bootstrap_artifacts(
+    *,
+    tmp_path: Path,
+    sandbox_name: str = "sandbox",
+) -> None:
+    sandbox_root = tmp_path / sandbox_name
+    source_path = sandbox_root / "_launcher" / "current_incumbents_source.json"
+    snapshot_path = sandbox_root / "_frozen_incumbents" / "current_incumbents_snapshot.json"
+    registry_path = sandbox_root / "_frozen_incumbents" / "trader_rl_incumbent_registry.json"
+    snapshot_payload = {
+        "generated_at": "2026-03-02T12:00:00+00:00",
+        "stock_selector": {
+            "status": "ok",
+            "version_id": "selector_demo",
+            "manifest_path": str((tmp_path / "selector_manifest.json").as_posix()),
+            "manifest_exists": True,
+            "model_paths": {"stable": str((tmp_path / "selector_model.bin").as_posix())},
+        },
+        "rl_incumbents": {
+            "status": "ok",
+            "updated_at_utc": "2026-03-02T12:00:00+00:00",
+            "by_trader": {
+                "stable": {
+                    "status": "ok",
+                    "artifact_id": "stable_rl_demo",
+                    "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                    "manifest_exists": True,
+                    "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                    "as_of_date": "2026-03-02",
+                }
+            },
+        },
+    }
+    registry_payload = {
+        "updated_at_utc": "2026-03-02T12:00:00+00:00",
+        "incumbents": {
+            "stable": {
+                "artifact_id": "stable_rl_demo",
+                "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                "as_of_date": "2026-03-02",
+            }
+        },
+        "facts_only": True,
+    }
+    _write_json(
+        source_path,
+        {
+            "current_incumbents_snapshot": snapshot_payload,
+            "source_mode": "auto_live_snapshot_at_launch",
+            "facts_only": True,
+        },
+    )
+    _write_json(snapshot_path, snapshot_payload)
+    _write_json(registry_path, registry_payload)
+
+
 def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_chain(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -321,6 +426,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_resume_compare_only_reuses
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
+    _seed_existing_bootstrap_artifacts(tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -495,11 +602,51 @@ def test_run_raw_intent_vs_formal_long_window_compare_resume_compare_only_reuses
     assert payload["diagnostics"]["resume_mode"] == "compare_only"
 
 
+def test_run_raw_intent_vs_formal_long_window_compare_resume_requires_existing_frozen_incumbents(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    for day in ("2026-03-03", "2026-03-04"):
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        m,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **_kwargs: pytest.fail("resume missing frozen incumbents should raise before auto repair"),
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_raw_intent_vs_formal_long_window_compare.py",
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(snapshot_root),
+            "--sandbox-root",
+            "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
+            "--resume-mode",
+            "compare_only",
+        ],
+    )
+
+    with pytest.raises(SystemExit, match="resume_requires_existing_frozen_current_incumbents:"):
+        m.main()
+
+
 def test_run_raw_intent_vs_formal_long_window_compare_can_reuse_frozen_raw_root(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -790,6 +937,11 @@ def test_run_raw_intent_vs_formal_long_window_compare_bootstraps_frozen_incumben
             "counts": {"written": 2},
         },
     )
+    monkeypatch.setattr(
+        m,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: pytest.fail("explicit bootstrap source should bypass auto materialize"),
+    )
 
     monkeypatch.setattr(
         "sys.argv",
@@ -826,6 +978,173 @@ def test_run_raw_intent_vs_formal_long_window_compare_bootstraps_frozen_incumben
     assert frozen["status"] == "ok"
     assert frozen["traders"] == ["stable"]
     assert payload["inputs"]["bootstrap_current_incumbents_source"] == str(incumbents_source).replace("\\", "/")
+    assert payload["inputs"]["bootstrap_current_incumbents_mode"] == "explicit_source"
+
+
+def test_run_raw_intent_vs_formal_long_window_compare_auto_bootstraps_current_incumbents_when_source_omitted(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
+    snapshot_root.mkdir(parents=True, exist_ok=True)
+    for day in ("2026-03-03", "2026-03-04"):
+        (snapshot_root / f"{day}_stock_selection_by_trader.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        m,
+        "_build_research_account_snapshots",
+        lambda **kwargs: {
+            "enabled": True,
+            "account_snapshot_root": "runtime_data/research_accounts/demo",
+            "snapshot_count": len(kwargs.get("days") or []),
+        },
+    )
+
+    replay_calls: list[dict[str, object]] = []
+
+    def _fake_replay(**kwargs):
+        replay_calls.append(dict(kwargs))
+        trace_id = str(kwargs.get("trace_id") or "")
+        if trace_id.endswith("__round1"):
+            root = tmp_path / "sandbox" / "round1" / "generated_plans" / "fp1"
+        else:
+            root = tmp_path / "sandbox" / "round2" / "generated_plans" / "fp2"
+            _write_json(root / "2026-03-03" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.2}]})
+            _write_json(root / "2026-03-04" / "trading_plan_default.json", {"signals": [{"symbol": "AAA", "target_position": 0.0}]})
+        return {
+            "status": "prepare_only",
+            "results": {"effective_plan_root": str(root).replace("\\", "/")},
+        }
+
+    monkeypatch.setattr(m, "generate_production_aligned_replay_report", _fake_replay)
+    monkeypatch.setattr(
+        m,
+        "generate_paper_trading_last_report",
+        lambda **kwargs: {
+            "status": "ok",
+            "window_end": "2026-03-04",
+            "result": {
+                "metrics_basic": {
+                    "total_return": 0.01 if "round1/" in str(kwargs.get("plan_root") or "") else 0.02,
+                    "final_value": 101000.0 if "round1/" in str(kwargs.get("plan_root") or "") else 102000.0,
+                    "max_drawdown": -0.02,
+                    "sharpe_ratio": 1.0,
+                    "trade_count": 2,
+                },
+                "execution_diagnostics": {
+                    "cash_utilization": {"avg_invested_ratio": 0.5, "avg_cash_ratio": 0.5},
+                    "plan_coverage": {
+                        "plan_coverage_ratio": 1.0,
+                        "window_start": "2026-03-03",
+                        "window_end": "2026-03-04",
+                    },
+                },
+                "portfolio_history": [
+                    {"date": "2026-03-03", "cash": 100000.0, "portfolio_value": 100000.0, "peak_portfolio_value": 100000.0, "positions": {}},
+                    {"date": "2026-03-04", "cash": 95000.0, "portfolio_value": 101000.0, "peak_portfolio_value": 101000.0, "positions": {"AAA": 100.0}},
+                ],
+                "order_history": [],
+            },
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "build_isolated_account_snapshots_from_portfolio_history",
+        lambda **kwargs: {
+            "status": "ok",
+            "snapshot_root": str(kwargs.get("snapshot_root") or ""),
+            "snapshot_count": 2,
+        },
+    )
+    monkeypatch.setattr(
+        m,
+        "build_raw_trader_plan_sandbox",
+        lambda **kwargs: {
+            "status": "ok",
+            "sandbox_plan_root": str(kwargs.get("sandbox_plan_root") or ""),
+            "formal_resolved_plan_root": str(kwargs.get("formal_resolved_plan_root") or ""),
+            "counts": {"written": 2},
+        },
+    )
+
+    auto_calls: list[dict[str, object]] = []
+
+    def _fake_auto_bootstrap(**kwargs):
+        auto_calls.append(dict(kwargs))
+        source_path = Path("sandbox") / "_launcher" / "current_incumbents_source.json"
+        _write_json(
+            source_path,
+            {
+                "current_incumbents_snapshot": {
+                    "generated_at": "2026-03-02T12:00:00+00:00",
+                    "stock_selector": {
+                        "status": "ok",
+                        "version_id": "selector_demo",
+                        "manifest_path": str((tmp_path / "selector_manifest.json").as_posix()),
+                        "manifest_exists": True,
+                        "model_paths": {"stable": str((tmp_path / "selector_model.bin").as_posix())},
+                    },
+                    "rl_incumbents": {
+                        "status": "ok",
+                        "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                        "by_trader": {
+                            "stable": {
+                                "status": "ok",
+                                "artifact_id": "stable_rl_demo",
+                                "manifest_path": str((tmp_path / "stable_rl_manifest.json").as_posix()),
+                                "manifest_exists": True,
+                                "updated_at_utc": "2026-03-02T12:00:00+00:00",
+                                "as_of_date": "2026-03-02",
+                            }
+                        },
+                    },
+                },
+                "source_mode": "auto_live_snapshot_at_launch",
+                "facts_only": True,
+            },
+        )
+        return source_path
+
+    monkeypatch.setattr(m, "_materialize_auto_bootstrap_current_incumbents_source", _fake_auto_bootstrap)
+    (tmp_path / "selector_manifest.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "selector_model.bin").write_text("demo", encoding="utf-8")
+    (tmp_path / "stable_rl_manifest.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_raw_intent_vs_formal_long_window_compare.py",
+            "--start-date",
+            "2026-03-03",
+            "--end-date",
+            "2026-03-04",
+            "--snapshot-root",
+            str(snapshot_root),
+            "--sandbox-root",
+            "sandbox",
+            "--prepare-segment-execution-mode",
+            "inprocess",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 0
+    assert auto_calls
+    assert auto_calls[0]["sandbox_root"] == Path("sandbox")
+    assert auto_calls[0]["trader_types"] == ["default", "stable", "trend", "opportunistic", "explorer"]
+    for call in replay_calls:
+        assert str(call["current_incumbents_snapshot_override_path"]).endswith(
+            "sandbox/_frozen_incumbents/current_incumbents_snapshot.json"
+        )
+        assert str(call["trader_rl_serving_registry_override_path"]).endswith(
+            "sandbox/_frozen_incumbents/trader_rl_incumbent_registry.json"
+        )
+    payload = json.loads((tmp_path / "sandbox" / "raw_intent_vs_formal_long_window_compare_last.json").read_text(encoding="utf-8"))
+    assert payload["inputs"]["bootstrap_current_incumbents_source"] == "sandbox/_launcher/current_incumbents_source.json"
+    assert payload["inputs"]["bootstrap_current_incumbents_mode"] == "auto_live_snapshot_at_launch"
+    assert payload["compare_plan_roots"]["frozen_current_incumbents"]["status"] == "ok"
 
 
 def test_run_raw_intent_vs_formal_long_window_compare_single_seed_mode_keeps_legacy_diagnostics(
@@ -833,6 +1152,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_single_seed_mode_keeps_leg
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -1128,6 +1448,7 @@ def test_main_returns_busy_when_same_sandbox_is_already_running(
     capsys,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -1385,6 +1706,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
     monkeypatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_auto_bootstrap_current_incumbents_source(monkeypatch, tmp_path=tmp_path)
+    _seed_existing_bootstrap_artifacts(tmp_path=tmp_path)
     snapshot_root = tmp_path / "runtime_data" / "stock_selection_history"
     snapshot_root.mkdir(parents=True, exist_ok=True)
     for day in ("2026-03-03", "2026-03-04"):
@@ -1402,6 +1725,8 @@ def test_run_raw_intent_vs_formal_long_window_compare_continue_partial_reuses_pr
         "prepare_segment_plan_days": 0,
         "initial_cash": 100000.0,
         "frozen_raw_root": "",
+        "bootstrap_current_incumbents_source": "sandbox/_launcher/current_incumbents_source.json",
+        "bootstrap_current_incumbents_mode": "auto_live_snapshot_at_launch",
     }
     fp_sha12 = m._sha1_12(compare_identity)
     research_root = tmp_path / "sandbox" / "_research_accounts" / f"cash_100000_{fp_sha12}"

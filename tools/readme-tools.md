@@ -131,6 +131,9 @@
       - `temp/light_formal_vs_raw_compare/<start>_<end>_<label>/light_formal_vs_raw_compare_attribution_last.json`
     - 关键边界：
       - `--sandbox-parent` 只能写到 `temp/` 下
+      - 若未显式传 `--bootstrap-current-incumbents-source`，标准入口会在本次 sandbox 启动时自动冻结一份 current incumbents 快照，避免长跑过程中继续读取 live registry
+      - 自 `2026-06-11` 起，底层 `tools/run_raw_intent_vs_formal_long_window_compare.py` 省略该参数时也会自动冻结；但默认仍推荐走标准入口，减少手工参数和目录误用
+      - 若旧 sandbox 续跑时缺少 `_launcher/current_incumbents_source.json` 或 `_frozen_incumbents/*`，工具会直接报错；不能再靠隐式 fallback 续跑，修复时需显式传 `--bootstrap-current-incumbents-source` 或直接新开 compare
       - 默认会打印本地冲突长跑提醒：`local_conflicts_warning scheduler_iofast_or_local_busy`
       - 若显式传 `--fail-on-local-conflicts`，发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时会直接退出
       - 只服务隔离研究 compare，不得写回 `reports/trader_plans/`、`runtime_data/accounting/`

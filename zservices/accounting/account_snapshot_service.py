@@ -469,7 +469,45 @@ class AccountSnapshotService:
         if not portfolio_history:
             return None
 
-        # Pick the matching day row; fallback to latest <= as_of_date (best-effort).
+        raw_reasons = raw.get("reasons") if isinstance(raw.get("reasons"), list) else []
+        seed_source = str(result.get("account_seed_source") or "").strip()
+        account_source = str(result.get("account_source") or "").strip()
+        purpose = str(raw.get("purpose") or "").strip()
+        is_reset_seed = bool(
+            purpose in {"trading_account_reset_seed", "formal_account_epoch_initial_state"}
+            or str(raw.get("run_id") or "").endswith("_seed_paper")
+            or str(raw.get("run_id") or "").endswith("_initial_account")
+            or seed_source == "ssot(runtime_data/accounting/account_epoch.json)"
+            or account_source == "account_epoch_initial_state"
+            or "paper_window_too_short_after_epoch_reset" in {str(item) for item in raw_reasons}
+        )
+        reset_day = self._resolve_epoch_reset_day() if is_reset_seed else None
+        if is_reset_seed and reset_day is not None and d > reset_day:
+            return {
+                "as_of_date": str(as_of_date),
+                "timezone": str(self.timezone),
+                "status": "no_data",
+                "reasons": [
+                    "account_epoch_cold_start_seed_expired",
+                    f"account_epoch_reset_at:{reset_day.isoformat()}",
+                ],
+                "cash": 0.0,
+                "positions": {},
+                "current_portfolio_value": 0.0,
+                "peak_portfolio_value": 0.0,
+                "day_start_portfolio_value": 0.0,
+                "intraday_peak_portfolio_value": 0.0,
+                "evidence": {
+                    "source": "ssot(runtime_data/paper_trading_last.json)",
+                    "paper_trading_status": str(status),
+                    "paper_run_id": raw.get("run_id"),
+                    "paper_window_end": raw.get("window_end"),
+                    "account_epoch_reset_at": reset_day.isoformat(),
+                },
+            }
+
+        # PaperTrading account state is date-specific. Missing exact day should
+        # fall through to ledger SSOT or no_data, not reuse a stale portfolio row.
         picked: dict[str, Any] | None = None
         for row in portfolio_history:
             if not isinstance(row, dict):
@@ -477,15 +515,6 @@ class AccountSnapshotService:
             if str(row.get("date") or "") == str(as_of_date):
                 picked = row
                 break
-        if picked is None:
-            # fallback to latest <= as_of_date
-            for row in reversed(portfolio_history):
-                if not isinstance(row, dict):
-                    continue
-                dd = _try_parse_date(str(row.get("date") or ""))
-                if dd is not None and dd <= d:
-                    picked = row
-                    break
         if picked is None:
             return None
 
@@ -578,43 +607,6 @@ class AccountSnapshotService:
                 "paper_path": str(paper_path).replace("\\", "/"),
             },
         }
-        raw_reasons = raw.get("reasons") if isinstance(raw.get("reasons"), list) else []
-        seed_source = str(result.get("account_seed_source") or "").strip()
-        account_source = str(result.get("account_source") or "").strip()
-        purpose = str(raw.get("purpose") or "").strip()
-        is_reset_seed = bool(
-            purpose in {"trading_account_reset_seed", "formal_account_epoch_initial_state"}
-            or str(raw.get("run_id") or "").endswith("_seed_paper")
-            or str(raw.get("run_id") or "").endswith("_initial_account")
-            or seed_source == "ssot(runtime_data/accounting/account_epoch.json)"
-            or account_source == "account_epoch_initial_state"
-            or "paper_window_too_short_after_epoch_reset" in {str(item) for item in raw_reasons}
-        )
-        if is_reset_seed:
-            reset_day = self._resolve_epoch_reset_day()
-            if reset_day is not None and d > reset_day:
-                return {
-                    "as_of_date": str(as_of_date),
-                    "timezone": str(self.timezone),
-                    "status": "no_data",
-                    "reasons": [
-                        "account_epoch_cold_start_seed_expired",
-                        f"account_epoch_reset_at:{reset_day.isoformat()}",
-                    ],
-                    "cash": 0.0,
-                    "positions": {},
-                    "current_portfolio_value": 0.0,
-                    "peak_portfolio_value": 0.0,
-                    "day_start_portfolio_value": 0.0,
-                    "intraday_peak_portfolio_value": 0.0,
-                    "evidence": {
-                        "source": "ssot(runtime_data/paper_trading_last.json)",
-                        "paper_trading_status": str(status),
-                        "paper_run_id": raw.get("run_id"),
-                        "paper_window_end": raw.get("window_end"),
-                        "account_epoch_reset_at": reset_day.isoformat(),
-                    },
-                }
         if is_reset_seed and not positions and cash > 0.0 and current_value > 0.0:
             seat_cash_by_id, seat_seed_evidence = _build_reset_formal_seat_cash_seed(
                 total_value=float(current_value)

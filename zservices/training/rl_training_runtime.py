@@ -1491,8 +1491,7 @@ class _SeatPortfolioEnv(gym.Env):
 
     def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
         env.risk_manager = self._risk_manager
-        current_risk_params = dict(getattr(env, "risk_params", {}) or {})
-        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params(fallback=current_risk_params)
+        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params()
         env.risk_params = dict(latest_risk_params)
         env.risk_params.update(self._risk_params_override)
         required_threshold_keys = ("stop_loss_threshold", "take_profit_threshold")
@@ -1520,26 +1519,22 @@ class _SeatPortfolioEnv(gym.Env):
         )
         return env
 
-    def _resolve_runtime_risk_params(
-        self,
-        *,
-        fallback: dict[str, Any],
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _resolve_runtime_risk_params(self) -> tuple[dict[str, Any], dict[str, Any]]:
         getter = getattr(self._risk_manager, "get_trader_risk_params", None)
         if not callable(getter):
-            return dict(fallback), {
+            return {}, {
                 "status": "error",
                 "error": "missing_get_trader_risk_params",
             }
         try:
             latest_risk_params = getter(self._trader_id)
         except Exception as exc:
-            return dict(fallback), {
+            return {}, {
                 "status": "error",
                 "error": str(exc),
             }
         if not isinstance(latest_risk_params, dict):
-            return dict(fallback), {
+            return {}, {
                 "status": "error",
                 "error": "invalid_risk_params_payload",
             }
@@ -2092,16 +2087,8 @@ class _SeatPortfolioEnv(gym.Env):
                     precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
                 )
                 market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-                fallback_len = int(
-                    max(
-                        0,
-                        int(getattr(self, "_per_symbol_obs_dim", 0) or 0)
-                        - int(self._portfolio_feature_count)
-                        - len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
-                    )
-                )
-                market_state = np.zeros(fallback_len, dtype=np.float32)
+            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
+                raise RuntimeError(f"rl_market_observation_build_failed:{symbol}:{exc}") from exc
             self._market_state_cache[cache_key] = market_state.copy()
         view = dict(symbol_view or {})
         close0 = float(view.get("current_price") or 0.0) if view else self._get_step_price(env=env, current_step=current_step, for_trade=False)
@@ -4234,7 +4221,6 @@ def run_scheduled_trader_rl_training_job(
     selection_requested_holdout_symbols: list[str] = []
     selection_requested_broad_train_symbols: list[str] = []
     selection_requested_fine_symbols: list[str] = []
-    fine_fallback_reason: str | None = None
     fine_selection_policy = _metadata_resolve_fine_selection_policy(
         trader_type=tt,
         meta=meta,
@@ -4568,10 +4554,9 @@ def run_scheduled_trader_rl_training_job(
             )
             _record_timing("fine_load", fine_load_started, selection_mode=str(selection_mode), fine_loaded=int(len(fine_map)))
         else:
-            fine_fallback_reason = "selection_artifact_missing_fine_symbols_fallback_to_broad"
-            fine_symbols = list(broad_symbols)
-            fine_map = dict(broad_map)
-            fine_stats = dict(broad_stats)
+            raise RuntimeError("selection_artifact_missing_fine_symbols")
+        if not fine_map:
+            raise RuntimeError("selection_artifact_fine_ohlcv_unavailable")
     else:
         split_result = _split_broad_symbols_for_training(
             broad_symbols=list(broad_symbols),
@@ -4598,14 +4583,10 @@ def run_scheduled_trader_rl_training_job(
             )
             _record_timing("fine_load", fine_load_started, selection_mode=str(selection_mode), fine_loaded=int(len(fine_map)))
         else:
-            fine_symbols, fine_map, fine_stats = ([], {}, {"pool_size": 0, "scanned": 0, "loaded": 0})
-            fine_fallback_reason = "candidate_pool_missing_or_empty"
+            raise RuntimeError("candidate_pool_missing_or_empty")
 
         if not fine_map:
-            fine_fallback_reason = fine_fallback_reason or "no_fine_ohlcv_loaded_fallback_to_broad"
-            fine_symbols = list(broad_symbols)
-            fine_map = dict(broad_map)
-            fine_stats = dict(broad_stats)
+            raise RuntimeError("no_fine_ohlcv_loaded")
 
     if enable_sector_features and sector_provider is not None and fine_map:
         fine_sector_started = time.perf_counter()
@@ -4840,7 +4821,7 @@ def run_scheduled_trader_rl_training_job(
         "candidate_generation_version_id": str(
             candidate_snapshot_facts.get("candidate_generation_version_id") or ""
         ),
-        "fine_fallback_reason": fine_fallback_reason,
+        "fine_pool_policy": "required_no_broad_fallback",
         "selection_mode": selection_mode,
         "selection_reuse_run_id": selection_reuse_run_id or None,
         "selection_artifact_path": str(selection_artifact_path.as_posix()),
@@ -5293,33 +5274,11 @@ def run_scheduled_trader_rl_training_job(
                 _copy_policy_state(incumbent_model, model)
                 self_bootstrap["load_status"] = "loaded"
             except Exception as exc:
-                training_mode = "scratch"
-                meta["training_mode"] = str(training_mode)
-                meta["self_bootstrap_fallback_reason"] = f"incumbent_load_failed:{exc}"
-                self_bootstrap["enabled"] = False
                 self_bootstrap["load_status"] = "failed"
-                self_bootstrap["fallback_reason"] = f"incumbent_load_failed:{exc}"
-                stage1_steps = int(cold_start_stage1_steps)
-                stage2_steps = int(cold_start_stage2_steps)
-                algo_cfg_effective = dict(algo_cfg)
-                meta["stage1_timesteps_effective"] = int(stage1_steps)
-                meta["stage2_timesteps_effective"] = int(stage2_steps)
-                meta["algo_cfg_effective"] = dict(algo_cfg_effective)
-                meta["training_budget_effective"] = {
-                    **dict(meta.get("training_budget_effective") or {}),
-                    "training_mode": str(training_mode),
-                }
+                self_bootstrap["load_error"] = str(exc)
+                meta["self_bootstrap"] = dict(self_bootstrap)
                 manifest.metadata = dict(meta)
-                _best_effort_write_progress(
-                    _build_training_progress_reset_payload(
-                        updated_at_utc=_utc_now_iso(),
-                        training_mode=str(training_mode),
-                        stage1_steps=int(stage1_steps),
-                        stage2_steps=int(stage2_steps),
-                        eval_episodes=int(eval_episodes),
-                    )
-                )
-                model = None
+                raise RuntimeError(f"self_bootstrap_incumbent_load_failed:{exc}") from exc
         if model is None:
             model = algo_cls("MlpPolicy", env1, verbose=0, seed=seed, device=device, **algo_cfg_effective)
 

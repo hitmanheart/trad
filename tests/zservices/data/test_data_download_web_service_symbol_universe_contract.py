@@ -416,6 +416,64 @@ def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monk
     ]
 
 
+def test_download_single_day_continues_after_single_type_exception(monkeypatch) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    class _IndexMinutePermissionCore(_DummyCore):
+        def download_data(self, *, data_type: DataType, symbols: list[str], date_range):  # noqa: ANN003
+            self.calls.append((f"{data_type.value}_symbol", ",".join(symbols)))
+            if data_type == DataType.INDEX_MINUTE_30M:
+                raise Exception("idx_mins permission denied")
+            return _DummyResult()
+
+    status = _RecordingStatusManager()
+    core = _IndexMinutePermissionCore()
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = status
+    svc.facade = _DummyFacade(core)
+    svc.metadata_manager = None
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-06-10",
+        data_types=[
+            DataType.STOCK,
+            DataType.INDEX_MINUTE_30M,
+            DataType.STK_LIMIT,
+            DataType.SUSPEND,
+        ],
+        force=False,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "failed"
+    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    assert [row["data_type"] for row in out["results"]] == [
+        "stock",
+        "index_minute_30m",
+        "stk_limit",
+        "suspend",
+    ]
+    assert out["results"][1]["status"] == "failed"
+    assert "idx_mins permission denied" in str(out["results"][1]["error"])
+    assert core.calls == [
+        ("stock", "20260610"),
+        ("index_minute_30m_symbol", ",".join(INDEX_MINUTE_30M_SYMBOLS)),
+        ("stk_limit", "20260610"),
+        ("suspend", "20260610"),
+    ]
+    assert asset_index_calls == ["2026-06-10"]
+
+
 class _DummyCalendarForInitial:
     def get_trading_dates(self, start: str, end: str):  # noqa: ARG002 - stub
         return []

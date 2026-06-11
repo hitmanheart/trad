@@ -190,6 +190,41 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "patterns": (r"_get_workday_fallback", r"WORKDAY_FALLBACK"),
     },
     {
+        "surface_id": "stock_daily_gap_repair_calendar_local_index_fallback",
+        "title": "stock_daily 近期缺口修复缺交易日历时从本地 index_daily 反推交易日",
+        "category": "data_quality",
+        "production_layer": "stock_daily_gap_repair",
+        "formal_behavior_impact": "data_gap_repair_window",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "近期数据缺口修复必须依赖正式交易日历；calendar 空或异常时应 failed，不得用 index_daily 反推交易日继续修复。",
+        "retirement_condition": (
+            "源码扫描无 calendar_fallback=derive_from_local_index_daily；"
+            "repair_recent_stock_daily_snapshot_gaps 在 calendar 不可用时返回 failed。"
+        ),
+        "patterns": (
+            r'calendar_fallback"\]\s*=\s*"derive_from_local_index_daily"',
+            r"Local-only fallback: derive trading days from index_daily snapshots",
+        ),
+    },
+    {
+        "surface_id": "local_market_data_preflight_calendar_index_daily_fallback",
+        "title": "本地行情覆盖预检缺交易日历时从 index_daily 反推交易窗口",
+        "category": "data_quality",
+        "production_layer": "local_market_data_preflight",
+        "formal_behavior_impact": "data_window",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "本地行情覆盖预检和覆盖报告必须使用 trading_calendar.csv；缺正式交易日历时显式失败，不得用 000300.SH index_daily 推断开市日窗口。",
+        "retirement_condition": "源码扫描无 _read_local_index_daily_open_dates；窗口解析缺 trading_calendar.csv 时抛出 local_trading_calendar_unavailable。",
+        "patterns": (
+            r"_read_local_index_daily_open_dates",
+            r"fallback to raw/index/daily/000300\.SH_daily\.csv",
+        ),
+    },
+    {
         "surface_id": "unified_symbol_placeholder_fallback",
         "title": "股票池占位符 fallback",
         "category": "data_quality",
@@ -465,6 +500,25 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "surface_id": "position_sizing_multi_index_compat_floor_fallback",
+        "title": "仓位 sizing 缺 multi-index 四档证据时用兼容 risk floor 合成 cap",
+        "category": "position_sizing",
+        "production_layer": "market_regime_position_overlay",
+        "formal_behavior_impact": "position_cap",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "market-regime 四档仓位 cap 必须来自完整 multi-index 证据；缺三指数覆盖时应 degraded/shadow，不得用单指数 risk floor 合成四档 cap。",
+        "retirement_condition": (
+            "源码扫描无 fallback_compat_floor / multi_index_unavailable_fallback_to_compat_floor；"
+            "缺 multi-index 时 position_cap_4_state_read.status=blocked_multi_index_unavailable。"
+        ),
+        "patterns": (
+            r"fallback_compat_floor",
+            r"multi_index_unavailable_fallback_to_compat_floor",
+        ),
+    },
+    {
         "surface_id": "plan_input_seat_state_snapshot_ledger_only_fallback",
         "title": "缺 team seat budget 时从 seat ledger 合成 seat_state_snapshot",
         "category": "account_state",
@@ -478,6 +532,54 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "patterns": (
             r"seat_ledger_only_fallback",
             r"seat_state_snapshot_fallback_from_ledger",
+        ),
+    },
+    {
+        "surface_id": "account_snapshot_paper_history_latest_leq_fallback",
+        "title": "账户快照缺请求日 paper row 时复用最近小于等于 as_of_date 的旧账户状态",
+        "category": "account_state",
+        "production_layer": "account_snapshot",
+        "formal_behavior_impact": "cash_positions_and_seat_budget",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "paper_trading_last 只能提供精确 as_of_date 的账户状态；缺请求日时应转 ledger SSOT 或 no_data，不得把旧现金/持仓写成新日期账户快照。",
+        "retirement_condition": "源码扫描无 latest <= as_of_date / fallback to latest <= as_of_date；请求日缺 paper row 时返回 no_data 或 ledger-derived snapshot。",
+        "patterns": (
+            r"latest <= as_of_date",
+            r"fallback to latest <= as_of_date",
+        ),
+    },
+    {
+        "surface_id": "offline_eval_requested_window_end_latest_leq_fallback",
+        "title": "离线评估指定 window_end 缺计划目录时改读最近旧计划",
+        "category": "research_evaluation",
+        "production_layer": "trading_plan_offline_evaluation_report",
+        "formal_behavior_impact": "evaluation_window",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "调用方显式指定 window_end 时必须精确存在该计划目录；缺失时抛错，不得改读最近小于等于请求日的旧计划生成评估报告。",
+        "retirement_condition": "源码扫描无 fallback_to_latest_available_leq；显式 window_end 缺目录时抛出 requested window_end plan day missing。",
+        "patterns": (
+            r"fallback_to_latest_available_leq",
+        ),
+    },
+    {
+        "surface_id": "offline_eval_calendar_directory_days_fallback",
+        "title": "离线评估缺交易日历时用计划目录名推断评估窗口",
+        "category": "research_evaluation",
+        "production_layer": "trading_plan_offline_evaluation_report",
+        "formal_behavior_impact": "evaluation_window",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "离线评估和纸面交易报告必须消费正式交易日历；calendar 不可用或返回空时应显式失败/no_data，不得用 plan day 目录名继续生成评估窗口。",
+        "retirement_condition": "源码扫描无 directory_days / plan_days_fallback / fixed_400d_fallback；缺交易日历时 offline eval 抛错，paper trading last 返回 no_data。",
+        "patterns": (
+            r"directory_days",
+            r"plan_days_fallback",
+            r"fixed_400d_fallback",
         ),
     },
     {
@@ -589,6 +691,107 @@ _SURFACES: tuple[dict[str, Any], ...] = (
         "patterns": (
             r"allowed_non_formal_lane",
             r"non_formal_schedule_mode",
+        ),
+    },
+    {
+        "surface_id": "rl_challenger_finish_tmp_batch_scan_fallback",
+        "title": "RL challenger watcher 缺有效 result_path 时扫描 tmp batch 猜最终结果",
+        "category": "research_tooling",
+        "production_layer": "rl_challenger_finish_watcher",
+        "formal_behavior_impact": "research_result_attribution",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "watcher 只能使用 report.execution.stdout 明确给出的有效 final 4-trader formal result_path；缺失或指向 child batch 时应等待修正/超时，不得扫描 tmp 目录猜测本次结果。",
+        "retirement_condition": "源码扫描无 _find_matching_finished_batch；resolve_batch_path_from_report_payload 对无效或缺失 result_path 返回 None。",
+        "patterns": (
+            r"_find_matching_finished_batch",
+            r"fallback search.*rl_training_batch",
+        ),
+    },
+    {
+        "surface_id": "rl_training_fine_pool_broad_map_fallback",
+        "title": "RL 训练 fine 候选池缺失或不可加载时改用 broad pool 继续训练",
+        "category": "model_training",
+        "production_layer": "rl_training_runtime_selection",
+        "formal_behavior_impact": "training_sample_distribution",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": (
+            "RL 训练 stage2/fine pool 必须来自 candidate snapshot 或复用 selection artifact 的 fine_symbols；"
+            "缺失或 OHLCV 不可加载时训练失败，不得把 broad universe 当 fine pool 继续训练。"
+        ),
+        "retirement_condition": (
+            "源码扫描无 selection_artifact_missing_fine_symbols_fallback_to_broad / "
+            "no_fine_ohlcv_loaded_fallback_to_broad；失败原因显式为 candidate_pool_missing_or_empty、"
+            "selection_artifact_missing_fine_symbols 或 no_fine_ohlcv_loaded。"
+        ),
+        "patterns": (
+            r"selection_artifact_missing_fine_symbols_fallback_to_broad",
+            r"no_fine_ohlcv_loaded_fallback_to_broad",
+        ),
+    },
+    {
+        "surface_id": "rl_vector_env_subproc_dummy_fallback",
+        "title": "RL vector env 请求 subproc 但 fundamental 不兼容时自动改 dummy",
+        "category": "model_training",
+        "production_layer": "rl_training_vector_env",
+        "formal_behavior_impact": "training_execution_mode",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "vector env 请求 subproc 但当前 fundamental/phase-a 不兼容时应显式 blocked/disabled，不得自动改成 dummy 继续宣称 vector env 生效。",
+        "retirement_condition": "源码扫描无 fallback_subproc_to_dummy_phase_a；不兼容时 compatibility_status=blocked_subproc_fundamental_incompatible_phase_a。",
+        "patterns": (
+            r"fallback_subproc_to_dummy_phase_a",
+        ),
+    },
+    {
+        "surface_id": "rl_runtime_risk_params_previous_env_fallback",
+        "title": "RL env 读取风险参数失败时复用当前 env.risk_params",
+        "category": "model_training",
+        "production_layer": "rl_training_symbol_env_runtime_risk",
+        "formal_behavior_impact": "risk_thresholds_and_reward_features",
+        "business_harm": "medium",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "风险参数必须来自 RiskManager 当前 trader 参数或显式 risk_params_override；RiskManager 读取失败时不得复用 env 旧参数，缺阈值应显式 error。",
+        "retirement_condition": "源码扫描无 _resolve_runtime_risk_params(fallback=...)；读取失败时返回空参数并由 missing_required_risk_thresholds 暴露。",
+        "patterns": (
+            r"_resolve_runtime_risk_params\(fallback=",
+        ),
+    },
+    {
+        "surface_id": "rl_market_observation_zero_vector_fallback",
+        "title": "RL market observation 构建失败时用零向量继续训练",
+        "category": "model_training",
+        "production_layer": "rl_training_observation_builder",
+        "formal_behavior_impact": "training_observation_input",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "per-symbol market observation 构建失败必须显式失败；不得用全零 market_state 继续拼接 observation。",
+        "retirement_condition": "源码扫描无 fallback_len + market_state=np.zeros 分支；构建失败抛出 rl_market_observation_build_failed。",
+        "patterns": (
+            r"fallback_len",
+            r"market_state\s*=\s*np\.zeros",
+        ),
+    },
+    {
+        "surface_id": "rl_self_bootstrap_load_failed_scratch_fallback",
+        "title": "RL self-bootstrap 父模型加载失败时改 scratch 继续训练",
+        "category": "model_training",
+        "production_layer": "rl_training_warm_start",
+        "formal_behavior_impact": "training_parent_model_and_budget",
+        "business_harm": "high",
+        "retirement_priority": "P1_retired_source_removed",
+        "current_policy": "retired_source_removed",
+        "recommendation": "明确 self_bootstrap_continue 时父模型必须可加载；加载失败应显式失败，不得改 scratch 并切换 cold-start budget。",
+        "retirement_condition": "源码扫描无 self_bootstrap_fallback_reason / incumbent_load_failed scratch fallback；加载失败抛出 self_bootstrap_incumbent_load_failed。",
+        "patterns": (
+            r"self_bootstrap_fallback_reason",
+            r"self_bootstrap\\[\"fallback_reason\"\\]",
         ),
     },
 )

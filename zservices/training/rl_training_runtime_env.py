@@ -303,18 +303,16 @@ def _resolve_vector_env_runtime_config(
         return cfg
 
     backend_effective = str(backend_requested)
-    compatibility_status = f"enabled_{backend_effective}"
-    fallback_reason = ""
     if backend_effective == "subproc" and (bool(enable_fundamental) or fundamental_analyzer is not None):
-        backend_effective = "dummy"
-        compatibility_status = "fallback_subproc_to_dummy_phase_a"
-        fallback_reason = "subproc_backend_incompatible_with_fundamental_phase_a"
+        cfg["fallback_reason"] = "subproc_backend_incompatible_with_fundamental_phase_a"
+        cfg["compatibility_status"] = "blocked_subproc_fundamental_incompatible_phase_a"
+        return cfg
 
     cfg["enabled_effective"] = True
     cfg["backend_effective"] = str(backend_effective)
     cfg["num_envs_effective"] = int(num_envs_requested)
-    cfg["fallback_reason"] = str(fallback_reason)
-    cfg["compatibility_status"] = str(compatibility_status)
+    cfg["fallback_reason"] = ""
+    cfg["compatibility_status"] = f"enabled_{backend_effective}"
     return cfg
 
 

@@ -1005,12 +1005,17 @@ def _apply_position_sizing_to_signals(
             market_regime = _resolve_market_regime_position_cap(str(as_of_date))
             diag["market_regime_position_overlay_v1"] = dict(market_regime)
             cap_4_read_for_diag = dict(market_regime.get("position_cap_4_state_read") or {})
-            cap_4_read_for_diag["used_for_behavior"] = bool(market_regime_uses_4_state_behavior)
+            market_regime_cap_4_state_used_for_behavior = bool(
+                market_regime_uses_4_state_behavior
+                and str(cap_4_read_for_diag.get("status") or "") == "ready"
+                and _try_float(cap_4_read_for_diag.get("cap_if_promoted")) is not None
+            )
+            cap_4_read_for_diag["used_for_behavior"] = market_regime_cap_4_state_used_for_behavior
             cap_4_read_for_diag["formal_default_mode"] = MARKET_REGIME_POSITION_OVERLAY_V1
             diag["position_cap_4_state_read"] = dict(cap_4_read_for_diag)
             if market_regime_candidate_mode:
                 cap_4_candidate = dict(market_regime.get("position_cap_4_state_read") or {})
-                cap_4_candidate["used_for_behavior"] = True
+                cap_4_candidate["used_for_behavior"] = market_regime_cap_4_state_used_for_behavior
                 cap_4_candidate["candidate_mode"] = MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1
                 cap_4_candidate["claim_boundary"] = "legacy_isolated_compare_alias_same_split_only_cap_as_formal"
                 diag["position_cap_4_state_candidate"] = dict(cap_4_candidate)
@@ -1025,7 +1030,8 @@ def _apply_position_sizing_to_signals(
                 }
             diag["constraints"]["market_regime_cap"] = (
                 _try_float((market_regime.get("position_cap_4_state_read") or {}).get("cap_if_promoted"))
-                if market_regime_uses_4_state_behavior and isinstance(market_regime.get("position_cap_4_state_read"), dict)
+                if market_regime_cap_4_state_used_for_behavior
+                and isinstance(market_regime.get("position_cap_4_state_read"), dict)
                 else market_regime.get("cap")
             )
             if str(market_regime.get("status") or "") != "success":
@@ -1045,9 +1051,7 @@ def _apply_position_sizing_to_signals(
                         "final_target_position": float(max(0.0, _try_float((sig or {}).get("target_position")) or 0.0)),
                         "market_regime": dict(market_regime),
                         "market_regime_position_bucket_4_state": str(cap_4_read.get("bucket_4_state") or "unknown"),
-                        "market_regime_position_cap_4_state": float(
-                            _try_float(cap_4_read.get("cap_if_promoted")) or MARKET_REGIME_DEFAULT_CAP
-                        ),
+                        "market_regime_position_cap_4_state": _try_float(cap_4_read.get("cap_if_promoted")),
                         "market_regime_position_cap_4_state_used_for_behavior": False,
                         "reasons": [str(market_regime.get("reason") or "market_regime_unavailable")],
                         "protected_fields_unchanged": [
@@ -1065,9 +1069,11 @@ def _apply_position_sizing_to_signals(
                 return dict(signals), diag
             behavior_market_cap = (
                 _try_float((market_regime.get("position_cap_4_state_read") or {}).get("cap_if_promoted"))
-                if market_regime_uses_4_state_behavior and isinstance(market_regime.get("position_cap_4_state_read"), dict)
+                if market_regime_cap_4_state_used_for_behavior
+                and isinstance(market_regime.get("position_cap_4_state_read"), dict)
                 else _try_float(market_regime.get("cap"))
             )
+            market_regime_uses_4_state_behavior = market_regime_cap_4_state_used_for_behavior
             if behavior_market_cap is None:
                 behavior_market_cap = float(MARKET_REGIME_DEFAULT_CAP)
             market_regime_cap = float(

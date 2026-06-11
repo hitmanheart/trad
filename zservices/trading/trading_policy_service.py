@@ -2347,11 +2347,11 @@ def apply_trading_policy(
             s2 in gross_exposure_capped_symbols
             and adjusted_target < float(policy_reason_reference_target) - 1e-12
         )
-        if policy_event_applied and existing_scope != "global":
+        if policy_event_applied:
             base["policy_scope"] = "global"
             # If TradingPolicy rewrites the final target, the final human-readable
             # reason must also come from TradingPolicy itself instead of inheriting
-            # a stale upstream seat/local reason.
+            # a stale upstream/global reason from an earlier stage.
             if carry_forward_without_exit_signal:
                 base["override_reason"] = "trading_policy_hold_carry_forward_without_exit_signal"
                 carry_forward_without_exit_signal_symbols.add(str(s2))

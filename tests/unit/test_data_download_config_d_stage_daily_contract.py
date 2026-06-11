@@ -1,6 +1,7 @@
 from config.data_download_config import (
     BATCH_API_CONFIG,
     DAILY_UPDATE_DATA_TYPES,
+    DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
     INDEX_MINUTE_30M_SYMBOLS,
     STORAGE_MODE_CONFIG,
 )
@@ -20,6 +21,7 @@ def test_index_minute_30m_is_registered_for_daily_update_with_fixed_universe() -
         "399006.SZ",
     ]
     assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
+    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES
     assert STORAGE_MODE_CONFIG[DataType.INDEX_MINUTE_30M] == "symbol_based"
 
     cfg = BATCH_API_CONFIG[DataType.INDEX_MINUTE_30M]

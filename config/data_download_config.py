@@ -34,7 +34,7 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
     DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
     DataType.INDEX_DAILY,  # 指数日线
-    DataType.INDEX_MINUTE_30M,  # 指数30分钟线（固定4指数，facts-only/shadow，不改变交易行为）
+    DataType.INDEX_MINUTE_30M,  # 指数30分钟线（固定4指数，facts-only/shadow，不阻断正式交易计划）
     DataType.THS_DAILY,  # 同花顺板块日行情（ths_daily）
     DataType.MONEYFLOW_IND_THS,  # 同花顺行业板块资金流（日快照）
     DataType.MONEYFLOW_CNT_THS,  # 同花顺概念板块资金流（日快照）
@@ -45,6 +45,12 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.ADJ_FACTOR,  # 复权因子
     DataType.MARGIN,  # 融资融券（margin_detail 个股级别；当前仅下载/审计，特征接入需独立回测证据）
     DataType.CYQ_PERF,  # 筹码分布表现（当前按基础股票池做当日增量更新，不走全市场）
+]
+
+# 默认日更中允许“下载失败但不阻断正式交易计划”的 facts-only/shadow 数据。
+# 这些数据仍会记录失败、保留告警/诊断，但当前未进入正式资金、订单、仓位或交易计划裁决。
+DAILY_UPDATE_NON_BLOCKING_DATA_TYPES = [
+    DataType.INDEX_MINUTE_30M,
 ]
 
 # 月度更新数据类型（2种）

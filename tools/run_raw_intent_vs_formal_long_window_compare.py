@@ -48,6 +48,15 @@ def _split_csv(raw: str) -> list[str]:
     return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
 
 
+def _get_current_incumbents_helpers():
+    from zservices.trading.production_aligned_replay_service import (
+        _build_current_incumbents_snapshot,
+        _validate_current_incumbents,
+    )
+
+    return _build_current_incumbents_snapshot, _validate_current_incumbents
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -80,6 +89,30 @@ def _extract_current_incumbents_snapshot(payload: dict[str, Any] | None) -> dict
     return None
 
 
+def _materialize_auto_bootstrap_current_incumbents_source(
+    *,
+    sandbox_root: Path,
+    trader_types: list[str],
+) -> Path:
+    build_snapshot, validate_snapshot = _get_current_incumbents_helpers()
+    snapshot = build_snapshot(trader_types=list(trader_types))
+    issues = list(validate_snapshot(snapshot))
+    if issues:
+        raise RuntimeError(
+            "auto_bootstrap_current_incumbents_invalid:" + ",".join(str(item) for item in issues)
+        )
+    source_path = sandbox_root / "_launcher" / "current_incumbents_source.json"
+    _safe_write_json(
+        source_path,
+        {
+            "current_incumbents_snapshot": snapshot,
+            "source_mode": "auto_live_snapshot_at_launch",
+            "facts_only": True,
+        },
+    )
+    return source_path
+
+
 def _build_frozen_incumbent_registry_from_snapshot(
     snapshot: dict[str, Any],
 ) -> dict[str, Any]:
@@ -106,6 +139,14 @@ def _build_frozen_incumbent_registry_from_snapshot(
         "updated_at_utc": str(rl_incumbents.get("updated_at_utc") or snapshot.get("generated_at") or _utc_now_iso()),
         "incumbents": incumbents,
         "facts_only": True,
+    }
+
+
+def _expected_bootstrap_artifact_paths(*, sandbox_root: Path) -> dict[str, Path]:
+    return {
+        "launcher_source": sandbox_root / "_launcher" / "current_incumbents_source.json",
+        "frozen_snapshot": sandbox_root / "_frozen_incumbents" / "current_incumbents_snapshot.json",
+        "frozen_registry": sandbox_root / "_frozen_incumbents" / "trader_rl_incumbent_registry.json",
     }
 
 
@@ -1917,19 +1958,18 @@ def main(argv: list[str] | None = None) -> int:
     bootstrap_current_incumbents_source_text = str(
         args.bootstrap_current_incumbents_source or ""
     ).strip()
+    auto_bootstrap_current_incumbents = not bool(bootstrap_current_incumbents_source_text)
     bootstrap_current_incumbents_source = (
         Path(bootstrap_current_incumbents_source_text)
         if bootstrap_current_incumbents_source_text
-        else None
+        else (sandbox_root / "_launcher" / "current_incumbents_source.json")
     )
-    if (
-        bootstrap_current_incumbents_source is not None
-        and not bootstrap_current_incumbents_source.exists()
-    ):
-        raise SystemExit(
-            "bootstrap_current_incumbents_source_not_found:"
-            f"{bootstrap_current_incumbents_source.as_posix()}"
-        )
+    if bootstrap_current_incumbents_source is not None and not bootstrap_current_incumbents_source.exists():
+        if not auto_bootstrap_current_incumbents:
+            raise SystemExit(
+                "bootstrap_current_incumbents_source_not_found:"
+                f"{bootstrap_current_incumbents_source.as_posix()}"
+            )
     trader_types = _split_csv(str(args.trader_types))
     if "default" not in trader_types:
         trader_types = ["default", *trader_types]
@@ -1949,6 +1989,7 @@ def main(argv: list[str] | None = None) -> int:
     if not trading_days:
         raise SystemExit("trading_days_empty_in_requested_window")
 
+    resume_mode = str(args.resume_mode)
     compare_identity = {
         "start_date": str(args.start_date),
         "end_date": str(args.end_date),
@@ -1966,7 +2007,9 @@ def main(argv: list[str] | None = None) -> int:
         compare_identity["bootstrap_current_incumbents_source"] = (
             bootstrap_current_incumbents_source.as_posix()
         )
-    resume_mode = str(args.resume_mode)
+    compare_identity["bootstrap_current_incumbents_mode"] = (
+        "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+    )
     fp_sha12 = _sha1_12(compare_identity)
     run_identity = {
         **compare_identity,
@@ -2000,6 +2043,9 @@ def main(argv: list[str] | None = None) -> int:
                     if bootstrap_current_incumbents_source is not None
                     else ""
                 ),
+                "bootstrap_current_incumbents_mode": (
+                    "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+                ),
             },
             "diagnostics": {
                 "lock_path": lock_path.as_posix(),
@@ -2010,6 +2056,20 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
+
+    if auto_bootstrap_current_incumbents and resume_mode in {"compare_only", "continue_partial"}:
+        expected_bootstrap_artifacts = _expected_bootstrap_artifact_paths(sandbox_root=sandbox_root)
+        missing_bootstrap_artifacts = [
+            f"{label}:{path.as_posix()}"
+            for label, path in expected_bootstrap_artifacts.items()
+            if not path.exists()
+        ]
+        if missing_bootstrap_artifacts:
+            raise SystemExit(
+                "resume_requires_existing_frozen_current_incumbents:"
+                + "|".join(missing_bootstrap_artifacts)
+                + ";pass --bootstrap-current-incumbents-source to repair old sandbox or start a new compare"
+            )
 
     runtime_state: dict[str, Any] = {
         "status": "running",
@@ -2038,6 +2098,9 @@ def main(argv: list[str] | None = None) -> int:
                 if bootstrap_current_incumbents_source is not None
                 else ""
             ),
+            "bootstrap_current_incumbents_mode": (
+                "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
+            ),
         },
         "facts_only": True,
     }
@@ -2049,6 +2112,11 @@ def main(argv: list[str] | None = None) -> int:
         round2_snapshot_root = sandbox_root / "round2" / "accounting" / "account_snapshot_history"
         round2_snapshot_root.parent.mkdir(parents=True, exist_ok=True)
         prepare_segment_execution_mode = str(args.prepare_segment_execution_mode).strip().lower()
+        if auto_bootstrap_current_incumbents and not bootstrap_current_incumbents_source.exists():
+            bootstrap_current_incumbents_source = _materialize_auto_bootstrap_current_incumbents_source(
+                sandbox_root=sandbox_root,
+                trader_types=trader_types,
+            )
         frozen_current_incumbents = _bootstrap_frozen_current_incumbents(
             sandbox_root=sandbox_root,
             source_path=bootstrap_current_incumbents_source,
@@ -2414,6 +2482,9 @@ def main(argv: list[str] | None = None) -> int:
                     bootstrap_current_incumbents_source.as_posix()
                     if bootstrap_current_incumbents_source is not None
                     else ""
+                ),
+                "bootstrap_current_incumbents_mode": (
+                    "auto_live_snapshot_at_launch" if auto_bootstrap_current_incumbents else "explicit_source"
                 ),
             },
             "window": {

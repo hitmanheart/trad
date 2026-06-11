@@ -30,7 +30,76 @@ SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS = (
 )
 
 
+def _task_marked_timeout(task) -> bool:
+    metadata = getattr(task, "metadata", None)
+    if not isinstance(metadata, dict):
+        return False
+    timeout_meta = metadata.get("scheduler_timeout")
+    return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
+
+
+def expire_timed_out_running_tasks(scheduler) -> list:
+    timeout_seconds = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
+    if timeout_seconds <= 0:
+        return []
+
+    now = datetime.datetime.now()
+    expired = []
+    running = getattr(scheduler, "running_tasks", {})
+    for task_id, task in list(running.items()):
+        started_at = getattr(task, "started_at", None)
+        if started_at is None:
+            continue
+        try:
+            elapsed = (now - started_at).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if elapsed <= float(timeout_seconds):
+            continue
+
+        error = f"scheduler_task_timeout:{int(elapsed)}s>{int(timeout_seconds)}s"
+        task.status = scheduler.TaskStatus.FAILED
+        task.completed_at = now
+        task.error_message = error
+        metadata = getattr(task, "metadata", None)
+        if not isinstance(metadata, dict):
+            metadata = {}
+            task.metadata = metadata
+        metadata["scheduler_timeout"] = {
+            "timed_out": True,
+            "timeout_seconds": int(timeout_seconds),
+            "elapsed_seconds": float(elapsed),
+            "checked_at": now.replace(microsecond=0).isoformat(),
+            "policy": "fail_closed_no_downstream",
+        }
+        running.pop(task_id, None)
+        scheduler.completed_tasks[task_id] = task
+        scheduler._persist_task_history(task)
+        scheduler.logger.error("任务执行超时并已失败收口: %s, elapsed=%.1fs", task_id, elapsed)
+        try:
+            task_type = getattr(task.task_type, "value", str(task.task_type))
+            write_alert_fact(
+                level="error",
+                source="data_update_scheduler.task",
+                title="\u540e\u53f0\u4efb\u52a1\u6267\u884c\u8d85\u65f6",
+                message=f"task_type={task_type}; task_id={task_id}; error={error}",
+                dedupe_key=f"scheduler_task_timeout:{task_id}",
+                evidence={
+                    "task_id": str(task_id),
+                    "task_type": task_type,
+                    "error_message": error,
+                    "timeout_seconds": int(timeout_seconds),
+                    "elapsed_seconds": float(elapsed),
+                },
+            )
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+            scheduler.logger.debug("emit_alert_task_timeout", exc_info=True)
+        expired.append(task)
+    return expired
+
+
 def get_runnable_tasks(scheduler) -> list:
+    expire_timed_out_running_tasks(scheduler)
     runnable_tasks = []
     for priority in scheduler.task_queues:
         queue = scheduler.task_queues[priority]
@@ -110,6 +179,9 @@ def execute_task(scheduler, task) -> None:
             # 统一数据就绪性门禁：对会影响生产决策的 consumer 任务 fail-fast
             run_data_update_task_preflight(scheduler=scheduler, task=task, context=context)
             handler(task, context)
+            if _task_marked_timeout(task):
+                logger.warning("任务已被超时收口，忽略迟到完成结果: %s", task.task_id)
+                return
             task.status = scheduler.TaskStatus.COMPLETED
             task.completed_at = datetime.datetime.now()
             logger.info(f"任务完成: {task.task_id}")
@@ -143,6 +215,9 @@ def execute_task(scheduler, task) -> None:
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
             logger.debug("emit_alert_task_failed", exc_info=True)
     except SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS as e:  # pragma: no cover - 保留原兜底
+        if _task_marked_timeout(task):
+            logger.warning("任务已被超时收口，忽略迟到异常结果: %s, error=%s", task.task_id, e)
+            return
         logger.error(f"任务执行失败: {task.task_id}, 错误: {e}")
         task.status = scheduler.TaskStatus.FAILED
         task.error_message = str(e)
@@ -249,6 +324,7 @@ def enqueue_task(scheduler, task) -> None:
 
 
 __all__ = [
+    "expire_timed_out_running_tasks",
     "get_runnable_tasks",
     "start_task_execution",
     "execute_task",

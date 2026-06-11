@@ -482,7 +482,6 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: dict[str, Any]) ->
             "trader_types_requested": list(trader_types),
             "traders_total": len(trader_types),
             "by_trader": {},
-            "business_readout": _fallback_verify_business_readout(
             "business_readout": _build_verify_business_readout_from_counts(
                 report_found=False,
                 traders_total=len(trader_types),

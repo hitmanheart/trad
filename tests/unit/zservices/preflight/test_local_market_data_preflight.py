@@ -220,8 +220,8 @@ def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history
     assert int(exc.value.diag["insufficient_history"]) == 1
 
 
-def test_trading_day_window_fallback_to_local_index_daily(monkeypatch, tmp_path: Path) -> None:
-    """If trading_calendar.csv is missing, window start should be derived from local index daily SSOT."""
+def test_trading_day_window_fails_when_calendar_missing(monkeypatch, tmp_path: Path) -> None:
+    """If trading_calendar.csv is missing, preflight must fail instead of deriving days from index_daily."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -232,17 +232,16 @@ def test_trading_day_window_fallback_to_local_index_daily(monkeypatch, tmp_path:
     pm = PathManager()
     raw = pm.get_data_dir("raw")
 
-    # No trading_calendar.csv on purpose -> fallback to raw/index/daily/000300.SH_daily.csv
+    # No trading_calendar.csv on purpose. index_daily must not replace the calendar SSOT.
     _write_index_daily(raw, ["2026-01-21", "2026-01-22", "2026-01-23"])
     _write_stock_daily(raw, "000001.SZ", ["2026-01-21", "2026-01-22", "2026-01-23"])
 
-    diag = ensure_local_stock_daily_covers_trading_day_window(
-        symbols=["000001.SZ"],
-        window_end="2026-01-23",
-        horizon_trading_days=3,
-    )
-    assert diag["status"] == "success"
-    assert diag["need_start_yyyymmdd"] == "20260121"
+    with pytest.raises(RuntimeError, match="local_trading_calendar_unavailable"):
+        ensure_local_stock_daily_covers_trading_day_window(
+            symbols=["000001.SZ"],
+            window_end="2026-01-23",
+            horizon_trading_days=3,
+        )
 
 
 def test_trading_day_window_calendar_lookback_can_extend_start(monkeypatch, tmp_path: Path) -> None:

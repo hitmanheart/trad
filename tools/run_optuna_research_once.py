@@ -49,6 +49,9 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "fine_selection_priority_ratio",
     "fine_selection_min_ordered_count",
     "fine_selection_backfill_shuffle",
+    "continue_stage1_scale",
+    "continue_stage2_scale",
+    "continue_lr_scale",
 )
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05

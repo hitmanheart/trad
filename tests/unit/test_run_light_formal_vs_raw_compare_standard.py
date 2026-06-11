@@ -43,6 +43,11 @@ def test_run_light_formal_vs_raw_compare_standard_builds_standard_sandbox_and_ru
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: _fake_attribution)
     monkeypatch.setattr(
         module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: Path("temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main/_launcher/current_incumbents_source.json"),
+    )
+    monkeypatch.setattr(
+        module,
         "_scan_local_conflicting_processes",
         lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
     )
@@ -66,6 +71,9 @@ def test_run_light_formal_vs_raw_compare_standard_builds_standard_sandbox_and_ru
     assert argv[argv.index("--compare-mode") + 1] == "snapshot_aligned"
     sandbox_root = "temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_two_year_main"
     assert argv[argv.index("--sandbox-root") + 1] == sandbox_root
+    assert argv[argv.index("--bootstrap-current-incumbents-source") + 1] == (
+        f"{sandbox_root}/_launcher/current_incumbents_source.json"
+    )
     assert attribution_calls == [
         (
             f"{sandbox_root}/raw_intent_vs_formal_long_window_compare_last.json",
@@ -82,6 +90,11 @@ def test_run_light_formal_vs_raw_compare_standard_can_skip_attribution(monkeypat
 
     monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: pytest.fail("skip-attribution should not call attribution")))
+    monkeypatch.setattr(
+        module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: Path("temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_snapshot_aligned_standard/_launcher/current_incumbents_source.json"),
+    )
     monkeypatch.setattr(
         module,
         "_scan_local_conflicting_processes",
@@ -110,6 +123,11 @@ def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeyp
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: Path("temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_snapshot_aligned_standard/_launcher/current_incumbents_source.json"),
+    )
+    monkeypatch.setattr(
+        module,
         "_scan_local_conflicting_processes",
         lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
     )
@@ -129,6 +147,47 @@ def test_run_light_formal_vs_raw_compare_standard_passes_frozen_raw_root(monkeyp
     assert compare_calls
     argv = compare_calls[0]
     assert argv[argv.index("--frozen-raw-root") + 1] == "temp/frozen_raw/run1"
+
+
+def test_run_light_formal_vs_raw_compare_standard_passes_explicit_bootstrap_source_without_auto_materialize(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    module = _load_module()
+    compare_calls: list[list[str]] = []
+    monkeypatch.chdir(tmp_path)
+    explicit_source = tmp_path / "temp" / "manual" / "source.json"
+    explicit_source.parent.mkdir(parents=True, exist_ok=True)
+    explicit_source.write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
+    monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+    monkeypatch.setattr(
+        module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: pytest.fail("explicit bootstrap source should bypass auto materialize"),
+    )
+    monkeypatch.setattr(
+        module,
+        "_scan_local_conflicting_processes",
+        lambda proc_root=None: {"status": "ok", "reason": "no_local_conflicting_long_tasks", "conflicting_processes": []},
+    )
+
+    code = module.main(
+        [
+            "--start-date",
+            "2024-06-03",
+            "--end-date",
+            "2026-06-02",
+            "--bootstrap-current-incumbents-source",
+            explicit_source.as_posix(),
+        ]
+    )
+
+    assert code == 0
+    assert compare_calls
+    argv = compare_calls[0]
+    assert argv[argv.index("--bootstrap-current-incumbents-source") + 1] == explicit_source.as_posix()
 
 
 @pytest.mark.parametrize(
@@ -193,6 +252,11 @@ def test_run_light_formal_vs_raw_compare_standard_warns_on_local_conflicts(
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
     monkeypatch.setattr(
         module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: Path("temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_snapshot_aligned_standard/_launcher/current_incumbents_source.json"),
+    )
+    monkeypatch.setattr(
+        module,
         "_scan_local_conflicting_processes",
         lambda proc_root=None: {
             "status": "busy",
@@ -226,6 +290,11 @@ def test_run_light_formal_vs_raw_compare_standard_can_fail_on_local_conflicts(
 
     monkeypatch.setattr(module, "_get_compare_main", lambda: (lambda argv=None: compare_calls.append(list(argv or [])) or 0))
     monkeypatch.setattr(module, "_get_attribution_builder", lambda: (lambda **_kwargs: {"status": "ok", "artifact_path": ""}))
+    monkeypatch.setattr(
+        module,
+        "_materialize_auto_bootstrap_current_incumbents_source",
+        lambda **kwargs: Path("temp/light_formal_vs_raw_compare/2024-06-03_2026-06-02_snapshot_aligned_standard/_launcher/current_incumbents_source.json"),
+    )
     monkeypatch.setattr(
         module,
         "_scan_local_conflicting_processes",

@@ -1130,10 +1130,9 @@ def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(tmp_path
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
     # 10日跌超3%，最近3日不涨：触发短期风险 20%。
-    _write_index_daily(
-        tmp_path / "399006.SZ_daily.csv",
-        [100] * 60 + [100, 96, 95, 94, 94, 94, 94, 94, 94, 94],
-    )
+    closes = [100] * 60 + [100, 96, 95, 94, 94, 94, 94, 94, 94, 94]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_daily(tmp_path / f"{symbol}_daily.csv", closes)
     signals = {
         "AAA": {
             "target_position": 0.30,
@@ -1178,7 +1177,8 @@ def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(tmp_pa
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
     closes = [100.0] * 35 + [90.0] * 20 + [84.0] * 10
-    _write_index_daily(tmp_path / "399006.SZ_daily.csv", closes)
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_daily(tmp_path / f"{symbol}_daily.csv", closes)
     signals = {
         "AAA": {
             "target_position": 0.30,
@@ -1329,7 +1329,9 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     )
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
-    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100 + i for i in range(70)])
+    closes = [100 + i for i in range(70)]
+    for symbol in ("399006.SZ", "000300.SH", "000001.SH"):
+        _write_index_daily(tmp_path / f"{symbol}_daily.csv", closes)
     cfg = _try_build_trading_plan_generation_config_from_ssot()
     signals = {
         "AAA": {
@@ -1367,7 +1369,7 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     assert diag["mode_effective"] == "market_regime_position_overlay_v1"
     assert diag["apply_mode_effective"] == "enforce"
     assert diag["constraints"]["max_position_size"] == 0.30
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
+    assert diag["market_regime_position_overlay_v1"]["bucket"] == "strong"
     assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state"] == 0.30
     assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
     assert abs(out["AAA"]["target_position"] - 0.30) < 1e-9
@@ -1393,6 +1395,37 @@ def test_position_sizing_market_regime_overlay_missing_index_degrades_shadow(tmp
     assert diag["status"] == "degraded"
     assert diag["apply_mode_effective"] == "shadow"
     assert diag["reason"] == "market_regime_index_daily_missing_or_empty"
+
+
+def test_position_sizing_market_regime_overlay_missing_multi_index_degrades_shadow(tmp_path, monkeypatch) -> None:
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
+
+    monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
+    _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100.0 + idx for idx in range(80)])
+    signals = {"AAA": {"target_position": 0.30}}
+
+    out, diag = m._apply_position_sizing_to_signals(
+        as_of_date="2026-03-30",
+        cfg=TradingPlanGenerationConfig(max_position_size=0.30),
+        signals=signals,
+        vol_evidence=None,
+        mode_requested="market_regime_position_overlay_v1",
+        apply_mode_requested="enforce",
+    )
+
+    assert out == signals
+    assert diag["status"] == "degraded"
+    assert diag["apply_mode_effective"] == "shadow"
+    assert diag["reason"] == "insufficient_multi_index_history"
+    cap_read = diag["position_cap_4_state_read"]
+    assert cap_read["status"] == "blocked_multi_index_unavailable"
+    assert cap_read["bucket_4_state"] == "unknown"
+    assert cap_read["cap_if_promoted"] is None
+    assert cap_read["used_for_behavior"] is False
+    row = diag["per_symbol"]["AAA"]
+    assert row["market_regime_position_cap_4_state"] is None
+    assert row["market_regime_position_cap_4_state_used_for_behavior"] is False
 
 
 def test_position_sizing_learning_intent_successor_guard_blocks_large_target_delta() -> None:

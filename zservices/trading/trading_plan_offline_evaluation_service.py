@@ -21,14 +21,14 @@ from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationReq
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.trade_gate_offline_compare_service import (
+    ReplaySignalsStrategy,
+    compute_basic_metrics,
+)
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
     _resolve_existing_formal_team_plan_path,
-)
-from zservices.trading.trade_gate_offline_compare_service import (
-    ReplaySignalsStrategy,
-    compute_basic_metrics,
 )
 
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
@@ -1104,14 +1104,14 @@ def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> st
         try:
             cal = get_calendar_service()
         except (RuntimeError, TypeError, ValueError, AttributeError):
-            cal = None
+            return None
         for d in reversed(days):
             try:
                 if cal is not None and cal.is_trading_day(d.isoformat()):
                     return d.isoformat()
             except (RuntimeError, TypeError, ValueError, AttributeError):
                 continue
-        return days[-1].isoformat()
+        return None
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -1119,8 +1119,7 @@ def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> st
 def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, dict[str, Any]]:
     """Resolve a sensible window_end day from plan day directories.
 
-    Goal: keep weekly evidence windows aligned to trading days when possible.
-    If we cannot confirm trading-day status (calendar missing), fall back to latest dir day.
+    Goal: keep weekly evidence windows aligned to confirmed trading days.
     """
     if not days:
         raise ValueError("days is empty")
@@ -1129,14 +1128,13 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
         "facts_only": True,
         "requested_latest_dir_day": requested.isoformat(),
         "resolved_window_end_day": requested.isoformat(),
-        "status": "fallback",
+        "status": "pending",
         "reason": "requested_latest_dir_day",
     }
     try:
         cal = get_calendar_service()
     except (RuntimeError, TypeError, ValueError, AttributeError) as exc:
-        diag["reason"] = f"calendar_unavailable:{exc}"
-        return requested, diag
+        raise RuntimeError(f"trading calendar unavailable while resolving offline eval window_end: {exc}") from exc
 
     for d in reversed(days):
         try:
@@ -1148,8 +1146,7 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
         except (RuntimeError, TypeError, ValueError, AttributeError):
             continue
 
-    diag["reason"] = "no_trading_day_confirmed_in_dirs"
-    return requested, diag
+    raise RuntimeError("no trading day confirmed in plan dirs while resolving offline eval window_end")
 
 
 def should_generate_new_offline_eval(

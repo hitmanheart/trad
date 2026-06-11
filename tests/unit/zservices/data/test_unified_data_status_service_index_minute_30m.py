@@ -101,7 +101,7 @@ def test_data_download_web_service_exposes_index_minute_30m_metadata_status_summ
     assert rows[0]["missing_reason"] == "metadata_missing"
 
 
-def test_index_minute_30m_joins_daily_update_but_stays_out_of_initial_download_sets() -> None:
+def test_index_minute_30m_stays_out_of_default_download_sets() -> None:
     assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES

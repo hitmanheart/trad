@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,49 @@ def _get_compare_main():
     from tools.run_raw_intent_vs_formal_long_window_compare import main as run_compare_main
 
     return run_compare_main
+
+
+def _get_current_incumbents_helpers():
+    from zservices.trading.production_aligned_replay_service import (
+        _build_current_incumbents_snapshot,
+        _validate_current_incumbents,
+    )
+
+    return _build_current_incumbents_snapshot, _validate_current_incumbents
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _split_trader_types(raw: str) -> list[str]:
+    values = [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
+    return values or ["default", "stable", "trend", "opportunistic", "explorer"]
+
+
+def _materialize_auto_bootstrap_current_incumbents_source(
+    *,
+    sandbox_root: Path,
+    trader_types: list[str],
+) -> Path:
+    build_snapshot, validate_snapshot = _get_current_incumbents_helpers()
+    snapshot = build_snapshot(trader_types=list(trader_types))
+    issues = list(validate_snapshot(snapshot))
+    if issues:
+        raise RuntimeError(
+            "auto_bootstrap_current_incumbents_invalid:" + ",".join(str(item) for item in issues)
+        )
+    source_path = sandbox_root / "_launcher" / "current_incumbents_source.json"
+    _safe_write_json(
+        source_path,
+        {
+            "current_incumbents_snapshot": snapshot,
+            "source_mode": "auto_live_snapshot_at_launch",
+            "facts_only": True,
+        },
+    )
+    return source_path
 
 
 def _validate_sandbox_parent_under_temp(sandbox_parent: str) -> str:
@@ -157,6 +201,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="可选：复用外部已冻结 raw-intent 计划根目录，只替换 formal 下游链",
     )
     parser.add_argument(
+        "--bootstrap-current-incumbents-source",
+        default="",
+        help="可选：显式指定一份 incumbents 冻结来源；不传时，标准入口会在启动时自动冻结当前 live incumbents 到本次 sandbox",
+    )
+    parser.add_argument(
         "--skip-attribution",
         action="store_true",
         help="只跑 compare，不补归因摘要",
@@ -204,6 +253,19 @@ def main(argv: list[str] | None = None) -> int:
         end_date=str(args.end_date),
         label=str(args.label),
     )
+    bootstrap_source_text = str(args.bootstrap_current_incumbents_source or "").strip()
+    if bootstrap_source_text:
+        bootstrap_source_path = Path(bootstrap_source_text)
+        if not bootstrap_source_path.exists():
+            raise SystemExit(
+                "bootstrap_current_incumbents_source_not_found:"
+                f"{bootstrap_source_path.as_posix()}"
+            )
+    else:
+        bootstrap_source_path = _materialize_auto_bootstrap_current_incumbents_source(
+            sandbox_root=sandbox_root,
+            trader_types=_split_trader_types(str(args.trader_types)),
+        )
     compare_args = [
         "--start-date",
         str(args.start_date),
@@ -229,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         str(args.resume_mode),
         "--request-source",
         str(args.request_source),
+        "--bootstrap-current-incumbents-source",
+        bootstrap_source_path.as_posix(),
     ]
     if str(args.frozen_raw_root or "").strip():
         compare_args.extend(["--frozen-raw-root", str(args.frozen_raw_root).strip()])
@@ -236,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     compare_last_path = sandbox_root / "raw_intent_vs_formal_long_window_compare_last.json"
     print("run_light_formal_vs_raw_compare_standard compare_done")
     print(f"sandbox_root {sandbox_root.as_posix()}")
+    print(f"bootstrap_current_incumbents_source {bootstrap_source_path.as_posix()}")
     print(f"compare_last {compare_last_path.as_posix()}")
     if compare_code != 0:
         return int(compare_code)

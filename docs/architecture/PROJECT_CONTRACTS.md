@@ -489,7 +489,7 @@
 
   - 生产者与下载链路
     - 唯一生产链路：现有统一数据下载基础设施。
-    - 日常更新：`INDEX_MINUTE_30M` 纳入既有 `DAILY_UPDATE_DATA_TYPES`，由现有收盘后数据更新编排触发；自动更新只表示数据补齐，不代表业务有效性通过，也不代表允许进入正式模型或交易消费者。
+    - 日常更新：`INDEX_MINUTE_30M` 纳入既有 `DAILY_UPDATE_DATA_TYPES`，由现有收盘后数据更新编排触发；自动更新只表示数据补齐，不代表业务有效性通过，也不代表允许进入正式模型或交易消费者。由于它当前是 `facts-only / shadow / validation` 数据，下载失败必须显式记录和诊断，但不得阻断正式每日数据采集后的交易计划生成。
     - 更新范围固定为 `INDEX_MINUTE_30M_SYMBOLS` 的 4 个指数，不随候选池、交易计划或 UI 选择动态变化。
     - 允许修改/注册点：
       - `share/types/business/data_types.py`
@@ -547,7 +547,7 @@
   - 文件不存在、列缺失、`trade_time` 全部不可解析、权限不可用导致空结果，均必须映射为 `skipped/missing`。
   - 只读报告必须暴露 `index_minute_30m_available=false` 和 `index_minute_30m_missing_reason` 或等价诊断。
   - 缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
-  - 自动更新或消费者验证失败时，必须回退到既有日线 MarketEnv / market_index_risk_facts 口径；不得清空既有 latest/history/manifest。
+  - 自动更新、专项更新或消费者验证失败时，必须回退到既有日线 MarketEnv / market_index_risk_facts 口径；不得清空既有 latest/history/manifest，也不得阻断正式每日数据采集和交易计划生成。
 
   - 验收与停止原则
     - 数据基础设施验收必须证明 4 个指数能下载、落盘、去重、排序、写出分钟级 metadata 诊断，并能复用既有每日更新集合定期补齐。

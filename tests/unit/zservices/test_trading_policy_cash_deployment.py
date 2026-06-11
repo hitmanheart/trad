@@ -1,7 +1,8 @@
 """
 文件路径：tests/unit/zservices/test_trading_policy_cash_deployment.py
 文件名：test_trading_policy_cash_deployment.py
-文件职责：验证 TradingPolicy 在现金显著闲置时有界提高买入预算，避免长期过低仓位。
+文件职责：验证 TradingPolicy 在现金显著闲置时只放宽买入预算留痕，
+不得借此改写正式 target owner、挑票或抬高单票正式 target。
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def test_trading_policy_idle_cash_deployment_raises_buy_cap_without_exceeding_li
     assert abs(float(deployment["base_max_daily_turnover_buy"]) - 0.21) < 1e-9
     assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.5) < 1e-9
     assert abs(float(turnover["buy_cap_effective"]) - 0.5) < 1e-9
-    assert 0.49 <= total_target <= 0.5000001
+    assert 0.79 <= total_target <= 0.8000001
 
 
 def test_trading_policy_idle_cash_deployment_supports_tuned_low_risk_cap() -> None:
@@ -107,7 +108,8 @@ def test_trading_policy_idle_cash_deployment_supports_tuned_low_risk_cap() -> No
     assert abs(float(deployment["base_max_daily_turnover_buy"]) - 0.28) < 1e-9
     assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.6) < 1e-9
     assert abs(float(turnover["buy_cap_effective"]) - 0.6) < 1e-9
-    assert 0.59 <= total_target <= 0.6000001
+    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.9) < 1e-9
+    assert 0.89 <= total_target <= 0.9000001
 
 
 def test_trading_policy_idle_cash_deployment_requires_cash_facts() -> None:
@@ -220,11 +222,14 @@ def test_trading_policy_idle_cash_deployment_only_relaxes_buy_budget_without_pic
     assert abs(float(deployment["effective_max_daily_turnover_buy"]) - 0.4) < 1e-9
     assert abs(float(turnover["buy_cap_effective"]) - 0.4) < 1e-9
     assert set(out.keys()) == {"AAA", "BBB", "CCC"}
-    assert abs(sum(float((out[sym] or {}).get("target_position") or 0.0) for sym in out) - 0.4) < 1e-9
+    assert abs(sum(float((out[sym] or {}).get("target_position") or 0.0) for sym in out) - 0.6) < 1e-9
+    boundary = ((diag.get("budgets") or {}).get("turnover_buy_budget_behavior_boundary") or {})
+    assert boundary.get("status") == "diagnostic_only"
+    assert boundary.get("used_for_behavior") is False
     for sym in ("AAA", "BBB", "CCC"):
         target = float((out.get(sym) or {}).get("target_position") or 0.0)
-        assert 0.0 < target < 0.2
-        assert str((out.get(sym) or {}).get("override_reason") or "") == "trading_policy_turnover_buy_budget_cap"
+        assert abs(target - 0.2) < 1e-9
+        assert str((out.get(sym) or {}).get("override_reason") or "") == ""
 
 
 def test_trading_policy_idle_cash_deployment_keeps_minimum_cash_buffer() -> None:
@@ -442,4 +447,5 @@ def test_trading_policy_idle_cash_deployment_downgrades_high_risk_buy_cap() -> N
     assert abs(float(deployment["max_daily_turnover_buy_cap"]) - 0.2) < 1e-9
     assert abs(float(turnover["buy_cap_effective"]) - 0.2) < 1e-9
     assert abs(float(diag["budgets"]["max_gross_exposure_cap_by_risk"]) - 0.5) < 1e-9
-    assert 0.19 <= total_target <= 0.2000001
+    assert abs(float(diag["budgets"]["target_gross_exposure_after_policy_cash"]) - 0.5) < 1e-9
+    assert 0.49 <= total_target <= 0.5000001
