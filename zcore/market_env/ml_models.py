@@ -6,6 +6,7 @@
 import logging
 import pickle
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,27 @@ MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
     FloatingPointError,
 )
+
+
+@contextmanager
+def _torch_pickle_cpu_map_location():
+    """Map torch storages to CPU while unpickling CUDA-saved legacy model files."""
+    if torch.cuda.is_available():
+        yield
+        return
+
+    original_restore_location = torch.serialization.default_restore_location
+
+    def _restore_location(storage, location):  # noqa: ANN001
+        if isinstance(location, str) and location.startswith("cuda"):
+            return original_restore_location(storage, "cpu")
+        return original_restore_location(storage, location)
+
+    torch.serialization.default_restore_location = _restore_location
+    try:
+        yield
+    finally:
+        torch.serialization.default_restore_location = original_restore_location
 
 
 @dataclass
@@ -670,8 +692,9 @@ class KMeansTransformerModel(IMarketEnvModel):
     def load_model(self, filepath: str) -> None:
         """加载模型"""
         try:
-            with open(filepath, "rb") as f:
-                model_state = pickle.load(f)
+            with _torch_pickle_cpu_map_location():
+                with open(filepath, "rb") as f:
+                    model_state = pickle.load(f)
 
             # 恢复配置
             self.config = ModelConfig(**model_state["config"])

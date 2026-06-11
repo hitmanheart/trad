@@ -565,8 +565,6 @@ def build_market_index_risk_facts(
 ) -> dict[str, Any]:
     symbols = dict(index_symbols or DEFAULT_INDEX_SYMBOLS)
     root = Path(index_daily_dir)
-    minute_root = Path(index_minute_30m_dir)
-    minute_symbols = dict(index_minute_symbols or DEFAULT_INDEX_MINUTE_30M_SYMBOLS)
     index_rows: dict[str, dict[str, Any]] = {}
     for symbol, label in symbols.items():
         rows, diag = _load_index_daily_rows(symbol, index_daily_dir=root)
@@ -629,11 +627,18 @@ def build_market_index_risk_facts(
         multi_index_read=_multi_index_read(index_rows),
         compat=risk_floor_read,
     )
-    index_minute_30m_read = _build_index_minute_30m_read(
-        as_of_date=str(as_of_date),
-        index_minute_30m_dir=minute_root,
-        index_minute_symbols=minute_symbols,
-    )
+    index_minute_30m_read = {
+        "status": "retired",
+        "reason": "idx_mins_permission_unavailable_retired",
+        "as_of_date": str(as_of_date),
+        "ready_count": 0,
+        "required_count": 0,
+        "index_facts": {},
+        "facts_only": True,
+        "no_behavior_change": True,
+        "formal_consumers": [],
+        "retired_at": "2026-06-11",
+    }
     status = "ready" if str(multi_index_read.get("status") or "") == "ready" else "degraded"
     return {
         "schema_version": SCHEMA_VERSION,
@@ -652,11 +657,6 @@ def build_market_index_risk_facts(
             "volatility.volatility_60d",
             "amount.amount_percentile_20d",
             "amount.amount_percentile_60d",
-            "index_minute_30m_read.session_facts.continuous_session_facts_status",
-            "index_minute_30m_read.session_facts.retired_continuous_fields",
-            "index_minute_30m_read.session_facts.session_direction_state",
-            "index_minute_30m_read.session_facts.session_direction_confidence",
-            "index_minute_30m_read.session_facts.session_confirmation_state",
         ],
         "claim_boundary": (
             "facts-only 市场价格事实；第一阶段不写 latest/history/manifest，不接调度，"

@@ -26,7 +26,7 @@ services:
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
       - POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache
       - MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/max_position_size_offline_compare/off_eval_cache
@@ -54,8 +54,8 @@ services:
         reservations:
           cpus: '1.0'       # 保证最小 1 核
           memory: 2G        # 保证最小 2G
-    # UI 不依赖 GPU；避免 NVIDIA/WSL CDI 故障阻断日常服务启动。
-    runtime: runc
+    # GPU支持配置（需要NVIDIA Docker Runtime）
+    runtime: nvidia
     # Watch模式配置（开发时热重载）
     develop:
       watch:
@@ -102,7 +102,7 @@ services:
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
     working_dir: /app
     networks:
@@ -119,8 +119,8 @@ services:
         reservations:
           cpus: '4.0'       # 保证最小 4 核
           memory: 8G        # 保证最小 8G
-    # 正式调度器不依赖 GPU；必须能在无 NVIDIA runtime 时稳定启动。
-    runtime: runc
+    # GPU 支持（autogen 训练层可能用到）
+    runtime: nvidia
 
 
   # 重任务 runner（可选）：用于 shadow/A-B/周更回测等长跑，读取“冻结的数据快照卷”，避免 9p I/O 拖慢与输入漂移。
@@ -153,7 +153,7 @@ services:
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
       - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
       - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
@@ -166,8 +166,8 @@ services:
     restart: "no"
     healthcheck:
       disable: true
-    # 默认 CPU runner；如需 GPU 训练，用单独 override 显式开启，避免 CDI 故障阻断工具容器。
-    runtime: runc
+    # GPU 支持（如需）
+    runtime: nvidia
 
   # I/O 快跑 runner（推荐）：与 heavy 等价，仅提供一个更“语义化”的名字，
   # 用于替代直接在 scheduler（数据更新调度器，可能需要写入 unified）里跑长回测。
@@ -197,7 +197,7 @@ services:
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
       - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
       - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
@@ -211,8 +211,7 @@ services:
     restart: unless-stopped
     healthcheck:
       disable: true
-    # 默认 CPU runner；如需 GPU 训练，用单独 override 显式开启。
-    runtime: runc
+    runtime: nvidia
 
   # 快照生成器（一次性工具容器）：把宿主机 /app/trad_data/unified 复制到快照卷。
   # 重要：它是“显式复制”，不是自动同步；用于稳妥版提效，避免脑裂。
@@ -235,15 +234,14 @@ services:
       - PYTHONIOENCODING=utf-8
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
     working_dir: /app
     networks:
       - trad-net
     restart: "no"
     healthcheck:
       disable: true
-    # 快照生成器只做文件复制，不依赖 GPU。
-    runtime: runc
+    runtime: nvidia
 
 
   api:
@@ -260,7 +258,7 @@ services:
     environment:
       - PYTHONPATH=/app
       - PYTHONDONTWRITEBYTECODE=1
-      - NVIDIA_VISIBLE_DEVICES=void
+      - NVIDIA_VISIBLE_DEVICES=all
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
     depends_on:
       mongo:
@@ -285,8 +283,8 @@ services:
         reservations:
           cpus: '0.5'       # 保证最小 0.5 核
           memory: 1G        # 保证最小 1G
-    # API 不依赖 GPU；避免 NVIDIA/WSL CDI 故障阻断日常服务启动。
-    runtime: runc
+    # GPU支持配置
+    runtime: nvidia
     # API Watch模式
     develop:
       watch:

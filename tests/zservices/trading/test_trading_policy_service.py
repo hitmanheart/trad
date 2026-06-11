@@ -468,7 +468,14 @@ def test_policy_explicit_sell_action_with_stale_positive_target_keeps_upstream_e
     }
 
     signals = {
-        'AAA': {'signal_action': 'sell', 'target_position': 0.4, 'policy_entry_score': 0.90},
+        'AAA': {
+            'signal_action': 'sell',
+            'target_position': 0.4,
+            'policy_entry_score': 0.90,
+            'policy_scope': 'global',
+            'override_reason': 'trading_policy_target_gross_exposure_cap',
+            'carry_forward_age_detail': {'status': 'ok', 'symbol': 'AAA'},
+        },
         'DDD': {'target_position': 0.2, 'policy_entry_score': 0.95},
     }
 
@@ -514,9 +521,150 @@ def test_policy_explicit_sell_action_with_stale_positive_target_keeps_upstream_e
     assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.2
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    assert 'carry_forward_age_detail' not in (adjusted.get('AAA') or {})
     effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
+
+
+def test_policy_explicit_hold_without_target_keeps_upstream_hold_owner_readout() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 50000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {
+            'signal_action': 'hold',
+            'seat_action_mode': 'held_keep',
+            'owner_trader': 'stable',
+            'seat_id': 'stable',
+            'policy_entry_score': 0.70,
+            'policy_scope': 'global',
+            'override_reason': 'trading_policy_turnover_sell_budget_cap',
+            'carry_forward_age_detail': {'status': 'ok', 'symbol': 'AAA'},
+        }
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.5
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    assert 'carry_forward_age_detail' not in (adjusted.get('AAA') or {})
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert effects.get('carry_forward_without_exit_signal_symbols') == []
+    assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
+    assert ((effects.get('unclassified_override_reason_symbols') or []) == [])
+    assert int(effects.get('unclassified_override_reason_count') or 0) == 0
+
+
+def test_policy_explicit_reduce_without_target_keeps_upstream_reduce_owner_readout() -> None:
+    cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
+
+    portfolio = {
+        'cash': 50000.0,
+        'total_value': 100000.0,
+        'positions': {'AAA': 0.5},
+        'market_data': {
+            'AAA': {'close': 10.0, 'last_price': 10.0},
+        },
+    }
+
+    signals = {
+        'AAA': {
+            'signal_action': 'reduce',
+            'seat_action_mode': 'held_reduce',
+            'owner_trader': 'stable',
+            'seat_id': 'stable',
+            'policy_entry_score': 0.70,
+        }
+    }
+
+    policy_override = {
+        'schema_version': 1,
+        'policy_version': 'tp_policy_v1',
+        'turnover_definition': 'daily_turnover = trade_value / nav',
+        'risk_level_defaults': {
+            'low': {
+                'target_cash_ratio': 0.0,
+                'max_daily_turnover_buy': 1.0,
+                'max_daily_turnover_sell': 1.0,
+                'entry_delta_score': 0.0,
+            }
+        },
+        'take_profit_ladder': [],
+        'idle_cash_deployment': {
+            'enabled': False,
+            'min_cash_ratio_above_target': 0.0,
+            'deployment_fraction': 1.0,
+            'max_daily_turnover_buy_cap': 1.0,
+            'min_cash_buffer_ratio': 0.0,
+            'max_daily_turnover_buy_cap_by_risk': {'low': 1.0},
+            'max_gross_exposure_by_risk': {'low': 1.0},
+        },
+    }
+
+    adjusted, diag = apply_trading_policy(
+        as_of_date='2026-01-26',
+        cfg=cfg,
+        signals=signals,
+        market_env_evidence={'status': 'success', 'risk_level': 'low'},
+        portfolio=portfolio,
+        shares_by_symbol={'AAA': 1000.0},
+        cost_price_by_symbol={'AAA': 10.0},
+        policy_config_override=policy_override,
+    )
+
+    assert diag.get('status') == 'success'
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.5
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
+    assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == ''
+    effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
+    assert effects.get('carry_forward_without_exit_signal_symbols') == []
+    assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
+    assert ((effects.get('unclassified_override_reason_symbols') or []) == [])
+    assert int(effects.get('unclassified_override_reason_count') or 0) == 0
 
 
 def test_policy_idle_cash_deployment_reports_no_upstream_buy_intent_when_only_carry_forward_exists() -> None:
@@ -1723,6 +1871,12 @@ def test_policy_turnover_sell_budget_cap_uses_dedicated_override_reason() -> Non
     assert abs(float((adjusted.get('AAA') or {}).get('target_position') or 0.0) - 0.4) < 1e-9
     assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') == 'global'
     assert str((adjusted.get('AAA') or {}).get('override_reason') or '') == 'trading_policy_turnover_sell_budget_cap'
+    boundary = ((diag.get('budgets') or {}).get('turnover_sell_budget_behavior_boundary') or {})
+    assert boundary.get('status') == 'behavior_active'
+    assert boundary.get('used_for_behavior') is True
+    assert boundary.get('reason') == 'ordinary_non_forced_reduce_pacing_only'
+    assert boundary.get('formal_target_owner') == 'upstream_raw_target_position'
+    assert boundary.get('forced_sell_budget_bypassed') is True
 
 
 def test_policy_explicit_sell_must_not_be_scaled_down_by_regular_sell_budget() -> None:

@@ -468,12 +468,12 @@
   - 禁止静默切到 15% 或 20%，也禁止用低置信 MarketEnv 标签替代指数事实。
   - `zservices/market_env/market_index_risk_facts_service.py` 可作为市场层 facts-only 事实生产者，输出与当前 `399006.SZ` 30/20/15 行为等价的风险 floor，以及 `399006.SZ / 000300.SH / 000001.SH` 多指数正式四档读法；`PositionSizing` 正式消费 split-only 后的四档 cap，并把四档写入诊断、UI 和报告。四档必须先应用 `compat_3state_first_then_split_normal_to_strong_or_normal`：风险 floor 原样继承，`normal` 风险 floor 只允许被多指数确认成 `strong` 或保持 `normal`；多指数 raw 风险读法只能留在 `raw_multi_index_read` 诊断，不得自动放大/收缩仓位。cap 行为仍必须保持 `strong=normal=0.30 / short_risk=0.20 / extreme_risk=0.15`。旧三档公开字段不得在新计划产物中继续写入，历史读取只允许 UI fallback；隔离 candidate 可临时让同一套 split-only 四档 cap 生效以生成字段迁移和对照证据，但产物必须落在隔离计划根，不得覆盖正式 `reports/trader_plans` 或正式账本。`strong` 的正式仓位上限必须等同 `normal=0.30`，不得因 strong 自动加仓。第一阶段不得写正式 latest/history/manifest，不得接调度，不得反向改变订单、仓位、RL observation/reward/action、训练 label 或 selector registry。若未来要让多指数 raw 风险重判接管正式 cap，必须另起迁移任务并证明多窗口收益、回撤、换手和手续费/滑点证据胜出。
 
-0.0F1 `INDEX_MINUTE_30M` 指数 30 分钟 facts-only 数据契约（2026-05-23，强约束）
+0.0F1 `INDEX_MINUTE_30M` 指数 30 分钟退役契约（2026-06-11，强约束）
 
 - 当前正式语义
-  - `INDEX_MINUTE_30M` 是指数 30 分钟历史分钟线数据类型，第一阶段只允许作为 `facts-only / shadow / validation` 数据。
-  - 该数据用于补充日线无法表达的日内结构事实，例如尾盘转弱、午后接力失败、日内最大回撤、收盘位置、成长/小盘风险偏好日内分化。
-  - 该数据不得直接改变正式交易计划、资金、订单、仓位、Team Gate、RL observation/reward/action/training label、MarketEnv active model serving 或任何模型 latest/history/manifest。
+  - `INDEX_MINUTE_30M` 是历史遗留数据类型。由于 Tushare `idx_mins` 当前账号无权限，已退出默认日更、专项补数、数据检查、研究候选和正式/影子消费者。
+  - 保留 DataType、历史路径和 metadata 读法只为兼容旧产物、旧测试和人工追溯；新链路不得再依赖该数据。
+  - 该数据不得直接或间接改变正式交易计划、资金、订单、仓位、Team Gate、RL observation/reward/action/training label、MarketEnv active model serving 或任何模型 latest/history/manifest。
 
 - 数据类型与 SSOT 路径
   - DataType：`DataType.INDEX_MINUTE_30M = "index_minute_30m"`。
@@ -488,9 +488,10 @@
   - 不得新增未验证消费者需要的指数集合；如未来新增指数，必须先说明消费者、验收指标和停止条件。
 
   - 生产者与下载链路
-    - 唯一生产链路：现有统一数据下载基础设施。
-    - 日常更新：`INDEX_MINUTE_30M` 纳入既有 `DAILY_UPDATE_DATA_TYPES`，由现有收盘后数据更新编排触发；自动更新只表示数据补齐，不代表业务有效性通过，也不代表允许进入正式模型或交易消费者。由于它当前是 `facts-only / shadow / validation` 数据，下载失败必须显式记录和诊断，但不得阻断正式每日数据采集后的交易计划生成。
-    - 更新范围固定为 `INDEX_MINUTE_30M_SYMBOLS` 的 4 个指数，不随候选池、交易计划或 UI 选择动态变化。
+    - 默认日更：禁止纳入 `DAILY_UPDATE_DATA_TYPES`。
+    - 非阻断日更：禁止纳入 `DAILY_UPDATE_NON_BLOCKING_DATA_TYPES`；不再以“失败但不阻断”的方式反复请求无权限接口。
+    - 专项补数 / 回填 / 数据检查：不得触发 `idx_mins`；只允许历史只读工具展示已存在文件覆盖情况，且必须标记 retired。
+    - `INDEX_MINUTE_30M_SYMBOLS` 仅作为历史遗留 universe 说明，不代表未来会自动维护。
     - 允许修改/注册点：
       - `share/types/business/data_types.py`
       - `share/contracts/unified_storage_layout.py`
@@ -501,7 +502,7 @@
     - `zservices/data/data_download_web_service.py`
     - `zservices/data/unified_data_status_service.py`
   - 禁止新建第二套下载器、第二套 Tushare client、MarketEnv 专属下载器、独立 scheduler、UI 专属下载路径或绕过统一下载服务的 runtime 开关。
-  - Tushare 接口当前按 `idx_mins` 口径理解；实现前必须在 Docker/app 内用真实 token 做最小接口探测，确认权限、字段、时间戳格式和单次返回限制。若官方口径变化，必须先更新契约/实施方案，再写代码。
+  - Tushare 接口当前按 `idx_mins` 口径理解；已确认当前账号无权限。除非未来另起高风险任务并先更新本契约，否则不得重新启用该接口。
 
 - 落盘字段与 metadata
   - 最小稳定 CSV 字段：
@@ -526,12 +527,12 @@
     - `time_grid_version`：分钟时间网格版本，当前固定为 `cn_a_share_index_30m_v1`。
   - 每个完整交易日应以约 8 根 30 分钟 bar 作为基础完整性原子；低于阈值时不得视为完整。第一阶段不要求自动修复逐 bar 缺口，但必须显式诊断。
 
-- 第一阶段消费者白名单
-  - 允许读取：
-    - `zservices/market_env/market_index_risk_facts_service.py`
-    - `zservices/market_env/validation_report_service.py`
-    - `zservices/market_env/validation_report_multi_index_axis.py`
-    - `zservices/market_env/daily_facts_runtime.py` 的 shadow/facts-only 附加路径
+- 消费者边界
+  - 允许保留兼容壳：
+    - `zservices/market_env/market_index_risk_facts_service.py` 只允许输出 `index_minute_30m_read.status=retired`。
+    - `zservices/market_env/validation_report_service.py` 只允许输出 retired/unavailable 诊断。
+    - `zservices/preflight/distribution_risk_fact_service.py` 的 30 分钟确认候选必须为 retired，不得读取分钟文件生成分数。
+    - `zservices/data/unified_data_status_service.py` 默认 metadata 状态检查不得包含 `INDEX_MINUTE_30M`；只有显式传入该类型时，才允许做历史只读 metadata 展示。
   - 禁止读取并改变行为：
     - `stock selection`
     - `TradingPolicy`
@@ -541,18 +542,17 @@
     - scheduler 主循环
     - RL observation/reward/action/training label
     - MarketEnv active 模型训练与 serving
-  - 第一阶段新增字段建议统一使用 `index_30m_facts_` 或 `index_minute_30m_shadow_` 前缀；不得使用 `buy_signal / position_cap / team_gate_decision` 等会被正式消费者误读为执行信号的字段名。
+  - 禁止新增 `index_30m_facts_` 或 `index_minute_30m_shadow_` 新字段；历史字段只能作为 retired 诊断展示。
 
 - 缺失、异常与回退
-  - 文件不存在、列缺失、`trade_time` 全部不可解析、权限不可用导致空结果，均必须映射为 `skipped/missing`。
-  - 只读报告必须暴露 `index_minute_30m_available=false` 和 `index_minute_30m_missing_reason` 或等价诊断。
+  - 文件不存在、列缺失、`trade_time` 全部不可解析、权限不可用导致空结果，均必须映射为 `retired/unavailable`。
+  - 只读报告必须暴露 `status=retired`、`index_minute_30m_available=false` 和 `reason=idx_mins_permission_unavailable_retired` 或等价诊断。
   - 缺失不得填 0，不得冒充正常样本，不得导致正式交易计划生成失败。
-  - 自动更新、专项更新或消费者验证失败时，必须回退到既有日线 MarketEnv / market_index_risk_facts 口径；不得清空既有 latest/history/manifest，也不得阻断正式每日数据采集和交易计划生成。
+  - 不得因该数据退役而清空既有 latest/history/manifest，也不得阻断正式每日数据采集和交易计划生成。
 
   - 验收与停止原则
-    - 数据基础设施验收必须证明 4 个指数能下载、落盘、去重、排序、写出分钟级 metadata 诊断，并能复用既有每日更新集合定期补齐。
-    - 业务验收必须与纯日线 baseline 对照，证明 30 分钟 facts 对市场风险、回撤、计划风险等级或 MarketEnv 边界有增量解释；业务验收只决定是否允许进入更强消费者，不得阻止数据自身的定期更新。
-  - 若未来要让该数据进入正式模型、正式仓位、正式交易计划或 Team Gate，必须另起高风险任务，补齐模型版本、feature profile、latest/history/manifest、消费者边界、失败回退、离线对照和人工确认。
+    - 验收重点改为证明默认日更不再请求 `index_minute_30m`，监控/报告不再提示补 `idx_mins`，研究和预检消费者只输出 retired 诊断。
+  - 若未来要恢复该数据或替换为其他日内数据源，必须另起高风险任务，补齐数据权限、生产者、消费者、模型版本、feature profile、latest/history/manifest、失败回退、离线对照和人工确认。
 
 0.0G `fix-learn-1` 结构意图 research-only 产物口径（2026-05-13，强约束）
 
@@ -2880,13 +2880,15 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - Default/team plan rebalance (execution semantics): order builder must not emit sell-to-zero orders merely because a holding is absent from the new target. Holding liquidation must come from explicit upstream sell/reduce intent, such as `signal_action=sell` or `target_position=0`; explicit sell-to-zero orders may use simulated sell proceeds for subsequent buy sizing. Per-trader artifacts keep this same explicit-intent boundary to avoid duplicated liquidation.
   - TradingPolicy explicit-exit boundary: when upstream has already given an explicit held exit target (for example `signal_action=sell` or a held symbol with `target_position=0`), TradingPolicy MUST NOT re-grow that position via account-level carry-forward. Carry-forward is only allowed for holdings that truly have no upstream exit target that day.
   - TradingPolicy explicit-exit owner/readout boundary: when the final sell-to-zero still exactly matches the upstream explicit exit and TradingPolicy did not add any extra account-level rewrite, keep the upstream owner/readout; do not force `policy_scope=global`, and do not fabricate a TradingPolicy `override_reason`. This also applies when the row still carries stale positive `target_position` metadata but the explicit upstream exit semantics are `signal_action=sell`. Human read: account-level logic may respect the sell, but should not抢成自己的判断.
+  - TradingPolicy explicit-held-semantic owner/readout boundary: when upstream has already given an explicit non-exit held semantic for an existing holding (for example `signal_action=hold/keep/reduce` or `seat_action_mode=held_keep/held_reduce`) but does not repeat `target_position`, TradingPolicy must treat the current holding as the upstream reference target for readout purposes. Do not rewrite it into `policy_scope=global` or a TradingPolicy `override_reason` unless some real account-level constraint later changes the target. Human read: explicit hold/reduce without a repeated numeric target is still upstream owner intent, not formal re-adding the position.
+  - TradingPolicy stale-readout cleanup boundary: if the current TradingPolicy pass does not actually change the final target, any leftover `policy_scope=global`, `override_reason=trading_policy_*`, or old `carry_forward_age_detail` inherited from an earlier pass must be cleared from the row. Human read: no new account-level rewrite today means the row should not keep wearing yesterday's TradingPolicy badge.
   - TradingPolicy carry-forward readout boundary: if a holding is kept only because upstream provided no exit target that day, `override_reason` should read `trading_policy_hold_carry_forward_without_exit_signal`; do not read this as account-level bullish re-judgment or generic target raise.
   - TradingPolicy carry-forward audit boundary: current plans should also surface `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols/count` so reviewers can tell which held symbols were preserved purely by the “no upstream exit target” rule.
   - TradingPolicy carry-forward priority boundary: missing-signal carry-forward is a soft compatibility bridge, not a higher-priority target owner. When account-level gross exposure is tight and there are explicit current-day raw targets, carry-forward holdings must yield room before those explicit targets are silently squeezed out. Human read: old holdings may be temporarily preserved, but they cannot keep crowding out today's signed raw plan.
   - TradingPolicy no-signals apply boundary: on the canonical `default/team` generation path, if `team_signals` is empty, the mainline must emit `status=no_signals` before calling TradingPolicy. This is an actionless no-op boundary, not an account-level forced exit or liquidation decision. Human read: no new plan action today does not mean TradingPolicy decided to clear positions.
   - TradingPolicy gross-exposure readout boundary: if a target is cut only because the account-level gross exposure hard cap was exceeded, `override_reason` should read `trading_policy_target_gross_exposure_cap`; do not read this as a second strategy judgment about symbol quality.
   - TradingPolicy gross-exposure apply boundary: the gross exposure hard cap must behave as a neutral limiter, not a symbol re-selector. Preserve already-signed sells/reductions first; then, if only the buy side is too large, proportionally compress buy deltas; if the post-sell base itself is still above cap, proportionally rescale that base. Do not use `policy_entry_score` ranking to decide which symbol gets cut first.
-  - TradingPolicy turnover-budget readout boundary: as of `2026-06-10`, the daily buy turnover budget is diagnostics-only on the formal path. Reviewers should read `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` plus `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`, not a rewritten formal `override_reason`. The daily sell turnover budget may still emit `trading_policy_turnover_sell_budget_cap` when it slows ordinary non-forced reductions; do not read either budget diagnostic as upstream buy/sell intent being reversed.
+  - TradingPolicy turnover-budget readout boundary: as of `2026-06-10`, the daily buy turnover budget is diagnostics-only on the formal path. Reviewers should read `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` plus `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`, not a rewritten formal `override_reason`. The daily sell turnover budget may still emit `trading_policy_turnover_sell_budget_cap` when it slows ordinary non-forced reductions; reviewers should also read `diagnostics.trading_policy.budgets.turnover_sell_budget_behavior_boundary` as the current execution-boundary statement. Do not read either budget diagnostic as upstream buy/sell intent being reversed.
   - TradingPolicy forced-sell priority boundary: upstream explicit exits (`signal_action=sell` or held rows with explicit `target_position=0`) and stop-loss forced sells must be accounted into `sell_forced`, and must not be proportionally scaled down by the regular `max_daily_turnover_sell` budget. The sell budget only caps non-forced regular reductions. Human read: once upstream has clearly said “exit this holding”, account-level pacing may slow other ordinary trims, but it must not leave the explicit exit half-done just because the normal sell quota is tight.
   - TradingPolicy final-reason ownership boundary: if TradingPolicy rewrites the final `target_position`, the final `override_reason` must also be rewritten to the matching TradingPolicy formal reason instead of inheriting a stale upstream seat/local reason. Human read: the last layer that changed the target owns the last reason shown to reviewers.
   - TradingPolicy generic override retirement boundary: as of `2026-06-04`, new plans must no longer emit generic `trading_policy_target_reduced / trading_policy_target_raised`. If a new plan still cannot map a changed target to an approved formal reason, it must emit `trading_policy_reason_unclassified_reduced / trading_policy_reason_unclassified_raised` and surface the symbol in diagnostics for audit. Human read: generic “target up/down” is no longer an acceptable normal-form explanation for current formal behavior.

@@ -201,7 +201,7 @@ def test_build_market_index_risk_facts_adds_drawdown_volatility_and_amount_shado
     assert out["multi_index_read"]["bucket_4_state"] in {"strong", "normal"}
 
 
-def test_build_market_index_risk_facts_adds_index_minute_30m_readonly_facts(tmp_path: Path) -> None:
+def test_build_market_index_risk_facts_marks_index_minute_30m_retired_even_with_files(tmp_path: Path) -> None:
     daily_root = tmp_path / "index" / "daily"
     minute_root = tmp_path / "index" / "minute_30m"
     closes = [2000.0 + idx * 10.0 for idx in range(90)]
@@ -221,32 +221,20 @@ def test_build_market_index_risk_facts_adds_index_minute_30m_readonly_facts(tmp_
     )
 
     minute_read = out["index_minute_30m_read"]
-    assert minute_read["status"] == "ready"
+    assert minute_read["status"] == "retired"
+    assert minute_read["reason"] == "idx_mins_permission_unavailable_retired"
     assert minute_read["facts_only"] is True
     assert minute_read["no_behavior_change"] is True
     assert minute_read["formal_consumers"] == []
-    assert minute_read["formal_latest_written"] is False
-    assert minute_read["ready_count"] == 4
-    cyb = minute_read["index_facts"]["399006.SZ"]["session_facts"]
-    assert cyb["status"] == "ready"
-    assert cyb["continuous_session_facts_status"] == "retired"
-    assert cyb["session_direction_state"] == "confirmed_down"
-    assert cyb["session_confirmation_state"] == "confirmed"
-    assert cyb["session_direction_confidence"] >= 0.7
-    assert "late_session_return_30m" in cyb["retired_continuous_fields"]
-    assert "afternoon_return_30m" in cyb["retired_continuous_fields"]
-    assert "intraday_max_drawdown_30m" in cyb["retired_continuous_fields"]
-    assert "close_location_30m" in cyb["retired_continuous_fields"]
-    assert "late_session_return_30m" not in cyb
-    assert "afternoon_return_30m" not in cyb
-    assert "intraday_max_drawdown_30m" not in cyb
-    assert "close_location_30m" not in cyb
-    assert "index_minute_30m_read.session_facts.retired_continuous_fields" in out["shadow_fact_fields"]
+    assert minute_read["ready_count"] == 0
+    assert minute_read["required_count"] == 0
+    assert minute_read["index_facts"] == {}
+    assert "index_minute_30m_read.session_facts.retired_continuous_fields" not in out["shadow_fact_fields"]
     assert out["risk_floor_read"]["bucket"] == "normal"
     assert out["multi_index_read"]["bucket_4_state"] == "strong"
 
 
-def test_build_market_index_risk_facts_degrades_index_minute_30m_without_files(tmp_path: Path) -> None:
+def test_build_market_index_risk_facts_keeps_index_minute_30m_retired_without_files(tmp_path: Path) -> None:
     daily_root = tmp_path / "index" / "daily"
     minute_root = tmp_path / "index" / "minute_30m"
     closes = [2000.0 + idx * 10.0 for idx in range(90)]
@@ -261,8 +249,9 @@ def test_build_market_index_risk_facts_degrades_index_minute_30m_without_files(t
 
     assert out["status"] == "ready"
     minute_read = out["index_minute_30m_read"]
-    assert minute_read["status"] == "degraded"
+    assert minute_read["status"] == "retired"
+    assert minute_read["reason"] == "idx_mins_permission_unavailable_retired"
     assert minute_read["ready_count"] == 0
+    assert minute_read["required_count"] == 0
     assert minute_read["formal_consumers"] == []
-    assert minute_read["index_facts"]["399006.SZ"]["data_quality"]["status"] == "missing"
-    assert minute_read["index_facts"]["399006.SZ"]["session_facts"]["status"] == "skipped"
+    assert minute_read["index_facts"] == {}

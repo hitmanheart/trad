@@ -199,16 +199,30 @@ def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snap
         "build_team_seat_budget_snapshot",
         lambda **kwargs: {"status": "ok", "kwargs": kwargs, "seats": {"stable": {}}},
     )
+    ledger_path = tmp_path / "ledger.json"
+    _write_json(
+        ledger_path,
+        {
+            "schema_version": 1,
+            "seats": {
+                "stable": {
+                    "deployable_cash": 1000.0,
+                    "reserved_cash": 0.0,
+                    "positions": {},
+                }
+            },
+        },
+    )
 
     out = mod._build_default_order_builder_plan_inputs_with_live_team_budget(
         plan_inputs_payload={"default": {}},
         as_of_date="2026-01-08",
         trader_types=["stable"],
         signals={"000001.SZ": {"signal_action": "buy"}},
-        account_config={"seat_ledger": {"path": str(tmp_path / "ledger.json")}},
+        account_config={"seat_ledger": {"path": str(ledger_path)}},
         cfg=None,
         risk_hard_limits={},
-        load_json=lambda _path: {},
+        load_json=lambda path: json.loads(Path(path).read_text(encoding="utf-8")),
     )
 
     snapshot = (((out or {}).get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot")

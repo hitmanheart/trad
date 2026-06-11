@@ -275,7 +275,7 @@ def test_generate_distribution_risk_fact_report_blends_dragon_tiger_and_market_c
     assert fact["metadata"]["dragon_tiger_present"] is True
 
 
-def test_generate_distribution_risk_fact_report_adds_intraday_confirmation_from_index_minute_30m(
+def test_generate_distribution_risk_fact_report_retires_intraday_confirmation_from_index_minute_30m(
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
@@ -294,10 +294,10 @@ def test_generate_distribution_risk_fact_report_adds_intraday_confirmation_from_
     )
 
     fact = out["fact_map"]["688347.SH"]
-    assert fact["market_intraday_confirmation_score"] is not None
-    assert fact["metadata"]["market_intraday_confirmation_state"] == "confirmed_risk_off"
-    assert "market_intraday_confirmation:confirmed_risk_off" in fact["metadata"]["hit_reasons"]
-    assert fact["source_dates"]["market_intraday_confirmation_trade_date"] == "2026-05-28"
+    assert fact["market_intraday_confirmation_score"] is None
+    assert fact["metadata"]["market_intraday_confirmation_state"] == "retired"
+    assert "market_intraday_confirmation:confirmed_risk_off" not in fact["metadata"]["hit_reasons"]
+    assert fact["source_dates"]["market_intraday_confirmation_trade_date"] == "2026-05-29"
 
 
 def test_generate_distribution_risk_fact_report_adds_l2_second_stage_candidate_evidence(
@@ -352,10 +352,9 @@ def test_generate_distribution_risk_fact_report_adds_l2_second_stage_candidate_e
     )
 
     evidence = out["l2_second_stage_candidate_evidence"]
-    assert evidence["status"] == "research_only_evidence_ready"
-    assert evidence["history_day_count"] == 2
-    assert evidence["coverage"]["index_ready_rate_mean"] == 1.0
-    assert evidence["stability"]["state_same_rate_mean"] == 1.0
-    assert evidence["stability"]["state_flip_rate_mean"] == 0.0
-    assert evidence["false_positive_proxy"]["alignment_rate"] == 0.5
-    assert evidence["false_positive_proxy"]["false_positive_proxy_rate"] == 0.5
+    assert evidence["status"] == "retired"
+    assert evidence["review_status"] == "retired"
+    assert evidence["history_day_count"] == 0
+    assert evidence["coverage"]["index_ready_rate_mean"] is None
+    assert evidence["false_positive_proxy"]["proxy_definition"] == "retired_idx_mins_permission_unavailable"
+    assert evidence["usage_boundary"] == "retired/no_future_use"

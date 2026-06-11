@@ -38,8 +38,7 @@ def test_default_team_no_signals_must_not_invoke_trading_policy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from zservices.trading import trading_plan_generation_service as m
-    from zservices.trading import trading_policy_service as policy_mod
+    from zservices.trading import trading_plan_generation_service as m, trading_policy_service as policy_mod
 
     snapshot_path = tmp_path / "stock_selection_snapshot.json"
     snapshot_path.write_text(
@@ -80,7 +79,12 @@ def test_default_team_no_signals_must_not_invoke_trading_policy(
     generate_trading_plan_for_date(
         as_of_date="2026-04-17",
         trader_types=None,
-        account_config=None,
+        account_config={
+            "total_value": 200000.0,
+            "available_cash": 200000.0,
+            "cash": 200000.0,
+            "positions": {},
+        },
         output_dir=str(out_dir),
         plan_inputs={
             "default": {
@@ -102,3 +106,4 @@ def test_default_team_no_signals_must_not_invoke_trading_policy(
     trading_plan = payload.get("trading_plan") or {}
     assert str(trading_plan.get("status") or "").lower() == "no_signals"
     assert "captured_no_team_signals" in str(trading_plan.get("reason") or "")
+    assert trading_plan.get("total_value") == 200000.0

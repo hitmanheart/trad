@@ -14,7 +14,6 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
     prune_history,
@@ -120,6 +119,45 @@ def _build_l2_second_stage_candidate_evidence(
     output_root: Path,
     repo_root: Path,
 ) -> dict[str, Any]:
+    _ = (output_root, repo_root)
+    return {
+        "status": "retired",
+        "review_status": "retired",
+        "summary_line": "30分钟指数风格/日内确认候选已退役：idx_mins 权限不可用，后续不再作为研究或正式证据。",
+        "candidate_name": "30分钟指数风格/日内确认",
+        "candidate_scope": list(_L2_SECOND_STAGE_INDEX_SYMBOLS),
+        "history_day_count": 0,
+        "history_span": {"start_date": "", "end_date": ""},
+        "coverage": {
+            "index_ready_rate_mean": None,
+            "full_coverage_day_count": 0,
+            "history_day_count": 0,
+        },
+        "stability": {
+            "state_same_rate_mean": None,
+            "state_flip_rate_mean": None,
+            "confirmed_next_day_same_rate_mean": None,
+            "confirmed_next_day_reversal_rate_mean": None,
+        },
+        "false_positive_proxy": {
+            "proxy_definition": "retired_idx_mins_permission_unavailable",
+            "false_positive_proxy_rate": None,
+            "alignment_rate": None,
+            "intraday_confirmed_day_count": 0,
+            "aligned_day_count": 0,
+        },
+        "state_distribution": {},
+        "daily_state_distribution": {},
+        "source_paths": {
+            "distribution_risk_fact_history": "",
+            "index_daily_dir": "",
+            "index_minute_30m_dir": "",
+        },
+        "formal_use_allowed": False,
+        "research_only": True,
+        "usage_boundary": "retired/no_future_use",
+        "next_actions": ["不要补 idx_mins；如需日内确认，必须另立数据源和新证据链。"],
+    }
     hist_dir = output_root / "distribution_risk_fact_history"
     if not hist_dir.exists():
         return {
@@ -674,86 +712,21 @@ def _build_market_component(
 
 
 def _build_intraday_confirmation_component(*, as_of_date: str, repo_root: Path) -> dict[str, Any]:
-    try:
-        market_facts = build_market_index_risk_facts(
-            as_of_date=str(as_of_date),
-            index_daily_dir=repo_root / "trad_data" / "unified" / "raw" / "index" / "daily",
-            index_minute_30m_dir=repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m",
-        )
-    except (OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
-        return {
-            "status": "degraded",
-            "as_of_date": str(as_of_date),
-            "score": None,
-            "confidence": 0.0,
-            "intraday_confirmation_state": "unknown",
-            "index_ready_count": 0,
-            "index_required_count": 4,
-            "source_path": "",
-            "reason": f"market_index_risk_facts_unavailable:{exc}",
-            "facts_only": True,
-            "no_behavior_change": True,
-        }
-
-    minute_read = _safe_dict(market_facts.get("index_minute_30m_read"))
-    index_facts = minute_read.get("index_facts") if isinstance(minute_read.get("index_facts"), dict) else {}
     required_symbols = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
-    ready_count = 0
-    confirmed_down_count = 0
-    confirmed_up_count = 0
-    session_states: dict[str, str] = {}
-    session_trade_date = ""
-    for symbol in required_symbols:
-        payload = _safe_dict(index_facts.get(symbol))
-        session_facts = _safe_dict(payload.get("session_facts"))
-        state = str(session_facts.get("session_direction_state") or "unknown")
-        session_states[symbol] = state
-        if str(payload.get("status") or "") == "ready" and str(session_facts.get("status") or "") == "ready":
-            ready_count += 1
-            session_trade_date = str(session_facts.get("session_date") or session_trade_date)
-        if state == "confirmed_down":
-            confirmed_down_count += 1
-        elif state == "confirmed_up":
-            confirmed_up_count += 1
-
-    if ready_count < len(required_symbols):
-        confirmation_state = "mixed" if ready_count >= 2 else "isolated"
-        score = 36.0 if ready_count >= 2 else None
-        confidence = 0.44 if ready_count >= 2 else 0.0
-        reason = "index_minute_30m_coverage_partial"
-    elif confirmed_down_count >= 3 and confirmed_up_count == 0:
-        confirmation_state = "confirmed_risk_off"
-        score = 72.0
-        confidence = 0.78
-        reason = "index_minute_30m_broad_down_bias"
-    elif confirmed_up_count >= 3 and confirmed_down_count == 0:
-        confirmation_state = "confirmed_risk_on"
-        score = 68.0
-        confidence = 0.78
-        reason = "index_minute_30m_broad_up_bias"
-    elif confirmed_down_count >= 2 or confirmed_up_count >= 2:
-        confirmation_state = "mixed"
-        score = 45.0
-        confidence = 0.56
-        reason = "index_minute_30m_direction_mixed"
-    else:
-        confirmation_state = "isolated"
-        score = 22.0
-        confidence = 0.32
-        reason = "index_minute_30m_direction_isolated"
+    _ = repo_root
 
     return {
-        "status": "ready" if ready_count == len(required_symbols) else "degraded",
+        "status": "retired",
         "as_of_date": str(as_of_date),
-        "trade_date": session_trade_date or str(as_of_date),
-        "score": score,
-        "confidence": confidence,
-        "intraday_confirmation_state": confirmation_state,
-        "index_ready_count": ready_count,
+        "trade_date": str(as_of_date),
+        "score": None,
+        "confidence": 0.0,
+        "intraday_confirmation_state": "retired",
+        "index_ready_count": 0,
         "index_required_count": len(required_symbols),
-        "session_direction_states": session_states,
-        "source_path": str((repo_root / "trad_data" / "unified" / "raw" / "index" / "minute_30m").as_posix()),
-        "reason": reason,
+        "session_direction_states": {symbol: "retired" for symbol in required_symbols},
+        "source_path": "",
+        "reason": "idx_mins_permission_unavailable_retired",
         "facts_only": True,
         "no_behavior_change": True,
     }

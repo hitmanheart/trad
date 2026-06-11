@@ -216,15 +216,17 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert summary.get("label_quality_short_run_le_2d_rate_mean") is not None
     assert summary.get("label_quality_smoothing_semantic_delta_mean") is not None
     assert summary.get("label_quality_smoothing_flip_rate_delta_mean") is not None
-    assert summary.get("index_minute_30m_validation_status") == "ready"
-    assert summary.get("index_minute_30m_ready_count") == 4
-    assert summary.get("index_minute_30m_required_count") == 4
+    assert summary.get("index_minute_30m_validation_status") == "retired"
+    assert summary.get("index_minute_30m_ready_count") == 0
+    assert summary.get("index_minute_30m_required_count") == 0
     feature_contract = (out.get("inputs") or {}).get("feature_contract") or {}
     assert feature_contract.get("feature_profile") == "index_core_v2"
     assert feature_contract.get("model_feature_count") == 12
     assert feature_contract.get("feature_source_version") == "market_env_daily_facts_model_features_v1"
     minute_validation = out.get("index_minute_30m_validation_read") or {}
     assert minute_validation.get("review_version") == "index_minute_30m_validation_read_v1"
+    assert minute_validation.get("status") == "retired"
+    assert minute_validation.get("reason") == "idx_mins_permission_unavailable_retired"
     assert minute_validation.get("apply_path") == "readonly_or_zero_behavior"
     assert minute_validation.get("facts_only") is True
     assert minute_validation.get("no_behavior_change") is True

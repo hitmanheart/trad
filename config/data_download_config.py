@@ -16,7 +16,7 @@ DEFAULT_INDEX_SYMBOLS = [
     "000852.SH",
 ]
 
-# 指数30分钟线：固定4个关键指数，纳入既有每日自动更新，不新增下载主链。
+# 指数30分钟线：历史只读遗留集合；Tushare idx_mins 权限不可用，默认日更/补数不再触发。
 INDEX_MINUTE_30M_SYMBOLS = [
     "000300.SH",
     "000905.SH",
@@ -34,7 +34,6 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.FUND_DATA,  # 基金流向（moneyflow 已验证可用 2026-02-09）
     DataType.ENHANCED_MONEY_FLOW,  # 资金流向（moneyflow 已验证可用 2026-02-09）
     DataType.INDEX_DAILY,  # 指数日线
-    DataType.INDEX_MINUTE_30M,  # 指数30分钟线（固定4指数，facts-only/shadow，不阻断正式交易计划）
     DataType.THS_DAILY,  # 同花顺板块日行情（ths_daily）
     DataType.MONEYFLOW_IND_THS,  # 同花顺行业板块资金流（日快照）
     DataType.MONEYFLOW_CNT_THS,  # 同花顺概念板块资金流（日快照）
@@ -48,10 +47,8 @@ DAILY_UPDATE_DATA_TYPES = [
 ]
 
 # 默认日更中允许“下载失败但不阻断正式交易计划”的 facts-only/shadow 数据。
-# 这些数据仍会记录失败、保留告警/诊断，但当前未进入正式资金、订单、仓位或交易计划裁决。
-DAILY_UPDATE_NON_BLOCKING_DATA_TYPES = [
-    DataType.INDEX_MINUTE_30M,
-]
+# 当前为空：idx_mins 权限不可用，INDEX_MINUTE_30M 已退出默认下载和计划链路。
+DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = []
 
 # 月度更新数据类型（2种）
 MONTHLY_UPDATE_DATA_TYPES = [
@@ -132,7 +129,7 @@ BATCH_API_CONFIG = {
             "end_date": "{end_date}",
         },
         "batch": False,
-        "desc": "指数30分钟历史分钟线（固定4指数，第一阶段专项触发，facts-only/shadow）",
+        "desc": "已退役：idx_mins 权限不可用，禁止默认日更/补数/正式或研究消费者继续依赖",
     },
     DataType.FUND_DATA: {
         "api": "moneyflow",

@@ -296,7 +296,7 @@ class UnifiedDataStatusService:
         data_types: list[DataType | str] | None = None,
     ) -> list[dict[str, Any]]:
         """读取 unified metadata 状态摘要；只用于状态页/诊断，不触发下载。"""
-        requested = data_types or [DataType.INDEX_MINUTE_30M]
+        requested = data_types or []
         rows: list[dict[str, Any]] = []
         trace_id = generate_trace_id()
 

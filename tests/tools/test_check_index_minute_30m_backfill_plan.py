@@ -1,7 +1,7 @@
 """
 文件路径：tests/tools/test_check_index_minute_30m_backfill_plan.py
 文件名：test_check_index_minute_30m_backfill_plan.py
-文件职责：验证 INDEX_MINUTE_30M 回填 dry-run 工具只读生成覆盖摘要和分段计划。
+文件职责：验证 INDEX_MINUTE_30M 回填工具只读输出退役状态，不再生成补数计划。
 """
 
 from __future__ import annotations
@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
-from share.types import DataType
-from zservices.data.core.metadata_manager import MetadataManager
 
 
 def _load_tool_module() -> Any:
@@ -28,7 +26,7 @@ def _load_tool_module() -> Any:
     return mod
 
 
-def test_backfill_plan_uses_fixed_four_symbols_and_does_not_download(tmp_path: Path) -> None:
+def test_backfill_plan_reports_retired_and_does_not_download(tmp_path: Path) -> None:
     tool = _load_tool_module()
 
     plan = tool.build_backfill_plan(
@@ -37,13 +35,15 @@ def test_backfill_plan_uses_fixed_four_symbols_and_does_not_download(tmp_path: P
         as_of_date=date(2026, 5, 22),
     )
 
-    assert plan["mode"] == "dry_run_no_download"
+    assert plan["mode"] == "retired_no_download_no_backfill"
+    assert plan["status"] == "retired"
+    assert plan["reason"] == "idx_mins_permission_unavailable_retired"
     assert plan["fixed_symbols"] == INDEX_MINUTE_30M_SYMBOLS
     assert plan["ready_count"] == 0
     assert plan["required_count"] == 4
     assert set(plan["symbols"]) == set(INDEX_MINUTE_30M_SYMBOLS)
-    assert all(item["status"] == "missing" for item in plan["symbols"].values())
-    assert all(item["planned_segments"] for item in plan["symbols"].values())
+    assert all(item["status"] == "retired" for item in plan["symbols"].values())
+    assert all(item["planned_segments"] == [] for item in plan["symbols"].values())
 
 
 def test_backfill_segments_respect_row_cap() -> None:
@@ -62,7 +62,7 @@ def test_backfill_segments_respect_row_cap() -> None:
     assert segments[-1]["end_date"] == "20260331"
 
 
-def test_backfill_plan_reads_existing_csv_and_metadata(tmp_path: Path) -> None:
+def test_backfill_plan_reads_existing_csv_but_still_plans_no_backfill(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     metadata_root = tmp_path / "metadata"
     csv_path = raw_root / "index" / "minute_30m" / "000300.SH_minute_30m.csv"
@@ -79,22 +79,6 @@ def test_backfill_plan_reads_existing_csv_and_metadata(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    mm = MetadataManager(metadata_root=str(metadata_root))
-    mm.update_metadata(
-        DataType.INDEX_MINUTE_30M,
-        "000300.SH",
-        file_path="index/minute_30m/000300.SH_minute_30m.csv",
-        start_date="20230522",
-        end_date="20260522",
-        record_count=2,
-        downloaded=True,
-        latest_trade_time="2026-05-22 15:00:00",
-        bars_per_day_min=1,
-        bars_per_day_median=1.0,
-        time_grid_version="cn_a_share_index_30m_v1",
-    )
-    mm.save(DataType.INDEX_MINUTE_30M)
-
     tool = _load_tool_module()
     plan = tool.build_backfill_plan(
         raw_root=raw_root,
@@ -103,13 +87,14 @@ def test_backfill_plan_reads_existing_csv_and_metadata(tmp_path: Path) -> None:
     )
 
     hs300 = plan["symbols"]["000300.SH"]
-    assert hs300["status"] == "ready"
+    assert hs300["status"] == "retired"
+    assert hs300["reason"] == "idx_mins_permission_unavailable_retired"
     assert hs300["planned_segments"] == []
     assert hs300["coverage"]["row_count"] == 2
     assert hs300["coverage"]["trade_time_min"] == "2023-05-22 10:00:00"
     assert hs300["coverage"]["trade_time_max"] == "2026-05-22 15:00:00"
-    assert hs300["metadata"]["latest_trade_time"] == "2026-05-22 15:00:00"
-    assert plan["ready_count"] == 1
+    assert hs300["metadata"] is None
+    assert plan["ready_count"] == 0
 
 
 def test_backfill_plan_cli_outputs_json(tmp_path: Path, capsys: Any) -> None:
@@ -129,4 +114,4 @@ def test_backfill_plan_cli_outputs_json(tmp_path: Path, capsys: Any) -> None:
     assert code == 0
     out = json.loads(capsys.readouterr().out)
     assert out["data_type"] == "index_minute_30m"
-    assert out["mode"] == "dry_run_no_download"
+    assert out["mode"] == "retired_no_download_no_backfill"

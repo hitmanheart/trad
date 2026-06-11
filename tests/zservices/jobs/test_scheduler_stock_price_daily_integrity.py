@@ -370,7 +370,7 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     assert delayed.get("next_attempt") == 1
 
 
-def test_daily_stock_price_index_minute_30m_failure_is_non_blocking_in_default_daily(
+def test_daily_stock_price_default_daily_excludes_index_minute_30m(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -380,36 +380,7 @@ def test_daily_stock_price_index_minute_30m_failure_is_non_blocking_in_default_d
     calls: list[dict[str, Any]] = []
     cal = _StubCalendar(trading_days={"2026-04-08"})
 
-    class _IndexMinuteFailWebService(_StubWebService):
-        def download_single_day(
-            self,
-            *,
-            date: str,
-            data_types: list[Any] | None = None,
-            force: bool = False,
-            post_process_symbol: bool = True,
-        ) -> dict[str, Any]:
-            self._calls.append(
-                {
-                    "date": str(date),
-                    "force": bool(force),
-                    "post_process_symbol": bool(post_process_symbol),
-                    "data_types": data_types,
-                }
-            )
-            return {
-                "date": str(date),
-                "status": "failed",
-                "results": [
-                    {
-                        "data_type": "index_minute_30m",
-                        "status": "failed",
-                        "error": "schema validation failed",
-                    }
-                ],
-            }
-
-    svc = _IndexMinuteFailWebService(calendar=cal, calls=calls)
+    svc = _StubWebService(calendar=cal, calls=calls)
 
     import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
@@ -434,8 +405,11 @@ def test_daily_stock_price_index_minute_30m_failure_is_non_blocking_in_default_d
 
     dc = task.metadata.get("data_collection") or {}
     assert dc.get("success") is True
-    assert dc.get("non_blocking_failed_types") == ["index_minute_30m"]
-    assert dc.get("blocking_failed_types") == []
+    assert calls
+    requested = calls[0].get("data_types")
+    assert isinstance(requested, list)
+    assert DataType.INDEX_MINUTE_30M not in requested
+    assert dc.get("non_blocking_failed_types") == []
 
 
 def test_daily_stock_price_non_margin_blocking_failure_fails_closed(

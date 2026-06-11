@@ -2,7 +2,7 @@
 """
 文件路径：tools/checks/check_index_minute_30m_backfill_plan.py
 文件名：check_index_minute_30m_backfill_plan.py
-文件职责：只读生成 INDEX_MINUTE_30M 三年回填计划与当前覆盖摘要，不触发下载。
+文件职责：只读输出 INDEX_MINUTE_30M 回填退役状态，不触发下载或补数计划。
 """
 
 from __future__ import annotations
@@ -200,31 +200,23 @@ def build_backfill_plan(
 ) -> dict[str, Any]:
     as_of = as_of_date or date.today()
     required_start = as_of - timedelta(days=365 * years)
-    metadata = _read_metadata(metadata_root)
-    segments = build_backfill_segments(
-        start=required_start,
-        end=as_of,
-        max_rows_per_request=max_rows_per_request,
-        bars_per_trade_day=bars_per_trade_day,
-    )
 
     symbols: dict[str, Any] = {}
-    ready_count = 0
     for symbol in INDEX_MINUTE_30M_SYMBOLS:
         coverage = _read_coverage(_symbol_file(raw_root, symbol))
-        status = _coverage_status(coverage, required_start=required_start, required_end=as_of)
-        if status == "ready":
-            ready_count += 1
         symbols[symbol] = {
-            "status": status,
+            "status": "retired",
+            "reason": "idx_mins_permission_unavailable_retired",
             "coverage": coverage.as_dict(),
-            "metadata": metadata.get(symbol) if isinstance(metadata.get(symbol), dict) else None,
-            "planned_segments": [] if status == "ready" else segments,
+            "metadata": None,
+            "planned_segments": [],
         }
 
     return {
         "data_type": DataType.INDEX_MINUTE_30M.value,
-        "mode": "dry_run_no_download",
+        "mode": "retired_no_download_no_backfill",
+        "status": "retired",
+        "reason": "idx_mins_permission_unavailable_retired",
         "raw_root": str(raw_root).replace("\\", "/"),
         "metadata_root": str(metadata_root).replace("\\", "/"),
         "required_start_date": _format_tushare_date(required_start),
@@ -233,14 +225,15 @@ def build_backfill_plan(
         "fixed_symbols": list(INDEX_MINUTE_30M_SYMBOLS),
         "max_rows_per_request": max_rows_per_request,
         "bars_per_trade_day_assumption": bars_per_trade_day,
-        "ready_count": ready_count,
+        "ready_count": 0,
         "required_count": len(INDEX_MINUTE_30M_SYMBOLS),
         "symbols": symbols,
+        "next_actions": ["不要补 idx_mins；如需日内数据，另立数据源和新契约。"],
     }
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Generate INDEX_MINUTE_30M backfill dry-run plan.")
+    parser = argparse.ArgumentParser(description="Show retired INDEX_MINUTE_30M backfill status.")
     parser.add_argument("--raw-root", default=str(DEFAULT_RAW_ROOT))
     parser.add_argument("--metadata-root", default=str(DEFAULT_METADATA_ROOT))
     parser.add_argument("--as-of-date", default=None, help="YYYY-MM-DD; default: today")

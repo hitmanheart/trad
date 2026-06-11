@@ -1744,6 +1744,9 @@
 - `[已完成]` `TradingPolicy` 若最终改写了 `target_position`，现在也会同步改写最终 `override_reason` 为对应的正式 policy 原因码，不再沿用上游旧原因导致读板误判
 - `[已完成]` `TradingPolicy` 的正式原因码覆盖边界继续补强：即使上游行在进入账户层前已经带着旧的 `policy_scope=global / override_reason`，只要 `TradingPolicy` 当天再次正式改单，最终 `override_reason` 仍必须刷新成当天真实生效的 policy 原因码，避免旧 global 原因残留污染读板
 - `[已完成]` 已确认并补测试锁定：`RAW` 的显式退出语义（如 `signal_action=sell` 或持仓票 `target_position=0`）当前仍由 upstream 自己持有 owner；若 `TradingPolicy` 没有额外改写目标，就不应强行写 `policy_scope=global` 或补一个虚假的 policy `override_reason`。人话：正式层要尊重“上游明确说今天要卖”，不能一边照卖、一边又把功劳或责任抢成账户层自己的判断
+- `[已完成]` `TradingPolicy` 的 held owner/readout 边界继续补强：若上游对既有持仓已经显式给出 `signal_action=hold/keep/reduce` 或 `seat_action_mode=held_keep/held_reduce`，但没有重复写 `target_position`，正式层必须把“当前持仓”视为 upstream 自己的 held/reduce 语义，不得误记成 `trading_policy_reason_unclassified_raised` 这类账户层抬仓
+- `[已完成]` `TradingPolicy` 已补“无本次改单则清理旧 TradingPolicy 留痕”边界：若今天最终 target 与 upstream 语义一致，不再沿用历史残留的 `policy_scope=global / override_reason=trading_policy_* / carry_forward_age_detail`；避免读板继续把昨天的 formal 留痕误当成今天仍在越权改单
+- `[已完成]` `turnover_sell_budget_cap` 当前正式边界已补显式留痕：`diagnostics.trading_policy.budgets.turnover_sell_budget_behavior_boundary` 统一说明它仍只是在正式链里压“普通 non-forced reduce 的推进速度”，不是改写 upstream 卖出方向；显式退出/止损强卖继续绕过这条预算
 - `[已完成]` `TradingPolicy` 已补 carry-forward symbol 级 diagnostics 汇总；`idle_cash_deployment` 在“根本没有上游买入意图”时，也改为显式写 `reason=no_upstream_buy_intent`，避免把“没想买”误读成“买入预算已足够”
 - `[已完成]` `carry_forward_aging` 已明确降级为次级诊断：正式计划 diagnostics 与 compare attribution 都会显式落 `diagnostic_priority=secondary / not_primary_optimization_target=true`，避免后续把它继续当成第一优先优化方向
 - `[已完成]` 已按 `4.1C.1` 三条实施红线补回归保护：`carry-forward` 只能恢复到底座当前持仓，不得高于 `current_weight`；`RebalanceScheduler` 即使在 successor 隔离行为路径中也只能改 `scheduled_target_today`，不得改写 `final_target_position`
@@ -1837,6 +1840,11 @@
     - `stop_loss / max_position_size / gross_exposure_cap` 继续保留为 `hard risk`
     - `turnover_buy/sell_budget_cap` 与 `idle_cash_deployment(turnover relax only)` 继续保留为 `budget / executability`
     - `carry_forward_without_exit_signal` 暂不再继续削成“默认退出”，因为这会直接违反当前 RAW 缺席语义；它当前保留为最小兼容桥即可，不再上升为正式策略 owner
+    - `carry_forward_without_exit_signal` 可以进入未来退役候选，但退役前提必须先满足：
+      - upstream / canonical default-team 主链能够对“当前已有持仓”逐票给出显式当日语义，而不是继续用“缺行”表达
+      - 至少要能稳定区分 `held_keep / held_reduce / held_exit` 或等价的显式 `target_position` 语义
+      - Docker 回归与隔离 compare 需确认：去掉 missing-signal carry-forward 后，不会把“上游只是没写这一行”误执行成默认退出
+      - 满足上述前提前，直接删除这条桥会把“输入缺口”误翻译成“业务决定卖出”，风险高于它当前保留的复杂度
 - `[已完成]` TradingPolicy 正式 apply 路径第三遍复核已完成，当前代码事实进一步收口为：
   - 正式 apply 的实时执行顺序，当前按代码事实可读为：
     1. 先把 upstream `target_position` 写入 `desired`
@@ -2074,7 +2082,7 @@
       - 正式默认仍是 `static_urgency_v1`
       - `learning_intent_successor_v1` 当前只允许在候选放行时消费 urgency，不得接管 target owner
       - 未放行 candidate mode 时，必须安全回退到 `static_urgency_v1`
-      - `target_position_source` 当前固定读成 `upstream_final_target_position_fallback`
+      - `target_position_source` 当前固定读成 `upstream_final_target_position`
   - 当前反脑裂判断：
     - 未发现新的正式 caller、第二套 formal mainline，或绕过 `generate/order_builder` 的旁路 apply 入口
     - 因此当前待解决主问题仍是 2 年隔离主 compare 最终证据，不是正式调用链又长出第二脑

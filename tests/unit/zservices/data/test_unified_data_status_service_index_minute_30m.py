@@ -20,6 +20,13 @@ from zservices.data.data_download_web_service import DataDownloadWebService
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 
+def test_metadata_status_summary_default_excludes_retired_index_minute_30m(tmp_path: Path) -> None:
+    service = cast(Any, UnifiedDataStatusService)()
+    service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    assert service.get_metadata_status_summary() == []
+
+
 def test_index_minute_30m_metadata_status_summary_reports_missing_metadata(tmp_path: Path) -> None:
     service = cast(Any, UnifiedDataStatusService)()
     service.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
@@ -102,7 +109,7 @@ def test_data_download_web_service_exposes_index_minute_30m_metadata_status_summ
 
 
 def test_index_minute_30m_stays_out_of_default_download_sets() -> None:
-    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
+    assert DataType.INDEX_MINUTE_30M not in DAILY_UPDATE_DATA_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES
     assert DataType.INDEX_MINUTE_30M not in D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES
 

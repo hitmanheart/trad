@@ -13,15 +13,15 @@ def test_d_stage_sector_moneyflow_types_are_in_daily_update_types() -> None:
     assert DataType.MONEYFLOW_CNT_THS in DAILY_UPDATE_DATA_TYPES
 
 
-def test_index_minute_30m_is_registered_for_daily_update_with_fixed_universe() -> None:
+def test_index_minute_30m_is_retired_from_default_daily_update_with_historical_layout_kept() -> None:
     assert INDEX_MINUTE_30M_SYMBOLS == [
         "000300.SH",
         "000905.SH",
         "000852.SH",
         "399006.SZ",
     ]
-    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_DATA_TYPES
-    assert DataType.INDEX_MINUTE_30M in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES
+    assert DataType.INDEX_MINUTE_30M not in DAILY_UPDATE_DATA_TYPES
+    assert DataType.INDEX_MINUTE_30M not in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES
     assert STORAGE_MODE_CONFIG[DataType.INDEX_MINUTE_30M] == "symbol_based"
 
     cfg = BATCH_API_CONFIG[DataType.INDEX_MINUTE_30M]
@@ -33,3 +33,4 @@ def test_index_minute_30m_is_registered_for_daily_update_with_fixed_universe() -
         "start_date": "{start_date}",
         "end_date": "{end_date}",
     }
+    assert "已退役" in str(cfg["desc"])

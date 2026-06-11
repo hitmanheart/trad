@@ -344,7 +344,7 @@ class DataDownloadWebService:
         return status_service.get_metadata_status_summary(data_types=data_types)
 
     def get_focus_data_alerts(self) -> list[dict[str, Any]]:
-        """构建下载监控重点提醒：把 margin / index_minute_30m 的滞后单独抬出来。"""
+        """构建下载监控重点提醒：把 margin 的滞后单独抬出来。"""
         raw_cov_path = Path("runtime_data") / "raw_snapshot_coverage_last.json"
         raw_cov: dict[str, Any] = {}
         if raw_cov_path.exists():
@@ -364,7 +364,7 @@ class DataDownloadWebService:
         if not expected_day and recent_open_days:
             expected_day = _normalize_day_token(recent_open_days[-1])
 
-        rows = self.get_metadata_status_summary([DataType.MARGIN, DataType.INDEX_MINUTE_30M])
+        rows = self.get_metadata_status_summary([DataType.MARGIN])
         by_type = {
             str(row.get("data_type") or "").strip().lower(): row
             for row in rows
@@ -394,29 +394,6 @@ class DataDownloadWebService:
                     event_time_utc=f"{_display_day_token(expected_day)}T00:00:00+00:00" if expected_day else None,
                 )
                 alerts.append(margin_alert)
-
-        minute_row = by_type.get(DataType.INDEX_MINUTE_30M.value)
-        if isinstance(minute_row, dict):
-            minute_alert = _build_focus_delay_alert(
-                data_type=DataType.INDEX_MINUTE_30M.value,
-                title="index_minute_30m 指数30分钟",
-                expected_day=expected_day,
-                latest_day=str(minute_row.get("latest_trade_time") or minute_row.get("latest_date") or ""),
-                recent_open_days=recent_open_days,
-                missing_reason=str(minute_row.get("missing_reason") or "").strip() or None,
-                readonly=True,
-            )
-            if minute_alert is not None:
-                write_alert_fact(
-                    level=str(minute_alert["level"]),
-                    source="data_download_focus_index_minute_30m",
-                    title="index_minute_30m 分钟数据滞后",
-                    message=str(minute_alert["message"]),
-                    dedupe_key=f"data_download_focus_index_minute_30m:{expected_day}",
-                    evidence=minute_alert,
-                    event_time_utc=f"{_display_day_token(expected_day)}T00:00:00+00:00" if expected_day else None,
-                )
-                alerts.append(minute_alert)
 
         return alerts
 
@@ -1318,6 +1295,17 @@ class DataDownloadWebService:
             for data_type in data_types:
                 current_data_type = data_type
                 try:
+                    if data_type == DataType.INDEX_MINUTE_30M:
+                        results.append(
+                            {
+                                "data_type": data_type.value,
+                                "status": "skipped",
+                                "reason": "idx_mins_permission_unavailable_retired",
+                            }
+                        )
+                        current_data_type = None
+                        continue
+
                     symbols = self._resolve_symbols_for_data_type(
                         data_type,
                         snapshot_first_types=snapshot_first_types,

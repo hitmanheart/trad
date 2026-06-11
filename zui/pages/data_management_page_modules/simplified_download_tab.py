@@ -30,6 +30,7 @@ SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+_RETIRED_DOWNLOAD_UI_DATA_TYPES = {"index_minute_30m"}
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -64,7 +65,7 @@ def _format_date_range(date_range: object) -> str:
 def _format_list(items: object, *, limit: int = 8) -> str:
     if not isinstance(items, (list, tuple)):
         return "未知"
-    values = [str(x) for x in items if x]
+    values = [str(x) for x in items if x and not _is_retired_download_ui_data_type(x)]
     if not values:
         return "无"
     if len(values) <= limit:
@@ -78,6 +79,47 @@ def _format_active_download_hint(status: dict) -> str:
     data_types = _format_list(status.get("data_types") or [], limit=6)
     task_count = int(status.get("task_count") or 0)
     return f"后台有 {task_count} 个正式下载任务在跑；模式：{modes}；数据类型：{data_types}"
+
+
+def _is_retired_download_ui_data_type(value: object) -> bool:
+    return str(value or "").strip().lower() in _RETIRED_DOWNLOAD_UI_DATA_TYPES
+
+
+def _filter_retired_download_detail_rows(details: object) -> list[dict[str, Any]]:
+    if not isinstance(details, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        data_type = detail.get("type", detail.get("data_type"))
+        if _is_retired_download_ui_data_type(data_type):
+            continue
+        rows.append(detail)
+    return rows
+
+
+def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    out = dict(summary if isinstance(summary, dict) else {})
+    data_types = out.get("data_types") or []
+    if isinstance(data_types, list):
+        out["data_types"] = [dt for dt in data_types if not _is_retired_download_ui_data_type(dt)]
+
+    by_type = out.get("by_type") if isinstance(out.get("by_type"), dict) else {}
+    filtered_by_type = {
+        str(data_type): dict(counts)
+        for data_type, counts in by_type.items()
+        if isinstance(counts, dict) and not _is_retired_download_ui_data_type(data_type)
+    }
+    if filtered_by_type:
+        out["by_type"] = filtered_by_type
+        out["total_rows"] = sum(int((counts or {}).get("total") or 0) for counts in filtered_by_type.values())
+        out["failed_rows"] = sum(int((counts or {}).get("failed") or 0) for counts in filtered_by_type.values())
+    elif by_type:
+        out["by_type"] = {}
+        out["total_rows"] = 0
+        out["failed_rows"] = 0
+    return out
 
 
 def _render_focus_data_alerts(alerts: list[dict[str, Any]]) -> None:
@@ -186,6 +228,7 @@ def _read_initial_download_receipt() -> dict[str, Any] | None:
 
 def _render_download_batch_summary(*, title: str, summary: dict, show_window_anchor: bool = False) -> None:
     """渲染"批量下载完成态摘要"（只做可读性展示，不输出原始 dict/json）。"""
+    summary = _filter_retired_download_summary(summary)
     total_rows = int(summary.get("total_rows") or 0)
     if total_rows <= 0:
         return
@@ -391,12 +434,15 @@ def _render_initial_download_submit_controls(
             for item in active_tasks[:3]:
                 if not isinstance(item, dict):
                     continue
+                data_types = item.get("data_types")
+                if isinstance(data_types, list):
+                    data_types = [dt for dt in data_types if not _is_retired_download_ui_data_type(dt)]
                 preview.append(
                     {
                         "task_id": item.get("task_id"),
                         "status": item.get("status"),
                         "download_mode": item.get("download_mode"),
-                        "data_types": item.get("data_types"),
+                        "data_types": data_types,
                     }
                 )
             if preview:
@@ -550,7 +596,7 @@ def render_simplified_download_tab() -> None:
 
             if status == "completed" and today_status.get("details"):
                 with st.expander("查看更新详情"):
-                    details = today_status["details"]
+                    details = _filter_retired_download_detail_rows(today_status["details"])
                     for detail in details:
                         data_type = detail.get("type", "未知")
                         detail_status = detail.get("status", "unknown")
@@ -722,7 +768,7 @@ def render_simplified_download_tab() -> None:
                                 st.caption("DB 失败明细已保留；raw 文件事实已完整。")
 
                         # 显示详情
-                        details = record.get("details", [])
+                        details = _filter_retired_download_detail_rows(record.get("details", []))
                         if details:
                             st.markdown("**详细结果：**")
                             for detail in details:

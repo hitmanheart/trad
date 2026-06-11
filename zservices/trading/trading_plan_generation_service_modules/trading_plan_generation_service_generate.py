@@ -2117,10 +2117,19 @@ def _build_trading_plan_result(
     status: str,
     reason: str,
     source: str | None = None,
+    portfolio_total_value: Any | None = None,
 ) -> dict[str, Any]:
+    try:
+        total_value = (
+            float(cfg_effective.total_value_default)
+            if portfolio_total_value is None
+            else float(portfolio_total_value)
+        )
+    except (TypeError, ValueError, OverflowError):
+        total_value = float(cfg_effective.total_value_default)
     plan = {
         "orders": [],
-        "total_value": float(cfg_effective.total_value_default),
+        "total_value": float(total_value),
         "status": str(status),
         "reason": str(reason),
     }
@@ -2441,6 +2450,7 @@ def generate_trading_plan_for_date(
                     cfg_effective=cfg_effective,
                     status="no_signals",
                     reason=f"{reason} (tp_v2_team_pipeline)",
+                    portfolio_total_value=portfolio.get("total_value"),
                 )
                 trading_plan = result["trading_plan"]
                 exec_diag = result["exec_diag"]
@@ -2454,6 +2464,7 @@ def generate_trading_plan_for_date(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
                         reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        portfolio_total_value=portfolio.get("total_value"),
                     )
                     trading_plan = result["trading_plan"]
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
@@ -2530,12 +2541,14 @@ def generate_trading_plan_for_date(
                                 cfg_effective=cfg_effective,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                         else:
                             trading_plan = _build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                     else:
                         trading_plan = _build_success_trading_plan_result(
@@ -2613,6 +2626,7 @@ def generate_trading_plan_for_date(
                     cfg_effective=cfg_effective,
                     status="no_signals",
                     reason=f"{base_reason} (tp_v2_team_pipeline)",
+                    portfolio_total_value=portfolio.get("total_value"),
                 )
                 trading_plan = result["trading_plan"]
                 exec_diag = result["exec_diag"]
@@ -2626,6 +2640,7 @@ def generate_trading_plan_for_date(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
                         reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        portfolio_total_value=portfolio.get("total_value"),
                     )
                     trading_plan = result["trading_plan"]
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
@@ -2705,12 +2720,14 @@ def generate_trading_plan_for_date(
                                 cfg_effective=cfg_effective,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                         else:
                             trading_plan = _build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                     else:
                         trading_plan = _build_success_trading_plan_result(
@@ -3049,7 +3066,6 @@ def generate_trading_plan_for_date(
         full_plan = _to_jsonable(full_plan)
         _attach_contract_validation(full_plan)
 
-        label = tr_type if tr_type else "default"
         canonical_path = _plan_path_for(output_dir, tr_type)
         governed_path = _governed_plan_path_for(output_dir, tr_type)
         formal_baseline_path = str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE) if not tr_type else ""
@@ -3120,6 +3136,7 @@ def generate_trading_plan_for_date(
                     cfg_effective=cfg_effective,
                     status="no_signals",
                     reason=f"no_executable_orders ({tr_type_label}_held_add_experiment)",
+                    portfolio_total_value=portfolio.get("total_value"),
                 )["trading_plan"]
             else:
                 exp_orders, exp_exec_diag = _build_executable_orders_from_signals(
@@ -3144,6 +3161,7 @@ def generate_trading_plan_for_date(
                         cfg_effective=cfg_effective,
                         status="no_signals",
                         reason=f"no_executable_orders ({tr_type_label}_held_add_experiment)",
+                        portfolio_total_value=portfolio.get("total_value"),
                     )["trading_plan"]
                 else:
                     exp_trading_plan = _build_success_trading_plan_result(
@@ -3311,6 +3329,7 @@ def generate_trading_plan_for_date(
                     cfg_effective=cfg,
                     status="no_signals",
                     reason="no_governed_signals (tp_v2_team_pipeline)",
+                    portfolio_total_value=portfolio.get("total_value"),
                 )
                 gov_plan = result["trading_plan"]
                 gov_exec_diag = result["exec_diag"]
@@ -3324,6 +3343,7 @@ def generate_trading_plan_for_date(
                         cfg_effective=cfg,
                         status="risk_blocked",
                         reason=f"risk_hard_limits:{risk_hard_limits.get('status')}",
+                        portfolio_total_value=portfolio.get("total_value"),
                     )
                     gov_plan = result["trading_plan"]
                     gov_exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
@@ -3352,12 +3372,14 @@ def generate_trading_plan_for_date(
                                 cfg_effective=cfg,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline:governed)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                         else:
                             gov_plan = _build_trading_plan_result(
                                 cfg_effective=cfg,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline:governed)",
+                                portfolio_total_value=portfolio.get("total_value"),
                             )["trading_plan"]
                     else:
                         gov_plan = _build_success_trading_plan_result(

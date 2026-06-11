@@ -324,12 +324,20 @@ def test_project_contracts_lock_trading_policy_explicit_exit_owner_boundary() ->
     required_snippets = [
         "TradingPolicy explicit-exit boundary",
         "TradingPolicy explicit-exit owner/readout boundary",
+        "TradingPolicy explicit-held-semantic owner/readout boundary",
         "TradingPolicy no-signals apply boundary",
         "TradingPolicy forced-sell priority boundary",
         "must not be proportionally scaled down by the regular `max_daily_turnover_sell` budget",
         "do not force `policy_scope=global`",
         "do not fabricate a TradingPolicy `override_reason`",
         "stale positive `target_position` metadata",
+        "signal_action=hold/keep",
+        "seat_action_mode=held_keep",
+        "signal_action=hold/keep/reduce",
+        "seat_action_mode=held_keep/held_reduce",
+        "TradingPolicy stale-readout cleanup boundary",
+        "override_reason=trading_policy_*",
+        "carry_forward_age_detail",
         "actionless no-op boundary",
         "does not mean TradingPolicy decided to clear positions",
     ]
@@ -378,11 +386,19 @@ def test_readme_and_contracts_lock_idle_cash_deployment_as_budget_only_boundary(
         "非 `default/team` 调用必须 `fail-closed` 原样返回",
         "不会把“无新信号”误读成账户层主动清仓",
         "显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`",
+        "`turnover_sell_budget_behavior_boundary` 当前应读成“普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce”",
+        "missing-signal carry-forward 必须先给这些显式目标让路",
+        "旧仓续持只是兼容桥，不是比当天新计划更高优先级",
     ]
     contract_snippets = [
         "它当前只允许放松当日买入换手，不得新增股票、不得提高单票 `target_position`、不得抬高 `target_gross_exposure_after_policy_cash`",
         "任何非 canonical `default/team` 调用都必须 fail-closed 原样返回",
         "TradingPolicy no-signals apply boundary",
+        "diagnostics.trading_policy.budgets.turnover_sell_budget_behavior_boundary",
+        "slows ordinary non-forced reductions",
+        "TradingPolicy carry-forward priority boundary",
+        "missing-signal carry-forward is a soft compatibility bridge, not a higher-priority target owner",
+        "carry-forward holdings must yield room before those explicit targets are silently squeezed out",
     ]
     for snippet in readme_snippets:
         assert snippet in readme
@@ -541,6 +557,10 @@ def test_trading_policy_formal_behavior_inventory_stays_light_formal_only() -> N
         "scale_sell_regular",
         "forced_sell_turn",
         "turnover_buy_micro_blocked_symbols",
+        'out_diag["budgets"]["turnover_sell_budget_behavior_boundary"] = {',
+        '"ordinary_non_forced_reduce_pacing_only"',
+        '"forced_sell_budget_bypassed": True',
+        '"behavior_scope": "ordinary_non_forced_reductions_only"',
         'out_diag[CONTINUATION_POLICY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)',
     ]
     required_live_formal_behaviors = [

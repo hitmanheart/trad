@@ -22,7 +22,6 @@ import numpy as np
 import pandas as pd
 
 from zservices.market_env.daily_facts_runtime import _sanitize_index_daily_ohlcv_frame  # noqa: F401
-from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
@@ -162,7 +161,7 @@ def _build_market_breadth_confirmation(
 
 
 def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any]:
-    """只读展示指数 30 分钟 facts，并定义后续增量解释力最小评估口径。"""
+    """指数 30 分钟 facts 已退役；保留只读诊断壳，避免调用方误读为可用。"""
     if not str(as_of_date or "").strip():
         return {
             "status": "skipped",
@@ -172,56 +171,26 @@ def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any
             "no_behavior_change": True,
         }
 
-    try:
-        facts = build_market_index_risk_facts(as_of_date=str(as_of_date))
-    except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
-        return {
-            "status": "degraded",
-            "reason": f"index_minute_30m_facts_unavailable:{exc}",
-            "apply_path": "readonly_or_zero_behavior",
-            "facts_only": True,
-            "no_behavior_change": True,
-            "formal_consumers": [],
-            "ready_for_formal_promotion": False,
-        }
-
-    minute_read = facts.get("index_minute_30m_read") if isinstance(facts, dict) else {}
-    if not isinstance(minute_read, dict):
-        minute_read = {}
-    index_facts = minute_read.get("index_facts") if isinstance(minute_read.get("index_facts"), dict) else {}
-    session_rows: dict[str, dict[str, Any]] = {}
-    for symbol, payload in index_facts.items():
-        if not isinstance(payload, dict):
-            continue
-        session_facts = payload.get("session_facts") if isinstance(payload.get("session_facts"), dict) else {}
-        session_rows[str(symbol)] = {
-            "status": str(payload.get("status") or ""),
-            "label": str(payload.get("label") or ""),
-            "session_facts": session_facts,
-        }
-
-    ready_count = int(minute_read.get("ready_count") or 0)
-    required_count = int(minute_read.get("required_count") or 0)
-
     return {
         "review_version": "index_minute_30m_validation_read_v1",
-        "status": str(minute_read.get("status") or "degraded"),
+        "status": "retired",
+        "reason": "idx_mins_permission_unavailable_retired",
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
         "no_behavior_change": True,
         "as_of_date": str(as_of_date),
-        "source_status": str(minute_read.get("status") or ""),
-        "ready_count": ready_count,
-        "required_count": required_count,
-        "coverage_ready": required_count > 0 and ready_count == required_count,
+        "source_status": "retired",
+        "ready_count": 0,
+        "required_count": 0,
+        "coverage_ready": False,
         "sample_gate": {
             "minimum_trade_days": 60,
             "requires_all_4_indices": True,
             "current_read_is_latest_session_only": True,
             "ready_for_incremental_power_conclusion": False,
-            "blocking_reason": "historical_metric_window_not_evaluated_in_this_read",
+            "blocking_reason": "idx_mins_permission_unavailable_retired",
         },
-        "latest_session_by_index": session_rows,
+        "latest_session_by_index": {},
         "current_incremental_signals": {
             "status": "retired",
             "retired_continuous_fields": [

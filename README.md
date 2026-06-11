@@ -1097,12 +1097,15 @@
     - 持仓卖出必须来自显式卖出/减仓目标（如 `signal_action=sell` 或 `target_position=0`），不能只因为新买入计划出现就自动卖出未入选持仓。
     - `TradingPolicy` 不得把这类显式 `target_position=0` 又续持回正仓位；账户层允许 carry-forward 的仅限“上游当天没有给出退出目标”的旧持仓。
     - 若上游已经显式给出退出语义（例如 `signal_action=sell`），即使同一行还残留旧的正仓 `target_position` 元数据，只要最终卖到 `0` 仍完全是在执行上游退出，`TradingPolicy` 也不应强行改成自己的 `policy_scope=global / override_reason`；人话：显式退出优先看“退出语义”，不要被同行旧 target 残值误导成账户层自己下的判断。
+    - 若上游已经显式给出持仓语义（例如持仓票 `signal_action=hold/keep/reduce`、`seat_action_mode=held_keep/held_reduce`），但该行没有再重复写 `target_position`，`TradingPolicy` 也不应把这类 held/reduce 语义误记成自己的 `global override_reason`；人话：上游明确说“继续拿着/准备减一点”，不等于账户层把仓位又抬回来了。
+    - 若当天 `TradingPolicy` 实际没有改单，但行里残留了旧的 `policy_scope=global / override_reason=trading_policy_*` 或旧 `carry_forward_age_detail`，这些旧留痕应被清掉；人话：今天没发生账户层改单，就不能继续背昨天那张“global 改单”的锅。
     - 若 `TradingPolicy` 只是因为“上游当天没有退出目标”而允许旧仓续持，`override_reason` 应读作 `trading_policy_hold_carry_forward_without_exit_signal`，不要误读成账户层主动看多加仓。
     - 若账户总暴露已经吃紧，而当天又有明确的新 raw 目标，missing-signal carry-forward 必须先给这些显式目标让路，不能长期占着仓位把新目标挤掉；人话：旧仓续持只是兼容桥，不是比当天新计划更高优先级。
     - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此系统按旧仓兼容桥暂时续持”的旧仓名单。
     - 若 `TradingPolicy` 是因为账户总仓位超过正式上限而裁剪目标，`override_reason` 应读作 `trading_policy_target_gross_exposure_cap`；人话：这是总暴露硬上限，不是账户层重新判断哪只票更看好。
     - 自 `2026-06-10` 起，`TradingPolicy` 的买入换手预算不再直接改写正式 `target_position`；应优先看 `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` 和 `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`。人话：这是账户层记录“今天若按旧预算推进会受限”，但正式 target owner 仍是 RAW。
     - 若 `TradingPolicy` 是因为当日卖出换手预算不够而压缩执行，`override_reason` 仍读作 `trading_policy_turnover_sell_budget_cap`；人话：这是今天普通减仓推进额度不够，不是上游方向判断被推翻。
+    - `turnover_sell_budget_behavior_boundary` 当前应读成“普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce”；显式退出和止损强卖必须绕过这条预算。人话：账户层可以让普通减仓慢一点，但不能把明确要卖掉的票继续拖着不卖。
     - 若上游已经明确给出退出语义（`signal_action=sell` 或持仓票 `target_position=0`），这类显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`，不得再被普通 `max_daily_turnover_sell` 预算按比例压缩；人话：账户层可以慢别的普通减仓，但不能把“今天明确要退出”的票又拖成半退出。
     - 若 `TradingPolicy` 最终真的改了目标仓位，最终 `override_reason` 也必须由 `TradingPolicy` 自己改写成对应正式原因码，不能继续沿用上游旧原因；人话：最后是谁改了仓位，页面上就该显示谁的原因。
     - 自 `2026-06-04` 起，新计划不再新写 generic `trading_policy_target_reduced / trading_policy_target_raised`；若仍出现 `trading_policy_reason_unclassified_reduced / trading_policy_reason_unclassified_raised`，应直接视为正式原因码漏分类并优先审计，而不是当成正常业务原因。人话：正式层现在要把“为什么改仓位”说清楚，不能再用笼统的“上调/下调”糊过去。

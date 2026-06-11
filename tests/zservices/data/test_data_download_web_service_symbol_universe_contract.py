@@ -381,7 +381,7 @@ def test_download_single_day_converts_index_daily_snapshot_to_symbol_store(monke
     ]
 
 
-def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monkeypatch) -> None:
+def test_download_single_day_skips_retired_index_minute_30m_without_core_call(monkeypatch) -> None:
     asset_index_calls = _stub_asset_index_refresh(monkeypatch)
     raw_cov_mod = types.SimpleNamespace(
         OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
@@ -408,12 +408,14 @@ def test_download_single_day_routes_index_minute_30m_through_fixed_universe(monk
 
     assert out["status"] == "completed"
     assert asset_index_calls == ["2026-05-22"]
-    assert core.calls == [
-        (
-            "index_minute_30m_symbol",
-            ",".join(INDEX_MINUTE_30M_SYMBOLS),
-        )
+    assert out["results"] == [
+        {
+            "data_type": "index_minute_30m",
+            "status": "skipped",
+            "reason": "idx_mins_permission_unavailable_retired",
+        }
     ]
+    assert core.calls == []
 
 
 def test_download_single_day_continues_after_single_type_exception(monkeypatch) -> None:
@@ -427,15 +429,13 @@ def test_download_single_day_continues_after_single_type_exception(monkeypatch) 
     )
     monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
 
-    class _IndexMinutePermissionCore(_DummyCore):
+    class _RecordingCore(_DummyCore):
         def download_data(self, *, data_type: DataType, symbols: list[str], date_range):  # noqa: ANN003
             self.calls.append((f"{data_type.value}_symbol", ",".join(symbols)))
-            if data_type == DataType.INDEX_MINUTE_30M:
-                raise Exception("idx_mins permission denied")
             return _DummyResult()
 
     status = _RecordingStatusManager()
-    core = _IndexMinutePermissionCore()
+    core = _RecordingCore()
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
     svc.calendar = _DummyCalendar()
     svc.status_manager = status
@@ -455,19 +455,18 @@ def test_download_single_day_continues_after_single_type_exception(monkeypatch) 
         post_process_symbol=False,
     )
 
-    assert out["status"] == "failed"
-    assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+    assert out["status"] == "completed"
+    assert status.completed == [{"update_id": "task-1", "status": "completed"}]
     assert [row["data_type"] for row in out["results"]] == [
         "stock",
         "index_minute_30m",
         "stk_limit",
         "suspend",
     ]
-    assert out["results"][1]["status"] == "failed"
-    assert "idx_mins permission denied" in str(out["results"][1]["error"])
+    assert out["results"][1]["status"] == "skipped"
+    assert out["results"][1]["reason"] == "idx_mins_permission_unavailable_retired"
     assert core.calls == [
         ("stock", "20260610"),
-        ("index_minute_30m_symbol", ",".join(INDEX_MINUTE_30M_SYMBOLS)),
         ("stk_limit", "20260610"),
         ("suspend", "20260610"),
     ]

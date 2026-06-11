@@ -1,14 +1,13 @@
 """
 文件路径：tests/unit/test_tushare_download_handler_index_minute_30m.py
 文件名：test_tushare_download_handler_index_minute_30m.py
-文件职责：验证 TushareDownloadHandler 的指数30分钟 idx_mins 专项下载入口。
+文件职责：验证 TushareDownloadHandler 不再触发已退役的指数30分钟 idx_mins 接口。
 """
 
 from __future__ import annotations
 
 from typing import Any, cast
 
-import pandas as pd
 import pytest
 
 from share.types import DataType
@@ -19,17 +18,9 @@ class _DummyPro:
     def __init__(self) -> None:
         self.calls: list[dict[str, str]] = []
 
-    def idx_mins(self, **kwargs: str) -> pd.DataFrame:
+    def idx_mins(self, **kwargs: str) -> None:
         self.calls.append(kwargs)
-        return pd.DataFrame(
-            [
-                {
-                    "ts_code": kwargs["ts_code"],
-                    "trade_time": "2026-05-20 10:00:00",
-                    "close": 100.0,
-                }
-            ]
-        )
+        raise AssertionError("idx_mins must not be called after INDEX_MINUTE_30M retirement")
 
 
 class _DummyLoader:
@@ -43,7 +34,7 @@ class _DummyLoader:
         return None
 
 
-def test_index_minute_30m_download_uses_idx_mins_with_fixed_freq(
+def test_index_minute_30m_download_is_retired_before_idx_mins_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -55,19 +46,12 @@ def test_index_minute_30m_download_uses_idx_mins_with_fixed_freq(
     loader = _DummyLoader()
     handler.tushare_loader = cast(Any, loader)
 
-    df = handler.download(
-        DataType.INDEX_MINUTE_30M,
-        symbol="000300.SH",
-        start_date="2026-05-20 09:00:00",
-        end_date="2026-05-22 16:00:00",
-    )
+    with pytest.raises(RuntimeError, match="index_minute_30m_retired"):
+        handler.download(
+            DataType.INDEX_MINUTE_30M,
+            symbol="000300.SH",
+            start_date="2026-05-20 09:00:00",
+            end_date="2026-05-22 16:00:00",
+        )
 
-    assert df is not None
-    assert loader.pro.calls == [
-        {
-            "ts_code": "000300.SH",
-            "freq": "30min",
-            "start_date": "2026-05-20 09:00:00",
-            "end_date": "2026-05-22 16:00:00",
-        }
-    ]
+    assert loader.pro.calls == []

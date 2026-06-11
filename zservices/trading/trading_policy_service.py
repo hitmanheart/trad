@@ -2275,6 +2275,16 @@ def apply_trading_policy(
         "formal_target_owner": "upstream_raw_target_position",
         "today_execution_owner": "rebalance_scheduler_and_order_builder",
     }
+    out_diag["budgets"]["turnover_sell_budget_behavior_boundary"] = {
+        "status": "behavior_active",
+        "used_for_behavior": True,
+        "no_behavior_change": False,
+        "reason": "ordinary_non_forced_reduce_pacing_only",
+        "formal_target_owner": "upstream_raw_target_position",
+        "today_execution_owner": "trading_policy_before_rebalance_scheduler_handoff",
+        "forced_sell_budget_bypassed": True,
+        "behavior_scope": "ordinary_non_forced_reductions_only",
+    }
     out_diag["budgets"]["idle_cash_deployment"] = dict(cash_deployment_diag)
     out_diag["effects"]["gross_exposure_before"] = float(sum(cur_w.values()))
     out_diag["effects"]["gross_exposure_after"] = float(sum(target.values()))
@@ -2316,25 +2326,40 @@ def apply_trading_policy(
         base = dict((signals or {}).get(s2) or {})
         if not base:
             base = {"source_traders": ["policy_hold_carry_forward"]}
+        had_upstream_target_position = "target_position" in base
         original_target = float(_safe_float(base.get("target_position"), 0.0))
         adjusted_target = float(target.get(s2, 0.0))
         base["policy_original_target_position"] = float(original_target)
         base["target_position"] = float(adjusted_target)
         base["policy_applied"] = True
         base["policy_version"] = str(params.policy_version)
-        existing_scope = _safe_str(base.get("policy_scope"), "").lower()
         source_traders = [str(item).strip() for item in list(base.get("source_traders") or []) if str(item).strip()]
+        existing_scope = _safe_str(base.get("policy_scope"), "").lower()
+        existing_override_reason = _safe_str(base.get("override_reason"), "")
         current_weight = float(cur_w.get(s2, 0.0))
         signal_action = _safe_str(base.get("signal_action"), "").lower()
+        seat_action_mode = _safe_str(base.get("seat_action_mode"), "").lower()
+        upstream_explicit_non_exit_held_semantic_without_target = bool(
+            current_weight > 0.0
+            and not had_upstream_target_position
+            and (
+                signal_action in {"hold", "keep", "held_keep", "reduce", "held_reduce"}
+                or seat_action_mode in {"held_keep", "held_reduce"}
+            )
+        )
         upstream_explicit_exit = bool(
             signal_action == "sell"
-            or (current_weight > 0.0 and "target_position" in base and float(original_target) <= 0.0)
+            or (current_weight > 0.0 and had_upstream_target_position and float(original_target) <= 0.0)
         )
         missing_signal_carry_forward = "policy_hold_carry_forward" in source_traders and s2 not in signals
         policy_reason_reference_target = (
-            float(current_weight)
-            if missing_signal_carry_forward
-            else (0.0 if upstream_explicit_exit else float(original_target))
+                float(current_weight)
+                if missing_signal_carry_forward
+            else (
+                float(current_weight)
+                if upstream_explicit_non_exit_held_semantic_without_target
+                else (0.0 if upstream_explicit_exit else float(original_target))
+            )
         )
         changed_by_policy = abs(float(adjusted_target) - float(policy_reason_reference_target)) > 1e-12
         carry_forward_without_exit_signal = (
@@ -2343,10 +2368,20 @@ def apply_trading_policy(
             and abs(float(adjusted_target) - float(current_weight)) <= 1e-12
         )
         policy_event_applied = bool(changed_by_policy or carry_forward_without_exit_signal)
+        stale_trading_policy_readout_without_current_event = bool(
+            not policy_event_applied
+            and existing_scope == "global"
+            and (not existing_override_reason or existing_override_reason.startswith("trading_policy_"))
+        )
         gross_exposure_cap_reduced_target = (
             s2 in gross_exposure_capped_symbols
             and adjusted_target < float(policy_reason_reference_target) - 1e-12
         )
+        if not carry_forward_without_exit_signal:
+            base.pop("carry_forward_age_detail", None)
+        if stale_trading_policy_readout_without_current_event:
+            base.pop("policy_scope", None)
+            base.pop("override_reason", None)
         if policy_event_applied:
             base["policy_scope"] = "global"
             # If TradingPolicy rewrites the final target, the final human-readable
