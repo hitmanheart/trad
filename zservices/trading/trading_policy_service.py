@@ -1389,12 +1389,6 @@ def apply_trading_policy(
             ww = _safe_float(w, 0.0)
             if ww > 0.0:
                 cur_w[s] = float(ww)
-    position_details_by_symbol = (
-        portfolio.get("position_details")
-        if isinstance(portfolio, dict) and isinstance(portfolio.get("position_details"), dict)
-        else {}
-    )
-
     # Price snapshot for take-profit evidence.
     price_by_symbol: dict[str, float] = {}
     md = portfolio.get("market_data") if isinstance(portfolio, dict) else None
@@ -1438,27 +1432,39 @@ def apply_trading_policy(
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
 
     # Build desired target weights:
-    # - missing held rows may still carry forward, but only as a compatibility bridge;
-    # - explicit upstream exits (sell or target_position=0) must not be re-grown by account-level carry-forward;
-    # - explicit current-day raw targets keep priority under tight gross-cap pressure;
+    # - canonical upstream now owns current-holding rows explicitly, so TradingPolicy must not
+    #   synthesize missing held rows into formal plan signals;
+    # - explicit upstream exits (sell or target_position=0) must not be re-grown;
+    # - explicit held keep/reduce rows without a repeated numeric target still reference current weight;
     # - entry threshold remains diagnostics-only so formal behavior preserves upstream new-buy intent.
-    desired: dict[str, float] = dict(cur_w)
-    missing_signal_carry_forward_soft_symbols: set[str] = {str(sym) for sym in cur_w.keys()}
+    desired: dict[str, float] = {}
+    missing_signal_carry_forward_soft_symbols: set[str] = set()
     entry_threshold_candidate_reject_symbols: list[str] = []
     explicit_force_sell_symbols: set[str] = set()
     for sym, meta in (signals or {}).items():
         s = _safe_str(sym)
         if not s:
             continue
-        missing_signal_carry_forward_soft_symbols.discard(str(s))
         row = meta if isinstance(meta, dict) else {}
         raw_tp = _safe_float((row or {}).get("target_position"), 0.0)
         signal_action = _safe_str((row or {}).get("signal_action"), "").lower()
+        seat_action_mode = _safe_str((row or {}).get("seat_action_mode"), "").lower()
         is_held = s in cur_w and cur_w.get(s, 0.0) > 0.0
         explicit_target_zero = bool("target_position" in row and raw_tp <= 0.0)
+        explicit_held_reference_target = bool(
+            is_held
+            and "target_position" not in row
+            and (
+                signal_action in {"hold", "keep", "held_keep", "reduce", "held_reduce"}
+                or seat_action_mode in {"held_keep", "held_reduce"}
+            )
+        )
         if signal_action == "sell" or (is_held and explicit_target_zero):
             desired[s] = 0.0
             explicit_force_sell_symbols.add(str(s))
+            continue
+        if explicit_held_reference_target:
+            desired[s] = float(cur_w.get(s, 0.0))
             continue
         if raw_tp <= 0.0:
             continue
@@ -2057,7 +2063,7 @@ def apply_trading_policy(
         dict(desired),
         current_weights=dict(cur_w),
         cap=float(target_exposure),
-        carry_forward_soft_symbols=set(missing_signal_carry_forward_soft_symbols),
+        carry_forward_soft_symbols=set(),
     )
     gross_exposure_capped_symbols: set[str] = {
         str(sym)
@@ -2319,13 +2325,13 @@ def apply_trading_policy(
 
     # Emit adjusted signals for all relevant symbols.
     out_signals: dict[str, dict[str, Any]] = {}
-    for sym in sorted(set(target.keys()) | set(cur_w.keys()) | set(signals.keys())):
+    for sym in sorted(set(target.keys()) | set(signals.keys())):
         s2 = _safe_str(sym)
         if not s2:
             continue
         base = dict((signals or {}).get(s2) or {})
         if not base:
-            base = {"source_traders": ["policy_hold_carry_forward"]}
+            continue
         had_upstream_target_position = "target_position" in base
         original_target = float(_safe_float(base.get("target_position"), 0.0))
         adjusted_target = float(target.get(s2, 0.0))
@@ -2351,23 +2357,14 @@ def apply_trading_policy(
             signal_action == "sell"
             or (current_weight > 0.0 and had_upstream_target_position and float(original_target) <= 0.0)
         )
-        missing_signal_carry_forward = "policy_hold_carry_forward" in source_traders and s2 not in signals
         policy_reason_reference_target = (
-                float(current_weight)
-                if missing_signal_carry_forward
-            else (
-                float(current_weight)
-                if upstream_explicit_non_exit_held_semantic_without_target
-                else (0.0 if upstream_explicit_exit else float(original_target))
-            )
+            float(current_weight)
+            if upstream_explicit_non_exit_held_semantic_without_target
+            else (0.0 if upstream_explicit_exit else float(original_target))
         )
         changed_by_policy = abs(float(adjusted_target) - float(policy_reason_reference_target)) > 1e-12
-        carry_forward_without_exit_signal = (
-            missing_signal_carry_forward
-            and adjusted_target > 0.0
-            and abs(float(adjusted_target) - float(current_weight)) <= 1e-12
-        )
-        policy_event_applied = bool(changed_by_policy or carry_forward_without_exit_signal)
+        carry_forward_without_exit_signal = False
+        policy_event_applied = bool(changed_by_policy)
         stale_trading_policy_readout_without_current_event = bool(
             not policy_event_applied
             and existing_scope == "global"
@@ -2387,22 +2384,7 @@ def apply_trading_policy(
             # If TradingPolicy rewrites the final target, the final human-readable
             # reason must also come from TradingPolicy itself instead of inheriting
             # a stale upstream/global reason from an earlier stage.
-            if carry_forward_without_exit_signal:
-                base["override_reason"] = "trading_policy_hold_carry_forward_without_exit_signal"
-                carry_forward_without_exit_signal_symbols.add(str(s2))
-                carry_forward_age_detail = _build_carry_forward_age_detail(
-                    as_of_date=str(as_of_date),
-                    symbol=str(s2),
-                    position_detail=(
-                        position_details_by_symbol.get(str(s2))
-                        if isinstance(position_details_by_symbol.get(str(s2)), dict)
-                        else dict(base)
-                    ),
-                )
-                carry_forward_age_details.append(dict(carry_forward_age_detail))
-                if str(carry_forward_age_detail.get("status") or "") == "ok":
-                    base["carry_forward_age_detail"] = dict(carry_forward_age_detail)
-            elif s2 in stop_loss_applied_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
+            if s2 in stop_loss_applied_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
                 base["override_reason"] = "trading_policy_stop_loss_enforced"
             elif s2 in max_position_capped_symbols and adjusted_target < float(policy_reason_reference_target) - 1e-12:
                 base["override_reason"] = "trading_policy_max_position_size_cap"

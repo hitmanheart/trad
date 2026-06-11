@@ -325,6 +325,8 @@ def test_project_contracts_lock_trading_policy_explicit_exit_owner_boundary() ->
         "TradingPolicy explicit-exit boundary",
         "TradingPolicy explicit-exit owner/readout boundary",
         "TradingPolicy explicit-held-semantic owner/readout boundary",
+        "TradingPolicy current-holdings completeness boundary",
+        "TradingPolicy legacy carry-forward history boundary",
         "TradingPolicy no-signals apply boundary",
         "TradingPolicy forced-sell priority boundary",
         "must not be proportionally scaled down by the regular `max_daily_turnover_sell` budget",
@@ -335,6 +337,8 @@ def test_project_contracts_lock_trading_policy_explicit_exit_owner_boundary() ->
         "seat_action_mode=held_keep",
         "signal_action=hold/keep/reduce",
         "seat_action_mode=held_keep/held_reduce",
+        "upstream should emit an explicit same-day row for every current holding",
+        "must not synthesize a new `policy_hold_carry_forward` owner row",
         "TradingPolicy stale-readout cleanup boundary",
         "override_reason=trading_policy_*",
         "carry_forward_age_detail",
@@ -387,8 +391,8 @@ def test_readme_and_contracts_lock_idle_cash_deployment_as_budget_only_boundary(
         "不会把“无新信号”误读成账户层主动清仓",
         "显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`",
         "`turnover_sell_budget_behavior_boundary` 当前应读成“普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce”",
-        "missing-signal carry-forward 必须先给这些显式目标让路",
-        "旧仓续持只是兼容桥，不是比当天新计划更高优先级",
+        "当前 canonical `default/team` 路径里，若某只当前持仓票没有出现在 upstream 当日 signals",
+        "不再由 `TradingPolicy` 自动补写 `policy_hold_carry_forward / trading_policy_hold_carry_forward_without_exit_signal`",
     ]
     contract_snippets = [
         "它当前只允许放松当日买入换手，不得新增股票、不得提高单票 `target_position`、不得抬高 `target_gross_exposure_after_policy_cash`",
@@ -396,9 +400,9 @@ def test_readme_and_contracts_lock_idle_cash_deployment_as_budget_only_boundary(
         "TradingPolicy no-signals apply boundary",
         "diagnostics.trading_policy.budgets.turnover_sell_budget_behavior_boundary",
         "slows ordinary non-forced reductions",
-        "TradingPolicy carry-forward priority boundary",
-        "missing-signal carry-forward is a soft compatibility bridge, not a higher-priority target owner",
-        "carry-forward holdings must yield room before those explicit targets are silently squeezed out",
+        "TradingPolicy current-holdings completeness boundary",
+        "must not synthesize a new `policy_hold_carry_forward` owner row",
+        "TradingPolicy legacy carry-forward history boundary",
     ]
     for snippet in readme_snippets:
         assert snippet in readme
@@ -509,7 +513,6 @@ def test_trading_policy_formal_override_reason_inventory_stays_within_light_form
     source = Path("zservices/trading/trading_policy_service.py").read_text(encoding="utf-8")
 
     required_reason_assignments = [
-        'base["override_reason"] = "trading_policy_hold_carry_forward_without_exit_signal"',
         'base["override_reason"] = "trading_policy_stop_loss_enforced"',
         'base["override_reason"] = "trading_policy_max_position_size_cap"',
         'base["override_reason"] = "trading_policy_target_gross_exposure_cap"',

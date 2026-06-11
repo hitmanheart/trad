@@ -42,7 +42,7 @@
 ## 4. 当前 Bayes 常见降级原因
 
 - **原因 1：样本被污染**
-  - `default` 计划里会混入 `policy_hold_carry_forward` 这类“政策续持、但没有 score”的记录。
+  - 历史 `default` 计划里会混入 `policy_hold_carry_forward` 这类“政策续持、但没有 score”的记录；当前 canonical 新计划已不再继续生产这类行。
   - 这类记录不是模型打分，不该拿来做 `score -> return` 校准。
 - **原因 2：governed-safe 周窗不够**
   - 只靠最近少量 `offline_eval_history`，很容易不够 `governed` 口径。

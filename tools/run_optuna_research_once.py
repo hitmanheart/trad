@@ -778,6 +778,48 @@ def _resolve_formal_quality_guard(
     }
 
 
+def _resolve_formal_after_fee_hard_prune(
+    quality_metrics: dict[str, Any],
+    *,
+    objective_mode: str,
+    secondary_acceptance_mode: str,
+) -> dict[str, Any]:
+    normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
+    normalized_secondary_mode = (
+        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+    )
+    if (
+        normalized_objective_mode != "formal_gate_margin_hold_quality_v3"
+        or normalized_secondary_mode != "formal_quality_guard_v2"
+    ):
+        return {}
+    profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+    if profitability_after_fee is None:
+        return {}
+    prune_floor = max(
+        float(_FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR),
+        float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR),
+    )
+    if profitability_after_fee >= prune_floor:
+        return {}
+    return {
+        "accepted": False,
+        "status": "profitability_after_fee_hard_pruned",
+        "reason": "profitability_after_fee_hard_pruned",
+        "trigger_metric": "profitability_after_fee",
+        "objective_mode": normalized_objective_mode,
+        "secondary_acceptance_mode": normalized_secondary_mode,
+        "observed": {
+            "profitability_after_fee": profitability_after_fee,
+            "profitability_after_fee_source": str(quality_metrics.get("profitability_after_fee_source") or ""),
+        },
+        "thresholds": {
+            "profitability_after_fee_min": float(prune_floor),
+        },
+    }
+
+
 def _compute_execution_friction_penalty(
     eval_metrics: dict[str, Any],
     *,
@@ -905,6 +947,10 @@ def _extract_objective_snapshot(
     challenger_summary = _resolve_rl_optuna_compare_summary(compare)
     holding_alignment = _resolve_holding_alignment(challenger_summary, trader_type=str(trader_type))
     eval_metrics = (result.get("metrics") or {}).get("eval") if isinstance((result.get("metrics") or {}).get("eval"), dict) else {}
+    quality_metrics = _resolve_formal_quality_metrics(
+        dict(challenger_summary or {}),
+        dict(eval_metrics or {}),
+    )
     normalized_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
     objective_value: Any = None
     objective_source = ""
@@ -1004,10 +1050,6 @@ def _extract_objective_snapshot(
             list(model_gate_breakdown.get("hard_failures") or [])
             if isinstance(model_gate_breakdown.get("hard_failures"), list)
             else []
-        )
-        quality_metrics = _resolve_formal_quality_metrics(
-            dict(challenger_summary or {}),
-            dict(eval_metrics or {}),
         )
         if normalized_mode == "formal_gate_margin_hold_quality_v2":
             friction_penalty, friction_components = _compute_execution_friction_penalty(
@@ -1188,10 +1230,12 @@ def _extract_objective_snapshot(
         secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
         holding_alignment=dict(holding_alignment),
         drawdown_guard=dict(drawdown_guard),
-        quality_metrics=_resolve_formal_quality_metrics(
-            dict(challenger_summary or {}),
-            dict(eval_metrics or {}),
-        ),
+        quality_metrics=dict(quality_metrics),
+    )
+    hard_prune = _resolve_formal_after_fee_hard_prune(
+        dict(quality_metrics),
+        objective_mode=str(normalized_mode),
+        secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
     )
     return {
         "objective_value": float(objective_value),
@@ -1209,6 +1253,7 @@ def _extract_objective_snapshot(
         "holding_alignment": holding_alignment,
         "drawdown_guard": drawdown_guard,
         "secondary_acceptance": secondary_acceptance,
+        "hard_prune": hard_prune,
         "objective_components": dict(objective_components),
     }
 
@@ -1440,6 +1485,16 @@ def run_optuna_research_once(
             "objective_components": dict(snapshot.get("objective_components") or {}),
             "runtime_dir": _normalize_path(trial_runtime_root),
         }
+        hard_prune = snapshot.get("hard_prune") if isinstance(snapshot.get("hard_prune"), dict) else {}
+        if hard_prune:
+            trial_record["status"] = "pruned"
+            trial_record["hard_prune"] = dict(hard_prune)
+            trial_record["prune_reason"] = str(hard_prune.get("reason") or "profitability_after_fee_hard_pruned")
+            trial_records.append(trial_record)
+            trial_pruned_exc = getattr(getattr(optuna, "exceptions", None), "TrialPruned", None)
+            if trial_pruned_exc is None:
+                raise RuntimeError("optuna_trial_pruned_unavailable")
+            raise trial_pruned_exc(str(trial_record["prune_reason"]))
         trial_records.append(trial_record)
         return float(snapshot["objective_value"])
 
@@ -1469,6 +1524,7 @@ def run_optuna_research_once(
 
     completed_trials = [item for item in trial_records if str(item.get("status") or "") == "completed"]
     failed_trials = [item for item in trial_records if str(item.get("status") or "") == "failed"]
+    pruned_trials = [item for item in trial_records if str(item.get("status") or "") == "pruned"]
     accepted_trials = [
         item
         for item in completed_trials
@@ -1482,8 +1538,8 @@ def run_optuna_research_once(
         best_trial_record = max(accepted_trials, key=lambda item: float(item.get("objective_value") or float("-inf")))
         best_trial_selection_reason = "secondary_acceptance_preferred"
     else:
-        best_trial_record = (
-            max(
+        if completed_trials:
+            best_trial_record = max(
                 completed_trials,
                 key=lambda item: (
                     float(_secondary_acceptance_proxy_score(item)),
@@ -1491,21 +1547,21 @@ def run_optuna_research_once(
                     -int(item.get("trial_number") or 0),
                 ),
             )
-            if completed_trials
-            else None
-        )
-        best_trial_selection_reason = (
-            "secondary_proxy_preferred_no_full_pass"
-            if best_trial_record and best_objective_trial_record and best_trial_record != best_objective_trial_record
-            else "objective_only_no_secondary_acceptance_pass"
-        )
+            best_trial_selection_reason = (
+                "secondary_proxy_preferred_no_full_pass"
+                if best_trial_record and best_objective_trial_record and best_trial_record != best_objective_trial_record
+                else "objective_only_no_secondary_acceptance_pass"
+            )
+        else:
+            best_trial_record = None
+            best_trial_selection_reason = "no_completed_trials"
 
     summary = {
         "schema_version": _MANIFEST_VERSION,
         "status": (
             abort_status
             if caught_abort is not None
-            else ("completed" if completed_trials else "failed")
+            else ("completed" if completed_trials or pruned_trials else "failed")
         ),
         "generated_at_utc": _utc_now_iso(),
         "study_id": str(study_id),
@@ -1530,6 +1586,7 @@ def run_optuna_research_once(
         "symbols": list(symbols),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
+        "pruned_trial_count": int(len(pruned_trials)),
         "best_trial": dict(best_trial_record or {}),
         "best_objective_trial": dict(best_objective_trial_record or {}),
         "best_trial_selection_reason": str(best_trial_selection_reason),
@@ -1585,6 +1642,7 @@ def run_optuna_research_once(
         "trial_count": int(len(trial_records)),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
+        "pruned_trial_count": int(len(pruned_trials)),
         "study_storage_path": _normalize_path(storage_path),
         "summary_path": _normalize_path(summary_path),
         "trials_path": _normalize_path(trials_path),

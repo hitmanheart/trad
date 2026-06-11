@@ -722,6 +722,18 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
 
     monkeypatch.setattr(tpg, "_get_unified_data_manager", lambda: object())
     monkeypatch.setattr(tpg, "_try_load_local_ohlcv", lambda **kwargs: df)
+    monkeypatch.setattr(
+        tpg,
+        "_load_trader_weights_from_offline_eval",
+        lambda **kwargs: (
+            {"stable": 0.5, "trend": 0.5},
+            {
+                "mode": "equal_weight",
+                "reason": "offline_eval_missing",
+                "weights": {"stable": 0.5, "trend": 0.5},
+            },
+        ),
+    )
     def _fake_rl_serving(**kwargs):  # noqa: ANN001
         trader_type = str(kwargs.get("trader_type") or "")
         if trader_type == "stable":

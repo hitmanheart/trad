@@ -1284,14 +1284,19 @@ def _ensure_team_local_intent_for_owner_action(
     target_position: float,
 ) -> None:
     action_name = str(action or "").strip().lower()
-    if action_name not in {"sell", "reduce"}:
+    if action_name not in {"sell", "reduce", "hold", "keep"}:
         return
     source = f"team_{action_name}_owner_signal_compat_v1"
     if target.get("local_intended_target_position_before_position_sizing") is None:
         target["local_intended_target_position_before_position_sizing"] = float(target_position)
         target["local_intended_target_position_source"] = source
     if not str(target.get("local_action_intent_before_h3_team_gate_orders") or "").strip():
-        target["local_action_intent_before_h3_team_gate_orders"] = "exit" if action_name == "sell" else "reduce"
+        if action_name == "sell":
+            target["local_action_intent_before_h3_team_gate_orders"] = "exit"
+        elif action_name == "reduce":
+            target["local_action_intent_before_h3_team_gate_orders"] = "reduce"
+        else:
+            target["local_action_intent_before_h3_team_gate_orders"] = "keep"
         target["local_action_intent_source"] = source
 
 
@@ -1448,11 +1453,14 @@ def _build_team_signals_from_trader_models(
     sell_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
     reduce_contribs: dict[str, list[tuple[str, float, float]]] = {}
     reduce_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    keep_contribs: dict[str, list[tuple[str, float, float]]] = {}
+    keep_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
     for tr, sigs in per_trader_signals.items():
         tw = float(weights_by_trader.get(tr, 1.0))
         for sym, sig in (sigs or {}).items():
             row = sig if isinstance(sig, dict) else {}
             action = str(row.get("signal_action") or "").strip().lower()
+            seat_action_mode = str(row.get("seat_action_mode") or "").strip().lower()
             rs = _resolve_team_behavior_strength(row)
             if action in {"sell", "reduce"}:
                 sell_score = float(max(0.0, rs))
@@ -1469,12 +1477,31 @@ def _build_team_signals_from_trader_models(
                         reduce_contribs.setdefault(str(sym), []).append((str(tr), float(sell_score), tw))
                         reduce_meta_by_symbol.setdefault(str(sym), []).append(dict(row))
                 continue
+            if (action in {"hold", "keep"} or seat_action_mode == "held_keep") and (
+                bool(row.get("has_position")) or seat_action_mode == "held_keep"
+            ):
+                keep_score = float(max(0.0, rs))
+                if keep_score <= 0.0:
+                    try:
+                        keep_score = float(max(0.0, float(row.get("confidence") or 0.0)))
+                    except (TypeError, ValueError, OverflowError):
+                        keep_score = 0.0
+                if keep_score <= 0.0:
+                    keep_score = 1e-9
+                keep_contribs.setdefault(str(sym), []).append((str(tr), float(keep_score), tw))
+                keep_meta_by_symbol.setdefault(str(sym), []).append(dict(row))
+                continue
             if rs <= 0.0:
                 continue
             contribs.setdefault(str(sym), []).append((str(tr), rs, tw))
 
     forced_sell_symbols = {str(sym) for sym, items in sell_contribs.items() if items}
     reduce_symbols = {str(sym) for sym, items in reduce_contribs.items() if items and str(sym) not in forced_sell_symbols}
+    keep_symbols = {
+        str(sym)
+        for sym, items in keep_contribs.items()
+        if items and str(sym) not in forced_sell_symbols and str(sym) not in reduce_symbols
+    }
 
     ranked: list[tuple[str, float, int, float]] = []
     for sym, items in contribs.items():
@@ -1488,7 +1515,7 @@ def _build_team_signals_from_trader_models(
     ranked.sort(key=lambda x: (x[1], x[2], x[3]), reverse=True)
     cap = int(max(0, cfg.max_orders_per_trader))
     chosen = [sym for sym, _mx, _cnt, _sum in ranked[:cap] if sym]
-    if not chosen and not forced_sell_symbols and not reduce_symbols:
+    if not chosen and not forced_sell_symbols and not reduce_symbols and not keep_symbols:
         return {}, {
             "reason": "no_team_candidates_after_ranking",
             "per_trader": per_trader_diag,
@@ -1511,7 +1538,7 @@ def _build_team_signals_from_trader_models(
         weights_by_symbol[str(sym)] = float(ss)
 
     total_w = float(sum(weights_by_symbol.values()))
-    if total_w <= 0.0 and not forced_sell_symbols and not reduce_symbols:
+    if total_w <= 0.0 and not forced_sell_symbols and not reduce_symbols and not keep_symbols:
         return {}, {
             "reason": "no_positive_scores",
             "per_trader": per_trader_diag,
@@ -1634,6 +1661,84 @@ def _build_team_signals_from_trader_models(
             target_position=float(min(reduce_targets)),
         )
 
+    for sym in sorted(keep_symbols):
+        items = keep_contribs.get(str(sym)) or []
+        if not items:
+            continue
+        src = [t for t, _sc, _tw in items]
+        score_by_trader = {t: float(sc) for t, sc, _tw in items}
+        trader_weights_used = {t: float(tw) for t, _sc, tw in items}
+        conf_by_trader: dict[str, float] = {}
+        meta_list = keep_meta_by_symbol.get(str(sym)) or []
+        for t, _sc, _tw in items:
+            meta = next(
+                (
+                    row
+                    for row in meta_list
+                    if str(row.get("owner_trader") or "") == str(t)
+                    or str(t) in [str(x) for x in (row.get("source_traders") or [])]
+                ),
+                {},
+            )
+            try:
+                conf = _resolve_team_policy_entry_score(meta or {})
+            except (TypeError, ValueError, OverflowError):
+                conf = 0.0
+            conf_by_trader[str(t)] = float(conf)
+        owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
+        owner_meta = ((per_trader_signals.get(str(owner_trader)) or {}).get(str(sym)) or {}) if owner_trader else {}
+        if not isinstance(owner_meta, dict) or not owner_meta:
+            owner_meta = meta_list[0] if meta_list else {}
+        try:
+            owner_target_position = float(owner_meta.get("target_position") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            owner_target_position = 0.0
+        if owner_target_position <= 0.0:
+            try:
+                owner_target_position = float(owner_meta.get("current_position") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                owner_target_position = 0.0
+        signals[str(sym)] = {
+            "target_position": float(max(0.0, owner_target_position)),
+            "signal_strength": float(max(conf_by_trader.values())) if conf_by_trader else 0.0,
+            "confidence": float(max(conf_by_trader.values())) if conf_by_trader else 0.0,
+            "policy_entry_score": float(max(conf_by_trader.values())) if conf_by_trader else 0.0,
+            "policy_entry_score_source": "team_hold_confidence",
+            "policy_entry_score_by_trader": dict(conf_by_trader),
+            "source_traders": src,
+            "owner_trader": str(owner_trader) if owner_trader else None,
+            "seat_id": str(owner_trader) if owner_trader else None,
+            "supporting_traders": list(supporting_traders),
+            "team_score": float(
+                max([float(max(0.0, sc) * tw) for _t, sc, tw in items]) if items else 0.0
+            ),
+            "score_by_trader": score_by_trader,
+            "trader_weights": trader_weights_used,
+            "rank_reason": "team_hold(owner_hold_signal_preserved)",
+            "signal_action": "hold",
+            "sellable_shares": float((owner_meta or {}).get("sellable_shares") or 0.0),
+            "locked_shares_today": float((owner_meta or {}).get("locked_shares_today") or 0.0),
+            "avg_cost": float((owner_meta or {}).get("avg_cost") or 0.0),
+            "has_position": bool((owner_meta or {}).get("has_position")),
+            "reasoning": str((owner_meta or {}).get("reasoning") or "") or None,
+        }
+        if owner_meta.get("selection_score") is not None:
+            signals[str(sym)]["selection_score"] = float(owner_meta.get("selection_score") or 0.0)
+        if owner_meta.get("selection_score_raw") is not None:
+            signals[str(sym)]["selection_score_raw"] = float(owner_meta.get("selection_score_raw") or 0.0)
+        if owner_meta.get("effective_selection_score") is not None:
+            signals[str(sym)]["effective_selection_score"] = float(owner_meta.get("effective_selection_score") or 0.0)
+        if str(owner_meta.get("seat_action_mode") or "").strip():
+            signals[str(sym)]["seat_action_mode"] = str(owner_meta.get("seat_action_mode") or "").strip()
+        if owner_meta.get("seat_state_applied") is not None:
+            signals[str(sym)]["seat_state_applied"] = bool(owner_meta.get("seat_state_applied"))
+        _copy_rl_owner_metadata(target=signals[str(sym)], source=owner_meta)
+        _ensure_team_local_intent_for_owner_action(
+            target=signals[str(sym)],
+            action="hold",
+            target_position=float(max(0.0, owner_target_position)),
+        )
+
     for sym in chosen:
         w = float(weights_by_symbol.get(str(sym), 0.0))
         weight = float(w) / total_w if total_w > 0 else 0.0
@@ -1729,8 +1834,8 @@ def _build_team_signals_from_trader_models(
         "position_budget": dict(alloc_diag),
         # Facts-only: explain "why we listened to whom" for today's chosen symbols.
         "team_contributions": _compute_team_contribution_summary(
-            contribs={**contribs, **sell_contribs},
-            chosen=list(dict.fromkeys([*sorted(forced_sell_symbols), *chosen])),
+            contribs={**contribs, **sell_contribs, **keep_contribs},
+            chosen=list(dict.fromkeys([*sorted(forced_sell_symbols), *sorted(keep_symbols), *chosen])),
             weights_by_trader=weights_by_trader,
         ),
         "seat_ownership_summary": _build_seat_ownership_summary(signals=signals),

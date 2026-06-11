@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from zui.pages.trading_plan_page import (
+    _build_final_plan_summary_rows,
     _build_d1_observation_contract_brief,
     _build_explicit_sell_readout,
     _build_learned_fields_verify_readout,
@@ -180,6 +181,27 @@ def test_build_order_policy_scope_readout_humanizes_new_trading_policy_override_
     assert int(human.get("账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位") or 0) == 1
     assert int(human.get("今日买入预算不够，系统按买入换手上限下调了目标仓位") or 0) == 1
     assert int(human.get("今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏") or 0) == 1
+
+
+def test_build_final_plan_summary_rows_keeps_explicit_hold_signal_visible() -> None:
+    rows = _build_final_plan_summary_rows(
+        {
+            "signals": [
+                {
+                    "symbol": "000001.SZ",
+                    "owner_trader": "stable",
+                    "signal_action": "hold",
+                    "target_position": 0.2,
+                }
+            ],
+            "trading_plan": {"orders": []},
+        }
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["symbol"] == "000001.SZ"
+    assert rows[0]["owner_trader"] == "stable"
+    assert rows[0]["action"] == "持有"
 
 
 

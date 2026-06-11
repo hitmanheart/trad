@@ -245,6 +245,7 @@ def build_trader_signals_from_rl_serving(
     )
 
     sells: list[dict[str, Any]] = []
+    held_keeps: list[dict[str, Any]] = []
     held_buys: list[dict[str, Any]] = []
     new_buys: list[dict[str, Any]] = []
     for row in rows:
@@ -254,6 +255,8 @@ def build_trader_signals_from_rl_serving(
         has_position = bool(row.get("has_position"))
         if action_hint in {"sell", "reduce"}:
             sells.append(dict(row))
+        elif action_hint in {"hold", "keep"} and has_position:
+            held_keeps.append(dict(row))
         elif action_hint == "buy" and has_position:
             held_buys.append(dict(row))
         elif action_hint == "buy":
@@ -269,7 +272,7 @@ def build_trader_signals_from_rl_serving(
     buy_cap = int(max(0, int(getattr(cfg, "max_orders_per_trader", 0))))
     if buy_cap > 0:
         new_buys = list(new_buys[:buy_cap])
-    selected_rows = list(sells) + list(held_buys) + list(new_buys)
+    selected_rows = list(sells) + list(held_keeps) + list(held_buys) + list(new_buys)
 
     signals: dict[str, dict[str, Any]] = {}
     learning_intent_candidate_samples: dict[str, dict[str, Any]] = {}
@@ -283,6 +286,8 @@ def build_trader_signals_from_rl_serving(
         signal_action = "buy"
         if action_hint in {"sell", "reduce"}:
             signal_action = "reduce" if rl_intended_target_position > 0.0 else "sell"
+        elif action_hint in {"hold", "keep"}:
+            signal_action = "hold"
         policy_entry_score = _compute_policy_entry_score(row)
         selection_score_raw = (
             float(original_selection_scores_raw.get(sym, 0.0) or 0.0)

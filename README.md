@@ -1095,13 +1095,12 @@
     - `diagnostics.rebalance_scheduler.per_symbol[*].scheduled_delta_today`（今日实际推进多少）
     - 若请求 enforce 但未生效：必须在 `diagnostics.degradation_events` 里看到原因（避免“悄悄降级你不知情”）
     - 持仓卖出必须来自显式卖出/减仓目标（如 `signal_action=sell` 或 `target_position=0`），不能只因为新买入计划出现就自动卖出未入选持仓。
-    - `TradingPolicy` 不得把这类显式 `target_position=0` 又续持回正仓位；账户层允许 carry-forward 的仅限“上游当天没有给出退出目标”的旧持仓。
+    - `TradingPolicy` 不得把这类显式 `target_position=0` 又续持回正仓位；当前 canonical `default/team` 路径要求 upstream 对所有当前持仓票都显式出行，不再依赖账户层补 missing-signal 旧仓兼容桥。
     - 若上游已经显式给出退出语义（例如 `signal_action=sell`），即使同一行还残留旧的正仓 `target_position` 元数据，只要最终卖到 `0` 仍完全是在执行上游退出，`TradingPolicy` 也不应强行改成自己的 `policy_scope=global / override_reason`；人话：显式退出优先看“退出语义”，不要被同行旧 target 残值误导成账户层自己下的判断。
     - 若上游已经显式给出持仓语义（例如持仓票 `signal_action=hold/keep/reduce`、`seat_action_mode=held_keep/held_reduce`），但该行没有再重复写 `target_position`，`TradingPolicy` 也不应把这类 held/reduce 语义误记成自己的 `global override_reason`；人话：上游明确说“继续拿着/准备减一点”，不等于账户层把仓位又抬回来了。
     - 若当天 `TradingPolicy` 实际没有改单，但行里残留了旧的 `policy_scope=global / override_reason=trading_policy_*` 或旧 `carry_forward_age_detail`，这些旧留痕应被清掉；人话：今天没发生账户层改单，就不能继续背昨天那张“global 改单”的锅。
-    - 若 `TradingPolicy` 只是因为“上游当天没有退出目标”而允许旧仓续持，`override_reason` 应读作 `trading_policy_hold_carry_forward_without_exit_signal`，不要误读成账户层主动看多加仓。
-    - 若账户总暴露已经吃紧，而当天又有明确的新 raw 目标，missing-signal carry-forward 必须先给这些显式目标让路，不能长期占着仓位把新目标挤掉；人话：旧仓续持只是兼容桥，不是比当天新计划更高优先级。
-    - 若要判断这类旧仓续持具体发生在哪些股票，优先看 `diagnostics.trading_policy.effects.carry_forward_without_exit_signal_symbols`；人话：这张表列的是“今天没有收到退出信号，因此系统按旧仓兼容桥暂时续持”的旧仓名单。
+    - 当前 canonical `default/team` 路径里，若某只当前持仓票没有出现在 upstream 当日 signals，应优先视为 upstream 漏行并修 upstream，不再由 `TradingPolicy` 自动补写 `policy_hold_carry_forward / trading_policy_hold_carry_forward_without_exit_signal`。人话：正式主链现在要求“持仓票每天显式出行”，不再靠账户层偷偷补一行。
+    - 历史计划文件里如果仍看到 `source_traders=["policy_hold_carry_forward"]` 或 `override_reason=trading_policy_hold_carry_forward_without_exit_signal`，只按历史兼容产物理解，不再当成当前新计划的正式语义。
     - 若 `TradingPolicy` 是因为账户总仓位超过正式上限而裁剪目标，`override_reason` 应读作 `trading_policy_target_gross_exposure_cap`；人话：这是总暴露硬上限，不是账户层重新判断哪只票更看好。
     - 自 `2026-06-10` 起，`TradingPolicy` 的买入换手预算不再直接改写正式 `target_position`；应优先看 `diagnostics.trading_policy.effects.turnover_buy_budget_capped_symbols` 和 `diagnostics.trading_policy.budgets.turnover_buy_budget_behavior_boundary`。人话：这是账户层记录“今天若按旧预算推进会受限”，但正式 target owner 仍是 RAW。
     - 若 `TradingPolicy` 是因为当日卖出换手预算不够而压缩执行，`override_reason` 仍读作 `trading_policy_turnover_sell_budget_cap`；人话：这是今天普通减仓推进额度不够，不是上游方向判断被推翻。

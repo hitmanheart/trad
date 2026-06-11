@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py
 文件名：test_phaseC1_stable_reduce_signal_routing.py
-文件职责：保护 Phase C1 中 stable trader 的最小 held add / reduce 语义从 trader → trader snapshot → team/default 融合层的透传，避免加仓/减仓意图在中间层被静默抹平。
+文件职责：保护 Phase C1 中 stable trader 的最小 held keep / add / reduce 语义从 trader → trader snapshot → team/default 融合层的透传，避免持仓观察/加仓/减仓意图在中间层被静默抹平。
 """
 
 from __future__ import annotations
@@ -185,6 +185,127 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("owner_trader") or "") == "stable"
     assert "team_reduce" in str(row.get("rank_reason") or "")
+    assert str(diag.get("fallback_mode") or "") == "trader_models"
+
+
+def test_build_trader_signals_snapshot_preserves_hold_target(monkeypatch, tmp_path) -> None:
+    import zservices.trading.trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    class _DM:
+        pass
+
+    monkeypatch.chdir(tmp_path)
+
+    df = pd.DataFrame(
+        [
+            {"trade_date": "2026-01-21", "close": 10.0, "open": 10.0, "high": 10.1, "low": 9.9, "volume": 1.0},
+            {"trade_date": "2026-01-22", "close": 10.1, "open": 10.1, "high": 10.2, "low": 10.0, "volume": 1.0},
+            {"trade_date": "2026-01-23", "close": 10.2, "open": 10.2, "high": 10.3, "low": 10.1, "volume": 1.0},
+        ]
+    )
+    monkeypatch.setattr(m, "_try_load_local_ohlcv", lambda **kwargs: df)
+    _patch_rl_serving_row(
+        monkeypatch,
+        action_hint="hold",
+        target_position=0.10,
+        current_position=0.10,
+        seat_action_mode="held_keep",
+    )
+
+    seat_ledger_path = tmp_path / "runtime_data" / "seat_ledger_last.json"
+    _write_json(
+        seat_ledger_path,
+        {
+            "seats": {
+                "stable": {
+                    "positions": {
+                        "000001.SZ": {
+                            "owner_trader": "stable",
+                            "shares_total": 1000.0,
+                            "sellable_shares": 1000.0,
+                            "locked_shares_today": 0.0,
+                            "avg_cost": 10.0,
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+    sigs, diag = m._build_trader_signals_from_stock_selection_snapshot(
+        {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
+        trader_type="stable",
+        as_of_date="2026-01-23",
+        cfg=TradingPlanGenerationConfig(),
+        data_manager=_DM(),
+        history_cache={},
+        account_config={"seat_ledger": {"path": str(seat_ledger_path)}},
+    )
+
+    row = sigs["000001.SZ"]
+    assert float(row["target_position"]) == 0.10
+    assert str(row.get("signal_action") or "") == "hold"
+    assert str(row.get("seat_action_mode") or "") == "held_keep"
+    assert row.get("local_intended_target_position_before_position_sizing") is not None
+    assert str(diag.get("reason") or "") == "ok"
+
+
+def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch) -> None:
+    import zservices.trading.trading_plan_generation_service as m
+    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+    def _fake_build(snapshot, *, trader_type, **kwargs):
+        if str(trader_type) == "stable":
+            return {
+                "000001.SZ": {
+                    "target_position": 0.10,
+                    "signal_strength": 0.8,
+                    "confidence": 0.8,
+                    "policy_entry_score": 0.8,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                    "source_traders": ["stable"],
+                    "raw_strength": 0.8,
+                    "selection_score": 1.0,
+                    "selection_score_raw": 1.0,
+                    "effective_selection_score": 1.0,
+                    "signal_action": "hold",
+                    "seat_action_mode": "held_keep",
+                    "local_intended_target_position_before_position_sizing": 0.10,
+                    "local_action_intent_before_h3_team_gate_orders": "hold",
+                    "sellable_shares": 100.0,
+                    "locked_shares_today": 0.0,
+                    "avg_cost": 10.0,
+                    "has_position": True,
+                    "reasoning": "held_keep_minimal(...)",
+                }
+            }, {"reason": "ok", "candidate_count": 1}
+        return {}, {"reason": "ok", "candidate_count": 0}
+
+    monkeypatch.setattr(m, "_build_trader_signals_from_stock_selection_snapshot", _fake_build)
+    monkeypatch.setattr(
+        m,
+        "_load_trader_weights_from_offline_eval",
+        lambda **kwargs: ({"stable": 1.0}, {"status": "ok"}),
+    )
+
+    signals, diag = m._build_team_signals_from_trader_models(
+        {"stock_selection_by_trader": {"stable": {"selected_symbols": ["000001.SZ"], "scores": [1.0]}}},
+        as_of_date="2026-01-23",
+        cfg=TradingPlanGenerationConfig(enable_local_market_data_preflight=False),
+        plan_inputs=None,
+        account_config=None,
+    )
+
+    row = signals["000001.SZ"]
+    assert float(row["target_position"]) == 0.10
+    assert str(row.get("signal_action") or "") == "hold"
+    assert str(row.get("seat_action_mode") or "") == "held_keep"
+    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == 0.10
+    assert str(row.get("local_action_intent_before_h3_team_gate_orders") or "") == "hold"
+    assert str(row.get("owner_trader") or "") == "stable"
+    assert "team_hold" in str(row.get("rank_reason") or "")
     assert str(diag.get("fallback_mode") or "") == "trader_models"
 
 
