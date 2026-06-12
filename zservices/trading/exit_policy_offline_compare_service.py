@@ -5,14 +5,14 @@
 文件职责：ExitPolicy 离线对照 canonical service（facts-only）：生成两套计划（exit_policy off vs enforce），并对比离线评估指标。
 
 我们想做什么（目标）：
-- 用同一份本地 SSOT 数据，把“开/关 ExitPolicy”的收益差异数字化落盘，避免拍脑袋启用卖出逻辑。
+- 用同一份本地 SSOT 数据，把 `开/关 ExitPolicy` 的收益差异数字化落盘，避免拍脑袋启用卖出逻辑。
 
 为什么要做（贴近炒股赚钱）：
 - 卖出/减仓逻辑一旦做错，最常见的后果是：频繁折腾、手续费吃掉收益、回撤更大、甚至把盈利单卖飞。
 
 做完如何判断有没有用（验收）：
 - 报告里必须给出：回测窗口（window_start/window_end/交易日数）、扣费后收益(total_return)、最大回撤(max_drawdown)、交易次数(trade_count)，
-  以及 on-off 的差值（delta_*），并写清“ExitPolicy 生效多少只票/改了多少目标仓位”。
+  以及 on-off 的差值（delta_*），并写清 `ExitPolicy 生效多少只票/改了多少目标仓位`。
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def _ensure_calibration_asof_cached(
     max_age_days: int,
     cache: dict[str, Path],
 ) -> Path | None:
-    """Build (or reuse) a score→return calibration report as-of a given weekly window_end.
+    """Build (or reuse) a score->return calibration report as-of a given weekly window_end.
 
     Why: avoid look-ahead when replaying older windows.
     """
@@ -438,7 +438,7 @@ def _summarize_exit_effects(*, plan_off_path: Path, plan_on_path: Path) -> dict[
         "reduced_position_count": int(reduces),
         "increased_position_count": int(increases),
         "invariant_expected": "cap-down only: if ExitPolicy applied on this day, among common symbols increased_position_count should be 0",
-        # Prefer explicit flags for “ExitPolicy真改了哪些票”，避免因为计划复用/缓存导致 off/on 计划不一致而误判。
+        # Prefer explicit flags for `ExitPolicy真改了哪些票`，避免因为计划复用/缓存导致 off/on 计划不一致而误判。
         "exit_policy_flags_on_plan": _summarize_exit_policy_flags(on),
         "note": "changed_* is a raw off/on plan diff; use exit_policy_flags_on_plan as ground truth for ExitPolicy action.",
     }
@@ -649,7 +649,7 @@ def _run_one_window_end(
         "delta_trade_count": delta_trades,
     }
     reason = (
-        f"window={reason_metrics['window_start']}→{reason_metrics['window_end']}({window_td} trading_days); "
+        f"window={reason_metrics['window_start']}->{reason_metrics['window_end']}({window_td} trading_days); "
         f"delta_total_return={delta_total}; delta_max_drawdown={delta_dd}; delta_trade_count={delta_trades}"
     )
 
@@ -959,7 +959,7 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
             "rate_both_total_return_up_and_drawdown_not_worse": _rate(both_better),
         }
         reason = (
-            f"span={summary['window_ends_span']['min']}→{summary['window_ends_span']['max']}; "
+            f"span={summary['window_ends_span']['min']}->{summary['window_ends_span']['max']}; "
             f"n={summary['n_ok_or_skipped']}/{summary['n_total']}; "
             f"mean_delta_total_return={summary['mean_delta_total_return']}; "
             f"mean_delta_max_drawdown={summary['mean_delta_max_drawdown']}; "

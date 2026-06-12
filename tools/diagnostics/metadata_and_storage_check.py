@@ -4,7 +4,7 @@
 文件名：metadata_and_storage_check.py
 文件职责：
 - 冒烟验证 unified metadata SSOT（`trad_data/unified/metadata/*.meta.json`）可读取、可查询、字段形态合理
-- 输出 facts-only 的“覆盖/最新日期/文件数/存储模式”等摘要
+- 输出 facts-only 的"覆盖/最新日期/文件数/存储模式"等摘要
 
 设计约束：
 - 只读诊断；不触发下载、不访问外网、不扫描 legacy `trad_data/metadata/**`
@@ -111,7 +111,7 @@ def _print_one(mm: MetadataManager, data_type: DataType, *, sample_key: str | No
 
 def main() -> int:
     print("=" * 80)
-    print("🧪 unified metadata SSOT 冒烟检查（只读）")
+    print("[test] unified metadata SSOT 冒烟检查（只读）")
     print("=" * 80)
 
     pm = get_path_manager()
@@ -130,7 +130,7 @@ def main() -> int:
         _print_one(mm, dt, sample_key=key)
 
     print("\n" + "=" * 80)
-    print("✅ 检查完成（facts-only；不写入/不下载/不扫描 legacy）")
+    print("[ok] 检查完成（facts-only；不写入/不下载/不扫描 legacy）")
     print("=" * 80)
     return 0
 

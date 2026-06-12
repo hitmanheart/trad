@@ -318,7 +318,7 @@ def test_promotion_evidence_pauses_when_offline_eval_reads_stale_plan_inputs(tmp
 
 
 def test_backfill_evidence_is_not_sufficient_for_publish_recommendation(tmp_path: Path, monkeypatch) -> None:
-    """回填证据可用于加速积累，但不应单独触发“建议生产发布级纳入/enforce”。"""
+    """回填证据可用于加速积累，但不应单独触发 `建议生产发布级纳入/enforce`。"""
 
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
@@ -463,7 +463,7 @@ def test_profitability_gate_failure_without_exposure_only_warns(
 
 
 def test_profitability_gate_dedup_window_end(tmp_path: Path, monkeypatch) -> None:
-    """回归保护：同一 window_end 的重复离线评估不应“伪造周数”，从而错误触发 gate。"""
+    """回归保护：同一 window_end 的重复离线评估不应 `伪造周数`，从而错误触发 gate。"""
 
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 
@@ -780,9 +780,9 @@ def test_promotion_evidence_does_not_recompute_metrics_from_portfolio_history(
 ) -> None:
     """回归保护：PromotionEvidence 必须只读 offline_eval SSOT 的 metrics 字段。
 
-    即使 results 中包含 portfolio_history，也不应在此处“兜底重算 metrics”，否则会造成：
+    即使 results 中包含 portfolio_history，也不应在此处 `兜底重算 metrics`，否则会造成：
     - 指标口径漂移（与 UnifiedTrainingEvaluator / PerformanceMetrics 不一致）
-    - 晋升建议被“隐式重算”污染（难以审计/复现）
+    - 晋升建议被 `隐式重算` 污染（难以审计/复现）
     """
 
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
@@ -790,9 +790,9 @@ def test_promotion_evidence_does_not_recompute_metrics_from_portfolio_history(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
 
-    # offline_eval_last：stable/trend 的 candidate metrics 故意缺失，但塞入“看起来很赚钱”的 portfolio_history。
+    # offline_eval_last：stable/trend 的 candidate metrics 故意缺失，但塞入 `看起来很赚钱` 的 portfolio_history。
     # 如果未来有人在 PromotionEvidence 里从 portfolio_history 兜底重算 total_return，
-    # 这里就可能错误地把 governed 评为“显著优于 candidate”，从而给出 propose_enforce_governed。
+    # 这里就可能错误地把 governed 评为 `显著优于 candidate`，从而给出 propose_enforce_governed。
     offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
     _write_json(
         offline_eval_last,

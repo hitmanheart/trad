@@ -3,13 +3,13 @@
 文件路径：tools/diagnostics/shadow_quality_gate.py
 文件名：shadow_quality_gate.py
 文件职责：
-- 将 shadow/paper window replay 的产物（summary.json + offline_eval_shadow.json）固化为“可门禁/可看板”的事实口径。
+- 将 shadow/paper window replay 的产物（summary.json + offline_eval_shadow.json）固化为"可门禁/可看板"的事实口径。
 - 以 `docs/quality/shadow_baseline.json` 为 SSOT，提供 no-regression Gate：
   - 主指标：C（风险调整后收益，这里以 sharpe_ratio 为准）
   - 约束：稳定性/胜率代理（empty_plan_days + max_drawdown + daily_win_rate）
 
 设计取向（与当前阶段一致）：
-- 避免拍脑袋阈值：用“基线不回退”替代绝对门槛。
+- 避免拍脑袋阈值：用"基线不回退"替代绝对门槛。
 - 口径尽量简单、可落地、可复现；不引入外网依赖，不改业务逻辑。
 """
 
@@ -170,7 +170,7 @@ def init_baseline(*, summary_path: Path, offline_eval_path: Path, out_path: Path
     summary = _extract_shadow_summary(_read_json(summary_path))
     offline_eval = _read_json(offline_eval_path)
 
-    # 默认只固化 horizon=20 的 5 个 trader（含 default/team），与当前“C+稳定性约束”对齐。
+    # 默认只固化 horizon=20 的 5 个 trader（含 default/team），与当前"C+稳定性约束"对齐。
     required_series = [
         "stable__20",
         "trend__20",
@@ -195,7 +195,7 @@ def init_baseline(*, summary_path: Path, offline_eval_path: Path, out_path: Path
                 "offline_eval_shadow": str(offline_eval_path).replace("\\", "/"),
             },
         },
-        # 极小 epsilon：主要用于浮点误差；避免引入“拍脑袋阈值”。
+        # 极小 epsilon：主要用于浮点误差；避免引入"拍脑袋阈值"。
         "eps": {
             "metric": 1e-6,
         },

@@ -627,7 +627,7 @@ def _build_plan_inputs_default(
     if not candidates and not stock_selection_snapshot_paths:
         return None
 
-    # 关键：默认计划也允许“仅凭 snapshot paths”生成（按 SSOT 读取），以避免因 plan_inputs
+    # 关键：默认计划也允许 `仅凭 snapshot paths` 生成（按 SSOT 读取），以避免因 plan_inputs
     # 合并逻辑缺失导致 default/team 计划无法定位 snapshot。
     candidate_pool: dict[str, Any] = {"count": int(len(candidates)), "preview": candidates[:10]}
     if stock_selection_snapshot_paths:
@@ -988,7 +988,7 @@ def _infer_unique_workflow_id_for_as_of_date(
     """
     尝试在 workflow_id 缺失时，基于同一调度器实例已完成任务推断唯一 workflow_id。
 
-    约束：只在“可唯一确定”时返回，避免把多个工作流误绑定到同一 {as_of_date}。
+    约束：只在 `可唯一确定` 时返回，避免把多个工作流误绑定到同一 {as_of_date}。
     """
 
     def _collect(task_types: tuple[Any, ...]) -> list[str]:
@@ -1007,7 +1007,7 @@ def _infer_unique_workflow_id_for_as_of_date(
             out.append(str(wid))
         return dedup_keep_order(out)
 
-    # Pass-1：优先从“会携带 as_of_date 且与 A/B 对照强相关”的任务类型中推断
+    # Pass-1：优先从 `会携带 as_of_date 且与 A/B 对照强相关` 的任务类型中推断
     preferred = _collect(preferred_task_types)
     if len(preferred) == 1:
         return preferred[0]
@@ -1158,7 +1158,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
     - 不在此处直接调用 PaperTradingVenue 或下单逻辑;
     - 仅消费计划文件, 由上游 RL/Trader/选股主线逻辑负责保证计划质量;
     - 不在本任务中自行做选股或再造一套 Trader 决策逻辑, 避免在 TP-2/TP-3 层
-      形成第二条“隐形选股/决策主线”。
+      形成第二条 `隐形选股/决策主线`。
     """
     logger = scheduler.logger
     try:
@@ -1751,7 +1751,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             }
             task.metadata["trader_plan_summary"] = summary_payload
 
-            # 即便没有计划文件, 也写入 runtime 快照, 方便在内省页区分“未生成 vs 生成失败”
+            # 即便没有计划文件, 也写入 runtime 快照, 方便在内省页区分 `未生成 vs 生成失败`
             _persist_trader_plan_summary_snapshot(
                 scheduler,
                 as_of_date=as_of_date,
@@ -1869,7 +1869,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             }
             task.metadata["trader_plan_summary"] = summary
 
-            # 写入 runtime_data 快照, 让内省页可以看到“计划存在但为空”的状态
+            # 写入 runtime_data 快照, 让内省页可以看到 `计划存在但为空` 的状态
             _persist_trader_plan_summary_snapshot(
                 scheduler,
                 as_of_date=as_of_date,

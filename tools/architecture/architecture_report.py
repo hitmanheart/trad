@@ -167,7 +167,7 @@ class ArchitectureReporter:
                         # 为避免引入更多状态，这里用一个局部变量挂在闭包外部。
                         pass
 
-        # 二次扫描：处理“换行链路”模式（- a -> \n b (l.123)）
+        # 二次扫描：处理"换行链路"模式（- a -> \n b (l.123)）
         # 使用 cleaned lines 的原始顺序，避免错配。
         current_contract = None
         pending_prefix: str | None = None

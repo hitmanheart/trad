@@ -3,7 +3,7 @@
 文件路径: tools/dev/rebuild_metadata.py
 文件名: rebuild_metadata.py
 文件职责:
-- 提供“元数据重建”的稳定入口（供人/AI 使用，避免另起炉灶）；
+- 提供"元数据重建"的稳定入口（供人/AI 使用，避免另起炉灶）；
 - fix-metadata-1 B2 后：该入口只允许 unified metadata SSOT（不触发 legacy 扫盘器）。
 
 背景说明（避免误解）:
@@ -59,7 +59,7 @@ def main() -> int:
         raise FileNotFoundError(str(backfill))
 
     print("=" * 80)
-    print("🧱 元数据重建（unified metadata SSOT）")
+    print("[brick] 元数据重建（unified metadata SSOT）")
     print("=" * 80)
 
     cmd = [
@@ -92,7 +92,7 @@ def main() -> int:
             return int(r2.returncode)
 
     print("=" * 80)
-    print("✅ [rebuild_metadata] done (SSOT-only)")
+    print("[ok] [rebuild_metadata] done (SSOT-only)")
     print("=" * 80)
     return 0
 

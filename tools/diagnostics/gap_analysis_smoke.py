@@ -100,11 +100,11 @@ def test_metadata_reading() -> None:
         # 判断修复是否成功
         print("\n" + "=" * 60)
         if result.total_gaps == 0:
-            print("✅ 修复成功！缺口分析正确识别到已下载的数据")
+            print("[ok] 修复成功！缺口分析正确识别到已下载的数据")
         elif result.total_gaps < 10:
-            print("✅ 修复成功！仅有少量合理缺口（可能是最近几天的数据）")
+            print("[ok] 修复成功！仅有少量合理缺口（可能是最近几天的数据）")
         else:
-            print("⚠️ 仍有较多缺口，需要进一步调查")
+            print("[warn]️ 仍有较多缺口，需要进一步调查")
             # 检查缺口状态
             metadata_unavailable = sum(
                 1 for gap in result.gaps

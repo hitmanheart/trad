@@ -4,7 +4,7 @@
 文件名：unified_metadata_recent_consistency_check.py
 文件职责：
 - 轻量一致性校验（facts-only）：只校验最近 N 天（如 7/30 天）unified/raw 的落盘文件与 unified/metadata 的索引是否一致
-- 目标是尽早发现“数据已落盘但 meta.json 未更新”或“meta.json 指向的文件不存在”的情况
+- 目标是尽早发现"数据已落盘但 meta.json 未更新"或"meta.json 指向的文件不存在"的情况
 
 设计约束：
 - 只读诊断：不触发下载、不访问外网、不扫描 legacy `trad_data/metadata/**`
@@ -164,7 +164,7 @@ def run_recent_consistency_check(
                 if not isinstance(entry, dict):
                     missing_meta_entries.append(str(k))
                     continue
-                # downloaded=False 表示“索引存在但无落盘文件”（例如非交易日/无数据），不应要求 file_path 存在。
+                # downloaded=False 表示"索引存在但无落盘文件"（例如非交易日/无数据），不应要求 file_path 存在。
                 if entry.get("downloaded") is False:
                     continue
                 checked.append(str(k))

@@ -1,7 +1,7 @@
 """
 文件路径：tools/diagnostics/daily_workflow_smoke.py
 文件名：daily_workflow_smoke.py
-主要职责：手工冒烟验证“每日工作流DAG”的任务链创建、依赖关系与自动触发逻辑。
+主要职责：手工冒烟验证"每日工作流DAG"的任务链创建、依赖关系与自动触发逻辑。
 
 验证：
 1. 工作流任务链创建
@@ -68,11 +68,11 @@ def test_workflow_creation() -> bool:
                 logger.info(f"  - 任务ID: {start_task.task_id}")
                 logger.info(f"  - 下游任务: {start_task.dependent_tasks}")
 
-        logger.info("\n✅ 测试1通过：工作流创建成功\n")
+        logger.info("\n[ok] 测试1通过：工作流创建成功\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"❌ 测试1失败: {e}", exc_info=True)
+        logger.error(f"[fail] 测试1失败: {e}", exc_info=True)
         return False
 
 
@@ -96,16 +96,16 @@ def test_workflow_task_types() -> bool:
         for type_name in required_types:
             if hasattr(DataUpdateTaskType, type_name):
                 type_value = getattr(DataUpdateTaskType, type_name).value
-                logger.info(f"  ✅ {type_name} = '{type_value}'")
+                logger.info(f"  [ok] {type_name} = '{type_value}'")
             else:
-                logger.error(f"  ❌ 缺失: {type_name}")
+                logger.error(f"  [fail] 缺失: {type_name}")
                 return False
 
-        logger.info("\n✅ 测试2通过：所有业务任务类型已定义\n")
+        logger.info("\n[ok] 测试2通过：所有业务任务类型已定义\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"❌ 测试2失败: {e}", exc_info=True)
+        logger.error(f"[fail] 测试2失败: {e}", exc_info=True)
         return False
 
 
@@ -158,11 +158,11 @@ def test_dag_structure() -> bool:
                     f"    - 下游任务: {dependent_tasks if dependent_tasks else '无（终点任务）'}"
                 )
 
-        logger.info("\n✅ 测试3通过：DAG结构正确\n")
+        logger.info("\n[ok] 测试3通过：DAG结构正确\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"❌ 测试3失败: {e}", exc_info=True)
+        logger.error(f"[fail] 测试3失败: {e}", exc_info=True)
         return False
 
 
@@ -196,16 +196,16 @@ def main() -> int:
     total = len(results)
 
     for test_name, result in results:
-        status = "✅ 通过" if result else "❌ 失败"
+        status = "[ok] 通过" if result else "[fail] 失败"
         logger.info(f"  {test_name}: {status}")
 
     logger.info(f"\n总计: {passed}/{total} 通过")
 
     if passed == total:
-        logger.info("\n🎉 所有测试通过！工作流功能正常运行。")
+        logger.info("\n[done] 所有测试通过！工作流功能正常运行。")
         return 0
     else:
-        logger.error(f"\n⚠️ {total - passed} 个测试失败，请检查日志。")
+        logger.error(f"\n[warn]️ {total - passed} 个测试失败，请检查日志。")
         return 1
 
 

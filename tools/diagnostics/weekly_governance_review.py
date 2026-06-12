@@ -3,14 +3,14 @@
 文件路径：tools/diagnostics/weekly_governance_review.py
 文件名：weekly_governance_review.py
 文件职责：
-- “周评审”一键产物：把本周需要的 governance 证据产物一次性生成并落盘（facts-only）。
+- "周评审"一键产物：把本周需要的 governance 证据产物一次性生成并落盘（facts-only）。
 
 本脚本会做（均为 monitoring-only，不自动修改生产语义/生产配置）：
-- MarketEnv→Trader 校准策略（monitoring-only SSOT）
+- MarketEnv->Trader 校准策略（monitoring-only SSOT）
 - Walk-forward 治理汇总（基于 offline_eval_history 的事实统计）
 - TradingPolicy tuning（facts-only 网格扫描，输出 best candidate；不自动写入 production config）
 - PositionSizing Bayes/Kelly 周度自动复评（统一 52 窗口 compare + policy SSOT + UI 通知事实）
-- 生成“周评审一键治理回执”SSOT：runtime_data/weekly_governance_review_last.json（+ history；facts-only）
+- 生成"周评审一键治理回执"SSOT：runtime_data/weekly_governance_review_last.json（+ history；facts-only）
 
 运行位置：
 - 推荐容器内执行（与 README 的生产路径一致）：
@@ -53,7 +53,7 @@ def main() -> int:
     ap.add_argument("--walk-forward-max-files", type=int, default=80)
     args = ap.parse_args()
 
-    # 默认“最顺滑”路径：调用 preflight service 生成 weekly_governance_review SSOT，
+    # 默认"最顺滑"路径：调用 preflight service 生成 weekly_governance_review SSOT，
     # 并在 stdout 打印精简摘要（避免刷屏）。
     #
     # 若用户显式要求 skip*，则进入 legacy 模式（只生成所选分片，不写 weekly_governance_review_last.json）。

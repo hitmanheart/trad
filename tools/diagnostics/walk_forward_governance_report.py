@@ -3,14 +3,14 @@
 文件路径：tools/diagnostics/walk_forward_governance_report.py
 文件名：walk_forward_governance_report.py
 文件职责：
-- 基于离线评估 history（runtime_data/trading_plan_offline_eval_history）做“walk-forward 风格”的事实汇总：
+- 基于离线评估 history（runtime_data/trading_plan_offline_eval_history）做"walk-forward 风格"的事实汇总：
   - 证据质量（evidence/data/plan_coverage）是否稳定、是否足以驱动权重周更
   - C 指标（风险调整后收益：sharpe_ratio）在不同 trader/horizon 上的分布与排名
-  - 对“权重更新节奏（周更 vs 日更）/门禁阈值（是否需要放宽）”给出 facts-only 建议
+  - 对"权重更新节奏（周更 vs 日更）/门禁阈值（是否需要放宽）"给出 facts-only 建议
 - 输出为 SSOT（monitoring-only）：不修改生产配置、不改写生产权重。
 
 设计取向（赚钱语义优先）：
-- 不拍脑袋：阈值建议以“历史证据分布 + 当前系统配置”对照为主。
+- 不拍脑袋：阈值建议以"历史证据分布 + 当前系统配置"对照为主。
 - 不复杂：只做统计与解释，不引入新模型/新策略。
 """
 

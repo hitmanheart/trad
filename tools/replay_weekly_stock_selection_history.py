@@ -3,14 +3,14 @@
 文件路径：tools/replay_weekly_stock_selection_history.py
 文件名：replay_weekly_stock_selection_history.py
 文件职责：
-- 为 fix-rl-1 的 A1-严格版（ReplayWeekly 证据）补齐“每周 window_end”的选股快照 SSOT：
+- 为 fix-rl-1 的 A1-严格版（ReplayWeekly 证据）补齐 `每周 window_end` 的选股快照 SSOT：
   runtime_data/stock_selection_history/<as_of_date>_stock_selection_by_trader.json
-  （人话：把历史每周的“当时会选哪些票、分数多少”落盘，后续才能稳定回放生成 trading_plan）
-  - 也支持按“每日 trading_day”补齐（用于 DataQuality：提高计划覆盖率，避免离线评估因 coverage 过低而无效）。
+  （人话：把历史每周的 `当时会选哪些票、分数多少` 落盘，后续才能稳定回放生成 trading_plan）
+  - 也支持按 `每日 trading_day` 补齐（用于 DataQuality：提高计划覆盖率，避免离线评估因 coverage 过低而无效）。
 
-关键约束（贴近赚钱，防“偷看未来/挑窗口”）：
-- 强制离线（禁止隐式下载）；缺数据会体现在失败统计里，避免“悄悄用未来数据”。
-- 以 trading calendar 为准：按 ISO week 聚合，选择每周“最后一个交易日”作为 window_end 快照日。
+关键约束（贴近赚钱，防 `偷看未来/挑窗口`）：
+- 强制离线（禁止隐式下载）；缺数据会体现在失败统计里，避免 `悄悄用未来数据`。
+- 以 trading calendar 为准：按 ISO week 聚合，选择每周 `最后一个交易日` 作为 window_end 快照日。
 - 默认不覆盖已有快照（overwrite=off），避免误伤已验证过的历史事实。
 """
 

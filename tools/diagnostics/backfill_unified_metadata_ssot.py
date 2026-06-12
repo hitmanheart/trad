@@ -3,11 +3,11 @@
 文件名：backfill_unified_metadata_ssot.py
 文件职责：
 - B0: 从 trad_data/unified/raw/** 回填 unified/metadata/*.meta.json（元数据 SSOT）
-- 输出 facts-only 回填校验报告（避免 meta.json 错误被当作“真相”）
+- 输出 facts-only 回填校验报告（避免 meta.json 错误被当作"真相"）
 
 设计约束：
 - 不改变任何回测/训练/下载业务语义；只生成/修复元数据索引。
-- 可重复执行：用于诊断与修复“数据落盘但索引缺失/不一致”。
+- 可重复执行：用于诊断与修复"数据落盘但索引缺失/不一致"。
 """
 
 from __future__ import annotations
@@ -305,8 +305,8 @@ def main() -> int:
 
     for dt in dts:
         # Rebuild-from-scratch（facts-only）：
-        # - 避免历史 meta.json 的 storage_mode 错误导致“写入到错误 index_key”
-        # - 避免残留的“无文件/无路径”旧条目持续污染 SSOT
+        # - 避免历史 meta.json 的 storage_mode 错误导致"写入到错误 index_key"
+        # - 避免残留的"无文件/无路径"旧条目持续污染 SSOT
         mm._cache[dt.value] = mm._create_empty_metadata(dt)
         mm._cache_timestamps[dt.value] = datetime.now()
 

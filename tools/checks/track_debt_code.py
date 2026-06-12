@@ -4,7 +4,7 @@
 主要功能/职责: 技术债扫描器（最小可用版本）。
 
 目标：
-- 以“可复现、可再生”的方式扫描仓库中与 legacy/兼容 相关的代码痕迹；
+- 以"可复现、可再生"的方式扫描仓库中与 legacy/兼容 相关的代码痕迹；
 - 输出稳定 JSON 结构，供 docs/legacy_code_progress.json 生成与治理闭环使用；
 - 不引入新业务规则，不影响生产语义。
 """
@@ -376,7 +376,7 @@ def write_legacy_progress_json(repo_root: Path, output_path: Path) -> None:
     report = build_legacy_report(repo_root)
     total = int(report["summary"]["total_findings"])
 
-    # 复用既有 schema，并把 progress 数字与 total_findings 对齐，避免“93 vs 0”的不一致。
+    # 复用既有 schema，并把 progress 数字与 total_findings 对齐，避免"93 vs 0"的不一致。
     progress_doc = {
         "metadata": report["metadata"],
         "summary": report["summary"],

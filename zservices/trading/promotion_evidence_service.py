@@ -1,11 +1,11 @@
 """
 文件路径：zservices/trading/promotion_evidence_service.py
 文件名：promotion_evidence_service.py
-主要功能/职责：从 TradingPlan 离线评估 SSOT 生成“晋升/切换建议”的可回放证据（facts-only），供人工审核(ack)。
+主要功能/职责：从 TradingPlan 离线评估 SSOT 生成 `晋升/切换建议` 的可回放证据（facts-only），供人工审核(ack)。
 
 设计约束（来自 DESIGN.md）：
 - 本模块只读取本地 SSOT（runtime_data/*.json），不触网取数；
-- 只输出“证据与建议”，不改变任何生产交易行为（不做自动切换/不做 enforce）；
+- 只输出 `证据与建议`，不改变任何生产交易行为（不做自动切换/不做 enforce）；
 - 建议必须可回放：记录输入来源、窗口、统计汇总与缺失原因。
 """
 
@@ -967,7 +967,7 @@ def _compute_execution_sanity(
             status = "insufficient_data"
             reason = "missing_orders_total"
         elif o_cash_partial > 0:
-            # Cash constraint is usually a sizing/capital issue (not necessarily “untradable”).
+            # Cash constraint is usually a sizing/capital issue (not necessarily `untradable`).
             # Treat as WARN unless it is frequent enough to be a strong signal.
             cash_partial_fail = False
             if o_cash_partial >= 2:
@@ -1975,7 +1975,7 @@ def generate_promotion_evidence_report(
     rl_training_batch_last_path: str | Path = RL_TRAINING_BATCH_LAST,
     write: bool = True,
 ) -> dict[str, Any]:
-    """生成“是否考虑把 governed artifacts 纳入下一阶段 enforce 评估”的证据快照。
+    """生成 `是否考虑把 governed artifacts 纳入下一阶段 enforce 评估` 的证据快照。
 
     注意：本函数只生成证据与建议（facts-only），不改变任何交易/执行行为。
     """
@@ -2219,7 +2219,7 @@ def generate_promotion_evidence_report(
         recommendation["reason"] = "insufficient_governed_metrics"
     else:
         recommendation["status"] = "pending_review"
-        # 只给“建议复核方向”，不做强业务规则；是否进入 enforce 必须走发布级决策。
+        # 只给 `建议复核方向`，不做强业务规则；是否进入 enforce 必须走发布级决策。
         if avg_gov_minus_cand is not None and avg_gov_minus_cand > 0:
             recommendation["decision"] = "propose_enforce_governed"
             recommendation["reason"] = "governed_outperforms_default_on_average"

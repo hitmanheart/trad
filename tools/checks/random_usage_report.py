@@ -1,7 +1,7 @@
 """
 文件路径：tools/checks/random_usage_report.py
 文件名：random_usage_report.py
-主要功能/职责：扫描仓库内随机/假数相关命中点，生成可回放的“污染面清单”SSOT。
+主要功能/职责：扫描仓库内随机/假数相关命中点，生成可回放的"污染面清单"SSOT。
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _iter_python_files(repo_root: Path) -> Iterable[Path]:
 
 
 def _bucket_for_path(rel_path: str) -> str:
-    # 仅用于“治理分区”，不作为强业务语义。
+    # 仅用于"治理分区"，不作为强业务语义。
     # Training-specific core helpers (seed control, reproducibility utilities).
     if rel_path == "zcore/utils/random_utils.py":
         return "training"

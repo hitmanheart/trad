@@ -5,7 +5,7 @@
 文件职责：
 - 统一生成 MarketEnv `V2 vs V4` 根因诊断报告；
 - 输出 `runtime_data/market_env_rootcause_last.json`（+ history）；
-- 供 Docker 内只读复盘“为什么 V4 没赢”。
+- 供 Docker 内只读复盘"为什么 V4 没赢"。
 """
 
 from __future__ import annotations

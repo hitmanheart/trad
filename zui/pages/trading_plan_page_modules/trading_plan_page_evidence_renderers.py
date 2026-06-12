@@ -53,7 +53,7 @@ _CONSTRAINT_LABELS: dict[str, str] = {
     "trading_policy_target_zeroed": "全局交易策略把目标仓位降到 0",
     "trading_policy_target_reduced": "旧兼容原因码：全局交易策略下调了目标仓位",
     "trading_policy_target_raised": "旧兼容原因码：全局交易策略上调了目标仓位",
-    "trading_policy_hold_carry_forward_without_exit_signal": "上游今天没有退出信号，因此系统按旧仓兼容桥暂时续持，不代表新增看多",
+    "trading_policy_hold_carry_forward_without_exit_signal": "历史兼容产物：旧计划里曾用它表示缺少退出信号时的续持留痕；当前 canonical 新计划不再生产这类正式语义",
     "trading_policy_stop_loss_enforced": "止损规则触发后，账户层下调了目标仓位",
     "trading_policy_max_position_size_cap": "单票仓位超过上限，账户层按上限裁剪了目标仓位",
     "trading_policy_target_gross_exposure_cap": "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位",

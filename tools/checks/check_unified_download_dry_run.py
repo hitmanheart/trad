@@ -2,7 +2,7 @@
 """
 文件路径：tools/checks/check_unified_download_dry_run.py
 文件名：check_unified_download_dry_run.py
-文件职责：对“统一数据下载”做最小 dry-run 验证，不触发真实下载，并输出可读摘要。
+文件职责：对"统一数据下载"做最小 dry-run 验证，不触发真实下载，并输出可读摘要。
 """
 
 from __future__ import annotations

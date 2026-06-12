@@ -32,13 +32,13 @@ def check_dependencies(dep_list: list[str], check_type: str) -> dict[str, bool]:
     for dep in dep_list:
         try:
             importlib.import_module(dep)
-            print(f"✅ {dep} - OK")
+            print(f"[ok] {dep} - OK")
             results[dep] = True
         except ImportError as e:
-            print(f"❌ {dep} - Missing or import failed: {e}")
+            print(f"[fail] {dep} - Missing or import failed: {e}")
             results[dep] = False
         except (AttributeError, OSError, RuntimeError) as e:
-            print(f"⚠️  {dep} - Exception during check: {e}")
+            print(f"[warn]️  {dep} - Exception during check: {e}")
             results[dep] = False
     return results
 
@@ -71,20 +71,20 @@ def check_zui_dependencies() -> dict[str, bool]:
     for module in zui_modules:
         try:
             importlib.import_module(module)
-            print(f"✅ {module}")
+            print(f"[ok] {module}")
             results[module] = True
         except ImportError as e:
-            print(f"❌ {module}: {e}")
+            print(f"[fail] {module}: {e}")
             results[module] = False
             failed_imports.append((module, str(e)))
         except (AttributeError, OSError, RuntimeError) as e:
-            print(f"⚠️  {module}: Unexpected error: {e}")
+            print(f"[warn]️  {module}: Unexpected error: {e}")
             results[module] = False
             failed_imports.append((module, f"Unexpected error: {str(e)}"))
 
     # 分析失败的导入并提供修复建议
     if failed_imports:
-        print(f"\n🚨 Found {len(failed_imports)} import issues:")
+        print(f"\n[alert] Found {len(failed_imports)} import issues:")
         print("=" * 60)
 
         for module, error in failed_imports:
@@ -162,13 +162,13 @@ def check_problematic_imports() -> dict[str, bool]:
     for module in problematic_imports:
         try:
             importlib.import_module(module)
-            print(f"✅ {module}")
+            print(f"[ok] {module}")
             results[module] = True
         except ImportError as e:
-            print(f"❌ {module}: {e}")
+            print(f"[fail] {module}: {e}")
             results[module] = False
         except (AttributeError, OSError, RuntimeError) as e:
-            print(f"⚠️  {module}: {e}")
+            print(f"[warn]️  {module}: {e}")
             results[module] = False
 
     return results
@@ -186,7 +186,7 @@ def check_dotenv_functionality() -> bool:
         load_dotenv = dotenv_module.load_dotenv
 
         # Test module import
-        print("✅ dotenv module imported successfully")
+        print("[ok] dotenv module imported successfully")
 
         # Create a temporary .env file for testing
         temp_env_file = os.path.join(project_root, ".env.test_check")
@@ -195,15 +195,15 @@ def check_dotenv_functionality() -> bool:
 
         # Test loading function
         load_dotenv(dotenv_path=temp_env_file)
-        print("✅ load_dotenv executed successfully")
+        print("[ok] load_dotenv executed successfully")
 
         # Test environment variable reading
         test_var = os.getenv("TEST_DOTENV_VAR")
         if test_var == "success":
-            print("✅ Environment variable read successfully")
+            print("[ok] Environment variable read successfully")
             status = True
         else:
-            print("❌ Environment variable read failed")
+            print("[fail] Environment variable read failed")
             status = False
 
         # Clean up temporary file
@@ -211,7 +211,7 @@ def check_dotenv_functionality() -> bool:
         return status
 
     except (ImportError, OSError, AttributeError) as e:
-        print(f"❌ dotenv functionality exception: {e}")
+        print(f"[fail] dotenv functionality exception: {e}")
         return False
 
 
@@ -266,23 +266,23 @@ def main() -> int:
     has_errors = False
 
     if failed_deps:
-        print(f"❌ Missing critical dependencies: {', '.join(failed_deps)}")
+        print(f"[fail] Missing critical dependencies: {', '.join(failed_deps)}")
         has_errors = True
 
     if failed_modules:
-        print(f"❌ Failed to import project modules: {', '.join(failed_modules)}")
+        print(f"[fail] Failed to import project modules: {', '.join(failed_modules)}")
         has_errors = True
 
     if failed_zui:
-        print(f"❌ Failed ZUI modules: {', '.join(failed_zui)}")
+        print(f"[fail] Failed ZUI modules: {', '.join(failed_zui)}")
         has_errors = True
 
     if failed_problematic:
-        print(f"❌ Known problematic imports: {', '.join(failed_problematic)}")
+        print(f"[fail] Known problematic imports: {', '.join(failed_problematic)}")
         print("   These are expected issues that need to be addressed for ZUI refactoring")
 
     if not dotenv_ok:
-        print("❌ dotenv functionality exception")
+        print("[fail] dotenv functionality exception")
         has_errors = True
 
     # Statistics
@@ -296,16 +296,16 @@ def main() -> int:
         + sum(problematic_results.values())
     )
 
-    print("\n📊 Overall Statistics:")
+    print("\n[stats] Overall Statistics:")
     print(f"Total modules checked: {total_checks}")
     print(f"Successful imports: {successful_checks}")
     print(f"Failed imports: {total_checks - successful_checks}")
     print(f"Success rate: {successful_checks / total_checks * 100:.1f}%")
 
     if not has_errors:
-        print("✅ All checks passed!")
+        print("[ok] All checks passed!")
         return 0
-    print("\n❌ Issues found, please check the above!")
+    print("\n[fail] Issues found, please check the above!")
     return 1
 
 

@@ -2,7 +2,7 @@
 """
 文件路径：tools/checks/no_scripts_imports_gate.py
 文件名：no_scripts_imports_gate.py
-主要功能/职责：对“生产链路代码”做只读扫描，强制禁止 import scripts.*（以及 import scripts 本体），用于防脑裂与发布级质量闸门。
+主要功能/职责：对"生产链路代码"做只读扫描，强制禁止 import scripts.*（以及 import scripts 本体），用于防脑裂与发布级质量闸门。
 """
 
 from __future__ import annotations

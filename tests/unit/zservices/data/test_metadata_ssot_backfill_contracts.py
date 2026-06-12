@@ -120,6 +120,52 @@ def test_metadata_manager_compat_file_count_and_latest_date(tmp_path: Path) -> N
     assert latest2.strftime("%Y%m%d") == "20240102"
 
 
+def test_update_metadata_no_data_preserves_existing_symbol_file_metadata(tmp_path: Path) -> None:
+    core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = tmp_path / "trad_data" / "unified" / "raw"
+    core.data_root.mkdir(parents=True, exist_ok=True)
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "meta"))
+
+    rel_path = "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv"
+    full_path = core.data_root / rel_path
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    full_path.write_text(
+        "trade_date,ts_code,winner_rate,cost_15pct,cost_50pct,cost_85pct\n"
+        "20260311,000001.SZ,0.5,9.0,10.0,11.0\n"
+        "20260312,000001.SZ,0.6,9.1,10.1,11.1\n",
+        encoding="utf-8",
+    )
+
+    core.metadata_manager.update_metadata(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        file_path=None,
+        start_date="20260313",
+        end_date="20260313",
+        record_count=0,
+        file_size_kb=0,
+        downloaded=False,
+        note="no_data_or_not_downloaded",
+    )
+    core.metadata_manager.save(DataType.CYQ_PERF)
+
+    core._update_metadata_no_data(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        start_date="20260313",
+        end_date="20260313",
+    )
+
+    entry = core.metadata_manager.get_metadata(DataType.CYQ_PERF, "000001.SZ")
+    assert isinstance(entry, dict)
+    assert entry["file_path"] == rel_path
+    assert entry["start_date"] == "20260311"
+    assert entry["end_date"] == "20260312"
+    assert int(entry["record_count"]) == 2
+    assert bool(entry["downloaded"]) is True
+    assert entry["note"] == "no_data_existing_local_file_preserved"
+
+
 def test_metadata_manager_update_repairs_legacy_storage_shape(tmp_path: Path) -> None:
     meta_root = tmp_path / "meta"
     meta_root.mkdir(parents=True, exist_ok=True)

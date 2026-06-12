@@ -42,7 +42,7 @@ class CatalogTestRunner:
     def run_unit_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行单元测试"""
         print("\n" + "=" * 60)
-        print("🧪 运行单元测试")
+        print("[test] 运行单元测试")
         print("=" * 60)
 
         unit_tests = [
@@ -58,7 +58,7 @@ class CatalogTestRunner:
     def run_integration_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行集成测试"""
         print("\n" + "=" * 60)
-        print("🔗 运行集成测试")
+        print("[link] 运行集成测试")
         print("=" * 60)
 
         integration_tests = [
@@ -71,7 +71,7 @@ class CatalogTestRunner:
     def run_e2e_tests(self, verbose: bool = False, coverage: bool = False) -> bool:
         """运行E2E测试"""
         print("\n" + "=" * 60)
-        print("🎯 运行端到端测试")
+        print("[target] 运行端到端测试")
         print("=" * 60)
 
         e2e_tests = [
@@ -96,12 +96,12 @@ class CatalogTestRunner:
             test_path = self.project_root / test_file
 
             if not test_path.exists():
-                print(f"⚠️ 测试文件不存在: {test_file}")
+                print(f"[warn]️ 测试文件不存在: {test_file}")
                 self.test_results[group_name]["failed"] += 1
                 self.test_results[group_name]["errors"].append(f"文件不存在: {test_file}")
                 continue
 
-            print(f"\n🔍 运行测试: {test_file}")
+            print(f"\n[inspect] 运行测试: {test_file}")
 
             # 构建pytest命令
             cmd = ["python", "-m", "pytest"]
@@ -126,10 +126,10 @@ class CatalogTestRunner:
                 )
 
                 if result.returncode == 0:
-                    print(f"✅ {test_file} - 通过")
+                    print(f"[ok] {test_file} - 通过")
                     self.test_results[group_name]["passed"] += 1
                 else:
-                    print(f"❌ {test_file} - 失败")
+                    print(f"[fail] {test_file} - 失败")
                     print(f"错误输出: {result.stderr}")
                     self.test_results[group_name]["failed"] += 1
                     self.test_results[group_name]["errors"].append(f"{test_file}: {result.stderr}")
@@ -145,7 +145,7 @@ class CatalogTestRunner:
                 success = False
 
             except (OSError, ValueError, subprocess.SubprocessError) as e:
-                print(f"💥 {test_file} - 异常: {e}")
+                print(f"[crash] {test_file} - 异常: {e}")
                 self.test_results[group_name]["failed"] += 1
                 self.test_results[group_name]["errors"].append(f"{test_file}: {e!s}")
                 success = False
@@ -160,7 +160,7 @@ class CatalogTestRunner:
     ) -> bool:
         """在Docker容器中运行测试"""
         print("\n" + "=" * 60)
-        print("🐳 在Docker容器中运行测试")
+        print("[docker] 在Docker容器中运行测试")
         print("=" * 60)
 
         # 构建Docker命令
@@ -196,20 +196,20 @@ class CatalogTestRunner:
             return False
 
         except (OSError, ValueError, subprocess.SubprocessError) as e:
-            print(f"💥 Docker测试异常: {e}")
+            print(f"[crash] Docker测试异常: {e}")
             return False
 
     def generate_test_report(self) -> bool:
         """生成测试报告"""
         print("\n" + "=" * 60)
-        print("📊 测试报告")
+        print("[stats] 测试报告")
         print("=" * 60)
 
         total_passed = sum(result["passed"] for result in self.test_results.values())
         total_failed = sum(result["failed"] for result in self.test_results.values())
         total_tests = total_passed + total_failed
 
-        print("\n📈 总体统计:")
+        print("\n[trend] 总体统计:")
         print(f"  总测试数: {total_tests}")
         print(f"  通过: {total_passed}")
         print(f"  失败: {total_failed}")
@@ -221,7 +221,7 @@ class CatalogTestRunner:
 
         for test_type, results in self.test_results.items():
             if results["passed"] + results["failed"] > 0:
-                print(f"\n📋 {test_type.upper()}测试:")
+                print(f"\n[summary] {test_type.upper()}测试:")
                 print(f"  通过: {results['passed']}")
                 print(f"  失败: {results['failed']}")
 
@@ -270,7 +270,7 @@ class CatalogTestRunner:
 
                     f.write("\n")
 
-        print(f"\n📄 测试报告已保存到: {report_file}")
+        print(f"\n[file] 测试报告已保存到: {report_file}")
 
 
 def main() -> None:
@@ -290,7 +290,7 @@ def main() -> None:
 
     runner = CatalogTestRunner()
 
-    print("🚀 Catalog构建刷新动态系统测试套件")
+    print("[launch] Catalog构建刷新动态系统测试套件")
     print(f"测试类型: {args.type}")
     print(f"详细输出: {args.verbose}")
     print(f"覆盖率报告: {args.coverage}")
@@ -317,10 +317,10 @@ def main() -> None:
         success &= report_success
 
     if success:
-        print("\n🎉 所有测试通过!")
+        print("\n[done] 所有测试通过!")
         sys.exit(0)
     else:
-        print("\n💥 部分测试失败,请检查错误信息")
+        print("\n[crash] 部分测试失败,请检查错误信息")
         sys.exit(1)
 
 

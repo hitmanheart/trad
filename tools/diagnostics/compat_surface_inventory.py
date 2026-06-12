@@ -2,7 +2,7 @@
 """
 文件路径: tools/diagnostics/compat_surface_inventory.py
 文件名: compat_surface_inventory.py
-主要功能/职责: 只读扫描仓库中的“兼容面/旧入口/迁移期 shim 线索”，生成 facts-only SSOT 报告，
+主要功能/职责: 只读扫描仓库中的"兼容面/旧入口/迁移期 shim 线索"，生成 facts-only SSOT 报告，
 用于决定哪些可以立即删除、哪些必须先迁移后再删（避免误删影响生产语义）。
 """
 

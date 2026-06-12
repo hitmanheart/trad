@@ -154,7 +154,7 @@ def _compute_initial_download_submit_state(
     业务语义：
     - 只要后台已有正式活跃下载，按钮必须锁定；
     - 用户刚点完提交、但 scheduler 还没来得及落 active 快照时，也必须先锁定，避免误点重复提交；
-    - 若收到 skipped/failed 回执，则解除这把“本地锁”，让用户能根据回执重新操作。
+    - 若收到 skipped/failed 回执，则解除这把「本地锁」，让用户能根据回执重新操作。
     """
 
     status = runtime_status if isinstance(runtime_status, dict) else {}
@@ -271,7 +271,7 @@ def _render_download_batch_summary(*, title: str, summary: dict, show_window_anc
 
 
 def _render_global_versioned_ssot_status() -> None:
-    """展示 global_versioned 类型的 SSOT 版本状态（不依赖任务/状态 DB，避免“看不见 macro”）。"""
+    """展示 global_versioned 类型的 SSOT 版本状态（不依赖任务/状态 DB，避免「看不见 macro」）。"""
     try:
         import json
         from pathlib import Path
@@ -344,14 +344,14 @@ def _render_global_versioned_ssot_status() -> None:
         st.caption(f"⚠️ Global SSOT 状态展示失败（不影响下载功能本身）：{e}")
 
 def _render_initial_download_progress_and_completion(web_service) -> None:
-    """在“数据下载”页展示初始下载的进度/完成态（刷新后也可见）。
+    """在「数据下载」页展示初始下载的进度/完成态（刷新后也可见）。
 
     Plan B（单调度器）约束：
     - Web/UI 进程不再内嵌启动 DataUpdateScheduler；
     - 本页只展示本地 SSOT（download_status.db + task_requests receipts）派生的事实。
     """
     try:
-        # Streamlit 页面不会自动刷新；提供显式刷新按钮，避免用户误以为“卡住/不更新”。
+        # Streamlit 页面不会自动刷新；提供显式刷新按钮，避免用户误以为「卡住/不更新」。
         if st.button("🔄 刷新初始下载状态", key="refresh_initial_download_status"):
             st.rerun()
 
@@ -565,7 +565,7 @@ def render_simplified_download_tab() -> None:
             button_help = "正在更新中，请稍候..." if button_disabled else "手动触发当日数据更新"
 
             if st.button(
-                "🚀 手动触发当日更新",
+                "手动触发当日更新",
                 type="primary",
                 use_container_width=True,
                 disabled=button_disabled,
@@ -621,7 +621,7 @@ def render_simplified_download_tab() -> None:
         with st.expander("📊 初始数据下载", expanded=True):
             st.markdown("### 下载近N年历史数据")
 
-            # 无论是否刷新页面，都尽力展示后台任务进度/完成态（避免“看不到是否完成”）
+            # 无论是否刷新页面，都尽力展示后台任务进度/完成态（避免「看不到是否完成」）
             _render_initial_download_progress_and_completion(web_service)
             _render_global_versioned_ssot_status()
 
@@ -700,7 +700,7 @@ def render_simplified_download_tab() -> None:
                 )
                 st.caption(
                     "补充说明：当前已开放 `moneyflow_ind_ths / moneyflow_cnt_ths` 的通用初始化下载；"
-                    "`cyq_perf` 现支持在 UI 中显式勾选，但业务语义是“基础股票池 + 你选择的时间范围”"
+                    "`cyq_perf` 现支持在 UI 中显式勾选，但业务语义是「基础股票池 + 你选择的时间范围」"
                     "的初始化下载，默认不自动全选，也不是全市场一键全量。"
                 )
             except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):

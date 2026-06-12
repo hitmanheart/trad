@@ -177,7 +177,12 @@ def test_build_order_policy_scope_readout_humanizes_new_trading_policy_override_
     human = out.get("override_reason_counts_human") or {}
     assert int(human.get("止损规则触发后，账户层下调了目标仓位") or 0) == 1
     assert int(human.get("单票仓位超过上限，账户层按上限裁剪了目标仓位") or 0) == 1
-    assert int(human.get("上游今天没有退出信号，因此系统按旧仓兼容桥暂时续持，不代表新增看多") or 0) == 1
+    assert int(
+        human.get(
+            "历史兼容产物：旧计划里曾用它表示缺少退出信号时的续持留痕；当前 canonical 新计划不再生产这类正式语义"
+        )
+        or 0
+    ) == 1
     assert int(human.get("账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位") or 0) == 1
     assert int(human.get("今日买入预算不够，系统按买入换手上限下调了目标仓位") or 0) == 1
     assert int(human.get("今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏") or 0) == 1

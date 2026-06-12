@@ -3,11 +3,11 @@
 文件路径：tools/diagnostics/trading_policy_tuning_gate_preview.py
 文件名：trading_policy_tuning_gate_preview.py
 文件职责：
-- fix-RL-1 / 推荐路线：TradingPolicy 调参“预览门禁报告”（facts-only, monitoring-only）。
+- fix-RL-1 / 推荐路线：TradingPolicy 调参 `预览门禁报告`（facts-only, monitoring-only）。
 
 回答 3 个业务问题（用人话 + 数字）：
-1) 现在到底是不是“太保守导致不赚钱”（例如现金占比过高/压仓过强）？
-2) tuning 目前搜到的最佳参数，方向是更保守还是更激进？是否与“更赚钱”目标一致？
+1) 现在到底是不是 `太保守导致不赚钱`（例如现金占比过高/压仓过强）？
+2) tuning 目前搜到的最佳参数，方向是更保守还是更激进？是否与 `更赚钱` 目标一致？
 3) 是否具备推进到更强（更贵）方案的条件（例如把 TradingPolicy 也纳入 production auto）？
 
 设计约束（低风险、低复杂度、不改变业务语义）：
@@ -176,7 +176,7 @@ def generate_trading_policy_tuning_gate_preview_report(
     # - Recommend expanding tuning grid first (still facts-only), before promoting any auto changes.
     decision = {"recommended_stage": "stay_recommended_route", "recommend_backup_auto_promotion": False}
     # 推荐动作必须与 reason_human 口径一致：
-    # - 只有在“压仓偏强 + best 仍高现金（明显过度保守）”时才建议继续扩展搜索空间；
+    # - 只有在 `压仓偏强 + best 仍高现金（明显过度保守）` 时才建议继续扩展搜索空间；
     # - 如果压仓偏强但 best 已不高现金：优先走 paper 灰度收集反馈（不要无休止扩网格）。
     recommended_next_action = "paper_apply_best_candidate_then_recheck"
     if is_low_exposure and is_high_cash:
@@ -190,7 +190,7 @@ def generate_trading_policy_tuning_gate_preview_report(
         f"avg_cash_ratio≈{_pct(best_v.avg_cash_ratio)}，avg_invested_ratio≈{_pct(best_v.avg_invested_ratio)}。"
     )
     if is_low_exposure and is_high_cash:
-        reason_lines.append("判断：当前不赚钱更像“过度保守/压仓过强”；但 tuning 搜到的最佳候选仍偏保守（现金占比高），方向可能与“更赚钱”目标不一致。")
+        reason_lines.append("判断：当前不赚钱更像 `过度保守/压仓过强`；但 tuning 搜到的最佳候选仍偏保守（现金占比高），方向可能与 `更赚钱` 目标不一致。")
         reason_lines.append("建议：先扩展 tuning 的候选搜索空间（加入更激进的 cash_shift/turnover/entry_delta 组合）做事实对照，再谈晋升到更强方案。")
     elif is_low_exposure:
         reason_lines.append("判断：存在压仓偏强；但 best 候选未显示明显高现金，仍需看多窗口证据，先按推荐路线走 paper 再晋升。")
@@ -222,7 +222,7 @@ def generate_trading_policy_tuning_gate_preview_report(
         "cash_shift_options": [-0.15, -0.10, -0.05],
         "turnover_scale_options": [0.8, 1.0, 1.2],
         "entry_delta_shift_options": [-0.09, -0.06, -0.03],
-        "why_human": "人话：把“更敢买/更少留现金/更容易入场”的方向也纳入对照，看看是否能显著提高收益（同时用回撤门禁兜底）。",
+        "why_human": "人话：把 `更敢买/更少留现金/更容易入场` 的方向也纳入对照，看看是否能显著提高收益（同时用回撤门禁兜底）。",
     }
     grid_used: dict[str, Any] | None = None
     try:

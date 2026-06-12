@@ -4,7 +4,7 @@
 #
 # 约束：
 # - 只写入目标数据类型的 date snapshot 文件（通过 UnifiedDataDownloadCore 的落盘事实路径）。
-# - 默认 force=False：仅补齐缺失文件，不覆盖已有历史数据（降低“改写历史”的风险）。
+# - 默认 force=False：仅补齐缺失文件，不覆盖已有历史数据（降低"改写历史"的风险）。
 # - 通过 DataDownloadWebService 触发下载，确保 download_status.db 记录与告警链路可用。
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _yyyymmdd_to_dash(day: str) -> str:
 
 
 def _default_end_day() -> str:
-    # 默认：昨天（避免把“今天未收盘/未落盘”误判为缺口）
+    # 默认：昨天（避免把"今天未收盘/未落盘"误判为缺口）
     return (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
 
 

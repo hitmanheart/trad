@@ -512,8 +512,8 @@ def build_report(args: argparse.Namespace) -> dict[str, Any]:
             "本报告只做仓位缩放解释和理论候选目标，不重算真实收益。",
             "overlay_decision 不是 Trader/RL 动作，不得读作买入、卖出、止盈或清仓信号。",
             "candidate_overlay_target 不是正式仓位指令；必须经过隔离 plan root 离线复评后才可讨论接线。",
-            "gentle_restore_v1 只用于回答“强势条件下是否值得部分恢复 bayes 缩仓”，不得跳过 TradingPolicy、kelly cap 或正式 compare 晋级流程。",
-            "regime_realign_v1 只用于回答“哪些市场/个股事实应保留为负信号，哪些应从硬缩仓降级”，不得直接接入正式仓位链。",
+            "gentle_restore_v1 只用于回答「强势条件下是否值得部分恢复 bayes 缩仓」，不得跳过 TradingPolicy、kelly cap 或正式 compare 晋级流程。",
+            "regime_realign_v1 只用于回答「哪些市场/个股事实应保留为负信号，哪些应从硬缩仓降级」，不得直接接入正式仓位链。",
             "低置信 MarketEnv 牛熊/五轴标签、sector_env_validation、ths_daily 不作为本报告主输入。",
         ],
     }

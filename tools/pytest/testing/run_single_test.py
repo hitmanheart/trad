@@ -49,9 +49,9 @@ def run_test_in_docker(test_file: str) -> bool:
         print(f"\n返回码: {result.returncode}")
 
         if result.returncode == 0:
-            print("\n✅ 测试通过!")
+            print("\n[ok] 测试通过!")
         else:
-            print("\n❌ 测试失败!")
+            print("\n[fail] 测试失败!")
 
         return result.returncode == 0
 

@@ -3,8 +3,8 @@
 文件路径: tools/diagnostics/compat_shim_surface_report.py
 文件名: compat_shim_surface_report.py
 主要功能/职责:
-  - 基于 compat_surface_inventory 的 facts-only 扫描结果，生成“shim/迁移期薄入口”子清单，
-    用于把“需要迁移后再删”的兼容面收口成可执行的动作卡片。
+  - 基于 compat_surface_inventory 的 facts-only 扫描结果，生成"shim/迁移期薄入口"子清单，
+    用于把"需要迁移后再删"的兼容面收口成可执行的动作卡片。
 
 约束:
   - 只读扫描 + facts-only 落盘；不得改变任何生产交易语义；
@@ -69,8 +69,8 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _scan_thin_facade_hint(src: str, *, rel_path: str) -> bool:
     """
     Heuristic-only:
-    - True 代表该文件更像“import surface / re-export / thin shim”。
-    - False 代表存在较多实现性语句（函数/类/逻辑），更像“生产模块”，不应被当作 shim 直接删。
+    - True 代表该文件更像"import surface / re-export / thin shim"。
+    - False 代表存在较多实现性语句（函数/类/逻辑），更像"生产模块"，不应被当作 shim 直接删。
     """
     try:
         tree = ast.parse(src, filename=rel_path)

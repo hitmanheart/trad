@@ -2,7 +2,7 @@
 """
 文件路径: tools/diagnostics/compat_migration_top10_report.py
 文件名: compat_migration_top10_report.py
-主要功能/职责: 基于 compat_surface_inventory_last.json 生成“迁移/清理优先级 Top10”的 facts-only 清单，
+主要功能/职责: 基于 compat_surface_inventory_last.json 生成"迁移/清理优先级 Top10"的 facts-only 清单，
 用于人工审阅与逐条迁移删除（不自动下结论、不自动删除代码）。
 """
 

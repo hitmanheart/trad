@@ -3,8 +3,8 @@
 文件路径：tools/diagnostics/raw_snapshot_coverage_audit.py
 文件名：raw_snapshot_coverage_audit.py
 主要功能/职责：
-- 仅基于本地落盘文件，对关键“按交易日落盘”的 raw snapshot 数据做覆盖率审计（facts-only）。
-- 不触发任何下载，不依赖数据库，不修改业务行为；用于定位“数据缺口/链路损坏/落盘漂移”。
+- 仅基于本地落盘文件，对关键"按交易日落盘"的 raw snapshot 数据做覆盖率审计（facts-only）。
+- 不触发任何下载，不依赖数据库，不修改业务行为；用于定位"数据缺口/链路损坏/落盘漂移"。
 
 输出：
 - 默认打印简明摘要；

@@ -72,14 +72,14 @@ class DataTypeImportUpdater:
                 with open(file_path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(content)
                 self.updated_files.append(str(file_path))
-                print(f"✅ 已更新: {file_path}")
+                print(f"[ok] 已更新: {file_path}")
                 return True
 
             return False
 
         except (OSError, UnicodeError, re.error) as e:
             self.errors.append({"file": str(file_path), "error": str(e)})
-            print(f"❌ 更新失败: {file_path} - {e}")
+            print(f"[fail] 更新失败: {file_path} - {e}")
             return False
 
     def batch_update(self) -> dict[str, Any]:
@@ -149,7 +149,7 @@ class DataTypeImportUpdater:
                 for pattern in self.old_patterns:
                     if re.search(pattern, content):
                         remaining_old_imports += 1
-                        print(f"⚠️  仍有旧导入: {py_file}")
+                        print(f"[warn]️  仍有旧导入: {py_file}")
                         break
 
                 # 检查新导入
@@ -170,9 +170,9 @@ class DataTypeImportUpdater:
         print(f"验证错误: {len(verification_errors)}")
 
         if remaining_old_imports == 0:
-            print("✅ 所有旧导入已成功更新")
+            print("[ok] 所有旧导入已成功更新")
         else:
-            print("❌ 仍有旧导入需要处理")
+            print("[fail] 仍有旧导入需要处理")
 
         return result
 

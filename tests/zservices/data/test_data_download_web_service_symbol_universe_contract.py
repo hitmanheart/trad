@@ -632,6 +632,69 @@ def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tm
     assert out["results"][0]["history_bootstrap"]["status"] == "success"
 
 
+def test_download_single_day_skips_cyq_history_bootstrap_when_raw_file_exists_but_metadata_file_path_missing(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    core = _DummyCoreForCyqDaily(tmp_path / "trad_data" / "unified" / "raw")
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacadeForInitial(core)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    existing_rel = "stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv"
+    existing_fp = core.data_root / existing_rel
+    existing_fp.parent.mkdir(parents=True, exist_ok=True)
+    existing_fp.write_text("trade_date,ts_code\n2026-03-12,000001.SZ\n", encoding="utf-8")
+    svc.metadata_manager.update_metadata(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        file_path=None,
+        start_date="20260313",
+        end_date="20260313",
+        record_count=0,
+        file_size_kb=0,
+        downloaded=False,
+        note="no_data_or_not_downloaded",
+    )
+    svc.metadata_manager.save(DataType.CYQ_PERF)
+
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ", "000002.SZ"]),
+    )
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-03-13",
+        data_types=[DataType.CYQ_PERF],
+        force=False,
+        post_process_symbol=False,
+    )
+
+    assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-03-13"]
+    assert len(core.range_calls) == 2
+    assert core.range_calls[0][0] == "cyq_perf"
+    assert core.range_calls[0][1] == ["000002.SZ"]
+    assert core.range_calls[0][2] == ("2024-03-13", "2026-03-13")
+    assert core.range_calls[1] == ("cyq_perf", ["000001.SZ", "000002.SZ"], ("2026-03-13", "2026-03-13"))
+    assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
+    assert out["results"][0]["history_bootstrap"]["status"] == "success"
+
+
 def test_get_active_data_download_runtime_status_reads_scheduler_activity(monkeypatch) -> None:
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.list_active_data_download_tasks",

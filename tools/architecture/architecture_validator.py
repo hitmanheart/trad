@@ -210,7 +210,7 @@ class ArchitectureValidator:
 
     def validate(self) -> ArchitectureMetrics:
         """Run complete architecture validation"""
-        print("🔍 Analyzing project architecture...")
+        print("[inspect] Analyzing project architecture...")
 
         # Analyze all Python files
         python_files = list(self.project_root.rglob("*.py"))
@@ -280,23 +280,23 @@ class ArchitectureValidator:
     def _generate_report(self, metrics: ArchitectureMetrics, cycles: list[list[str]]) -> None:
         """Generate architecture validation report"""
         print("\n" + "=" * 60)
-        print("🏗️  ARCHITECTURE VALIDATION REPORT")
+        print("[build]️  ARCHITECTURE VALIDATION REPORT")
         print("=" * 60)
 
         # Overall health
         health_score = self._calculate_health_score(metrics)
         health_status = (
-            "🟢 HEALTHY"
+            "[green] HEALTHY"
             if health_score >= 0.8
-            else "🟡 NEEDS ATTENTION"
+            else "[yellow] NEEDS ATTENTION"
             if health_score >= 0.6
-            else "🔴 CRITICAL"
+            else "[red] CRITICAL"
         )
 
-        print(f"\n📊 Overall Health: {health_status} ({health_score:.2f}/1.00)")
+        print(f"\n[stats] Overall Health: {health_status} ({health_score:.2f}/1.00)")
 
         # Metrics summary
-        print("\n📈 Architecture Metrics:")
+        print("\n[trend] Architecture Metrics:")
         print(f"   • Total Modules: {metrics.total_modules}")
         print(f"   • Total Dependencies: {metrics.total_dependencies}")
         print(f"   • Circular Dependencies: {metrics.circular_dependencies}")
@@ -307,7 +307,7 @@ class ArchitectureValidator:
 
         # Violations detail
         if self.analyzer.violations:
-            print(f"\n🚨 Architecture Violations ({len(self.analyzer.violations)}):")
+            print(f"\n[alert] Architecture Violations ({len(self.analyzer.violations)}):")
             for violation in self.analyzer.violations[:10]:  # Show first 10
                 print(
                     f"   • {violation.violation_type.upper()}: "
@@ -318,12 +318,12 @@ class ArchitectureValidator:
 
         # Circular dependencies
         if cycles:
-            print(f"\n🔄 Circular Dependencies ({len(cycles)}):")
+            print(f"\n[refresh] Circular Dependencies ({len(cycles)}):")
             for i, cycle in enumerate(cycles[:5], 1):  # Show first 5
                 print(f"   {i}. {' -> '.join(cycle)}")
 
         # Recommendations
-        print("\n💡 Recommendations:")
+        print("\n[idea] Recommendations:")
         if metrics.circular_dependencies > 0:
             print("   • Resolve circular dependencies using dependency injection")
         if metrics.layer_violations > 0:
@@ -388,7 +388,7 @@ class ArchitectureValidator:
         with open(output_file, "w") as f:
             json.dump(data, f, indent=2)
 
-        print(f"📄 Metrics exported to {output_file}")
+        print(f"[file] Metrics exported to {output_file}")
 
 
 def main() -> None:
@@ -418,10 +418,10 @@ def main() -> None:
             or metrics.share_layer_violations > 0
         )
         if has_violations:
-            print("\n❌ Architecture validation failed!")
+            print("\n[fail] Architecture validation failed!")
             sys.exit(1)
 
-    print("\n✅ Architecture validation completed!")
+    print("\n[ok] Architecture validation completed!")
 
 
 if __name__ == "__main__":

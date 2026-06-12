@@ -2,7 +2,7 @@
 """
 文件路径: tools/diagnostics/d1d2_evidence_chain_report.py
 文件名: d1d2_evidence_chain_report.py
-主要功能/职责: 生成 D1/D2 “证据链完整性”facts-only 报告（不跑回测、不下载数据）。
+主要功能/职责: 生成 D1/D2 "证据链完整性"facts-only 报告（不跑回测、不下载数据）。
 说明：该脚本是 CLI 包装层，核心逻辑位于 zservices/preflight/d1d2_evidence_chain_service.py
 （供调度器/服务复用，避免脑裂）。
 

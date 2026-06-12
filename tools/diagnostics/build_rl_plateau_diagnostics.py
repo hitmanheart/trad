@@ -3,9 +3,9 @@
 文件路径：tools/diagnostics/build_rl_plateau_diagnostics.py
 文件名：build_rl_plateau_diagnostics.py
 文件职责：
-- 生成 Trader RL “冠军高原”只读诊断报告（facts-only）；
+- 生成 Trader RL "冠军高原"只读诊断报告（facts-only）；
 - 复用 training_history / training_runs manifest / rl_training_batch latest 等现有产物，
-  回答“是否持续未晋升、主要卡点是什么、当前更多是 scratch 还是 self_bootstrap_continue”；
+  回答"是否持续未晋升、主要卡点是什么、当前更多是 scratch 还是 self_bootstrap_continue"；
 - 不修改正式 registry/current/serving，不触发训练或评估。
 """
 

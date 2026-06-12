@@ -82,7 +82,7 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
     violations = []
     files_checked = 0
 
-    print("🔍 检查核心类型权威性...")
+    print("[inspect] 检查核心类型权威性...")
     print(f"   受保护的类型: {', '.join(PROTECTED_TYPES.keys())}")
     print()
 
@@ -120,38 +120,38 @@ def check_type_authority(root_dir: Path = Path()) -> bool:
 
         except SyntaxError as e:
             # 跳过语法错误的文件（可能正在编辑）
-            print(f"⚠️  跳过文件（语法错误）: {py_file}: {e}", file=sys.stderr)
+            print(f"[warn]️  跳过文件（语法错误）: {py_file}: {e}", file=sys.stderr)
         except (OSError, UnicodeDecodeError) as e:
             # 跳过其他错误的文件
-            print(f"⚠️  跳过文件（读取错误）: {py_file}: {e}", file=sys.stderr)
+            print(f"[warn]️  跳过文件（读取错误）: {py_file}: {e}", file=sys.stderr)
 
     # 报告结果
-    print(f"📊 检查了 {files_checked} 个 Python 文件")
+    print(f"[stats] 检查了 {files_checked} 个 Python 文件")
     print()
 
     if violations:
-        print("❌ 发现类型脑裂违规！")
+        print("[fail] 发现类型脑裂违规！")
         print()
         print("以下文件在非权威位置定义了受保护的核心类型：")
         print()
 
         for v in violations:
-            print(f"  📄 文件: {v['file']}:{v['line']}")
+            print(f"  [file] 文件: {v['file']}:{v['line']}")
             print(f"     类型: {v['class']}")
             print(f"     权威位置: {v['authority']}")
-            print("     ❌ 违规: 在非权威位置定义了受保护类型")
+            print("     [fail] 违规: 在非权威位置定义了受保护类型")
             print()
 
-        print("🔧 修复建议:")
+        print("[fix] 修复建议:")
         print("   1. 删除非权威位置的类型定义")
         print("   2. 从权威位置导入该类型")
         print("   3. 如确需新类型，请使用不同的名称")
         print()
 
         return False
-    print("✅ 所有核心类型定义符合唯一权威原则")
+    print("[ok] 所有核心类型定义符合唯一权威原则")
     print()
-    print("📋 受保护的类型及其权威位置:")
+    print("[summary] 受保护的类型及其权威位置:")
     for type_name, authority_path in PROTECTED_TYPES.items():
         print(f"   • {type_name}: {authority_path}")
     print()

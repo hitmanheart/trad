@@ -2,15 +2,15 @@
 文件路径：tools/checks/check_position_sizing_auto_once.py
 文件名：check_position_sizing_auto_once.py
 文件职责：
-- 生成“单日隔离交易计划”，验证 PositionSizing 在 mode_requested=auto 下是否按 policy SSOT 选择 bayes_kelly，
+- 生成"单日隔离交易计划"，验证 PositionSizing 在 mode_requested=auto 下是否按 policy SSOT 选择 bayes_kelly，
   并且 diagnostics 里可解释、可追溯（facts-only，不改生产配置）。
 - 注意：这是一条显式 `auto` 验证工具，不代表当前正式默认已经启用 `auto/Bayes`。
 
 我们想做什么（目标）：
-- 在真正上线前，用一次性工具把“auto 选择 + 实际生效模式”验收清楚。
+- 在真正上线前，用一次性工具把"auto 选择 + 实际生效模式"验收清楚。
 
 为什么要做（贴近炒股赚钱）：
-- bayes_kelly 是否更赚钱，最后必须落到“今天实际计划用的是什么仓位模式”，否则再多回测也可能没用到。
+- bayes_kelly 是否更赚钱，最后必须落到"今天实际计划用的是什么仓位模式"，否则再多回测也可能没用到。
 
 做完如何判断有没有用（验收）：
 - 输出 JSON 摘要中：mode_requested=auto、mode_effective=bayes_kelly（或明确写出降级原因），并给出 policy 的数字化理由。

@@ -3,7 +3,7 @@
 文件名：show_capability_status.py
 文件职责：
 - 汇总 Pandera / RL Optuna / LGBM Optuna / QuantStats 可插拔能力的当前状态、边界与查看入口；
-- 输出旧 HPO 入口的只读审计结论，帮助新人或新 AI 窗口先判断“旧入口还能不能用”；
+- 输出旧 HPO 入口的只读审计结论，帮助新人或新 AI 窗口先判断"旧入口还能不能用"；
 - 可选把状态摘要写入 runtime_data/tmp/capability_status_overview.json，不写正式 latest/history/manifest。
 """
 
@@ -453,7 +453,13 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
             "view_commands": [
                 "python tools/diagnostics/show_capability_status.py --capability optuna_lgbm_research_hpo --json",
                 "python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json",
-                "docker compose exec -T scheduler_iofast sh -lc \"cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 1 --train-window-months 4 --val-window-months 1 --test-window-months 1 --smoke-profile readonly_minimal --json\"",
+                (
+                    "docker compose exec -T scheduler_iofast sh -lc "
+                    "\"cd /app && python tools/run_optuna_lgbm_research_once.py "
+                    "--as-of-date 2026-06-03 --trader-types stable --n-trials 1 "
+                    "--train-window-months 4 --val-window-months 1 --test-window-months 1 "
+                    "--smoke-profile readonly_minimal --json\""
+                ),
             ],
             "formal_consumers": [
                 "无；当前不得接入正式 selector registry/current",
@@ -462,7 +468,11 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
                 "tools/run_optuna_lgbm_research_once.py",
                 "人工复核 stock_selection_quality 与 paired-control 证据后再决定是否 adopt",
             ],
-            "newcomer_hint": "LGBM Optuna 当前只允许 research-only 调参；常规研究建议在 scheduler 容器执行。若只想做 scheduler_iofast 真实 smoke，使用 readonly_minimal，它会排除 stock_behavior_daily_frame 并把窗口自动抬到 7/2/1。",
+            "newcomer_hint": (
+                "LGBM Optuna 当前只允许 research-only 调参；常规研究建议在 scheduler 容器执行。"
+                "若只想做 scheduler_iofast 真实 smoke，使用 readonly_minimal，"
+                "它会排除 stock_behavior_daily_frame 并把窗口自动抬到 7/2/1。"
+            ),
         },
         {
             "capability_id": "quantstats_readonly_report",

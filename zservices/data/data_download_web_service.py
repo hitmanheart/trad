@@ -265,6 +265,14 @@ class DataDownloadWebService:
                     has_local_file = (data_root / rel_path).exists()
                 except OSError:
                     has_local_file = False
+            if not has_local_file:
+                # 历史 raw 文件可能仍在，但 metadata 曾被当日空返回回写成 file_path=None。
+                # 对 bootstrap 来说，本地已有 symbol 文件就应视为已建档，避免重复补多年历史。
+                try:
+                    conventional = data_root / "stock" / "cyq_perf" / "symbol" / f"{symbol}_cyq_perf.csv"
+                    has_local_file = conventional.exists()
+                except OSError:
+                    has_local_file = False
 
             if has_local_file:
                 continue

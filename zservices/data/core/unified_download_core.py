@@ -266,11 +266,11 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         说明：
         - global_versioned 不依赖 symbols；每次下载生成一个带版本日期的文件。
-        - 为保持既有行为：force 参数目前仅用于“跳过/不跳过”的语义，不覆盖旧版本文件。
+        - 为保持既有行为：force 参数目前仅用于 `跳过/不跳过` 的语义，不覆盖旧版本文件。
         """
         start_time = datetime.now()
         try:
-            # 以“今日版本”作为写入目标是否存在的判断依据
+            # 以 `今日版本` 作为写入目标是否存在的判断依据
             rel_path = self._get_global_versioned_rel_path(data_type=data_type)
             full_path = self.data_root / rel_path
             if full_path.exists() and not force:
@@ -744,7 +744,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         df_src = pd.read_csv(src_path)
         if df_src.empty:
-            # 仍写入空文件（保留表头口径），便于审计/回放，且避免下游“文件不存在”歧义。
+            # 仍写入空文件（保留表头口径），便于审计/回放，且避免下游 `文件不存在` 歧义。
             cols = [
                 "symbol",
                 "date",
@@ -943,7 +943,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         设计目标：
         - 保持与单日增量更新一致的覆盖语义（同日期覆盖，不丢历史）；
-        - 避免“按日循环 + 每日逐 symbol 读写一次”导致的爆炸性 IO：
+        - 避免 `按日循环 + 每日逐 symbol 读写一次` 导致的爆炸性 IO：
           这里按日期分批聚合，再按 symbol 批量合并，显著减少重复读写。
         """
         import pandas as pd
@@ -1946,7 +1946,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         file_path: str | None,
         storage_mode: str,
     ) -> str:
-        """将“下载调用的 symbol 参数”纠正为“元数据索引 key”。
+        """将 `下载调用的 symbol 参数` 纠正为 `元数据索引 key`。
 
         约束：不改变业务语义；仅修复元数据索引的正确性与可观测性。
         """
@@ -2013,6 +2013,64 @@ class UnifiedDataDownloadCore(UnifiedManager):
         end_date: str | None
     ):
         """更新元数据（无数据场景）"""
+        metadata_manager = getattr(self, "metadata_manager", None)
+        if metadata_manager is not None:
+            try:
+                storage_mode = str(metadata_manager._get_storage_mode(data_type) or "")
+            except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                storage_mode = ""
+            if storage_mode == "symbol_based":
+                existing = None
+                try:
+                    existing = metadata_manager.get_metadata(data_type, key)
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    existing = None
+
+                candidate_rel_paths: list[str] = []
+                existing_rel = (
+                    str(existing.get("file_path") or "").strip()
+                    if isinstance(existing, dict)
+                    else ""
+                )
+                if existing_rel:
+                    candidate_rel_paths.append(existing_rel)
+                try:
+                    conventional_rel = (
+                        f"{self._get_subdir(data_type)}/{key}_{self._get_file_suffix(data_type)}.csv"
+                    )
+                    if conventional_rel not in candidate_rel_paths:
+                        candidate_rel_paths.append(conventional_rel)
+                except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                    pass
+
+                for rel_path in candidate_rel_paths:
+                    try:
+                        full_path = self.data_root / rel_path
+                    except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                        continue
+                    if not full_path.exists():
+                        continue
+                    try:
+                        import pandas as pd
+
+                        df = pd.read_csv(full_path)
+                    except DOWNLOAD_BEST_EFFORT_EXCEPTIONS:
+                        df = None
+                    if df is not None and not getattr(df, "empty", True):
+                        payload = self._build_metadata_update_payload(
+                            data_type=data_type,
+                            key=key,
+                            df=df,
+                            file_path=rel_path,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                        extra_metadata = dict(payload.get("extra_metadata") or {})
+                        extra_metadata["note"] = "no_data_existing_local_file_preserved"
+                        payload["extra_metadata"] = extra_metadata
+                        self._persist_metadata_update(downloaded=True, **payload)
+                        return
+
         self._persist_metadata_update(
             data_type=data_type,
             key=key,
@@ -2215,7 +2273,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     def _get_subdir(self, data_type: DataType) -> str:
         """获取子目录名称"""
-        # SSOT：统一目录布局（避免多处重复 mapping 造成“脑裂路径”）
+        # SSOT：统一目录布局（避免多处重复 mapping 造成 `脑裂路径`）
         from zservices.data.core.unified_storage_layout import get_raw_subdir
 
         return get_raw_subdir(data_type)
