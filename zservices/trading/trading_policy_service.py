@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/trading_policy_service.py
 文件名：trading_policy_service.py
-主要功能/职责：TradingPolicy（赚钱语义基线）——将“现金比例/最大换手/止损分级减仓”等正式约束，
+主要功能/职责：TradingPolicy（赚钱语义基线）--将"现金比例/最大换手/止损分级减仓"等正式约束，
 以及 entry_threshold / take_profit / continuation 等 diagnostics-only 候选证据统一为可回放、可审计的 policy，
 并输出 facts-only 证据到 trading_plan.diagnostics.trading_policy（默认仅对 default/team plan 生效）。
 """
@@ -49,15 +49,11 @@ _FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
     "default_team_canonical": "team",
     "canonical_default_team": "team",
 }
-
-
 def _safe_float(value: Any, default: float) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
         return float(default)
-
-
 def _safe_str(value: Any, default: str = "") -> str:
     if value is None:
         return default
@@ -67,8 +63,6 @@ def _safe_str(value: Any, default: str = "") -> str:
         return default
     s = s.strip()
     return s if s else default
-
-
 def _safe_float_or_none(value: Any) -> float | None:
     try:
         out = float(value)
@@ -77,13 +71,9 @@ def _safe_float_or_none(value: Any) -> float | None:
     if out != out:
         return None
     return float(out)
-
-
 def _canonical_formal_plan_context(value: Any) -> str:
     text = _safe_str(value, "team").lower().replace("-", "_").replace(" ", "_")
     return str(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.get(text, ""))
-
-
 def _parse_iso_day(value: Any) -> str | None:
     text = _safe_str(value, "")
     if not text:
@@ -93,8 +83,6 @@ def _parse_iso_day(value: Any) -> str | None:
     except ValueError:
         return None
     return text
-
-
 @lru_cache(maxsize=4096)
 def _trading_day_gap(start_day: str, end_day: str) -> int | None:
     start_text = _parse_iso_day(start_day)
@@ -105,7 +93,6 @@ def _trading_day_gap(start_day: str, end_day: str) -> int | None:
         return 0
     try:
         from zservices.trading.calendar_service import get_calendar_service
-
         result = get_calendar_service().get_trading_days(start_date=start_text, end_date=end_text)
         trading_days = [str(day).strip() for day in (result.trading_days or []) if str(day).strip()]
         if trading_days:
@@ -118,16 +105,12 @@ def _trading_day_gap(start_day: str, end_day: str) -> int | None:
     except ValueError:
         return None
     return max(0, int((end_dt - start_dt).days))
-
-
 def _quantile(sorted_values: list[int], p: float) -> int | None:
     if not sorted_values:
         return None
     idx = int(round((len(sorted_values) - 1) * float(p)))
     idx = max(0, min(len(sorted_values) - 1, idx))
     return int(sorted_values[idx])
-
-
 def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
     ordered = sorted(int(v) for v in values)
     if not ordered:
@@ -141,8 +124,6 @@ def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
         "max": int(ordered[-1]),
         "mean": float(sum(ordered) / len(ordered)),
     }
-
-
 def _collect_purchase_lots_from_position_detail(position_detail: dict[str, Any] | None) -> list[dict[str, Any]]:
     row = position_detail if isinstance(position_detail, dict) else {}
     out: list[dict[str, Any]] = []
@@ -164,8 +145,6 @@ def _collect_purchase_lots_from_position_detail(position_detail: dict[str, Any] 
         if isinstance(lot, dict):
             out.append(dict(lot))
     return out
-
-
 def _estimate_min_executable_buy_delta(
     *,
     symbol: str,
@@ -181,7 +160,6 @@ def _estimate_min_executable_buy_delta(
     min_trade_value = 200.0
     try:
         from zcore.signal_to_order import SignalConverter
-
         lot_size = int(getattr(SignalConverter, "A_SHARE_LOT_SIZE", 100) or 100)
         probe_converter = SignalConverter(min_trade_value=200.0)
         min_trade_value = float(getattr(probe_converter, "min_trade_value", 200.0) or 200.0)
@@ -194,8 +172,6 @@ def _estimate_min_executable_buy_delta(
     if min_notional <= 0.0:
         return None
     return float(min_notional / float(total_value))
-
-
 def _build_carry_forward_age_detail(
     *,
     as_of_date: str,
@@ -240,8 +216,6 @@ def _build_carry_forward_age_detail(
             sum(_safe_float((lot or {}).get("quantity"), 0.0) for lot in lots if isinstance(lot, dict))
         ),
     }
-
-
 def _try_read_json(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -250,14 +224,10 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return payload if isinstance(payload, dict) else None
     except TRADING_POLICY_READONLY_EXCEPTIONS:
         return None
-
-
 def _pick_score(meta: dict[str, Any] | None) -> float:
     """Pick a deterministic, comparable score from signal metadata."""
     picked = _pick_score_or_none(meta)
     return float(picked) if picked is not None else 0.0
-
-
 def _pick_score_or_none(meta: dict[str, Any] | None) -> float | None:
     """Pick a comparable score when the signal explicitly provides one."""
     m = meta or {}
@@ -270,16 +240,12 @@ def _pick_score_or_none(meta: dict[str, Any] | None) -> float | None:
                 return None
             return float(max(0.0, v))
     return None
-
-
 def _is_continuation_take_profit_slowdown_eligible(
     *,
     tier: str,
     take_profit_slowdown_signal: bool,
 ) -> bool:
     return str(tier) == CONTINUATION_POLICY_STRONG_TIER and bool(take_profit_slowdown_signal)
-
-
 def _default_policy_config() -> dict[str, Any]:
     """Built-in deterministic baseline used when no override is supplied."""
     return {
@@ -328,8 +294,6 @@ def _default_policy_config() -> dict[str, Any]:
             },
         },
     }
-
-
 def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
     """Load policy config from SSOT json. Missing file uses built-in baseline defaults."""
     diag: dict[str, Any] = {
@@ -349,8 +313,6 @@ def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
     except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         diag["reason"] = f"load_error:{exc}"
         return _default_policy_config(), diag
-
-
 def _infer_risk_level_from_market_regime(
     market_regime_evidence: dict[str, Any] | None,
 ) -> tuple[str | None, str | None, dict[str, Any]]:
@@ -378,8 +340,6 @@ def _infer_risk_level_from_market_regime(
         "source": _safe_str(read.get("source"), "position_cap_4_state_read"),
     }
     return risk_level, "market_regime_4state", diag
-
-
 def _infer_risk_level(
     market_env: dict[str, Any] | None,
     *,
@@ -394,8 +354,6 @@ def _infer_risk_level(
     if gate.get("allowed") is False:
         return "medium", "market_env_behavior_gate_conservative_default", {}
     return "medium", "market_regime_missing_conservative_default", {}
-
-
 @dataclass(frozen=True)
 class TradingPolicyParams:
     target_cash_ratio: float
@@ -406,8 +364,6 @@ class TradingPolicyParams:
     risk_level: str
     policy_version: str
     schema_version: int = 1
-
-
 def _build_market_fact_shadow_advice(
     *,
     market_regime_evidence: dict[str, Any] | None,
@@ -433,7 +389,6 @@ def _build_market_fact_shadow_advice(
     }
     if not multi:
         return base
-
     avg_returns = dict(multi.get("avg_returns") or {}) if isinstance(multi.get("avg_returns"), dict) else {}
     avg_drawdowns = (
         dict(multi.get("avg_drawdowns") or {})
@@ -473,7 +428,6 @@ def _build_market_fact_shadow_advice(
             }
         )
         return base
-
     risk_score = 0
     risk_reasons: list[str] = []
     recovery_reasons: list[str] = []
@@ -486,7 +440,6 @@ def _build_market_fact_shadow_advice(
     volatility20 = float(fact_values["volatility_20d"])
     volatility60 = float(fact_values["volatility_60d"])
     amount20 = float(fact_values["amount_percentile_20d"])
-
     if ret3 <= 0.0 and ret10 <= -0.02:
         risk_score += 2
         risk_reasons.append("multi_index_short_term_weak")
@@ -504,7 +457,6 @@ def _build_market_fact_shadow_advice(
         risk_reasons.append("weak_return_with_low_amount_percentile")
     if ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60:
         recovery_reasons.append("multi_index_recovery_with_amount_support")
-
     if risk_score >= 3:
         advice_level = "risk_reduce_shadow"
         shadow_cash = max(float(params.target_cash_ratio), 0.35)
@@ -535,7 +487,6 @@ def _build_market_fact_shadow_advice(
         shadow_buy = float(params.max_daily_turnover_buy)
         shadow_exposure = None
         shadow_entry_delta_add = 0.0
-
     return {
         **base,
         "status": "ready",
@@ -569,8 +520,6 @@ def _build_market_fact_shadow_advice(
             "stop_condition": "shadow_cannot_reduce_drawdown_or_wrong_adds_without_unacceptable_return_loss",
         },
     }
-
-
 def _build_market_fact_shadow_advice_v2(
     *,
     market_fact_shadow_advice_v1: dict[str, Any] | None,
@@ -600,7 +549,6 @@ def _build_market_fact_shadow_advice_v2(
         if isinstance(v1.get("input_facts"), dict):
             base["input_facts"] = dict(v1.get("input_facts") or {})
         return base
-
     fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
     required = {
         "ret_3d",
@@ -625,7 +573,6 @@ def _build_market_fact_shadow_advice_v2(
             }
         )
         return base
-
     ret3 = float(fact_values["ret_3d"])
     ret10 = float(fact_values["ret_10d"])
     ret20 = float(fact_values["ret_20d"])
@@ -636,7 +583,6 @@ def _build_market_fact_shadow_advice_v2(
     volatility60 = float(fact_values["volatility_60d"])
     amount20 = float(fact_values["amount_percentile_20d"])
     amount60 = float(fact_values["amount_percentile_60d"])
-
     recovery_support = bool(ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60)
     repair_guard = bool(recovery_support or (ret60 > 0.03 and volatility20 < 0.018 and volatility60 < 0.020))
     severe_trend = bool(ret3 <= -0.01 and ret10 <= -0.03 and ret20 <= -0.04 and ret60 <= 0.0)
@@ -644,7 +590,6 @@ def _build_market_fact_shadow_advice_v2(
     high_stress = bool(volatility20 >= 0.022 or volatility60 >= 0.024)
     liquidity_weak = bool(amount20 <= 0.20 and amount60 <= 0.35 and ret20 <= -0.02)
     caution_diagnostic = bool((ret10 <= -0.025 and ret20 <= -0.03 and drawdown20 <= -0.05) or liquidity_weak)
-
     v1_level = _safe_str(v1.get("advice_level"), _safe_str(v1.get("reason"), "unknown"))
     reasons: list[str] = []
     if repair_guard:
@@ -666,12 +611,10 @@ def _build_market_fact_shadow_advice_v2(
     else:
         advice_level = "neutral_shadow_v2"
         reasons.append("no_confirmed_market_fact_risk")
-
     action_enabled = advice_level == "risk_reduce_shadow_v2_action"
     shadow_buy = float(params.max_daily_turnover_buy)
     if action_enabled:
         shadow_buy = float(max(0.0, min(float(params.max_daily_turnover_buy), float(params.max_daily_turnover_buy) * 0.80)))
-
     return {
         **base,
         "status": "ready",
@@ -713,8 +656,6 @@ def _build_market_fact_shadow_advice_v2(
             "stop_condition": "v2_must_not_repeat_v1_return_drag",
         },
     }
-
-
 def _build_market_fact_attack_quality_shadow_v3(
     *,
     market_regime_evidence: dict[str, Any] | None,
@@ -746,7 +687,6 @@ def _build_market_fact_attack_quality_shadow_v3(
         if isinstance(v1.get("input_facts"), dict):
             base["input_facts"] = dict(v1.get("input_facts") or {})
         return base
-
     fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
     required = {
         "ret_3d",
@@ -769,7 +709,6 @@ def _build_market_fact_attack_quality_shadow_v3(
             }
         )
         return base
-
     position_read = (
         dict(evidence.get("position_cap_4_state_read") or {})
         if isinstance(evidence.get("position_cap_4_state_read"), dict)
@@ -785,7 +724,6 @@ def _build_market_fact_attack_quality_shadow_v3(
     bucket_4_state = _safe_str(position_read.get("bucket_4_state"), _safe_str(multi.get("bucket_4_state"), "unknown")).lower()
     if bucket_4_state not in {"strong", "normal", "short_risk", "extreme_risk"}:
         bucket_4_state = "unknown"
-
     ret3 = float(fact_values["ret_3d"])
     ret10 = float(fact_values["ret_10d"])
     ret20 = float(fact_values["ret_20d"])
@@ -795,7 +733,6 @@ def _build_market_fact_attack_quality_shadow_v3(
     amount20 = float(fact_values["amount_percentile_20d"])
     amount60 = float(fact_values["amount_percentile_60d"])
     amount_best = float(max(amount20, amount60))
-
     attack_support = bool(
         bucket_4_state in {"strong", "normal"}
         and ret20 > 0.0
@@ -818,7 +755,6 @@ def _build_market_fact_attack_quality_shadow_v3(
         and (ret3 > 0.0 or volatility20 > 0.014)
     )
     extreme_observe = bool(bucket_4_state == "extreme_risk" and not extreme_repair_probe)
-
     reasons: list[str] = []
     if attack_support:
         advice_level = "attack_support_v3"
@@ -854,13 +790,11 @@ def _build_market_fact_attack_quality_shadow_v3(
     else:
         advice_level = "neutral_shadow_v3"
         reasons.extend(["no_attack_quality_permission"])
-
     max_buy_shadow = float(params.max_daily_turnover_buy)
     extra_buy_budget_add = 0.0
     if attack_support:
         max_buy_shadow = float(min(1.0, max_buy_shadow + min(0.03, max_buy_shadow * 0.15)))
         extra_buy_budget_add = float(max(0.0, max_buy_shadow - float(params.max_daily_turnover_buy)))
-
     return {
         **base,
         "status": "ready",
@@ -922,8 +856,6 @@ def _build_market_fact_attack_quality_shadow_v3(
             "stop_condition": "v3_must_improve_cash_deployment_without_material_drawdown_or_turnover_harm",
         },
     }
-
-
 def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     payload = _try_read_json(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH)
     if not isinstance(payload, dict):
@@ -953,8 +885,6 @@ def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], d
             "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
         },
     )
-
-
 def _load_market_breadth_read() -> dict[str, Any]:
     payload = _try_read_json(MARKET_BREADTH_LAST_PATH)
     if not isinstance(payload, dict):
@@ -973,8 +903,6 @@ def _load_market_breadth_read() -> dict[str, Any]:
         "health_state": str(payload.get("health_state") or ""),
         "no_behavior_change": bool(payload.get("no_behavior_change", True)),
     }
-
-
 def _build_continuation_policy_v1(
     *,
     as_of_date: str,
@@ -1055,7 +983,6 @@ def _build_continuation_policy_v1(
     if breadth_value is None:
         out["status"] = "degraded"
         out["reason"] = "market_breadth_unavailable"
-
     strong_confirmed_count = 0
     candidate_watch_count = 0
     hold_extension_count = 0
@@ -1179,8 +1106,6 @@ def _build_continuation_policy_v1(
         "candidate_watch_symbols": sorted(candidate_watch_symbols),
     }
     return out
-
-
 def derive_policy_params(
     *,
     market_env_evidence: dict[str, Any] | None,
@@ -1199,11 +1124,9 @@ def derive_policy_params(
         behavior_gate=behavior_gate,
         market_regime_evidence=market_regime_evidence,
     )
-
     defaults = cfg.get("risk_level_defaults") if isinstance(cfg.get("risk_level_defaults"), dict) else {}
     bucket = defaults.get(risk_level) if isinstance(defaults, dict) else None
     bucket = bucket if isinstance(bucket, dict) else {}
-
     ladder_raw = cfg.get("take_profit_ladder")
     ladder: list[dict[str, float]] = []
     if isinstance(ladder_raw, list):
@@ -1215,7 +1138,6 @@ def derive_policy_params(
             if pp > 0.0 and 0.0 < sf <= 1.0:
                 ladder.append({"profit_pct": float(pp), "sell_fraction": float(sf)})
     ladder.sort(key=lambda r: float(r.get("profit_pct", 0.0)))
-
     params = TradingPolicyParams(
         target_cash_ratio=float(min(0.95, max(0.0, _safe_float(bucket.get("target_cash_ratio"), 0.2)))),
         max_daily_turnover_buy=float(min(1.0, max(0.0, _safe_float(bucket.get("max_daily_turnover_buy"), 0.15)))),
@@ -1226,7 +1148,6 @@ def derive_policy_params(
         policy_version=str(policy_version),
         schema_version=int(_safe_float(cfg.get("schema_version"), 1)),
     )
-
     diag: dict[str, Any] = {
         "status": "success",
         "schema_version": int(params.schema_version),
@@ -1266,15 +1187,11 @@ def derive_policy_params(
         params=params,
     )
     return params, diag, cfg
-
-
 def _safe_int(value: Any, default: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
-
-
 def _compute_trend_evidence(
     closes: list[float] | None,
     *,
@@ -1288,12 +1205,10 @@ def _compute_trend_evidence(
     series = [float(x) for x in closes if x is not None]
     if len(series) < int(min_bars):
         return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(min_bars)}
-
     s = int(max(1, short_ma_days))
     long_n = int(max(s + 1, long_ma_days))
     if len(series) < long_n:
         return {"status": "insufficient_history", "n": int(len(series)), "min_bars": int(long_n)}
-
     short_ma = float(sum(series[-s:])) / float(s)
     long_ma = float(sum(series[-long_n:])) / float(long_n)
     first = float(series[0]) if float(series[0]) > 0.0 else None
@@ -1308,8 +1223,6 @@ def _compute_trend_evidence(
         "slope": float(slope),
         "downtrend": bool(short_ma < long_ma and slope < 0.0),
     }
-
-
 def apply_trading_policy(
     *,
     as_of_date: str,
@@ -1326,14 +1239,12 @@ def apply_trading_policy(
     policy_config_override: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Apply TradingPolicy to produce adjusted target positions (weights).
-
     Notes:
     - Deterministic; local-only; facts-only diagnostics.
     - Does not create/execute trades; it only adjusts target weights.
     - Formal behavior is locked to the canonical default/team plan boundary.
       Non-default/team callers must fail closed and keep their evidence-only rows unchanged.
     """
-
     out_diag: dict[str, Any] = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
@@ -1352,13 +1263,11 @@ def apply_trading_policy(
         out_diag["no_behavior_change"] = True
         out_diag["formal_boundary"]["behavior_applied"] = False
         return dict(signals or {}), out_diag
-
     if not isinstance(signals, dict) or not signals:
         out_diag["reason"] = "no_signals"
         out_diag["formal_boundary"]["behavior_applied"] = False
         return dict(signals or {}), out_diag
     out_diag["formal_boundary"]["behavior_applied"] = True
-
     params, params_diag, raw_cfg = derive_policy_params(
         market_env_evidence=market_env_evidence,
         market_regime_evidence=market_regime_evidence,
@@ -1377,7 +1286,6 @@ def apply_trading_policy(
         if isinstance((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol"), dict)
         else {}
     )
-
     # Current portfolio weights (facts-only).
     cur_w: dict[str, float] = {}
     cur_pos = portfolio.get("positions") if isinstance(portfolio, dict) else None
@@ -1400,7 +1308,6 @@ def apply_trading_policy(
             p = _safe_float(row.get("last_price", row.get("close")), 0.0)
             if p > 0.0:
                 price_by_symbol[s] = float(p)
-
     scores: dict[str, float] = {str(sym): _pick_score(meta) for sym, meta in (signals or {}).items()}
     held_scores: list[float] = []
     for sym in cur_w.keys():
@@ -1415,7 +1322,6 @@ def apply_trading_policy(
         q20 = 0.0
     entry_threshold_raw = float(max(0.0, float(q20) + float(params.entry_delta_score)))
     entry_threshold = float(min(float(POLICY_ENTRY_SCORE_CEILING), float(entry_threshold_raw)))
-
     # Pre-policy snapshot for tuning/debugging (small, replayable).
     pre_policy_signals: list[dict[str, Any]] = []
     for sym, meta in (signals or {}).items():
@@ -1430,7 +1336,6 @@ def apply_trading_policy(
         except TRADING_POLICY_READONLY_EXCEPTIONS:
             continue
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
-
     # Build desired target weights:
     # - canonical upstream now owns current-holding rows explicitly, so TradingPolicy must not
     #   synthesize missing held rows into formal plan signals;
@@ -1468,13 +1373,10 @@ def apply_trading_policy(
             continue
         if raw_tp <= 0.0:
             continue
-
         cand_score = float(scores.get(s, 0.0))
         if (not is_held) and cand_score < entry_threshold:
             entry_threshold_candidate_reject_symbols.append(str(s))
-
         desired[s] = float(raw_tp)
-
     out_diag["thresholds"]["entry_threshold_raw_before_ceiling"] = float(entry_threshold_raw)
     out_diag["thresholds"]["entry_threshold_ceiling"] = float(POLICY_ENTRY_SCORE_CEILING)
     out_diag["thresholds"]["entry_threshold_ceiling_applied"] = bool(
@@ -1496,19 +1398,16 @@ def apply_trading_policy(
         "held_symbols": int(len(cur_w)),
         "signal_symbols": int(len(signals)),
     }
-
     # Caps.
     max_pos = _safe_float(getattr(cfg, "max_position_size", 0.1), 0.1)
     if per_name_cap is not None and per_name_cap >= 0.0:
         max_pos = float(min(max_pos, float(per_name_cap)))
-
     max_position_capped_symbols: set[str] = set()
     for sym in list(desired.keys()):
         desired_weight_before_cap = float(desired.get(sym, 0.0))
         if desired_weight_before_cap > float(max_pos) + 1e-12:
             max_position_capped_symbols.add(str(sym))
         desired[sym] = float(min(desired_weight_before_cap, float(max_pos)))
-
     # Take-profit ladder is diagnostics-only: preserve candidate readback, but do
     # not let the account layer rewrite held winners via a generic sell-wins rule.
     missing_cost = 0
@@ -1571,7 +1470,6 @@ def apply_trading_policy(
             tp_candidate_reduce_symbols.append(str(sym))
             if best_sf_effective < best_sf - 1e-12:
                 tp_candidate_slowdown_symbols.append(str(sym))
-
     out_diag["thresholds"]["take_profit_ladder_behavior"] = {
         "status": "diagnostic_only",
         "reason": "formal_behavior_retired",
@@ -1590,7 +1488,6 @@ def apply_trading_policy(
     out_diag["effects"]["take_profit_slowdown_symbol_list"] = []
     out_diag["effects"]["take_profit_slowdown_candidate_symbols"] = sorted(tp_candidate_slowdown_symbols)
     out_diag["effects"]["take_profit_slowdown_candidate_count"] = int(len(tp_candidate_slowdown_symbols))
-
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
     stop_loss_diag: dict[str, Any] = {"status": "skipped", "reason": "disabled"}
@@ -1607,14 +1504,12 @@ def apply_trading_policy(
                 "per_symbol": {},
                 "data_warnings": [],
             }
-
             # Parse knobs.
             lookback_days = _safe_int(sl_raw.get("lookback_days"), 60)
             min_bars = _safe_int(sl_raw.get("min_bars"), 20)
             tw = sl_raw.get("trend_windows") if isinstance(sl_raw.get("trend_windows"), dict) else {}
             short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
             long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
-
             ladders_raw = sl_raw.get("severity_ladders")
             ladders: list[dict[str, Any]] = []
             if isinstance(ladders_raw, list):
@@ -1641,7 +1536,6 @@ def apply_trading_policy(
                     env_cfg = ctx2.get("default") if isinstance(ctx2.get("default"), dict) else {}
                 mult = _safe_float((env_cfg or {}).get("loss_pct_multiplier"), 1.0)
                 mult = float(max(0.5, min(2.0, mult)))
-
                 # Apply per holding.
                 cp_map = cost_price_by_symbol or {}
                 for sym, cur_weight in (cur_w or {}).items():
@@ -1652,7 +1546,6 @@ def apply_trading_policy(
                     loss_pct = float((price - cost) / cost)
                     if loss_pct >= 0.0:
                         continue
-
                     trend = _compute_trend_evidence(
                         (closes_by_symbol or {}).get(sym),
                         short_ma_days=short_ma_days,
@@ -1661,7 +1554,6 @@ def apply_trading_policy(
                     )
                     if trend.get("status") != "success":
                         stop_loss_diag["data_warnings"].append(f"{sym}:{trend.get('status')}")
-
                     # Determine severity by threshold ladder (scaled by market env multiplier).
                     severity_name = ""
                     sell_fraction = 0.0
@@ -1671,10 +1563,8 @@ def apply_trading_policy(
                         if abs_loss >= thr:
                             severity_name = _safe_str(rule.get("name"), "")
                             sell_fraction = float(rule.get("sell_fraction", 0.0))
-
                     if not severity_name or sell_fraction <= 0.0:
                         continue
-
                     # Require downtrend evidence for stronger reductions; otherwise cap to mild.
                     if severity_name in {"medium", "severe"} and not bool(trend.get("downtrend", False)):
                         # Find mild ladder sell_fraction (fallback to 1/3).
@@ -1684,13 +1574,11 @@ def apply_trading_policy(
                             if _safe_str(rule.get("name"), "") == "mild":
                                 sell_fraction = float(rule.get("sell_fraction", sell_fraction))
                                 break
-
                     desired_target = float(desired.get(sym, cur_weight))
                     reduced_max = float(cur_weight) * float(max(0.0, 1.0 - float(sell_fraction)))
                     if reduced_max < desired_target - 1e-12:
                         desired[sym] = float(max(0.0, reduced_max))
                         forced_sell_symbols.add(str(sym))
-
                     stop_loss_diag["applied_symbols"].append(str(sym))
                     stop_loss_diag["per_symbol"][str(sym)] = {
                         "loss_pct": float(loss_pct),
@@ -1702,18 +1590,15 @@ def apply_trading_policy(
                     }
     except Exception as exc:
         stop_loss_diag = {"status": "error", "reason": f"stop_loss_error:{exc}"}
-
     out_diag["stop_loss"] = dict(stop_loss_diag)
     stop_loss_applied_symbols = {
         str(sym).strip()
         for sym in list((stop_loss_diag.get("applied_symbols") if isinstance(stop_loss_diag, dict) else []) or [])
         if str(sym).strip()
     }
-
     idle_cfg_for_budget = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
     if not isinstance(idle_cfg_for_budget, dict):
         idle_cfg_for_budget = (_default_policy_config().get("idle_cash_deployment") or {})
-
     # Exposure budget derived from target cash ratio and hard safety buffers.
     cfg_target_exposure = _safe_float(getattr(cfg, "target_gross_exposure", 1.0), 1.0)
     min_cash_buffer = float(
@@ -1772,7 +1657,6 @@ def apply_trading_policy(
         reserve_release_diag["status"] = "diagnostic_only"
         reserve_release_diag["reason"] = "formal_behavior_retired"
         reserve_release_diag["extra_gross_exposure_candidate"] = float(reserve_release_extra_cap)
-
     cash_floor_cap = float(max(0.0, 1.0 - float(target_cash_ratio_effective) + float(reserve_release_extra)))
     risk_exposure_cap = float(min(1.0, float(exposure_cap_by_risk) + float(reserve_release_extra)))
     target_exposure = float(
@@ -1788,7 +1672,6 @@ def apply_trading_policy(
     out_diag["budgets"]["max_gross_exposure_cap_by_risk"] = float(exposure_cap_by_risk)
     out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)
     out_diag["budgets"]["target_gross_exposure_after_policy_cash"] = float(target_exposure)
-
     def _apply_hard_gross_exposure_cap(
         weights: dict[str, float],
         *,
@@ -1823,7 +1706,6 @@ def apply_trading_policy(
             buy_delta = float(max(0.0, desired_weight - base_weight))
             if buy_delta > 0.0:
                 requested_buy_deltas[sym2] = float(buy_delta)
-
         hard_base_total = float(sum(base_after_sells_hard.values()))
         soft_base_total = float(sum(base_after_sells_soft.values()))
         requested_buy_total = float(sum(requested_buy_deltas.values()))
@@ -1845,7 +1727,6 @@ def apply_trading_policy(
             "carry_forward_soft_symbols": sorted(base_after_sells_soft.keys()),
             "cap_binding_with_explicit_targets": bool(cap_binding_with_explicit_targets),
         }
-
         if hard_base_total > float(cap) + 1e-12:
             scale = float(float(cap) / float(hard_base_total)) if float(cap) > 0.0 else 0.0
             out_weights: dict[str, float] = {}
@@ -1870,7 +1751,6 @@ def apply_trading_policy(
                 }
             )
             return out_weights, diag_cap
-
         buy_room = float(max(0.0, float(cap) - float(hard_base_total)))
         scale = float(min(1.0, buy_room / requested_buy_total)) if requested_buy_total > 1e-12 else 0.0
         out_weights = dict(base_after_sells_hard)
@@ -1881,7 +1761,6 @@ def apply_trading_policy(
             final_weight = float(base_after_sells_hard.get(sym2, 0.0)) + float(applied_buy_delta)
             if final_weight > 0.0:
                 out_weights[sym2] = float(final_weight)
-
         remaining_room_after_explicit_targets = float(
             max(0.0, float(cap) - float(hard_base_total) - float(applied_buy_total))
         )
@@ -1898,7 +1777,6 @@ def apply_trading_policy(
             applied_soft_total += float(applied_soft_weight)
             if applied_soft_weight > 0.0:
                 out_weights[sym2] = float(applied_soft_weight)
-
         if abs(float(applied_buy_total) - float(requested_buy_total)) <= 1e-12:
             if abs(float(applied_soft_total) - float(soft_base_total)) <= 1e-12:
                 diag_cap.update(
@@ -1943,7 +1821,6 @@ def apply_trading_policy(
                 }
             )
         return out_weights, diag_cap
-
     def _parse_exposure_entry_score_bands(raw: Any, *, risk_level: str) -> list[dict[str, float]]:
         curves = raw if isinstance(raw, dict) else {}
         rows = curves.get(str(risk_level)) if isinstance(curves.get(str(risk_level)), list) else None
@@ -1961,7 +1838,6 @@ def apply_trading_policy(
             bands.append({"from": float(start), "to": float(end), "min_score": float(min_score)})
         bands.sort(key=lambda x: (float(x["from"]), float(x["to"])))
         return bands
-
     def _apply_exposure_entry_score_curve(
         weights: dict[str, float],
         *,
@@ -1987,7 +1863,6 @@ def apply_trading_policy(
         }
         if not bands:
             return weights, diag_curve
-
         union_symbols = set(weights.keys()) | set(cur_w.keys())
         base: dict[str, float] = {}
         buy_requests: list[tuple[str, float, float]] = []
@@ -2002,12 +1877,10 @@ def apply_trading_policy(
                 buy_requests.append((sym2, delta, float(scores.get(sym2, 0.0))))
             else:
                 base[sym2] = float(max(0.0, desired_weight))
-
         current_exposure = float(sum(float(v) for v in base.values()))
         base_exposure = float(current_exposure)
         applied_buy_delta = 0.0
         blocked_buy_delta = 0.0
-
         def _allowed_delta_for_score(*, score: float, exposure: float, requested: float) -> float:
             allowed = 0.0
             remaining = float(requested)
@@ -2029,7 +1902,6 @@ def apply_trading_policy(
                 probe += room
                 remaining -= room
             return float(max(0.0, allowed))
-
         for sym2, requested_delta, score in sorted(buy_requests, key=lambda x: (-float(x[2]), str(x[0]))):
             allowed_delta = _allowed_delta_for_score(
                 score=float(score),
@@ -2041,7 +1913,6 @@ def apply_trading_policy(
                 current_exposure += float(allowed_delta)
                 applied_buy_delta += float(allowed_delta)
             blocked_buy_delta += float(max(0.0, requested_delta - allowed_delta))
-
         out_weights = {sym2: float(w) for sym2, w in base.items()}
         diag_curve.update(
             {
@@ -2057,7 +1928,6 @@ def apply_trading_policy(
         if not apply_behavior:
             return weights, diag_curve
         return out_weights, diag_curve
-
     desired_before_gross_exposure_cap = dict(desired)
     desired, gross_exposure_cap_diag = _apply_hard_gross_exposure_cap(
         dict(desired),
@@ -2089,7 +1959,6 @@ def apply_trading_policy(
         apply_behavior=False,
     )
     out_diag["budgets"]["exposure_entry_score_curve"] = dict(exposure_curve_diag)
-
     # Turnover budgets vs current weights.
     union = set(desired.keys()) | set(cur_w.keys())
     deltas: dict[str, float] = {}
@@ -2110,7 +1979,6 @@ def apply_trading_policy(
                 forced_sell_turn += -d
             else:
                 regular_sell_request_symbols.add(str(sym))
-
     max_buy_base = float(params.max_daily_turnover_buy)
     max_buy = float(max_buy_base)
     cash_deployment_diag: dict[str, Any] = {
@@ -2196,7 +2064,6 @@ def apply_trading_policy(
     )
     total_value_for_execution = _safe_float((portfolio or {}).get("total_value"), 0.0) if isinstance(portfolio, dict) else 0.0
     gross_cap_binding = str(gross_exposure_cap_diag.get("reason") or "within_cap") != "within_cap"
-
     turnover_buy_budget_capped_symbols: set[str] = set()
     turnover_buy_micro_blocked_symbols: set[str] = set()
     turnover_sell_budget_capped_symbols: set[str] = set()
@@ -2244,7 +2111,6 @@ def apply_trading_policy(
             turnover_sell_budget_capped_symbols.add(str(sym))
         if w > 0.0:
             target[sym] = float(w)
-
     carry_forward_max_pos_dropped_symbols: set[str] = set()
     buy_side_pressure_active = bool(
         buy_request_symbols
@@ -2259,7 +2125,6 @@ def apply_trading_policy(
                 continue
             target.pop(sym, None)
             carry_forward_max_pos_dropped_symbols.add(str(sym))
-
     target_before_gross_exposure_rescale = dict(target)
     total_after = float(sum(float(v) for v in target.values()))
     if total_after > target_exposure + 1e-12 and total_after > 0.0:
@@ -2269,7 +2134,6 @@ def apply_trading_policy(
         for sym in sorted(set(target_before_gross_exposure_rescale.keys()) | set(target.keys())):
             if float(target.get(sym, 0.0)) + 1e-12 < float(target_before_gross_exposure_rescale.get(sym, 0.0)):
                 gross_exposure_capped_symbols.add(str(sym))
-
     out_diag["status"] = "success"
     out_diag["budgets"]["max_daily_turnover_buy_base"] = float(max_buy_base)
     out_diag["budgets"]["max_daily_turnover_buy_effective"] = float(max_buy)
@@ -2322,7 +2186,6 @@ def apply_trading_policy(
     out_diag["effects"]["turnover_sell_budget_capped_count"] = int(len(turnover_sell_budget_capped_symbols))
     out_diag["effects"]["carry_forward_max_position_dropped_symbols"] = sorted(carry_forward_max_pos_dropped_symbols)
     out_diag["effects"]["carry_forward_max_position_dropped_count"] = int(len(carry_forward_max_pos_dropped_symbols))
-
     # Emit adjusted signals for all relevant symbols.
     out_signals: dict[str, dict[str, Any]] = {}
     for sym in sorted(set(target.keys()) | set(signals.keys())):
@@ -2339,7 +2202,6 @@ def apply_trading_policy(
         base["target_position"] = float(adjusted_target)
         base["policy_applied"] = True
         base["policy_version"] = str(params.policy_version)
-        source_traders = [str(item).strip() for item in list(base.get("source_traders") or []) if str(item).strip()]
         existing_scope = _safe_str(base.get("policy_scope"), "").lower()
         existing_override_reason = _safe_str(base.get("override_reason"), "")
         current_weight = float(cur_w.get(s2, 0.0))
@@ -2409,7 +2271,6 @@ def apply_trading_policy(
                 base["override_reason"] = "trading_policy_reason_unclassified_raised"
                 unclassified_override_reason_symbols.add(str(s2))
         out_signals[s2] = base
-
     out_diag["effects"]["unclassified_override_reason_symbols"] = sorted(unclassified_override_reason_symbols)
     out_diag["effects"]["unclassified_override_reason_count"] = int(len(unclassified_override_reason_symbols))
     out_diag["effects"]["carry_forward_without_exit_signal_symbols"] = sorted(carry_forward_without_exit_signal_symbols)
@@ -2445,8 +2306,6 @@ def apply_trading_policy(
         },
         "sample": carry_forward_age_details[:20],
     }
-
     # Satisfy static type checkers (currently unused in this function):
     _ = shares_by_symbol
-
     return out_signals, out_diag

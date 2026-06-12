@@ -395,29 +395,29 @@ __all__ = [
 # - 废弃方法：12个旧渲染方法及所有辅助方法
 #
 # 废弃方法列表：
-# - _render_data_download() → 已迁移到 download_tab_renderer.py
-# - _render_data_overview() → 已迁移到 overview_tab_renderer.py
-# - _render_data_processing() → 已废弃，功能合并到 download_tab
-# - _render_news_management() → 已迁移到 news_tab_renderer.py
-# - _render_statistics_analysis() → 已迁移到 statistics_tab_renderer.py
-# - _render_data_configuration() → 已迁移到 config_tab_renderer.py
-# - _start_download() → 已迁移到 download_business_logic.py
-# - _start_processing() → 已废弃
-# - _trigger_specific_data_download() → 已迁移到 download_business_logic.py
-# - _run_full_scope_analysis() → 已废弃
-# - _run_gap_analysis() → 已废弃
-# - _render_analysis_result() → 已废弃
-# - _render_gap_result() → 已废弃
-# - _download_unified_data() → 已迁移到 download_business_logic.py::execute_unified_data_download
-# - _get_stock_symbols_for_download() → 已迁移到 download_business_logic.py
-# - _get_index_symbols_for_download() → 已迁移到 download_business_logic.py
-# - _display_analysis_summary() → 已废弃
-# - _render_download_confirmation() → 已废弃
-# - _get_all_stock_symbols() → 已废弃
-# - _refresh_all_caches() → 已废弃
-# - _get_mock_data_service() → 已废弃
-# - _start_news_download() → 已迁移到 news_tab_renderer.py
-# - _render_news_download_progress() → 已迁移到 news_tab_renderer.py
-# - _render_news_history() → 已迁移到 news_tab_renderer.py
-# - _count_files_in_path() → 已迁移到 statistics_tab_renderer.py
-# - _get_directory_size() → 已迁移到 statistics_tab_renderer.py
+# - _render_data_download() -> 已迁移到 download_tab_renderer.py
+# - _render_data_overview() -> 已迁移到 overview_tab_renderer.py
+# - _render_data_processing() -> 已废弃，功能合并到 download_tab
+# - _render_news_management() -> 已迁移到 news_tab_renderer.py
+# - _render_statistics_analysis() -> 已迁移到 statistics_tab_renderer.py
+# - _render_data_configuration() -> 已迁移到 config_tab_renderer.py
+# - _start_download() -> 已迁移到 download_business_logic.py
+# - _start_processing() -> 已废弃
+# - _trigger_specific_data_download() -> 已迁移到 download_business_logic.py
+# - _run_full_scope_analysis() -> 已废弃
+# - _run_gap_analysis() -> 已废弃
+# - _render_analysis_result() -> 已废弃
+# - _render_gap_result() -> 已废弃
+# - _download_unified_data() -> 已迁移到 download_business_logic.py::execute_unified_data_download
+# - _get_stock_symbols_for_download() -> 已迁移到 download_business_logic.py
+# - _get_index_symbols_for_download() -> 已迁移到 download_business_logic.py
+# - _display_analysis_summary() -> 已废弃
+# - _render_download_confirmation() -> 已废弃
+# - _get_all_stock_symbols() -> 已废弃
+# - _refresh_all_caches() -> 已废弃
+# - _get_mock_data_service() -> 已废弃
+# - _start_news_download() -> 已迁移到 news_tab_renderer.py
+# - _render_news_download_progress() -> 已迁移到 news_tab_renderer.py
+# - _render_news_history() -> 已迁移到 news_tab_renderer.py
+# - _count_files_in_path() -> 已迁移到 statistics_tab_renderer.py
+# - _get_directory_size() -> 已迁移到 statistics_tab_renderer.py

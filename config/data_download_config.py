@@ -46,9 +46,12 @@ DAILY_UPDATE_DATA_TYPES = [
     DataType.CYQ_PERF,  # 筹码分布表现（当前按基础股票池做当日增量更新，不走全市场）
 ]
 
-# 默认日更中允许“下载失败但不阻断正式交易计划”的 facts-only/shadow 数据。
-# 当前为空：idx_mins 权限不可用，INDEX_MINUTE_30M 已退出默认下载和计划链路。
-DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = []
+# 默认日更中允许"下载失败但不阻断正式交易计划"的 facts-only/shadow 数据。
+# margin_detail 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；
+# 当前仅用于下载/审计，不作为当晚交易计划的阻断门。
+DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = [
+    DataType.MARGIN,
+]
 
 # 月度更新数据类型（2种）
 MONTHLY_UPDATE_DATA_TYPES = [
@@ -68,26 +71,26 @@ QUARTERLY_UPDATE_DATA_TYPES: list[DataType] = [
 # 当前正式口径：
 # - `cyq_perf` 已纳入交易日当日增量更新主链，但范围限定为基础股票池；
 # - `moneyflow_ind_ths / moneyflow_cnt_ths` 已完成正式消费接线，并已并入正式每日自动更新；
-#   但历史冷启动覆盖仍依赖初始化下载/专项回填，不能把“已接线”误读成“本地历史已完整”。
+#   但历史冷启动覆盖仍依赖初始化下载/专项回填，不能把"已接线"误读成"本地历史已完整"。
 D_STAGE_REGISTERED_DATA_TYPES: list[DataType] = [
     DataType.MONEYFLOW_IND_THS,
     DataType.MONEYFLOW_CNT_THS,
     DataType.CYQ_PERF,
 ]
 
-# D 阶段当前适合纳入“通用初始化下载”的安全子集。
+# D 阶段当前适合纳入"通用初始化下载"的安全子集。
 # 说明：
 # - 两类板块资金流是 date_based 日快照，初始化成本低、业务价值高；
-# - cyq_perf 当前仍建议走“候选池/训练样本池定向补齐”，不放入通用全市场初始化默认项。
+# - cyq_perf 当前仍建议走"候选池/训练样本池定向补齐"，不放入通用全市场初始化默认项。
 D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES: list[DataType] = [
     DataType.MONEYFLOW_IND_THS,
     DataType.MONEYFLOW_CNT_THS,
 ]
 
-# D 阶段在 UI 中允许“显式勾选”的附加类型。
+# D 阶段在 UI 中允许"显式勾选"的附加类型。
 # 说明：
 # - 允许用户按页面选择的时间范围发起初始化下载；
-# - 但业务语义限定为“基础股票池（stock_pool_manager）范围”，不是全市场全量。
+# - 但业务语义限定为"基础股票池（stock_pool_manager）范围"，不是全市场全量。
 D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES: list[DataType] = [
     DataType.CYQ_PERF,
 ]
@@ -115,7 +118,7 @@ BATCH_API_CONFIG = {
     },
     DataType.INDEX_DAILY: {
         "api": "index_daily",
-        # 注意：Tushare index_daily 需要 ts_code，无法“按日期单次获取全市场指数”。
+        # 注意：Tushare index_daily 需要 ts_code，无法"按日期单次获取全市场指数"。
         "params": {"ts_code": "{ts_code}", "trade_date": "{date}"},
         "batch": False,
         "desc": "指数日线（按指数代码下载；如需按日快照需对多个 ts_code 聚合）",
@@ -243,7 +246,7 @@ STORAGE_MODE_CONFIG = {
     DataType.SUSPEND: "date_based",
     DataType.ADJ_FACTOR: "date_based",
     DataType.MARGIN: "date_based",
-    # 季报：按报告期存储（不是交易日频；避免被“按交易日”循环误用）
+    # 季报：按报告期存储（不是交易日频；避免被"按交易日"循环误用）
     DataType.FINA_INDICATOR: "period_based",
     # 同花顺板块
     DataType.THS_INDEX: "global_versioned",

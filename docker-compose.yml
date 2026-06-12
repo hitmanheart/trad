@@ -34,7 +34,7 @@ services:
     working_dir: /app
     command: ["streamlit", "run", "web_ui.py", "--server.port=8501", "--server.address=0.0.0.0"]
     logging: *logging_defaults
-    # 让 UI 容器在 Docker Desktop 重启后自动恢复，避免每次手工启动导致“容器不可用”。
+    # 让 UI 容器在 Docker Desktop 重启后自动恢复，避免每次手工启动导致 `容器不可用`。
     restart: unless-stopped
     networks:
       - trad-net
@@ -123,12 +123,12 @@ services:
     runtime: nvidia
 
 
-  # 重任务 runner（可选）：用于 shadow/A-B/周更回测等长跑，读取“冻结的数据快照卷”，避免 9p I/O 拖慢与输入漂移。
+  # 重任务 runner（可选）：用于 shadow/A-B/周更回测等长跑，读取 `冻结的数据快照卷`，避免 9p I/O 拖慢与输入漂移。
   # 重要：只覆盖 /app/trad_data/unified（数据目录），不覆盖 /app/trad_data（Python 包目录），避免隐藏代码导致 import 漂移。
   heavy:
     # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d heavy`
     profiles: ["tools"]
-    # 复用现有镜像，避免每次 docker compose run 触发一次“巨大的 build context 传输”。
+    # 复用现有镜像，避免每次 docker compose run 触发一次 `巨大的 build context 传输`。
     image: trad-scheduler:latest
     command: ["sh", "-lc", "sleep infinity"]
     logging: *logging_defaults
@@ -169,7 +169,7 @@ services:
     # GPU 支持（如需）
     runtime: nvidia
 
-  # I/O 快跑 runner（推荐）：与 heavy 等价，仅提供一个更“语义化”的名字，
+  # I/O 快跑 runner（推荐）：与 heavy 等价，仅提供一个更 `语义化` 的名字，
   # 用于替代直接在 scheduler（数据更新调度器，可能需要写入 unified）里跑长回测。
   # 说明：不修改 scheduler 服务本身，避免把数据下载/更新任务意外跑在只读快照上。
   scheduler_iofast:
@@ -207,14 +207,14 @@ services:
     working_dir: /app
     networks:
       - trad-net
-    # 作为“常驻脚本 runner”（人话：随时可 exec 跑回测/诊断，不新建临时容器）。
+    # 作为 `常驻脚本 runner`（人话：随时可 exec 跑回测/诊断，不新建临时容器）。
     restart: unless-stopped
     healthcheck:
       disable: true
     runtime: nvidia
 
   # 快照生成器（一次性工具容器）：把宿主机 /app/trad_data/unified 复制到快照卷。
-  # 重要：它是“显式复制”，不是自动同步；用于稳妥版提效，避免脑裂。
+  # 重要：它是 `显式复制`，不是自动同步；用于稳妥版提效，避免脑裂。
   snapshotter:
     # 默认不启用（人话：避免 `docker compose up -d` 时多起容器）；需要时显式：`docker compose --profile tools up -d snapshotter`
     profiles: ["tools"]

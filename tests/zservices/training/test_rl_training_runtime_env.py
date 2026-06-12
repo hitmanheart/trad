@@ -2335,6 +2335,76 @@ def test_seat_portfolio_env_supports_continuous_target_position_actions() -> Non
     assert "bucket_action_summary" not in episode_metrics
 
 
+def test_seat_portfolio_env_continuous_buy_guard_lifts_sub_lot_request_to_min_executable_lot() -> None:
+    import numpy as np
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="D")
+    close = np.full(len(dates), 10.0)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"] * len(dates),
+            "date": dates,
+            "open": close,
+            "high": close,
+            "low": close,
+            "close": close,
+            "volume": np.full(len(dates), 1000.0),
+            "ma5": close,
+            "ma10": close,
+            "ma20": close,
+            "ma60": close,
+            "macd": np.zeros(len(dates)),
+            "macdsignal": np.zeros(len(dates)),
+            "macdhist": np.zeros(len(dates)),
+            "rsi14": np.full(len(dates), 50.0),
+            "slowk": np.full(len(dates), 50.0),
+            "slowd": np.full(len(dates), 50.0),
+            "fastj": np.full(len(dates), 50.0),
+            "upperband": close,
+            "middleband": close,
+            "lowerband": close,
+            "volume_ma5": np.full(len(dates), 1000.0),
+            "volume_ma10": np.full(len(dates), 1000.0),
+        }
+    )
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": df},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="explorer_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        action_space_family="continuous_target_position",
+        risk_params_override={"max_position_size": 0.2},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0.1], dtype=np.float32))
+    buy_trades = [
+        t for t in list(info.get("trades") or [])
+        if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
+    ]
+    assert len(buy_trades) == 1
+    assert abs(float(buy_trades[0].get("requested_buy_value") or 0.0) - 1000.0) < 1e-6
+    assert abs(float(buy_trades[0].get("requested_buy_shares") or 0.0) - 100.0) < 1e-6
+    assert abs(float(buy_trades[0].get("shares") or 0.0) - 100.0) < 1e-6
+    assert abs(float(env._positions.get("000001.SZ") or 0.0) - 100.0) < 1e-6
+    assert abs(float(env._balance) - 9000.0) < 1e-6
+
+    buy_summary = info.get("buy_execution_summary") if isinstance(info, dict) else {}
+    assert isinstance(buy_summary, dict)
+    assert int(buy_summary.get("buy_trade_count") or 0) == 1
+    assert int(buy_summary.get("buy_zero_fill_count") or 0) == 0
+    assert int(buy_summary.get("buy_lot_size_blocked_count") or 0) == 0
+    assert abs(float(buy_summary.get("requested_value_total") or 0.0) - 1000.0) < 1e-6
+    assert abs(float(buy_summary.get("executed_value_total") or 0.0) - 1000.0) < 1e-6
+
+
 def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> None:
     out = _build_action_space_identity(
         env_family="seat_portfolio_v1",

@@ -6,8 +6,10 @@
 import logging
 import os
 import threading
+from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from .state_store import DataUpdateTask
 
@@ -31,6 +33,10 @@ SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
 )
+SCHEDULER_MARGIN_RETRY_TZ = ZoneInfo("Asia/Shanghai")
+SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME = dt_time(hour=8, minute=45)
+SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY = timedelta(hours=1)
+SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
 
 
 
@@ -140,8 +146,6 @@ class DataUpdateSchedulerHandlersMixin:
         # - daily_workflow.data_collection: download today (incremental)
         # - weekly_redownload: force re-download last N trading days
         try:
-            from datetime import datetime, timedelta, timezone
-
             from config.data_download_config import (
                 DAILY_UPDATE_DATA_TYPES,
                 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
@@ -213,15 +217,16 @@ class DataUpdateSchedulerHandlersMixin:
                 *,
                 trade_date: str,
                 next_attempt: int,
-                delay_hours: int,
                 reason: str,
                 trace_id: str | None,
             ) -> dict[str, Any]:
                 from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
-                not_before = (
-                    datetime.now(timezone.utc) + timedelta(hours=int(delay_hours))
-                ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+                retry_plan = _resolve_margin_retry_plan(
+                    trade_date=str(trade_date),
+                    next_attempt=int(next_attempt),
+                )
+                not_before = str(retry_plan.get("not_before") or "").strip()
                 req = submit_task_request(
                     request_type="data_download",
                     payload={
@@ -241,11 +246,90 @@ class DataUpdateSchedulerHandlersMixin:
                 return {
                     "scheduled": True,
                     "next_attempt": int(next_attempt),
-                    "delay_hours": int(delay_hours),
                     "reason": str(reason),
                     "request_id": str(req.get("request_id") or ""),
                     "not_before": not_before,
+                    "delay_hours": retry_plan.get("delay_hours"),
+                    "schedule_strategy": retry_plan.get("strategy"),
+                    "schedule_timezone": retry_plan.get("timezone"),
+                    "publish_ready_local_time": retry_plan.get("publish_ready_local_time"),
                 }
+
+            def _resolve_margin_retry_plan(
+                *,
+                trade_date: str,
+                next_attempt: int,
+            ) -> dict[str, Any]:
+                now_utc = datetime.now(timezone.utc)
+                now_local = now_utc.astimezone(SCHEDULER_MARGIN_RETRY_TZ)
+                publish_ready_local = (
+                    _resolve_margin_publish_ready_local(trade_date=str(trade_date))
+                    or datetime.combine(
+                        (now_local + timedelta(days=1)).date(),
+                        SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME,
+                        tzinfo=SCHEDULER_MARGIN_RETRY_TZ,
+                    )
+                )
+                desired_local = publish_ready_local
+                strategy = "next_trading_day_publish_window"
+                if int(next_attempt) >= 2:
+                    desired_local = publish_ready_local + SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY
+                    strategy = "publish_window_followup"
+                scheduled_local = max(
+                    desired_local,
+                    now_local + SCHEDULER_MARGIN_RETRY_MIN_DELAY,
+                )
+                scheduled_utc = scheduled_local.astimezone(timezone.utc).replace(microsecond=0)
+                delay_hours = round(
+                    max(
+                        0.0,
+                        (scheduled_utc - now_utc).total_seconds() / 3600.0,
+                    ),
+                    2,
+                )
+                return {
+                    "not_before": scheduled_utc.isoformat().replace("+00:00", "Z"),
+                    "delay_hours": delay_hours,
+                    "strategy": strategy,
+                    "timezone": "Asia/Shanghai",
+                    "publish_ready_local_time": desired_local.replace(microsecond=0).isoformat(),
+                }
+
+            def _resolve_margin_publish_ready_local(trade_date: str) -> datetime | None:
+                raw_trade_date = str(trade_date or "").strip()
+                if not raw_trade_date:
+                    return None
+                try:
+                    parsed_trade_date = datetime.strptime(raw_trade_date, "%Y-%m-%d").date()
+                except ValueError:
+                    return None
+                try:
+                    trading_days = svc.calendar.get_trading_dates(
+                        raw_trade_date,
+                        (parsed_trade_date + timedelta(days=10)).isoformat(),
+                    )
+                except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS:
+                    trading_days = []
+                next_trading_day = next(
+                    (
+                        str(day).strip()
+                        for day in trading_days
+                        if str(day).strip() > raw_trade_date
+                    ),
+                    "",
+                )
+                if not next_trading_day:
+                    next_day = parsed_trade_date + timedelta(days=1)
+                else:
+                    try:
+                        next_day = datetime.strptime(next_trading_day, "%Y-%m-%d").date()
+                    except ValueError:
+                        next_day = parsed_trade_date + timedelta(days=1)
+                return datetime.combine(
+                    next_day,
+                    SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME,
+                    tzinfo=SCHEDULER_MARGIN_RETRY_TZ,
+                )
 
             def _required_raw_snapshot_complete(day: str) -> tuple[bool, dict[str, Any]]:
                 ymd = str(day or "").replace("-", "")[:8]
@@ -664,16 +748,18 @@ class DataUpdateSchedulerHandlersMixin:
                     margin_retry = _schedule_margin_retry_request(
                         trade_date=str(today),
                         next_attempt=int(margin_retry_attempt) + 1,
-                        delay_hours=3,
                         reason="empty_provider_result_followup",
                         trace_id=str(trace_id) if trace_id else None,
                     )
-                    day_ok = False
-                elif (not targeted_daily_retry) and len(blocking_failed_rows) == 1:
+                    day_ok = True
+                elif (
+                    (not targeted_daily_retry)
+                    and not blocking_failed_rows
+                    and len(failed_rows) == 1
+                ):
                     margin_retry = _schedule_margin_retry_request(
                         trade_date=str(today),
                         next_attempt=1,
-                        delay_hours=2,
                         reason="empty_provider_result_initial",
                         trace_id=str(trace_id) if trace_id else None,
                     )

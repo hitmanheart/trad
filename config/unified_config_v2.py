@@ -161,7 +161,7 @@ class BacktestConfig:
 class RiskManagementConfig:
     """风险管理配置"""
 
-    # 说明（长期口径，避免“名不副实”与隐含默认值漂移）：
+    # 说明（长期口径，避免 `名不副实` 与隐含默认值漂移）：
     # - max_peak_drawdown: peak-to-current 最大回撤阈值（跨窗口/跨 episode 口径）
     # - max_daily_drawdown: 日内最大回撤阈值（需要 intraday_peak_portfolio_value；缺失时不启用该硬线）
     # - max_daily_loss: 日内亏损阈值（权益口径，含浮盈浮亏）
@@ -172,7 +172,7 @@ class RiskManagementConfig:
     max_daily_drawdown: float = 0.05
     max_daily_loss: float = 0.05
     # 集中风格基线（少票高权重）：0.4
-    # - 注意：该值是 SSOT 的“默认基线”，不代表任何时刻都应该放满；
+    # - 注意：该值是 SSOT 的 `默认基线`，不代表任何时刻都应该放满；
     # - 运行时应由 MarketEnv/offline-eval 的 cap_factor（仅影响 exposure）做收缩/扩张；
     # - drawdown 护栏不应随意缩放，避免在最需要刹车时失效。
     max_position_size: float = 0.4
@@ -834,8 +834,8 @@ class UnifiedConfigManagerV2:
     def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
         """获取进化增强配置。
 
-        业务语义：进化增强属于“可选增强能力”，即便系统配置根目录被测试临时隔离/重置，
-        也不应导致调用方拿到空配置而出现大量“功能不可用/字段缺失”的连锁问题。
+        业务语义：进化增强属于 `可选增强能力`，即便系统配置根目录被测试临时隔离/重置，
+        也不应导致调用方拿到空配置而出现大量 `功能不可用/字段缺失` 的连锁问题。
 
         因此这里提供一个最小可运行的 defaults（与 `config/system/evolution_enhancement_config.yaml`
         的默认语义保持一致）：
@@ -976,7 +976,7 @@ class UnifiedConfigManagerV2:
             return default
 
     def get_raw_config_data(self) -> dict[str, Any]:
-        """获取“原始配置字典”（SSOT，deepcopy）。
+        """获取 `原始配置字典`（SSOT，deepcopy）。
 
         - 适用于仍以 dict 作为配置入参的旧组件/脚本。
         - 新代码优先使用 typed getters 或 `get_value(...)`。
@@ -1173,10 +1173,10 @@ def get_config_value(key_path: str, default: Any = None) -> Any:
 
 
 def get_raw_config_data() -> dict[str, Any]:
-    """获取“原始配置字典”（SSOT）。
+    """获取 `原始配置字典`（SSOT）。
 
     说明：
-    - 用于需要“整包配置”入参的旧组件/脚本（逐步迁移中）。
+    - 用于需要 `整包配置` 入参的旧组件/脚本（逐步迁移中）。
     - 新代码优先使用 typed getters（get_*_config）或 `get_config_value(...)`。
     - 返回值为 deepcopy，避免调用方意外修改全局 SSOT。
     """

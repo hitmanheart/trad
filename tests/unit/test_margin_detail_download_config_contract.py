@@ -8,12 +8,18 @@
 
 from __future__ import annotations
 
-from config.data_download_config import BATCH_API_CONFIG, DAILY_UPDATE_DATA_TYPES, STORAGE_MODE_CONFIG
+from config.data_download_config import (
+    BATCH_API_CONFIG,
+    DAILY_UPDATE_DATA_TYPES,
+    DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
+    STORAGE_MODE_CONFIG,
+)
 from share.types import DataType
 
 
 def test_margin_is_daily_download_type() -> None:
     assert DataType.MARGIN in DAILY_UPDATE_DATA_TYPES
+    assert DataType.MARGIN in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES
 
 
 def test_margin_uses_margin_detail_api_contract() -> None:

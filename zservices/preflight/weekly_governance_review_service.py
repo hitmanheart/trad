@@ -2,8 +2,8 @@
 文件路径: zservices/preflight/weekly_governance_review_service.py
 文件名: weekly_governance_review_service.py
 主要功能/职责:
-- 生成“周评审一键治理产物”SSOT（facts-only, monitoring-only）：
-  - MarketEnv→Trader 权重影响校准策略（monitoring-only）
+- 生成"周评审一键治理产物"SSOT（facts-only, monitoring-only）：
+  - MarketEnv->Trader 权重影响校准策略（monitoring-only）
   - Walk-forward 治理统计（基于 trading_plan_offline_eval_history）
   - TradingPolicy tuning（facts-only 网格扫描；不自动写入生产配置）
   - PositionSizing Bayes/Kelly 周度自动复评（统一 compare 契约 + policy SSOT + UI 通知事实）
@@ -300,7 +300,7 @@ def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: dic
 
 def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
     """
-    人话：把仓位模式 A/B 对照的 batch_last.json 做成“周评审可读摘要”。
+    人话：把仓位模式 A/B 对照的 batch_last.json 做成"周评审可读摘要"。
     只读本地文件，facts-only，不改生产。
     """
 
@@ -320,7 +320,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     d_dd_f = [x for x in (_f(it.get("delta_max_drawdown")) for it in ok) if x is not None]
     d_tc_f = [x for x in (_f(it.get("delta_trade_count")) for it in ok) if x is not None]
 
-    # DataQuality：把 “delta_* 为 null 的窗口” 的主要原因数字化。
+    # DataQuality：把 "delta_* 为 null 的窗口" 的主要原因数字化。
     # 典型原因是计划覆盖不足（plan_coverage_ratio 低），导致 offline_eval success=False。
     invalid_items = [it for it in ok if isinstance(it, dict) and _f(it.get("delta_total_return")) is None]
 
@@ -390,7 +390,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     drawdown_improve_rate = None
     if d_dd_f:
         # 注意：本项目 max_drawdown 通常为负值；delta=b-a。
-        # 当 b 的回撤“更小”（更接近 0）时，delta 通常为正数，因此这里 >0 表示“回撤改善”。
+        # 当 b 的回撤"更小"（更接近 0）时，delta 通常为正数，因此这里 >0 表示"回撤改善"。
         drawdown_improve_rate = float(sum(1 for x in d_dd_f if x > 0) / len(d_dd_f))
 
     fp = batch.get("inputs_fingerprint") if isinstance(batch.get("inputs_fingerprint"), dict) else {}
@@ -422,7 +422,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
         "n_total": int(len(items)),
         "n_ok_or_skipped": int(len(ok)),
         "n_error": int(len(err)),
-        # 有些 window_end 由于计划覆盖不足/离线评估失败，会出现 delta_* 为 null；必须把“有效样本数”写清楚。
+        # 有些 window_end 由于计划覆盖不足/离线评估失败，会出现 delta_* 为 null；必须把"有效样本数"写清楚。
         "n_valid_delta_total_return": int(len(d_ret_f)),
         "n_valid_delta_max_drawdown": int(len(d_dd_f)),
         "n_valid_delta_trade_count": int(len(d_tc_f)),
@@ -479,7 +479,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
 
 def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
     """
-    人话：把 ExitPolicy 离线对照 batch_last.json 做成“周评审可读摘要”。
+    人话：把 ExitPolicy 离线对照 batch_last.json 做成"周评审可读摘要"。
     只读本地文件，facts-only，不改生产。
     """
 
@@ -526,11 +526,11 @@ def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> di
 
 def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[str, Any]) -> dict[str, Any]:
     """
-    人话：用 offline_eval_last 的“事实指标”做一个最小风格快照，回答：
+    人话：用 offline_eval_last 的"事实指标"做一个最小风格快照，回答：
     - 谁更稳（回撤小/换手少）
     - 谁更激进（交易多/仓位更满）
 
-    这是 Phase 2（风格互补）的最小落点：先把差异数字化，后续再谈“如何让风格更互补”。
+    这是 Phase 2（风格互补）的最小落点：先把差异数字化，后续再谈"如何让风格更互补"。
     """
 
     res = offline_eval_last.get("results") if isinstance(offline_eval_last.get("results"), dict) else {}
@@ -577,7 +577,7 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
             blk = _get_blk(tr, hz)
             by_trader[tr][str(hz)] = _get_metrics(blk)
 
-    # 简单数值化 reason：用 60 日窗口的 trade_count / avg_cash_ratio / avg_sum_target_position 看“激进/保守”。
+    # 简单数值化 reason：用 60 日窗口的 trade_count / avg_cash_ratio / avg_sum_target_position 看"激进/保守"。
     def _as_f(x: Any) -> float | None:
         try:
             if x is None:
@@ -669,7 +669,7 @@ def generate_weekly_governance_review_report(
     }
     out["results"]["action_items"] = []  # structured reminders; monitoring-only
 
-    # 1) MarketEnv→Trader 权重影响校准策略（monitoring-only）
+    # 1) MarketEnv->Trader 权重影响校准策略（monitoring-only）
     try:
         from zservices.trading.market_env_trader_weight_calibration_service import (
             OUT_LAST as POLICY_LAST,

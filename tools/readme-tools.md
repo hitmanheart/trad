@@ -4,7 +4,7 @@
 
 ## 1. 我们想做什么
 
-- 把 `tools/` 目录里长期可复用的工具，按“正式程度 + 用途类型”收口成一份统一索引。
+- 把 `tools/` 目录里长期可复用的工具，按"正式程度 + 用途类型"收口成一份统一索引。
 - 让新人和 AI 先找到正确工具，再执行，而不是先写第二套脚本。
 
 ## 2. 为什么要做
@@ -18,7 +18,7 @@
   - 哪些工具是正式入口；
   - 哪些工具只是诊断/研究；
   - 新增工具应该登记到哪里；
-  - 当前“单票仓位上限离线对照”应该用哪条命令。
+  - 当前"单票仓位上限离线对照"应该用哪条命令。
 
 ## 4. 使用纪律
 
@@ -144,7 +144,7 @@
     - 用途：RL 正式训练编排外壳
     - 推荐容器：`scheduler`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
-    - 人话：现在正式 RL 主链默认已经是“当前统一正式版本”；具体值看版本总表，不要在这里重复背具体版本号。
+    - 人话：现在正式 RL 主链默认已经是"当前统一正式版本"；具体值看版本总表，不要在这里重复背具体版本号。
     - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - `tools/run_rl_high_budget_training.py`
@@ -157,7 +157,7 @@
         - 默认 `disable_shadow_reset=true`
     - 推荐容器：`scheduler_iofast`
     - 当前正式版本：统一跟随 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL`
-    - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为“手工正式训练兼容外壳”，不代表第二条正式训练主链
+    - 当前说明：脚本名和部分汇总文件沿用 `high_budget` 只是兼容旧读板；业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链
   - `tools/show_rl_training_batch_summary.py`
     - 用途：训练批量结果读板
     - 推荐容器：`scheduler_iofast`
@@ -174,7 +174,7 @@
     - 结果：`runtime_data/stock_selection_quality_last.json`、`runtime_data/stock_selection_quality_history/`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
   - `tools/run_stock_selector_quality_repair.py`
-    - 用途：把 `profitability_gate + ICIR + factor_governance + selector 训练/adopt` 串成一条“发现弱 -> 定位弱组 -> 重训 -> adopt”的修复编排入口
+    - 用途：把 `profitability_gate + ICIR + factor_governance + selector 训练/adopt` 串成一条"发现弱 -> 定位弱组 -> 重训 -> adopt"的修复编排入口
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/stock_selector_quality_repair_last.json`、`runtime_data/stock_selector_quality_repair_history/`
     - 参考文档：`docs/howto/evaluation_entrypoints.md`
@@ -206,7 +206,7 @@
     - 用途：项目备份正式入口
     - 当前正式命令：`docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py"`
     - 轻量命令：`docker compose exec -T app sh -lc "cd /app && python tools/create_backup_v2.py --code-only"`
-    - 当前正式口径：无参数默认就是“完整备份”（代码 + 关键模型 + `.env`）
+    - 当前正式口径：无参数默认就是"完整备份"（代码 + 关键模型 + `.env`）
     - 参考文档：`docs/backup_restore.md`
 
 ### 5.2 诊断工具
@@ -227,14 +227,14 @@
     - 结果：`runtime_data/formal_fallback_inventory_last.json`、`runtime_data/formal_fallback_inventory_history/`
     - 关键边界：只写诊断报告，不改交易计划、账户、订单、仓位、selector、RL 模型或正式 latest/manifest
   - `tools/diagnostics/build_market_env_validation.py`
-    - 用途：生成 `MarketEnv` 验证闭环报告，回答“当前大盘环境判断到底准不准、哪里偏、是否存在多指数分歧”
+    - 用途：生成 `MarketEnv` 验证闭环报告，回答"当前大盘环境判断到底准不准、哪里偏、是否存在多指数分歧"
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/market_env_validation_last.json`、`runtime_data/market_env_validation_history/`
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.market_env_validation`
     - 候选验证：支持 `--pointer-path runtime_data/test/market_env_daily_facts_last__v5.json --no-write`
     - 参考文档：`docs/architecture/MARKET_SECTOR_ENV_MAINLINE_ARCHIVE.md`、`README.md`
   - `tools/diagnostics/build_sector_env_validation.py`
-    - 用途：生成 `SectorEnv` 验证闭环报告，回答“板块环境 facts 有没有基础分层价值、当前 member 快照是不是近似窗口、能不能当治理级正式引用”
+    - 用途：生成 `SectorEnv` 验证闭环报告，回答"板块环境 facts 有没有基础分层价值、当前 member 快照是不是近似窗口、能不能当治理级正式引用"
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/sector_env_validation_last.json`、`runtime_data/sector_env_validation_history/`
     - 周评审聚合：`runtime_data/weekly_governance_review_last.json -> results.sector_env_validation`
@@ -248,9 +248,9 @@
     - 用途：手工归档一次最新 `ths_index / ths_member` 快照，防止未来继续扩大板块成员历史证据缺口
     - 推荐容器：`scheduler_iofast`
     - 结果：在 `trad_data/unified/raw/sector/ths_index/`、`trad_data/unified/raw/sector/ths_member/` 新增当天版本快照
-    - 重要边界：只归档“当前快照”，不伪造旧历史
+    - 重要边界：只归档"当前快照"，不伪造旧历史
   - `tools/diagnostics/build_market_env_rootcause_report.py`
-    - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答“为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音”
+    - 用途：生成 `MarketEnv V2 vs V4` 根因诊断报告，回答"为什么 V4 没赢、问题更像指标、映射、模型还是特征噪音"
     - 推荐容器：`scheduler_iofast`
     - 结果：`runtime_data/market_env_rootcause_last.json`、`runtime_data/market_env_rootcause_history/`
     - 参考文档：`README.md`
@@ -267,7 +267,7 @@
   - `tools/diagnostics/build_evaluation_asset_manifest.py`
     - 用途：统一评价/解释/长期记忆入口地图
   - `tools/diagnostics/build_profit_path_diagnostics.py`
-    - 用途：生成“赚钱链条诊断”只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
+    - 用途：生成"赚钱链条诊断"只读快照，回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会
   - `tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
     - 用途：生成 RL 职责迁移阶段 1 根因前置复核报告；只读汇总 `stock_selection_quality / rl_training_homogeneity / offline_eval / promotion_evidence / profit_path_diagnostics / posterior / seat_budget`，不重训、不 adopt、不改正式 latest 以外的策略行为
     - 推荐容器：`app`
@@ -304,7 +304,7 @@
     - 推荐容器：`scheduler_iofast`
     - 典型场景：
       - 判断 selector shared build / RL prepared cache / compare off-eval cache 有没有把快层吃满
-      - 快速发现“哪类临时业务正在占盘”，避免误把正式证据目录当缓存删掉
+      - 快速发现"哪类临时业务正在占盘"，避免误把正式证据目录当缓存删掉
     - 推荐命令：
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/show_tmp_storage_summary.py --tmp-root /tmp --max-depth 2"`
   - `tools/cleanup_tmp_storage.py`
@@ -319,7 +319,7 @@
       - 再执行：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/cleanup_tmp_storage.py --tmp-root /tmp --apply"`
     - 使用纪律：
       - 先看 dry-run 回执，再决定是否 `--apply`
-      - 这条工具只管“可重建临时缓存”，不是正式结果清理器
+      - 这条工具只管"可重建临时缓存"，不是正式结果清理器
   - `tools/create_backup_v2.py`
   - `tools/backfill_trader_plans.py`
     - 用途：用正式计划主链补齐缺失 trader plan 历史工件
@@ -342,7 +342,7 @@
     - 关键边界：
       - 只做 `research-only` 初筛；
       - 不能替代 `offline_eval / RL`；
-      - 主要回答“字段有没有信号、是不是空壳、是不是和已有字段高度重复”。
+      - 主要回答"字段有没有信号、是不是空壳、是不是和已有字段高度重复"。
   - `tools/run_rl_shadow_reset_diagnostic.py`
   - `tools/run_market12_factor_probe.py`
 
@@ -369,8 +369,8 @@
 - **用途**：
   - 正式生成 `ICIR` 结果快照；
   - 支持两种来源：
-    - `candidate_history_live`：最快，回答“线上候选排序最近有没有用”
-    - `training_manifest`：更完整，回答“训练域全特征里哪组特征更有解释力”
+    - `candidate_history_live`：最快，回答"线上候选排序最近有没有用"
+    - `training_manifest`：更完整，回答"训练域全特征里哪组特征更有解释力"
 - **推荐命令**：
   - live 快照（推荐起步）：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_snapshot.py --source candidate_history_live"`
   - 训练域全特征快照：
@@ -398,15 +398,15 @@
   - 周度补充：`real_weekly` 与 `replay_weekly` 分开展示的 `4/12/24` 周窗口汇总
 - **边界提醒**：
   - 正式口径支持 `5d / 10d / 20d / 60d`，但 latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。
-  - `candidate_history_live` 主要回答“最近线上候选排序有没有用”；`training_manifest` 主要回答“训练域全特征里哪组特征更有解释力”。
+  - `candidate_history_live` 主要回答"最近线上候选排序有没有用"；`training_manifest` 主要回答"训练域全特征里哪组特征更有解释力"。
   - `candidate_history_live` 没有 `feature_group_ic` 往往是正常边界，因为它通常没有完整特征矩阵；若要看特征组解释，应主动改跑 `training_manifest`。
 - **什么时候应主动使用**：
   - 改了 `LGBM` 因子、标签、持有期
   - 怀疑 `RL` 表现下滑，但还不能确定问题在上游还是下游
   - 要做因子保留/删除/候选晋级判断
-  - 要看“什么市场环境下上游排序更灵”
+  - 要看"什么市场环境下上游排序更灵"
 - **新人 / 新 AI 提醒**：
-  - 先问自己：这次是不是在改“怎么选股”
+  - 先问自己：这次是不是在改"怎么选股"
   - 如果是，就优先先看或先跑 `ICIR`，不要直接跳到正式回测或 RL 训练
 
 - **工具名**：`tools/build_stock_selection_quality_weekly_rollup.py`
@@ -419,7 +419,7 @@
   - `runtime_data/stock_selection_quality_weekly_rollup_last.json`
   - `runtime_data/stock_selection_quality_weekly_rollup_history/`
 - `build_stock_selection_quality_regime_slice.py`
-  - 用途：生成 ICIR 市场环境切片，回答“什么盘面里上游排序更灵”
+  - 用途：生成 ICIR 市场环境切片，回答"什么盘面里上游排序更灵"
   - 推荐容器：`scheduler_iofast`
   - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_quality_regime_slice.py"`
   - 产物：`runtime_data/stock_selection_quality_regime_slice_last.json`
@@ -428,7 +428,7 @@
 
 - **工具名**：`tools/build_sector_moneyflow_feature_research.py`
 - **用途**：
-  - 对“旧 4 个退役/弱字段”和“2 类新候选资金字段（行业/概念共 4 列 concrete 字段）”做统一研究；
+  - 对"旧 4 个退役/弱字段"和"2 类新候选资金字段（行业/概念共 4 列 concrete 字段）"做统一研究；
   - 用 `ICIR` 同口径指标做第一层筛选，尽量少把垃圾字段送进更慢、更贵的正式回测/RL 对照。
 - **当前正式主链口径**：
   - `LGBM` 当前正式特征版本：`stock_selection_features_v6_sector_top3`
@@ -444,7 +444,7 @@
 - **什么时候必须跑**：
   - 新增或替换板块资金流相关字段后，必须跑一次
   - 上游板块 raw 数据补历史、修字段口径、修映射逻辑后，必须跑一次
-  - 人话：只要“字段变了”或“字段背后的原始数据事实变了”，都不能直接信旧结论
+  - 人话：只要"字段变了"或"字段背后的原始数据事实变了"，都不能直接信旧结论
 - **推荐查看项**：
   - `features.*.screening.status`
   - `features.*.quality.horizons.*.rank_ic_mean / ic_ir`
@@ -453,12 +453,12 @@
   - `redundancy_spearman`
 - **新人 / 新 AI 提醒**：
   - 当你准备改板块字段、替换候选字段、回填板块资金流 raw、修 moneyflow 派生逻辑时，默认要先想到这条工具
-  - 若没跑这条工具，就不要直接宣称“新字段更好”或“旧字段已经修好”
+  - 若没跑这条工具，就不要直接宣称"新字段更好"或"旧字段已经修好"
 - **重要边界**：
-  - `ICIR` 在这里是“研究筛选器”，不是“正式赚钱结论”；
+  - `ICIR` 在这里是"研究筛选器"，不是"正式赚钱结论"；
   - 通过初筛后，仍应进入后续离线对照或 RL 研究，不允许直接晋级正式主链。
 - `build_stock_selection_factor_governance.py`
-  - 用途：生成 ICIR 因子治理只读层，回答“哪些特征组近期更值得继续观察”
+  - 用途：生成 ICIR 因子治理只读层，回答"哪些特征组近期更值得继续观察"
   - 推荐容器：`scheduler_iofast`
   - 推荐命令：`docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/build_stock_selection_factor_governance.py"`
   - 产物：`runtime_data/stock_selection_factor_governance_last.json`
@@ -471,5 +471,5 @@
   - 补最小测试；
   - 给出 Docker 正式运行命令。
 - **若工具退役**：
-  - 必须在本文件标注“历史/冻结/退役”；
+  - 必须在本文件标注"历史/冻结/退役"；
   - 不允许静默消失导致新人误判。

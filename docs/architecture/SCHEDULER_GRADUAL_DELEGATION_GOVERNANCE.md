@@ -1,14 +1,14 @@
 # 文件路径：docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md
 # 文件名：SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md
-# 文件职责：统一定义 DataUpdateScheduler 的渐进委托化治理方案与 Phase 1 核心拆分清单，避免把“继承层数多”误判为必须立即推倒重写的架构问题。
+# 文件职责：统一定义 DataUpdateScheduler 的渐进委托化治理方案与 Phase 1 核心拆分清单，避免把"继承层数多"误判为必须立即推倒重写的架构问题。
 
 # Scheduler 渐进委托化治理方案（正式口径）
 
 ## 结论小结
 
-- 目标：把 `DataUpdateScheduler` 的真实复杂度从“共享大 `self`”逐步收敛成“稳定入口 + 明确 owner 的委托对象”，而不是现在立刻把整套调度器推倒改成纯组合模式。
-- 为什么要做：如果为了“类图更好看”直接大改调度器，最直接的后果不是代码风格变化，而是每日数据更新、训练排程、信号生成、交易计划导出链路可能回归，最后影响选股、训练节奏和交易准备质量。
-- 做完如何判断有没有用：看 4 件事——`scheduler_core_mixin.py` 是否明显瘦身、共享状态是否有明确 owner、外部稳定入口是否不变、Docker 正式链路是否仍按原命令口径通过。
+- 目标：把 `DataUpdateScheduler` 的真实复杂度从"共享大 `self`"逐步收敛成"稳定入口 + 明确 owner 的委托对象"，而不是现在立刻把整套调度器推倒改成纯组合模式。
+- 为什么要做：如果为了"类图更好看"直接大改调度器，最直接的后果不是代码风格变化，而是每日数据更新、训练排程、信号生成、交易计划导出链路可能回归，最后影响选股、训练节奏和交易准备质量。
+- 做完如何判断有没有用：看 4 件事--`scheduler_core_mixin.py` 是否明显瘦身、共享状态是否有明确 owner、外部稳定入口是否不变、Docker 正式链路是否仍按原命令口径通过。
 
 ## 1）问题定性（纠偏后的正式说法）
 
@@ -20,14 +20,14 @@
   - `DataUpdateSchedulerSelectionMixin`
   - `DataUpdateSchedulerIOMixin`
   - `BaseTaskScheduler`
-- 但当前的主要维护风险，不在“Mixin 数量本身”，而在：
+- 但当前的主要维护风险，不在"Mixin 数量本身"，而在：
   - `scheduler_core_mixin.py` 体量过大，承担了大量状态管理、任务注册、workflow 编排、调度启动逻辑；
   - 其他 mixin 对 `self` 的共享状态依赖较强（如 `completed_tasks`、`lock`、`config`、`_write_json`、`_json_safe`）；
   - 多个测试文件直接把 mixin 当作稳定测试入口，如果现在直接切纯组合，迁移成本会很高。
 - 因此，正式问题表述应为：
   - `DataUpdateScheduler` 当前采用多继承组合壳；风险重点不是 MRO（方法解析顺序，人话：多个父类里到底先用谁的方法）本身，而是 `core` 过重、共享状态过多、跨 mixin 的隐式依赖较强。
 
-## 2）当前结构 → 目标结构
+## 2）当前结构 -> 目标结构
 
 ### 当前结构
 
@@ -39,7 +39,7 @@
 - `scheduler_handlers_mixin.py`
   - 负责数据更新类 handler
 - `scheduler_training_mixin.py`
-  - 已演化为“稳定入口 + thin wrapper（薄包装，人话：保留对外方法名，真正实现下沉）”
+  - 已演化为"稳定入口 + thin wrapper（薄包装，人话：保留对外方法名，真正实现下沉）"
 - `scheduler_selection_mixin.py`
   - 负责选股/信号/部分落盘辅助
 - `scheduler_io_mixin.py`
@@ -66,9 +66,9 @@
 ## 3）为什么不推荐现在直接改纯组合模式
 
 - 当前没有看到复杂的 `super()` 级联调用。
-  - 人话：虽然父类多，但没有明显出现“父类 A 调父类 B、再调父类 C”的隐蔽魔法链。
-- 当前多继承更多是“按职责拆文件”，不是“多层行为魔法”。
-- `scheduler_training_mixin.py` 已经在按“稳定入口 + 内部下沉”方向演进。
+  - 人话：虽然父类多，但没有明显出现"父类 A 调父类 B、再调父类 C"的隐蔽魔法链。
+- 当前多继承更多是"按职责拆文件"，不是"多层行为魔法"。
+- `scheduler_training_mixin.py` 已经在按"稳定入口 + 内部下沉"方向演进。
 - `runner.py` 当前直接读取 `scheduler.task_queues / running_tasks / completed_tasks / pending_workflow_tasks`。
   - 人话：第一刀就算新增 state service，也必须保留这些旧属性别名，不能让执行链和测试同轮一起重写。
 - 至少有一批测试直接依赖 mixin 本身：
@@ -78,7 +78,7 @@
   - `DataUpdateSchedulerCoreMixin`
 - 如果现在直接切成纯组合：
   - 会同时改类结构、测试宿主、依赖注入、导入入口；
-  - 很容易出现“架构看起来更先进，但 daily_workflow 回归”的收益倒挂。
+  - 很容易出现"架构看起来更先进，但 daily_workflow 回归"的收益倒挂。
 
 ## 4）推荐方案（最省心）
 
@@ -91,10 +91,10 @@
 - 优点：
   - 不破坏现有导入路径；
   - 不要求一次性重写大量测试；
-  - 更符合当前项目“最小可验证闭环优先”的阶段目标。
+  - 更符合当前项目"最小可验证闭环优先"的阶段目标。
 - 缺点：
   - 过渡期会同时存在 mixin facade 和 delegate 实现；
-  - 代码在一段时间内不会“视觉上完全漂亮”。
+  - 代码在一段时间内不会"视觉上完全漂亮"。
 
 ### 方案 B：直接纯组合化（备选，不推荐当前执行）
 
@@ -115,7 +115,7 @@
 
 - 目标：
   - 缩小 `scheduler_core_mixin.py`
-  - 把“共享状态”和“workflow 编排”分家
+  - 把"共享状态"和"workflow 编排"分家
 - 推荐先拆：
   - 任务状态与队列管理
   - 任务 handler 注册表
@@ -131,7 +131,7 @@
   - `scheduler_io_mixin.py`
   - `scheduler_selection_mixin.py` 的纯落盘/纯格式化部分
 - 原因：
-  - 这两类能力更接近“工具服务”，最容易先改出边界。
+  - 这两类能力更接近"工具服务"，最容易先改出边界。
 
 ### Phase 3：把 workflow/registry 统一为 owner
 
@@ -141,7 +141,7 @@
   - `_create_weekly_env_training_workflow`
   - `_create_weekly_lgbm_training_workflow`
 - 目标：
-  - 让“任务怎么注册”“任务 DAG 怎么组装”不再混在同一个大类里。
+  - 让"任务怎么注册""任务 DAG 怎么组装"不再混在同一个大类里。
 
 ### Phase 4：最后再评估是否保留 mixin facade
 
@@ -190,7 +190,7 @@
 
 - 如果继续只拆文件不拆 owner：
   - `core` 会继续膨胀
-  - “看似分模块、实际全靠共享 self” 的问题会继续累积
+  - "看似分模块、实际全靠共享 self" 的问题会继续累积
 - 如果过早追求纯组合：
   - 会把大量精力花在迁移测试和兼容入口，而不是提升真实业务质量
 
@@ -261,8 +261,8 @@
 
 ## 11）本轮治理结论（可直接给未来开发者）
 
-- 当前不建议把“5 个 Mixin + 1 个基类”直接判定为必须推倒重写的问题。
-- 当前最值得做的，不是“先去掉多继承”，而是“先拆掉 `core` 的共享状态和编排复杂度”。
+- 当前不建议把"5 个 Mixin + 1 个基类"直接判定为必须推倒重写的问题。
+- 当前最值得做的，不是"先去掉多继承"，而是"先拆掉 `core` 的共享状态和编排复杂度"。
 - 后续任何 scheduler 治理任务，默认先走：
   - 文档补契约
   - 渐进委托化

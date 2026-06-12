@@ -18,8 +18,8 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
     关键语义：
-    - neutral = “震荡/无明显趋势”，不是“没数据”
-    - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为“未知”
+    - neutral = "震荡/无明显趋势"，不是"没数据"
+    - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为"未知"
     """
     d = diagnostics or {}
     me_raw = d.get("market_env")
@@ -56,7 +56,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "high_vol": "高波动",
         "low_volatility": "低波动",
         "low_vol": "低波动",
-        # neutral 是合法市场状态：表示“震荡/无明显趋势”，不是“缺数据/未接入”。
+        # neutral 是合法市场状态：表示"震荡/无明显趋势"，不是"缺数据/未接入"。
         "neutral": "震荡（无明显趋势）",
     }
     vol_map = {
@@ -72,7 +72,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
         "unknown": "未知",
     }
 
-    # 兜底：保留原始 key，避免 UI 静默“看起来像真的”。
+    # 兜底：保留原始 key，避免 UI 静默"看起来像真的"。
     env_label = env_map.get(env_key, f"未知({env_key})" if env_key else "未知")
     vol_label = vol_map.get(vol_key, "未知")
     trend_label = trend_map.get(trend_key, f"未知({trend_key})" if trend_key else "未知")
@@ -232,8 +232,8 @@ def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str,
     """将 diagnostics.local_market_data_preflight（facts-only）转换为交易计划页展示口径。
 
     关键语义（赚钱语义的底座）：
-    - 这是“本地 SSOT 覆盖预检”，用于保证计划生成/离线评估可回放、可解释；不触发任何下载。
-    - status=error 通常意味着：本地数据缺口过大（缺文件/落后/短股超阈值）→ 计划生成链路应 fail-fast。
+    - 这是"本地 SSOT 覆盖预检"，用于保证计划生成/离线评估可回放、可解释；不触发任何下载。
+    - status=error 通常意味着：本地数据缺口过大（缺文件/落后/短股超阈值）-> 计划生成链路应 fail-fast。
     """
     d = diagnostics or {}
     raw = d.get("local_market_data_preflight")

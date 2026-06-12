@@ -2125,7 +2125,7 @@ class SystemOverviewPage(ZBasePage):
                         except (TypeError, ValueError, OverflowError):
                             continue
                         if symbol:
-                            preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")
+                            preview_bits.append(f"{symbol}->{target_position * 100:.1f}%")
                     if preview_bits:
                         bits.append("目标=" + ", ".join(preview_bits))
                     st.write("- 减仓执行证据：" + "；".join(bits))
@@ -2499,7 +2499,7 @@ class SystemOverviewPage(ZBasePage):
                         sample_s = "、".join([str(x) for x in sample[:5] if str(x)])
                         if expected > 0 and ratio < 0.80:
                             st.warning(
-                                "计划覆盖偏低：回放窗口内大量交易日缺少落盘 team plan。系统会尝试在缺计划日沿用上一交易日计划，但指标可能代表“沿用旧计划”。"
+                                '计划覆盖偏低：回放窗口内大量交易日缺少落盘 team plan。系统会尝试在缺计划日沿用上一交易日计划，但指标可能代表"沿用旧计划"。'
                             )
                         st.caption(
                             f"计划覆盖: {present}/{expected} (ratio={ratio:.2%})"
@@ -2646,9 +2646,9 @@ class SystemOverviewPage(ZBasePage):
             with c2:
                 st.metric("生成时间（UTC）", generated_at)
             with c3:
-                st.metric("证据窗口", f"{window_start} → {window_end}")
+                st.metric("证据窗口", f"{window_start} -> {window_end}")
             with c4:
-                st.metric("评估窗口", f"{ew_start} → {ew_end}" + ("（已自动校正）" if ew_adjusted else ""))
+                st.metric("评估窗口", f"{ew_start} -> {ew_end}" + ("（已自动校正）" if ew_adjusted else ""))
 
             st.write(f"建议状态：`{_status_text(rec_status)}`；候选对象：`{rec_candidate}`；建议动作：`{rec_action}`")
             summary = str(tg.get('summary') or '').strip()
@@ -2881,7 +2881,7 @@ class SystemOverviewPage(ZBasePage):
 
         st.subheader("🕵️ 隐形主线扫描摘要（只读事实）")
         st.caption(
-            "说明：只读扫描代码库中可能绕开 scheduler→trading_plan_generation_service 的调用点；"
+            "说明：只读扫描代码库中可能绕开 scheduler->trading_plan_generation_service 的调用点；"
             "用于反脑裂与治理告警，不改变交易行为。"
         )
         scan_path = Path("runtime_data") / "invisible_mainline_scan_last.json"
@@ -2993,7 +2993,7 @@ class SystemOverviewPage(ZBasePage):
         elif isinstance(all_status, dict) and all_status:
             st.info(
                 "ServiceOrchestrator 编排状态已接入，但当前未启用/未注册服务（service_states 为空）。"
-                "因此“模块状态”不会按 1/9 之类的误导性口径计算。"
+                '因此"模块状态"不会按 1/9 之类的误导性口径计算。'
             )
             with st.expander("查看原始 orchestration_status（调试用）", expanded=False):
                 st.json(all_status)
@@ -3002,7 +3002,7 @@ class SystemOverviewPage(ZBasePage):
 
     def _render_scheduled_tasks(self) -> None:
         st.subheader("⏰ 定时任务")
-        st.caption("说明：此处展示“配置事实（cron）”与“落盘历史（json）”；不伪造调度器运行状态。")
+        st.caption('说明：此处展示"配置事实（cron）"与"落盘历史（json）"；不伪造调度器运行状态。')
         st.caption(
             "补充说明：没出现在这里，不代表系统完全没有这类能力；只代表它不是当前默认周期任务。"
             "像 `fundamental_analysis` 这类历史退役任务，现在只保留退役留痕，不属于默认日常主链。"
@@ -3029,7 +3029,7 @@ class SystemOverviewPage(ZBasePage):
     def _render_periodic_workbench(self) -> None:
         st.subheader("🗂️ 周期工作台")
         st.caption(
-            "说明：拆成“训练任务表”和“其他自动任务表”，统一展示正式 cron / 最近一次落盘结果 / 手工正式训练进度。"
+            '说明：拆成"训练任务表"和"其他自动任务表"，统一展示正式 cron / 最近一次落盘结果 / 手工正式训练进度。'
             "只读 facts-only（事实文件），不在 UI 内发明任务状态，也不触发训练。"
         )
         schedule = get_data_update_schedule_config()
@@ -3136,14 +3136,14 @@ class SystemOverviewPage(ZBasePage):
         else:
             st.info("暂无其他自动任务事实。")
         st.caption(
-            "注：手工正式训练的“整体进度/预计剩余时间”来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；"
+            '注：手工正式训练的"整体进度/预计剩余时间"来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；'
             "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
             "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
         )
 
     def _render_service_management(self) -> None:
         st.subheader("🔧 服务管理")
-        st.info("该页为概览视图；更完整的操作请使用“后台服务”页面。")
+        st.info('该页为概览视图；更完整的操作请使用"后台服务"页面。')
 
         services = get_background_services_status()
         if not services:

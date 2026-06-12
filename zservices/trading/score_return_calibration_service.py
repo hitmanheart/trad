@@ -1,10 +1,10 @@
 """
 文件路径：zservices/trading/score_return_calibration_service.py
 文件名：score_return_calibration_service.py
-文件职责：Score→Return 校准报告（facts-only）。
+文件职责：Score->Return 校准报告（facts-only）。
 
 目标（赚钱语义）：
-- 把“当日信号的可解释分数（例如 policy_entry_score）”校准为“扣费后期望收益 + 不确定性”，
+- 把 `当日信号的可解释分数（例如 policy_entry_score）` 校准为 `扣费后期望收益 + 不确定性`，
   供后续 switch_value_gate / exit_policy / learned_urgency 等模块复用；
 - 只读本地 SSOT（计划文件 + 本地行情 + 交易日历），不触网取数；
 - 产出证据，不自动改写生产配置；落盘 last + history，便于回放/审计。
@@ -143,8 +143,8 @@ def _is_policy_hold_carry_forward_without_score(
     """Return True for policy carry-forward rows that should not enter score calibration.
 
     人话：
-    - 这类记录表达的是“交易政策把原本 0 仓位/无信号的标的继续留在组合里”；
-    - 它不是一个可回放的“模型入场打分”样本；
+    - 这类记录表达的是 `交易政策把原本 0 仓位/无信号的标的继续留在组合里`；
+    - 它不是一个可回放的 `模型入场打分` 样本；
     - 若把它硬塞进 score->return 校准，只会制造大量 missing_score 噪音。
     """
     if not isinstance(signal, dict):
@@ -337,7 +337,7 @@ def generate_score_return_calibration_report(
     data_manager: Any | None = None,
     calendar: Any | None = None,
 ) -> dict[str, Any]:
-    """Generate score→return calibration report (facts-only).
+    """Generate score->return calibration report (facts-only).
 
     Output SSOT:
     - runtime_data/score_return_calibration_last.json
@@ -547,7 +547,7 @@ def generate_score_return_calibration_report(
             "window_selection_policy": {
                 "recent_max_windows": int(max_windows),
                 "max_horizon_days": int(max_h),
-                "note_human": "人话：为了让 60 天这类长周期不等现实时间，这里会额外选取一批“足够久远、能算出真实收益”的 window_end；同时保留最近窗口以保证短周期校准的新鲜度。",
+                "note_human": "人话：为了让 60 天这类长周期不等现实时间，这里会额外选取一批 `足够久远、能算出真实收益` 的 window_end；同时保留最近窗口以保证短周期校准的新鲜度。",
             },
             "plan_root_resolution_policy": {
                 "mode": "governed_safe_history_plan_root_only",
@@ -826,7 +826,7 @@ def generate_score_return_calibration_report(
     # Fail-closed rules.
     #
     # 说明（贴近赚钱 + 防脑裂）：
-    # - paper_ready：只关心“数据是否足够做出稳定的校准”（样本/过期/桶稳定性），用于研发对照/纸面验证。
+    # - paper_ready：只关心 `数据是否足够做出稳定的校准`（样本/过期/桶稳定性），用于研发对照/纸面验证。
     # - governed_ready：只使用 real_weekly 子集（不含 backfill）计算；即使 overall evidence_mode=mixed，
     #   也不会让 backfill 驱动生产级 enforce（与 PROJECT_CONTRACTS 一致）。
     def _count_insufficient_buckets(*, results: dict[str, Any]) -> int:

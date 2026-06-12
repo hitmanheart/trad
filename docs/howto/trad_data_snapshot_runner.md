@@ -1,7 +1,7 @@
 <!--
 文件路径：docs/howto/trad_data_snapshot_runner.md
 文件名：trad_data_snapshot_runner.md
-文件职责：给“非程序背景用户”的操作手册：如何用宿主机 trad_data 生成 Docker 快照卷，并用快照 runner 跑长任务（对照回测/周更回测），避免数据漂移并提升 I/O 性能。
+文件职责：给`非程序背景用户`的操作手册：如何用宿主机 trad_data 生成 Docker 快照卷，并用快照 runner 跑长任务（对照回测/周更回测），避免数据漂移并提升 I/O 性能。
 -->
 
 # trad_data 快照 runner（稳妥版 I/O 提效）
@@ -13,8 +13,8 @@
 ## 1) 概念与规则（先看这个，避免脑裂）
 
 - SSOT（Single Source of Truth，人话：唯一正确数据源）
-  - 宿主机 `./trad_data/` 永远是“市场数据文件”的 SSOT。
-  - 快照卷不是 SSOT，只是“长跑输入快照”。
+  - 宿主机 `./trad_data/` 永远是`市场数据文件`的 SSOT。
+  - 快照卷不是 SSOT，只是`长跑输入快照`。
 - freshness check（人话：快照是否够新）
   - 若快照里的 `latest_trade_date < 本次 end_date`，禁止开跑（否则就是用旧数据算新结论）。
 - 适用范围
@@ -36,13 +36,13 @@
     - `scheduler` 启动时会做一次宿主机 SSOT vs 快照卷的启动对账；
     - 每次 `stock_price` 日更成功后，也会自动尝试把快照卷补到当天。
   - 人话：数据系统会尽量自己把快照补齐，不再完全依赖人记得手工刷新。
-  - 但长跑入口仍要保留 freshness check（人话：最后一道开跑前验收），避免“补刷失败却静默硬跑”。
+  - 但长跑入口仍要保留 freshness check（人话：最后一道开跑前验收），避免`补刷失败却静默硬跑`。
 
 - 当前正式语义：把宿主机 `./trad_data/unified/` 全量复制到快照卷，只复制数据目录 unified，不复制代码。
 - 固定验收：复制后做 spot-check，并写快照回执。
 
 - 操作要点（冻结）
-  - 必须是“显式复制”，禁止暗同步。
+  - 必须是`显式复制`，禁止暗同步。
   - 复制期间不要跑下载/周更写数据的任务（避免边写边拷贝）。
   - 复制完成后写回执到 `runtime_data/tmp/run_receipts/`（facts-only）。
 
@@ -67,7 +67,7 @@
   - 快照回执必须存在
   - 回执里的 `latest_trade_date >= end_date`
 - 不通过就退出（fail-fast）
-  - 人话：宁可不跑，也不要用旧数据跑出“看似正确但其实错”的报告。
+  - 人话：宁可不跑，也不要用旧数据跑出`看似正确但其实错`的报告。
 
 - 推荐命令（冻结；长跑开跑前执行）
   - `docker compose run --rm -T scheduler_iofast sh -lc "python tools/trad_data_unified_snapshot_check.py --end-date <YYYY-MM-DD>"`

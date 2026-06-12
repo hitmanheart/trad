@@ -16,7 +16,7 @@
   - `app / api` 只做 UI / 服务接口，不作为正式训练验收口径
 - 业务收益：避免训练或对照任务吃到半旧半新的数据，导致收益、胜率、回撤证据失真。
 
-## 2. 当前结构 → 目标结构
+## 2. 当前结构 -> 目标结构
 
 - 当前结构
   - `scheduler`
@@ -33,9 +33,9 @@
     - 特点：不是正式训练/周期任务的默认容器；当前 `app` 也不保证具备 `lightgbm` 运行依赖，不能拿来做 `LGBM` 正式 smoke。
 
 - 目标结构
-  - 所有“会写正式数据”的任务统一落在 `scheduler`。
-  - 所有“只读长跑”的任务尽量落在 `scheduler_iofast`。
-  - 若某条训练主链同时包含“前置写数据 + 后续纯训练”，应优先演进为“两阶段”：
+  - 所有"会写正式数据"的任务统一落在 `scheduler`。
+  - 所有"只读长跑"的任务尽量落在 `scheduler_iofast`。
+  - 若某条训练主链同时包含"前置写数据 + 后续纯训练"，应优先演进为"两阶段"：
     - 第 1 阶段：`scheduler` 做数据准备 / preflight / snapshot refresh
     - 第 2 阶段：`scheduler_iofast` 做纯训练 / 大 compare / 长回测
 
@@ -51,10 +51,10 @@
   - `app` / `api` 不能作为正式训练结果的验收口径。
 
 - 判断规则
-  - 会“补数据 / 刷数据 / 落正式派生文件”的任务走 `scheduler`
-  - 只会“吃已经准备好的数据，慢慢训练 / 回测 / compare”的任务走 `scheduler_iofast`
+  - 会"补数据 / 刷数据 / 落正式派生文件"的任务走 `scheduler`
+  - 只会"吃已经准备好的数据，慢慢训练 / 回测 / compare"的任务走 `scheduler_iofast`
 
-## 4. 任务 → 容器路由表
+## 4. 任务 -> 容器路由表
 
 | 任务类型 | 当前正式容器 | 是否允许写正式数据 | 原因 | 正式验收信号 |
 | --- | --- | --- | --- | --- |
@@ -72,15 +72,15 @@
 ## 5. 当前必须记住的特殊点
 
 - 为什么现在要新增 `canonical latest` 门禁
-  - `runtime_data/candidate_symbols_by_trader.json` 和 `runtime_data/stock_selection_by_trader.json` 是下游训练会直接读取的“最新正式快照”。
+  - `runtime_data/candidate_symbols_by_trader.json` 和 `runtime_data/stock_selection_by_trader.json` 是下游训练会直接读取的"最新正式快照"。
   - 截至 `2026-05-19`，daily / startup-gap 这两条正式选股入口的当前默认配额口径是：
     - 候选池：`stable/trend/opportunistic/explorer = 200/200/200/50`
     - 最终池：`stable/trend/opportunistic/explorer = 20/20/20/20`
   - 人话：后续 RL 周训、手工正式训练兼容外壳、人工复核都应直接消费这份统一快照，但不能再假定 4 个 trader 的候选池一定对称；当前 explorer 已是正式窄池。
-  - 如果单 trader smoke 也去覆盖这两个 latest，下游会误以为“今天正式全量股票池只剩一个 trader”，直接把 `RL fine`、人工复核、后续训练输入带偏。
+  - 如果单 trader smoke 也去覆盖这两个 latest，下游会误以为"今天正式全量股票池只剩一个 trader"，直接把 `RL fine`、人工复核、后续训练输入带偏。
   - 所以从这次修复起：
     - 只有覆盖 `stable/trend/opportunistic/explorer` 四个 trader 的正式任务，才允许刷新 root latest；
-    - 单 trader smoke / 定向排障任务，只允许写“带 partial 后缀的 `*_history/` 历史快照”，不允许覆盖 root latest，也不允许覆盖同日期 canonical history。
+    - 单 trader smoke / 定向排障任务，只允许写"带 partial 后缀的 `*_history/` 历史快照"，不允许覆盖 root latest，也不允许覆盖同日期 canonical history。
   - 验收方式
     - 跑一次单 trader smoke 后，`runtime_data/candidate_symbols_by_trader.json` 与 `runtime_data/stock_selection_by_trader.json` 不发生覆盖；
     - 相同运行仍会新增对应的 `candidate_history/`、`stock_selection_history/` partial 历史快照，且正式全量日期快照仍保留。
@@ -91,16 +91,16 @@
     - `trad_data/unified/derived/stock_behavior/daily/`
     - `trad_data/unified/derived/stock_behavior/manifest/`
     - `runtime_data/stock_behavior_last.json`
-  - 而 `scheduler_iofast` 当前的 `trad_data/unified` 是只读快照，所以它不适合承接这条“先写后训”的完整主链。
+  - 而 `scheduler_iofast` 当前的 `trad_data/unified` 是只读快照，所以它不适合承接这条"先写后训"的完整主链。
 
 - `scheduler_iofast` 为什么不能直接改成正式可写容器
-  - 这样会破坏“只读快照 = 稳定输入”的核心约束。
+  - 这样会破坏"只读快照 = 稳定输入"的核心约束。
   - 长期容易造成宿主机正式目录、快照卷、训练时视图三者混乱，影响收益证据可信度。
 
 - `app` 不能作为正式训练 runner
   - `app` 是 UI 容器，不是项目约定的正式训练/周期任务执行口径。
   - 它可以做只读调研或页面展示，但不能替代正式训练验收结论。
-  - 当前实测：`app` 容器缺少 `lightgbm`，会导致 `LGBM` 模型文件“看得见但打不开”，并静默回退到传统选股。
+  - 当前实测：`app` 容器缺少 `lightgbm`，会导致 `LGBM` 模型文件"看得见但打不开"，并静默回退到传统选股。
 
 ## 6. 当前可用命令口径
 
@@ -122,7 +122,7 @@
 ## 6.1 重 I/O 存储分层治理（慢盘/快盘）
 
 - 当前正式语义
-  - 把项目里“哪些路径是慢盘、哪些路径是快盘、哪些业务该写哪里”固定成 SSOT。
+  - 把项目里"哪些路径是慢盘、哪些路径是快盘、哪些业务该写哪里"固定成 SSOT。
   - 新增重 I/O 业务时，先按本节选对落盘层。
   - 正式训练/对照的临时 cache 不再默认写到 `/app/runtime_data/tmp`；正式证据仍能稳定回写并被人直接查看。
 
@@ -138,7 +138,7 @@
     - 适合放临时 cache、共享备料、中间数组、临时日志。
   - Docker named volume
     - 当前 `mongo_data / redis_data / trad_data_unified_snapshot` 已属于 Docker 本地持久层。
-    - 适合“体量较大、可复用、但不需要人天天直接打开”的持久资产。
+    - 适合"体量较大、可复用、但不需要人天天直接打开"的持久资产。
 
 - 当前分层清单（正式口径）
   - A 层：共享开发层（慢盘，`/app`）
@@ -163,7 +163,7 @@
     - 适合放：
       - 统一数据快照
       - 数据库
-      - 后续若出现“体量大、长期复用、但不需要宿主机直接逐个打开”的 cache/派生层
+      - 后续若出现"体量大、长期复用、但不需要宿主机直接逐个打开"的 cache/派生层
   - D 层：正式结果发布层（回写到 `/app/runtime_data`）
     - 适合放：
       - 正式 manifest / registry / latest / history
@@ -195,31 +195,31 @@
     - 这是正式证据，还是可重建临时产物？
     - 是否需要宿主机直接频繁查看？
     - 是否会高频大体量读写？
-  - 只要答案是“可重建 + 高 I/O”，默认必须：
+  - 只要答案是"可重建 + 高 I/O"，默认必须：
     - 优先写 `/tmp` 或 Docker named volume
     - 提供显式 `*_CACHE_ROOT / *_TMP_ROOT / *_ARTIFACT_ROOT` 配置入口
     - 禁止把默认根路径写死到 `/app/runtime_data/tmp`
-  - 只有“正式证据 / 必须直接人工查看 / Git 或文档资产”才允许默认留在 `/app`
-  - 新增大 cache 时，先问“能不能重建”；能重建就别先写慢盘。
+  - 只有"正式证据 / 必须直接人工查看 / Git 或文档资产"才允许默认留在 `/app`
+  - 新增大 cache 时，先问"能不能重建"；能重建就别先写慢盘。
 
 - `sector_feature_provider` 当前特别约束（2026-04-16，北京时间）
   - 正式约束：
     - `app / scheduler / scheduler_iofast / heavy / api` 都必须显式注入：
       - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache`
   - 为什么要这样做
-    - `sector_feature_provider` 当前历史缓存形态是“每只股票一个小 `pkl` 文件”；若某些容器没吃到快层根路径，就会继续把大量小文件写回 `/app/cache/sector_feature_provider`，重新拖慢训练、回测、计划生成。
+    - `sector_feature_provider` 当前历史缓存形态是"每只股票一个小 `pkl` 文件"；若某些容器没吃到快层根路径，就会继续把大量小文件写回 `/app/cache/sector_feature_provider`，重新拖慢训练、回测、计划生成。
   - 当前业务结论
-    - 旧慢盘热点更像“历史残留 + 覆盖不完整导致的回流风险”，不是快层方案本身无效。
+    - 旧慢盘热点更像"历史残留 + 覆盖不完整导致的回流风险"，不是快层方案本身无效。
   - 验收方式
     - 容器内打印 `SECTOR_FEATURE_PROVIDER_CACHE_ROOT` 为 `/tmp/sector_feature_provider_cache`
     - 新运行不再继续增肥 `/app/cache/sector_feature_provider/default/stock_feature_frame`
 
 - 当前禁止事项（强约束）
   - 禁止把新的大数组 cache 默认写死到 `/app/runtime_data/tmp`
-  - 禁止把“临时提速 cache 目录”当成正式 adopt 证据
+  - 禁止把"临时提速 cache 目录"当成正式 adopt 证据
   - 禁止为了图省事，把重 I/O 业务直接塞回 `README` 未点名的宿主机共享路径
   - 禁止把 `scheduler_iofast` 的只读快照盘误当成可写正式派生层
-  - 禁止一上来把整个 `/tmp` 改成 `tmpfs`；只允许先对“短命、可重建、收益最高”的窄目录做试点
+  - 禁止一上来把整个 `/tmp` 改成 `tmpfs`；只允许先对"短命、可重建、收益最高"的窄目录做试点
 
 - 推荐实施顺序（最省心）
   - 第一优先：重 I/O 临时 cache 放 `/tmp`
@@ -245,16 +245,16 @@
     - `runtime_data/tmp/run_receipts`
     - `runtime_data/tmp/rl_training_batch`
     - `cache/data`
-  - 现在先给“最值得提速的高速通道”铺内存路，不给整个仓库全铺。
+  - 现在先给"最值得提速的高速通道"铺内存路，不给整个仓库全铺。
 
 - 机器资源可选加速路线（2026-04-16，北京时间）
   - 当前正式语义
-    - 把“96G 内存”和“多块 SSD”转成后续训练/对照的低风险加速选项，但不引入新的脑裂路径。
-    - 只要能少被磁盘小文件读写拖慢，就能更快验证“这版到底有没有更会赚钱”。
+    - 把"96G 内存"和"多块 SSD"转成后续训练/对照的低风险加速选项，但不引入新的脑裂路径。
+    - 只要能少被磁盘小文件读写拖慢，就能更快验证"这版到底有没有更会赚钱"。
 
   - 推荐方案（最省心）
     - 继续优先走容器本地 `/tmp` + Docker 本地可写层
-    - 不额外造新盘符入口，先把“可重建的大缓存”留在容器自己的快层，让 Linux 页缓存自然利用这台机器的 96G 内存。
+    - 不额外造新盘符入口，先把"可重建的大缓存"留在容器自己的快层，让 Linux 页缓存自然利用这台机器的 96G 内存。
     - 适用：
       - shared dataset build
       - prepared cache
@@ -263,16 +263,16 @@
 
   - 备选方案（更强但更复杂）
     - Docker named volume
-    - 适合“体量大、会长期复用、但不需要宿主机频繁逐个打开”的缓存；比 `/tmp` 更稳，也不会重新落回 `/app` 的 9p 慢盘。
+    - 适合"体量大、会长期复用、但不需要宿主机频繁逐个打开"的缓存；比 `/tmp` 更稳，也不会重新落回 `/app` 的 9p 慢盘。
     - 适合：
       - `sector_feature_provider` 这类会累计很多小文件、跨多次运行复用价值较高的缓存
 
   - 暂不推荐方案
     - 直接把宿主机 `D:` bind mount 进容器当快盘
     - 原因：
-      - 当前慢点主要来自 Windows → 容器的 `9p` 共享挂载，不是 `G:` 这块 SSD 本身不够快；
+      - 当前慢点主要来自 Windows -> 容器的 `9p` 共享挂载，不是 `G:` 这块 SSD 本身不够快；
       - 即使换成 `D:`，只要还是同类宿主机共享挂载，依然大概率走慢路径，收益不稳定；
-      - 容易让后续设计误以为“换个盘符就等于进了容器快盘”。
+      - 容易让后续设计误以为"换个盘符就等于进了容器快盘"。
 
   - 可谨慎使用的小招
     - 小体量、短生命周期的临时目录，可考虑 `tmpfs`（人话：直接放内存）或更强的内存盘
@@ -293,7 +293,7 @@
 
 - 已有保护测试
   - `tests/unit/test_scheduler_lgbm_weekly_training.py`
-    - 锁住“周训前先补股性窗口，再执行 LGBM 周训”的正式语义。
+    - 锁住"周训前先补股性窗口，再执行 LGBM 周训"的正式语义。
   - `tests/unit/test_system_overview_periodic_rows.py`
     - 锁住 UI 周期任务展示必须包含：
       - `stock_behavior_weekly_prepare`
@@ -326,7 +326,7 @@
   - 周期任务的正式消费者继续固定为常驻 `scheduler`
 
 - 后续高价值优化
-  - 把 `LGBM` 的“前置写数据”与“后续纯训练”彻底拆开
+  - 把 `LGBM` 的"前置写数据"与"后续纯训练"彻底拆开
   - 拆开后再把纯 fit 迁到 `scheduler_iofast`
   - 这样既不牺牲数据真相，也能把训练时间进一步压下来
   - 立项方案见：`docs/architecture/LGBM_MAINLINE_ARCHIVE.md`

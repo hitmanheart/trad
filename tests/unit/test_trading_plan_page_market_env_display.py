@@ -2,7 +2,7 @@
 文件路径：tests/unit/test_trading_plan_page_market_env_display.py
 文件名：test_trading_plan_page_market_env_display.py
 主要功能/职责：验证 TradingPlanPage 对 diagnostics.market_env 的展示转换：
-- neutral/震荡不是“缺数据”
+- neutral/震荡不是"缺数据"
 - 概率分布字段能透传（用于 UI 解释，而不是交易逻辑）
 """
 

@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/paper_auto_evolution_service.py
 文件名：paper_auto_evolution_service.py
-主要功能/职责：paper lane 自动进化（周频）——基于离线评估/调参证据，自动把“更优候选”落地到 paper_active SSOT。
+主要功能/职责：paper lane 自动进化（周频）：基于离线评估/调参证据，自动把 `更优候选` 落地到 paper_active SSOT。
 
 设计原则：
 - 只影响 paper（通过 runtime_data/paper_active/ 生效），不改写 git 跟踪的生产配置；
@@ -259,9 +259,9 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
 
 
 def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -> dict[str, Any]:
-    """把“为什么建议切换/不切换”数字化，便于 UI 展示与人工复核。
+    """把 `为什么建议切换/不切换` 数字化，便于 UI 展示与人工复核。
 
-    人话：你需要能一眼看到“回测用了多久的数据 + 提升了多少 + 风险是否变差 + 换手是否失控”。
+    人话：你需要能一眼看到 `回测用了多久的数据 + 提升了多少 + 风险是否变差 + 换手是否失控`。
     """
     g = dict(gates or {})
     m = g.get("metrics") if isinstance(g.get("metrics"), dict) else {}
@@ -286,7 +286,7 @@ def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -
 
 
 def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> str:
-    """尽量用“带数字的人话”描述，不依赖外部 UI 格式化。"""
+    """尽量用 `带数字的人话` 描述，不依赖外部 UI 格式化。"""
     we = str(evidence.get("window_end") or "unknown")
     pdays = evidence.get("portfolio_days")
     base = evidence.get("baseline_score")
@@ -374,7 +374,7 @@ def maybe_apply_paper_auto_evolution(
 
     # 数据缺口硬门禁（paper-only）：若 raw snapshot 覆盖审计已存在且显示 required 缺口，
     # 则先记录事实；是否阻断需在拿到当前 window_end 后，结合 required_open_day gap repair
-    # 的“当前尾端是否仍缺”一起判定，避免被历史旧缺口永久误伤。
+    # 的 `当前尾端是否仍缺` 一起判定，避免被历史旧缺口永久误伤。
     raw_snapshot_missing_required_total = 0
     raw_snapshot_status = ""
     try:
@@ -397,7 +397,7 @@ def maybe_apply_paper_auto_evolution(
         pass
 
     # Paper self-feedback gate（paper-only）：若已存在 paper_trading_feedback_last.json 且显示
-    # 非 ok / 计划链路覆盖不足，则跳过自动进化，避免用“不可回放/链路有缺口”的反馈驱动进化。
+    # 非 ok / 计划链路覆盖不足，则跳过自动进化，避免用 `不可回放/链路有缺口` 的反馈驱动进化。
     try:
         pf_cfg = load_paper_feedback_gate_config()
         pf_min_cov = float(pf_cfg.get("min_plan_coverage_ratio", 0.90) or 0.90)
@@ -597,7 +597,7 @@ def maybe_apply_paper_auto_evolution(
         return out
 
     # Step-2 强流程（paper-only）：即便 gates 已通过，也必须先人工 ack，才允许写入 paper_active。
-    # 注意：ack 仅记录“人已审核”，不会触发任何生产链路切换。
+    # 注意：ack 仅记录 `人已审核`，不会触发任何生产链路切换。
     item_id = paper_auto_evolution_item_id(window_end=window_end or "unknown")
     acked = bool(is_acknowledged(item_id=item_id))
     out["manual_review"] = {

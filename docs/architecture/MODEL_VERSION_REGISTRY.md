@@ -55,9 +55,9 @@
   - `opportunistic`：feature scope `opportunistic_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
   - `explorer`：feature scope `explorer_v11_1_structure_plus_energy_v1`，输入同 trend，默认排除 `relative_strength_20d / volume_ratio_10d`。
 - 当前读法：
-  - 看“系统现在读哪版”：先看 registry。
-  - 看“4 个 trader 各吃哪些因子/标签”：看 factor matrix。
-  - 看“实验过程和证伪路线”：看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
+  - 看`系统现在读哪版`：先看 registry。
+  - 看`4 个 trader 各吃哪些因子/标签`：看 factor matrix。
+  - 看`实验过程和证伪路线`：看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
 - 红线：
   - 不得凭旧聊天、旧 manifest 文件名或旧 `models/` 文件存在状态判断当前正式版本。
   - 不得把已记录为 `not_adopt`、`research_only` 或历史证伪的 selector 路线静默恢复为正式主链。
@@ -83,7 +83,7 @@
   - `style_fit_shadow_refreshed_at`
 - formal retrain 约束：
   - 若当前 formal selector current 是 registry `current` 组装出的 4-trader mixed current，则 formal `style_fit shadow` retrain 也必须按这个 mixed current 一次性产出 4 个 trader 的 shadow artifact。
-  - 不允许默认退化成“只吃某个 targeted manifest”的单 trader shadow，并把该结果冒充 formal current 对应的正式 shadow。
+  - 不允许默认退化成`只吃某个 targeted manifest`的单 trader shadow，并把该结果冒充 formal current 对应的正式 shadow。
 
 ### 2.3 `held_action_shadow_supervised`
 
@@ -199,12 +199,12 @@
 - 总原则（RL observation / serving 版本升级，强约束）：
   - 优先使用统一正式版本来源，不允许在训练、serving、registry、周训 schedule、高预算外壳里各自硬编码一份版本号。
   - 当前 RL observation 的统一正式来源以 `share/contracts/model_version_contracts.py::RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 为准；训练入口、serving 入口、默认 schedule 和文档都应围绕这一来源折算，不应再复制第二套正式默认值。
-  - 人话：以后改 RL 正式输入版本，第一步不是“全仓库搜字符串逐个改”，而是先改统一来源，再检查哪些正式消费者必须一起对齐。
+  - 人话：以后改 RL 正式输入版本，第一步不是`全仓库搜字符串逐个改`，而是先改统一来源，再检查哪些正式消费者必须一起对齐。
   - 清单不是主同步机制，只是兜底复核。真正的主同步机制应是：
     - 统一正式版本来源；
     - 训练 / serving / registry / plan export 共用同一版本契约；
     - 契约测试在漏同步时直接 fail-fast。
-  - 若 observation 正式版本已升级，但正式 `runtime_data/trader_rl_incumbent_registry.json`、RL serving 或 `reports/trader_plans/*` 仍引用旧签名，必须视为“主链未完成迁移”，不得宣称升级完成。
+  - 若 observation 正式版本已升级，但正式 `runtime_data/trader_rl_incumbent_registry.json`、RL serving 或 `reports/trader_plans/*` 仍引用旧签名，必须视为`主链未完成迁移`，不得宣称升级完成。
   - 当前已确认的真实故障模式（必须写进排查心智）：
     - 训练默认版本已切新；
     - 但 incumbent registry / serving 仍保留旧 `observation_schema_version` 与旧 `feature_count`；
@@ -216,8 +216,8 @@
 - RL 正式版本升级完成的最小判断标准：
   - 只改 `RL_OBSERVATION_SCHEMA_VERSION_FORMAL` 但 registry 仍是旧 observation，视为未完成。
   - 只改训练默认 schedule 但 serving/plan export 仍走旧签名，视为未完成。
-  - 只有“训练默认值 + serving + registry + plan export + 契约测试”一起对齐，才算正式完成升级。
-  - 若 observation 输入已调整并声明为新的正式版本，但尚未产出该版本的首批正式冠军，也不得宣称“最新版正式冠军已就位”。
+  - 只有`训练默认值 + serving + registry + plan export + 契约测试`一起对齐，才算正式完成升级。
+  - 若 observation 输入已调整并声明为新的正式版本，但尚未产出该版本的首批正式冠军，也不得宣称`最新版正式冠军已就位`。
 
 - `stock_selection_lgbm_ranker` 变更时至少同步：
   - `README.md`
@@ -289,7 +289,7 @@
 
 ## 6）新窗口最短阅读顺序
 
-1. `README.md` 的“当前正式模型版本入口”
+1. `README.md` 的`当前正式模型版本入口`
 2. 本文件
 3. `share/contracts/model_version_contracts.py`
 4. `share/contracts/stock_selection_feature_supply_registry.py`
@@ -304,4 +304,4 @@
   - 主要训练产物 manifest 能写出对应语义版本。
   - registry / latest / manifest 能追踪系统真实读取版本。
 - 交接验收：
-  - 新窗口 AI 不读聊天记录，也能说对“当前正式版本 + 机器状态入口 + 哪些历史版本不得恢复为默认正式”。
+- 新窗口 AI 不读聊天记录，也能说对`当前正式版本 + 机器状态入口 + 哪些历史版本不得恢复为默认正式`。

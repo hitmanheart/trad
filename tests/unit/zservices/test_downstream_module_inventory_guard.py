@@ -103,7 +103,7 @@ def test_fix_downstream_1_promotes_runtime_isolation_rerun_to_final_main_evidenc
         "`raw total_return = +30.88%`",
         "`formal max_drawdown = -19.73%`",
         "`raw max_drawdown = -15.48%`",
-        "当前 `formal` 已不能再被解释成“少赚一点，换一点回撤保护”",
+        "当前 `formal` 已不能再被解释成\"少赚一点，换一点回撤保护\"",
         "当前正式路线应明显向 `raw-only` 语义靠拢",
         "不是新建 `raw-only` 正式生成器",
         "`A层：2 年 runtime-isolated rerun（当前最终主证据）`",
@@ -196,7 +196,7 @@ def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_
         "`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`",
         "`diagnostic_only`",
         "`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`",
-        "`apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费“上游已治理后的安全 target_position`",
+        "`apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费\"上游已治理后的安全 target_position`",
         "`target_position_source` 当前固定读成 `upstream_final_target_position`",
     ]
     for snippet in required_snippets:
@@ -304,7 +304,7 @@ def test_tools_readme_locks_standard_light_formal_compare_entry() -> None:
 def test_fix_downstream_1_locks_compare_attribution_readout_set_for_final_route_decision() -> None:
     doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
     required_snippets = [
-        "attribution 工具当前已经具备“正式路线判断所需的最小读板集合”",
+        "attribution 工具当前已经具备\"正式路线判断所需的最小读板集合\"",
         "`constraint_attribution.comparison_scope=shared_symbol_rows_only`",
         "`constraint_attribution.override_reason_summary`",
         "`constraint_attribution.surface_mismatch_summary_by_type`",
@@ -388,9 +388,9 @@ def test_readme_and_contracts_lock_idle_cash_deployment_as_budget_only_boundary(
         "不得新增股票、不得挑票、不得把任何 symbol 的正式 `target_position` 抬到超过 upstream target",
         "TradingPolicy 正式 apply 调用边界：当前只允许作用在 canonical `default/team` 正式计划与离线评估回放",
         "非 `default/team` 调用必须 `fail-closed` 原样返回",
-        "不会把“无新信号”误读成账户层主动清仓",
+        "不会把\"无新信号\"误读成账户层主动清仓",
         "显式退出必须完整计入 `diagnostics.trading_policy.effects.turnover_estimated.sell_forced`",
-        "`turnover_sell_budget_behavior_boundary` 当前应读成“普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce”",
+        "`turnover_sell_budget_behavior_boundary` 当前应读成\"普通减仓推进速度限制仍在正式行为里，但只针对 non-forced reduce\"",
         "当前 canonical `default/team` 路径里，若某只当前持仓票没有出现在 upstream 当日 signals",
         "不再由 `TradingPolicy` 自动补写 `policy_hold_carry_forward / trading_policy_hold_carry_forward_without_exit_signal`",
     ]

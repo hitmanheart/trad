@@ -52,6 +52,9 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "continue_stage1_scale",
     "continue_stage2_scale",
     "continue_lr_scale",
+    "max_position_size",
+    "action_space_family",
+    "seat_target_position_buckets",
 )
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
@@ -325,6 +328,26 @@ def _suggest_value(trial: Any, name: str, spec: dict[str, Any]) -> Any:
             raise ValueError(f"categorical_values_required:{name}")
         return trial.suggest_categorical(name, values)
     raise ValueError(f"unsupported_param_type:{name}:{kind}")
+
+
+def _normalize_schedule_override_sampled_params(sampled_params: dict[str, Any]) -> dict[str, Any]:
+    out = dict(sampled_params)
+    raw_buckets = out.get("seat_target_position_buckets")
+    if isinstance(raw_buckets, str):
+        try:
+            parsed = json.loads(raw_buckets)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            bucket_values: list[float] = []
+            for item in parsed:
+                try:
+                    bucket_values.append(float(item))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            if bucket_values:
+                out["seat_target_position_buckets"] = bucket_values
+    return out
 
 
 def _copy_base_candidate_file(*, base_runtime_root: Path, trial_runtime_root: Path) -> str | None:
@@ -820,6 +843,112 @@ def _resolve_formal_after_fee_hard_prune(
     }
 
 
+def _resolve_compare_ready_precheck_hard_prune(
+    compare: dict[str, Any],
+    *,
+    quality_metrics: dict[str, Any],
+    holding_alignment: dict[str, Any],
+    eval_metrics: dict[str, Any],
+    objective_mode: str,
+    secondary_acceptance_mode: str,
+) -> dict[str, Any]:
+    normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE
+    normalized_secondary_mode = (
+        str(secondary_acceptance_mode or _DEFAULT_SECONDARY_ACCEPTANCE_MODE).strip().lower()
+        or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
+    )
+    if (
+        normalized_objective_mode != "formal_gate_margin_hold_quality_v3"
+        or normalized_secondary_mode != "formal_quality_guard_v2"
+    ):
+        return {}
+    promotion_decision = (
+        compare.get("promotion_decision") if isinstance(compare.get("promotion_decision"), dict) else {}
+    )
+    challenger_summary = _resolve_rl_optuna_compare_summary(compare)
+    compare_status = str(challenger_summary.get("status") or "ready").strip().lower() or "ready"
+    promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
+    action_diagnostics = (
+        eval_metrics.get("action_diagnostics")
+        if isinstance(eval_metrics.get("action_diagnostics"), dict)
+        else {}
+    )
+    symbol_diagnostics = (
+        action_diagnostics.get("symbol_diagnostics")
+        if isinstance(action_diagnostics.get("symbol_diagnostics"), dict)
+        else {}
+    )
+    continuous_action_usage = (
+        action_diagnostics.get("continuous_action_usage")
+        if isinstance(action_diagnostics.get("continuous_action_usage"), dict)
+        else {}
+    )
+    episodes_with_executed_trade = _safe_float_or_none(symbol_diagnostics.get("episodes_with_executed_trade"))
+    fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
+    holding_days = _safe_float_or_none(holding_alignment.get("position_holding_days_p50"))
+    if holding_days is None:
+        holding_days = _safe_float_or_none(holding_alignment.get("position_holding_days_mean"))
+    hold_collapse_suspected = bool(action_diagnostics.get("hold_collapse_suspected"))
+    action_collapse_suspected = bool(action_diagnostics.get("action_collapse_suspected"))
+    boundary_hit_rate = _safe_float_or_none(continuous_action_usage.get("boundary_hit_rate"))
+    if compare_status != "ready" or promotion_reason == "challenger_compare_summary_not_ready":
+        return {
+            "accepted": False,
+            "status": "compare_summary_not_ready_hard_pruned",
+            "reason": "compare_summary_not_ready_hard_pruned",
+            "trigger_metric": "challenger_compare_summary.status",
+            "objective_mode": normalized_objective_mode,
+            "secondary_acceptance_mode": normalized_secondary_mode,
+            "observed": {
+                "compare_summary_status": compare_status,
+                "promotion_reason": promotion_reason,
+                "buy_fill_ratio_total_mean": fill_ratio,
+                "position_holding_days": holding_days,
+                "episodes_with_executed_trade": episodes_with_executed_trade,
+                "hold_collapse_suspected": hold_collapse_suspected,
+                "action_collapse_suspected": action_collapse_suspected,
+                "boundary_hit_rate": boundary_hit_rate,
+            },
+            "thresholds": {
+                "compare_summary_status": "ready",
+            },
+        }
+    collapse_detected = (
+        (hold_collapse_suspected or action_collapse_suspected)
+        and episodes_with_executed_trade is not None
+        and episodes_with_executed_trade <= 0.0
+        and fill_ratio is not None
+        and fill_ratio <= 0.0
+        and holding_days is not None
+        and holding_days <= 0.0
+    )
+    if not collapse_detected:
+        return {}
+    return {
+        "accepted": False,
+        "status": "zero_fill_holding_collapse_hard_pruned",
+        "reason": "zero_fill_holding_collapse_hard_pruned",
+        "trigger_metric": "action_diagnostics.collapse",
+        "objective_mode": normalized_objective_mode,
+        "secondary_acceptance_mode": normalized_secondary_mode,
+        "observed": {
+            "compare_summary_status": compare_status,
+            "promotion_reason": promotion_reason,
+            "buy_fill_ratio_total_mean": fill_ratio,
+            "position_holding_days": holding_days,
+            "episodes_with_executed_trade": episodes_with_executed_trade,
+            "hold_collapse_suspected": hold_collapse_suspected,
+            "action_collapse_suspected": action_collapse_suspected,
+            "boundary_hit_rate": boundary_hit_rate,
+        },
+        "thresholds": {
+            "episodes_with_executed_trade_min": 1.0,
+            "buy_fill_ratio_total_mean_min": 0.0,
+            "position_holding_days_min": 0.0,
+        },
+    }
+
+
 def _compute_execution_friction_penalty(
     eval_metrics: dict[str, Any],
     *,
@@ -1232,11 +1361,20 @@ def _extract_objective_snapshot(
         drawdown_guard=dict(drawdown_guard),
         quality_metrics=dict(quality_metrics),
     )
-    hard_prune = _resolve_formal_after_fee_hard_prune(
-        dict(quality_metrics),
+    hard_prune = _resolve_compare_ready_precheck_hard_prune(
+        dict(compare),
+        quality_metrics=dict(quality_metrics),
+        holding_alignment=dict(holding_alignment),
+        eval_metrics=dict(eval_metrics or {}),
         objective_mode=str(normalized_mode),
         secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
     )
+    if not hard_prune:
+        hard_prune = _resolve_formal_after_fee_hard_prune(
+        dict(quality_metrics),
+        objective_mode=str(normalized_mode),
+        secondary_acceptance_mode=str(normalized_secondary_acceptance_mode),
+        )
     return {
         "objective_value": float(objective_value),
         "objective_source": str(objective_source),
@@ -1347,6 +1485,8 @@ def run_optuna_research_once(
             key: _suggest_value(trial, key, spec)
             for key, spec in param_specs.items()
         }
+        if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES:
+            sampled_params = _normalize_schedule_override_sampled_params(sampled_params)
         algo_overrides = dict(sampled_params) if param_target == _PARAM_TARGET_ALGO_OVERRIDES else {}
         schedule_overrides = dict(sampled_params) if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES else {}
         trial_runtime_root = _build_trial_runtime_root(experiment_root, int(getattr(trial, "number", 0) or 0))

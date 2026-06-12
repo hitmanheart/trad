@@ -25,7 +25,7 @@
 ## 3）当前结构与边界
 - 现状：RL 已具备 self-bootstrap、shadow reset、incumbent/challenger 对照与晋升留痕。
 - 边界：不恢复 AutoGen 建议，不新增第二交易大脑，不把桶位动作拉回正式默认主路；当前 4 个 trader 都只允许读取已批准并已接入正式默认入口的 reward pack，后续新的 `algo_tune / reward_candidate` 仍不得在没有正式证据时升成默认主线。
-- 关系：本文档同时回答“今天正式 RL 主线是什么”和“RL 职责如何有界减负”；根目录专项施工文档不再作为当前入口。
+- 关系：本文档同时回答`今天正式 RL 主线是什么`和`RL 职责如何有界减负`；根目录专项施工文档不再作为当前入口。
 
 ## 3.1）RL 职责迁移当前唯一读法
 
@@ -80,11 +80,11 @@
 ### 后续开发入口与停止条件
 
 - 推荐方案：把当前阶段归档为完成；后续若要提升真钱能力，单独看 `upstream_selection_loss / team_gate_loss`。
-- 字段删除只能按“单字段组 replacement contract + 全消费者迁移 + 同轮测试和文档更新”推进。
+- 字段删除只能按`单字段组 replacement contract + 全消费者迁移 + 同轮测试和文档更新`推进。
 - 改 `reward / observation / action_space / training_label / serving` 必须走 `model_contract_first_workflow`。
 - H3 扩大行为和 Team Gate 席位 / 风险硬线，都只能另开独立真钱工作流。
 - 旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports；本文档不保存逐轮 Docker 命令和单次窗口数字。
-- 若说不清“谁生产、谁消费、谁受影响”，停止高影响编码。
+- 若说不清`谁生产、谁消费、谁受影响`，停止高影响编码。
 - 若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料。
 - 若要删除共享字段，必须先证明所有正式消费者已迁移，且 `target_position / action_hint / orders / positions` 等无差异 fixture 通过。
 

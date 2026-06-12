@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_trading_plan_page_team_seat_readout.py
 文件名：test_trading_plan_page_team_seat_readout.py
-文件职责：验证交易计划页对团队席位预算/拥挤度 diagnostics 的人话读板转换，避免 UI 继续沿用“只看 trader 贡献就能解释最终交易”的旧口径。
+文件职责：验证交易计划页对团队席位预算/拥挤度 diagnostics 的人话读板转换，避免 UI 继续沿用"只看 trader 贡献就能解释最终交易"的旧口径。
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ from typing import Any
 import pytest
 
 from zui.pages.trading_plan_page import (
-    _build_final_plan_summary_rows,
     _build_d1_observation_contract_brief,
     _build_explicit_sell_readout,
+    _build_final_plan_summary_rows,
     _build_learned_fields_verify_readout,
     _build_order_policy_scope_readout,
     _build_phase25_verify_readout,
@@ -466,7 +466,7 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
     assert "今天最终仓位模式：基础仓位上限" in str(out.get("headline") or "")
     assert out["decision_rows"][0]["值"] == "auto"
     assert any(row["字段"] == "本周策略结论" and row["值"] == "kelly_cap_only" for row in out["governance_rows"])
-    assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score→return 校准证据" in row["值"] for row in out["bayes_rows"])
+    assert any(row["字段"] == "Bayes 未通过原因" and "缺少 score->return 校准证据" in row["值"] for row in out["bayes_rows"])
     assert out["per_symbol_rows"][0]["标的"] == "000001.SZ"
     assert out["per_symbol_rows"][0]["最终目标仓位"] == "10.00%"
 
@@ -1208,7 +1208,7 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=orders)
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
-        "减仓信号 1 条；已落减仓卖单 1 条；学习意图=000005.SZ→3.0%；原因=减仓信号已真正落成卖单；"
+        "减仓信号 1 条；已落减仓卖单 1 条；学习意图=000005.SZ->3.0%；原因=减仓信号已真正落成卖单；"
         "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码4 / 仓位5）｜齐日=20260311"
     )
     assert out.get("with_order_count") == 1
@@ -1265,7 +1265,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
-        "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000006.SZ→3.0%；"
+        "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000006.SZ->3.0%；"
         "原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单；"
         "输入配方=d1_observation_v1（d1_observation_v1 / 板块7 / 筹码0 / 仓位5）｜齐日=20260311"
     )
@@ -1387,7 +1387,7 @@ def test_build_single_trader_seat_state_action_readout_surfaces_structured_held_
     assert isinstance(out, dict)
     assert "持仓原因=保守加仓1次" in str(out.get("summary_line") or "")
     assert "样例=000001.SZ 保守加仓" in str(out.get("note") or "")
-    assert "当前仓位=2.0%→目标=5.0%" in str(out.get("note") or "")
+    assert "当前仓位=2.0%->目标=5.0%" in str(out.get("note") or "")
     assert "可批资金=2,000.00" in str(out.get("note") or "")
     assert "可动用=8,000.00" in str(out.get("note") or "")
     assert "趋势强度=3.0%" in str(out.get("note") or "")
@@ -1621,7 +1621,7 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
 
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
-    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ→3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ->3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["学习意图仓位"] == "3.0%"
     assert rows[0]["目标来源"] == "候选学习意图v1（仅隔离对照）"
@@ -1713,7 +1713,7 @@ def test_build_signal_top_line_appends_structured_held_snapshot_brief() -> None:
     )
     assert out == (
         "000001.SZ：稳健席位｜已持仓后保守加仓｜学习意图仓位=5.0%｜原因=已有持仓且趋势继续稳健，先保守加仓"
-        "｜结构化证据=当前仓位=2.0%→目标=5.0%；可批资金=2,000.00；可动用=8,000.00；趋势强度=3.0%"
+        "｜结构化证据=当前仓位=2.0%->目标=5.0%；可批资金=2,000.00；可动用=8,000.00；趋势强度=3.0%"
     )
 
 
@@ -1933,7 +1933,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
 
     out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
     assert isinstance(out, dict)
-    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000010.SZ→2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
+    assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000010.SZ->2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows == [
         {

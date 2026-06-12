@@ -76,6 +76,7 @@ class SchedulerWorkflowFactory:
                 "step": 1,
                 "step_name": "数据采集",
                 "estimated_duration_minutes": 10,
+                "task_timeout_seconds": 2400,
                 "download_mode": "daily",
                 "date": effective_as_of_date,
             },

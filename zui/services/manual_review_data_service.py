@@ -1,10 +1,10 @@
 """
 文件路径：zui/services/manual_review_data_service.py
 文件名：manual_review_data_service.py
-主要功能/职责：为 Web UI 提供“人工审核中心”的数据读取与状态判断（只读事实优先；需要时写入审核确认 ack）。
+主要功能/职责：为 Web UI 提供"人工审核中心"的数据读取与状态判断（只读事实优先；需要时写入审核确认 ack）。
 
 说明：
-- 本模块不改变任何生产交易行为；仅聚合各域的“需要人工介入/建议复核”的落盘事实（SSOT）。
+- 本模块不改变任何生产交易行为；仅聚合各域的"需要人工介入/建议复核"的落盘事实（SSOT）。
 - SSOT 以 runtime_data 下的 JSON 为准；ack 单独写入 runtime_data/manual_review_ack.json。
 """
 
@@ -252,7 +252,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                 )
             )
 
-    # 只返回“待审核”；已 ack 的由 UI 决定是否隐藏（避免在数据未更新时误删提醒）
+    # 只返回"待审核"；已 ack 的由 UI 决定是否隐藏（避免在数据未更新时误删提醒）
 
     # 3) TradingPlan: 晋升/切换证据（facts-only；需要人工确认 ack，不触发自动切换）
     pe = _read_json(PROMOTION_EVIDENCE_LAST)
@@ -269,7 +269,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
             updated = str(pe.get("generated_at") or "").strip() or _safe_mtime_iso(PROMOTION_EVIDENCE_LAST)
             reason = str(rec.get("reason") or "").strip()
             summary = (f"原因={reason}" if reason else "存在新的晋升/切换证据")
-            action_hint = "建议：进入“晋升证据审核详情”查看门禁/证据；确认后仅记录 ack（不会自动切换/晋升）。"
+            action_hint = "建议：进入「晋升证据审核详情」查看门禁/证据；确认后仅记录 ack（不会自动切换/晋升）。"
             if decision2 == "propose_pause_and_investigate":
                 severity = "error"
                 action_hint = (
@@ -318,7 +318,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="promotion_review",
                     summary="存在新的 TradingPolicy paper 自动进化建议（需人工确认后才会落地到 paper_active）。",
                     detail_hint=str(PAPER_AUTO_EVOLUTION_LAST).replace("\\", "/"),
-                    action_hint="建议：进入“晋升证据审核详情”查看 paper_auto_evolution 回执；确认后记录 ack，才允许写入 paper_active。",
+                    action_hint="建议：进入「晋升证据审核详情」查看 paper_auto_evolution 回执；确认后记录 ack，才允许写入 paper_active。",
                 )
             )
 
@@ -346,7 +346,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="promotion_review",
                     summary=summary,
                     detail_hint=str(STOCK_SELECTOR_AUTO_PROMOTION_LAST).replace("\\", "/"),
-                    action_hint="建议：进入“晋升证据审核详情”查看已生效版本；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
+                    action_hint="建议：进入「晋升证据审核详情」查看已生效版本；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
                 )
             )
 
@@ -378,7 +378,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     page_key="stock_selection_quality",
                     summary=summary,
                     detail_hint=str(STOCK_SELECTOR_QUALITY_REPAIR_LAST).replace("\\", "/"),
-                    action_hint="建议：进入“ICIR 选股质量”页查看人工介入提示，按弱组 -> 重训 selector -> adopt 的顺序执行。",
+                    action_hint="建议：进入「ICIR 选股质量」页查看人工介入提示，按弱组 -> 重训 selector -> adopt 的顺序执行。",
                 )
             )
 
@@ -486,7 +486,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     ),
                     detail_hint=str(DISTRIBUTION_T_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
-                        "建议：进入“交易计划”页查看 T轨 手动入口预检摘要；"
+                        "建议：进入「交易计划」页查看 T轨 手动入口预检摘要；"
                         "09:00 自动正式修订已经在生产链固定运行；"
                         "这条提醒只说明页面手动补跑入口是否放开，不需要你给自动入口签字，也不允许手工绕过护栏直切 formal_active。"
                     ),
@@ -519,7 +519,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     ),
                     detail_hint=str(DISTRIBUTION_D_TRACK_FORMAL_PRE_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
-                        "建议：进入“RL研究专项”页查看 D轨 formal pre-review；"
+                        "建议：进入「RL研究专项」页查看 D轨 formal pre-review；"
                         "当前只允许把它作为人工解释层复核输入，不允许直接接 held/exit 正式执行链。"
                     ),
                 )
@@ -554,7 +554,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                         "\\", "/"
                     ),
                     action_hint=(
-                        "建议：进入“RL研究专项”页查看 stable/trend 隔离结果与隔离边界；"
+                        "建议：进入「RL研究专项」页查看 stable/trend 隔离结果与隔离边界；"
                         + (
                             "当前可以讨论是否扩圈，但仍不得读成正式 RL promotion/cutover。"
                             if ready_for_expansion
@@ -603,7 +603,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     ),
                     detail_hint=str(DISTRIBUTION_PHASE5_GATE_REVIEW_LAST).replace("\\", "/"),
                     action_hint=(
-                        "建议：进入“晋升审核”页查看 Phase 5 分轨门槛摘要；"
+                        "建议：进入「晋升审核」页查看 Phase 5 分轨门槛摘要；"
                         "当前只允许人工判断是否进入下一步研究复核，不允许把本提醒读成正式晋级、正式放行或自动接线。"
                     ),
                 )
@@ -677,10 +677,10 @@ def _summarize_phase25_profitability_snapshot(payload: dict[str, Any] | None) ->
     return " | ".join(bits)
 
 def list_optional_review_snapshots() -> list[ManualReviewItem]:
-    """列出“建议复核”的自动治理快照（不属于必须人工审批）。"""
+    """列出"建议复核"的自动治理快照（不属于必须人工审批）。"""
     items: list[ManualReviewItem] = []
 
-    # D1/D2 证据链完整性（facts-only；daily_workflow 有 fail-fast 护栏，这里只做“建议复核”可视化）
+    # D1/D2 证据链完整性（facts-only；daily_workflow 有 fail-fast 护栏，这里只做"建议复核"可视化）
     d1d2_last = RUNTIME_DIR / "d1d2_evidence_chain_last.json"
     d1d2 = _read_json(d1d2_last)
     if d1d2 is not None:

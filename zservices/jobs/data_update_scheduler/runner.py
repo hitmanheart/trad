@@ -38,15 +38,27 @@ def _task_marked_timeout(task) -> bool:
     return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
 
 
-def expire_timed_out_running_tasks(scheduler) -> list:
-    timeout_seconds = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
-    if timeout_seconds <= 0:
-        return []
+def _resolve_task_timeout_seconds(scheduler, task) -> int:
+    default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
+    metadata = getattr(task, "metadata", None)
+    if not isinstance(metadata, dict):
+        return default_timeout
+    raw_override = metadata.get("task_timeout_seconds")
+    try:
+        override = int(raw_override or 0)
+    except (TypeError, ValueError):
+        override = 0
+    return override if override > 0 else default_timeout
 
+
+def expire_timed_out_running_tasks(scheduler) -> list:
     now = datetime.datetime.now()
     expired = []
     running = getattr(scheduler, "running_tasks", {})
     for task_id, task in list(running.items()):
+        timeout_seconds = _resolve_task_timeout_seconds(scheduler, task)
+        if timeout_seconds <= 0:
+            continue
         started_at = getattr(task, "started_at", None)
         if started_at is None:
             continue

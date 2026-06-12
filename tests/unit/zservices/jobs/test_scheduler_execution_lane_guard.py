@@ -125,6 +125,31 @@ def test_expire_timed_out_running_tasks_fails_closed_without_downstream(
     assert alerts and alerts[0]["dedupe_key"] == "scheduler_task_timeout:stuck-data-collection"
 
 
+def test_expire_timed_out_running_tasks_uses_task_timeout_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alerts: list[dict] = []
+    monkeypatch.setattr(runner, "write_alert_fact", lambda **kwargs: alerts.append(dict(kwargs)))
+    task = DataUpdateTask(
+        task_id="long-stock-price",
+        task_type=DataUpdateTaskType.STOCK_PRICE,
+        priority=TaskPriority.HIGH,
+        started_at=datetime.now() - timedelta(seconds=121),
+        status=TaskStatus.RUNNING,
+        metadata={"task_timeout_seconds": 120},
+    )
+    scheduler = _Scheduler(task)
+    scheduler.config.task_timeout = 60
+    scheduler.running_tasks[task.task_id] = task
+    scheduler.task_queues[TaskPriority.LOW].clear()
+
+    expired = expire_timed_out_running_tasks(scheduler)
+
+    assert expired == [task]
+    assert task.metadata["scheduler_timeout"]["timeout_seconds"] == 120
+    assert alerts and alerts[0]["evidence"]["timeout_seconds"] == 120
+
+
 def test_execute_task_does_not_mark_late_timeout_result_completed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

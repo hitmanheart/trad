@@ -2,7 +2,7 @@
 文件路径：zui/pages/trading_plan_page_modules/trading_plan_page_interpretation_renderers.py
 文件名：trading_plan_page_interpretation_renderers.py
 文件职责：
-- TradingPlanPage 的“解释性渲染”片段（仅 UI 展示），用于把证据转换成可读提示；
+- TradingPlanPage 的"解释性渲染"片段（仅 UI 展示），用于把证据转换成可读提示；
 - 从 zui/pages/trading_plan_page.py 拆分，保持行为不变，降低主文件体积。
 """
 
@@ -36,11 +36,11 @@ def _status_text(value: Any) -> str:
 
 
 def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
-    """市场环境解读：把 facts-only 证据变成“人能看懂”的解释。
+    """市场环境解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
-    - 重点解决“中性=缺数据？”这类误解。
+    - 重点解决"中性=缺数据？"这类误解。
     """
     st.markdown("#### 🧾 市场环境解读（证据 + 解释）")
 
@@ -49,7 +49,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
         reason = str(market_env.get("reason") or "").strip() or "未提供"
         st.caption(
             f"当前市场环境证据不可用：状态={_status_text(status)}；原因={reason}。"
-            "这不是“中性/震荡”，而是“未知/失败”。"
+            '这不是"中性/震荡"，而是"未知/失败"。'
         )
         return
 
@@ -73,7 +73,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     c4.metric("输入行数", rows_s)
 
     st.info(
-        "解释：这里的“中性/震荡”表示‘趋势不明显’，不是‘缺数据’。"
+        '解释：这里的"中性/震荡"表示\'趋势不明显\'，不是\'缺数据\'。'
         "置信度越低代表模型越不确定；它不等于赚钱概率。"
     )
 
@@ -117,7 +117,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
                 "neutral": "震荡（无明显趋势）",
                 "unknown": "未知",
             }
-            st.caption("环境概率（Top5）：用于表达‘模型倾向’，不是赚钱概率；业务上优先按方向轴 + 波动轴阅读。")
+            st.caption("环境概率（Top5）：用于表达'模型倾向'，不是赚钱概率；业务上优先按方向轴 + 波动轴阅读。")
             df = pd.DataFrame([{"环境": env_map.get(k, k), "概率": f"{v:.1%}"} for (k, v) in items])
             st.dataframe(df, use_container_width=True, hide_index=True)
 
@@ -134,11 +134,11 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
 
 
 def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
-    """本地行情覆盖预检解读：把 facts-only 证据变成“人能看懂”的解释。
+    """本地行情覆盖预检解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
-    - 重点解决“为什么计划生成失败/为什么数据看起来不够”这类运营问题。
+    - 重点解决"为什么计划生成失败/为什么数据看起来不够"这类运营问题。
     """
     st.markdown("#### 🧾 本地行情覆盖预检（证据 + 解释）")
 

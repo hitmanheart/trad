@@ -2,7 +2,7 @@
 文件路径：zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py
 文件名：trading_plan_page_evidence_renderers.py
 文件职责：
-- TradingPlanPage 的“证据/诊断”渲染（UI-only，facts-only 展示）；
+- TradingPlanPage 的"证据/诊断"渲染（UI-only，facts-only 展示）；
 - 从 zui/pages/trading_plan_page.py 拆分，保持行为不变，降低主文件体积。
 """
 
@@ -518,7 +518,7 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
         "auto_policy_missing_default_kelly_cap_only": "自动模式没读到正式 policy，回退到基线 `kelly_cap_only`",
         "auto_policy_not_ready_default_kelly_cap_only": "自动模式读到了 policy，但证据还不够正式可用，所以继续基线模式",
         "auto_policy_invalid_default_kelly_cap_only": "自动模式读到的 policy 结论无效，回退到基线模式",
-        "missing_score_return_calibration": "缺少 score→return 校准证据，Bayes 不能正式上",
+        "missing_score_return_calibration": "缺少 score->return 校准证据，Bayes 不能正式上",
         "missing_position_sizing_posterior": "缺少 Bayes 后验证据，Bayes 不能正式上",
         "candidate_mode_blocked_formal_mainline_default_kelly_cap_only": "历史原因码：Bayes 候选未放行，旧口径回到 `kelly_cap_only`",
         "candidate_mode_blocked_formal_mainline_no_synthetic_result": (
@@ -1074,7 +1074,7 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
         return out
 
     sheet = _build_position_sizing_reason_sheet(full_plan)
-    st.markdown("### 📏 仓位原因解释")
+    st.markdown("###  仓位原因解释")
     st.caption("这块只解释今天最终仓位为什么是这样，不解释为什么选中这只股票。先看结论，再按需展开细节。")
     st.write(str(sheet.get("headline") or "今天没有可解释的仓位证据"))
 
@@ -1723,7 +1723,7 @@ def _build_reduce_readout(
         symbol = str(row.get("symbol") or "").strip()
         target_text = str(row.get("学习意图仓位") or "").strip()
         if symbol and target_text:
-            preview_bits.append(f"{symbol}→{target_text}")
+            preview_bits.append(f"{symbol}->{target_text}")
     if preview_bits:
         summary_bits.append("学习意图=" + ", ".join(preview_bits))
 
@@ -2197,7 +2197,7 @@ def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str
 def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
     """渲染证据字段(只读展示, 不参与交易语义生成)。
 
-    目标：默认展示“人类可读摘要”，原始 JSON 仅在需要时展开查看，避免用户感知为“代码”。
+    目标：默认展示"人类可读摘要"，原始 JSON 仅在需要时展开查看，避免用户感知为"代码"。
     """
     _EXPECTED_TRADER_TYPES = expected_trader_types
 
@@ -2363,7 +2363,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         gl = diagnostics.get("generation_limits")
         if isinstance(gl, dict) and gl:
             st.markdown("**资金利用率与仓位上限（只读事实）**")
-            st.caption("解释：这里展示的是“本次计划生成使用的有效上限/参数”，不直接等同于最终会下单多少。")
+            st.caption('解释：这里展示的是"本次计划生成使用的有效上限/参数"，不直接等同于最终会下单多少。')
 
             gl_status = str(gl.get("status") or "").strip().lower()
             gl_reason = str(gl.get("reason") or "").strip()
@@ -2414,7 +2414,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         de = diagnostics.get("degradation_events")
         if isinstance(de, list) and de:
             st.markdown("**降级事件（重要提示）**")
-            st.caption("人话：系统本来“请求启用”的能力如果没生效，必须在这里留痕，避免你不知情。")
+            st.caption('人话：系统本来"请求启用"的能力如果没生效，必须在这里留痕，避免你不知情。')
             for it in de[:10]:
                 st.write(f"- {it}")
 
@@ -2422,7 +2422,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         if isinstance(ps, dict) and ps:
             ps_boundary = ps.get("formal_boundary") if isinstance(ps.get("formal_boundary"), dict) else {}
             st.markdown("**仓位上限（PositionSizer）**")
-            st.caption("人话：计划目标会先过“上限/风险 cap”形成 sizing 后目标；shadow 模式仅展示不影响订单。")
+            st.caption('人话：计划目标会先过"上限/风险 cap"形成 sizing 后目标；shadow 模式仅展示不影响订单。')
             st.write(
                 f"- 实际模式：`{_humanize_position_sizing_mode(ps.get('mode_effective'), formal_boundary=ps_boundary)}`"
                 f"（请求=`{_humanize_position_sizing_mode(ps.get('mode_requested'), formal_boundary=ps_boundary)}`）"
@@ -2498,7 +2498,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         if isinstance(ep, dict) and ep:
             st.markdown("**卖出/减仓证据（ExitPolicy，Phase 1 - 诊断版）**")
             st.caption(
-                "人话：先把“建议卖不卖”的数字化证据落盘（shadow=只观察不影响订单；enforce=会影响计划目标仓位）。"
+                '人话：先把"建议卖不卖"的数字化证据落盘（shadow=只观察不影响订单；enforce=会影响计划目标仓位）。'
                 "证据不足时必须 fail-closed（不瞎卖），并在这里写明原因。"
             )
             st.caption(
@@ -2512,7 +2512,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             )
             st.write(
                 f"- 观察窗口天数：`{ep.get('horizon_days')}`"
-                f"｜校准窗口：`{ep.get('calibration_window_start')}` → `{ep.get('calibration_window_end')}`"
+                f"｜校准窗口：`{ep.get('calibration_window_start')}` -> `{ep.get('calibration_window_end')}`"
                 f"｜校准可正式生效：`{ep.get('ready_for_governed_enforce')}`"
                 f"｜窗口数：`{ep.get('calibration_n_windows')}`"
                 f"｜总样本数：`{ep.get('calibration_n_samples_total')}`"
@@ -2806,7 +2806,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 st.caption("快照口径：" + summary_line)
         sh = diagnostics.get("signal_homogeneity")
         if isinstance(sh, dict) and sh:
-            st.markdown("**同质化指标（越高越像“大家都在做同一件事”）**")
+            st.markdown('**同质化指标（越高越像"大家都在做同一件事"）**')
             avg_j = sh.get("avg_pairwise_jaccard")
             max_pair = sh.get("max_pairwise_jaccard") if isinstance(sh.get("max_pairwise_jaccard"), dict) else {}
             cs = sh.get("consensus_count_stats") if isinstance(sh.get("consensus_count_stats"), dict) else {}

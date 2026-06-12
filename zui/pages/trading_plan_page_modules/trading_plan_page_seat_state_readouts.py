@@ -130,7 +130,7 @@ def _build_held_reasoning_examples_note(summary: dict[str, Any] | None) -> str:
         if current_ratio or target_ratio:
             current_text = current_ratio or "未知"
             target_text = target_ratio or "未知"
-            bits.append(f"当前仓位={current_text}→目标={target_text}")
+            bits.append(f"当前仓位={current_text}->目标={target_text}")
         if approved_buying_power:
             bits.append(f"可批资金={approved_buying_power}")
         if deployable_cash:
@@ -199,7 +199,7 @@ def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
     if current_ratio or target_ratio:
         current_text = current_ratio or "未知"
         target_text = target_ratio or "未知"
-        bits.append(f"当前仓位={current_text}→目标={target_text}")
+        bits.append(f"当前仓位={current_text}->目标={target_text}")
     if approved_buying_power:
         bits.append(f"可批资金={approved_buying_power}")
     if deployable_cash:

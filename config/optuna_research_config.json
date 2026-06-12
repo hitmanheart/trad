@@ -19,7 +19,9 @@
         "schedule_overrides_stable_exec_confirm_v1": "schedule_overrides",
         "schedule_overrides_trend_exec_confirm_v1": "schedule_overrides",
         "schedule_overrides_opportunistic_exec_confirm_v1": "schedule_overrides",
-        "schedule_overrides_explorer_exec_confirm_v1": "schedule_overrides"
+        "schedule_overrides_explorer_exec_confirm_v1": "schedule_overrides",
+        "schedule_overrides_trend_hold_exec_confirm_v2": "schedule_overrides",
+        "schedule_overrides_explorer_reconfirm_v1": "schedule_overrides"
     },
     "param_space": {
         "ppo_train_config": {
@@ -647,11 +649,11 @@
         "schedule_overrides_explorer_hold_exec_focus_v1": {
             "turnover_penalty_coef": {
                 "type": "categorical",
-                "values": [0.00009, 0.00018, 0.00035]
+                "values": [0.00018, 0.00035]
             },
             "invalid_action_penalty": {
                 "type": "categorical",
-                "values": [0.001, 0.002]
+                "values": [0.001]
             },
             "preferred_holding_count_min": {
                 "type": "int",
@@ -661,29 +663,29 @@
             },
             "preferred_holding_count_max": {
                 "type": "int",
-                "low": 5,
-                "high": 6,
+                "low": 6,
+                "high": 7,
                 "step": 1
             },
             "holding_count_penalty_coef": {
                 "type": "categorical",
-                "values": [0.004, 0.006, 0.008]
+                "values": [0.006, 0.008, 0.01]
             },
             "risk_pressure_reward_scale": {
                 "type": "categorical",
-                "values": [0.0, 0.1]
+                "values": [0.0]
             },
             "fine_selection_priority_mode": {
                 "type": "categorical",
-                "values": ["candidate_order_prefix_then_seeded_backfill", "seeded_shuffle_scan"]
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
             },
             "fine_selection_priority_ratio": {
                 "type": "categorical",
-                "values": [0.3, 0.45]
+                "values": [0.3]
             },
             "fine_selection_min_ordered_count": {
                 "type": "categorical",
-                "values": [48, 64, 80]
+                "values": [48, 64]
             },
             "fine_selection_backfill_shuffle": {
                 "type": "categorical",
@@ -691,15 +693,30 @@
             },
             "continue_stage1_scale": {
                 "type": "categorical",
-                "values": [0.55, 0.7]
+                "values": [0.45, 0.55]
             },
             "continue_stage2_scale": {
                 "type": "categorical",
-                "values": [1.1, 1.25, 1.5, 1.75]
+                "values": [0.95, 1.1, 1.25]
             },
             "continue_lr_scale": {
                 "type": "categorical",
-                "values": [0.15, 0.2, 0.25]
+                "values": [0.2, 0.25]
+            },
+            "max_position_size": {
+                "type": "categorical",
+                "values": [0.5, 0.6]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position", "bucketed_target_position"]
+            },
+            "seat_target_position_buckets": {
+                "type": "categorical",
+                "values": [
+                    "[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]",
+                    "[0.0, 0.15, 0.3, 0.5, 0.7, 0.85, 1.0]"
+                ]
             }
         },
         "schedule_overrides_stable_exec_confirm_v1": {
@@ -884,6 +901,142 @@
             "fine_selection_backfill_shuffle": {
                 "type": "categorical",
                 "values": [true]
+            }
+        },
+        "schedule_overrides_trend_hold_exec_confirm_v2": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00018]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.001]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 3,
+                "high": 3,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 5,
+                "high": 5,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.008]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [96]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [false]
+            },
+            "continue_stage1_scale": {
+                "type": "categorical",
+                "values": [0.42, 0.5]
+            },
+            "continue_stage2_scale": {
+                "type": "categorical",
+                "values": [1.0, 1.15, 1.3]
+            },
+            "continue_lr_scale": {
+                "type": "categorical",
+                "values": [0.24, 0.3]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position"]
+            },
+            "seat_target_position_buckets": {
+                "type": "categorical",
+                "values": ["[0.0, 0.25, 0.5, 0.75, 1.0]"]
+            }
+        },
+        "schedule_overrides_explorer_reconfirm_v1": {
+            "turnover_penalty_coef": {
+                "type": "categorical",
+                "values": [0.00018]
+            },
+            "invalid_action_penalty": {
+                "type": "categorical",
+                "values": [0.001]
+            },
+            "preferred_holding_count_min": {
+                "type": "int",
+                "low": 3,
+                "high": 4,
+                "step": 1
+            },
+            "preferred_holding_count_max": {
+                "type": "int",
+                "low": 6,
+                "high": 6,
+                "step": 1
+            },
+            "holding_count_penalty_coef": {
+                "type": "categorical",
+                "values": [0.006]
+            },
+            "risk_pressure_reward_scale": {
+                "type": "categorical",
+                "values": [0.0]
+            },
+            "fine_selection_priority_mode": {
+                "type": "categorical",
+                "values": ["candidate_order_prefix_then_seeded_backfill"]
+            },
+            "fine_selection_priority_ratio": {
+                "type": "categorical",
+                "values": [0.3]
+            },
+            "fine_selection_min_ordered_count": {
+                "type": "categorical",
+                "values": [48]
+            },
+            "fine_selection_backfill_shuffle": {
+                "type": "categorical",
+                "values": [true]
+            },
+            "continue_stage1_scale": {
+                "type": "categorical",
+                "values": [0.55]
+            },
+            "continue_stage2_scale": {
+                "type": "categorical",
+                "values": [1.1, 1.25]
+            },
+            "continue_lr_scale": {
+                "type": "categorical",
+                "values": [0.2, 0.25]
+            },
+            "max_position_size": {
+                "type": "categorical",
+                "values": [0.5]
+            },
+            "action_space_family": {
+                "type": "categorical",
+                "values": ["continuous_target_position"]
+            },
+            "seat_target_position_buckets": {
+                "type": "categorical",
+                "values": ["[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]"]
             }
         }
     }

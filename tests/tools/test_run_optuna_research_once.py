@@ -426,6 +426,7 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
+        objective_mode="formal_anchor_v1",
     )
 
     assert summary["param_target"] == "schedule_overrides"
@@ -440,6 +441,169 @@ def test_run_optuna_research_once_supports_schedule_override_param_target(tmp_pa
     assert trials[0]["param_target"] == "schedule_overrides"
     assert trials[0]["algo_overrides_effective"] == {}
     assert trials[0]["schedule_overrides_effective"]["preferred_holding_count_max"] == 5
+
+
+def test_run_optuna_research_once_supports_action_space_and_bucket_schedule_overrides(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    config_root = repo_root / "config"
+    data_root.mkdir(parents=True, exist_ok=True)
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    config_root.mkdir(parents=True, exist_ok=True)
+
+    (config_root / "optuna_research_config.json").write_text(
+        json.dumps(
+            {
+                "hpo_settings": {"direction": "maximize"},
+                "section_targets": {
+                    "schedule_meta_bucket_v1": "schedule_overrides",
+                },
+                "param_space": {
+                    "schedule_meta_bucket_v1": {
+                        "max_position_size": {"type": "categorical", "values": [0.4]},
+                        "action_space_family": {
+                            "type": "categorical",
+                            "values": ["bucketed_target_position"],
+                        },
+                        "seat_target_position_buckets": {
+                            "type": "categorical",
+                            "values": ["[0.0, 0.2, 0.4, 0.6, 0.8, 1.0]"],
+                        },
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (config_root / "training_schedule.json").write_text(
+        json.dumps(
+            {
+                "explorer": {
+                    "action_space_family": "continuous_target_position",
+                    "seat_target_position_buckets": [0.0, 0.25, 0.5, 0.75, 1.0],
+                    "reward_mode": "log_return_net_fee",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    captured_meta: dict[str, Any] = {}
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del trader_type, window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        captured_meta.update(meta)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_dir = trial_runtime_root / "training_runs" / "rl_explorer_schedule"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": "rl_explorer_schedule",
+                    "metadata": {
+                        "algo_overrides_effective": {},
+                        "action_space_family": str(meta.get("action_space_family") or ""),
+                        "seat_target_position_buckets": list(meta.get("seat_target_position_buckets") or []),
+                        "max_position_size": float(meta.get("max_position_size") or 0.0),
+                        "training_mode": str(meta.get("schedule_mode") or ""),
+                    },
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "challenger_score": 1.0,
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": 0.08,
+                                    "rolling_20d_profitability_after_fee_mean": 0.07,
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": 0.06,
+                                        }
+                                    },
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                }
+                            },
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": "rl_explorer_schedule",
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": 0.08,
+                        "mean": 0.07,
+                    }
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+    monkeypatch.setattr(m, "_TRAINING_SCHEDULE_PATH", config_root / "training_schedule.json")
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="explorer",
+        section="schedule_meta_bucket_v1",
+        allowed_keys=["max_position_size", "action_space_family", "seat_target_position_buckets"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=16,
+        stage2_timesteps=8,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_anchor_v1",
+    )
+
+    assert summary["param_target"] == "schedule_overrides"
+    assert float(summary["best_schedule_overrides"]["max_position_size"]) == 0.4
+    assert summary["best_schedule_overrides"]["action_space_family"] == "bucketed_target_position"
+    assert summary["best_schedule_overrides"]["seat_target_position_buckets"] == [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    assert float(captured_meta["max_position_size"]) == 0.4
+    assert captured_meta["action_space_family"] == "bucketed_target_position"
+    assert captured_meta["seat_target_position_buckets"] == [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
 
 
 def test_run_optuna_research_once_creates_storage_parent_before_create_study(
@@ -1661,6 +1825,221 @@ def test_run_optuna_research_once_hard_prunes_clearly_negative_after_fee_for_for
     assert summary["trials"][0]["status"] == "pruned"
     assert summary["trials"][0]["prune_reason"] == "profitability_after_fee_hard_pruned"
     assert summary["trials"][0]["hard_prune"]["thresholds"]["profitability_after_fee_min"] == -0.02
+
+
+def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collapse(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    config_root = repo_root / "config"
+    data_root.mkdir(parents=True, exist_ok=True)
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    config_root.mkdir(parents=True, exist_ok=True)
+
+    (config_root / "optuna_research_config.json").write_text(
+        json.dumps(
+            {
+                "hpo_settings": {"direction": "maximize"},
+                "param_space": {
+                    "ppo_train_config": {
+                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
+                        "batch_size": {"type": "categorical", "values": [32]},
+                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (config_root / "training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "action_space_family": "continuous_target_position",
+                    "observation_schema_version": "formal_obs_v1",
+                    "env_family": "seat_portfolio_v1",
+                    "reward_mode": "log_return_net_fee",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        if trial_number == 0:
+            compare_status = "degraded"
+            promotion_reason = "challenger_compare_summary_not_ready"
+            executed_trade = 0.0
+            fill_ratio = 0.0
+            holding_days = 0.0
+            hold_collapse = True
+            action_collapse = True
+            objective = 0.0
+        else:
+            compare_status = "ready"
+            promotion_reason = "model_gate_passed"
+            executed_trade = 2.0
+            fill_ratio = 0.70
+            holding_days = 20.0
+            hold_collapse = False
+            action_collapse = False
+            objective = 0.12
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {
+                        "algo_overrides_effective": dict(meta.get("algo_overrides") or {}),
+                        "training_mode": str(meta.get("schedule_mode") or ""),
+                    },
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "challenger_score": 2.0 + trial_number,
+                            "promotion_decision": {
+                                "reason": promotion_reason,
+                                "model_gate_score": 72.0,
+                                "release_gate_total_score": 74.0,
+                                "model_gate_score_delta": 1.0,
+                                "release_gate_score_delta": 1.0,
+                                "challenger_compare_summary": {
+                                    "status": compare_status,
+                                    "rolling_20d_profitability_after_fee_p50": objective,
+                                    "rolling_20d_profitability_after_fee_mean": objective,
+                                    "profitability_after_fee": 0.0,
+                                    "risk_adjusted_return": 0.05,
+                                    "quality_gate_passed": compare_status == "ready",
+                                    "evidence_gate_passed": True,
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": objective,
+                                        }
+                                    },
+                                    "position_holding_days": {"p50": holding_days, "mean": holding_days},
+                                    "max_drawdown_mean": -0.05,
+                                    "profitability_mean": objective,
+                                },
+                                "model_gate_metric_breakdown": {
+                                    "thresholds": {"challenger_total_score_min": 60.0},
+                                    "hard_failures": [],
+                                    "max_drawdown_gate": {
+                                        "passed": True,
+                                        "reason": "drawdown_gate_passed",
+                                        "challenger_max_drawdown_mean": -0.05,
+                                        "incumbent_max_drawdown_mean": -0.05,
+                                        "degradation": 0.0,
+                                        "soft_tol": 0.02,
+                                        "hard_cap": 0.04,
+                                    },
+                                },
+                                "release_gate_metric_breakdown": {
+                                    "thresholds": {"challenger_total_score_min": 60.0},
+                                },
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {
+                        "p50": objective,
+                        "mean": objective,
+                    },
+                    "profitability_after_fee": 0.0,
+                    "risk_adjusted_return_mean": 0.05,
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 10.0,
+                        "buy_zero_fill_count_mean": 10.0 if trial_number == 0 else 2.0,
+                        "buy_partial_fill_count_mean": 0.0,
+                        "buy_lot_size_blocked_count_mean": 10.0 if trial_number == 0 else 1.0,
+                        "buy_fill_ratio_total_mean": fill_ratio,
+                    },
+                    "action_diagnostics": {
+                        "symbol_diagnostics": {
+                            "episodes_with_executed_trade": executed_trade,
+                        },
+                        "hold_collapse_suspected": hold_collapse,
+                        "action_collapse_suspected": action_collapse,
+                        "continuous_action_usage": {
+                            "boundary_hit_rate": 1.0 if trial_number == 0 else 0.55,
+                        },
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_gate_margin_hold_quality_v3",
+        secondary_acceptance_mode="formal_quality_guard_v2",
+    )
+
+    assert summary["completed_trial_count"] == 1
+    assert summary["pruned_trial_count"] == 1
+    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["trials"][0]["status"] == "pruned"
+    assert summary["trials"][0]["prune_reason"] == "compare_summary_not_ready_hard_pruned"
+    assert summary["trials"][0]["hard_prune"]["observed"]["compare_summary_status"] == "degraded"
 
 
 def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_last(

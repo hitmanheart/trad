@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -297,7 +298,9 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
 
     calls: list[dict[str, Any]] = []
-    cal = _StubCalendar(trading_days={"2026-04-08"})
+    today = date.today().isoformat()
+    next_day = (date.today() + timedelta(days=1)).isoformat()
+    cal = _StubCalendar(trading_days={today, next_day})
 
     class _MarginOnlyFailWebService(_StubWebService):
         def download_single_day(
@@ -353,21 +356,23 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
         raising=False,
     )
 
-    task = _make_task(mode="daily", date="2026-04-08")
+    task = _make_task(mode="daily", date=today)
     _Handlers()._handle_stock_price_update(task, context=None)
 
-    assert [c["date"] for c in calls] == ["2026-04-08"]
+    assert [c["date"] for c in calls] == [today]
     assert submitted and submitted[0]["payload"]["data_types"] == [DataType.MARGIN.value]
     extra_metadata = submitted[0]["payload"]["extra_metadata"]
-    assert extra_metadata["date"] == "2026-04-08"
+    assert extra_metadata["date"] == today
     assert extra_metadata["margin_retry_attempt"] == 1
 
     dc = task.metadata.get("data_collection") or {}
     assert dc.get("success") is True
     delayed = dc.get("margin_delayed_retry") or {}
     assert delayed.get("scheduled") is True
-    assert delayed.get("delay_hours") == 2
     assert delayed.get("next_attempt") == 1
+    assert delayed.get("schedule_strategy") == "next_trading_day_publish_window"
+    assert delayed.get("schedule_timezone") == "Asia/Shanghai"
+    assert str(delayed.get("not_before") or "").startswith(f"{next_day}T00:45:00Z")
 
 
 def test_daily_stock_price_default_daily_excludes_index_minute_30m(
@@ -477,7 +482,9 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     (tmp_path / "trad_data" / "unified" / "raw").mkdir(parents=True, exist_ok=True)
 
     calls: list[dict[str, Any]] = []
-    cal = _StubCalendar(trading_days={"2026-04-08"})
+    today = date.today().isoformat()
+    next_day = (date.today() + timedelta(days=1)).isoformat()
+    cal = _StubCalendar(trading_days={today, next_day})
 
     class _MarginRetryWebService(_StubWebService):
         def download_single_day(
@@ -527,7 +534,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
         priority=TaskPriority.NORMAL,
         metadata={
             "download_mode": "daily",
-            "date": "2026-04-08",
+            "date": today,
             "data_types": [DataType.MARGIN.value],
             "margin_retry_attempt": 1,
         },
@@ -540,11 +547,13 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
 
     dc = task.metadata.get("data_collection") or {}
     assert dc.get("targeted_daily_retry") is True
-    assert dc.get("success") is False
+    assert dc.get("success") is True
     delayed = dc.get("margin_delayed_retry") or {}
     assert delayed.get("scheduled") is True
-    assert delayed.get("delay_hours") == 3
     assert delayed.get("next_attempt") == 2
+    assert delayed.get("schedule_strategy") == "publish_window_followup"
+    assert delayed.get("schedule_timezone") == "Asia/Shanghai"
+    assert str(delayed.get("not_before") or "").startswith(f"{next_day}T01:45:00Z")
 
 
 def test_daily_stock_price_rejects_read_only_write_env(

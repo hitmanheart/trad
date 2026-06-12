@@ -233,7 +233,7 @@ class DataDownloadWebService:
         """挑出基础池里本地尚未建立 cyq 文件的标的。
 
         业务语义：
-        - 只服务“新进基础股票池”的补历史，不重扫全部老股票；
+        - 只服务"新进基础股票池"的补历史，不重扫全部老股票；
         - 只要本地已有 symbol 文件，就视为已经建档，不在 daily 主链里重复补全历史。
         """
         if not isinstance(symbols, list) or not symbols:
@@ -758,7 +758,7 @@ class DataDownloadWebService:
                                 error_msg=str(e),
                             )
 
-            # 2.5) symbol-based 范围补齐：当前用于 cyq_perf 的“基础股票池初始化下载”。
+            # 2.5) symbol-based 范围补齐：当前用于 cyq_perf 的"基础股票池初始化下载"。
             symbol_range_results: list[dict[str, Any]] = []
             symbol_range_types = [
                 dt
@@ -850,7 +850,7 @@ class DataDownloadWebService:
                 if dt not in global_types and dt not in period_types and dt not in symbol_range_types
             ]
             # 若用户只选择了 global_versioned 类型（例如仅刷新 stock_basic/macro），
-            # 不应继续生成“看起来像成功”的按日结果（避免假能力）。
+            # 不应继续生成"看起来像成功"的按日结果（避免假能力）。
             if not daily_types:
                 # Plan B: global-only initial download may still fail; emit an alert if needed.
                 try:
@@ -911,7 +911,7 @@ class DataDownloadWebService:
                 if day_ok:
                     success_count += 1
 
-            # 范围下载完成后：对双存储类型执行“日期快照 -> symbol”回放/增量更新
+            # 范围下载完成后：对双存储类型执行"日期快照 -> symbol"回放/增量更新
             start_s = start_date.strftime("%Y-%m-%d")
             end_s = end_date.strftime("%Y-%m-%d")
             for dual_type in (
@@ -1238,7 +1238,7 @@ class DataDownloadWebService:
             date: 日期 (YYYY-MM-DD)
             data_types: 数据类型列表
             force: 强制下载（覆盖已有）
-            post_process_symbol: 是否执行“日期快照 -> symbol 派生”后处理
+            post_process_symbol: 是否执行"日期快照 -> symbol 派生"后处理
 
         Returns:
             下载结果
@@ -1515,16 +1515,16 @@ class DataDownloadWebService:
         """Best-effort: 补齐最近 N 个交易日缺失的 STOCK 日线 date snapshot（不改变落盘口径）。
 
         业务语义（不造假）：
-        - “缺口日”的判定只依赖交易日历：只有交易日才要求存在本地快照；
+        - "缺口日"的判定只依赖交易日历：只有交易日才要求存在本地快照；
         - 补齐动作复用 UnifiedDataDownloadCore.download_date_snapshot()（核心下载入口），
           写入路径保持不变：stock/stock_daily/daily/{YYYYMMDD}_stock_daily.csv；
         - 默认不覆盖已有文件（force=False），确保历史数据格式/排序不受影响；
         - 若处于 offline mode，则只输出诊断，不做任何写盘/下载。
 
         说明：
-        - 该能力用于“近期缺口”修复（例如某个交易日当天下载链路失败 / 任务没跑），
+        - 该能力用于"近期缺口"修复（例如某个交易日当天下载链路失败 / 任务没跑），
           避免 autogen/eval/backtest 因为单日缺口被迫 clamp end_date；
-        - 不等价于“全量历史回填”，也不引入第二套下载语义（仍走核心下载器）。
+        - 不等价于"全量历史回填"，也不引入第二套下载语义（仍走核心下载器）。
         """
         from datetime import datetime as _dt
         from datetime import timedelta as _timedelta
@@ -1711,7 +1711,7 @@ class DataDownloadWebService:
         trace_id: str | None = None,
         write_alerts: bool = True,
     ) -> dict[str, Any]:
-        """Best-effort: 基于 raw_snapshot_coverage_audit 修复“required_each_open_day”数据集的近期缺口。
+        """Best-effort: 基于 raw_snapshot_coverage_audit 修复"required_each_open_day"数据集的近期缺口。
 
         业务语义（不造假、尽量不引入第二套口径）：
         - 缺口判定不自己扫盘推断，而是复用 `raw_snapshot_coverage_audit_service` 的事实审计结果；
@@ -1722,7 +1722,7 @@ class DataDownloadWebService:
         为什么需要：
         - promotion_evidence / paper promotion 的 gates 依赖 `raw_snapshot_coverage_last.json`；
         - 当 required 数据集尾端缺口存在时（例如某天 fundamental/index/moneyflow 缺失），
-          系统应优先自愈，而不是让上游“停在 propose_pause_and_investigate”且没人知道如何修。
+          系统应优先自愈，而不是让上游"停在 propose_pause_and_investigate"且没人知道如何修。
         """
         import json
         from pathlib import Path
@@ -1996,8 +1996,8 @@ class DataDownloadWebService:
         diag["status"] = "success" if not diag["missing_required_end_day_keys"] else "partial"
         return diag
 
-    # NOTE: 旧的“检测/补充缺失数据（<=10天）”通用入口已删除（避免第二套缺口语义）。
-    # 新增的 repair_recent_stock_daily_snapshot_gaps 只针对 stock_daily 快照的“近期缺口”
+    # NOTE: 旧的"检测/补充缺失数据（<=10天）"通用入口已删除（避免第二套缺口语义）。
+    # 新增的 repair_recent_stock_daily_snapshot_gaps 只针对 stock_daily 快照的"近期缺口"
     # 做 best-effort 修复，且始终复用核心下载器（同一路真相源）。
 
     def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
@@ -2005,7 +2005,7 @@ class DataDownloadWebService:
 
         约束（fail-fast 但不破坏 UI）：
         - 默认不抛异常以保证 UI 可用；
-        - 但一旦发生错误，必须显式返回一条 `status=error` 记录，避免 UI 把错误误当成“暂无记录”。
+        - 但一旦发生错误，必须显式返回一条 `status=error` 记录，避免 UI 把错误误当成"暂无记录"。
 
         Args:
             days: 查询天数
@@ -2114,7 +2114,7 @@ class DataDownloadWebService:
                     continue
 
             if not earliest_dates:
-                # 没有任何数据，需要初始下载（显式 no_data，避免误判为“已覆盖”）
+                # 没有任何数据，需要初始下载（显式 no_data，避免误判为"已覆盖"）
                 return {
                     "status": "error" if ssot_missing_types else "no_data",
                     "need_download": True,

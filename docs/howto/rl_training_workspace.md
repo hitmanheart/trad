@@ -2,7 +2,7 @@
 文件名：rl_training_workspace.md
 文件职责：
 - 说明 Web `RL训练总览` 页的正式职责、事实来源与适用场景；
-- 帮助新人和 AI 快速区分“系统概览 / 云端归因设置 / RL训练总览”的边界，避免 UI 脑裂。
+- 帮助新人和 AI 快速区分"系统概览 / 云端归因设置 / RL训练总览"的边界，避免 UI 脑裂。
 
 # RL训练总览页
 
@@ -10,17 +10,17 @@
 
 - Web `RL训练总览` 页只聚合已有 RL 正式事实，不新增第二套训练评估中心。
 - 固定读法：当前正式冠军 -> 最近训练 -> 正式赚钱证据 -> 分层辅助证据 -> RL 归因 -> 云端训练后复盘。
-- 训练结果窗口读法：主结果看 `滚动20日真钱能力（中位）/（均值）`，`最近20交易日正式离线收益` 用来看最近一个正式 `20` 交易日窗口里的单段表现；它更像“最近这一段打得怎么样”，不替代长期主评估结论。
-- 本页用于判断“最近 RL 是否更强、问题更像在哪层”，不负责触发训练、晋升冠军或重算赚钱指标。
+- 训练结果窗口读法：主结果看 `滚动20日真钱能力（中位）/（均值）`，`最近20交易日正式离线收益` 用来看最近一个正式 `20` 交易日窗口里的单段表现；它更像"最近这一段打得怎么样"，不替代长期主评估结论。
+- 本页用于判断"最近 RL 是否更强、问题更像在哪层"，不负责触发训练、晋升冠军或重算赚钱指标。
 
 ## 0.1）与 `RL_MAINLINE_GUIDE.md` 的关系（当前必须记住）
 
 - 本文负责什么
   - 只负责说明 Web `RL训练总览` 页怎么读、读哪些正式事实、按什么顺序看。
 - 本文不负责什么
-  - 不负责重新定义“项目以后先做哪层”，也不负责把监督学习、Bayes-Kelly、Team Gate 的职责重新并回 RL。
+  - 不负责重新定义"项目以后先做哪层"，也不负责把监督学习、Bayes-Kelly、Team Gate 的职责重新并回 RL。
 - 当前固定原则
-  - 这页虽然叫 `RL训练总览`，但并不代表“所有问题先怪 RL”。
+  - 这页虽然叫 `RL训练总览`，但并不代表"所有问题先怪 RL"。
   - 当前正式读法必须沿 `docs/architecture/RL_MAINLINE_GUIDE.md` 的分层顺序：先看选股、再看仓位可信度、再看 Team Gate 与赚钱链条，最后才回到 RL。
 
 ## 1）页面边界
@@ -55,9 +55,9 @@
 
 - 与研究文档的关系
   - `docs/howto/rl_bucket_experiment.md`
-    - 定位：研究入口；回答“某个动作空间 / 桶位实验值不值得继续观察”
+    - 定位：研究入口；回答"某个动作空间 / 桶位实验值不值得继续观察"
   - `docs/howto/rl_d2_action_tuning_stable_explorer.md`
-    - 定位：研究入口；同时回答“D2-action 调优怎么跑”和“pair-run 对照怎么统一收口”
+    - 定位：研究入口；同时回答"D2-action 调优怎么跑"和"pair-run 对照怎么统一收口"
   - 这些文档能帮助做研究，但不能替代本页对正式主线的阅读顺序。
 
 ## 3）固定事实来源（SSOT）
@@ -67,7 +67,7 @@
 
 - 最近 per-trader 训练事实
   - `runtime_data/training_history.json`
-  - 当前说明：`current baseline reset` 后这里默认只保留当前冠军链与最近必要运行记录，服务于读板、审计追溯与最近诊断，不再默认承担“保留越多越好”的全历史索引角色。
+  - 当前说明：`current baseline reset` 后这里默认只保留当前冠军链与最近必要运行记录，服务于读板、审计追溯与最近诊断，不再默认承担"保留越多越好"的全历史索引角色。
 
 - 最近训练批次摘要
   - `runtime_data/tmp/rl_training_batch_last.json`
@@ -120,20 +120,20 @@
 ## 4）阅读顺序（人类 / AI 都一样）
 
 - 第 1 看：当前正式冠军
-  - 确认生产当前到底在用谁，避免“训练的是 A，生产用的是 B”。
+  - 确认生产当前到底在用谁，避免"训练的是 A，生产用的是 B"。
 
 - 第 2 看：最近训练状态
   - 确认最近有没有训练、是否正在跑、正式训练批次或手工兼容长训有没有形成新结果。
 
 - 第 3 看：正式赚钱证据
-  - 重点看 `offline_eval / promotion_evidence`，因为这层最贴近“到底赚没赚钱”。
+  - 重点看 `offline_eval / promotion_evidence`，因为这层最贴近"到底赚没赚钱"。
 
 - 第 4 看：分层辅助证据
   - 先补看 `stock_selection_quality / position_sizing_posterior / profit_path_diagnostics`
   - 先确认问题更像出在票池、可信度/仓位、团队调权与执行，还是 RL 自己的局部动作。
 
 - 第 5 看：RL 归因
-  - 它只回答“更像哪里出问题”，不替代正式赚钱结论。
+  - 它只回答"更像哪里出问题"，不替代正式赚钱结论。
 
 - 第 6 看：云端训练后复盘
   - 它只作为补充解释，不替代本地正式证据。
@@ -144,7 +144,7 @@
   - formal repeat 第 2 轮是否按 `same_pool` 跑；
   - 晋级比较是否优先按费后收益；
   - 手工正式训练结束后是否自动补 `training_post_eval`；
-  - 无订单时是否能区分“模型没信号”和“风控/资金视图先卡住了”。
+  - 无订单时是否能区分"模型没信号"和"风控/资金视图先卡住了"。
 
 - 观察点 1：formal repeat 口径
   - 看 `config/training_schedule.json`
@@ -163,7 +163,7 @@
     - 其次允许：`rolling_20d_profitability_after_fee.mean`
     - 只有滚动 20d 指标缺失时，才允许回退：`profitability_after_fee`
     - 再缺失时才允许回退：`profitability_mean`
-  - 人话：正式主门和 compare 解释层都应先看“20 个交易日滚动后的费后收益”，避免被整窗总收益掩盖掉近期真实晋级质量。
+  - 人话：正式主门和 compare 解释层都应先看"20 个交易日滚动后的费后收益"，避免被整窗总收益掩盖掉近期真实晋级质量。
 
 - 观察点 3：训练后复盘闭环
   - 看 `runtime_data/tmp/rl_training_batch_last.json`
@@ -183,7 +183,7 @@
   - 看计划证据
     - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
     - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.team_seat_budget_feedback_by_trader`
-  - 不得把“正确的风控停手”误说成“模型没用”。
+  - 不得把"正确的风控停手"误说成"模型没用"。
 
 - 观察点 5：seat 现金视图兜底只在缺位时生效
   - 看 `reports/trader_plans/<as_of_date>/trading_plan_default.json`
@@ -191,4 +191,4 @@
   - 当前只允许在 named seat 缺失 ledger 行时，回退到：
     - `team_seat_budget.deployable_cash_limit_value`
   - 不允许覆盖已有 named seat 的真实 `deployable_cash=0`
-  - 这是补“视图缺位”兜底，不是绕开真实没钱或真实风控。
+  - 这是补"视图缺位"兜底，不是绕开真实没钱或真实风控。

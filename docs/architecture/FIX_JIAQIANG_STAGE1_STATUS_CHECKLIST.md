@@ -6,7 +6,7 @@
 
 ## 1. 目标
 
-- 我们想做什么：给 RL 职责迁移阶段 1 每个增强能力固定“当前状态、复用优先、禁止事项、验收分级、是否允许正式接入”。
+- 我们想做什么：给 RL 职责迁移阶段 1 每个增强能力固定`当前状态、复用优先、禁止事项、验收分级、是否允许正式接入`。
 - 为什么要做：如果把只读诊断或影子结果当成正式赚钱能力，最直接后果是错误放大仓位、错误换仓，污染真实炒股赚钱证据。
 - 做完如何判断有没有用：任一后续工作开工前，都能在本表查到它现在能不能进正式主链；查不到就先补表，不直接写代码。
 
@@ -35,7 +35,7 @@
 
 - 口径说明（防误读）
   - `Team Gate apply=已生产使用 / 受门禁保护` 指仓库当前已有基础正式能力与配置地基。
-  - `RL_MAINLINE_GUIDE.md` 中若写“当前不进入 apply”，指的是**本阶段不新增或强化新的 Team Gate apply 方案**，不是否认这份既有正式地基。
+  - `RL_MAINLINE_GUIDE.md` 中若写`当前不进入 apply`，指的是**本阶段不新增或强化新的 Team Gate apply 方案**，不是否认这份既有正式地基。
 
 ## 4. 阶段完成即清理 checklist
 
@@ -56,17 +56,17 @@
 
 ## 5. 当前阶段 1 结论边界
 
-- 本表只回答“能不能接入正式主链”，不回答“哪个方案已经更赚钱”。
+- 本表只回答`能不能接入正式主链`，不回答`哪个方案已经更赚钱`。
 - `style_fit` 已按监督式来源门禁小权重进入正式 LGBMRanker 排序主分；`held_action_score / scarcity / replacement` 当前仍不能直接进入正式交易行为。
 - 当前正式 `style_fit` 绑定事实（2026-04-19 下午，北京时间）：正式 registry 已切到 `runtime_data/style_fit_shadow_supervised/2026-04-13_style_fit_shadow_manifest__style_fit_explorer_repair_weighted_formal_20260419.json`；这是 `4-trader` mixed artifact，不是 explorer-only。人话：正式系统已经吃到 explorer 的新加权修法，但不会顺手让其他 3 个 trader 掉回纯 LGBM。
-- 当前训练权重事实（2026-04-19 下午，北京时间）：`stable / trend / opportunistic=uniform_v1`，`explorer=explorer_repair_focus_v1`。人话：修复探索型现在会更重点学习“错杀后修复”的历史样本，这已经是正式训练语义，不再只是候选实验。
+- 当前训练权重事实（2026-04-19 下午，北京时间）：`stable / trend / opportunistic=uniform_v1`，`explorer=explorer_repair_focus_v1`。人话：修复探索型现在会更重点学习`错杀后修复`的历史样本，这已经是正式训练语义，不再只是候选实验。
 - `profit_path_diagnostics` 当前最适合做只读分层归因，不应变成第二评估中心。
 - `Team Gate apply` 已是正式能力，但只能在既有 `off|shadow|apply` 门禁内增强解释，不允许扩成第二下单中心。
 
 ## 6. 现有机制边界清单（阶段 1 当前结论）
 
 - `profitability_gate`
-  - 当前职责：继续回答“整体股票池相对等权是否太弱、晋级证据是否不足”。
+  - 当前职责：继续回答`整体股票池相对等权是否太弱、晋级证据是否不足`。
   - 不负责什么：不替代 per-trader 因子实验；不变成第二 posterior 主链；不一票否决已验证的 trader 个性因子小步 adopt。
   - 固定入口：`runtime_data/promotion_evidence_last.json`、`README.md`、`docs/architecture/PROJECT_CONTRACTS.md`
 - `seat_budget / reentry governance`

@@ -1771,6 +1771,25 @@ class _SeatPortfolioEnv(gym.Env):
         lot = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
         return float(int(shares // lot) * lot)
 
+    def _apply_min_executable_buy_value_guard(
+        self,
+        *,
+        requested_value: float,
+        current_price: float,
+        total_portfolio_value: float,
+    ) -> float:
+        requested = float(max(0.0, float(requested_value or 0.0)))
+        price = float(max(0.0, float(current_price or 0.0)))
+        portfolio_value = float(max(0.0, float(total_portfolio_value or 0.0)))
+        if requested <= 0.0 or price <= 0.0 or portfolio_value <= 0.0:
+            return requested
+        if self._uses_bucket_action_space():
+            return requested
+        min_trade_value = float(int(max(1, int(_A_SHARE_BUY_LOT_SIZE))) * price)
+        if min_trade_value <= 0.0 or requested >= min_trade_value or portfolio_value < min_trade_value:
+            return requested
+        return float(min_trade_value)
+
     def _build_tradability_market_snapshot(
         self,
         *,
@@ -2821,6 +2840,11 @@ class _SeatPortfolioEnv(gym.Env):
                         target_position_ratio=float(desired_target_ratio),
                     )
                     continue
+                target_value_to_buy = self._apply_min_executable_buy_value_guard(
+                    requested_value=float(target_value_to_buy),
+                    current_price=float(current_price),
+                    total_portfolio_value=float(total_pv),
+                )
                 tradability = self._check_symbol_tradability(
                     symbol=str(sym),
                     side="buy",

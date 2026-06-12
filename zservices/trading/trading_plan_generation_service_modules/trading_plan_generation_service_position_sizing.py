@@ -2,7 +2,7 @@
 文件路径：zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py
 文件名：trading_plan_generation_service_position_sizing.py
 文件职责：
-- Phase 0：对 team/default signals 做“仓位上限（cap）”处理（高性价比风险控制）。
+- Phase 0：对 team/default signals 做 `仓位上限（cap）` 处理（高性价比风险控制）。
 - 输出严格 facts-only diagnostics（可回放、可审计），并支持 shadow/enforce 两种应用模式。
 
 设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
@@ -45,11 +45,11 @@ MARKET_REGIME_SHORT_10D_THRESHOLD = -0.03
 MARKET_REGIME_EXTREME_30D_THRESHOLD = -0.10
 MARKET_REGIME_EXTREME_60D_THRESHOLD = -0.15
 
-# 与校准层一致的默认下限（便于解释），并避免“样本太少时乱缩放”
+# 与校准层一致的默认下限（便于解释），并避免 `样本太少时乱缩放`
 MIN_BUCKET_SAMPLES_FALLBACK = 20
 DEFAULT_EDGE_HORIZON_DAYS = 60
 EDGE_HORIZON_PREFERENCE = (20, 5, 60)
-DEFAULT_TARGET_EDGE = 0.02  # 人话：把“保守超额收益>=2%/60日”当作不缩放的参考线（可后续用数据再校准）
+DEFAULT_TARGET_EDGE = 0.02  # 人话：把 `保守超额收益>=2%/60日` 当作不缩放的参考线（可后续用数据再校准）
 LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.05
 LEARNING_INTENT_SCOPED_NEW_BUY_MIN_POLICY_RATIO = 0.50
 
@@ -681,7 +681,7 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
     """
     Convert calibration bucket conservative estimate (p10) into a shrink factor in [0.70, 1.0].
 
-    人话：如果“这个分桶里最差的 10% 情况（p10）都可能亏钱”，就少买一点，减少“扣费后小亏反复折腾”。
+    人话：如果 `这个分桶里最差的 10% 情况（p10）都可能亏钱`，就少买一点，减少 `扣费后小亏反复折腾`。
     """
     if expected_net_return_p10 is None:
         return None
@@ -851,8 +851,8 @@ def _apply_position_sizing_to_signals(
 
     # Auto mode: resolve to a concrete mode via policy SSOT.
     #
-    # 关键约束（防“历史回放/回测偷看未来”）：
-    # - policy 的证据窗口(end)若晚于当前 as_of_date，则属于“来自未来”的结论，必须 fail-closed；
+    # 关键约束（防 `历史回放/回测偷看未来`）：
+    # - policy 的证据窗口(end)若晚于当前 as_of_date，则属于 `来自未来` 的结论，必须 fail-closed；
     # - policy 若过旧（age_days > max_age_days），也必须 fail-closed；
     # - policy 若未 ready_for_governed_enforce，也必须 fail-closed。
     if mode_req == "auto":
@@ -1652,7 +1652,7 @@ def _apply_position_sizing_to_signals(
             # Apply shrink to the baseline target itself (not only the cap),
             # otherwise bayes_kelly would almost never change behavior when base targets are already far below caps.
             #
-            # 人话：后验差时“整体更保守”，即便没碰到单票上限也会少买一点，减少回撤风险。
+            # 人话：后验差时 `整体更保守`，即便没碰到单票上限也会少买一点，减少回撤风险。
             effective_scale = float(max(0.0, min(1.0, scale_effective)))
             effective_tp = float(base_tp0) * float(effective_scale)
             if effective_tp + 1e-12 < float(base_tp0):

@@ -7,7 +7,7 @@
 ## 1）结论小结
 
 - 更新注记（`2026-04-07`）
-  - 文内若出现“当前正式 RL observation = `d1_observation_v5`”，仅代表当时阶段语境；
+  - 文内若出现`当前正式 RL observation = d1_observation_v5`，仅代表当时阶段语境；
   - 当前正式主线已升级为 `d1_observation_v8_sector10`，`v5` 只保留历史兼容解释语义。
 
 - 我们想做什么（目标）
@@ -41,11 +41,11 @@
   - `d1_observation_v7_behavior5_market4` 只是历史实验，不是当前正式主线
 - 当前业务判断
   - 基本面未来可以进入 RL
-  - 但应优先走“本地落盘 facts → observation”路径，不复用旧综合打分器
+  - 但应优先走`本地落盘 facts -> observation`路径，不复用旧综合打分器
 
 ## 4）未来若重开
 
-- 只允许重开“基本面 facts 是否进入 RL”这条独立候选方向
+- 只允许重开`基本面 facts 是否进入 RL`这条独立候选方向
 - 必须先回答
   - 哪些字段稳定可用
   - 缺失值语义怎么定义

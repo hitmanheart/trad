@@ -6,7 +6,7 @@
 
 ## 1. 当前目标
 
-- 目标：把 LGBM 选股能力沉淀为“共享底座 + trader 个性覆盖”。
+- 目标：把 LGBM 选股能力沉淀为`共享底座 + trader 个性覆盖`。
 - 赚钱收益：不同 trader 的赚钱风格不同；把所有 trader 强行喂同一套因子或标签，容易让某些 trader 吃错题，拖累前排股票质量。
 - 验收口径：每轮 selector 实验必须落到 `shared_scope / per_trader_scope / per_trader_label_version / rejected / negative_for_trader / observe_not_primary_candidate` 之一，并同步机器矩阵。
 - 文档边界：
@@ -153,12 +153,12 @@
 - S4 大单资金流当前边界：
   - stable-only 旧结果不是纯因子 adopt 证据，因为 manifest 会把 stable 标签回退。
   - S7 pure-factor 复验显示长周期有研究信号，但短中期收益和回撤代价不支持正式 adopt。
-  - 若未来继续 S4，只能先提出“如何避免短中期变差”的新假设，再用独立 run_id 做只读 paired-control。
+  - 若未来继续 S4，只能先提出`如何避免短中期变差`的新假设，再用独立 run_id 做只读 paired-control。
 - paired-control baseline 保护：
   - candidate 重训或 manifest-only adopt 前，必须检查同组 `baseline_shared` 是否成功、manifest/quality 是否可读、final score 是否为空。
   - 不满足则 fail-fast，不继续消耗长跑资源。
 - 复测边界：
-  - 复测只能用于确认“生产效果是否继续成立”或“是否升级共享因子”。
+  - 复测只能用于确认`生产效果是否继续成立`或`是否升级共享因子`。
   - 不得把已证伪 preset 当成从零开始的新实验重复包装。
 
 ## 7. 阶段化评价与平台期

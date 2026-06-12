@@ -295,8 +295,8 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
     关键语义：
-    - neutral = “震荡/无明显趋势”，不是“没数据”
-    - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为“未知”
+    - neutral = "震荡/无明显趋势"，不是"没数据"
+    - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为"未知"
     """
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
         _market_env_display_from_diagnostics as _impl,
@@ -306,11 +306,11 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
 
 
 def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
-    """市场环境解读：把 facts-only 证据变成“人能看懂”的解释。
+    """市场环境解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
-    - 重点解决“中性=缺数据？”这类误解。
+    - 重点解决"中性=缺数据？"这类误解。
     """
     from zui.pages.trading_plan_page_modules.trading_plan_page_interpretation_renderers import (
         _render_market_env_interpretation as _impl,
@@ -882,7 +882,7 @@ def _load_account_snapshot_summary_readout() -> dict[str, Any]:
     )
     anomaly_message = (
         "当前正式账户快照显示空仓且现金为 0，但 paper/accounting 历史事件里仍存在过往成交股票。"
-        "这更像上游 paper/accounting 快照异常或回放异常，不能直接理解成“前几天已全部正常卖完”。"
+        '这更像上游 paper/accounting 快照异常或回放异常，不能直接理解成"前几天已全部正常卖完"。'
         if anomaly
         else ""
     )
@@ -1386,11 +1386,11 @@ def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str,
 
 
 def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
-    """本地行情覆盖预检解读：把 facts-only 证据变成“人能看懂”的解释。
+    """本地行情覆盖预检解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
     - 只展示落盘证据，不猜测，不写入任何 SSOT。
-    - 重点解决“为什么计划生成失败/为什么数据看起来不够”这类运营问题。
+    - 重点解决"为什么计划生成失败/为什么数据看起来不够"这类运营问题。
     """
     from zui.pages.trading_plan_page_modules.trading_plan_page_interpretation_renderers import (
         _render_local_market_data_preflight_interpretation as _impl,
@@ -1880,8 +1880,8 @@ class TradingPlanPage(ZBasePage):
         col1, col2 = st.columns([2, 3])
 
         with col1:
-            # 生产口径：计划生成以“最新选股快照（stock_selection_history）”的日期为准。
-            # 避免 UI 手工指定未来日期导致 reports/trader_plans 目录出现“未来 as_of_date”，
+            # 生产口径：计划生成以"最新选股快照（stock_selection_history）"的日期为准。
+            # 避免 UI 手工指定未来日期导致 reports/trader_plans 目录出现"未来 as_of_date"，
             # 从而污染离线评估的 window_end / SSOT 证据链。
             latest_snapshot = _load_latest_stock_selection_snapshot() or {}
             default_plan_date = datetime.now().date()
@@ -1910,7 +1910,7 @@ class TradingPlanPage(ZBasePage):
 
         self._render_today_workflow_plan_status(today=datetime.now().date())
 
-        # Paper 通道状态（只读事实）：帮助解释“为何资金/参数会变化”。
+        # Paper 通道状态（只读事实）：帮助解释"为何资金/参数会变化"。
         with st.expander("🧬 Paper 通道状态（只读事实）", expanded=False):
             pae = _try_read_json_dict(Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json") or {}
 
@@ -1925,7 +1925,7 @@ class TradingPlanPage(ZBasePage):
                 "不改写 git 跟踪配置，也不影响生产 enforce。"
             )
 
-        # 每日工作流选股落盘（只读事实）：展示最近一次“按 trader 的选股结果摘要”
+        # 每日工作流选股落盘（只读事实）：展示最近一次"按 trader 的选股结果摘要"
         self._render_latest_stock_selection_summary()
 
         with st.expander("🧾 TradeGate（执行前门禁）摘要", expanded=False):
@@ -2072,9 +2072,9 @@ class TradingPlanPage(ZBasePage):
     def _render_portfolio_input(self) -> dict[str, Any]:
         """展示/管理账户资金 SSOT（PaperTrading 模拟盘）。
 
-        关键语义（长期方案，避免“100000 假资金”误导）：
+        关键语义（长期方案，避免"100000 假资金"误导）：
         - 计划生成的资金/持仓以 SSOT 为准：paper_trading_last.json -> accounting/account_snapshot_*.json
-        - UI 不再提供“手填总资产/现金/持仓明细”的入口；只允许通过“出入金事件/初始化重置”改变 SSOT。
+        - UI 不再提供"手填总资产/现金/持仓明细"的入口；只允许通过"出入金事件/初始化重置"改变 SSOT。
         """
         from zoneinfo import ZoneInfo
 
@@ -2383,14 +2383,14 @@ class TradingPlanPage(ZBasePage):
         """展示当前大盘/市场环境状态（真实数据优先；无数据则空态）。
 
         说明：
-        - 当前实现仅展示“市场环境官”可提供的信息（如环境类型/波动/趋势/置信度/特征）。
+        - 当前实现仅展示"市场环境官"可提供的信息（如环境类型/波动/趋势/置信度/特征）。
         - 板块/热点/主升板块等信息：如系统未接入，则不展示，避免误导。
         """
         st.subheader("📌 大盘状态（市场环境官）")
 
         st.caption(
             "说明：本区基于本地落盘指数数据（SSOT）推导市场环境标签/趋势/波动；"
-            "不展示非事实性的“建议/置信度”。"
+            '不展示非事实性的"建议/置信度"。'
         )
 
         # 若未注入 market_env_judge，则保持空态（不生成"看起来像真的"结果）。
@@ -2663,7 +2663,7 @@ class TradingPlanPage(ZBasePage):
 
             payload = {
                 "as_of_date_mode": "latest_snapshot",
-                # 默认：不覆盖 daily_workflow 当日产物（避免“按钮覆盖”造成评估 window_end 脑裂）。
+                # 默认：不覆盖 daily_workflow 当日产物（避免"按钮覆盖"造成评估 window_end 脑裂）。
                 "plan_generation": {"mode": "generate_if_missing"},
                 "gate_version_id": "gate_v1_preview",
                 "prefer_governed_output": False,
@@ -2792,9 +2792,9 @@ class TradingPlanPage(ZBasePage):
         """基于本地指数数据（SSOT）推导市场环境（facts-only）。
 
         注意：
-        - 本函数用于“页面展示”辅助信息，不应触发任何隐式下载。
+        - 本函数用于"页面展示"辅助信息，不应触发任何隐式下载。
         - MarketEnvJudgeService 需要 trade_date/close 等字段；UnifiedDataManager 的指数数据使用 date 列，
-          需在 UI 层做一次轻量转换，否则会触发“默认输出=neutral”路径，导致“看起来总是中性”。
+          需在 UI 层做一次轻量转换，否则会触发"默认输出=neutral"路径，导致"看起来总是中性"。
         """
         if self._market_env_judge is None:
             return {}
@@ -2820,7 +2820,7 @@ class TradingPlanPage(ZBasePage):
             if "trade_date" not in df.columns and "date" in df.columns:
                 df["trade_date"] = pd.to_datetime(df["date"]).dt.strftime("%Y%m%d")
 
-            # 以数据本身的最新日期作为“as_of”（避免用 datetime.now() 造成口径漂移）
+            # 以数据本身的最新日期作为"as_of"（避免用 datetime.now() 造成口径漂移）
             ts = datetime.now()
             if "date" in df.columns and not df["date"].isna().all():
                 try:
@@ -2868,7 +2868,7 @@ class TradingPlanPage(ZBasePage):
                 "sideways": ("震荡市", "横盘整理"),
                 "high_vol": ("高波动", "价格剧烈波动"),
                 "low_vol": ("低波动", "价格相对稳定"),
-                # neutral 是合法市场状态：表示“无明显趋势/震荡”，不是“缺数据”。
+                # neutral 是合法市场状态：表示"无明显趋势/震荡"，不是"缺数据"。
                 "neutral": ("震荡（无明显趋势）", "无明显趋势"),
             }
             env_label, trend = env_map.get(key, ("未知", "无法判断"))
@@ -2905,7 +2905,7 @@ class TradingPlanPage(ZBasePage):
     def _render_action_recommendations_section(self, full_plan: dict[str, Any]) -> bool:
         """把最关键的买卖建议放在前面，降低页面阅读负担。"""
         st.markdown("### 📋 今日建议动作")
-        st.caption("先看这块：这里直接回答“今天计划买什么、卖什么、当前持仓如何处理”。")
+        st.caption('先看这块：这里直接回答"今天计划买什么、卖什么、当前持仓如何处理"。')
 
         trading_plan = full_plan.get("trading_plan", {})
         orders = trading_plan.get("orders", [])
@@ -3236,8 +3236,8 @@ class TradingPlanPage(ZBasePage):
         with b3:
             st.metric("未分配仓位", str(budget.get("remaining_unallocated") or "-"))
         st.caption(
-            "说明：这里的仓位是“今天计划想把组合调到多少”，不是“当前已经持有多少”。"
-            "当前真实持仓请看上面的“当前持仓”区块。"
+            '说明：这里的仓位是"今天计划想把组合调到多少"，不是"当前已经持有多少"。'
+            '当前真实持仓请看上面的"当前持仓"区块。'
         )
 
         if trader_rows:
@@ -3349,7 +3349,7 @@ class TradingPlanPage(ZBasePage):
     def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
         """渲染证据字段(只读展示, 不参与交易语义生成)。
 
-        目标：默认展示‘人类可读摘要’，原始 JSON 仅在需要时展开查看，避免用户感知为‘代码’。
+        目标：默认展示'人类可读摘要'，原始 JSON 仅在需要时展开查看，避免用户感知为'代码'。
 
         说明：实现已下沉到 trading_plan_page_modules/，此处保留稳定入口。
         """
@@ -3701,7 +3701,7 @@ class TradingPlanPage(ZBasePage):
             st.json(snapshot)
 
     def _render_latest_stock_selection_summary(self) -> None:
-        """展示“最近一次每日工作流选股落盘摘要”（只读，不触发计算）。"""
+        """展示"最近一次每日工作流选股落盘摘要"（只读，不触发计算）。"""
         snapshot = _load_latest_stock_selection_snapshot()
         st.subheader("🎯 每日工作流选股落盘摘要（最近一次）")
         st.caption("这里先看今天 4 个 Trader 有没有产出候选，再看各自产出了多少。")

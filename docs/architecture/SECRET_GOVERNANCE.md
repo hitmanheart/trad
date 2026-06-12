@@ -6,9 +6,9 @@
 
 ## 结论小结
 
-- 目标：把项目里“会决定外部访问权限、额度、身份”的敏感信息统一收口，避免 `.env`、`config/config.json`、`runtime_data/*.json`、脚本临时写法各管一套。
-- 为什么要做：密钥一旦散落，最直接的后果有两类——一类是泄露后别人能直接调用接口、消耗额度；另一类是模块读错来源后，下载、归因、云端调用会静默失效，影响数据链路和策略判断。
-- 做完如何判断有没有用：看 4 件事——真实密钥不再落在 Git 跟踪文件或运行时明文 JSON、业务代码只认统一入口、缺密钥时明确报错、以后新增密钥必须先登记再接入。
+- 目标：把项目里`会决定外部访问权限、额度、身份`的敏感信息统一收口，避免 `.env`、`config/config.json`、`runtime_data/*.json`、脚本临时写法各管一套。
+- 为什么要做：密钥一旦散落，最直接的后果有两类：一类是泄露后别人能直接调用接口、消耗额度；另一类是模块读错来源后，下载、归因、云端调用会静默失效，影响数据链路和策略判断。
+- 做完如何判断有没有用：看 4 件事：真实密钥不再落在 Git 跟踪文件或运行时明文 JSON、业务代码只认统一入口、缺密钥时明确报错、以后新增密钥必须先登记再接入。
 
 ## 1）范围与定义
 
@@ -63,7 +63,7 @@
   - `README.md`
   - `tests/fixtures/**`
   - 任何 Git 跟踪文件
-- 允许落盘的“非真实值表达”：
+- 允许落盘的`非真实值表达`：
   - 空字符串
   - 掩码值（如 `***` 或 `sk-xxxx...abcd`）
   - 引用名（如 `api_key_env`、`secret_ref`）
@@ -91,7 +91,7 @@
   - 第三步：更新 `.env.example`
   - 第四步：补最小单测或 smoke test
   - 第五步：再允许业务模块消费
-- 禁止“先在代码里读起来再补文档”。
+- 禁止`先在代码里读起来再补文档`。
 
 ## 7）缺失密钥时的行为（强约束）
 
@@ -99,7 +99,7 @@
 - 非关键增强链路若允许关闭，必须满足：
   - 明确记录 `status=disabled` 或 `status=skipped`
   - 明确记录缺失原因
-  - 不得伪装成“调用成功但无结果”
+  - 不得伪装成`调用成功但无结果`
 - 禁止 silent fallback（静默回退，人话：系统自己偷偷换一条路继续跑，但不告诉你）。
 
 ## 8）日志与展示规则
@@ -121,7 +121,7 @@
 - Cloud Review Provider：
   - `runtime_data/system/cloud_review_provider_config.json` 不再保存真实 `api_key`
   - 改为保存 `secret_ref` 或 `api_key_env`
-  - UI 只允许新增 / 修订 / 删除 provider profile 的“引用信息”（如 `api_key_env / base_url / model`），不允许在 UI 中保存真实 API Key
+  - UI 只允许新增 / 修订 / 删除 provider profile 的`引用信息`（如 `api_key_env / base_url / model`），不允许在 UI 中保存真实 API Key
   - 删除 provider profile 只删除运行期引用，不自动删除 `.env` / 容器环境变量中的真实值；真实值生命周期仍由环境管理
 - Trading Account Reset：
   - `TRADING_ACCOUNT_RESET_PASSWORD` 只允许存在于 `.env` / 容器环境变量；
@@ -142,7 +142,7 @@
 
 - 若本轮仅涉及文档与配置消费路径收口，默认回滚方式为 `git revert HEAD`
 - 本文是项目级密钥治理契约，不负责替代外部专业 Secret Manager
-- 若未来引入 Vault / 云 Secret Manager，可在不破坏本文“唯一入口”原则下扩展 Secret Provider 实现
+- 若未来引入 Vault / 云 Secret Manager，可在不破坏本文`唯一入口`原则下扩展 Secret Provider 实现
 
 ## 12）并入的密钥登记清单
 

@@ -50,7 +50,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
     task: DataUpdateTask,
     precheck: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """在离线评估前，只补最近窗口里“已有选股快照但缺 trader plan”的缺口。"""
+    """在离线评估前，只补最近窗口里"已有选股快照但缺 trader plan"的缺口。"""
     diag: dict[str, Any] = {
         "enabled": False,
         "ran": False,
@@ -240,7 +240,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
         precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
         task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
 
-        # 强约束：离线评估必须至少包含 5/20/60 三档窗口，避免“只跑 5 日”
+        # 强约束：离线评估必须至少包含 5/20/60 三档窗口，避免"只跑 5 日"
         # 导致 team pipeline 的权重证据（默认优先 horizon=60）永远缺失。
         raw_h = task.metadata.get("horizons")
         horizons_set: set[int] = {5, 20, 60}
@@ -287,7 +287,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 }
 
             # Raw snapshot 覆盖审计（facts-only，不触发下载）：即使本周离线评估跳过，
-            # 也可以周期性产出“近3年关键数据缺口”证据，便于排障与治理门禁消费。
+            # 也可以周期性产出"近3年关键数据缺口"证据，便于排障与治理门禁消费。
             try:
                 from zservices.preflight.raw_snapshot_coverage_audit_service import (
                     OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
@@ -310,7 +310,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 }
 
             # D1/D2 证据链完整性（facts-only，不触发下载/回测）：
-            # - 验证 selection snapshot -> trading_plan_default -> offline_eval_last 的“最小可回放闭环”；
+            # - 验证 selection snapshot -> trading_plan_default -> offline_eval_last 的"最小可回放闭环"；
             # - 周末证据任务不做 fail-fast（fail-fast 由 daily_workflow 的 d1d2_evidence_check 承担）。
             try:
                 from zservices.preflight.d1d2_evidence_chain_service import (
@@ -364,8 +364,8 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
             write=True,
         )
 
-        # 本地数据覆盖率预检（facts-only，不触发下载）：用于识别“回测结果不稳定
-        # 是否来自数据缺失/口径问题”。不阻塞生产链路。
+        # 本地数据覆盖率预检（facts-only，不触发下载）：用于识别"回测结果不稳定
+        # 是否来自数据缺失/口径问题"。不阻塞生产链路。
         try:
             from zservices.preflight.local_data_coverage_service import (
                 OUT_LAST as COVERAGE_LAST,
@@ -471,7 +471,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
             }
 
         # 隐形主线扫描（facts-only）：用于反脑裂，识别是否存在绕开
-        # scheduler→trading_plan_generation_service 的第二条主线入口。
+        # scheduler->trading_plan_generation_service 的第二条主线入口。
         # 不阻塞生产链路。
         try:
             from zservices.preflight.invisible_mainline_scan_service import (
@@ -532,7 +532,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
         }
 
         # TradingPolicy 调参报告（facts-only）：综合评分网格扫描；不自动修改生产参数。
-        # 目的：用同一套回放引擎（T+1 open）评估“现金/换手/入场阈值”等参数的收益-风险-成本权衡。
+        # 目的：用同一套回放引擎（T+1 open）评估"现金/换手/入场阈值"等参数的收益-风险-成本权衡。
         try:
             from zservices.trading.trading_plan_offline_evaluation_service import (
                 POLICY_TUNING_OUT_LAST,
@@ -557,8 +557,8 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "error": str(exc),
             }
 
-        # Score→Return 校准报告（facts-only）：把“可解释分数（policy_entry_score）”校准为
-        # “扣费后期望收益 + 不确定性”，为后续 switch_value_gate / exit_policy / learned_urgency 铺路。
+        # Score->Return 校准报告（facts-only）：把"可解释分数（policy_entry_score）"校准为
+        # "扣费后期望收益 + 不确定性"，为后续 switch_value_gate / exit_policy / learned_urgency 铺路。
         # 不自动改写生产配置；证据不足时显式标记为 insufficient_calibration_data（fail-closed）。
         try:
             from zservices.trading.score_return_calibration_service import (
@@ -586,7 +586,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "error": str(exc),
             }
 
-        # PositionSizing 后验（facts-only）：把 offline_eval_history 汇总成“各 trader_type 的超额收益/胜率后验”，
+        # PositionSizing 后验（facts-only）：把 offline_eval_history 汇总成"各 trader_type 的超额收益/胜率后验"，
         # 供 position_sizing(bayes_kelly) 做仓位缩放（默认保守以缩仓为主；证据极强时允许小幅加仓，且仍受 cap 约束）。
         # 证据不足/过期必须 fail-closed。
         try:
@@ -601,7 +601,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                     max_windows=52,
                     retention_days=400,
                     # fix-RL-1：与校准层/标签分桶一致，默认覆盖 5/20/60 交易日，
-                    # 便于 PositionSizer 在不同“持有周期”口径下做证据选择与解释。
+                    # 便于 PositionSizer 在不同"持有周期"口径下做证据选择与解释。
                     horizons_days=[5, 20, 60],
                 ),
                 write=True,
@@ -736,7 +736,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "error": str(exc),
             }
 
-        # MarketEnv→Trader 权重影响校准策略（monitoring-only, facts-only）：
+        # MarketEnv->Trader 权重影响校准策略（monitoring-only, facts-only）：
         # - 基于 offline_eval_history × MarketEnv evidence 的证据闭环产出 SSOT；
         # - 当前阶段不改写生产权重，仅用于审计/后续 governed artifacts；
         # - 不依赖 enabled 开关：证据不足时策略自然退化为 multiplier=1.0。
@@ -759,7 +759,7 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
                 "error": str(exc),
             }
 
-        # 周度证据进度（facts-only）：用于 Web 展示“距离 min_weeks 还差多少周”
+        # 周度证据进度（facts-only）：用于 Web 展示"距离 min_weeks 还差多少周"
         # 不阻塞生产链路。
         try:
             from zservices.preflight.weekly_evidence_progress_service import (
@@ -830,7 +830,7 @@ def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str)
     """周评审一键治理产物（facts-only, monitoring-only；不改变交易行为）。
 
     说明：
-    - 这是“汇总/复盘”任务，不应阻塞生产链路；失败也应返回 True（仅记录 metadata）。
+    - 这是"汇总/复盘"任务，不应阻塞生产链路；失败也应返回 True（仅记录 metadata）。
     - 输出为 SSOT：runtime_data/weekly_governance_review_last.json（+history）。
     """
     try:
@@ -893,7 +893,7 @@ def _try_record_offline_eval_to_evolution_monitor(
     """把离线评估 SSOT 的真实指标写入 evolution_monitor（监控事实，不改变交易行为）。
 
     关键约束：
-    - 仅从“已落盘 SSOT 文件”读取输入，避免内存对象与落盘事实不一致；
+    - 仅从"已落盘 SSOT 文件"读取输入，避免内存对象与落盘事实不一致；
     - 不造假：candidate 指标缺失或失败时不写入（仅在 diagnostics 返回）。
     """
     diag: dict[str, object] = {

@@ -8,11 +8,11 @@
 
 ## 目标
 
-- 只回答一个问题：在“默认已经切到连续动作”的前提下，`stable / explorer` 还有没有低风险、低复杂度的第一轮可调空间。
+- 只回答一个问题：在"默认已经切到连续动作"的前提下，`stable / explorer` 还有没有低风险、低复杂度的第一轮可调空间。
 - 不改默认 `config/training_schedule.json`，也不引入新的算法候选主线。
 - 正式对外输出只认 `local_intended_target_position_before_position_sizing + local_urgency_before_rebalance_scheduler`，旧 `trader_intended_target_position / urgency` 只保留在 legacy/unsupported 说明里。
-- 当前定位：这是“人工研究入口”，不是系统自动调优能力，也不是正式默认训练主链的硬门槛。
-  - 人话：只有当我们想确认“这一刀 PPO 小调值不值”时，才手工跑它；不跑，不影响主链继续推进。
+- 当前定位：这是"人工研究入口"，不是系统自动调优能力，也不是正式默认训练主链的硬门槛。
+  - 人话：只有当我们想确认"这一刀 PPO 小调值不值"时，才手工跑它；不跑，不影响主链继续推进。
 
 ## 与正式主线的关系（必须记住）
 
@@ -20,7 +20,7 @@
   - 这是 D2-action 的统一研究入口，不是正式主线说明书。
 - 当前边界
   - 它不能替代 `README.md`、`RL_MAINLINE_GUIDE.md`、`PROJECT_CONTRACTS.md`。
-  - 它不能单独作为“该不该继续给 RL 加职责”的证据。
+  - 它不能单独作为"该不该继续给 RL 加职责"的证据。
   - 若研究结论和 `stock_selection_quality / position_sizing_posterior / Team Gate / profit_path_diagnostics` 冲突，优先先查这些正式层级证据。
 - 固定读板顺序
   - 先看 `stock_selection_quality`
@@ -42,7 +42,7 @@
   - `stable_d2_cont_tune_v1`：`stable` 第一轮调优组
     - 身份：`optimization_lane=algo_tune`
     - 调整：`algo_overrides.ent_coef=0.01`、`algo_overrides.n_steps=4096`
-    - 人话：让它在连续仓位里多试一点点，同时每轮多看长一点，减少“老缩在边上不敢动”的概率
+    - 人话：让它在连续仓位里多试一点点，同时每轮多看长一点，减少"老缩在边上不敢动"的概率
   - `explorer_d2_cont_control`：`explorer` 默认连续动作控制组
     - 身份：`optimization_lane=baseline`
   - `explorer_d2_cont_tune_v1`：`explorer` 第一轮调优组
@@ -52,7 +52,7 @@
 
 ## 推荐执行顺序
 
-- 若当前主线优先级不在“验证 PPO 小调是否值得升默认”，可以直接冻结本 howto 对应动作，后续再恢复；冻结不会影响连续动作主链。
+- 若当前主线优先级不在"验证 PPO 小调是否值得升默认"，可以直接冻结本 howto 对应动作，后续再恢复；冻结不会影响连续动作主链。
 - 先跑 `smoke`，确认 4 个入口都能起跑、留痕、读板不坏。
 - 再按 `stable`、`explorer` 分别跑控制组和调优组 `formal`。
 - 调优组必须复用控制组选股结果，并写入 `compare_baseline_run_id`。
@@ -131,16 +131,16 @@
   - 看动作空间身份证有没有明确写出这是连续动作
 - `action_space_summary`
   - 重点看 `贴0边占比 / 贴1边占比 / 中间仓位占比`
-  - 人话：不是只看赚没赚钱，还要看它是不是终于开始认真用“中间仓位”，而不是老缩空仓或者老顶满仓
+  - 人话：不是只看赚没赚钱，还要看它是不是终于开始认真用"中间仓位"，而不是老缩空仓或者老顶满仓
 
 ## 禁止误读
 
-- 禁止把本 howto 误读成“系统会自动持续调 PPO 参数”。
-- 禁止把本 howto 误读成“当前正式主链必须跑完这一步才能继续推进”。
-- 禁止把第一轮调优结果写成“reward 已经定型”。
-- 禁止把 `stable / explorer` 的单次窗口表现写成“长期稳定更赚钱”。
-- 禁止因为“以后也许还会尝试别的算法”，就把今天的 PPO 连续动作优化入口跳过不做。
-- 禁止把这轮 `explorer` 纯算法调优误读成“已经证明 reward 不需要再优化”；它只是先把 reward 变量冻结，便于看清楚算法侧还有多少空间。
+- 禁止把本 howto 误读成"系统会自动持续调 PPO 参数"。
+- 禁止把本 howto 误读成"当前正式主链必须跑完这一步才能继续推进"。
+- 禁止把第一轮调优结果写成"reward 已经定型"。
+- 禁止把 `stable / explorer` 的单次窗口表现写成"长期稳定更赚钱"。
+- 禁止因为"以后也许还会尝试别的算法"，就把今天的 PPO 连续动作优化入口跳过不做。
+- 禁止把这轮 `explorer` 纯算法调优误读成"已经证明 reward 不需要再优化"；它只是先把 reward 变量冻结，便于看清楚算法侧还有多少空间。
 
 ## 当前判定
 
@@ -151,6 +151,6 @@
 
 - 这是开发 / 验证阶段的正式研究入口，不是生产发布报告。
 - 只要还在复盘 D2 pair-run 或沿同一结构做人审研究，本文就继续保留。
-- 禁止把模板里自动生成的事实表，直接包装成“已经可生产赚钱”的结论；最终仍要回到 `offline_eval + execution_diagnostics + promotion_evidence/phase25`。
+- 禁止把模板里自动生成的事实表，直接包装成"已经可生产赚钱"的结论；最终仍要回到 `offline_eval + execution_diagnostics + promotion_evidence/phase25`。
 - 若后续 D2 pair-run 研究入口被正式删除，本文也应同步收缩或删除对应章节，禁止留下只会误导人的死文档。
 - 若后续字段扩展影响云端复盘或长期记忆，也必须同步检查 `cloud_review / review_case_pack / review_memory / evaluation_entrypoints`，避免研究模板与正式读板继续分叉。

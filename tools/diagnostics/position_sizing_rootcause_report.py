@@ -3,16 +3,16 @@
 文件路径：tools/diagnostics/position_sizing_rootcause_report.py
 文件名：position_sizing_rootcause_report.py
 文件职责：
-- fix-RL-1 / Phase 1.5 的“RootCause（根因）解释报告”（facts-only, monitoring-only）：
+- fix-RL-1 / Phase 1.5 的 `RootCause（根因）解释报告`（facts-only, monitoring-only）：
   - 用离线对照（kelly_cap_only vs bayes_kelly）的批量证据 + 计划产物，回答：
     1) 为什么 bayes_kelly 的增益看起来不大？
     2) 增益主要来自哪里（加仓/减仓/回撤变化/成本变化）？
-    3) 真正限制“赚钱”的瓶颈更像是哪里（仓位器 vs TradingPolicy 的现金/换手约束 vs 证据不足）？
+    3) 真正限制 `赚钱` 的瓶颈更像是哪里（仓位器 vs TradingPolicy 的现金/换手约束 vs 证据不足）？
 
 设计取向（贴近真实炒股赚钱 + 低风险）：
 - 只读本地 SSOT/计划产物；不修改生产配置、不触发下单、不写入任何会影响交易决策的文件。
 - 输出为 SSOT：runtime_data/position_sizing_rootcause_last.json（+ history）。
-- 解释必须数字化（包含比例/分位数/覆盖率），避免“样本不足/太保守”这种空话。
+- 解释必须数字化（包含比例/分位数/覆盖率），避免 `样本不足/太保守` 这种空话。
 """
 
 from __future__ import annotations
@@ -160,7 +160,7 @@ def _extract_plan_exposure(*, plan: dict[str, Any]) -> _PlanExposure:
 @dataclass(frozen=True)
 class _TradingPolicyThrottle:
     """
-    人话：解释“为何仓位变低/现金变高”时最关键的 3 个量：
+    人话：解释 `为何仓位变低/现金变高` 时最关键的 3 个量：
     - buy_raw：若要立刻达到原始目标，需要买入多少仓位（通常接近 target_exposure）
     - buy_budget：TradingPolicy 当天允许的买入换手上限
     - scale_buy：为了不超预算，实际对买入做了多大比例缩放（0.16 表示只执行 16%）
@@ -263,7 +263,7 @@ def _extract_sizer_effects(*, plan: dict[str, Any]) -> _SizerEffects:
 def _join_metrics_from_compare_hist(*, out_hist_path: str | None) -> dict[str, Any]:
     """
     人话：从 position_sizing_mode_offline_compare_history 的单窗口事实报告里，
-    取出“总收益/回撤/交易次数/成本”等与赚钱直接相关的字段（facts-only）。
+    取出 `总收益/回撤/交易次数/成本` 等与赚钱直接相关的字段（facts-only）。
     """
     if not out_hist_path:
         return {}
@@ -488,14 +488,14 @@ def generate_position_sizing_rootcause_report(
         return f"{x * 100:.2f}%"
 
     reason_human = (
-        "bayes_kelly 的增益看起来不大，通常不是“算法没用”，而是被更上游的约束/信号强度限制住。"
-        f"在本批次证据里，TradingPolicy 将计划总仓位从“策略原始目标”压缩到约 {_pct(ratio_p50_b)}（p50），"
+        "bayes_kelly 的增益看起来不大，通常不是 `算法没用`，而是被更上游的约束/信号强度限制住。"
+        f"在本批次证据里，TradingPolicy 将计划总仓位从 `策略原始目标` 压缩到约 {_pct(ratio_p50_b)}（p50），"
         "因此仓位器再怎么优化，最多也只能在这部分仓位上做增益。"
     )
     scale_buy_p50 = _p(tp_scale_buy, 0.50) if tp_scale_buy else None
     if scale_buy_p50 is not None and scale_buy_p50 < 0.50:
         reason_human += (
-            f" 进一步定位：TradingPolicy 的“单日买入换手预算”触发了缩放，典型 scale_buy(p50)≈{_pct(scale_buy_p50)}，"
+            f" 进一步定位：TradingPolicy 的 `单日买入换手预算` 触发了缩放，典型 scale_buy(p50)≈{_pct(scale_buy_p50)}，"
             "人话：不允许一天把仓位买满，只能分多天逐步建仓（更稳，但会牺牲资金使用效率）。"
         )
     scale_sell_p50 = _p(tp_scale_sell_regular, 0.50) if tp_scale_sell_regular else None
@@ -538,7 +538,7 @@ def generate_position_sizing_rootcause_report(
             "main_bottleneck_guess": str(main_bottleneck),
             "reason_human": reason_human,
             "key_numbers": {
-                # “收益口径说明（防误读）”：这是每个 horizon=60 的滚动窗口指标的分布统计，不是两年累计收益。
+                # `收益口径说明（防误读）`：这是每个 horizon=60 的滚动窗口指标的分布统计，不是两年累计收益。
                 "total_return_60d_mean_a": _mean(ret_a),
                 "total_return_60d_mean_b": _mean(ret_b),
                 "delta_total_return_mean": _mean(dt_ret),

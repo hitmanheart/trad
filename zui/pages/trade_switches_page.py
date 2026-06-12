@@ -1,11 +1,11 @@
 """
 文件路径：zui/pages/trade_switches_page.py
 文件名：trade_switches_page.py
-文件职责：交易“固定策略状态/关键阈值”面板（只读）。
+文件职责：交易「固定策略状态/关键阈值」面板（只读）。
 
 设计约束：
 - 只展示真实 SSOT 配置与落盘事实（facts-only）；缺失就空态，不做模拟。
-- 不在 UI 中提供“写配置/改开关”的入口（避免误操作与脑裂）。
+- 不在 UI 中提供「写配置/改开关」的入口（避免误操作与脑裂）。
 """
 
 from __future__ import annotations
@@ -88,7 +88,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             switch_id="trading_plan_generation.market_env_weight_policy_mode",
             current_value=str(_v("trading_plan_generation.market_env_weight_policy_mode", "shadow")),
             configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_mode"),
-            effect="是否将“市场环境→Trader 权重策略”应用到 default/team 的信号融合：off=不用；shadow=只记录诊断不改行为；apply=会影响默认团队计划的融合权重，但不直接等于最终仓位/席位预算",
+            effect="是否将「市场环境 -> Trader 权重策略」应用到 default/team 的信号融合：off=不用；shadow=只记录诊断不改行为；apply=会影响默认团队计划的融合权重，但不直接等于最终仓位/席位预算",
             notes="当前生产固定路线=apply；off/shadow 仅保留给离线回放/测试对照。已内置门禁：样本不足/过旧会自动 no-op；仍建议周度治理报告关注长期是否变差。",
         )
     )
@@ -116,7 +116,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             current_value=str(_v("trading_plan_generation.market_env_weight_policy_max_window_end_lag_days", 21)),
             configured=_has_key(raw_cfg, "trading_plan_generation.market_env_weight_policy_max_window_end_lag_days"),
             effect="policy 最新 window_end 距离今天太久则不允许 apply（只做 no-op）",
-            notes="这是固定阈值，不是日常人工开关；用于避免“旧环境-权重关系”被误用于新行情。",
+            notes="这是固定阈值，不是日常人工开关；用于避免「旧环境-权重关系」被误用于新行情。",
         )
     )
 
@@ -127,7 +127,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             current_value=str(_v("trading_plan_generation.enable_local_market_data_preflight", True)),
             configured=_has_key(raw_cfg, "trading_plan_generation.enable_local_market_data_preflight"),
             effect="是否启用本地行情数据门禁：缺数据/短历史过多时 fail-fast，避免输出假计划",
-            notes="当前生产固定路线=True；不建议关闭。否则会把“缺数据”问题静默吞掉。",
+            notes="当前生产固定路线=True；不建议关闭。否则会把「缺数据」问题静默吞掉。",
         )
     )
     rows.append(
@@ -135,7 +135,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             switch_id="trading_plan_generation.local_market_data_max_insufficient_history_symbols",
             current_value=str(_v("trading_plan_generation.local_market_data_max_insufficient_history_symbols", 2)),
             configured=_has_key(raw_cfg, "trading_plan_generation.local_market_data_max_insufficient_history_symbols"),
-            effect="最多允许剔除多少只“历史不足”的股票；超出则 fail-fast",
+            effect="最多允许剔除多少只「历史不足」的股票；超出则 fail-fast",
             notes="这是固定阈值，不是日常人工开关；值越小越严格，过小可能导致计划生成中断更频繁。",
         )
     )
@@ -144,7 +144,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
             switch_id="trading_plan_generation.local_market_data_max_behind_symbols",
             current_value=str(_v("trading_plan_generation.local_market_data_max_behind_symbols", 2)),
             configured=_has_key(raw_cfg, "trading_plan_generation.local_market_data_max_behind_symbols"),
-            effect="最多允许剔除多少只“行情落后于 as_of_date”的股票；超出则 fail-fast",
+            effect="最多允许剔除多少只「行情落后于 as_of_date」的股票；超出则 fail-fast",
             notes="这是固定阈值，不是日常人工开关；与每日数据补齐/一致性校验联动使用更有效。",
         )
     )
@@ -522,7 +522,7 @@ class TradeSwitchesPage(ZBasePage):
         st.dataframe(df, use_container_width=True, hide_index=True)
 
         st.markdown("---")
-        st.subheader("📌 运行时事实（用来判断开关是否“真在起作用”）")
+        st.subheader("运行时事实（用来判断开关是否真在起作用）")
 
         pol = _try_read_json_dict(Path("runtime_data") / "market_env_trader_weight_policy_last.json")
         off = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json")

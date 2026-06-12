@@ -1,20 +1,20 @@
 文件路径：docs/howto/trading_account_reset.md
 文件名：trading_account_reset.md
-文件职责：定义“纸面账户从头开始”的正式重置规范，指导后续新人或新 AI 在确认账本脏数据后，如何安全重置到总资产 100000、4 个 trader 当前持仓为 0，并清理受污染的计划/回放产物。
+文件职责：定义"纸面账户从头开始"的正式重置规范，指导后续新人或新 AI 在确认账本脏数据后，如何安全重置到总资产 100000、4 个 trader 当前持仓为 0，并清理受污染的计划/回放产物。
 
 # 交易重置规范流程
 
 - **结论小结**
   - 本规范要做的事，是把纸面账户切到一个全新的起点：总资产 `100000`、当前持仓 `0`、4 个 trader 都从空仓开始重新生成正式计划。
-  - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判“策略是否真的能赚钱”。
+  - 为什么要这样做：如果历史账本已经被重复成交、来源混写或脏回放污染，继续沿用旧账户只会误判"策略是否真的能赚钱"。
   - 做完怎么判断有没有用：`account_snapshot_last.json` 显示现金约 `100000`、`positions={}`，`seat_ledger_last.json` 无旧持仓，下一次 `default/team` 正式计划在空仓背景下重新生成。
 
 ## 1. 适用场景
 
 - 只在以下场景触发本流程：
   - 已确认 `paper_trading_last -> account_events -> account_snapshot` 证据链存在脏数据；
-  - 业务目标不是“保留旧纸面账户继续修补”，而是“从一个干净起点重新验证交易能力”；
-  - 已确认旧正式交易计划、旧 replay 计划与旧回放 summary 的解释价值，低于“重新建立一套干净新证据链”的价值。
+  - 业务目标不是"保留旧纸面账户继续修补"，而是"从一个干净起点重新验证交易能力"；
+  - 已确认旧正式交易计划、旧 replay 计划与旧回放 summary 的解释价值，低于"重新建立一套干净新证据链"的价值。
 - 不适用场景：
   - 只是修一个单日计划；
   - 只是补一份回放；
@@ -24,7 +24,7 @@
 
 - **原则 1：先归档，再删除**
   - 不允许先直接硬删。
-  - 人话：先把旧脏资产打包留底，后面万一要回看“当时为什么脏”，还有证据。
+  - 人话：先把旧脏资产打包留底，后面万一要回看"当时为什么脏"，还有证据。
 - **原则 2：重置主对象是 accounting，不是模型**
   - 本流程不改 RL、LGBM、Trader 风格、Reward、MarketEnv。
   - 人话：这是重置账户与证据链，不是重训模型。
@@ -32,7 +32,7 @@
   - 不能只写一个新的 `account_epoch.json`。
   - 人话：旧成交事件还留着，未来同票再次出现时，旧席位归属和旧 lot 可能又被带回来。
 - **原则 4：自动 reset 只归档正式主链资产，不顺手搬运 replay / research 大目录**
-  - 当本次目标是“完全从头开始”时，自动 reset 默认只归档正式账户、正式计划和正式 latest 证据；`production_aligned_replay`、研究 channel、`*_generated_plans*` 这类大目录不再作为标准归档范围。
+  - 当本次目标是"完全从头开始"时，自动 reset 默认只归档正式账户、正式计划和正式 latest 证据；`production_aligned_replay`、研究 channel、`*_generated_plans*` 这类大目录不再作为标准归档范围。
   - 人话：正式重置先把真钱模拟主链救回来，不再为了顺手保存研究目录，把 reset 拖成十几分钟。
 - **原则 5：正式链和研究链必须分家**
   - 正式 `default/team` 回放只继承正式账户纪元与正式账本，不接受外部 `initial_account_snapshot`。
@@ -66,7 +66,7 @@
 
 - **正式账户重置**
   - 作用：把正式模拟盘切到新的账户纪元。
-  - 正确入口：交易计划页里的“正式账户重置”按钮提交 request，由 scheduler 执行。
+  - 正确入口：交易计划页里的"正式账户重置"按钮提交 request，由 scheduler 执行。
   - 正式效果：会归档旧正式账户证据，清理旧账本，播种新纪元空仓账户，再导出首批正式计划。
 - **研究 / 沙盒回放种子**
   - 作用：给研究回放单独指定一个隔离账户起点，方便做对照。
@@ -88,7 +88,7 @@
   - `runtime_data/paper_trading_last.json`
   - `runtime_data/paper_trading_history/`
 - 为什么必须清理：
-  - 这些文件共同定义“当前纸面钱包和持仓长什么样”。
+  - 这些文件共同定义"当前纸面钱包和持仓长什么样"。
   - 不清理它们，就算写了新 `epoch`，也可能继续读到旧 lot、旧席位归属、旧纸面快照。
 
 - **4.2 自动 reset 不再处理：research / replay 大目录**
@@ -102,7 +102,7 @@
     - 其他实验型 replay 计划根（如以 `*_paired_replay_*`、`*_generated_plans*` 命名的目录）
   - 说明：
     - 这些目录通常体积大、文件多，是 reset 变慢的主要来源。
-    - 如果后续确实要清理它们，建议单独走“研究资产整理/退役”动作，不要绑在正式账户重置里。
+    - 如果后续确实要清理它们，建议单独走"研究资产整理/退役"动作，不要绑在正式账户重置里。
 
 - **4.3 非账户核心证据：改走单独清理动作**
   - 以下文件/目录不再绑在正式 `TRADING_ACCOUNT_RESET` 里，而是改由单独清理动作处理：
@@ -117,7 +117,7 @@
 - 当前代码里的单独清理入口：
   - `zservices.accounting.trading_account_reset_service.execute_non_account_artifact_cleanup(...)`
 - 人话：
-  - 这些不是“钱包本体”，而是从旧钱包和旧计划推出来的辅助证据。
+  - 这些不是"钱包本体"，而是从旧钱包和旧计划推出来的辅助证据。
   - 它们应该能单独下线，不该让正式账户 reset 顺手搬走。
 
 - **4.4 不要动：模型与正式版本登记**
@@ -148,7 +148,7 @@
     - 操作日期
     - 原因（如 `dirty_accounting_reset`）
     - 操作者或 trace
-  - 人话：让后续人一看就知道“这批旧证据为什么被下线”。
+  - 人话：让后续人一看就知道"这批旧证据为什么被下线"。
   - 说明：
     - 自动 reset 不再扫描和归档 replay / research 大目录；这些目录若要保留或清理，单独处理。
 
@@ -193,9 +193,9 @@
     - `runtime_data/profit_path_diagnostics_scene_last/`
     - `runtime_data/paper_trading_feedback_last.json`
   - 原因：
-    - 这些内容要么文件量大，要么只是派生证据，不属于“正式钱包重建”本身；绑在一起会拖慢 reset，也会放大误删面。
+    - 这些内容要么文件量大，要么只是派生证据，不属于"正式钱包重建"本身；绑在一起会拖慢 reset，也会放大误删面。
 
-- **步骤 6：需要时再跑“非账户证据清理”**
+- **步骤 6：需要时再跑"非账户证据清理"**
   - 如果你确认旧纪元的 `review / context_hub / offline_eval` 证据也该下线，再单独执行一次非账户证据清理动作。
   - 当前服务入口：
     - `execute_non_account_artifact_cleanup(reason=..., request_id=...)`
@@ -204,7 +204,7 @@
     - 证据清理是否要做、何时做，可以单独判断，不再和账户重置绑死。
 
 - **步骤 7：播种新纪元首日账户**
-  - 推荐先写一份“空仓 + 100000 现金”的种子 `paper_trading_last.json`
+  - 推荐先写一份"空仓 + 100000 现金"的种子 `paper_trading_last.json`
   - 再派生：
     - `account_snapshot_last.json`
     - `seat_ledger_last.json`
@@ -218,12 +218,12 @@
   - 原因：
     - 默认导出链会尝试先基于 `reports/trader_plans` 刷 `paper_trading_last`；如果计划根目录还是空的，可能先卡在 `account_config_missing`
   - 正确做法：
-    - 第一次导出时，必须显式传入“新纪元空仓账户”的 `account_config`
+    - 第一次导出时，必须显式传入"新纪元空仓账户"的 `account_config`
     - 但导出的 `as_of_date` 只能来自真实 `stock_selection_history` 快照；若最新快照日期早于 `account_epoch.reset_at`，不得用旧快照伪装 reset 当日计划
     - 此时 reset 任务应保持账户重置成功，并在 metadata 写 `waiting_for_stock_selection_snapshot`；等 reset 当日或之后的真实选股快照出现后，再由正式 `TRADER_PLAN_EXPORT` 生成新计划
     - 导出成功后，新的 `reports/trader_plans/<as_of_date>/trading_plan_*.json` 才重新成为正式基线
   - 人话：
-    - 今天上午重置账户时，如果今天收盘后的选股快照还没出来，就只立新钱包，不造一个假“今天计划”。
+    - 今天上午重置账户时，如果今天收盘后的选股快照还没出来，就只立新钱包，不造一个假"今天计划"。
 
 - **步骤 9：重新启动正式链**
   - 首批正式计划写出后，再恢复周期性主链
@@ -267,13 +267,13 @@
 
 - **风险 2：把 replay / research 大目录绑进正式 reset**
   - 后果：
-    - 正式 reset 会长时间停在“已清旧账本、未播种完新账本”的中间态
+    - 正式 reset 会长时间停在"已清旧账本、未播种完新账本"的中间态
   - 正确做法：
     - 自动 reset 只处理正式主链；replay / research 大目录单独整理
 
 - **风险 3：把模型也一起重置**
   - 后果：
-    - 把“重置纸面账户”误做成“全系统回滚”，成本高且无必要
+    - 把"重置纸面账户"误做成"全系统回滚"，成本高且无必要
   - 正确做法：
     - 模型 registry / manifest / training_runs 不在本流程范围内
 
@@ -285,14 +285,14 @@
 
 ## 8. 后续纪律
 
-- 以后只要确认“纸面账户脏到不值得继续修补”，就按本规范执行，不要临时发明第二套 reset 流程。
+- 以后只要确认"纸面账户脏到不值得继续修补"，就按本规范执行，不要临时发明第二套 reset 流程。
 - 正式回放一律不得再靠外部 `initial_account_snapshot` 改钱包起点；如果只是研究回放要换账户，请走研究沙盒，不要碰正式重置按钮。
 - UI 触发重置必须同时满足：
   - 用户输入固定确认词 `确认重置`；
   - 用户输入的口令与环境变量 `TRADING_ACCOUNT_RESET_PASSWORD` 一致；
   - UI 只提交 request，不直接删除、归档、播种或导出计划；request 内只能写入 `auth_proof`，禁止写真实口令；
   - scheduler 消费 inbox 时必须复核 `auth_proof`，避免手工写 request 绕过 UI；
-  - scheduler receipt / task metadata 返回成功后，UI 才能展示“重置完成”。
+  - scheduler receipt / task metadata 返回成功后，UI 才能展示"重置完成"。
 - 若 `TRADING_ACCOUNT_RESET_PASSWORD` 未配置，UI 应禁用提交按钮，并提示维护者在 `.env` 或容器环境变量里设置；不得在 UI 里临时设置或保存真实口令。
 - 若未来要把本流程工具化，必须满足：
   - 先归档后删除；

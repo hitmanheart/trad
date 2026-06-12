@@ -101,7 +101,7 @@ def test_fix_jiaqiang_doc_keeps_next_work_and_stop_conditions() -> None:
         "`model_contract_first_workflow`",
         "另开独立真钱工作流",
         "旧流水追溯看 Git 历史、runtime JSON、正式 brief/review 和已落盘 reports",
-        "若说不清“谁生产、谁消费、谁受影响”，停止高影响编码",
+        "若说不清`谁生产、谁消费、谁受影响`，停止高影响编码",
         "若只是在补说明、补清单、补读板，却不能产生代码行为、消费者迁移、输入输出调整、配置契约切换或测试验证，停止扩写材料",
         "`target_position / action_hint / orders / positions` 等无差异 fixture 通过",
     )
