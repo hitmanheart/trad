@@ -2,7 +2,7 @@
 
 说明：
 - zinfra 层不允许依赖 zservices；因此对于需要由 zservices 提供的实现，
-  在 zinfra 侧仅注册“明确失败”的占位符，确保缺失能力不会静默降级。
+  在 zinfra 侧仅注册"明确失败"的占位符，确保缺失能力不会静默降级。
 """
 
 from __future__ import annotations

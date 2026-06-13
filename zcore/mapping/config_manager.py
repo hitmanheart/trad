@@ -62,8 +62,8 @@ class MappingConfigManager:
         """从JSON文件加载配置（fail-fast）。
 
         说明：
-        - 为避免“代码内置默认 dict”与 JSON 配置长期漂移，本模块以落盘 JSON 为 SSOT；
-        - canonical 文件不存在则直接抛错（fail-fast），避免静默降级出“看起来能跑”的假映射。
+        - 为避免"代码内置默认 dict"与 JSON 配置长期漂移，本模块以落盘 JSON 为 SSOT；
+        - canonical 文件不存在则直接抛错（fail-fast），避免静默降级出"看起来能跑"的假映射。
         """
         config_file = self.config_dir / "mapping_config.json"
         if not config_file.exists():

@@ -3,7 +3,7 @@
 文件名：profit_path_diagnostics_service.py
 文件职责：
 - 复用正式 offline_eval / promotion_evidence / trader_plans / replay / team_gate 资产；
-- 生成“赚钱链条诊断”只读快照；
+- 生成"赚钱链条诊断"只读快照；
 - 回答 team 是否真增益、哪一层在吃利润、seat 是否挤占 trader 机会。
 """
 

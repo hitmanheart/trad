@@ -3,7 +3,7 @@
 文件名：trading_plan_briefing_service.py
 文件职责：
 - 只读复用正式计划、选股快照、市场环境与相似环境产物，生成每日结构化简报；
-- 输出 `runtime_data/trading_plan_brief_last.json`（+ history），供人和 AI 快速看“明天主打什么、看哪几只票、风险边界是什么”。
+- 输出 `runtime_data/trading_plan_brief_last.json`（+ history），供人和 AI 快速看"明天主打什么、看哪几只票、风险边界是什么"。
 """
 
 from __future__ import annotations

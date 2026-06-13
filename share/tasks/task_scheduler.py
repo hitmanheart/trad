@@ -3,7 +3,7 @@
 该文件提供一个极简的调度器抽象，供上层调度器（如 DataUpdateScheduler）继承使用。
 
 约束：
-- Share 层不依赖具体实现层；这里只提供“接口/基类/通用上下文”。
+- Share 层不依赖具体实现层；这里只提供"接口/基类/通用上下文"。
 """
 
 from __future__ import annotations

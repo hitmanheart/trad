@@ -330,7 +330,7 @@ class StockSelector:
         logger.info(f"股票池已设置，包含 {len(stock_pool)} 只股票")
 
     def set_as_of_date(self, as_of_date: str) -> None:
-        """允许上游（调度器/服务）设置“选股对齐日期”，用于监督学习特征对齐。"""
+        """允许上游（调度器/服务）设置"选股对齐日期"，用于监督学习特征对齐。"""
         self._as_of_date = str(as_of_date)
 
     def _get_as_of_yyyymmdd(self) -> str:

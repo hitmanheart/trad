@@ -2,7 +2,7 @@
 文件路径：tests/tools/test_run_raw_intent_vs_formal_long_window_compare.py
 文件名：test_run_raw_intent_vs_formal_long_window_compare.py
 文件职责：
-- 验证 raw-intent vs formal 长窗对比工具走“研究账户 -> round1 -> paper -> round2 -> compare”链路；
+- 验证 raw-intent vs formal 长窗对比工具走"研究账户 -> round1 -> paper -> round2 -> compare"链路；
 - 验证工具不会直接依赖正式计划落盘，而是基于隔离研究根做最终 formal / raw 对比。
 """
 

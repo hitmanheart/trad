@@ -664,7 +664,7 @@ def get_visualization_service(
     Returns:
         可视化服务实例
     """
-    # 显式传入 config/config_manager 时保持“按需创建”的语义，避免污染全局单例
+    # 显式传入 config/config_manager 时保持"按需创建"的语义，避免污染全局单例
     if config is not None or config_manager is not None or kwargs:
         return VisualizationService(config=config, config_manager=config_manager, **kwargs)
 

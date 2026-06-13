@@ -245,7 +245,7 @@ class RealDailyBacktestEngine:
                         df = df2
                 if df.empty or len(df) < 2:
                     raise ValueError("Backtest requires at least 2 bars of market data")
-            # 单标的也做交易日历对齐检查：缺交易日数据即显式失败（避免“空洞回测”）。
+            # 单标的也做交易日历对齐检查：缺交易日数据即显式失败（避免"空洞回测"）。
             start_date = str(getattr(config, "start_date", "") or "").strip()
             end_date = str(getattr(config, "end_date", "") or "").strip()
             if start_date and end_date:

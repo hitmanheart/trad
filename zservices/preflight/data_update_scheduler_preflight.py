@@ -1,6 +1,6 @@
 """DataUpdateScheduler preflight (fail-fast guardrails).
 
-本模块用于在任务真正执行前做“最小必需”的一致性检查。
+本模块用于在任务真正执行前做"最小必需"的一致性检查。
 当前实现只做轻量校验：保证关键字段存在，避免隐式 None 导致静默异常。
 """
 

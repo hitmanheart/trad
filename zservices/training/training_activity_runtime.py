@@ -2,7 +2,7 @@
 文件路径：zservices/training/training_activity_runtime.py
 文件名：training_activity_runtime.py
 文件职责：
-- 统一维护“当前正在运行的训练任务”事实文件，供 UI / CLI / 调度器只读消费。
+- 统一维护"当前正在运行的训练任务"事实文件，供 UI / CLI / 调度器只读消费。
 - 只写 runtime_data/tmp 下的运行期文件，不改变业务 SSOT 与训练语义。
 """
 

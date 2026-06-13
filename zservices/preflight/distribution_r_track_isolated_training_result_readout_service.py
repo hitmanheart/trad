@@ -4,7 +4,7 @@
 文件职责：
 - 为 `fix-yj-1 -> P2-R1` 生成 `R轨` research-only 隔离训练结果读板；
 - 读取 `distribution_r_track_isolated_training_spec_review + distribution_r_track_isolated_training_run` 与隔离 manifest，
-  只回答“首轮 stable+trend 隔离训练是否已完成、是否仍保持隔离边界、当前是否值得进入人工结果复核/扩圈讨论”；
+  只回答"首轮 stable+trend 隔离训练是否已完成、是否仍保持隔离边界、当前是否值得进入人工结果复核/扩圈讨论"；
 - 不改正式 RL observation/reward/action/label/serving，不写正式 latest/history/manifest/incumbent registry。
 """
 

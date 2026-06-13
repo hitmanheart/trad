@@ -2,7 +2,7 @@
 文件路径：zservices/providers/cyq_feature_provider.py
 文件名：cyq_feature_provider.py
 文件职责：
-- 从本地 SSOT（cyq_perf）为“股票在某日/某段时间”的训练与计划生成构建筹码特征；
+- 从本地 SSOT（cyq_perf）为"股票在某日/某段时间"的训练与计划生成构建筹码特征；
 - 只读 unified/raw，不触发隐式下载，避免口径漂移；
 - 提供轻量缓存，避免同一只股票重复读取 symbol_based 文件。
 """

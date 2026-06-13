@@ -5,7 +5,7 @@
 - 防脑裂门禁：禁止在非白名单模块中新增 direct backtest 入口（RealDailyBacktestEngine/BacktestEngine）。
 
 设计说明（与 docs/howto/evaluation_entrypoints.md 对齐）：
-- backtest 引擎是“执行事实实现”；对外评估入口应收敛到 UnifiedTrainingEvaluator.evaluate(EvaluationRequest)。
+- backtest 引擎是"执行事实实现"；对外评估入口应收敛到 UnifiedTrainingEvaluator.evaluate(EvaluationRequest)。
 - 迁移期允许少量 direct backtest（证据产物/进化评估/诊断），但必须显式登记在白名单中。
 """
 

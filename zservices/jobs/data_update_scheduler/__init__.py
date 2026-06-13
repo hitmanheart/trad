@@ -1,7 +1,7 @@
 """数据更新调度器包级门面，保持原导出路径，具体实现位于子模块。
 
 补充：
-- 该模块提供“进程内”的调度器实例注册/获取接口（singleton registry），主要用于：
+- 该模块提供"进程内"的调度器实例注册/获取接口（singleton registry），主要用于：
   - 测试注入（tests patch/fixture）；
   - 少量需要同进程共享 scheduler 的场景。
 
@@ -56,7 +56,7 @@ def ensure_data_update_scheduler_started(
 ) -> DataUpdateScheduler:
     """确保 DataUpdateScheduler 在当前进程内已注册。
 
-    注意：该函数不再进行“兜底自启动”。
+    注意：该函数不再进行"兜底自启动"。
     - 生产默认：调度器由独立容器运行（避免 Web/UI 内嵌造成双调度器）。
     - 需要在同进程内使用时（例如测试），请显式调用 `set_data_update_scheduler(...)`。
     """

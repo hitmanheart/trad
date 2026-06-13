@@ -5,7 +5,7 @@
 
 我们想做什么（目标）：
 - 避免未来再靠人工手拼多条命令补 Bayes 证据；
-- 确保“补 history -> 刷 calibration -> 刷 posterior -> 刷 mode policy”是一条统一入口。
+- 确保"补 history -> 刷 calibration -> 刷 posterior -> 刷 mode policy"是一条统一入口。
 
 为什么要做（贴近炒股赚钱）：
 - 如果证据长期断档，仓位算法会持续退回更保守的模式，可能错过该放大的机会；

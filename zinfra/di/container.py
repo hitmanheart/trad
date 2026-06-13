@@ -277,7 +277,7 @@ class Container:
     def try_resolve(self, interface: type[T] | str, name: str | None = None) -> T | None:
         """Best-effort resolve.
 
-        语义：仅在“未注册组件”时返回 None；其余错误（循环依赖、工厂异常等）保持 fail-fast。
+        语义：仅在"未注册组件"时返回 None；其余错误（循环依赖、工厂异常等）保持 fail-fast。
         用于替代历史上的 `service_locator.try_get`（后者会吞掉所有异常，容易隐藏真实问题）。
         """
         try:

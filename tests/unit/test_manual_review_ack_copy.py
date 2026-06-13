@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_manual_review_ack_copy.py
 文件名：test_manual_review_ack_copy.py
-文件职责：保护人工审核相关页面的 ack 展示口径，避免 UI 把“已阅/已知悉”误讲成“已放行/已生效”。
+文件职责：保护人工审核相关页面的 ack 展示口径，避免 UI 把"已阅/已知悉"误讲成"已放行/已生效"。
 """
 
 from __future__ import annotations

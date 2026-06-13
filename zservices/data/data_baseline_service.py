@@ -500,7 +500,7 @@ class DataBaselineService:
             # 股本数据: 每个交易日一条记录(如果有更新)
             return len(active_days)
         elif data_type == DataType.INDEX_DAILY:
-            # 指数日线数据：按“每个交易日一条记录/每个指数一份文件”的口径进行基准估算
+            # 指数日线数据：按"每个交易日一条记录/每个指数一份文件"的口径进行基准估算
             return len(active_days)
         else:
             self.logger.warning(f"未知数据类型: {data_type}")

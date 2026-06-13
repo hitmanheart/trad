@@ -2482,7 +2482,7 @@ def test_run_stock_selector_quality_repair_reuses_training_snapshot_without_poll
     }
     hist_path = runtime_dir / "stock_selection_quality_history" / "2026-04-03_stock_selection_quality__training_manifest__demo.json"
     _write_json(hist_path, training_snapshot)
-    # 更新一份“时间更近但分组更差”的快照，验证工具会优先选择分组更完整的那份。
+    # 更新一份"时间更近但分组更差"的快照，验证工具会优先选择分组更完整的那份。
     downgraded_snapshot = {
         "source": "training_manifest_full_features",
         "as_of_date": "2026-04-03",

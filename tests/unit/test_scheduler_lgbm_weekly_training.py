@@ -3,7 +3,7 @@
 文件名：test_scheduler_lgbm_weekly_training.py
 文件职责：
 - 验证周度股性补缺与 LGBM 周训薄封装只复用既有 runtime，不额外发明新训练链路；
-- 锁住“最近窗口补缺 + 最新交易日训练”这两个关键业务语义。
+- 锁住"最近窗口补缺 + 最新交易日训练"这两个关键业务语义。
 """
 
 from __future__ import annotations

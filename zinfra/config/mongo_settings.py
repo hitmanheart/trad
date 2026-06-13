@@ -3,7 +3,7 @@
 目的：
 - 将运行时/测试链路中重复的 Mongo env 解析逻辑收敛到一处；
 - 保持默认行为不变（仅在 env 显式提供时覆盖）；
-- env 被设置但为空串时必须 fail-fast，避免“静默失效/隐性回退”。
+- env 被设置但为空串时必须 fail-fast，避免"静默失效/隐性回退"。
 """
 
 from __future__ import annotations

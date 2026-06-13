@@ -1,7 +1,7 @@
 """
 文件路径: zservices/preflight/local_data_coverage_service.py
 文件名: local_data_coverage_service.py
-主要功能/职责: 仅基于本地落盘文件进行“数据覆盖率预检”，用于离线重跑/回测前的可用性评估（不触发任何下载）。
+主要功能/职责: 仅基于本地落盘文件进行"数据覆盖率预检"，用于离线重跑/回测前的可用性评估（不触发任何下载）。
 """
 
 from __future__ import annotations

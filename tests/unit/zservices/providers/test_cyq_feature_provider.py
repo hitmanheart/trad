@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/providers/test_cyq_feature_provider.py
 文件职责：
 - 单测：CyqFeatureProvider 能从 UDM 的 cyq_perf 推导出股票日级筹码特征；
-- 约束：只测“计算口径”，不依赖真实落盘文件。
+- 约束：只测"计算口径"，不依赖真实落盘文件。
 """
 
 from __future__ import annotations

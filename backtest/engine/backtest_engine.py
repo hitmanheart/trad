@@ -5,7 +5,7 @@
 
 说明:
 - 本模块保留 `BacktestEngine` 这个历史类名以避免大面积断链；但不再维护旧的事件驱动回测实现。
-- 若调用方缺少必要参数（symbol/start_date/end_date 等），会 fail-fast 报错，禁止返回“看起来像真的”模拟结果。
+- 若调用方缺少必要参数（symbol/start_date/end_date 等），会 fail-fast 报错，禁止返回"看起来像真的"模拟结果。
 - 清债：仅接受契约对象（EvaluationRequest / EvaluationConfig）；不再支持 dict 入口，避免长期向后兼容技术债。
 """
 

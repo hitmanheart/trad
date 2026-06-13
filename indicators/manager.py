@@ -34,7 +34,7 @@ class IndicatorManager:
         self.indicators_package_name = indicators_dir
         self.indicators: dict[str, BaseIndicator | type[BaseIndicator]] = {}
         if auto_load:
-            # auto_load 为兼容旧行为，可显式关闭以满足“空仓库”测试期望
+            # auto_load 为兼容旧行为，可显式关闭以满足"空仓库"测试期望
             self.indicators.update(self._load_indicators())
 
     def add_indicator(self, name: str, indicator: BaseIndicator) -> None:

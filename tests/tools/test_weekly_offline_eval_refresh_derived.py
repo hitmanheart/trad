@@ -3,7 +3,7 @@
 文件名：test_weekly_offline_eval_refresh_derived.py
 文件职责：
 - 保护 replay/backfill 的 --refresh-derived 会同步刷新 posterior 相关正式 latest；
-- 避免未来再次出现“history 已补齐，但 posterior latest 还是旧值”的假阻断。
+- 避免未来再次出现"history 已补齐，但 posterior latest 还是旧值"的假阻断。
 """
 
 from __future__ import annotations

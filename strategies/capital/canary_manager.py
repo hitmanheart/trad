@@ -5,7 +5,7 @@
 
 约束（强制）：
 - 禁止在生产链路中使用 mock/模拟数据兜底；
-- 依赖缺失时应显式失败或返回 UNKNOWN/no_data，避免“看起来像真的”结果污染决策与回放。
+- 依赖缺失时应显式失败或返回 UNKNOWN/no_data，避免"看起来像真的"结果污染决策与回放。
 """
 
 from datetime import datetime

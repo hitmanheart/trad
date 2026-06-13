@@ -3,7 +3,7 @@
 文件名：stock_selection_factor_governance_service.py
 文件职责：
 - 只读聚合 `stock_selection_quality_history` 中的 `feature_group_ic` 结果与特征注册表 SSOT；
-- 生成“特征组治理只读证据层”，帮助判断哪些特征组最近更值得保留观察；
+- 生成"特征组治理只读证据层"，帮助判断哪些特征组最近更值得保留观察；
 - 输出 `runtime_data/stock_selection_factor_governance_last.json`（+ history）。
 """
 

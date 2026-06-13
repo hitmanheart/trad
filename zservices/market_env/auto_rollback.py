@@ -612,7 +612,7 @@ class MarketEnvAutoRollback:
         # Record pending status
         event.approval_status = "pending"
 
-        # 落盘 SSOT: 让 Web UI / 运维可以看到“待人工审批”的真实事实（避免只在日志里）
+        # 落盘 SSOT: 让 Web UI / 运维可以看到"待人工审批"的真实事实（避免只在日志里）
         try:
             import json
             import os

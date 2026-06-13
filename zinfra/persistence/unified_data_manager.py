@@ -59,7 +59,7 @@ class FundDataLoader:
     """兼容性加载器（测试 patch 点）：向后兼容的资金数据 DataFrame 入口。
 
     说明：系统内部更推荐通过 `get_fund_data()` 获取分类型字典；该类仅用于
-    支撑 legacy 测试/调用方期望的 “load_data -> DataFrame” 模式。
+    支撑 legacy 测试/调用方期望的 "load_data -> DataFrame" 模式。
     """
 
     def __init__(self, manager: "UnifiedDataManager"):

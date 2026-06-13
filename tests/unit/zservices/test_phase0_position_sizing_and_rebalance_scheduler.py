@@ -7,7 +7,7 @@
   - RebalanceScheduler（static_urgency_v1：分批推进）
 
 注意（测试语义优先）：
-- 这些测试只验证确定性与契约字段，不验证“是否更赚钱”。赚钱需 offline_eval 统一口径评估。
+- 这些测试只验证确定性与契约字段，不验证"是否更赚钱"。赚钱需 offline_eval 统一口径评估。
 """
 
 from __future__ import annotations

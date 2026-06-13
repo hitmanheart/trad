@@ -42,7 +42,7 @@ class SingletonResetMixin:
                     cls._instance = None
 
                 # 处理特殊的单例模块
-                # 注：部分模块的“单例”是模块级变量（不在 class 上），需调用对应 reset_* 函数。
+                # 注：部分模块的"单例"是模块级变量（不在 class 上），需调用对应 reset_* 函数。
                 if hasattr(module, "reset_path_manager") and callable(module.reset_path_manager):
                     module.reset_path_manager()
                 if hasattr(module, "reset_path_config") and callable(module.reset_path_config):

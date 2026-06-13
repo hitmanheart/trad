@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/data/test_metadata_ssot_backfill_contracts.py
 文件名：test_metadata_ssot_backfill_contracts.py
 文件职责：
-- 验证 unified metadata SSOT 的关键“读侧契约”不回归（B0/B1）
+- 验证 unified metadata SSOT 的关键"读侧契约"不回归（B0/B1）
 """
 
 from __future__ import annotations

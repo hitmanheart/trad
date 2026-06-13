@@ -2,7 +2,7 @@
 """DataOperationServiceAdapter tests.
 
 目标：
-- 固化“初始化状态口径”：BaseManager/UnifiedManager 的 `is_initialized` 是 bool 属性；
+- 固化"初始化状态口径"：BaseManager/UnifiedManager 的 `is_initialized` 是 bool 属性；
 - 防止适配器错误地把 bool 当作可调用导致 scheduler 每日下载任务失败。
 """
 

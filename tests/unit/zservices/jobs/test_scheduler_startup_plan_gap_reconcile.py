@@ -3,7 +3,7 @@
 文件名：test_scheduler_startup_plan_gap_reconcile.py
 文件职责：
 - 保护 scheduler 启动补洞：关键交易日漏跑后，最近正式选股快照/交易计划链能被按正式 handler 自动补回；
-- 防止后续把“启动补洞”改成空壳日志或第二套非正式补链逻辑。
+- 防止后续把"启动补洞"改成空壳日志或第二套非正式补链逻辑。
 """
 
 from __future__ import annotations

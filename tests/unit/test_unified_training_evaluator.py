@@ -234,7 +234,7 @@ class TestUnifiedTrainingEvaluator:
 
     def test_evaluate_with_ssot_evaluator(self, evaluator, sample_request):
         """测试SSOT评估器路由"""
-        # 注入 stub evaluator，禁止走“随机/模拟数据兜底”路径
+        # 注入 stub evaluator，禁止走"随机/模拟数据兜底"路径
         stub = Mock()
         stub.evaluate.return_value = {
             "success": True,
@@ -313,7 +313,7 @@ class TestUnifiedTrainingEvaluator:
         sample_config.evaluator_type = EvaluatorType.BACKTEST
         request = EvaluationRequest(config=sample_config)
 
-        # 注入 stub backtest engine，禁止走“随机/模拟数据兜底”路径
+        # 注入 stub backtest engine，禁止走"随机/模拟数据兜底"路径
         stub = Mock()
         stub.run_backtest.return_value = {
             "success": True,

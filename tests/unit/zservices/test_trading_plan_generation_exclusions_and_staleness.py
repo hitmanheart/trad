@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_trading_plan_generation_exclusions_and_staleness.py
 文件名：test_trading_plan_generation_exclusions_and_staleness.py
-主要功能/职责：回归保护：交易计划生成应正确处理“短历史剔除(excluded_symbols)”与“离线评估证据过期(staleness)”。
+主要功能/职责：回归保护：交易计划生成应正确处理"短历史剔除(excluded_symbols)"与"离线评估证据过期(staleness)"。
 """
 
 from __future__ import annotations

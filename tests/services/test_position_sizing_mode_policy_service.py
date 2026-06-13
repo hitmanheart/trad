@@ -3,7 +3,7 @@
 文件名：test_position_sizing_mode_policy_service.py
 文件职责：验证 position_sizing_mode_policy_service 的契约稳定（facts-only）：
 - 能从 compare_batch_last.json 生成 policy SSOT
-- 选择逻辑符合“净收益最大化 + 回撤不变差”的默认目标
+- 选择逻辑符合"净收益最大化 + 回撤不变差"的默认目标
 """
 
 from __future__ import annotations

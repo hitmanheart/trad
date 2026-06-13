@@ -3,11 +3,11 @@
 # 主要职责：MarketEnv 训练运行时（生产训练运行时）。
 #
 # 约束：
-# - 只做“可回放事实落盘”（manifest/history），不产生任何假训练产物；
+# - 只做"可回放事实落盘"（manifest/history），不产生任何假训练产物；
 # - 不触网取数；不使用随机/合成行情；
 # - 后续要接入真实训练时，必须以本地 SSOT 数据源为唯一输入，并把产物路径/版本写入同一份 manifest。
 #
-# 当前实现：真实训练（本地指数 SSOT → 版本化模型产物）
+# 当前实现：真实训练（本地指数 SSOT -> 版本化模型产物）
 # - 输入严格限制为本地指数 OHLCV；缺失则 fail-fast；
 # - 训练随机性允许存在但必须可追溯（seed 落盘到 manifest/history）；
 # - 产物写入 `models/registry/models/*.pkl` 并注册版本；label_mapping 必须可解释且写入产物与 manifest。
@@ -584,7 +584,7 @@ def run_scheduled_market_env_training_job(
     trigger_source: str = "manual",
     extra_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """触发一次 MarketEnv 离线训练任务（真实训练：本地指数 SSOT → 版本化模型产物）。"""
+    """触发一次 MarketEnv 离线训练任务（真实训练：本地指数 SSOT -> 版本化模型产物）。"""
 
     meta = dict(extra_metadata or {})
     meta.setdefault("model_family_version", MARKET_ENV_MODEL_FAMILY_VERSION)

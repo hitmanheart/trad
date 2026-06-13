@@ -3,7 +3,7 @@
 文件名：evaluation_asset_manifest_service.py
 文件职责：
 - 只读复用正式 `runtime_data/*` 的统一评价主链、训练解释资产、认知层资产；
-- 生成一份给人和 AI 使用的“评价资产入口地图”；
+- 生成一份给人和 AI 使用的"评价资产入口地图"；
 - 默认只写到 `runtime_data/test/*`，不污染正式 latest。
 """
 

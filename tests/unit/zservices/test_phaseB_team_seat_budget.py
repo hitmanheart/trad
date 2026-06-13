@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_phaseB_team_seat_budget.py
 文件名：test_phaseB_team_seat_budget.py
-文件职责：保护 Phase B v1 的总账户聚合暴露事实层与团队席位预算快照，避免默认团队计划继续停留在“只看融合信号、不看总账户拥挤度”的旧口径。
+文件职责：保护 Phase B v1 的总账户聚合暴露事实层与团队席位预算快照，避免默认团队计划继续停留在"只看融合信号、不看总账户拥挤度"的旧口径。
 """
 
 from __future__ import annotations

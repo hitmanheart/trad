@@ -3,7 +3,7 @@
 文件名：test_show_rl_training_progress.py
 文件职责：
 - 验证 `tools/show_rl_training_progress.py` 在读取运行期进度文件时，
-  会结合 `active_training_tasks.json` 给出“当前活跃 / 历史残留”事实提示，
+  会结合 `active_training_tasks.json` 给出"当前活跃 / 历史残留"事实提示，
   避免把旧进度误判成后台仍在训练。
 """
 

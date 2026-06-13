@@ -73,7 +73,7 @@ class OpportunisticTrader(TraderRuntimeBase):
         self.performance_metrics: dict[str, Any] = {}
 
     # 数据加载器获取：训练域（strategies.ai_traders）禁止依赖 zinfra/config/trad_data 等基础设施。
-    # 规则：必须通过构造参数注入 data_loader；本类不再进行“隐式回退导入”。
+    # 规则：必须通过构造参数注入 data_loader；本类不再进行"隐式回退导入"。
     @property
     def data_loader(self):
         if self._data_loader is None:

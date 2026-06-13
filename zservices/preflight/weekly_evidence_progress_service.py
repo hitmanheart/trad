@@ -1,7 +1,7 @@
 """
 文件路径: zservices/preflight/weekly_evidence_progress_service.py
 文件名: weekly_evidence_progress_service.py
-主要功能/职责: 只读汇总“周度证据积累进度”（基于 trading_plan_offline_eval_history），生成 facts-only SSOT，供 Web 展示与 runbook 复盘。
+主要功能/职责: 只读汇总"周度证据积累进度"（基于 trading_plan_offline_eval_history），生成 facts-only SSOT，供 Web 展示与 runbook 复盘。
 """
 
 from __future__ import annotations

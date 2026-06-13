@@ -1,6 +1,6 @@
 # 路径：tests/unit/test_web_performance_metrics_instrumentation.py
 # 文件：test_web_performance_metrics_instrumentation.py
-# 职责：回归测试：web_performance 的 PerformanceMetrics 不得使用随机/模拟数据“冒充真能力”，
+# 职责：回归测试：web_performance 的 PerformanceMetrics 不得使用随机/模拟数据"冒充真能力"，
 #      缺失指标必须显式记录为 missing（metadata/engine state），而不是伪造数值。
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ def test_unified_optimization_engine_metrics_are_facts_only() -> None:
     metrics = engine._get_current_performance_metrics()
     assert metrics is not None
 
-    # 当前未接入真实采集的指标必须被显式声明为 missing，避免 UI/诊断被“0.0 的假好看”误导。
+    # 当前未接入真实采集的指标必须被显式声明为 missing，避免 UI/诊断被"0.0 的假好看"误导。
     expected_missing = {
         "response_time",
         "throughput",

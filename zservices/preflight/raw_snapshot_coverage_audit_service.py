@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/raw_snapshot_coverage_audit_service.py
 文件名：raw_snapshot_coverage_audit_service.py
 主要功能/职责：
-- 对关键“按交易日落盘”的 raw snapshot 数据做覆盖率审计（facts-only）。
+- 对关键"按交易日落盘"的 raw snapshot 数据做覆盖率审计（facts-only）。
 - 不触发任何下载，不依赖数据库，不修改交易/训练行为；只落盘 SSOT 供治理/排障使用。
 
 说明：
@@ -408,7 +408,7 @@ def _build_rl_raw_env_facts_readiness(
 
 
 def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str, Any]:
-    """检查 adj_factor 的“日快照 -> symbol 文件”双存储是否具备基本可用性（facts-only）。"""
+    """检查 adj_factor 的"日快照 -> symbol 文件"双存储是否具备基本可用性（facts-only）。"""
     symbol_dir = root_dir / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "symbol"
     snapshot_p = (
         root_dir
@@ -494,7 +494,7 @@ def generate_raw_snapshot_coverage_audit_report(
 ) -> dict[str, Any]:
     """Generate facts-only coverage audit report.
 
-    - 默认 end_day=昨天：避免把“今天未收盘/未落盘”误判为缺口；
+    - 默认 end_day=昨天：避免把"今天未收盘/未落盘"误判为缺口；
     - write=True 时写入 out_last（SSOT）。
     """
 
@@ -589,7 +589,7 @@ def generate_raw_snapshot_coverage_audit_report(
             market_breadth_history=market_breadth_history,
             sector_global_snapshots=sector_global_snapshots,
         ),
-        # dual_storage: 指“date snapshot -> symbol 文件”的派生链路可用性证据（facts-only）。
+        # dual_storage: 指"date snapshot -> symbol 文件"的派生链路可用性证据（facts-only）。
         "dual_storage": {
             "adj_factor": _audit_adj_factor_dual_storage(root_dir=root, end_day=end_day_r),
         },

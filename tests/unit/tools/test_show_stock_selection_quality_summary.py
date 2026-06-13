@@ -3,7 +3,7 @@
 文件名：test_show_stock_selection_quality_summary.py
 文件职责：
 - 验证 ICIR CLI 摘要会明确输出来源边界与 horizon 样本边界；
-- 防止后续又把 latest 缺少 60d 误写成“能力缺失”。
+- 防止后续又把 latest 缺少 60d 误写成"能力缺失"。
 """
 
 from __future__ import annotations

@@ -251,10 +251,10 @@ class DownloadStatusManager:
         *,
         data_types: list[DataType] | None = None,
     ) -> list[str]:
-        """获取区间内“已下载完成”的日期列表。
+        """获取区间内"已下载完成"的日期列表。
 
         说明：
-        - 若提供 data_types，则仅当该日期下这些类型均为 success 才认为“已下载完成”；
+        - 若提供 data_types，则仅当该日期下这些类型均为 success 才认为"已下载完成"；
         - 否则返回区间内任意类型 success 的日期集合（较宽松，仅用于调试）。
         """
         conn = sqlite3.connect(self.db_path)
@@ -473,7 +473,7 @@ class DownloadStatusManager:
         说明：
         - timestamp 字段使用 datetime.now().isoformat() 写入，字符串可按时间字
           典序比较（不含时区）；
-        - 该查询仅用于“展示/回溯/定位”，不作为真实数据 SSOT。
+        - 该查询仅用于"展示/回溯/定位"，不作为真实数据 SSOT。
         """
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row

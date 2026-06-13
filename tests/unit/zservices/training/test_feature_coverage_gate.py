@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/training/test_feature_coverage_gate.py
 文件名：test_feature_coverage_gate.py
-文件职责：验证“新增特征 non-NaN 覆盖率门禁”（fix-xuangu-2 DoD）的计算与 fail-fast 行为。
+文件职责：验证"新增特征 non-NaN 覆盖率门禁"（fix-xuangu-2 DoD）的计算与 fail-fast 行为。
 """
 
 from __future__ import annotations

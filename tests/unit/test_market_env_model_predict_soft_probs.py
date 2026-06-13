@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_market_env_model_predict_soft_probs.py
 文件名：test_market_env_model_predict_soft_probs.py
-主要功能/职责：确保 MarketEnv 模型在 Transformer 不可用时，不会退化为“全程 one-hot 概率”，
+主要功能/职责：确保 MarketEnv 模型在 Transformer 不可用时，不会退化为"全程 one-hot 概率"，
 从而避免下游将置信度误读为 1.0（影响风控/运营判断）。
 """
 

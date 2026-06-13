@@ -57,7 +57,7 @@ def load_latest_stock_basic_snapshot(
     业务语义：
     - 优先使用 `<= as_of_yyyymmdd` 的最新快照；
     - 禁止读取未来版本，避免正式链发生时间穿越数据污染；
-    - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入“伪有效行业”。
+    - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入"伪有效行业"。
     """
     d = basic_dir or (PathManager().get_data_dir("raw") / "stock" / "basic")
     diag: dict[str, Any] = {

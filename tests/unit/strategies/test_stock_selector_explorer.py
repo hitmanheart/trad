@@ -86,7 +86,7 @@ def test_explorer_returns_non_empty_and_diagnostics(monkeypatch) -> None:
         return {"comprehensive_score": float(score_map.get(str(symbol), 0.0))}
 
     def _fake_basic_ti(self: StockSelector, symbol: str) -> dict[str, Any]:
-        # 仅用确定性输出；给 000002.SZ 一点技术加分，验证“技术轻量加减分”路径生效
+        # 仅用确定性输出；给 000002.SZ 一点技术加分，验证"技术轻量加减分"路径生效
         if str(symbol) == "000002.SZ":
             return {"rsi": 55.0, "macd_signal": 1.0, "ma_trend": "up"}
         return {"rsi": 55.0, "macd_signal": 0.0, "ma_trend": "neutral"}
@@ -124,7 +124,7 @@ def test_explorer_returns_empty_when_fundamental_missing_and_no_repair_signal(mo
     selector = StockSelector(
         {
             "supervised_enabled": False,
-            "explorer_min_score": 80.0,  # 刻意提高阈值，触发“基本面为空”的降级
+            "explorer_min_score": 80.0,  # 刻意提高阈值，触发"基本面为空"的降级
             "explorer_top_n": 50,
         },
         data_manager=mgr,

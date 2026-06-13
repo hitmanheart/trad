@@ -4,7 +4,7 @@
 文件职责：
 - 复用正式 RL runtime 的 env / observation / action contract，为 trader incumbent 提供 live serving；
 - 只读取本地 registry / manifest / 模型工件；
-- 输出“按席位当前状态推理后的目标仓位候选行”，不直接改 team fusion。
+- 输出"按席位当前状态推理后的目标仓位候选行"，不直接改 team fusion。
 """
 
 from __future__ import annotations

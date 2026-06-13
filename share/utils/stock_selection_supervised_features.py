@@ -1,7 +1,7 @@
 """
 文件路径：share/utils/stock_selection_supervised_features.py
 文件名：stock_selection_supervised_features.py
-主要功能/职责：为“监督学习选股”提供统一的特征/标签计算工具（训练与生产共用），严格禁止任何假数据兜底。
+主要功能/职责：为"监督学习选股"提供统一的特征/标签计算工具（训练与生产共用），严格禁止任何假数据兜底。
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def build_supervised_features(
     vol_window: int = 20,
     ret_period: int = 20,
 ) -> dict[str, float] | None:
-    """从“截至 as_of_date 的历史”构造监督学习特征。
+    """从"截至 as_of_date 的历史"构造监督学习特征。
 
     返回 None 表示缺数据应丢弃；禁止用默认值伪造特征。
     """
@@ -1002,7 +1002,7 @@ def neutralize_labels_by_industry(*, labels: dict[str, float], industry_map: dic
 
     Facts-only 约束：
     - 缺 industry 的股票不参与中性化（保持原 label）。
-    - 某行业只有 1 只股票时不做中性化（避免“单样本=0”造成信号损失）。
+    - 某行业只有 1 只股票时不做中性化（避免"单样本=0"造成信号损失）。
     """
     if not labels:
         return {}

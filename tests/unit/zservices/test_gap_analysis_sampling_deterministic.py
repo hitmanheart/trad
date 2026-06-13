@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_gap_analysis_sampling_deterministic.py
 文件名：test_gap_analysis_sampling_deterministic.py
-主要功能/职责：防回归——缺口分析抽样必须确定性（同入参同输出），避免日志/诊断不可复现。
+主要功能/职责：防回归--缺口分析抽样必须确定性（同入参同输出），避免日志/诊断不可复现。
 """
 
 from __future__ import annotations

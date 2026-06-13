@@ -47,7 +47,7 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
     DataUpdateTaskType.STOCK_PRICE: {
         "data_type": "stock",
         "use_full_market": True,
-        "description": "数据采集（统一下载主线：按日快照→symbol派生）",
+        "description": "数据采集（统一下载主线：按日快照->symbol派生）",
     },
     DataUpdateTaskType.NEWS_DATA: {
         "data_type": "news",
@@ -75,7 +75,7 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, dict] = {
         "use_full_market": False,
         "description": "导出 Trader 交易计划汇总报表",
     },
-    # D1/D2 证据链护栏（facts-only）：验证“选股快照→计划→(可选)离线评估”关键口径对齐
+    # D1/D2 证据链护栏（facts-only）：验证"选股快照->计划->(可选)离线评估"关键口径对齐
     DataUpdateTaskType.D1D2_EVIDENCE_CHECK: {
         "data_type": "governance",
         "use_full_market": False,

@@ -16,7 +16,7 @@ class ATRStopLoss(BaseIndicator):
         """
         # NOTE:
         # - AutoGen/回测链路可能只提供基础 OHLCV，不一定预先计算 atr。
-        # - 为避免在上层“策略生成/评估”阶段出现大量噪声失败，这里做确定性的
+        # - 为避免在上层"策略生成/评估"阶段出现大量噪声失败，这里做确定性的
         #   本地计算（不触网、无随机），并保留 `atr` 列作为事实证据。
         atr_col = "atr"
         if atr_col not in data.columns:

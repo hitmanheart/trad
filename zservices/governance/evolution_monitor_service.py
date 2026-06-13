@@ -231,7 +231,7 @@ class EvolutionMonitorService:
             gens = sorted({int(x) for x in g["generation"].dropna().tolist()})
             gen_count = int(len(gens))
 
-            # improvement_rate: 以“首尾平均适应度”作为简易事实口径（仅用于监控）
+            # improvement_rate: 以"首尾平均适应度"作为简易事实口径（仅用于监控）
             try:
                 by_gen = (
                     g.groupby("generation")["fitness"]
@@ -269,7 +269,7 @@ class EvolutionMonitorService:
 
     def get_evolution_summary(self, time_range: Any | None = None) -> dict[str, Any]:
         """返回概览摘要（供 Web 页面展示；字段兼容 EvolutionSummaryStats）。"""
-        _ = time_range  # 当前实现仅提供“全量事实”的轻量汇总
+        _ = time_range  # 当前实现仅提供"全量事实"的轻量汇总
         df = self.get_fitness_history()
         if df is None or df.empty:
             return {

@@ -1031,6 +1031,9 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/checks/no_pyc_syntax_gate.py"`
 - ruff
   - `docker compose exec -T app sh -lc "cd /app && ruff check --select E,F,B,I,UP ."`
+- 已修改文件代码卫生闸门（推荐用于“新增不恶化”）
+  - `docker compose exec -T app sh -lc "cd /app && python tools/checks/changed_files_hygiene_gate.py"`
+  - 当前阻断范围：已修改生产 Python 文件中的 `print`、生产 `assert`、`logging f-string`；`ANN001 / ANN201 / ANN401 / SLF001` 先只提醒不阻断。
 - mypy（迁移期弱门禁）
   - `docker compose exec -T app sh -lc "cd /app && mypy --strict ."`
   - 当前根目录 `mypy.ini` 仍设置 `ignore_errors = True` 并临时禁用部分错误码，因此该命令不能视为全仓 strict 类型质量证明；后续收敛以 `mypy.ini` 的局部严格白名单与 `disable_error_code` 列表为准。

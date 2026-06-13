@@ -5,7 +5,7 @@
 
 约束：
 - 只读本地文件/SSOT；不得触网取数；
-- 缺失时 fail-fast（返回 exists/has_data=False），禁止伪造“看起来正常”的状态。
+- 缺失时 fail-fast（返回 exists/has_data=False），禁止伪造"看起来正常"的状态。
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 文件名：test_walk_forward_governance_report.py
 文件职责：验证 walk_forward_governance_report 的核心口径不脑裂（facts-only）：
 - 能读取离线评估 history 样本并产出稳定 schema
-- 5 档分层（0.1~0.5）是“展示层”，由优势分数 * 质量因子决定（不写生产、不改权重）
+- 5 档分层（0.1~0.5）是"展示层"，由优势分数 * 质量因子决定（不写生产、不改权重）
 """
 
 from __future__ import annotations

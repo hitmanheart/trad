@@ -2,7 +2,7 @@
 文件路径：tools/build_sector_moneyflow_feature_research.py
 文件名：build_sector_moneyflow_feature_research.py
 文件职责：
-- 统一生成“板块资金流候选字段”research-only 研究快照；
+- 统一生成"板块资金流候选字段"research-only 研究快照；
 - 复用 ICIR 同口径统计，对旧弱字段与新候选字段做第一层科学筛选；
 - 统一落盘 latest/history，避免后续继续临时拼研究脚本。
 """

@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/share/utils/test_industry_neutral_label.py
 文件名：test_industry_neutral_label.py
-文件职责：验证“截面标签行业中性化”语义正确（防后续实现漂移/脑裂）。
+文件职责：验证"截面标签行业中性化"语义正确（防后续实现漂移/脑裂）。
 """
 
 from __future__ import annotations

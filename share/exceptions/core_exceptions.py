@@ -491,7 +491,7 @@ class InsufficientPositionError(BusinessError):
     """持仓不足异常。
 
     说明：
-    - 用于“需要卖出/减仓/平仓，但当前持仓不足”的场景；
+    - 用于"需要卖出/减仓/平仓，但当前持仓不足"的场景；
     - 该异常保持零依赖，供 zinfra/zcore/zservices 统一复用，避免同名重复定义漂移。
     """
 

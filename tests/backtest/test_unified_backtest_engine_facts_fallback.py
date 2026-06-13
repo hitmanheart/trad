@@ -6,7 +6,7 @@
   UnifiedTrainingEvaluator(BACKTEST) 仍必须输出稳定的 engine_facts key 集合（key 不缺失）。
 
 业务语义:
-- 该测试不验证真实回测语义；只验证“证据字段契约稳定”，避免证据/报告链路因缺字段崩溃。
+- 该测试不验证真实回测语义；只验证"证据字段契约稳定"，避免证据/报告链路因缺字段崩溃。
 """
 
 from __future__ import annotations

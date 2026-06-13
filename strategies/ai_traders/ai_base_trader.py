@@ -18,7 +18,7 @@ _MODEL_SELECTION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeErr
 
 # stable_baselines3 是可选依赖：
 # - 生产/训练环境通常会安装；
-# - 但在部分“只跑计划生成/治理/CI 单测”的环境里可能缺失。
+# - 但在部分"只跑计划生成/治理/CI 单测"的环境里可能缺失。
 # 缺失时允许导入通过（让不依赖 RL 的链路可运行），真正用到 RL 算法时再在调用点失败并显式报错。
 try:  # pragma: no cover - depends on optional external dependency
     from stable_baselines3.common.base_class import BaseAlgorithm
@@ -117,7 +117,7 @@ class BaseEnvTrader(IExpertModel):
         self._model_id = f"{self.trader_id}_{self.version}"
 
         # 历史基本面兼容开关：
-        # - 这里只保留“是否启用”的状态留痕，避免旧配置/诊断断裂；
+        # - 这里只保留"是否启用"的状态留痕，避免旧配置/诊断断裂；
         # - 正式 RL 训练主链的基本面初始化与有效开关，统一由 rl_training_runtime.py 负责。
         self.enable_fundamental = bool(config.get("enable_fundamental", False))
         self.fundamental_analyzer = None
@@ -364,7 +364,7 @@ class BaseEnvTrader(IExpertModel):
     def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
         """历史残留评估壳：评估历史训练结果的统一评估入口。
 
-        默认实现不允许返回任何“占位/模拟”指标。
+        默认实现不允许返回任何"占位/模拟"指标。
         若未接入可回放输入 + 已验证的评估/成本口径，则返回 status=no_data 的空指标，
         由上游决定是否降级/跳过/提示。
 
@@ -557,7 +557,7 @@ class BaseEnvTrader(IExpertModel):
     def auto_save_after_training(self, metadata: dict[str, Any] | None = None) -> None:
         """训练后自动保存（best-effort）。
 
-        约束：不允许因为“缺少持久化依赖”而中断训练闭环；若未注入
+        约束：不允许因为"缺少持久化依赖"而中断训练闭环；若未注入
         `IModelArtifactStore` 则直接跳过并记录日志。
         """
         if self._artifact_store is None:

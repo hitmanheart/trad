@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_evolution_monitor_di_registration.py
 文件名：test_evolution_monitor_di_registration.py
-主要职责：回归保护：Web/UI 依赖的 `evolution_monitor` 必须可通过 DI/ServiceLocator 获取（不再出现“未注册”导致页面空态/报错）。
+主要职责：回归保护：Web/UI 依赖的 `evolution_monitor` 必须可通过 DI/ServiceLocator 获取（不再出现"未注册"导致页面空态/报错）。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def test_trading_plan_offline_eval_can_record_to_evolution_monitor(
     """Regression: TRADING_PLAN_OFFLINE_EVAL writes facts-only metrics into evolution_monitor SSOT.
 
     关键约束：
-    - 写入必须不依赖 Web/DI 的 ServiceLocator 注册（避免“调度进程里未注册导致空态”）。
+    - 写入必须不依赖 Web/DI 的 ServiceLocator 注册（避免"调度进程里未注册导致空态"）。
     - 写入目标是本地 SSOT 文件：runtime_data/evolution_monitor_history.json
     """
     from zservices.jobs.data_update_scheduler.scheduler_training_mixin import (

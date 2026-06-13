@@ -108,7 +108,7 @@ class UnifiedDataManagerCacheMixin:
 
     def _check_cache_size(self) -> None:
         """检查并清理缓存大小"""
-        # 优先兼容测试使用的 “max_cache_size” （按条目数）
+        # 优先兼容测试使用的 "max_cache_size" （按条目数）
         max_items = self.get_config_value("max_cache_size", None)
         if isinstance(max_items, (int, float)) and max_items > 0:
             while len(self.cache_metadata) > max_items:

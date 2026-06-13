@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_manual_review_team_seat_feedback_snapshot.py
 文件名：test_manual_review_team_seat_feedback_snapshot.py
-文件职责：验证人工审核中心能列出“团队席位反馈（建议复核）”条目，避免审核入口漏掉 trader 席位受限事实。
+文件职责：验证人工审核中心能列出"团队席位反馈（建议复核）"条目，避免审核入口漏掉 trader 席位受限事实。
 """
 
 from __future__ import annotations

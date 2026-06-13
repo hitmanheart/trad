@@ -7,10 +7,10 @@
 背景:
 - 项目对外评估契约 SSOT 是 `share/contracts/evaluation_contracts.py::EvaluationConfig`。
 - `share/contracts/unified_evaluator_schema.py::EvaluationConfig` 是历史/示例 schema，名称相同易误用。
-- 一旦误用，会出现“配置字段不一致/缺成本字段/评估口径漂移”，属于高风险脑裂源。
+- 一旦误用，会出现"配置字段不一致/缺成本字段/评估口径漂移"，属于高风险脑裂源。
 
 策略:
-- 只 gate “import surface”（from ... import EvaluationConfig），避免注释/文档误报。
+- 只 gate "import surface"（from ... import EvaluationConfig），避免注释/文档误报。
 - 不限制 `PerformanceMetrics`（它本就是 unified schema 的指标 SSOT）。
 """
 

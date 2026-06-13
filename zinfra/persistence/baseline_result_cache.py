@@ -1,7 +1,7 @@
 """
 文件路径: zinfra/persistence/baseline_result_cache.py
 文件名: baseline_result_cache.py
-主要功能/职责: 为 DataBaselineService 提供轻量“结果级缓存”（进程内内存），避免重复计算。
+主要功能/职责: 为 DataBaselineService 提供轻量"结果级缓存"（进程内内存），避免重复计算。
 约束:
 - 不做落盘（不产生运行期产物）
 - 不引入业务规则，仅做数据容器与最小统计

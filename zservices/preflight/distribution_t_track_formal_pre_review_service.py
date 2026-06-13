@@ -4,7 +4,7 @@
 文件职责：
 - 为 `fix-yj-1 -> P3-M1` 生成 `T轨` 的最小正式化前复核只读产物；
 - 读取 `Phase 5` 的 `T轨` 长窗结论，并只读模拟 `formal_candidate / formal_active` 两档边界；
-- 只回答“当前是否具备进入 formal_candidate 的人工复核条件”，不自动切正式 `default`。
+- 只回答"当前是否具备进入 formal_candidate 的人工复核条件"，不自动切正式 `default`。
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """文件路径：tests/core/test_trading_context.py
 文件名：test_trading_context.py
-主要功能/职责：验证 TradingContext 不引入隐含“基准现金”缩放，避免资金口径脑裂。
+主要功能/职责：验证 TradingContext 不引入隐含"基准现金"缩放，避免资金口径脑裂。
 """
 
 from __future__ import annotations

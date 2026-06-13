@@ -18,7 +18,7 @@ def generate_random_id(prefix: str = "") -> str:
 
 def set_global_seed(seed: int | None = None) -> int:
     """设置全局随机种子, 确保可复现性.
-    - 不引入新依赖; 对 numpy/torch 采用“可选设置”, 存在才设置.
+    - 不引入新依赖; 对 numpy/torch 采用"可选设置", 存在才设置.
     - 返回最终使用的种子值, 便于审计与日志记录.
 
     参数:

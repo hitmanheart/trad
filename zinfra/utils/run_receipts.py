@@ -1,11 +1,11 @@
 """
 文件路径：zinfra/utils/run_receipts.py
 文件名：run_receipts.py
-文件职责：为长耗时工具/任务提供“开跑即落盘”的运行回执（runtime-only，非 SSOT）。
+文件职责：为长耗时工具/任务提供"开跑即落盘"的运行回执（runtime-only，非 SSOT）。
 
 设计约束：
 - 仅写入 runtime_data/tmp/ 下的可删文件；不作为业务事实来源，不参与任何交易/训练决策。
-- best-effort：写失败也不能影响主流程（避免为了“记录”而中断训练/回测）。
+- best-effort：写失败也不能影响主流程（避免为了"记录"而中断训练/回测）。
 - 原子写：先写 .tmp 再 replace，避免半写入 JSON 造成误判。
 """
 

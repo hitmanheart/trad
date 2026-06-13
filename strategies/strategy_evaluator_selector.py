@@ -221,7 +221,7 @@ class StrategySelector:
             return {
                 "correlation_matrix": empty,
                 "diversification_ratio": 0.0,
-                # 明确 no_data：禁止用 placeholder 伪装“已做聚类分析”。
+                # 明确 no_data：禁止用 placeholder 伪装"已做聚类分析"。
                 "cluster_analysis": {"status": "no_data", "reason": "empty_input", "clusters": []},
             }
 

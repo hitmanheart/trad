@@ -2,7 +2,7 @@
 文件路径: tests/unit/zservices/test_evidence_metrics_prefer_contract.py
 文件名: test_evidence_metrics_prefer_contract.py
 文件职责:
-- Convergence-2 证据口径回归：证据服务的“主指标”应优先读取契约 `PerformanceMetrics`，
+- Convergence-2 证据口径回归：证据服务的"主指标"应优先读取契约 `PerformanceMetrics`，
   而不是在服务层重复从 portfolio_history 再计算一套（避免口径漂移/脑裂）。
 
 范围（最小入侵）:

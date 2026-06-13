@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_ssot_schema_smoke.py
 文件名：test_ssot_schema_smoke.py
-文件职责：轻量 schema smoke tests（不引入 TypedDict/Protocol），用于防止 SSOT 字段口径漂移导致“赚钱证据链”误导。
+文件职责：轻量 schema smoke tests（不引入 TypedDict/Protocol），用于防止 SSOT 字段口径漂移导致"赚钱证据链"误导。
 """
 
 from __future__ import annotations

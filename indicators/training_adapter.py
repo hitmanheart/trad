@@ -55,7 +55,7 @@ def reset_calculation_fallback_counts() -> None:
 def _record_calculation_fallback(func_name: str, exc: Exception) -> None:
     _CALCULATION_FALLBACKS[func_name] += 1
     count = _CALCULATION_FALLBACKS[func_name]
-    # 证据化：把“静默降级/跳过”的计数落盘，供后续治理闭环消费（best-effort）。
+    # 证据化：把"静默降级/跳过"的计数落盘，供后续治理闭环消费（best-effort）。
     if count == 1 or (count % 10 == 0):
         write_fallback_evidence(
             module_key="indicators.training_adapter.calculation_fallbacks",
@@ -478,7 +478,7 @@ class TechnicalIndicators:
             # 处理NaN值：用中性值填充
             consistency = consistency.fillna(0.5)
 
-            # 对外返回全窗口平均一致性，并叠加“方向稳定性”惩罚：
+            # 对外返回全窗口平均一致性，并叠加"方向稳定性"惩罚：
             # - 单调趋势：窗口净变化方向高度一致 -> stability≈1
             # - 振荡序列：窗口净变化方向正负交替 -> stability≈0.5，从而降低最终一致性
             try:

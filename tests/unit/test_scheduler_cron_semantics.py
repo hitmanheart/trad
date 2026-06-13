@@ -46,8 +46,8 @@ def test_default_schedule_config_day_of_week_semantics() -> None:
 
     # Weekly jobs should be pinned to sat/sun explicitly.
     # NOTE(业务语义):
-    # weekly_redownload 语义仍然存在，但默认不启用 cron（避免“定时大范围重拉”带来的外部依赖/数据污染风险）。
-    # 该任务应由“数据完整性异常”触发（例如连续 2 个交易日不完整时），或通过 UI/跨进程请求手工触发。
+    # weekly_redownload 语义仍然存在，但默认不启用 cron（避免"定时大范围重拉"带来的外部依赖/数据污染风险）。
+    # 该任务应由"数据完整性异常"触发（例如连续 2 个交易日不完整时），或通过 UI/跨进程请求手工触发。
     assert 'weekly_redownload' not in DEFAULT_SCHEDULE_CONFIG
     assert _next_fire_time(DEFAULT_SCHEDULE_CONFIG['stock_basic_refresh'], base_fri) == datetime(
         2026, 1, 17, 10, 0, 0, tzinfo=tz

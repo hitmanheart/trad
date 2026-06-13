@@ -3,7 +3,7 @@
 文件名: test_unified_backtest_metrics_convergence.py
 文件职责:
 - 防脑裂回归：确保 UnifiedTrainingEvaluator(BACKTEST) 在接入 RealDailyBacktestEngine 时，
-  不会因为缺少 performance_metrics 字段而产出“成功但指标全 0”的假结论。
+  不会因为缺少 performance_metrics 字段而产出"成功但指标全 0"的假结论。
 
 业务语义:
 - 回测执行口径 SSOT：T+1 开盘成交（RealDailyBacktestEngine）

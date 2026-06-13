@@ -228,7 +228,7 @@ class UnifiedDataManagerConfigMixin:
         self.cache = cache_manager
 
         # cache_metadata 保持为本地 dict + cache_metadata.json 落盘，不与 ICacheManager 混用。
-        # 原因：避免“缓存实现 + 元数据落盘”双重入口叠加带来的脑裂与隐式行为。
+        # 原因：避免"缓存实现 + 元数据落盘"双重入口叠加带来的脑裂与隐式行为。
         self.cache_metadata: dict[str, dict[str, Any]] = {}
 
         # 回测相关目录

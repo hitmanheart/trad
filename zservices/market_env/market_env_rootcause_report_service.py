@@ -4,7 +4,7 @@
 文件职责：
 - 生成 MarketEnv `V2 vs V4` 根因诊断报告（facts-only）；
 - 只读复用 validation history / model registry / 本地指数日线；
-- 回答“V4 为什么没赢”更像分指数拖累、收益分层不足、聚类质量变差还是特征噪音。
+- 回答"V4 为什么没赢"更像分指数拖累、收益分层不足、聚类质量变差还是特征噪音。
 """
 
 from __future__ import annotations

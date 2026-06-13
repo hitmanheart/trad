@@ -4,7 +4,7 @@
 文件职责：
 - 保护 fix-downstream-1 的 raw-intent preservation 约束；
 - 用高层回归测试钉死 TradingPolicy / PositionSizing / RebalanceScheduler
-  不得把 raw 的正式策略表达 silently 重写成另一套“第二策略脑”。
+  不得把 raw 的正式策略表达 silently 重写成另一套"第二策略脑"。
 """
 
 from __future__ import annotations

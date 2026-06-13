@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_trader_universe_policy_thresholds.py
 文件名：test_trader_universe_policy_thresholds.py
-文件职责：验证 CandidateGeneration 的 trader_universe_policy 阈值过滤与“万元别名”不脑裂。
+文件职责：验证 CandidateGeneration 的 trader_universe_policy 阈值过滤与"万元别名"不脑裂。
 """
 
 from __future__ import annotations

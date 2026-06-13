@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_phaseC1_stable_reduce_signal_routing.py
 文件名：test_phaseC1_stable_reduce_signal_routing.py
-文件职责：保护 Phase C1 中 stable trader 的最小 held keep / add / reduce 语义从 trader → trader snapshot → team/default 融合层的透传，避免持仓观察/加仓/减仓意图在中间层被静默抹平。
+文件职责：保护 Phase C1 中 stable trader 的最小 held keep / add / reduce 语义从 trader -> trader snapshot -> team/default 融合层的透传，避免持仓观察/加仓/减仓意图在中间层被静默抹平。
 """
 
 from __future__ import annotations

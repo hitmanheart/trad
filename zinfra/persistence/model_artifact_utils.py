@@ -177,8 +177,8 @@ def find_latest_rl_model(
             if isinstance(meta, dict):
                 # 兼容历史产物：早期模型可能没有 quality_gate 字段。
                 # 规则：
-                # - 若明确存在 quality_gate.passed=False → 过滤掉
-                # - 若缺失 quality_gate（或缺失 passed）→ 视为 legacy，允许候选进入
+                # - 若明确存在 quality_gate.passed=False -> 过滤掉
+                # - 若缺失 quality_gate（或缺失 passed）-> 视为 legacy，允许候选进入
                 qg = meta.get("quality_gate")
                 if isinstance(qg, dict) and "passed" in qg and (not bool(qg.get("passed"))):
                     continue

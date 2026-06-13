@@ -99,8 +99,8 @@ class UnifiedTrainingEvaluator:
         """健康检查：对外暴露组件可用性状态（facts-only）。
 
         说明：
-        - 这里的 ssot/backtest 仅反映“是否已 wiring/可用”，不代表评估结果质量。
-        - 统一评估器禁止“假装可用”：缺依赖/缺 wiring 的组件必须显示为 False。
+        - 这里的 ssot/backtest 仅反映"是否已 wiring/可用"，不代表评估结果质量。
+        - 统一评估器禁止"假装可用"：缺依赖/缺 wiring 的组件必须显示为 False。
         """
         diag: dict[str, Any] = {}
 
@@ -257,7 +257,7 @@ class UnifiedTrainingEvaluator:
     def _initialize_evaluators(self) -> None:
         """兼容旧调用链/测试：初始化内部评估组件（幂等）。"""
         # 历史兼容：曾经这里会创建 `_reward_mechanism`（适配层最小 reward 计算）。
-        # 但该对象非常容易被误用/误解为“长期标准”，导致口径漂移与脑裂。
+        # 但该对象非常容易被误用/误解为"长期标准"，导致口径漂移与脑裂。
         # 现保留方法仅用于兼容旧测试调用点（幂等），不再创建额外机制对象。
         self.config.setdefault("_legacy_adapter_initialized", True)
 
@@ -271,7 +271,7 @@ class UnifiedTrainingEvaluator:
 
         约束：
         - 仅用于兼容旧的 evaluate(performance_dict, EvaluationConfig) 调用方式；
-        - 不引入新的“隐藏评分规则”（避免脑裂）；
+        - 不引入新的"隐藏评分规则"（避免脑裂）；
         - 若未提供 fitness/overall_fitness，则返回 0.0。
         """
         if not isinstance(metrics_dict, dict):
@@ -1060,7 +1060,7 @@ class UnifiedTrainingEvaluator:
 
 
 ## NOTE: 历史兼容类 `_SimpleRewardMechanism` 已删除。
-## 理由：它会让新人误以为“这是长期 reward/fitness 标准”，从而在训练/评估链路里就地加逻辑，造成口径漂移与脑裂。
+## 理由：它会让新人误以为"这是长期 reward/fitness 标准"，从而在训练/评估链路里就地加逻辑，造成口径漂移与脑裂。
 
 
 class _EnhancedRLEvaluatorStub:

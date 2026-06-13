@@ -3,7 +3,7 @@
 文件名：manual_review_item_ids.py
 主要功能/职责：
 - 统一定义人工审核条目的 item_id 生成口径（Contract First）。
-- 目标：避免 zui/zservices 各自拼接 item_id 导致口径漂移，造成“无法 ack/误 ack”的隐患。
+- 目标：避免 zui/zservices 各自拼接 item_id 导致口径漂移，造成"无法 ack/误 ack"的隐患。
 
 约束：
 - 仅做纯函数计算；不得触发 I/O；不得引入 zui 依赖。

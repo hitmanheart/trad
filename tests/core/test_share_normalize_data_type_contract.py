@@ -3,7 +3,7 @@
 文件名：test_share_normalize_data_type_contract.py
 主要功能/职责：
 - Contract test: share.types.normalize_data_type 的兼容输入与 fail-fast 语义。
-- 目的：避免 DataTypeEnum / 字符串别名在迁移期造成“口径漂移”或静默成功的假能力。
+- 目的：避免 DataTypeEnum / 字符串别名在迁移期造成"口径漂移"或静默成功的假能力。
 """
 
 from __future__ import annotations

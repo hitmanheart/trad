@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_formal_plan_day_resolution.py
 文件名：test_formal_plan_day_resolution.py
-文件职责：保护正式计划日期解析只认“真正有计划文件的目录”，避免空目录误伤最新窗口。
+文件职责：保护正式计划日期解析只认"真正有计划文件的目录"，避免空目录误伤最新窗口。
 """
 
 from __future__ import annotations

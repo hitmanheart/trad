@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/jobs/test_scheduler_stock_selection_short_history_fill.py
 文件名：test_scheduler_stock_selection_short_history_fill.py
 文件职责：
-- 验证“短历史新股过滤 + 从更深排名补齐 top_k”的执行语义：
+- 验证"短历史新股过滤 + 从更深排名补齐 top_k"的执行语义：
   即使 top_k 前缀含短历史标的，最终落盘 selected_symbols 仍尽量保持固定 top_k（可补齐时）。
 """
 

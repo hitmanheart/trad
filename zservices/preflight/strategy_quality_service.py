@@ -4,7 +4,7 @@
 文件职责：
 - 只读聚合 `review_case_pack` 历史案卷，生成滚动策略质量摘要；
 - 输出 `runtime_data/review/strategy_quality_last.json`（+ history）；
-- 用于回答“最近窗口最该优先修的错误类型是什么”。
+- 用于回答"最近窗口最该优先修的错误类型是什么"。
 """
 
 from __future__ import annotations

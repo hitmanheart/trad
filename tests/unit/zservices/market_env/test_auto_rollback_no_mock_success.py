@@ -2,7 +2,7 @@
 """
 文件路径: tests/unit/zservices/market_env/test_auto_rollback_no_mock_success.py
 文件名: test_auto_rollback_no_mock_success.py
-主要功能/职责: 验证 MarketEnvAutoRollback 不会“模拟成功”版本切换；默认走人工审批（监控/事实落盘）。
+主要功能/职责: 验证 MarketEnvAutoRollback 不会"模拟成功"版本切换；默认走人工审批（监控/事实落盘）。
 """
 
 from __future__ import annotations

@@ -3,7 +3,7 @@
 文件名：stock_selection_quality_regime_slice_service.py
 文件职责：
 - 只读聚合 `runtime_data/stock_selection_quality_history/*.json` 与 `market_env_daily_facts` 正式事实；
-- 生成 ICIR 的市场环境切片 SSOT，回答“什么市场环境下排序质量更强/更弱”；
+- 生成 ICIR 的市场环境切片 SSOT，回答"什么市场环境下排序质量更强/更弱"；
 - 输出 `runtime_data/stock_selection_quality_regime_slice_last.json`（+ history）。
 """
 

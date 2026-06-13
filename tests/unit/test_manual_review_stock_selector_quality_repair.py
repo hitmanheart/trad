@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_manual_review_stock_selector_quality_repair.py
 文件名：test_manual_review_stock_selector_quality_repair.py
-文件职责：验证人工审核中心能列出“选股质量修复建议”，避免需要人工介入时 UI 没有入口。
+文件职责：验证人工审核中心能列出"选股质量修复建议"，避免需要人工介入时 UI 没有入口。
 """
 
 from __future__ import annotations

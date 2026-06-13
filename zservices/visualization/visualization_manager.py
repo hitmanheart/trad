@@ -133,7 +133,7 @@ class VisualizationManager(UnifiedManager):
         if config_manager is None:
             return self._get_default_config()
 
-        # 兼容：config_manager 可能来自 Mock 或不同实现；尽量按“最小契约”调用。
+        # 兼容：config_manager 可能来自 Mock 或不同实现；尽量按"最小契约"调用。
         try:
             get_config = getattr(config_manager, "get_config", None)
             if callable(get_config):

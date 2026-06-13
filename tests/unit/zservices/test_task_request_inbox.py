@@ -73,7 +73,7 @@ def test_task_request_inbox_real_scheduler_data_download_keeps_default_task_type
     assert task.task_type == DataUpdateTaskType.STOCK_PRICE
     assert task.metadata["data_type"] == "stock"
     assert task.metadata["use_full_market"] is True
-    assert task.metadata["description"] == "数据采集（统一下载主线：按日快照→symbol派生）"
+    assert task.metadata["description"] == "数据采集（统一下载主线：按日快照->symbol派生）"
     assert task.metadata["download_mode"] == "daily"
     assert task.metadata["request_source"] == "test"
     assert task.metadata["request_id"] == str(req.get("request_id") or "")

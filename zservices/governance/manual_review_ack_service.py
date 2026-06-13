@@ -3,11 +3,11 @@
 文件名：manual_review_ack_service.py
 主要功能/职责：
 - 人工审核 ack 的 canonical 读写服务（SSOT：runtime_data/manual_review_ack.json）。
-- 供 zservices 的 paper lane 自动落地动作做“强流程门禁”（必须 ack 才可 apply）。
+- 供 zservices 的 paper lane 自动落地动作做"强流程门禁"（必须 ack 才可 apply）。
 - 供 zui 层调用（zui -> zservices 允许；反向禁止），避免 zservices 依赖 zui。
 
 设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
-- facts-first：ack 仅记录“人已确认/已知悉”，不触发任何自动切换/晋升/拦截。
+- facts-first：ack 仅记录"人已确认/已知悉"，不触发任何自动切换/晋升/拦截。
 - 可回放：写入稳定 SSOT；并附加 append-only history（用于审计）。
 """
 

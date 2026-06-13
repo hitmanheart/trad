@@ -2,7 +2,7 @@
 文件路径：share/utils/tradability_checks.py
 文件名：tradability_checks.py
 文件职责：
-- 提供“基于本地快照”的可交易性检查（facts-only）；
+- 提供"基于本地快照"的可交易性检查（facts-only）；
 - 供选股过滤/离线评估/计划生成复用，避免各处散落实现导致口径漂移。
 """
 
@@ -40,7 +40,7 @@ def check_tradability_from_snapshot(
 
     约束：
     - facts-only：不下载、不模拟；
-    - 只做“最小、保守”的可交易性约束：缺 bar、停牌、价格<=0、涨停不可买、跌停不可卖。
+    - 只做"最小、保守"的可交易性约束：缺 bar、停牌、价格<=0、涨停不可买、跌停不可卖。
     """
     sym = str(symbol).strip()
     dt = str(as_of_date).strip()

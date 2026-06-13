@@ -1,7 +1,7 @@
 """
 文件路径: tests/backtest/test_real_daily_backtest_engine.py
 文件名: test_real_daily_backtest_engine.py
-主要功能/职责: 验证逐日回测引擎的关键语义（T+1 开盘成交、输出包含 config_snapshot），避免回归到事件驱动旧实现或产生“看起来像真的”假数据。
+主要功能/职责: 验证逐日回测引擎的关键语义（T+1 开盘成交、输出包含 config_snapshot），避免回归到事件驱动旧实现或产生"看起来像真的"假数据。
 """
 
 from __future__ import annotations

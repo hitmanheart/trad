@@ -124,9 +124,9 @@ class AdaptiveMutationStrategy:
     def _calculate_diversity_factor(self, population_diversity: float) -> float:
         """计算基于多样性的调整因子.
 
-        多样性低 (< low_threshold) → 高变异率 (增加探索)
-        多样性高 (> high_threshold) → 低变异率 (减少扰动)
-        多样性适中 → 正常变异率
+        多样性低 (< low_threshold) -> 高变异率 (增加探索)
+        多样性高 (> high_threshold) -> 低变异率 (减少扰动)
+        多样性适中 -> 正常变异率
 
         Args:
             population_diversity: 种群多样性 (0.0-1.0)
@@ -153,8 +153,8 @@ class AdaptiveMutationStrategy:
     def _calculate_improvement_factor(self, fitness_improvement: float) -> float:
         """计算基于改进速度的调整因子.
 
-        改进慢 (< threshold) → 高变异率 (跳出局部最优)
-        改进快 (> threshold) → 低变异率 (保持当前搜索方向)
+        改进慢 (< threshold) -> 高变异率 (跳出局部最优)
+        改进快 (> threshold) -> 低变异率 (保持当前搜索方向)
 
         Args:
             fitness_improvement: 适应度改进幅度

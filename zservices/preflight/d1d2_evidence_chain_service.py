@@ -2,7 +2,7 @@
 文件路径: zservices/preflight/d1d2_evidence_chain_service.py
 文件名: d1d2_evidence_chain_service.py
 主要功能/职责:
-- 生成 D1/D2 “证据链完整性”facts-only 报告（不跑回测、不下载数据）。
+- 生成 D1/D2 "证据链完整性" facts-only 报告（不跑回测、不下载数据）。
 - 供调度器/工具脚本复用：同一份逻辑，避免脑裂。
 
 输出（write=True 时）:
@@ -30,7 +30,7 @@ HARD_REQUIRED_CHECKS: tuple[str, ...] = (
     "snapshot_exists",
     "plan_diag_has_universe_exclusions",
     "plan_diag_exec_has_summary",
-    # D2: 成本口径必须可追溯（否则评估/晋升/调参会“口径不一致”且难以解释）。
+    # D2: 成本口径必须可追溯（否则评估/晋升/调参会"口径不一致"且难以解释）。
     "plan_metadata_has_cost_model",
     "plan_cost_model_has_transaction_cost_rate",
 )
@@ -126,7 +126,7 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
     if not as_of_arg:
         return _pick_latest_trading_day_dir(plan_root)
 
-    # 仅当能确认“非交易日”时回退；否则保守使用显式值。
+    # 仅当能确认"非交易日"时回退；否则保守使用显式值。
     try:
         cal = get_calendar_service()
         if not cal.is_trading_day(as_of_arg):
@@ -305,7 +305,7 @@ def generate_d1d2_evidence_chain_report(
 
 
 def summarize_d1d2_evidence_chain_issues(report: dict[str, Any]) -> dict[str, Any]:
-    """把 report['checks'] 转为“硬失败/软失败”的可执行结论（给调度器/UI 消费）。"""
+    """把 report['checks'] 转为"硬失败/软失败"的可执行结论（给调度器/UI 消费）。"""
     checks = report.get("checks") if isinstance(report.get("checks"), dict) else {}
     hard_missing: list[str] = []
     warnings: list[str] = []

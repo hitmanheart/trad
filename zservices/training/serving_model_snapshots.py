@@ -2,7 +2,7 @@
 文件路径：zservices/training/serving_model_snapshots.py
 文件名：serving_model_snapshots.py
 文件职责：
-- 为 RL trader 的正式冠军 / bootstrap 起点生成“最近两代可恢复模型”快照。
+- 为 RL trader 的正式冠军 / bootstrap 起点生成"最近两代可恢复模型"快照。
 - 同步维护本地 runtime 快照与 Git 导出目录快照，各自最多保留 2 代。
 """
 

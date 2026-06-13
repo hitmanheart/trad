@@ -1,7 +1,7 @@
 """
 文件路径: zinfra/utils/offline_mode.py
 文件名: offline_mode.py
-主要功能/职责: 提供“强制离线(禁止隐式下载)”的统一判定与上下文管理器，供回测/对照/评估链路在运行期显式启用。
+主要功能/职责: 提供"强制离线(禁止隐式下载)"的统一判定与上下文管理器，供回测/对照/评估链路在运行期显式启用。
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def _truthy(value: str | None) -> bool:
 
 def is_offline_mode() -> bool:
     """
-    判定是否处于“强制离线”模式。
+    判定是否处于"强制离线"模式。
 
     约定：
     - TRAD_OFFLINE: 项目级离线开关（推荐）；为真时禁止隐式下载。
@@ -43,7 +43,7 @@ def is_offline_mode() -> bool:
 @contextmanager
 def enforce_offline_env(*, reason: str, enabled: bool = True) -> Iterator[OfflineModeState]:
     """
-    以“环境变量”的形式强制离线（进程内生效），用于避免评估/回测中发生隐式下载。
+    以"环境变量"的形式强制离线（进程内生效），用于避免评估/回测中发生隐式下载。
 
     注意：
     - 该机制只改变当前进程环境，不会修改 docker-compose.yml 或系统环境；

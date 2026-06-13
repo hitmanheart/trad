@@ -132,7 +132,7 @@ def _runtime_dir_best_effort() -> Path | None:
 
 
 def get_unsupported_rolling_function_counts() -> dict[str, int]:
-    """用于治理/证据：返回当前进程内累计的“未支持 rolling func”计数。"""
+    """用于治理/证据：返回当前进程内累计的"未支持 rolling func"计数。"""
     return {str(k): int(v) for k, v in dict(_UNSUPPORTED_ROLLING_FUNCTIONS).items()}
 
 

@@ -2,7 +2,7 @@
 文件路径：tests/unit/test_internal_modules_boundary_guards.py
 文件名：test_internal_modules_boundary_guards.py
 主要功能/职责：
-- 防回归：项目内多处采用“主文件 thin wrapper + *_modules/ 实现下沉”的模式来控制大文件膨胀。
+- 防回归：项目内多处采用"主文件 thin wrapper + *_modules/ 实现下沉"的模式来控制大文件膨胀。
 - 该测试提供通用工程护栏，避免后续演进出现：
   - 子模块互相依赖导致循环依赖/职责脑裂；
   - 子模块顶层静态绑定 canonical 依赖导致 monkeypatch drift；

@@ -2,7 +2,7 @@
 文件路径：zui/services/production_replay_page_service.py
 文件名：production_replay_page_service.py
 文件职责：
-- 为“生产对齐回放”页面提供输入校验与后台启动能力；
+- 为"生产对齐回放"页面提供输入校验与后台启动能力；
 - 保持 UI 只负责收集参数和展示结果，不直接拼业务逻辑。
 """
 

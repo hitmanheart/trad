@@ -2,7 +2,7 @@
 """
 文件路径：tools/run_trader_plan_export_once.py
 文件名：run_trader_plan_export_once.py
-主要功能/职责：以“scheduler 的 TRADER_PLAN_EXPORT handler”同路径手动触发一次计划导出，用于补齐/自检产物。
+主要功能/职责：以"scheduler 的 TRADER_PLAN_EXPORT handler"同路径手动触发一次计划导出，用于补齐/自检产物。
 
 说明：
 - 该脚本只调用调度器 handler（进程内），不会启动 APScheduler 常驻线程；

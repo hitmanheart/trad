@@ -30,7 +30,7 @@ def _record_config_manager_compat(counter_name: str) -> None:
     """记录 config_manager 兼容分支触发次数（best-effort，且不改变原有控制流/返回值）。
 
     说明：
-    - 该兼容分支属于“迁移期支持旧接口签名”的技术债；
+    - 该兼容分支属于"迁移期支持旧接口签名"的技术债；
     - 为避免异常风暴下频繁 I/O，采用 2 的幂采样写入（1/2/4/8/... 次写一次）。
     """
 

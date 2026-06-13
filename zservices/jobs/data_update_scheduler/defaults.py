@@ -43,18 +43,18 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 数据更新与每日工作流
     #
     # NOTE(重要):
-    # APScheduler 的 CronTrigger 对 day_of_week 的数字语义与“传统 crontab”不同，
-    # 容易造成周一/周末错跑（我们曾观测到“周一不跑、周六乱跑”的真实缺数事故）。
+    # APScheduler 的 CronTrigger 对 day_of_week 的数字语义与"传统 crontab"不同，
+    # 容易造成周一/周末错跑（我们曾观测到"周一不跑、周六乱跑"的真实缺数事故）。
     # 为避免歧义，这里统一使用英文缩写（mon/tue/.../sun），而不是 0-6/1-5。
     "daily_workflow": "30 17 * * mon-fri",
     # 周末覆盖式回填/重刷（已默认关闭自动 cron；如需手工/应急回填，可通过 UI/跨进程请求触发）
     # "weekly_redownload": "0 3 * * sat",
     # 股票基本信息（上市/退市/暂停上市等）：weekly 刷新以降低状态感知滞后风险
     "stock_basic_refresh": "0 10 * * sat",
-    # 交易日历：weekly 刷新，避免“计划日期>日历覆盖”导致离线评估/回测链路失败
+    # 交易日历：weekly 刷新，避免"计划日期>日历覆盖"导致离线评估/回测链路失败
     #（建议安排在 trading_plan_offline_eval 之前）。
     "weekly_trading_calendar_update": "50 3 * * sun",
-    # 板块快照（ths_index/ths_member）：weekly 归档一次，降低“按历史 as_of 回放时取不到 <= 快照”
+    # 板块快照（ths_index/ths_member）：weekly 归档一次，降低"按历史 as_of 回放时取不到 <= 快照"
     # 导致板块成分口径 fallback（近似）概率。该任务只写 unified/raw 的 global_versioned 快照，不改变业务语义。
     "weekly_sector_snapshot_update": "20 3 * * sun",
     # MarketEnv 环境模型训练：每周触发、默认双周执行（由 handler 按 cadence_weeks 门禁），为 RL/trader 环境事实提供可回放证据
@@ -67,7 +67,7 @@ DEFAULT_SCHEDULE_CONFIG = {
     # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
     "training_schedule_runner": "0 4 * * *",
     # 周期性 scratch challenger：cron 仅负责周二 01:30 唤醒，
-    # 真正“每 6 周一次”由 handler 基于 cadence_weeks/anchor_date 放行。
+    # 真正"每 6 周一次"由 handler 基于 cadence_weeks/anchor_date 放行。
     "periodic_scratch_challenger": "30 1 * * tue",
     # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股）
     # 自动晋升通过门槛的 challenger

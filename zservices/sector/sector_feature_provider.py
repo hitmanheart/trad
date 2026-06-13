@@ -2,7 +2,7 @@
 文件路径：zservices/sector/sector_feature_provider.py
 文件名：sector_feature_provider.py
 文件职责：
-- 从本地 SSOT（ths_member + ths_daily）为“股票在某日”的选股/训练构建板块特征；
+- 从本地 SSOT（ths_member + ths_daily）为"股票在某日"的选股/训练构建板块特征；
 - 只读 unified/raw，不触发隐式下载，避免口径漂移；
 - 提供轻量缓存，避免每只股票重复扫描 DataFrame。
 """
@@ -634,7 +634,7 @@ class SectorFeatureProvider:
 
         语义约束：
         - 只读本地 SSOT（ths_member + ths_daily），不触发隐式下载；
-        - member_date 用于选择成分股快照日期（默认用 end_date），属于“工程近似”，会写入上游 manifest。
+        - member_date 用于选择成分股快照日期（默认用 end_date），属于"工程近似"，会写入上游 manifest。
         """
         start = _normalize_yyyymmdd(start_date)
         end = _normalize_yyyymmdd(end_date)

@@ -2,7 +2,7 @@
 文件路径：zservices/preflight/paper_trading_feedback_service.py
 文件名：paper_trading_feedback_service.py
 主要功能/职责：
-- 从本地 SSOT `runtime_data/paper_trading_last.json` 派生一个“可被治理链路稳定消费”的小型反馈摘要（facts-only）。
+- 从本地 SSOT `runtime_data/paper_trading_last.json` 派生一个"可被治理链路稳定消费"的小型反馈摘要（facts-only）。
 - 不触发下载/不依赖数据库/不修改交易行为；仅做事实汇总与可回放指针。
 
 动机：
@@ -72,7 +72,7 @@ def _try_compute_recent_plan_coverage(
     """Compute plan coverage for the most recent N trading days (best-effort).
 
     人话：长周期（例如 260 天）里早期缺计划会把 plan_coverage_ratio 拉低，
-    但我们更关心“最近一段时间是否链路完整”，用于 paper-only 的自反馈门禁更合理。
+    但我们更关心"最近一段时间是否链路完整"，用于 paper-only 的自反馈门禁更合理。
     """
 
     pr = str(plan_root or "").strip()
@@ -89,7 +89,7 @@ def _try_compute_recent_plan_coverage(
         except ValueError:
             return None
 
-        # calendar_service 仅用于“交易日列表”（本地、确定性）；若不可用则直接降级不计算。
+        # calendar_service 仅用于"交易日列表"（本地、确定性）；若不可用则直接降级不计算。
         try:
             from zservices.trading.calendar_service import get_calendar_service
         except (ImportError, AttributeError):

@@ -2,7 +2,7 @@
 文件路径：zservices/market_env/regime_similarity_service.py
 文件名：regime_similarity_service.py
 文件职责：
-- 只读复用 `market_env_daily_facts` 正式缓存，生成“今天像历史哪些天”的相似环境产物；
+- 只读复用 `market_env_daily_facts` 正式缓存，生成"今天像历史哪些天"的相似环境产物；
 - 复用 MarketEnv 模型同一套 12 维特征与 scaler，避免再造第二套环境解释链；
 - 输出 `runtime_data/market_env_regime_similarity_last.json`（+ history）。
 """

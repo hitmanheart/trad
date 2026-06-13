@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_scheduler_trader_plan_export_defaults.py
 文件名：test_scheduler_trader_plan_export_defaults.py
-主要功能/职责：回归保护：TRADER_PLAN_EXPORT 的默认行为必须“显式开关”，避免隐式切换 canonical 计划产物。
+主要功能/职责：回归保护：TRADER_PLAN_EXPORT 的默认行为必须"显式开关"，避免隐式切换 canonical 计划产物。
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/training/test_rank_label_encoding.py
 文件名：test_rank_label_encoding.py
-文件职责：回归测试：Ranker 训练使用的“float->int relevance 编码”必须稳定、单调、输出范围受控。
+文件职责：回归测试：Ranker 训练使用的"float->int relevance 编码"必须稳定、单调、输出范围受控。
 """
 
 from __future__ import annotations

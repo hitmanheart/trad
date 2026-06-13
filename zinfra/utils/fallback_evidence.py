@@ -5,7 +5,7 @@ Purpose: Best-effort runtime evidence writer for fallback counters (atomic write
 
 文件路径: zinfra/utils/fallback_evidence.py
 文件名: fallback_evidence.py
-主要功能/职责: 以 best-effort 方式把“降级/兼容/错误输入”的计数快照落盘到 runtime_data（原子写入），用于治理证据闭环；不作为生产语义依赖。
+主要功能/职责: 以 best-effort 方式把"降级/兼容/错误输入"的计数快照落盘到 runtime_data（原子写入），用于治理证据闭环；不作为生产语义依赖。
 """
 
 from __future__ import annotations

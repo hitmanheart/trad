@@ -7,9 +7,9 @@
   - 权重计算的归一化与边界条件（全亏损/全缺失/单 trader 有数据）不崩溃且可解释；
   - MarketEnv 权重策略的 off/shadow/apply 三种模式语义：
     - off：不读取/不应用（只记录 diagnostics）
-    - shadow：读取并记录“将如何调整”，但不改写最终权重（不改变业务语义）
+    - shadow：读取并记录"将如何调整"，但不改写最终权重（不改变业务语义）
     - apply：在门禁通过时应用；否则自然退化 multiplier=1.0
-- 验证“shadow 不改变 default/team 的 signals”（只增加 diagnostics），避免脑裂/静默降级。
+- 验证"shadow 不改变 default/team 的 signals"（只增加 diagnostics），避免脑裂/静默降级。
 """
 
 from __future__ import annotations

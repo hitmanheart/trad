@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/data/test_stock_daily_gap_repair_recent.py
 文件名：test_stock_daily_gap_repair_recent.py
-文件职责：验证“最近交易日 stock_daily 快照缺口”检测/自动补齐逻辑（复用核心下载器，不改变落盘口径）。
+文件职责：验证"最近交易日 stock_daily 快照缺口"检测/自动补齐逻辑（复用核心下载器，不改变落盘口径）。
 """
 
 from __future__ import annotations

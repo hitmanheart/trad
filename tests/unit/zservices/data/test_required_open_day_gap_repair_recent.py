@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/data/test_required_open_day_gap_repair_recent.py
 文件名：test_required_open_day_gap_repair_recent.py
-文件职责：验证“required_each_open_day 数据集尾端缺口”基于 raw_snapshot_coverage_audit 的自动补齐逻辑。
+文件职责：验证"required_each_open_day 数据集尾端缺口"基于 raw_snapshot_coverage_audit 的自动补齐逻辑。
 
 约束：
 - 缺口判定复用 raw_snapshot_coverage_audit_service（不再造扫描器）；

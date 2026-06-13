@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_trade_switches_page_copy.py
 文件名：test_trade_switches_page_copy.py
-文件职责：保护交易开关页的关键口径文案，避免 UI 再把“信号融合开关”误讲成“最终仓位/最终预算/最终收益开关”。
+文件职责：保护交易开关页的关键口径文案，避免 UI 再把"信号融合开关"误讲成"最终仓位/最终预算/最终收益开关"。
 """
 
 from __future__ import annotations

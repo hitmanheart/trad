@@ -1,6 +1,6 @@
 """Market data loader helpers for scheduler.
 
-该模块提供最小的“行情快照”加载能力，供 DataUpdateScheduler 在选股时使用。
+该模块提供最小的"行情快照"加载能力，供 DataUpdateScheduler 在选股时使用。
 设计目标：
 - 尽量依赖已存在的 UnifiedDataManager API（若注入了 data_manager）；
 - 输出 pandas DataFrame（StockSelector 兼容），并包含 symbol 列；

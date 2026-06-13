@@ -138,13 +138,13 @@ def test_price_limit_uses_real_stk_limit_data() -> None:
     # 创业板 ±20%：up_limit=12.0, down_limit=8.0
     venue.update_price_limits({"300001.SZ": {"up_limit": 12.0, "down_limit": 8.0}})
 
-    # 11.5 超过 ±10% 的 11.0，但在 ±20% 的 12.0 以内 → 应通过
+    # 11.5 超过 ±10% 的 11.0，但在 ±20% 的 12.0 以内 -> 应通过
     oid = venue.send_order(_mk_order(symbol="300001.SZ", qty=100, price=11.5, side="buy"))
     order = venue.get_order_status(oid)
     assert order is not None
     assert order.status == OrderStatus.FILLED
 
-    # 12.5 超过 ±20% 的 12.0 → 应拒绝
+    # 12.5 超过 ±20% 的 12.0 -> 应拒绝
     oid2 = venue.send_order(_mk_order(symbol="300001.SZ", qty=100, price=12.5, side="buy"))
     order2 = venue.get_order_status(oid2)
     assert order2 is not None
@@ -153,7 +153,7 @@ def test_price_limit_uses_real_stk_limit_data() -> None:
 
 
 def test_price_limit_blocks_at_exact_limits_conservative() -> None:
-    """保守语义：涨停价不可买、跌停价不可卖（避免回测“纸面成交”）。"""
+    """保守语义：涨停价不可买、跌停价不可卖（避免回测"纸面成交"）。"""
     venue = PaperTradingVenue(name="t", config={"initial_capital": 1_000_000.0})
     venue.set_previous_close_prices({"000001.SZ": 10.0})
     venue.update_price_limits({"000001.SZ": {"up_limit": 11.0, "down_limit": 9.0}})

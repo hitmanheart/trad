@@ -1,7 +1,7 @@
 """
 文件路径: zservices/preflight/import_surface_audit_service.py
 文件名: import_surface_audit_service.py
-主要功能/职责: 只读扫描“生产链路代码”中的 scripts 依赖与迁移期导入面（migrate shims）依赖，生成 facts-only SSOT 报告用于反脑裂与去债治理。
+主要功能/职责: 只读扫描"生产链路代码"中的 scripts 依赖与迁移期导入面（migrate shims）依赖，生成 facts-only SSOT 报告用于反脑裂与去债治理。
 """
 
 from __future__ import annotations

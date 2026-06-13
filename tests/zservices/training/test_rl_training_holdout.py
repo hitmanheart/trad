@@ -1,6 +1,6 @@
 """
 Path: tests/zservices/training/test_rl_training_holdout.py
-Role: Test holdout validation set split in RL training runtime —
+Role: Test holdout validation set split in RL training runtime -
       selection_fact must contain holdout_count > 0 and broad_train_count < broad_symbol_count.
 """
 

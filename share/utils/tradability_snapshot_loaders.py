@@ -2,7 +2,7 @@
 文件路径：share/utils/tradability_snapshot_loaders.py
 文件名：tradability_snapshot_loaders.py
 文件职责：
-- 从本地 SSOT（trad_data/unified/raw/...）加载“当日可交易性相关快照”；
+- 从本地 SSOT（trad_data/unified/raw/...）加载"当日可交易性相关快照"；
 - 作为选股过滤与回测撮合的共用 loader，避免路径/字段口径脑裂。
 """
 

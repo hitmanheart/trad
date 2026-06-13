@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_trading_plan_offline_eval_weekly_dedupe.py
 文件名：test_trading_plan_offline_eval_weekly_dedupe.py
-主要功能/职责：回归保护：周度离线评估必须按 unique window_end 积累证据；同一 window_end 默认跳过，避免“重跑刷周数”。
+主要功能/职责：回归保护：周度离线评估必须按 unique window_end 积累证据；同一 window_end 默认跳过，避免"重跑刷周数"。
 """
 
 from __future__ import annotations

@@ -79,7 +79,7 @@ def test_get_existing_dates_prefers_ssot_and_avoids_legacy(tmp_path, monkeypatch
     svc.logger = Mock()
     svc.metadata_manager = mm
 
-    # _get_existing_dates 会调用 _get_expected_dates 来构造“存在日期集合”。
+    # _get_existing_dates 会调用 _get_expected_dates 来构造"存在日期集合"。
     # 这里用简单实现避免依赖交易日历服务。
     svc._get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
 

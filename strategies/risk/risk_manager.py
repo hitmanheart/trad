@@ -241,7 +241,7 @@ class RiskManager:
         :return: 风险参数字典
         """
         # 说明：
-        # - 多数调用链在“尚无离线评估/表现 SSOT”阶段也会调用该方法；此时刷屏告警没有业务价值；
+        # - 多数调用链在"尚无离线评估/表现 SSOT"阶段也会调用该方法；此时刷屏告警没有业务价值；
         # - 只有在已有 trader_performance 基线时，未知 trader_id 才更值得提示。
         if not trader_id or not self.trader_performance or trader_id not in self.trader_performance:
             return self.config.copy()
@@ -590,7 +590,7 @@ class RiskManager:
 
         约束（用户决策：Option A / fail-fast）：
         - 缺少关键输入时，返回 status=no_data，并把有效仓位限制压到 0.0（阻止新开仓）。
-        - 避免“像真的”限制结果掩盖数据/口径问题。
+        - 避免"像真的"限制结果掩盖数据/口径问题。
 
         输入口径（market_data 最小契约）：
         - current_portfolio_value: 当前权益/组合价值（float）
@@ -645,7 +645,7 @@ class RiskManager:
                 peak_drawdown_breached = True
                 reasons.append(f"peak_drawdown_breached:{peak_drawdown:.6f}>={cfg_peak_dd:.6f}")
 
-            # daily_drawdown 的正确口径依赖 intraday_peak；缺失时不应“伪造”，
+            # daily_drawdown 的正确口径依赖 intraday_peak；缺失时不应"伪造"，
             # 更不应触发硬线（否则会把 daily_loss 与 daily_drawdown 混为一谈）。
             has_intraday_peak = (
                 self._to_float_or_none((market_data or {}).get("intraday_peak_portfolio_value"))
@@ -820,8 +820,8 @@ class RiskManager:
             )
 
             # Weighting: prioritize drawdowns, then daily loss, then streak.
-            # 注意：缺失 intraday_peak 时，不应把 daily_drawdown 当作“0”参与 max() 竞争。
-            # 否则会在未来引入“看起来正常但其实没数据”的误导（尤其是当 dd_peak 也接近 0 时）。
+            # 注意：缺失 intraday_peak 时，不应把 daily_drawdown 当作"0"参与 max() 竞争。
+            # 否则会在未来引入"看起来正常但其实没数据"的误导（尤其是当 dd_peak 也接近 0 时）。
             drawdown_component = max(dd_peak_score, dd_daily_score) if has_intraday_peak else dd_peak_score
             score = 0.45 * drawdown_component + 0.35 * loss_score + 0.20 * consec_score
             return float(max(0.0, min(1.0, score)))

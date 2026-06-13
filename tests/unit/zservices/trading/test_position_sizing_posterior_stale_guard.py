@@ -110,8 +110,8 @@ def test_bayes_kelly_degrades_when_posterior_stale_vs_as_of_date() -> None:
 
 def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> None:
     """
-    人话：当“分桶里最差的 10% 情况（p10）”显示可能亏钱时，应允许 bayes_kelly 少买一点，
-    且 diagnostics 里要明确写“是分桶导致的收缩”，不能误写成“posterior 低”。
+    人话：当"分桶里最差的 10% 情况（p10）"显示可能亏钱时，应允许 bayes_kelly 少买一点，
+    且 diagnostics 里要明确写"是分桶导致的收缩"，不能误写成"posterior 低"。
     """
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -201,7 +201,7 @@ def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> N
 
 def test_bayes_kelly_strong_positive_posterior_stays_diagnostic_only_for_boost() -> None:
     """
-    人话：当后验证据非常强时，正式层仍只允许把“想加仓”留在 diagnostics，
+    人话：当后验证据非常强时，正式层仍只允许把"想加仓"留在 diagnostics，
     不再直接把 raw baseline 往上放大。
     """
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
@@ -369,7 +369,7 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
     monkeypatch,
 ) -> None:
     """
-    人话：posterior 扩展只能多给 AI/人看“该信谁、哪个市场状态下更可信、换仓证据够不够”，
+    人话：posterior 扩展只能多给 AI/人看"该信谁、哪个市场状态下更可信、换仓证据够不够"，
     不能另起第二套仓位主链，也不能直接触发换仓。
     """
     from zservices.trading.position_sizing_posterior_service import (

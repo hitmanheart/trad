@@ -3,7 +3,7 @@
 文件名：d1_observation_preflight_service.py
 文件职责：
 - 为 D1 训练提供 observation 级 preflight；
-- 负责选择“多源都齐的最新交易日（latest_complete_trade_date）”；
+- 负责选择"多源都齐的最新交易日（latest_complete_trade_date）"；
 - 若板块资金流 / 筹码特征 / trade_date / ts_code 对齐失败，必须 fail-closed。
 """
 

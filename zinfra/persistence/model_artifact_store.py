@@ -54,7 +54,7 @@ class ModelArtifactStore(IModelArtifactStore):
             return self._persistence
 
         if self._persistence_type in ("auto",):
-            # AUTO 会在 Mongo 不可用时回落到 FS，属于“静默降级”风险；
+            # AUTO 会在 Mongo 不可用时回落到 FS，属于"静默降级"风险；
             # 因此在该适配器里不允许使用 auto。
             raise ValueError(
                 "MODEL_PERSISTENCE_TYPE=auto is not allowed; use filesystem or mongodb explicitly"

@@ -7,7 +7,7 @@
 
 设计约束：
 - 只读检查：不写入 SSOT，不改变任何业务语义。
-- fail-fast：检查不通过就退出非 0，避免“用旧数据静默跑长任务”。
+- fail-fast：检查不通过就退出非 0，避免"用旧数据静默跑长任务"。
 """
 
 from __future__ import annotations

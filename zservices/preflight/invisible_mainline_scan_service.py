@@ -1,7 +1,7 @@
 """
 文件路径: zservices/preflight/invisible_mainline_scan_service.py
 文件名: invisible_mainline_scan_service.py
-主要功能/职责: 只读扫描代码库中可能绕开 scheduler→trading_plan_generation_service 的“隐形主线”入口，生成 facts-only SSOT 报告用于反脑裂与治理。
+主要功能/职责: 只读扫描代码库中可能绕开 scheduler->trading_plan_generation_service 的"隐形主线"入口，生成 facts-only SSOT 报告用于反脑裂与治理。
 """
 
 from __future__ import annotations

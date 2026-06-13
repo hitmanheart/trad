@@ -7,7 +7,7 @@
   - 子模块之间互相依赖导致循环依赖与职责脑裂。
 
 约束（与业务语义无关，仅工程护栏）：
-- 子模块不得在“模块顶层”导入 canonical 模块 `zservices.trading.trading_plan_generation_service`
+- 子模块不得在"模块顶层"导入 canonical 模块 `zservices.trading.trading_plan_generation_service`
   （例外：`if TYPE_CHECKING:` 内的类型提示允许）。
 - 子模块不得使用相对导入（避免 sibling module 的静态绑定与潜在循环依赖）。
 - 子模块不得导入 `zservices.trading.trading_plan_generation_service_modules`（防子模块互相依赖）。

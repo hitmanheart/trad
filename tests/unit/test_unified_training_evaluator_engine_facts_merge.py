@@ -6,7 +6,7 @@
   EvaluationResult.metadata.engine_facts（不覆盖 Convergence-2 最小字段）。
 
 业务语义:
-- engine_facts 是“证据字段”（facts-only），用于解释“为什么慢/是否启用预计算”等，不影响回测交易语义。
+- engine_facts 是"证据字段"（facts-only），用于解释"为什么慢/是否启用预计算"等，不影响回测交易语义。
 """
 
 from __future__ import annotations

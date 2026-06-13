@@ -208,4 +208,4 @@ class IMarketStateProvider(Protocol):
         """
         ...
 
-    # NOTE(SSOT): legacy “concept heat ranking / MarketEnvJudgeBase” 已移除，避免旧口径继续流入新链路。
+    # NOTE(SSOT): legacy "concept heat ranking / MarketEnvJudgeBase" 已移除，避免旧口径继续流入新链路。

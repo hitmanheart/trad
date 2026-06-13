@@ -2,7 +2,7 @@
 文件路径：tests/tools/test_backfill_unified_metadata_ssot_rebuild.py
 文件名：test_backfill_unified_metadata_ssot_rebuild.py
 主要功能/职责：
-- 验证 backfill_unified_metadata_ssot 采用“rebuild-from-scratch”语义：
+- 验证 backfill_unified_metadata_ssot 采用"rebuild-from-scratch"语义：
   - 能修复历史 meta.json 的 storage_mode 错误
   - 能用 raw 事实重建正确 index（例如 margin=date_based -> date_index）
 """

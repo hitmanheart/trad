@@ -3,7 +3,7 @@
 文件名：test_position_sizing_rootcause_report.py
 文件职责：验证 position_sizing_rootcause_report 的契约稳定（facts-only, monitoring-only）：
 - 能从 compare batch + 计划产物生成 rootcause SSOT
-- 输出包含关键数字化解释字段（避免“笼统原因”）
+- 输出包含关键数字化解释字段（避免"笼统原因"）
 """
 
 from __future__ import annotations

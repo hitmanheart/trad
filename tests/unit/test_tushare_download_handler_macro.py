@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_tushare_download_handler_macro.py
 文件名：test_tushare_download_handler_macro.py
-主要功能：验证宏观数据（macro）下载逻辑的“真能力”与落盘契约列结构（不走外网）。
+主要功能：验证宏观数据（macro）下载逻辑的"真能力"与落盘契约列结构（不走外网）。
 """
 
 from __future__ import annotations

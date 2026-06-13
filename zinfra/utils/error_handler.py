@@ -9,7 +9,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any
 
-# share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的“自救式”降级。
+# share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的"自救式"降级。
 from share.exceptions import DataError, ServiceError
 from zinfra.exceptions import CacheError, ConfigurationError, ValidationError
 

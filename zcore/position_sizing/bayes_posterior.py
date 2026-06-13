@@ -2,7 +2,7 @@
 文件路径：zcore/position_sizing/bayes_posterior.py
 文件名：bayes_posterior.py
 文件职责：
-- Phase 1.5：提供“贝叶斯后验（posterior）”的确定性更新与摘要计算（facts-only 上层负责取数）。
+- Phase 1.5：提供"贝叶斯后验（posterior）"的确定性更新与摘要计算（facts-only 上层负责取数）。
 
 设计约束（来自 DESIGN.md / PROJECT_CONTRACTS）：
 - 必须 deterministic（同输入同输出），不得依赖随机数；
@@ -139,7 +139,7 @@ def shrink_factor_from_edge_lcb(*, edge_lcb: float | None, target_edge: float = 
     """
     Map conservative edge estimate into a shrink factor in [0.1, 1.0].
 
-    人话：如果“保守下界”仍然不错，就更敢给仓位；如果下界<=0，就明显收缩仓位防止亏钱。
+    人话：如果"保守下界"仍然不错，就更敢给仓位；如果下界<=0，就明显收缩仓位防止亏钱。
     """
     if edge_lcb is None:
         # Missing evidence -> be conservative but do not kill tradability (A-share 100-lot rounding).
@@ -154,13 +154,13 @@ def shrink_factor_from_edge_lcb(*, edge_lcb: float | None, target_edge: float = 
         # Mildly negative LCB: do NOT punish as harshly as "strongly negative".
         #
         # 人话：LCB 只是在 0 附近小幅为负时，直接一刀切 0.70 会过度保守，容易在趋势行情里少赚。
-        # 这里把 (-target_edge, 0] 平滑映射到 [0.70, 0.85]，让策略“稍微保守”而不是“长期 7 折仓位”。
+        # 这里把 (-target_edge, 0] 平滑映射到 [0.70, 0.85]，让策略"稍微保守"而不是"长期 7 折仓位"。
         x = float(max(0.0, min(1.0, (lcb + float(te)) / float(te))))  # lcb=-te => 0; lcb=0 => 1
         return float(0.70 + 0.15 * x)
     # Positive but below target: apply a *milder* shrink than the "non-positive" case.
     #
     # 人话：不是只要没到 target_edge 就一刀切 0.70，
-    # 而是“稍微保守一点”，避免长期把仓位压太低导致少赚。
+    # 而是"稍微保守一点"，避免长期把仓位压太低导致少赚。
     #
     # Range: [0.85, 1.0] for (0, target_edge); and 1.0 when >= target_edge.
     x = float(max(0.0, min(1.0, float(edge_lcb) / float(te))))
@@ -181,7 +181,7 @@ def scale_factor_from_edge_lcb(
     - boost part (optional): when evidence is *strongly* positive, allow a tiny boost (>1.0),
       still capped by kelly_cap in the consumer.
 
-    人话：证据很差就少买（防亏）；证据非常强时可以“稍微多买一点”，争取更赚钱，但幅度要小且有上限。
+    人话：证据很差就少买（防亏）；证据非常强时可以"稍微多买一点"，争取更赚钱，但幅度要小且有上限。
     """
     base = float(shrink_factor_from_edge_lcb(edge_lcb=edge_lcb, target_edge=target_edge))
     if edge_lcb is None:

@@ -3,7 +3,7 @@
 负责创建、配置和管理符合治理标准的服务。
 继承BaseFactory提供标准的工厂模式。
 说明：该模块属于 zcore.rules.governance 的历史实现，当前仅保留最小可用形态。
-为避免与 share.di 的“全局注册表”耦合（share.di 逐步退役中），这里使用本地内存注册表。
+为避免与 share.di 的"全局注册表"耦合（share.di 逐步退役中），这里使用本地内存注册表。
 """
 
 from datetime import datetime

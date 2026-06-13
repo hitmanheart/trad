@@ -4,7 +4,7 @@
 文件职责：
 - 统一提炼正式赚钱证据摘要，供 cloud_review / rl_attribution 等只读分析链复用；
 - 只读复用 `trading_plan_offline_eval_last.json` 与 `promotion_evidence_last.json`，不复制大报告正文；
-- 保证“正式赚钱证据摘要”口径集中维护，避免后续多处各写一份慢慢分家。
+- 保证"正式赚钱证据摘要"口径集中维护，避免后续多处各写一份慢慢分家。
 """
 
 from __future__ import annotations

@@ -229,7 +229,7 @@ class AppConfig:
         """确保编排层已初始化（当前阶段：不再注册历史的 None 全局占位符）。"""
         # 历史上 zinfra.persistence.orchestration_globals 提供了 data_orchestrator /
         # data_service_registry / data_service_coordinator 的全局占位符，但它们实际为 None，
-        # 且仓库内没有消费者依赖它们提供业务能力（只会造成“看起来有服务，实际上没有”的误导）。
+        # 且仓库内没有消费者依赖它们提供业务能力（只会造成"看起来有服务，实际上没有"的误导）。
         # 因此这里改为 no-op，保留方法以兼容初始化流程与调用点。
         logger.debug("编排层初始化：skipped（legacy global placeholders removed）")
 

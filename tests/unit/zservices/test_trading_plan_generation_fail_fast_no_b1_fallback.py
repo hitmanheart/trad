@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/test_trading_plan_generation_fail_fast_no_b1_fallback.py
 文件名：test_trading_plan_generation_fail_fast_no_b1_fallback.py
 主要功能/职责：回归测试 - C1 fail-fast：当无法从本地 SSOT（snapshot + local OHLCV）导出信号时，
-不得退化为“候选分数 => 可交易 signals/orders”，必须输出 no_signals 并记录诊断。
+不得退化为"候选分数 => 可交易 signals/orders"，必须输出 no_signals 并记录诊断。
 """
 
 from __future__ import annotations

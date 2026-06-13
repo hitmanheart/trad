@@ -1,7 +1,7 @@
 """
 文件路径：tests/zservices/jobs/test_scheduler_signal_export.py
 文件名：test_scheduler_signal_export.py
-主要职责：验证 daily_workflow 的 SIGNAL_GENERATION 只做“基于已落盘计划的信号导出”，不再由 UI/选股结果自造交易语义。
+主要职责：验证 daily_workflow 的 SIGNAL_GENERATION 只做"基于已落盘计划的信号导出"，不再由 UI/选股结果自造交易语义。
 """
 
 from __future__ import annotations

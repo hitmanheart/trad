@@ -123,7 +123,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
         # 性能基线
         self._performance_baseline: PerformanceMetrics | None = None
-        # 记录指标采集覆盖率，避免“随机/模拟”指标污染 UI/诊断证据链路。
+        # 记录指标采集覆盖率，避免"随机/模拟"指标污染 UI/诊断证据链路。
         # 约束：缺失指标必须显式记录（metadata），而不是伪造看起来像真的数值。
         self._performance_baseline_meta: dict[str, Any] = {}
         self._last_metrics_sources: dict[str, str] = {}
@@ -483,7 +483,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
     def _get_current_performance_metrics(self) -> PerformanceMetrics:
         """获取当前性能指标"""
-        # 设计原则：只能返回“可证据化”的真实指标；禁止 random/uniform 这类模拟数据。
+        # 设计原则：只能返回"可证据化"的真实指标；禁止 random/uniform 这类模拟数据。
         # 非关键指标（如 UI 渲染耗时/吞吐/错误率等）如果尚未接入真实观测，则保持 0.0
         # 并在 report.metadata 中显式记录缺失项，避免误导。
         sources: dict[str, str] = {}
@@ -502,7 +502,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             missing.extend(["cpu_usage", "memory_usage"])
             if not self._metrics_warning_emitted:
-                # 只提示一次，避免刷屏；同时确保不会用模拟指标“冒充真实能力”。
+                # 只提示一次，避免刷屏；同时确保不会用模拟指标"冒充真实能力"。
                 self.logger.warning(f"性能指标采集不可用（psutil/系统权限等原因）: {e!s}")
                 self._metrics_warning_emitted = True
 

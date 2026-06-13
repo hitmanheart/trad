@@ -1,7 +1,7 @@
 """
 文件路径: tests/unit/zservices/test_offline_eval_execution_diagnostics_orders.py
 文件名: test_offline_eval_execution_diagnostics_orders.py
-主要功能/职责: 验证离线评估 execution_diagnostics 能从 order_history/trade_history 汇总“成交失败原因/成本/可交易性”事实字段（facts-only）。
+主要功能/职责: 验证离线评估 execution_diagnostics 能从 order_history/trade_history 汇总"成交失败原因/成本/可交易性"事实字段（facts-only）。
 """
 
 from __future__ import annotations

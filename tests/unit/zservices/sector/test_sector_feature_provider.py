@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/sector/test_sector_feature_provider.py
 文件职责：
 - 单测：SectorFeatureProvider 能从 UDM 的 ths_member + ths_daily 推导出股票的板块聚合特征；
-- 约束：只测“计算口径”，不依赖真实落盘文件。
+- 约束：只测"计算口径"，不依赖真实落盘文件。
 """
 
 from __future__ import annotations
@@ -118,10 +118,10 @@ class _FakeUdm:
 
 
 class _FakeUdmMemberFallback:
-    """模拟真实环境：只有“最新 member 快照”可用，按 date_upper 取不到 <= 日期的版本。"""
+    """模拟真实环境：只有"最新 member 快照"可用，按 date_upper 取不到 <= 日期的版本。"""
 
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:  # noqa: ANN001
-        # date != None 时模拟“找不到 <=date 的快照”
+        # date != None 时模拟"找不到 <=date 的快照"
         if date is not None:
             return pd.DataFrame()
         return pd.DataFrame(

@@ -1,7 +1,7 @@
 """
 文件路径: zinfra/persistence/stock_pool_cache.py
 文件名: stock_pool_cache.py
-主要功能/职责: 为 DataBaselineService 提供轻量“股票池缓存”（进程内内存）。
+主要功能/职责: 为 DataBaselineService 提供轻量"股票池缓存"（进程内内存）。
 说明:
 - 目前只缓存 DataFrame 快照，不做落盘（避免引入运行期产物）
 - 仅用于减少重复拉取/重复解析成本，不引入业务规则

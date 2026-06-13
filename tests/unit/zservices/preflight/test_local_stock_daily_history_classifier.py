@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/preflight/test_local_stock_daily_history_classifier.py
 文件名：test_local_stock_daily_history_classifier.py
 文件职责：
-- 验证“短历史新股过滤”所依赖的 facts-only 分类器：
+- 验证"短历史新股过滤"所依赖的 facts-only 分类器：
   `classify_symbols_by_local_stock_daily_history_window` 的语义稳定、可解释、且不触发下载。
 """
 

@@ -117,7 +117,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
     def _save_compressed_model(self, model: Any, model_path: Path) -> None:
         """保存压缩模型"""
-        # stable-baselines3 的模型序列化是“原生 .zip”，强行 pickle 会导致加载失败。
+        # stable-baselines3 的模型序列化是"原生 .zip"，强行 pickle 会导致加载失败。
         # 因此对 SB3 模型：直接保存其原生 zip 到目标路径（不再二次压缩）。
         try:
             from stable_baselines3.common.base_class import BaseAlgorithm

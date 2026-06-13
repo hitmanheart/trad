@@ -81,7 +81,7 @@ class SystemIntrospector:
             }
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            # 约束：内省/工具类接口不得返回演示/硬编码的“看起来合理”的数据，避免误导。
+            # 约束：内省/工具类接口不得返回演示/硬编码的"看起来合理"的数据，避免误导。
             logger.warning(f"无法从AI角色注册中心获取角色信息: {e}")
             return {
                 "ai_roles": [],

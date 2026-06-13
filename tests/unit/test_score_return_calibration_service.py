@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_score_return_calibration_service.py
 文件名：test_score_return_calibration_service.py
-文件职责：Score→Return 校准服务的轻量单测（不依赖真实行情 CSV）。
+文件职责：Score->Return 校准服务的轻量单测（不依赖真实行情 CSV）。
 """
 
 from __future__ import annotations

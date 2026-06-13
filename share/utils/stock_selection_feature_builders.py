@@ -2,7 +2,7 @@
 文件路径：share/utils/stock_selection_feature_builders.py
 文件名：stock_selection_feature_builders.py
 文件职责：
-- 中性命名正式实现入口：为“截面选股（含 LGBMRanker）”提供当前正式特征构建函数；
+- 中性命名正式实现入口：为"截面选股（含 LGBMRanker）"提供当前正式特征构建函数；
 - 当前正式特征集版本由 `share/contracts/model_version_contracts.py` 中
   `STOCK_SELECTION_LGBM_FEATURE_SET_VERSION=stock_selection_features_v11_1_energy_profile_trader_specific` 定义；
 - 只基于已有 SSOT 行情字段（OHLCV），不引入外部数据源，不做假数据兜底；
@@ -210,7 +210,7 @@ def build_stock_selection_features_v3(
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
 ) -> dict[str, float] | None:
-    """v3 特征：在 v2 量价/波动特征基础上，追加“估值/市值 + 行业 + 融资情绪”。
+    """v3 特征：在 v2 量价/波动特征基础上，追加"估值/市值 + 行业 + 融资情绪"。
 
     设计约束（SSOT / 防脑裂）：
     - 仍以 v2 的 OHLCV 事实为基础（缺关键行情字段仍返回 None）。
@@ -291,7 +291,7 @@ def build_stock_selection_features_v4(
     # A4: 财务指标 PIT（fina_indicator 的 as-of 对齐行）
     fina_indicator_row: dict[str, Any] | None = None,
 ) -> dict[str, float] | None:
-    """v4 特征：在 v3 基础上追加“财务指标（季报，PIT 对齐）”。
+    """v4 特征：在 v3 基础上追加"财务指标（季报，PIT 对齐）"。
 
     设计约束：
     - PIT 对齐必须由上游保证（ann_date <= as_of_date），本函数只做数值落盘；
