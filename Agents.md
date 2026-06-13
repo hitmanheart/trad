@@ -587,6 +587,7 @@ AI 在写代码或改文档前，必须先判断任务级别。
 
 ### 14.1A 类型治理补充
 
+- 新写或修改生产 Python 代码时，默认避免继续引入 `print`、生产 `assert`、`logging f-string`；类型类问题先按真实契约收窄，不能为了消除告警扭曲业务语义。
 - 新写或修改 Python 时，禁止在 `.get()`、JSON / dict 读取、可空返回值后直接链式取属性或索引；必须先收窄为明确类型，或给默认空 `dict` / `list`。
 - `arg-type`、`name-defined`、`attr-defined`、`index` 不得用 `Any` 或 ignore 掩盖；优先修导入、字段名、`TypedDict` / dataclass 契约、索引前类型判断。
 - 为通过 mypy 不得改变业务语义；若需要改真实契约，先暂停说明影响面。
