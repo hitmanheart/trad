@@ -30,10 +30,10 @@ class BacktestConfigLoader:
         if config_path is None:
             self.logger.info("Using default configuration")
         else:
-            self.logger.info(f"Loading configuration: {config_path}")
+            self.logger.info("Loading configuration: %s", config_path)
 
         if config_path is not None and not os.path.exists(config_path):
-            self.logger.error(f"Configuration file does not exist: {config_path}")
+            self.logger.error("Configuration file does not exist: %s", config_path)
             return None
 
         try:
@@ -44,7 +44,7 @@ class BacktestConfigLoader:
                 # Handle the case when config_path is None
                 return None
         except (OSError, json.JSONDecodeError) as e:
-            self.logger.error(f"Failed to load configuration file: {e}")
+            self.logger.error("Failed to load configuration file: %s", e)
             return None
 
         # Validate configuration
@@ -83,7 +83,7 @@ class BacktestConfigLoader:
         required_fields = ["start_date", "end_date", "initial_capital"]
         for field in required_fields:
             if field not in backtest_config:
-                self.logger.error(f"Backtest configuration missing required field: {field}")
+                self.logger.error("Backtest configuration missing required field: %s", field)
                 return False
 
         # Validate date format
@@ -127,10 +127,10 @@ class BacktestConfigLoader:
         try:
             with open(output_path, "w") as f:
                 json.dump(config, f, ensure_ascii=False, indent=4)
-            self.logger.info(f"Configuration saved to: {output_path}")
+            self.logger.info("Configuration saved to: %s", output_path)
             return True
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"Failed to save configuration: {e}")
+            self.logger.error("Failed to save configuration: %s", e)
             return False
 
     def create_custom_config(self, base_config_path=None, **kwargs):

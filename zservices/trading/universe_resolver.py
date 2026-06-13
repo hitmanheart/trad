@@ -127,14 +127,14 @@ class UniverseResolver:
                     )
                     stock_assets.append(asset)
                 except (AttributeError, KeyError, TypeError, ValueError) as e:
-                    logger.warning(f"解析股票信息失败: {e}")
+                    logger.warning("解析股票信息失败: %s", e)
                     continue
 
-            logger.info(f"获取全市场A股: {len(stock_assets)}只")
+            logger.info("获取全市场A股: %s只", len(stock_assets))
             return stock_assets
 
         except (AttributeError, RuntimeError, TypeError, ValueError) as e:
-            logger.error(f"获取全市场A股列表失败: {e}", exc_info=True)
+            logger.error("获取全市场A股列表失败: %s", e, exc_info=True)
             return []
 
     def get_major_indices(self) -> list[AssetInfo]:
@@ -151,10 +151,10 @@ class UniverseResolver:
                 )
                 indices.append(asset)
 
-            logger.info(f"获取大盘指数: {len(indices)}个")
+            logger.info("获取大盘指数: %s个", len(indices))
             return indices
         except (KeyError, TypeError, ValueError) as e:
-            logger.error(f"获取大盘指数失败: {e}", exc_info=True)
+            logger.error("获取大盘指数失败: %s", e, exc_info=True)
             return []
 
     def get_symbols_by_type(self, asset_type: AssetType) -> list[str]:
@@ -249,7 +249,7 @@ class UniverseResolver:
             logger.info("股票池管理器初始化成功")
 
         except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as e:
-            logger.error(f"初始化股票池管理器失败: {e}", exc_info=True)
+            logger.error("初始化股票池管理器失败: %s", e, exc_info=True)
             self.stock_pool_manager = None
 
 

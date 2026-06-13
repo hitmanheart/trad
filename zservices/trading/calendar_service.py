@@ -83,7 +83,7 @@ class TradingCalendarService:
         """获取交易日历查询结果（带来源信息）。"""
         try:
             if not self._validate_date_range(start_date, end_date):
-                logger.warning(f"日期范围无效: {start_date} ~ {end_date}")
+                logger.warning("日期范围无效: %s ~ %s", start_date, end_date)
                 return TradingDaysResult(
                     trading_days=[],
                     source=CalendarSource.LOCAL_FILE,
@@ -94,7 +94,7 @@ class TradingCalendarService:
             cache_key = f"{start_date}_{end_date}"
 
             if not force_refresh and cache_key in self._memory_cache:
-                logger.debug(f"命中缓存: {cache_key}")
+                logger.debug("命中缓存: %s", cache_key)
                 return TradingDaysResult(
                     trading_days=self._memory_cache[cache_key],
                     source=CalendarSource.LOCAL_CACHE,
@@ -120,7 +120,7 @@ class TradingCalendarService:
             )
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"获取交易日历失败: {e}", exc_info=True)
+            logger.error("获取交易日历失败: %s", e, exc_info=True)
             return TradingDaysResult(
                 trading_days=[],
                 source=CalendarSource.LOCAL_FILE,
@@ -138,7 +138,7 @@ class TradingCalendarService:
             trading_days = self.get_trading_dates(check_date, check_date)
             return check_date in trading_days
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"检查交易日失败: {e}")
+            logger.error("检查交易日失败: %s", e)
             return False
 
     def clear_cache(self) -> bool:
@@ -148,7 +148,7 @@ class TradingCalendarService:
             logger.info("缓存清理完成")
             return True
         except (RuntimeError, AttributeError) as e:
-            logger.error(f"清理缓存失败: {e}")
+            logger.error("清理缓存失败: %s", e)
             return False
 
     # ==================== 私有方法 ====================
@@ -188,14 +188,14 @@ class TradingCalendarService:
                         formatted_day = pd.to_datetime(day).strftime("%Y-%m-%d")
                         formatted_days.append(formatted_day)
                     except (TypeError, ValueError) as e:
-                        logger.warning(f"日期格式转换失败: {day}, 错误: {e}")
+                        logger.warning("日期格式转换失败: %s, 错误: %s", day, e)
                         continue
 
                 return formatted_days
 
             return None
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.warning(f"从Tushare获取交易日失败: {e}")
+            logger.warning("从Tushare获取交易日失败: %s", e)
             return None
 
     def _get_from_local_file(self, start_date: str, end_date: str) -> list[str] | None:
@@ -262,7 +262,7 @@ class TradingCalendarService:
                 logger.warning("未配置Tushare token")
                 self._tushare_pro = None
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"Tushare初始化失败: {e}")
+            logger.warning("Tushare初始化失败: %s", e)
             self._tushare_pro = None
 
 

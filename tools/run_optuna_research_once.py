@@ -88,6 +88,11 @@ _FORMAL_GATE_MARGIN_V3_RECENT_SHORTFALL_PENALTY_SCALE = 700.0
 _FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR = -0.02
 _FORMAL_GATE_MARGIN_V3_AFTER_FEE_PENALTY_SCALE = 90.0
 _FORMAL_GATE_MARGIN_V3_NEGATIVE_RAR_PENALTY_SCALE = 5.0
+_FORMAL_MONEY_PRIMARY_AFTER_FEE_WEIGHT = 100.0
+_FORMAL_MONEY_PRIMARY_RECENT_AFTER_FEE_WEIGHT = 30.0
+_FORMAL_MONEY_PRIMARY_ROLL20_WEIGHT = 20.0
+_FORMAL_MONEY_PRIMARY_RAR_WEIGHT = 2.0
+_FORMAL_MONEY_PRIMARY_DRAWDOWN_WEIGHT = 15.0
 _FORMAL_QUALITY_GUARD_ROLL20_FLOOR = 0.005
 _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR = 0.35
 _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING = 0.70
@@ -813,7 +818,8 @@ def _resolve_formal_after_fee_hard_prune(
         or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
     )
     if (
-        normalized_objective_mode != "formal_gate_margin_hold_quality_v3"
+        normalized_objective_mode
+        not in {"formal_gate_margin_hold_quality_v3", "formal_money_primary_v1"}
         or normalized_secondary_mode != "formal_quality_guard_v2"
     ):
         return {}
@@ -1133,6 +1139,70 @@ def _extract_objective_snapshot(
         )
         if not isinstance(objective_value, (int, float)):
             raise RuntimeError("formal_delta_anchor_missing")
+    elif normalized_mode == "formal_money_primary_v1":
+        profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
+        recent_profitability_after_fee = _safe_float_or_none(
+            challenger_summary.get("recent_profitability_after_fee")
+        )
+        rolling_20d_profitability_after_fee = _safe_float_or_none(
+            quality_metrics.get("rolling_20d_profitability_after_fee")
+        )
+        risk_adjusted_return = _safe_float_or_none(quality_metrics.get("risk_adjusted_return"))
+        max_drawdown = _safe_float_or_none(challenger_summary.get("max_drawdown_mean"))
+        friction_penalty, friction_components = _compute_execution_friction_penalty(
+            dict(eval_metrics),
+            fill_ratio_floor=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_FLOOR),
+            fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_FILL_RATIO_PENALTY_SCALE),
+            blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_BLOCKED_RATIO_PENALTY_SCALE),
+            partial_fill_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_PARTIAL_FILL_RATIO_PENALTY_SCALE),
+            lot_blocked_ratio_penalty_scale=float(_FORMAL_GATE_MARGIN_V3_LOT_BLOCKED_RATIO_PENALTY_SCALE),
+        )
+        if profitability_after_fee is None:
+            raise RuntimeError("formal_money_primary_after_fee_missing")
+        objective_value = float(profitability_after_fee) * _FORMAL_MONEY_PRIMARY_AFTER_FEE_WEIGHT
+        recent_component = (
+            float(recent_profitability_after_fee) * _FORMAL_MONEY_PRIMARY_RECENT_AFTER_FEE_WEIGHT
+            if recent_profitability_after_fee is not None
+            else 0.0
+        )
+        roll20_component = (
+            float(rolling_20d_profitability_after_fee) * _FORMAL_MONEY_PRIMARY_ROLL20_WEIGHT
+            if rolling_20d_profitability_after_fee is not None
+            else 0.0
+        )
+        rar_component = (
+            min(float(risk_adjusted_return), 3.0) * _FORMAL_MONEY_PRIMARY_RAR_WEIGHT
+            if risk_adjusted_return is not None
+            else 0.0
+        )
+        drawdown_component = (
+            float(max_drawdown) * _FORMAL_MONEY_PRIMARY_DRAWDOWN_WEIGHT
+            if max_drawdown is not None
+            else 0.0
+        )
+        objective_value += recent_component
+        objective_value += roll20_component
+        objective_value += rar_component
+        objective_value += drawdown_component
+        objective_value -= float(friction_penalty)
+        objective_source = (
+            "profitability_after_fee_primary_with_recent_roll20_rar_drawdown_and_execution_penalty"
+        )
+        objective_components = {
+            "profitability_after_fee": profitability_after_fee,
+            "profitability_after_fee_component": float(profitability_after_fee)
+            * _FORMAL_MONEY_PRIMARY_AFTER_FEE_WEIGHT,
+            "recent_profitability_after_fee": recent_profitability_after_fee,
+            "recent_component": float(recent_component),
+            "rolling_20d_profitability_after_fee": rolling_20d_profitability_after_fee,
+            "roll20_component": float(roll20_component),
+            "risk_adjusted_return": risk_adjusted_return,
+            "rar_component": float(rar_component),
+            "max_drawdown": max_drawdown,
+            "drawdown_component": float(drawdown_component),
+            "execution_friction": dict(friction_components),
+            "execution_friction_penalty": float(friction_penalty),
+        }
     elif normalized_mode in {
         "formal_gate_margin_v1",
         "formal_gate_margin_hold_v1",
@@ -1850,7 +1920,8 @@ def main() -> int:
             "model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 "
             "holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的"
             "绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / "
-            "lot_size_blocked 前置进执行摩擦排序"
+            "lot_size_blocked 前置进执行摩擦排序；formal_money_primary_v1 会先按真钱 after-fee "
+            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助"
         ),
     )
     parser.add_argument(

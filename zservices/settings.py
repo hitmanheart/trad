@@ -68,7 +68,7 @@ def _load_settings() -> UnifiedSettings:
     try:
         return UnifiedSettings(**cfg_dict)
     except (ValidationError, TypeError) as e:
-        _logger.warning(f"配置校验失败, 将使用回退机制: {e}")
+        _logger.warning("配置校验失败, 将使用回退机制: %s", e)
         # 兜底: 将关键字段补齐后再尝试一次, 最大限度保证运行不中断
         fallback_data = {
             "log_level": cfg_dict.get("log_level", "INFO") if cfg_dict else "INFO",
