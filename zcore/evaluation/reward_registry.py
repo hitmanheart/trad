@@ -67,8 +67,10 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
                 self._trader_type_index[trader_type].add(config.name)
 
         logger.info(
-            f"Registered reward function: {config.name} "
-            f"(type: {function.get_type()}, weight: {config.weight})",
+            "Registered reward function: %s (type: %s, weight: %s)",
+            config.name,
+            function.get_type(),
+            config.weight,
         )
 
     def unregister(self, name: str) -> bool:
@@ -84,7 +86,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
         del self._functions[name]
         del self._configs[name]
 
-        logger.info(f"Unregistered reward function: {name}")
+        logger.info("Unregistered reward function: %s", name)
         return True
 
     def get_function(self, name: str) -> IRewardFunction | None:
@@ -153,7 +155,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
                 results[function.get_name()] = result
 
             except REWARD_REGISTRY_CALCULATION_EXCEPTIONS as e:
-                logger.error(f"Error calculating reward for {function.get_name()}: {e}")
+                logger.error("Error calculating reward for %s: %s", function.get_name(), e)
                 # 创建错误结果
                 results[function.get_name()] = RewardResult(
                     value=0.0,
@@ -191,15 +193,15 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
                 old_weight = self._configs[name].weight
                 self._configs[name].weight = new_weight
 
-                logger.info(f"Updated weight for {name}: {old_weight} -> {new_weight}")
+                logger.info("Updated weight for %s: %s -> %s", name, old_weight, new_weight)
             else:
-                logger.warning(f"Function {name} not found for weight update")
+                logger.warning("Function %s not found for weight update", name)
 
     def enable_function(self, name: str) -> bool:
         """启用奖励函数"""
         if name in self._configs:
             self._configs[name].enabled = True
-            logger.info(f"Enabled reward function: {name}")
+            logger.info("Enabled reward function: %s", name)
             return True
         return False
 
@@ -207,7 +209,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
         """禁用奖励函数"""
         if name in self._configs:
             self._configs[name].enabled = False
-            logger.info(f"Disabled reward function: {name}")
+            logger.info("Disabled reward function: %s", name)
             return True
         return False
 

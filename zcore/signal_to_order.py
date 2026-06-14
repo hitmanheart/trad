@@ -81,23 +81,23 @@ class SignalConverter:
             try:
                 return int(portfolio.get_total_position(symbol) or 0)
             except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                logging.debug(f"Probing portfolio.get_total_position for {symbol} failed: {e}")
+                logging.debug("Probing portfolio.get_total_position for %s failed: %s", symbol, e)
         if hasattr(portfolio, "get_position"):
             try:
                 return int(portfolio.get_position(symbol) or 0)
             except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                logging.debug(f"Probing portfolio.get_position for {symbol} failed: {e}")
+                logging.debug("Probing portfolio.get_position for %s failed: %s", symbol, e)
         # 兜底从 positions 聚合
         lots = None
         try:
             lots = getattr(portfolio, "positions", {}).get(symbol, [])
         except (AttributeError, TypeError) as e:
-            logging.warning(f"Could not get lots for {symbol} from portfolio.positions: {e}")
+            logging.warning("Could not get lots for %s from portfolio.positions: %s", symbol, e)
             lots = []
         try:
             return int(sum(getattr(lot, "quantity", 0) for lot in lots))
         except (AttributeError, TypeError, ValueError, OverflowError) as e:
-            logging.exception(f"Could not sum quantity from lots for {symbol}: {e}")
+            logging.exception("Could not sum quantity from lots for %s: %s", symbol, e)
             return 0
         return 0
 
@@ -108,12 +108,12 @@ class SignalConverter:
             try:
                 return float(portfolio.get_available_cash() or 0.0)
             except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                logging.debug(f"Probing portfolio.get_available_cash failed: {e}")
+                logging.debug("Probing portfolio.get_available_cash failed: %s", e)
         if hasattr(portfolio, "get_cash"):
             try:
                 return float(portfolio.get_cash() or 0.0)
             except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                logging.debug(f"Probing portfolio.get_cash failed: {e}")
+                logging.debug("Probing portfolio.get_cash failed: %s", e)
 
         # 其次尝试属性, 优先 current_cash
         for attr in ["current_cash", "cash"]:
@@ -122,7 +122,7 @@ class SignalConverter:
                     value = getattr(portfolio, attr)
                     return float(value or 0.0)
                 except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                    logging.warning(f"Could not get cash from portfolio.{attr} attribute: {e}")
+                    logging.warning("Could not get cash from portfolio.%s attribute: %s", attr, e)
 
         return 0.0
 
@@ -141,7 +141,7 @@ class SignalConverter:
                 if v > 0:
                     return v
             except (AttributeError, TypeError, ValueError, OverflowError) as e:
-                logging.debug(f"Probing portfolio.get_decision_value failed: {e}")
+                logging.debug("Probing portfolio.get_decision_value failed: %s", e)
 
         cash = self._get_available_cash(portfolio)
         holdings_value = 0.0

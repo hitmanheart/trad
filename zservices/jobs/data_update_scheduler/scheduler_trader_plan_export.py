@@ -43,6 +43,13 @@ TRADER_PLAN_EXPORT_TASK_EXCEPTIONS = (
 )
 
 
+def _execute_signal_generation(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+    execute = getattr(scheduler, "execute_signal_generation", None)
+    if callable(execute):
+        return bool(execute(task, trace_id))
+    return bool(scheduler._execute_signal_generation(task, trace_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
 def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
 
@@ -363,7 +370,11 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
                     "request_source": str(task.metadata.get("request_source") or ""),
                 },
             )
-            signal_ok = bool(scheduler._execute_signal_generation(signal_task, f"{trace_id}_distribution_t_track_signal"))
+            signal_ok = _execute_signal_generation(
+                scheduler,
+                signal_task,
+                f"{trace_id}_distribution_t_track_signal",
+            )
             signal_meta = signal_task.metadata.get("signal_generation")
             refresh_meta["daily_signals_refresh"] = {
                 "ok": signal_ok,

@@ -234,7 +234,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         return self._is_any_download_running()
 
     def _refresh_download_caches(self) -> dict[str, Any]:  # type: ignore[override]
-        results = DownloadMixin._refresh_download_caches(self)
+        results = DownloadMixin._refresh_download_caches(self)  # noqa: SLF001
         success_count = sum(1 for x in results if x)
         error_count = sum(1 for x in results if not x)
         return {"success_count": success_count, "error_count": error_count, "errors": []}

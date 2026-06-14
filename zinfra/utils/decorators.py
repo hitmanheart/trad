@@ -350,7 +350,7 @@ def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Call
                 # stdout 输出（测试会捕获并断言包含函数名）
                 sys.stdout.write(f"{target.__name__} 执行时间: {execution_time:.4f} 秒\n")
                 # 同时保留 logger 行为
-                log_method = getattr(_default_decorator_utils._logger, log_level.lower(), None)
+                log_method = getattr(logging.getLogger(__name__), log_level.lower(), None)
                 if callable(log_method):
                     log_method("函数 %s 执行时间: %.4f 秒", target.__name__, execution_time)
 

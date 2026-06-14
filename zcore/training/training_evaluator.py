@@ -184,7 +184,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             else:
                 metric_names.append(metric)
 
-        self._logger.info(f"开始评估模型: {model_id}, 指标: {metric_names}")
+        self._logger.info("开始评估模型: %s, 指标: %s", model_id, metric_names)
 
         try:
             # 获取模型预测
@@ -197,7 +197,7 @@ class TrainingEvaluator(UnifiedBaseManager):
                     score = self._calculate_metric(metric_name, test_labels, predictions)
                     calculated_metrics[metric_name] = score
                 except TRAINING_EVALUATOR_METRIC_EXCEPTIONS as e:
-                    self._logger.warning(f"计算指标 {metric_name} 失败: {e}")
+                    self._logger.warning("计算指标 %s 失败: %s", metric_name, e)
                     calculated_metrics[metric_name] = None
 
             # 创建评估结果
@@ -239,11 +239,11 @@ class TrainingEvaluator(UnifiedBaseManager):
                 "missing_fields": list((fitness.breakdown or {}).get("missing_fields", [])),
             }
 
-            self._logger.info(f"模型评估完成: {model_id}, 综合得分: {overall_score:.4f}")
+            self._logger.info("模型评估完成: %s, 综合得分: %.4f", model_id, overall_score)
             return evaluation_result
 
         except TRAINING_EVALUATOR_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"模型评估失败 {model_id}: {e}")
+            self._logger.error("模型评估失败 %s: %s", model_id, e)
             raise
 
     def _calculate_metric(self, metric_name: str, y_true: Any, y_pred: Any) -> float:
@@ -503,13 +503,13 @@ class TrainingEvaluator(UnifiedBaseManager):
             count = len(self._evaluation_history)
             self._evaluation_history.clear()
             self._model_rankings.clear()
-            self._logger.info(f"清理了所有评估历史: {count} 条记录")
+            self._logger.info("清理了所有评估历史: %s 条记录", count)
             return count
         original_count = len(self._evaluation_history)
         self._evaluation_history = [r for r in self._evaluation_history if r.model_id != model_id]
         self._model_rankings.pop(model_id, None)
         cleared_count = original_count - len(self._evaluation_history)
-        self._logger.info(f"清理了模型 {model_id} 的评估历史: {cleared_count} 条记录")
+        self._logger.info("清理了模型 %s 的评估历史: %s 条记录", model_id, cleared_count)
         return cleared_count
 
     def _get_default_config(self) -> dict[str, Any]:
@@ -562,19 +562,19 @@ class TrainingEvaluator(UnifiedBaseManager):
         # 更新评估配置
         if "default_metrics" in config_updates:
             self._default_metrics = config_updates["default_metrics"]
-            self._logger.info(f"更新默认评估指标: {self._default_metrics}")
+            self._logger.info("更新默认评估指标: %s", self._default_metrics)
 
         if "evaluation_threshold" in config_updates:
             self._evaluation_threshold = config_updates["evaluation_threshold"]
-            self._logger.info(f"更新评估阈值: {self._evaluation_threshold}")
+            self._logger.info("更新评估阈值: %s", self._evaluation_threshold)
 
         if "enable_cross_validation" in config_updates:
             self._enable_cross_validation = config_updates["enable_cross_validation"]
-            self._logger.info(f"更新交叉验证设置: {self._enable_cross_validation}")
+            self._logger.info("更新交叉验证设置: %s", self._enable_cross_validation)
 
         if "cv_folds" in config_updates:
             self._cv_folds = config_updates["cv_folds"]
-            self._logger.info(f"更新交叉验证折数: {self._cv_folds}")
+            self._logger.info("更新交叉验证折数: %s", self._cv_folds)
 
     def _perform_health_check(self) -> dict[str, Any]:
         """执行子类特定的健康检查

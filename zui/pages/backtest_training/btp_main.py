@@ -88,7 +88,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
             self._render_results_display()
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染回测训练页面失败: {e}")
+            self.logger.error("渲染回测训练页面失败: %s", e)
             st.error(f"渲染失败: {e!s}")
 
     def _render_results_display(self) -> None:
@@ -127,10 +127,10 @@ class BacktestTrainingPage(UnifiedBaseManager):
         """Save strategy configuration"""
         try:
             st.success("✅ 策略配置保存成功")
-            self.logger.info(f"保存策略配置: {config}")
+            self.logger.info("保存策略配置: %s", config)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"保存配置失败: {e!s}")
-            self.logger.error(f"保存策略配置失败: {e}")
+            self.logger.error("保存策略配置失败: %s", e)
 
     def _handle_action(
         self,
@@ -149,7 +149,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
             self.logger.info(log_message)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"{action_name}失败: {e!s}")
-            self.logger.error(f"{action_name}失败: {e}")
+            self.logger.error("%s失败: %s", action_name, e)
 
     def _start_backtest(self) -> None:
         """Start backtest"""

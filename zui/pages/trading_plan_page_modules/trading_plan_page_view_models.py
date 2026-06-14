@@ -10,6 +10,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
+    _local_market_data_preflight_display_from_diagnostics,
+    _market_env_display_from_diagnostics,
+    _trading_policy_display_from_diagnostics,
+)
+from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
+    _humanize_override_reason_counts,
+)
+from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
+    _load_review_memory_snapshot,
+    _load_strategy_quality_snapshot,
+)
+
 
 def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, Any]:
     """从正式落盘计划里提取可展示的账户事实。"""
@@ -70,17 +83,9 @@ def _build_view_plan_from_raw_plan(
     plan_path: str | None,
 ) -> dict[str, Any]:
     """将 production 落盘计划（正式入口或历史兼容文件）包装成 UI 展示模型。"""
-    # runtime-bind：避免子模块之间互相依赖（internal-only 边界），并保持入口在 trading_plan_page.py
     import zui.pages.trading_plan_page as svc
 
-    _market_env_display_from_diagnostics = svc._market_env_display_from_diagnostics
-    _trading_policy_display_from_diagnostics = svc._trading_policy_display_from_diagnostics
-    _local_market_data_preflight_display_from_diagnostics = (
-        svc._local_market_data_preflight_display_from_diagnostics
-    )
-    _load_review_memory_snapshot = svc._load_review_memory_snapshot
-    _load_strategy_quality_snapshot = svc._load_strategy_quality_snapshot
-    _resolve_next_trading_day_for_display = svc._resolve_next_trading_day_for_display
+    _resolve_next_trading_day_for_display = svc._resolve_next_trading_day_for_display  # noqa: SLF001
 
     diagnostics = raw_plan.get("diagnostics") if isinstance(raw_plan.get("diagnostics"), dict) else {}
     plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
@@ -131,8 +136,6 @@ def _to_float(value: Any) -> float | None:
 
 def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
     """构造交易计划页“两层计划”只读对照视图。"""
-    import zui.pages.trading_plan_page as svc
-
     signals = full_plan.get("signals") if isinstance(full_plan.get("signals"), list) else []
     trading_plan = full_plan.get("trading_plan") if isinstance(full_plan.get("trading_plan"), dict) else {}
     portfolio = full_plan.get("portfolio") if isinstance(full_plan.get("portfolio"), dict) else {}
@@ -161,7 +164,7 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
         reason = str(value or "").strip()
         if not reason:
             return ""
-        human_counts, _ = svc._humanize_override_reason_counts({reason: 1})
+        human_counts, _ = _humanize_override_reason_counts({reason: 1})
         if human_counts:
             return next(iter(human_counts.keys()))
         return reason

@@ -1798,13 +1798,13 @@ class TradingPlanPage(ZBasePage):
             self._services_initialized = True
 
             logger.info(
-                "services initialized: "
-                f"MarketEnvJudge={'yes' if self._market_env_judge else 'no'}, "
-                f"TradingPlanGenerationServiceModule={'yes' if self._check_services_availability() else 'no'}"
+                "services initialized: MarketEnvJudge=%s, TradingPlanGenerationServiceModule=%s",
+                "yes" if self._market_env_judge else "no",
+                "yes" if self._check_services_availability() else "no",
             )
 
         except Exception as e:
-            logger.error(f"服务初始化失败: {e}", exc_info=True)
+            logger.error("服务初始化失败: %s", e, exc_info=True)
             self._services_initialized = True  # 标记为已初始化,避免重复尝试
 
     def render_content(self):
@@ -2636,7 +2636,7 @@ class TradingPlanPage(ZBasePage):
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
             return raw if isinstance(raw, dict) else None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
-            logger.error(f"读取落盘计划失败: {e}", exc_info=True)
+            logger.error("读取落盘计划失败: %s", e, exc_info=True)
             return None
 
     def _generate_and_display_plan(self, plan_date: date, portfolio: dict[str, Any]):
@@ -2774,7 +2774,7 @@ class TradingPlanPage(ZBasePage):
             self._render_plan(view_plan)
 
         except Exception as e:
-            logger.error(f"提交/读取交易计划时发生错误: {e}", exc_info=True)
+            logger.error("提交/读取交易计划时发生错误: %s", e, exc_info=True)
             st.error(f"❌ 操作失败: {str(e)}\n\n请查看日志获取详细信息。")
 
     def _check_services_availability(self) -> bool:

@@ -133,7 +133,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         # 检查并发限制
         active_count = len([s for s in self._task_status.values() if s == TrainingStatus.RUNNING])
         if active_count >= self._max_concurrent_tasks:
-            self._logger.warning(f"达到最大并发任务数限制: {self._max_concurrent_tasks}")
+            self._logger.warning("达到最大并发任务数限制: %s", self._max_concurrent_tasks)
             self._task_status[task_id] = TrainingStatus.PENDING
         else:
             self._task_status[task_id] = TrainingStatus.RUNNING
@@ -146,7 +146,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             "trace_id": _generate_trace_id(),
         }
 
-        self._logger.info(f"训练任务已提交: {task_id}, 状态: {self._task_status[task_id]}")
+        self._logger.info("训练任务已提交: %s, 状态: %s", task_id, self._task_status[task_id])
         return task_id
 
     def get_task_status(self, task_id: str) -> TrainingStatus | None:
@@ -178,7 +178,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         try:
             return task.get_progress()
         except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"获取任务进度失败 {task_id}: {e}")
+            self._logger.error("获取任务进度失败 %s: %s", task_id, e)
             return None
 
     def pause_task(self, task_id: str) -> bool:
@@ -193,16 +193,16 @@ class TrainingCoordinator(UnifiedBaseManager):
         """
         task = self._active_tasks.get(task_id)
         if task is None:
-            self._logger.warning(f"任务不存在: {task_id}")
+            self._logger.warning("任务不存在: %s", task_id)
             return False
 
         try:
             task.pause()
             self._task_status[task_id] = TrainingStatus.PAUSED
-            self._logger.info(f"任务已暂停: {task_id}")
+            self._logger.info("任务已暂停: %s", task_id)
             return True
         except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"暂停任务失败 {task_id}: {e}")
+            self._logger.error("暂停任务失败 %s: %s", task_id, e)
             return False
 
     def resume_task(self, task_id: str) -> bool:
@@ -217,16 +217,16 @@ class TrainingCoordinator(UnifiedBaseManager):
         """
         task = self._active_tasks.get(task_id)
         if task is None:
-            self._logger.warning(f"任务不存在: {task_id}")
+            self._logger.warning("任务不存在: %s", task_id)
             return False
 
         try:
             task.resume()
             self._task_status[task_id] = TrainingStatus.RUNNING
-            self._logger.info(f"任务已恢复: {task_id}")
+            self._logger.info("任务已恢复: %s", task_id)
             return True
         except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"恢复任务失败 {task_id}: {e}")
+            self._logger.error("恢复任务失败 %s: %s", task_id, e)
             return False
 
     def cancel_task(self, task_id: str) -> bool:
@@ -241,16 +241,16 @@ class TrainingCoordinator(UnifiedBaseManager):
         """
         task = self._active_tasks.get(task_id)
         if task is None:
-            self._logger.warning(f"任务不存在: {task_id}")
+            self._logger.warning("任务不存在: %s", task_id)
             return False
 
         try:
             task.cancel()
             self._task_status[task_id] = TrainingStatus.CANCELLED
-            self._logger.info(f"任务已取消: {task_id}")
+            self._logger.info("任务已取消: %s", task_id)
             return True
         except TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"取消任务失败 {task_id}: {e}")
+            self._logger.error("取消任务失败 %s: %s", task_id, e)
             return False
 
     def get_task_result(self, task_id: str) -> dict[str, Any] | None:
@@ -314,7 +314,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
             cleaned_count += 1
 
-        self._logger.info(f"清理了 {cleaned_count} 个已完成任务")
+        self._logger.info("清理了 %s 个已完成任务", cleaned_count)
         return cleaned_count
 
     def get_resource_usage(self) -> dict[str, Any]:

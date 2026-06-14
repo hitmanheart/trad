@@ -162,7 +162,7 @@ def _run_training_stage_with_progress(
         model.learn(total_timesteps=int(stage_total), callback=progress_callback)
     else:
         model.learn(total_timesteps=int(stage_total), reset_num_timesteps=False, callback=progress_callback)
-    actual_steps = int(progress_callback._done_stage())
+    actual_steps = int(progress_callback.done_stage())
     learn_sec = float(max(0.0, time.perf_counter() - learn_started))
     record_timing(
         f"{stage_name}_learn",
@@ -233,6 +233,9 @@ def _build_progress_callback_factory(
             if self._stage_total > 0:
                 done_stage = min(done_stage, self._stage_total)
             return int(done_stage)
+
+        def done_stage(self) -> int:
+            return self._done_stage()
 
         def _write(self) -> None:
             write_started = time.perf_counter()

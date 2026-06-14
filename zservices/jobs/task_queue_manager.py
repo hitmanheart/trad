@@ -84,7 +84,7 @@ def _resolve_task_queue_mongo_settings(
         if not resolved_db_name and config_db_name:
             resolved_db_name = config_db_name
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.debug(f"无法从统一配置读取 Mongo 设置，将回退到默认值: {e}")
+        logger.debug("无法从统一配置读取 Mongo 设置，将回退到默认值: %s", e)
 
     resolved_mongo_uri = resolved_mongo_uri or DEFAULT_MONGO_URI
     resolved_db_name = resolved_db_name or "trad_test"
@@ -168,7 +168,7 @@ class TaskQueueManager:
         result = self.tasks.insert_one(task)
         task_id = str(result.inserted_id)
 
-        logger.info(f"创建任务: {task_id}, 类型: {task_type}")
+        logger.info("创建任务: %s, 类型: %s", task_id, task_type)
         return task_id
 
     def get_pending_task(self) -> dict[str, Any] | None:
@@ -316,7 +316,7 @@ class TaskQueueManager:
             {"created_at": {"$lt": cutoff_date}, "status": {"$in": ["completed", "failed"]}}
         )
 
-        logger.info(f"清理了 {result.deleted_count} 个旧任务（{days}天前）")
+        logger.info("清理了 %s 个旧任务（%s天前）", result.deleted_count, days)
         return result.deleted_count
 
     def close(self):

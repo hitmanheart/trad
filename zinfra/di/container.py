@@ -527,7 +527,7 @@ class DependencyScope(IDependencyScope):
         if self._disposed:
             raise DependencyResolutionError("作用域已释放")
 
-        key = self._container._get_key(interface, name)
+        key = self._container._get_key(interface, name)  # noqa: SLF001
 
         # 检查作用域缓存
         if key in self._scoped_instances:
@@ -537,7 +537,7 @@ class DependencyScope(IDependencyScope):
         instance = self._container.resolve(interface, name)
 
         # 缓存到作用域
-        registration = self._container._registrations.get(key)
+        registration = self._container._registrations.get(key)  # noqa: SLF001
         if registration and registration.scope == LifecycleScope.SCOPED:
             self._scoped_instances[key] = instance
 

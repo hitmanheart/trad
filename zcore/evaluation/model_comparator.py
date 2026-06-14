@@ -52,7 +52,7 @@ class ModelComparator:
             Dict[str, EvaluationResult]: 模型名称到评估结果的映射
 
         """
-        self.logger.info(f"开始比较{len(models)}个模型")
+        self.logger.info("开始比较%s个模型", len(models))
 
         results = {}
 
@@ -65,20 +65,20 @@ class ModelComparator:
                     model_name = f"model_{i}"
                     model = model_item
 
-                self.logger.info(f"评估模型: {model_name}")
+                self.logger.info("评估模型: %s", model_name)
 
                 # 使用提供的评估函数评估模型
                 result = evaluator_func(model, test_data, config)
                 results[model_name] = result
 
-                self.logger.info(f"模型 {model_name} 评估完成，成功: {result.success}")
+                self.logger.info("模型 %s 评估完成，成功: %s", model_name, result.success)
 
             except RECOVERABLE_MODEL_COMPARATOR_EXCEPTIONS as e:
                 try:
                     model_name_str = model_name
                 except NameError:
                     model_name_str = f"model_{i}"
-                self.logger.error(f"评估模型 {model_name_str} 失败: {e}")
+                self.logger.error("评估模型 %s 失败: %s", model_name_str, e)
                 # 创建失败结果
                 try:
                     model_key = model_name
@@ -95,7 +95,8 @@ class ModelComparator:
                 )
 
         self.logger.info(
-            f"模型比较完成，成功评估{len([r for r in results.values() if r.success])}个模型",
+            "模型比较完成，成功评估%s个模型",
+            len([r for r in results.values() if r.success]),
         )
         return results
 
@@ -112,7 +113,7 @@ class ModelComparator:
             pd.DataFrame: 包含关键指标的摘要表格
 
         """
-        self.logger.info(f"生成{len(evaluation_results)}个模型的评估摘要")
+        self.logger.info("生成%s个模型的评估摘要", len(evaluation_results))
 
         summary_data: list[dict[str, Any]] = []
 
@@ -153,7 +154,7 @@ class ModelComparator:
                 )
 
         summary_df = pd.DataFrame(summary_data)
-        self.logger.info(f"评估摘要生成完成，包含{len(summary_df)}行数据")
+        self.logger.info("评估摘要生成完成，包含%s行数据", len(summary_df))
         return summary_df
 
     def rank_models(self, evaluation_results: dict[str, EvaluationResult]) -> pd.DataFrame:
@@ -167,7 +168,7 @@ class ModelComparator:
             composite_score 仅作为 diagnostics 对照窗口保留，不作为最终排序依据。
 
         """
-        self.logger.info(f"对{len(evaluation_results)}个模型进行排名")
+        self.logger.info("对%s个模型进行排名", len(evaluation_results))
 
         ranking_data = []
 
@@ -231,8 +232,8 @@ class ModelComparator:
         ranking_df = ranking_df.drop(columns=["fitness_rank_score"])
 
         self.logger.info(
-            f"模型排名完成，最佳模型: "
-            f"{ranking_df.iloc[0]['model_name'] if len(ranking_df) > 0 else 'None'}",
+            "模型排名完成，最佳模型: %s",
+            ranking_df.iloc[0]["model_name"] if len(ranking_df) > 0 else "None",
         )
         return ranking_df
 
@@ -249,7 +250,7 @@ class ModelComparator:
             pd.DataFrame: 包含所有指标的详细比较表格
 
         """
-        self.logger.info(f"生成{len(evaluation_results)}个模型的详细比较")
+        self.logger.info("生成%s个模型的详细比较", len(evaluation_results))
 
         detailed_data = []
 
@@ -302,7 +303,7 @@ class ModelComparator:
                 )
 
         detailed_df = pd.DataFrame(detailed_data)
-        self.logger.info(f"详细比较生成完成，包含{len(detailed_df)}行数据")
+        self.logger.info("详细比较生成完成，包含%s行数据", len(detailed_df))
         return detailed_df
 
     def _evaluate_single_model(self, model: Any, test_data: Any) -> EvaluationResult:

@@ -101,7 +101,7 @@ class RLEnvironmentFactory:
             elif config.env_type == RLEnvironmentType.ARBITRAGE:
                 env = self._create_arbitrage_env(config)
             else:
-                self.logger.warning(f"未知环境类型: {config.env_type}，使用基础交易环境")
+                self.logger.warning("未知环境类型: %s，使用基础交易环境", config.env_type)
                 env = self._create_basic_trading_env(config)
 
             if env is None:
@@ -116,7 +116,7 @@ class RLEnvironmentFactory:
                     env = DummyVecEnv([lambda: env])
                     self.logger.info("成功创建向量化环境")
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.warning(f"向量化失败: {e}，使用原始环境")
+                    self.logger.warning("向量化失败: %s，使用原始环境", e)
 
             # 4. 缓存环境（如果配置了缓存）
             if hasattr(config, "cache_key") and config.cache_key:
@@ -125,7 +125,7 @@ class RLEnvironmentFactory:
             return env
 
         except RL_ENVIRONMENT_FACTORY_CREATE_EXCEPTIONS as e:
-            self.logger.error(f"创建交易环境失败: {e}")
+            self.logger.error("创建交易环境失败: %s", e)
             # Mock env must be explicit opt-in; otherwise fail-fast.
             if self._allow_mock_data(config):
                 return self._create_mock_trading_env(config)
@@ -175,7 +175,8 @@ class RLEnvironmentFactory:
                     f"missing_required_columns:{missing_columns} (mock data disabled)"
                 )
             self.logger.warning(
-                f"缺少必要列: {missing_columns}，将使用模拟数据（allow_mock_data=true）"
+                "缺少必要列: %s，将使用模拟数据（allow_mock_data=true）",
+                missing_columns,
             )
             # 创建模拟数据（training-only / tests-only）
             # 约束：避免随机数污染（即使是 mock env，也应可重复、可回滚、可定位）。
@@ -388,7 +389,7 @@ class MockTradingEnv:
     def render(self, mode="human"):
         """渲染环境"""
         if self.config.render:
-            self.logger.info(f"Step: {self.current_step}/{self.max_steps}")
+            self.logger.info("Step: %s/%s", self.current_step, self.max_steps)
 
     def close(self):
         """关闭环境"""

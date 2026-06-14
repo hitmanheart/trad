@@ -96,7 +96,7 @@ class EvolutionDataAdapter:
             return records
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"Failed to get generation records: {e}")
+            self.logger.error("Failed to get generation records: %s", e)
             return []
 
     def get_tribe_kpis(self) -> list[EvolutionTribeKPI]:
@@ -111,7 +111,7 @@ class EvolutionDataAdapter:
                 kpis.append(EvolutionTribeKPI(**row))
             return kpis
         except (AttributeError, TypeError, ValueError) as e:
-            self.logger.error(f"Failed to get tribe KPIs: {e}")
+            self.logger.error("Failed to get tribe KPIs: %s", e)
             return []
 
     def get_summary_stats(self, time_range: EvolutionTimeRange) -> EvolutionSummaryStats:
@@ -133,7 +133,7 @@ class EvolutionDataAdapter:
                 metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"Failed to get summary stats: {e}")
+            self.logger.error("Failed to get summary stats: %s", e)
             return EvolutionSummaryStats(
                 total_generations=0,
                 active_tribes=[],
@@ -202,11 +202,11 @@ class EvolutionDataAdapter:
             # Update cache
             self._update_cache(cache_key, df)
 
-            self.logger.debug(f"Retrieved performance data: {len(df)} records")
+            self.logger.debug("Retrieved performance data: %s records", len(df))
             return df
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"Failed to retrieve performance data: {e}")
+            self.logger.error("Failed to retrieve performance data: %s", e)
             return pd.DataFrame()
 
     def get_fitness_trend_data(
@@ -235,11 +235,11 @@ class EvolutionDataAdapter:
             # Update cache
             self._update_cache(cache_key, trend_data)
 
-            self.logger.debug(f"Retrieved fitness trend data: {len(trend_data)} records")
+            self.logger.debug("Retrieved fitness trend data: %s records", len(trend_data))
             return trend_data
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"Failed to retrieve fitness trend data: {e}")
+            self.logger.error("Failed to retrieve fitness trend data: %s", e)
             return pd.DataFrame()
 
     def trigger_refresh(self, refresh_type: RefreshTrigger) -> bool:
@@ -255,13 +255,13 @@ class EvolutionDataAdapter:
             success = self.refresh_manager.trigger_refresh(refresh_type)
             if success:
                 self._clear_cache()  # Clear cache to ensure fresh data
-                self.logger.info(f"Successfully triggered evolution data refresh: {refresh_type}")
+                self.logger.info("Successfully triggered evolution data refresh: %s", refresh_type)
             else:
-                self.logger.warning(f"Failed to trigger evolution data refresh: {refresh_type}")
+                self.logger.warning("Failed to trigger evolution data refresh: %s", refresh_type)
             return success
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"Error triggering evolution data refresh: {e}")
+            self.logger.error("Error triggering evolution data refresh: %s", e)
             return False
 
     def _resolve_generation_range(
@@ -397,7 +397,7 @@ class EvolutionDataAdapter:
             return (curr_avg - prev_avg) / prev_avg if prev_avg > 0 else 0.0
 
         except (AttributeError, TypeError, ValueError, ZeroDivisionError) as e:
-            self.logger.warning(f"Failed to calculate improvement rate: {e}")
+            self.logger.warning("Failed to calculate improvement rate: %s", e)
             return 0.0
 
     def _get_generation_data(self, generation: int) -> dict[str, Any]:

@@ -313,7 +313,7 @@ class RewardMechanism(UnifiedBaseManager):
         else:
             self._reward_weights[name] = 1.0
 
-        self._logger.info(f"注册奖励函数: {name}, 权重: {self._reward_weights[name]}")
+        self._logger.info("注册奖励函数: %s, 权重: %s", name, self._reward_weights[name])
 
     def list_registered_functions(self) -> list[str]:
         """获取已注册的奖励函数名称列表
@@ -369,7 +369,7 @@ class RewardMechanism(UnifiedBaseManager):
                     total_reward += weighted_reward
 
                 except Exception as e:
-                    self._logger.warning(f"计算奖励组件 {reward_type} 失败: {e}")
+                    self._logger.warning("计算奖励组件 %s 失败: %s", reward_type, e)
                     reward_components[reward_type] = {
                         "raw_reward": 0.0,
                         "weight": 0.0,
@@ -410,7 +410,7 @@ class RewardMechanism(UnifiedBaseManager):
         # 更新统计信息
         self._update_reward_stats(total_reward)
 
-        self._logger.debug(f"计算奖励完成: {total_reward:.6f}")
+        self._logger.debug("计算奖励完成: %.6f", total_reward)
         return reward_signal
 
     def _update_reward_stats(self, reward_value: float) -> None:
@@ -455,7 +455,7 @@ class RewardMechanism(UnifiedBaseManager):
         if name in self._reward_functions:
             old_weight = self._reward_weights.get(name, 1.0)
             self._reward_weights[name] = weight
-            self._logger.info(f"更新奖励函数权重: {name}, {old_weight} -> {weight}")
+            self._logger.info("更新奖励函数权重: %s, %s -> %s", name, old_weight, weight)
             return True
         return False
 
@@ -538,7 +538,7 @@ class RewardMechanism(UnifiedBaseManager):
             return self._reward_weights.copy()
 
         if len(self._reward_history) < optimization_window:
-            self._logger.warning(f"奖励历史不足，需要至少 {optimization_window} 条记录")
+            self._logger.warning("奖励历史不足，需要至少 %s 条记录", optimization_window)
             return self._reward_weights.copy()
 
         # 简单的权重优化策略：基于最近表现调整权重
@@ -570,7 +570,7 @@ class RewardMechanism(UnifiedBaseManager):
                 new_weights[comp_name] = np.clip(new_weights[comp_name], 0.1, 5.0)
 
         self._reward_weights = new_weights
-        self._logger.info(f"优化奖励权重完成: {new_weights}")
+        self._logger.info("优化奖励权重完成: %s", new_weights)
         return new_weights
 
     def clear_history(self, keep_recent: int = 0) -> int:
@@ -611,7 +611,7 @@ class RewardMechanism(UnifiedBaseManager):
             }
 
         cleared_count = original_count - len(self._reward_history)
-        self._logger.info(f"清理奖励历史: {cleared_count} 条记录")
+        self._logger.info("清理奖励历史: %s 条记录", cleared_count)
         return cleared_count
 
     # ========== UnifiedBaseManager 抽象方法实现 ==========

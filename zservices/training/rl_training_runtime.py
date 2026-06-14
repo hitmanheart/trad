@@ -294,16 +294,32 @@ def _write_rl_training_prepared_cache_pickle(
 ) -> None:
     """Keep the historical rl_training_runtime patch surface for prepared-cache tests."""
 
-    original_prune = _runtime_data_helpers._prune_rl_training_prepared_cache_dir
-    _runtime_data_helpers._prune_rl_training_prepared_cache_dir = _prune_rl_training_prepared_cache_dir
+    original_prune = getattr(_runtime_data_helpers, "_prune_rl_training_prepared_cache_dir")
+    setattr(
+        _runtime_data_helpers,
+        "_prune_rl_training_prepared_cache_dir",
+        _prune_rl_training_prepared_cache_dir,
+    )
     try:
-        _runtime_data_helpers._write_rl_training_prepared_cache_pickle(
+        write_pickle = getattr(_runtime_data_helpers, "_write_rl_training_prepared_cache_pickle")
+        write_pickle(
             cache_path=cache_path,
             payload=payload,
             kind=kind,
         )
     finally:
-        _runtime_data_helpers._prune_rl_training_prepared_cache_dir = original_prune
+        setattr(_runtime_data_helpers, "_prune_rl_training_prepared_cache_dir", original_prune)
+
+
+def _get_symbol_env_fundamental_values(env: Any, row_idx: int) -> Any | None:
+    if not bool(getattr(env, "enable_fundamental", False)):
+        return None
+    get_cached_trade_date = getattr(env, "_get_cached_trade_date", None)
+    get_fundamental_features = getattr(env, "_get_fundamental_features_for_trade_date", None)
+    if not callable(get_cached_trade_date) or not callable(get_fundamental_features):
+        return None
+    return get_fundamental_features(get_cached_trade_date(int(row_idx)))
+
 
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.30
 _ALGO_OVERRIDE_ALLOWED_KEYS = (
@@ -890,16 +906,12 @@ def _build_latest_seat_shadow_observation(
     )
     env.reset(seed=0, options={"fixed_active_symbols": active_symbols})
     try:
-        latest_start = min(
-            max(0, int(len(env._get_or_create_symbol_env(sym).data)) - int(env._window_size))
-            for sym in env._active_symbols
+        obs, runtime_meta, active_symbols = env.build_latest_observation_sample(
+            target_symbol=str(target_symbol)
         )
-        env._current_step = int(latest_start)
-        obs = np.asarray(env._build_state(), dtype=np.float32)
     except (TypeError, ValueError, AttributeError, KeyError, IndexError):
         return None, {}, []
-    sample_env = env._get_or_create_symbol_env(str(target_symbol))
-    return obs, dict(_extract_runtime_risk_meta_from_env(sample_env)), list(active_symbols)
+    return obs, dict(runtime_meta), list(active_symbols)
 
 
 def _build_learning_fields_shadow_artifact(
@@ -1250,6 +1262,21 @@ class _SeatPortfolioEnv(gym.Env):
                 np.asarray([len(self._target_buckets)] * int(self._seat_symbol_count), dtype=np.int64)
             )
 
+    def build_latest_observation_sample(
+        self,
+        *,
+        target_symbol: str,
+    ) -> tuple[np.ndarray, dict[str, float], list[str]]:
+        """Build the latest observation sample after reset fixed active symbols."""
+        latest_start = min(
+            max(0, int(len(self._get_or_create_symbol_env(sym).data)) - int(self._window_size))
+            for sym in self._active_symbols
+        )
+        self._current_step = int(latest_start)
+        obs = np.asarray(self._build_state(), dtype=np.float32)
+        sample_env = self._get_or_create_symbol_env(str(target_symbol))
+        return obs, dict(_extract_runtime_risk_meta_from_env(sample_env)), list(self._active_symbols)
+
     def _get_sellable_shares(self, *, symbol: str, current_date: pd.Timestamp | None) -> float:
         shares = float(self._positions.get(str(symbol), 0.0) or 0.0)
         if shares <= 0.0:
@@ -1512,10 +1539,14 @@ class _SeatPortfolioEnv(gym.Env):
             }
         env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
         env.risk_manager_runtime_state_error = runtime_diag.get("error")
-        env._seat_runtime_risk_meta = _metadata_build_runtime_risk_metadata_view(
-            risk_params=dict(env.risk_params),
-            runtime_state_status=env.risk_manager_runtime_state_status,
-            runtime_state_error=env.risk_manager_runtime_state_error,
+        setattr(
+            env,
+            "_seat_runtime_risk_meta",
+            _metadata_build_runtime_risk_metadata_view(
+                risk_params=dict(env.risk_params),
+                runtime_state_status=env.risk_manager_runtime_state_status,
+                runtime_state_error=env.risk_manager_runtime_state_error,
+            ),
         )
         return env
 
@@ -1955,15 +1986,15 @@ class _SeatPortfolioEnv(gym.Env):
         date_values = fast_view.get("date_values")
         volume_values = fast_view.get("volume_values")
         try:
-            env._seat_cached_open_values = open_values
-            env._seat_cached_high_values = high_values
-            env._seat_cached_low_values = low_values
-            env._seat_cached_close_values = close_values
-            env._seat_cached_date_values = date_values
-            env._seat_cached_volume_values = volume_values
-            env._seat_cached_market_state_matrix = market_state_payload.get("market_state_matrix")
-            env._seat_cached_market_feature_names = market_state_payload.get("feature_names")
-            env._seat_fast_views_ready = True
+            setattr(env, "_seat_cached_open_values", open_values)
+            setattr(env, "_seat_cached_high_values", high_values)
+            setattr(env, "_seat_cached_low_values", low_values)
+            setattr(env, "_seat_cached_close_values", close_values)
+            setattr(env, "_seat_cached_date_values", date_values)
+            setattr(env, "_seat_cached_volume_values", volume_values)
+            setattr(env, "_seat_cached_market_state_matrix", market_state_payload.get("market_state_matrix"))
+            setattr(env, "_seat_cached_market_feature_names", market_state_payload.get("feature_names"))
+            setattr(env, "_seat_fast_views_ready", True)
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         return env
@@ -2081,11 +2112,7 @@ class _SeatPortfolioEnv(gym.Env):
         if market_state is None:
             try:
                 row_idx = int(max(0, current_step)) + int(self._window_size) - 1
-                fundamental_values = (
-                    env._get_fundamental_features_for_trade_date(env._get_cached_trade_date(row_idx))
-                    if bool(getattr(env, "enable_fundamental", False))
-                    else None
-                )
+                fundamental_values = _get_symbol_env_fundamental_values(env, row_idx)
                 market_view = build_symbol_market_observation_view(
                     data=getattr(env, "data", self._symbol_to_df.get(str(symbol), pd.DataFrame())),
                     current_step=int(max(0, current_step)),
@@ -3656,7 +3683,7 @@ def _detach_env(model: BaseAlgorithm) -> None:
         pass
     try:
         if hasattr(model, "_vec_normalize_env"):
-            model._vec_normalize_env = None  # type: ignore[attr-defined]
+            setattr(model, "_vec_normalize_env", None)
     except (TypeError, AttributeError):
         pass
 

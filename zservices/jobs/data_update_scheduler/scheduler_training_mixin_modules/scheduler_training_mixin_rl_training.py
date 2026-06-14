@@ -475,7 +475,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
                 "reason": reason or "",
             }
             if skip:
-                logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                logger.warning("[%s] %s -> skipped (facts-only)", trace_id, msg)
                 self._emit_training_skipped_alert(
                     trace_id=trace_id,
                     task=task,
@@ -484,7 +484,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
                     reason=reason or "data_insufficient",
                 )
                 return True
-            logger.error(f"[{trace_id}] {msg}")
+            logger.error("[%s] %s", trace_id, msg)
             task.error_message = msg
         else:
             task.metadata["rl_training_handling"] = {"ok": True, "decision": "completed"}
@@ -498,7 +498,7 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
         return ok
 
     except RL_TRAINING_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
-        logger.error(f"[{trace_id}] RL 训练任务执行失败: {e}", exc_info=True)
+        logger.error("[%s] RL 训练任务执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False
 
@@ -614,6 +614,6 @@ def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id:
         logger.info("[%s] 训练计划执行器已完成统一批次 [completed=%s]", trace_id, len(completed_traders))
         return True
     except TRAINING_SCHEDULE_RUNNER_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
-        logger.error(f"[{trace_id}] 训练计划执行器执行失败: {e}", exc_info=True)
+        logger.error("[%s] 训练计划执行器执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

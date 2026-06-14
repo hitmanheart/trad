@@ -149,6 +149,24 @@ class DataUpdateSchedulerSelectionMixin:
             "history_suffix": str(history_suffix or ""),
         }
 
+    def persist_stock_selection_snapshot(
+        self,
+        *,
+        runtime_dir: Path,
+        as_of_date: str,
+        payload: dict[str, Any],
+        update_latest: bool = True,
+        history_suffix: str | None = None,
+    ) -> dict[str, str]:
+        """Persist selection snapshot through the scheduler public surface."""
+        return self._persist_stock_selection_snapshot(
+            runtime_dir=runtime_dir,
+            as_of_date=as_of_date,
+            payload=payload,
+            update_latest=update_latest,
+            history_suffix=history_suffix,
+        )
+
     @staticmethod
     def _dedup_keep_order(items: list[str]) -> list[str]:
         return dedup_keep_order(items)
@@ -510,11 +528,19 @@ class DataUpdateSchedulerSelectionMixin:
             task.error_message = str(e)
             return False
 
+    def execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行交易信号生成任务，供拆分模块复用。"""
+        return self._execute_signal_generation(task, trace_id)
+
     def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 Trader 计划导出任务（入口保持不变；逻辑已拆分到 scheduler_trader_plan_export）。"""
         from .scheduler_trader_plan_export import execute_trader_plan_export
 
         return execute_trader_plan_export(self, task, trace_id)
+
+    def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行 Trader 计划导出任务，供拆分模块复用。"""
+        return self._execute_trader_plan_export(task, trace_id)
 
     def _execute_trading_account_reset(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行纸面账户完整重置任务（高危维护；逻辑已拆分到 scheduler_trading_account_reset）。"""

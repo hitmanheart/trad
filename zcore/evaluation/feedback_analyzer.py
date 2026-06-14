@@ -46,9 +46,9 @@ class FeedbackAnalyzer:
                         try:
                             log_entries.append(json.loads(line))
                         except json.JSONDecodeError:
-                            logger.warning(f"无法解析日志行: {line.strip()} in file {log_file}")
+                            logger.warning("无法解析日志行: %s in file %s", line.strip(), log_file)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-                logger.error(f"读取审计日志文件失败 {log_file}: {e}")
+                logger.error("读取审计日志文件失败 %s: %s", log_file, e)
 
         return log_entries
 
@@ -182,7 +182,7 @@ class FeedbackAnalyzer:
 
     def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]):
         """分析再平衡周期的表现."""
-        logger.info(f"分析 {len(cycles)} 个再平衡周期...")
+        logger.info("分析 %s 个再平衡周期...", len(cycles))
         scaling_factors = []
         for _trace_id, cycle in cycles.items():
             if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]:
@@ -199,14 +199,14 @@ class FeedbackAnalyzer:
 
         df = pd.DataFrame(scaling_factors)
         logger.info("再平衡缩放因子统计摘要:")
-        logger.info(f"\n{df['scaling_factor'].describe().to_string()}")
+        logger.info("\n%s", df["scaling_factor"].describe().to_string())
 
         # 识别极端的缩放
         extreme_scaling = df[(df["scaling_factor"] > 1.5) | (df["scaling_factor"] < 0.5)]
         if not extreme_scaling.empty:
             # 进一步分析（例如, 与阈值的比较）
-            logger.warning(f"发现 {len(extreme_scaling)} 次极端的缩放调整 (大于1.5或小于0.5). ")
-            logger.warning(f"\n{extreme_scaling.to_string()}")
+            logger.warning("发现 %s 次极端的缩放调整 (大于1.5或小于0.5). ", len(extreme_scaling))
+            logger.warning("\n%s", extreme_scaling.to_string())
 
     def analyze_gating_performance(
         self,
@@ -221,7 +221,7 @@ class FeedbackAnalyzer:
             Dict[str, Any]: 包含门控表现分析结果的字典.
 
         """
-        logger.info(f"分析 {len(decisions)} 个门控网络决策周期...")
+        logger.info("分析 %s 个门控网络决策周期...", len(decisions))
         decision_events = []
         for trace_id, decision_logs in decisions.items():
             for log in decision_logs:
@@ -241,7 +241,7 @@ class FeedbackAnalyzer:
 
         df = pd.DataFrame(decision_events)
         decision_counts = df["decision"].value_counts()
-        logger.info(f"门控决策统计: {decision_counts}")
+        logger.info("门控决策统计: %s", decision_counts)
 
         total_decisions = len(df)
         warn_frequency = decision_counts.get("WARN", 0) / total_decisions
@@ -260,7 +260,7 @@ class FeedbackAnalyzer:
 
     def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]):
         """分析决策融合过程的表现."""
-        logger.info(f"分析 {len(cycles)} 个决策融合周期...")
+        logger.info("分析 %s 个决策融合周期...", len(cycles))
         analysis_data = []
         for trace_id, cycle in cycles.items():
             if "fusion_completed" not in cycle or "fusion_started" not in cycle:
@@ -314,10 +314,10 @@ class FeedbackAnalyzer:
 
         # 分析偏差
         logger.info("最终信号与加权平均决策的偏差分析:")
-        logger.info(f"\n{df['deviation'].describe().to_string()}")
+        logger.info("\n%s", df["deviation"].describe().to_string())
 
         # 识别大的偏差
         large_deviation = df[df["abs_deviation_pct"] > 10]
         if not large_deviation.empty:
-            logger.warning(f"发现 {len(large_deviation)} 次显著的决策偏差 (超过10%). ")
-            logger.warning(f"\n{large_deviation.to_string()}")
+            logger.warning("发现 %s 次显著的决策偏差 (超过10%). ", len(large_deviation))
+            logger.warning("\n%s", large_deviation.to_string())

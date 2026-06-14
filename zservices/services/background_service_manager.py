@@ -113,6 +113,49 @@ class ServiceInfo:
         self._thread = None
         self._stop_event = None
 
+    def is_thread_alive(self) -> bool:
+        """Return whether the managed service thread is alive."""
+        return self._thread is not None and self._thread.is_alive()
+
+    def set_service_instance(self, instance: Any | None) -> None:
+        """Store the concrete service instance associated with this service."""
+        self._service_instance = instance
+
+    def create_stop_event(self) -> threading.Event:
+        """Create and store a stop event for the service thread."""
+        self._stop_event = threading.Event()
+        return self._stop_event
+
+    def get_stop_event(self) -> threading.Event | None:
+        """Return the current stop event."""
+        return self._stop_event
+
+    def start_thread(self, *, service_id: str, target: Any) -> None:
+        """Create and start the managed service thread."""
+        self._thread = threading.Thread(
+            target=target,
+            args=(service_id, self),
+            name=f"service-{service_id}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def signal_stop(self) -> None:
+        """Signal the service thread to stop if a stop event exists."""
+        if self._stop_event:
+            self._stop_event.set()
+
+    def join_thread(self, *, timeout: float) -> bool:
+        """Wait for the service thread to finish and return whether it stopped."""
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+        return not self.is_thread_alive()
+
+    def clear_runtime_handles(self) -> None:
+        """Clear thread and stop-event handles after service shutdown."""
+        self._thread = None
+        self._stop_event = None
+
 
 class BackgroundServiceManager:
     """Background service manager with singleton pattern"""
@@ -294,7 +337,7 @@ class BackgroundServiceManager:
         try:
             if service_info.status == ServiceLifecycleState.RUNNING:
                 # Check if thread is still alive
-                if service_info._thread and not service_info._thread.is_alive():
+                if not service_info.is_thread_alive():
                     logger.warning("Service %s thread died unexpectedly", service_id)
                     service_info.status = ServiceLifecycleState.ERROR
                     service_info.error_message = "Service thread died unexpectedly"
@@ -379,22 +422,16 @@ class BackgroundServiceManager:
 
             # 创建/缓存具体服务实例（可在子类/扩展中覆盖）
             try:
-                service_info._service_instance = self._create_service_instance(service_info)
+                service_info.set_service_instance(self._create_service_instance(service_info))
             except AttributeError:
                 # 默认情况下可能未实现，保持 None
-                service_info._service_instance = None
+                service_info.set_service_instance(None)
 
             # Create stop event
-            service_info._stop_event = threading.Event()
+            service_info.create_stop_event()
 
             # Start service thread
-            service_info._thread = threading.Thread(
-                target=self._run_service,
-                args=(service_id, service_info),
-                name=f"service-{service_id}",
-                daemon=True,
-            )
-            service_info._thread.start()
+            service_info.start_thread(service_id=service_id, target=self._run_service)
 
             # Wait a moment to check if service started successfully
             time.sleep(0.1)
@@ -419,7 +456,7 @@ class BackgroundServiceManager:
 
             # Simulate service work - in real implementation, this would
             # call the actual service logic
-            stop_event = service_info._stop_event
+            stop_event = service_info.get_stop_event()
             if stop_event is None:
                 logger.warning("Service %s has no stop event; exiting thread", service_id)
                 return
@@ -455,20 +492,15 @@ class BackgroundServiceManager:
             service_info.status = ServiceLifecycleState.STOPPING
 
             # Signal stop
-            if service_info._stop_event:
-                service_info._stop_event.set()
+            service_info.signal_stop()
 
             # Wait for thread to finish
-            if service_info._thread and service_info._thread.is_alive():
-                service_info._thread.join(timeout=service_info.config.timeout)
-
-                if service_info._thread.is_alive():
-                    logger.warning("Service %s thread did not stop gracefully", service_id)
+            if not service_info.join_thread(timeout=service_info.config.timeout):
+                logger.warning("Service %s thread did not stop gracefully", service_id)
 
             service_info.status = ServiceLifecycleState.STOPPED
             service_info.last_stop_time = time.time()
-            service_info._thread = None
-            service_info._stop_event = None
+            service_info.clear_runtime_handles()
 
             logger.info("Service %s stopped successfully", service_id)
             return True

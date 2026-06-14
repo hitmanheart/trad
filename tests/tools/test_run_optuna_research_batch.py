@@ -226,6 +226,115 @@ def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path:
     assert Path(str(summary["trader_runs"][0]["stderr_path"])).read_text(encoding="utf-8") == "training_failed"
 
 
+def test_run_optuna_research_batch_supports_candidate_file_overrides(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    config_path = repo_root / "config" / "optuna_research_config.json"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    data_root.mkdir(parents=True, exist_ok=True)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text("{}\n", encoding="utf-8")
+
+    global_candidate = (repo_root / "global_candidate.json").resolve().as_posix()
+    stable_candidate = (repo_root / "stable_candidate.json").resolve().as_posix()
+    trend_candidate = (repo_root / "trend_candidate.json").resolve().as_posix()
+
+    def _fake_run_trader_batches(**kwargs):
+        base_command = list(kwargs["base_command"])
+        assert base_command[base_command.index("--candidate-file") + 1] == global_candidate
+        command_builder = kwargs["command_builder"]
+        stable_command = command_builder("stable", base_command)
+        trend_command = command_builder("trend", base_command)
+        explorer_command = command_builder("explorer", base_command)
+        assert stable_command[stable_command.index("--candidate-file") + 1] == stable_candidate
+        assert trend_command[trend_command.index("--candidate-file") + 1] == trend_candidate
+        assert explorer_command[explorer_command.index("--candidate-file") + 1] == global_candidate
+        batch_dirs = list((runtime_root / "experiments" / "optuna_batch").glob("optuna_batch_*"))
+        assert len(batch_dirs) == 1
+        running_summary = json.loads((batch_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+        running_manifest = json.loads((batch_dirs[0] / "manifest.json").read_text(encoding="utf-8"))
+        assert running_summary["candidate_file"] == global_candidate
+        assert running_summary["candidate_file_by_trader"] == {
+            "stable": stable_candidate,
+            "trend": trend_candidate,
+        }
+        assert running_manifest["candidate_file"] == global_candidate
+        assert running_manifest["candidate_file_by_trader"] == {
+            "stable": stable_candidate,
+            "trend": trend_candidate,
+        }
+        return {
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 2,
+            "waves": [
+                {"wave_index": 1, "traders": ["stable", "trend"], "returncodes": {"stable": 0, "trend": 0}},
+                {"wave_index": 2, "traders": ["explorer"], "returncodes": {"explorer": 0}},
+            ],
+            "wall_seconds": 6.5,
+            "clean_after": True,
+            "preflight_before": [],
+            "preflight_after": [],
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="stable", best_value=0.11, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 2.0,
+                },
+                "trend": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="trend", best_value=0.07, aligned=False), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 2.1,
+                },
+                "explorer": {
+                    "returncode": 0,
+                    "stdout": json.dumps(_child_summary(trader="explorer", best_value=0.09, aligned=True), ensure_ascii=False),
+                    "stderr": "",
+                    "wall_seconds": 2.4,
+                },
+            },
+        }
+
+    monkeypatch.setattr(m, "run_trader_batches", _fake_run_trader_batches)
+
+    summary = m.run_optuna_research_batch(
+        config_path=config_path,
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_types=["stable", "trend", "explorer"],
+        max_parallel_traders=2,
+        section="ppo_train_config",
+        allowed_keys=["learning_rate"],
+        n_trials=1,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        candidate_file=global_candidate,
+        candidate_file_by_trader={
+            "stable": stable_candidate,
+            "trend": trend_candidate,
+        },
+    )
+
+    assert summary["candidate_file"] == global_candidate
+    assert summary["candidate_file_by_trader"] == {
+        "stable": stable_candidate,
+        "trend": trend_candidate,
+    }
+
+
 def test_main_supports_batch_json_output(monkeypatch, capsys) -> None:
     payload = {
         "status": "completed",

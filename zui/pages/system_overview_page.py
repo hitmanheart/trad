@@ -1822,7 +1822,7 @@ class SystemOverviewPage(ZBasePage):
                     service_factory=get_service_factory(),
                 )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"初始化 ServiceOrchestrator 失败: {e}")
+            logger.error("初始化 ServiceOrchestrator 失败: %s", e)
             self.service_orchestrator = None
 
     # UnifiedBaseManager 抽象方法实现
@@ -1866,7 +1866,7 @@ class SystemOverviewPage(ZBasePage):
             try:
                 all_status = self.service_orchestrator.get_orchestration_status()
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"获取编排状态失败: {e}")
+                logger.error("获取编排状态失败: %s", e)
                 all_status = None
 
         service_states = _coerce_service_states_from_orchestration_status(all_status)

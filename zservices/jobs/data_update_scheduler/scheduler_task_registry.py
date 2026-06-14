@@ -19,6 +19,9 @@ class SchedulerTaskRegistry:
     def __init__(self, *, host: Any) -> None:
         self._host = host
 
+    def _host_method(self, name: str) -> Any:
+        return getattr(self._host, name)
+
     def _make_business_handler(self, exec_fn):
         def _handler(task: DataUpdateTask, context: Any) -> None:
             trace_id = (
@@ -37,92 +40,91 @@ class SchedulerTaskRegistry:
         return _handler
 
     def build_task_handlers(self) -> dict[DataUpdateTaskType, Any]:
-        host = self._host
         handlers: dict[DataUpdateTaskType, Any] = {}
 
-        handlers[DataUpdateTaskType.STOCK_PRICE] = host._handle_stock_price_update
-        handlers[DataUpdateTaskType.STOCK_BASIC] = host._handle_stock_basic_refresh
-        handlers[DataUpdateTaskType.SHARE_CAPITAL] = host._handle_share_capital_update
-        handlers[DataUpdateTaskType.NEWS_DATA] = host._handle_news_data_update
-        handlers[DataUpdateTaskType.INDEX_DATA] = host._handle_index_update
-        handlers[DataUpdateTaskType.FINANCIAL_DATA] = host._handle_financial_data_update
-        handlers[DataUpdateTaskType.TRADING_CALENDAR] = host._handle_trading_calendar_update
-        handlers[DataUpdateTaskType.DAILY_BASIC] = host._handle_daily_basic_update
+        handlers[DataUpdateTaskType.STOCK_PRICE] = self._host_method("_handle_stock_price_update")
+        handlers[DataUpdateTaskType.STOCK_BASIC] = self._host_method("_handle_stock_basic_refresh")
+        handlers[DataUpdateTaskType.SHARE_CAPITAL] = self._host_method("_handle_share_capital_update")
+        handlers[DataUpdateTaskType.NEWS_DATA] = self._host_method("_handle_news_data_update")
+        handlers[DataUpdateTaskType.INDEX_DATA] = self._host_method("_handle_index_update")
+        handlers[DataUpdateTaskType.FINANCIAL_DATA] = self._host_method("_handle_financial_data_update")
+        handlers[DataUpdateTaskType.TRADING_CALENDAR] = self._host_method("_handle_trading_calendar_update")
+        handlers[DataUpdateTaskType.DAILY_BASIC] = self._host_method("_handle_daily_basic_update")
 
         handlers[DataUpdateTaskType.STOCK_POOL_UPDATE] = self._make_business_handler(
-            host._execute_stock_pool_update
+            self._host_method("_execute_stock_pool_update")
         )
         handlers[DataUpdateTaskType.FUNDAMENTAL_ANALYSIS] = self._make_business_handler(
-            host._execute_fundamental_analysis
+            self._host_method("_execute_fundamental_analysis")
         )
         handlers[DataUpdateTaskType.STOCK_SELECTION] = self._make_business_handler(
-            host._execute_stock_selection
+            self._host_method("_execute_stock_selection")
         )
         handlers[DataUpdateTaskType.SIGNAL_GENERATION] = self._make_business_handler(
-            host._execute_signal_generation
+            self._host_method("_execute_signal_generation")
         )
         handlers[DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE] = self._make_business_handler(
-            host._execute_stock_behavior_weekly_prepare
+            self._host_method("_execute_stock_behavior_weekly_prepare")
         )
         handlers[DataUpdateTaskType.LGBM_WEEKLY_TRAINING] = self._make_business_handler(
-            host._execute_lgbm_weekly_training
+            self._host_method("_execute_lgbm_weekly_training")
         )
         handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT] = self._make_business_handler(
-            host._execute_trader_plan_export
+            self._host_method("_execute_trader_plan_export")
         )
         handlers[DataUpdateTaskType.D1D2_EVIDENCE_CHECK] = self._make_business_handler(
-            host._execute_d1d2_evidence_check
+            self._host_method("_execute_d1d2_evidence_check")
         )
         handlers[DataUpdateTaskType.RL_TRAINING] = self._make_business_handler(
-            host._execute_rl_training_task
+            self._host_method("_execute_rl_training_task")
         )
         handlers[DataUpdateTaskType.MARKET_ENV_TRAINING] = self._make_business_handler(
-            host._execute_market_env_training_task
+            self._host_method("_execute_market_env_training_task")
         )
         handlers[DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER] = self._make_business_handler(
-            host._execute_training_schedule_runner_task
+            self._host_method("_execute_training_schedule_runner_task")
         )
         handlers[DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE] = self._make_business_handler(
-            host._execute_candidate_generation_governance
+            self._host_method("_execute_candidate_generation_governance")
         )
         handlers[DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL] = self._make_business_handler(
-            host._execute_trading_plan_offline_eval
+            self._host_method("_execute_trading_plan_offline_eval")
         )
         handlers[DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE] = self._make_business_handler(
-            host._execute_trade_gate_offline_compare
+            self._host_method("_execute_trade_gate_offline_compare")
         )
         handlers[DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE] = self._make_business_handler(
-            host._execute_team_gate_long_window_compare
+            self._host_method("_execute_team_gate_long_window_compare")
         )
         handlers[DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE] = self._make_business_handler(
-            host._execute_position_sizing_mode_offline_compare
+            self._host_method("_execute_position_sizing_mode_offline_compare")
         )
         handlers[DataUpdateTaskType.MAX_POSITION_SIZE_OFFLINE_COMPARE] = self._make_business_handler(
-            host._execute_max_position_size_offline_compare
+            self._host_method("_execute_max_position_size_offline_compare")
         )
         handlers[DataUpdateTaskType.EXIT_POLICY_OFFLINE_COMPARE] = self._make_business_handler(
-            host._execute_exit_policy_offline_compare
+            self._host_method("_execute_exit_policy_offline_compare")
         )
         handlers[DataUpdateTaskType.PHASE0_OFFLINE_COMPARE] = self._make_business_handler(
-            host._execute_phase0_offline_compare
+            self._host_method("_execute_phase0_offline_compare")
         )
         handlers[DataUpdateTaskType.TRADING_POLICY_TUNING_BATCH] = self._make_business_handler(
-            host._execute_trading_policy_tuning_batch
+            self._host_method("_execute_trading_policy_tuning_batch")
         )
         handlers[DataUpdateTaskType.WEEKLY_GOVERNANCE_REVIEW] = self._make_business_handler(
-            host._execute_weekly_governance_review
+            self._host_method("_execute_weekly_governance_review")
         )
         handlers[DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY] = self._make_business_handler(
-            host._execute_market_env_regime_similarity
+            self._host_method("_execute_market_env_regime_similarity")
         )
         handlers[DataUpdateTaskType.TRADING_PLAN_BRIEFING] = self._make_business_handler(
-            host._execute_trading_plan_briefing
+            self._host_method("_execute_trading_plan_briefing")
         )
         handlers[DataUpdateTaskType.REVIEW_CASE_PACK] = self._make_business_handler(
-            host._execute_review_case_pack
+            self._host_method("_execute_review_case_pack")
         )
         handlers[DataUpdateTaskType.TRADING_ACCOUNT_RESET] = self._make_business_handler(
-            host._execute_trading_account_reset
+            self._host_method("_execute_trading_account_reset")
         )
 
         return handlers

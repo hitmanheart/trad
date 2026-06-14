@@ -51,6 +51,10 @@ class ServiceBootstrap:
             # 启动期保持兼容：跨层服务不可用时不在此处中断
             pass
 
+    def register_migrated_services(self) -> None:
+        """Register services migrated from AppConfig without running full bootstrap."""
+        self._register_migrated_services()
+
     def _register_config_services(self) -> None:
         """Register configuration related services."""
         # 配置管理器

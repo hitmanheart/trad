@@ -45,6 +45,13 @@ class SchedulerWorkflowFactory:
             self._host.pending_workflow_tasks = pending
         return pending
 
+    def _queue_task(self, task: DataUpdateTask) -> None:
+        queue_task = getattr(self._host, "queue_task", None)
+        if callable(queue_task):
+            queue_task(task)
+            return
+        self._host._queue_task(task)  # noqa: SLF001 - compatibility with existing workflow factory fakes
+
     def create_daily_workflow(
         self,
         *,
@@ -260,7 +267,7 @@ class SchedulerWorkflowFactory:
         ]
         task_d1d2_evidence_check.dependent_tasks = [task_signal.task_id]
 
-        self._host._queue_task(task_data_collection)
+        self._queue_task(task_data_collection)
 
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
@@ -447,7 +454,7 @@ class SchedulerWorkflowFactory:
         task_market_env.dependent_tasks = [task_sector_env.task_id]
         task_sector_env.dependent_tasks = [task_training_runner.task_id]
 
-        self._host._queue_task(task_market_env)
+        self._queue_task(task_market_env)
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
             pending[task_sector_env.task_id] = task_sector_env
@@ -503,7 +510,7 @@ class SchedulerWorkflowFactory:
 
         task_stock_behavior.dependent_tasks = [task_lgbm_training.task_id]
 
-        self._host._queue_task(task_stock_behavior)
+        self._queue_task(task_stock_behavior)
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
             pending[task_lgbm_training.task_id] = task_lgbm_training

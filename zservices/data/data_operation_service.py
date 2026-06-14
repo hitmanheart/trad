@@ -126,8 +126,8 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
             logger.debug("核心组件初始化完成")
 
-        assert self._dsm is not None
-        assert self._spm is not None
+        if self._dsm is None or self._spm is None:
+            raise RuntimeError("DataOperationService核心组件初始化失败")
         return self._dsm, self._spm, self._data_loader
 
     def _get_default_config(self) -> dict[str, Any]:

@@ -37,7 +37,7 @@ def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> boo
     try:
         from trad_data.stock_pool_factory import StockPoolManagerFactory
 
-        logger.info(f"[{trace_id}] 开始股票池更新...")
+        logger.info("[%s] 开始股票池更新...", trace_id)
 
         factory = StockPoolManagerFactory.get_instance()
         spm = factory.get_stock_pool_manager(config_manager=None)
@@ -51,18 +51,18 @@ def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> boo
 
         if stock_pool is None or stock_pool.empty:
             task.error_message = "股票池为空"
-            logger.error(f"[{trace_id}] 股票池更新失败: 股票池为空")
+            logger.error("[%s] 股票池更新失败: 股票池为空", trace_id)
             return False
 
         # 检查最小股票数
         min_count = task.metadata.get("min_stock_count", 2000)
         if len(stock_pool) < min_count:
-            logger.warning(f"[{trace_id}] 股票池数量({len(stock_pool)})低于预期({min_count})")
+            logger.warning("[%s] 股票池数量(%s)低于预期(%s)", trace_id, len(stock_pool), min_count)
 
-        logger.info(f"[{trace_id}] 股票池更新成功: {len(stock_pool)}只股票")
+        logger.info("[%s] 股票池更新成功: %s只股票", trace_id, len(stock_pool))
         return True
 
     except STOCK_POOL_UPDATE_TASK_EXCEPTIONS as e:  # pragma: no cover - 原始实现保持
-        logger.error(f"[{trace_id}] 股票池更新失败: {e}", exc_info=True)
+        logger.error("[%s] 股票池更新失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

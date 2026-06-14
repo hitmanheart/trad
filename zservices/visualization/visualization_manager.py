@@ -62,7 +62,7 @@ class VisualizationManager(UnifiedManager):
         )
         if logger is None:
             # 与测试 patch.object(VisualizationManager, "_logger") 对齐
-            self._logger = self.__class__._logger
+            self._logger = self.__class__._logger  # noqa: SLF001
 
         self.manager_name = "visualization_manager"
         # 兼容：部分旧测试/调用方使用 _manager_name 字段

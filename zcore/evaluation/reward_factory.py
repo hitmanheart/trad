@@ -244,14 +244,14 @@ class RewardFunctionFactory:
                 try:
                     reward_func = function_class(config=config)
                 except TypeError as e:
-                    logger.warning(f"Invalid parameters for {function_type}: {e}, using defaults")
+                    logger.warning("Invalid parameters for %s: %s, using defaults", function_type, e)
                     reward_func = function_class()
         else:
             if kwargs:
                 try:
                     reward_func = function_class(**kwargs)
                 except TypeError as e:
-                    logger.warning(f"Invalid parameters for {function_type}: {e}, using defaults")
+                    logger.warning("Invalid parameters for %s: %s, using defaults", function_type, e)
                     reward_func = function_class()
             else:
                 reward_func = function_class()
@@ -374,7 +374,7 @@ class RewardFunctionFactory:
                 registry.register(config, function)
 
             except (TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"Failed to create function {func_name}: {e}")
+                logger.error("Failed to create function %s: %s", func_name, e)
 
         return registry
 
@@ -439,7 +439,7 @@ class RewardFunctionFactory:
                 registry.register(config, function)
 
             except (TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"Failed to create custom function {config_data}: {e}")
+                logger.error("Failed to create custom function %s: %s", config_data, e)
 
         return registry
 

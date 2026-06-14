@@ -56,6 +56,13 @@ STOCK_SELECTION_TASK_EXCEPTIONS = (
 )
 
 
+def _persist_stock_selection_snapshot(scheduler: Any, **kwargs: Any) -> dict[str, str]:
+    persist = getattr(scheduler, "persist_stock_selection_snapshot", None)
+    if callable(persist):
+        return persist(**kwargs)
+    return scheduler._persist_stock_selection_snapshot(**kwargs)  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
 def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
     trader_types: list[str] | None = metadata.get("trader_types")
     if trader_types:
@@ -1510,7 +1517,8 @@ def _persist_stock_selection_snapshots(
         )
     latest_policy["history_suffix"] = str(history_suffix or "")
     selection_payload["latest_policy"] = latest_policy
-    snapshot_paths = scheduler._persist_stock_selection_snapshot(
+    snapshot_paths = _persist_stock_selection_snapshot(
+        scheduler,
         runtime_dir=runtime_dir,
         as_of_date=as_of_date,
         payload=selection_payload,

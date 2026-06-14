@@ -217,7 +217,7 @@ class AppConfig:
 
             # 创建bootstrap实例并注册迁移的服务
             bootstrap = ServiceBootstrap(self._container)
-            bootstrap._register_migrated_services()
+            bootstrap.register_migrated_services()
 
             logger.debug("已通过service_bootstrap注册业务服务")
 
@@ -371,5 +371,5 @@ def _reset_app_config_only() -> None:
     """
     global _app_config
     if _app_config:
-        _app_config._initialized = False
+        _app_config._initialized = False  # noqa: SLF001
     logger.debug("应用配置实例已重置（保持容器状态）")

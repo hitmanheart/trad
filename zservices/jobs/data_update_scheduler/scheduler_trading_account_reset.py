@@ -15,6 +15,13 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
 
+def _execute_trader_plan_export(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+    execute = getattr(scheduler, "execute_trader_plan_export", None)
+    if callable(execute):
+        return bool(execute(task, trace_id))
+    return bool(scheduler._execute_trader_plan_export(task, trace_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
 def _parse_iso_date(value: str) -> date | None:
     try:
         return date.fromisoformat(str(value)[:10])
@@ -153,7 +160,7 @@ def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id
         if snapshot_path:
             export_task.metadata["stock_selection_snapshot_paths"] = {"runtime_history": snapshot_path}
 
-        if not bool(scheduler._execute_trader_plan_export(export_task, trace_id)):
+        if not _execute_trader_plan_export(scheduler, export_task, trace_id):
             task.metadata["trading_account_reset_initial_export"] = {
                 "status": "error",
                 "error": str(export_task.error_message or "trader_plan_export_failed"),

@@ -62,7 +62,7 @@ class EnhancedRewardMechanism:
         self.reward_functions.append(func)
         self.weights.append(weight)
         self.base_weights.append(weight)
-        logger.info(f"Added legacy reward function: {func.__name__} with weight {weight}")
+        logger.info("Added legacy reward function: %s with weight %s", func.__name__, weight)
 
     def set_market_environment(self, environment: dict):
         """设置市场环境并调整权重（向后兼容）"""
@@ -106,7 +106,7 @@ class EnhancedRewardMechanism:
                 reward = func(*args, **kwargs)
                 total_reward += self.weights[i] * reward
             except ENHANCED_REWARD_LEGACY_CALCULATION_EXCEPTIONS as e:
-                logger.error(f"Error calculating legacy reward for {func.__name__}: {e}")
+                logger.error("Error calculating legacy reward for %s: %s", func.__name__, e)
         return total_reward
 
     def calculate_total_reward(self, metrics: dict) -> float:
@@ -146,7 +146,7 @@ class EnhancedRewardMechanism:
 
                 total_reward += self.weights[i] * reward
             except ENHANCED_REWARD_LEGACY_CALCULATION_EXCEPTIONS as e:
-                logger.error(f"Error calculating legacy total reward for {func.__name__}: {e}")
+                logger.error("Error calculating legacy total reward for %s: %s", func.__name__, e)
 
         return total_reward
 
@@ -167,7 +167,9 @@ class EnhancedRewardMechanism:
 
         self._use_new_system = True
         logger.info(
-            f"Enabled new reward system with preset '{preset}' for trader type {self.trader_type}",
+            "Enabled new reward system with preset '%s' for trader type %s",
+            preset,
+            self.trader_type,
         )
 
     def set_custom_registry(self, registry: RewardFunctionRegistry):
@@ -200,7 +202,7 @@ class EnhancedRewardMechanism:
         )
 
         registry.register(config, function)
-        logger.info(f"Added new reward function: {function.get_name()} with weight {weight}")
+        logger.info("Added new reward function: %s with weight %s", function.get_name(), weight)
 
     def register_reward_function(self, function: IRewardFunction):
         """注册奖励函数（新接口，兼容测试代码）"""
@@ -256,7 +258,7 @@ class EnhancedRewardMechanism:
                 historical_data=kwargs.get("historical_data", {}),
             )
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error building context from args: {e}")
+            logger.error("Error building context from args: %s", e)
             return None
 
     # ========== 混合模式 ==========
@@ -272,7 +274,7 @@ class EnhancedRewardMechanism:
         if not self.registry:
             self.enable_new_system()
 
-        logger.info(f"Enabled hybrid mode: legacy={legacy_weight}, new={new_system_weight}")
+        logger.info("Enabled hybrid mode: legacy=%s, new=%s", legacy_weight, new_system_weight)
 
     def calculate_hybrid_reward(self, metrics: dict) -> float:
         """计算混合奖励"""
@@ -282,8 +284,10 @@ class EnhancedRewardMechanism:
         hybrid_reward = self._legacy_weight * legacy_reward + self._new_system_weight * new_reward
 
         logger.debug(
-            f"Hybrid reward: legacy={legacy_reward:.4f}, new={new_reward:.4f}, "
-            f"hybrid={hybrid_reward:.4f}",
+            "Hybrid reward: legacy=%.4f, new=%.4f, hybrid=%.4f",
+            legacy_reward,
+            new_reward,
+            hybrid_reward,
         )
 
         return hybrid_reward
@@ -327,7 +331,7 @@ class EnhancedRewardMechanism:
                         },
                     )
                 except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-                    logger.error(f"Error in legacy breakdown for {func.__name__}: {e}")
+                    logger.error("Error in legacy breakdown for %s: %s", func.__name__, e)
 
             legacy_system["total_reward"] = legacy_total
 

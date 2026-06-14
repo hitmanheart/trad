@@ -38,6 +38,25 @@ def _task_marked_timeout(task) -> bool:
     return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
 
 
+def _persist_task_history(scheduler, task) -> None:
+    persist = getattr(scheduler, "persist_task_history", None)
+    if callable(persist):
+        persist(task)
+        return
+    scheduler._persist_task_history(task)  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
+def _get_task_handler(scheduler, task_type):
+    get_handler = getattr(scheduler, "get_task_handler", None)
+    if callable(get_handler):
+        return get_handler(task_type)
+    handlers = getattr(scheduler, "_task_handlers", {})  # noqa: SLF001 - compatibility with existing scheduler fakes
+    get = getattr(handlers, "get", None)
+    if callable(get):
+        return get(task_type)
+    return None
+
+
 def _resolve_task_timeout_seconds(scheduler, task) -> int:
     default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
     metadata = getattr(task, "metadata", None)
@@ -86,7 +105,7 @@ def expire_timed_out_running_tasks(scheduler) -> list:
         }
         running.pop(task_id, None)
         scheduler.completed_tasks[task_id] = task
-        scheduler._persist_task_history(task)
+        _persist_task_history(scheduler, task)
         scheduler.logger.error("任务执行超时并已失败收口: %s, elapsed=%.1fs", task_id, elapsed)
         try:
             task_type = getattr(task.task_type, "value", str(task.task_type))
@@ -156,7 +175,7 @@ def _should_skip_task_for_execution_lane(scheduler, task) -> bool:
         datetime.timezone.utc
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     try:
-        scheduler._persist_task_history(task)
+        _persist_task_history(scheduler, task)
     except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
         pass
     scheduler.logger.info(
@@ -174,7 +193,7 @@ def start_task_execution(scheduler, task) -> None:
     task.status = scheduler.TaskStatus.RUNNING
     task.started_at = datetime.datetime.now()
     scheduler.running_tasks[task.task_id] = task
-    scheduler._persist_task_history(task)
+    _persist_task_history(scheduler, task)
     scheduler.executor.submit(execute_task, scheduler, task)
 
 
@@ -184,7 +203,7 @@ def execute_task(scheduler, task) -> None:
     # 使用 TaskContext 作为通用上下文载体，将 trace_id 放入 metadata 中
     trace_id = generate_trace_id()
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": trace_id})
-    handler = scheduler._task_handlers.get(task.task_type)
+    handler = _get_task_handler(scheduler, task.task_type)
     try:
         _trigger_callbacks(scheduler, "on_task_start", task, context)
         if handler:
@@ -205,7 +224,7 @@ def execute_task(scheduler, task) -> None:
         _process_dependent_tasks(scheduler, task)
         scheduler.running_tasks.pop(task.task_id, None)
         scheduler.completed_tasks[task.task_id] = task
-        scheduler._persist_task_history(task)
+        _persist_task_history(scheduler, task)
         # Plan B: emit a facts-only alert when a task ends FAILED (including unknown handler path).
         try:
             status = getattr(task.status, "value", str(task.status)).lower()
@@ -243,7 +262,7 @@ def execute_task(scheduler, task) -> None:
             except (RuntimeError, TypeError, ValueError, AttributeError):
                 pass
             scheduler.completed_tasks[task.task_id] = task
-            scheduler._persist_task_history(task)
+            _persist_task_history(scheduler, task)
             try:
                 task_type = getattr(task.task_type, "value", str(task.task_type))
                 write_alert_fact(
@@ -298,7 +317,7 @@ def _retry_task(scheduler, task) -> None:
         task.error_message = None
         enqueue_task(scheduler, task)
         scheduler.logger.info("任务已重新入队: %s", task.task_id)
-    scheduler._persist_task_history(task)
+    _persist_task_history(scheduler, task)
 
 
 def _process_dependent_tasks(scheduler, task) -> None:

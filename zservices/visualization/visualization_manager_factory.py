@@ -49,7 +49,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             create_if_not_exists: bool = True,
             **kwargs: Any,
         ):
-            return self._get_or_create_instance(key, create_if_not_exists, **kwargs)
+            return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
         self.get_instance = _instance_get_instance  # type: ignore[assignment]
 
@@ -71,9 +71,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
                     cls._instance = cls()
         if key is None:
             return cls._instance
-        return cls._instance._get_or_create_instance(key, create_if_not_exists, **kwargs)
+        return cls._instance.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
-    def _get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
+    def get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
+        """获取或创建指定 key 的可视化管理器实例。"""
         if key in self._instances:
             return self._instances[key]
         if not create_if_not_exists:
@@ -82,6 +83,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         instance = self.create(key, **kwargs)
         self._instances[key] = instance
         return instance
+
+    def _get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
+        """Backward-compatible private alias for legacy callers."""
+        return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
     def create(self, key: str, *args, **kwargs) -> "VisualizationManager":
         if key != "default":
@@ -312,10 +317,7 @@ def get_visualization_manager_factory() -> "VisualizationManagerFactory":
         可视化管理器工厂单例
 
     """
-    with VisualizationManagerFactory._instance_lock:
-        if VisualizationManagerFactory._instance is None:
-            VisualizationManagerFactory._instance = VisualizationManagerFactory()
-        return VisualizationManagerFactory._instance
+    return VisualizationManagerFactory.get_instance()
 
 
 def get_visualization_manager(

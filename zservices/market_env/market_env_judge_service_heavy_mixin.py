@@ -206,7 +206,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
         except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as e:
-            logger.error(f"市场状态判断失败: {e}")
+            logger.error("市场状态判断失败: %s", e)
             raise
 
     def get_trader_environment_score(
@@ -301,7 +301,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
         except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
-            logger.error(f"交易员适应性评分失败: {e}")
+            logger.error("交易员适应性评分失败: %s", e)
             # 返回默认结果
             return TraderAdaptationContract(
                 trader_type=trader_type,
@@ -405,7 +405,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                 return MarketStateFeatures()
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"特征提取失败: {e}")
+            logger.warning("特征提取失败: %s", e)
             return MarketStateFeatures()
 
     def get_environment_features(self, data: pd.DataFrame, window: int = 20) -> dict[str, float]:
@@ -475,7 +475,7 @@ class MarketEnvJudgeServiceHeavyMixin:
                 features["volatility"] = abs(features["trend_return"])
 
         except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
-            logger.warning(f"特征提取失败: {e}")
+            logger.warning("特征提取失败: %s", e)
 
         return features
 

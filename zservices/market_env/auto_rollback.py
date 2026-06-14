@@ -239,7 +239,7 @@ class MarketEnvAutoRollback:
         Returns:
             Event ID
         """
-        logger.info(f"Manual trigger rollback to version {target_version}")
+        logger.info("Manual trigger rollback to version %s", target_version)
 
         current_version = self.model_registry.get_current_version("MarketEnvJudge")
         if not current_version:
@@ -345,7 +345,7 @@ class MarketEnvAutoRollback:
 
                 if trigger_result:
                     trigger_type, trigger_data = trigger_result
-                    logger.warning(f"Detected rollback trigger condition: {trigger_type.value}")
+                    logger.warning("Detected rollback trigger condition: %s", trigger_type.value)
 
                     # Create rollback event
                     event = self._create_rollback_event(trigger_type, trigger_data)
@@ -360,7 +360,7 @@ class MarketEnvAutoRollback:
                 time.sleep(self.config.monitoring_interval_seconds)
 
             except Exception as e:
-                logger.error(f"Monitor loop exception: {e}")
+                logger.error("Monitor loop exception: %s", e)
                 time.sleep(self.config.monitoring_interval_seconds)
 
         logger.info("Auto rollback monitoring loop ended")
@@ -443,7 +443,7 @@ class MarketEnvAutoRollback:
 
             self.current_event = event
 
-        logger.info(f"Starting rollback {event.event_id}")
+        logger.info("Starting rollback %s", event.event_id)
 
         try:
             event.status = AutoRollbackStatus.ROLLING_BACK
@@ -469,7 +469,7 @@ class MarketEnvAutoRollback:
                         "current_version": event.current_version,
                     },
                 )
-                logger.info(f"Created rollback point {rollback_point_id}")
+                logger.info("Created rollback point %s", rollback_point_id)
 
             # Execute model version switch
             success = self._switch_model_version(event.current_version, event.target_version)
@@ -484,7 +484,7 @@ class MarketEnvAutoRollback:
                     verification_result = self._verify_rollback_success(event.target_version)
                     event.rollback_result["verification"] = verification_result
 
-                logger.info(f"Rollback success: {event.event_id}")
+                logger.info("Rollback success: %s", event.event_id)
 
                 # Record success event
                 self.performance_monitor.increment_counter(
@@ -498,7 +498,7 @@ class MarketEnvAutoRollback:
                 event.status = AutoRollbackStatus.FAILED
                 event.error_message = "Model version switch failed"
 
-                logger.error(f"Rollback failed: {event.event_id}")
+                logger.error("Rollback failed: %s", event.event_id)
 
                 # Record failure event
                 self.performance_monitor.increment_counter(
@@ -513,7 +513,7 @@ class MarketEnvAutoRollback:
             event.status = AutoRollbackStatus.FAILED
             event.error_message = str(e)
 
-            logger.error(f"Rollback execution exception: {event.event_id}, {e}")
+            logger.error("Rollback execution exception: %s, %s", event.event_id, e)
 
             # Record exception event
             self.performance_monitor.increment_counter(
@@ -532,7 +532,7 @@ class MarketEnvAutoRollback:
                 try:
                     callback(event)
                 except _RECOVERABLE_AUTO_ROLLBACK_CALLBACK_EXCEPTIONS as e:
-                    logger.error(f"Rollback callback execution failed: {e}")
+                    logger.error("Rollback callback execution failed: %s", e)
 
             # Clean current event
             with self.rollback_lock:
@@ -572,7 +572,7 @@ class MarketEnvAutoRollback:
             }
 
         except _RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS as e:
-            logger.error(f"Rollback verification failed: {e}")
+            logger.error("Rollback verification failed: %s", e)
             return {
                 "success": False,
                 "error": str(e),
@@ -604,7 +604,7 @@ class MarketEnvAutoRollback:
 
     def _request_manual_approval(self, event: AutoRollbackEvent) -> None:
         """Request manual approval"""
-        logger.info(f"Request manual approval rollback: {event.event_id}")
+        logger.info("Request manual approval rollback: %s", event.event_id)
 
         # Here should implement actual approval flow
         # For example sending notification, creating approval tasks etc.
@@ -665,7 +665,7 @@ class MarketEnvAutoRollback:
             tags={"alert_type": alert_type, "trigger_type": event.trigger_type.value},
         )
 
-        logger.info(f"Send rollback alert {alert_type}, event: {event.event_id}")
+        logger.info("Send rollback alert %s, event: %s", alert_type, event.event_id)
 
     def _generate_event_id(self) -> str:
         """Generate event ID"""

@@ -317,7 +317,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                     additional_data={"service_type": "DataOperationService"},
                 )
 
-            raise RuntimeError(f"DataOperationService初始化失败: {e}") from e
+                raise RuntimeError(f"DataOperationService初始化失败: {e}") from e
 
         if self._initialization_error:
             raise RuntimeError(f"DataOperationService初始化失败: {self._initialization_error}")

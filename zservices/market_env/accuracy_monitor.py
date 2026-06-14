@@ -239,7 +239,7 @@ class MarketEnvAccuracyMonitor:
         cache_key = f"{timestamp.isoformat()}_{market_session}"
 
         if cache_key not in self.prediction_cache:
-            logger.warning(f"未找到对应的预测记录: {cache_key}")
+            logger.warning("未找到对应的预测记录: %s", cache_key)
             return
 
         cached_data = self.prediction_cache.pop(cache_key)
@@ -405,7 +405,7 @@ class MarketEnvAccuracyMonitor:
             },
         )
 
-        logger.warning(f"MarketEnvJudge 告警: {message}")
+        logger.warning("MarketEnvJudge 告警: %s", message)
 
     def _trigger_auto_rollback(self, current_accuracy: float) -> None:
         """触发自动回滚"""
@@ -433,9 +433,11 @@ class MarketEnvAccuracyMonitor:
         )
 
         logger.critical(
-            f"MarketEnvJudge 自动回滚: 准确率{current_accuracy:.2%} < "
-            f"{self.auto_rollback_threshold:.2%}, 从版本{self.current_model_version} "
-            f"回滚到{best_version.version_id}"
+            "MarketEnvJudge 自动回滚: 准确率%.2f%% < %.2f%%, 从版本%s 回滚到%s",
+            current_accuracy * 100,
+            self.auto_rollback_threshold * 100,
+            self.current_model_version,
+            best_version.version_id,
         )
 
         # 这里应该触发实际的模型回滚逻辑
@@ -487,7 +489,7 @@ class MarketEnvAccuracyMonitor:
             confidence_distribution=confidence_distribution,
         )
 
-        logger.info(f"生成准确性报告 {report.report_id}, 覆盖 {len(filtered_records)} 条记录")
+        logger.info("生成准确性报告 %s, 覆盖 %s 条记录", report.report_id, len(filtered_records))
         return report
 
     def generate_accuracy_report(
@@ -714,7 +716,7 @@ class MarketEnvAccuracyMonitor:
             del self.prediction_cache[key]
 
         if expired_keys:
-            logger.debug(f"清理了 {len(expired_keys)} 个过期预测缓存")
+            logger.debug("清理了 %s 个过期预测缓存", len(expired_keys))
 
     def _create_empty_report(self, start_time: datetime, end_time: datetime) -> AccuracyReport:
         """创建空报告"""

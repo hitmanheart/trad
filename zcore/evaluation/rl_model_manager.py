@@ -115,7 +115,7 @@ class RLModelManager:
             # Hard constraint (赚钱业务/证据链路): do not fabricate a "usable" model when
             # dependencies or artifacts are missing. Fail-fast so the issue is fixed at
             # the source.
-            self.logger.error(f"模型适配失败（fail-fast）: {e}")
+            self.logger.error("模型适配失败（fail-fast）: %s", e)
             raise
 
     def load_model(
@@ -149,11 +149,11 @@ class RLModelManager:
             if model_path.suffix == ".json":
                 # JSON格式
                 return self._load_json_model(model_path, config)
-            self.logger.warning(f"未知模型格式: {model_path.suffix}")
+            self.logger.warning("未知模型格式: %s", model_path.suffix)
             raise ValueError(f"未知模型格式: {model_path.suffix}")
 
         except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
-            self.logger.error(f"模型加载失败（fail-fast）: {e}")
+            self.logger.error("模型加载失败（fail-fast）: %s", e)
             raise
 
     def save_model(
@@ -193,17 +193,17 @@ class RLModelManager:
                     with open(save_path.with_suffix(".json"), "w") as f:
                         json.dump(metadata, f, indent=2)
 
-                self.logger.info(f"模型保存成功: {save_path}")
+                self.logger.info("模型保存成功: %s", save_path)
                 return True
             # 通用pickle保存
             with open(save_path.with_suffix(".pkl"), "wb") as f:
                 pickle.dump(model, f)
 
-            self.logger.info(f"模型保存成功: {save_path}")
+            self.logger.info("模型保存成功: %s", save_path)
             return True
 
         except RL_MODEL_MANAGER_SAVE_EXCEPTIONS as e:
-            self.logger.error(f"模型保存失败: {e}")
+            self.logger.error("模型保存失败: %s", e)
             return False
 
     def create_model(self, config: RLModelConfig, env: Any = None) -> Any:
@@ -245,11 +245,11 @@ class RLModelManager:
             model = algorithm_class(env=env, **model_kwargs)
 
             algo_name = getattr(algorithm_type, "value", str(algorithm_type))
-            self.logger.info(f"成功创建{algo_name}模型")
+            self.logger.info("成功创建%s模型", algo_name)
             return model
 
         except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
-            self.logger.error(f"模型创建失败（fail-fast）: {e}")
+            self.logger.error("模型创建失败（fail-fast）: %s", e)
             raise
 
     def _load_sb3_model(self, model_path: Path, config: RLModelConfig | None) -> Any:
@@ -268,7 +268,7 @@ class RLModelManager:
                         metadata = json.load(f)
                     algorithm_type = RLAlgorithmType(metadata.get("algorithm_type"))
                 except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError) as e:
-                    self.logger.warning(f"元数据读取失败: {e}")
+                    self.logger.warning("元数据读取失败: %s", e)
 
         if algorithm_type and algorithm_type in ALGORITHM_MAP:
             algorithm_class = ALGORITHM_MAP[algorithm_type]
@@ -350,9 +350,9 @@ class RLModelManager:
                             # 获取特征提取器类
                             extractor_class = get_feature_extractor_class(extractor_name)
                             policy_kwargs["features_extractor_class"] = extractor_class
-                            self.logger.info(f"成功加载自定义特征提取器: {extractor_name}")
+                            self.logger.info("成功加载自定义特征提取器: %s", extractor_name)
                         except ValueError as e:
-                            self.logger.warning(f"特征提取器加载失败: {e}")
+                            self.logger.warning("特征提取器加载失败: %s", e)
                             # 移除无效的特征提取器配置
                             policy_kwargs.pop("features_extractor_class", None)
                             policy_kwargs.pop("features_extractor_kwargs", None)
@@ -370,11 +370,11 @@ class RLModelManager:
                 "model_name": config.model_name,
             }
 
-            self.logger.info(f"成功创建增强{config.algorithm.value}模型: {config.model_name}")
+            self.logger.info("成功创建增强%s模型: %s", config.algorithm.value, config.model_name)
             return model
 
         except RL_MODEL_MANAGER_ADAPT_EXCEPTIONS as e:
-            self.logger.error(f"增强模型创建失败（fail-fast）: {e}")
+            self.logger.error("增强模型创建失败（fail-fast）: %s", e)
             raise
 
     def create_model_comparison(
@@ -412,7 +412,7 @@ class RLModelManager:
                 comp_model = self.create_enhanced_model(comp_config, env)
                 models[comp_config.model_name] = comp_model
 
-        self.logger.info(f"创建了{len(models)}个模型用于比较")
+        self.logger.info("创建了%s个模型用于比较", len(models))
         return models
 
     def get_model_info(self, model):

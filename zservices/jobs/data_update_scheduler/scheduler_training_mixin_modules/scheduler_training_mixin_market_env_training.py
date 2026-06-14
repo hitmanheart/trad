@@ -242,7 +242,7 @@ def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str)
                 "reason": reason or "",
             }
             if skip:
-                logger.warning(f"[{trace_id}] {msg} -> skipped (facts-only)")
+                logger.warning("[%s] %s -> skipped (facts-only)", trace_id, msg)
                 self._emit_training_skipped_alert(
                     trace_id=trace_id,
                     task=task,
@@ -251,7 +251,7 @@ def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str)
                     reason=reason or "data_insufficient",
                 )
                 return True
-            logger.error(f"[{trace_id}] {msg}")
+            logger.error("[%s] %s", trace_id, msg)
             task.error_message = str(msg)
         else:
             task.metadata["market_env_training_handling"] = {"ok": True, "decision": "completed"}
@@ -265,6 +265,6 @@ def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str)
         return ok
 
     except MARKET_ENV_TRAINING_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
-        logger.error(f"[{trace_id}] MarketEnv 训练任务执行失败: {e}", exc_info=True)
+        logger.error("[%s] MarketEnv 训练任务执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

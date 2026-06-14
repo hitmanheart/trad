@@ -108,13 +108,13 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
                 if cls._default_instance is not None and not force_new:
                     return cls._default_instance
 
-                cls._default_instance = factory._create_instance(**kwargs)
+                cls._default_instance = factory.create_instance(**kwargs)
                 return cls._default_instance
 
             if instance_key in cls._managers and not force_new:
                 return cls._managers[instance_key]
 
-            manager = factory._create_instance(**kwargs)
+            manager = factory.create_instance(**kwargs)
             cls._managers[instance_key] = manager
             return manager
 

@@ -105,7 +105,7 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
             features.update(momentum_features)
 
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Technical indicator feature extraction failed: {e}")
+            logger.error("Technical indicator feature extraction failed: %s", e)
             return self._get_default_features()
 
         return features
@@ -331,7 +331,7 @@ class VolatilityExtractor(IFeatureExtractor):
             features["volatility_percentile"] = vol_percentile
 
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Volatility feature extraction failed: {e}")
+            logger.error("Volatility feature extraction failed: %s", e)
             return self._get_default_features()
 
         return features
@@ -460,7 +460,7 @@ class VolumeExtractor(IFeatureExtractor):
             features["price_volume_correlation"] = price_volume_corr
 
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Volume feature extraction failed: {e}")
+            logger.error("Volume feature extraction failed: %s", e)
             return self._get_default_features()
 
         return features
@@ -537,7 +537,7 @@ class SectorHeatExtractor(IFeatureExtractor):
             features["concept_concentration"] = concentration
 
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Sector heat feature extraction failed: {e}")
+            logger.error("Sector heat feature extraction failed: %s", e)
             return self._get_default_features()
 
         return features
@@ -660,7 +660,7 @@ class UnifiedMarketFeatureEngineer:
             cache_age = (timestamp - cache_time).total_seconds() / 60  # Convert to minutes
 
             if cache_age < self.cache_config.cache_ttl_minutes:
-                logger.debug(f"Using cached features, cache age: {cache_age:.1f} minutes")
+                logger.debug("Using cached features, cache age: %.1f minutes", cache_age)
                 return cached_features
 
         # Extract base features
@@ -758,7 +758,7 @@ class UnifiedMarketFeatureEngineer:
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Macro feature extraction failed: {e}")
+            logger.error("Macro feature extraction failed: %s", e)
 
         return features
 
@@ -920,7 +920,7 @@ class MarketFeatureEngineer:
                 latest_value = indicator_data.iloc[-1]["value"]
                 features[f"macro_{indicator.lower().replace(' ', '_')}"] = latest_value
         except (RuntimeError, TypeError, ValueError, KeyError, IndexError, AttributeError) as e:
-            logger.error(f"Macro feature extraction failed: {e}")
+            logger.error("Macro feature extraction failed: %s", e)
 
         return features
 

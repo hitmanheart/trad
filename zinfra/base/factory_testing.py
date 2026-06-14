@@ -176,8 +176,8 @@ class TestFactoryHelper:
             TestFactoryHelper: 自身实例
         """
         # 保存原始状态
-        self._original_registry = self.factory._registry.copy()
-        self._original_instances = self.factory._instances.copy()
+        self._original_registry = self.factory._registry.copy()  # noqa: SLF001
+        self._original_instances = self.factory._instances.copy()  # noqa: SLF001
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -189,8 +189,8 @@ class TestFactoryHelper:
             exc_tb: 异常追踪
         """
         # 恢复原始状态
-        self.factory._registry = self._original_registry
-        self.factory._instances = self._original_instances
+        self.factory._registry = self._original_registry  # noqa: SLF001
+        self.factory._instances = self._original_instances  # noqa: SLF001
 
     def assert_registered(self, key: str) -> None:
         """断言类型已注册
@@ -201,7 +201,8 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果类型未注册
         """
-        assert self.factory.has_type(key), f"类型 {key} 未注册"
+        if not self.factory.has_type(key):
+            raise AssertionError(f"类型 {key} 未注册")
 
     def assert_not_registered(self, key: str) -> None:
         """断言类型未注册
@@ -212,7 +213,8 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果类型已注册
         """
-        assert not self.factory.has_type(key), f"类型 {key} 已注册"
+        if self.factory.has_type(key):
+            raise AssertionError(f"类型 {key} 已注册")
 
     def assert_instance_created(self, key: str) -> None:
         """断言实例已创建
@@ -223,7 +225,8 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果实例未创建
         """
-        assert self.factory.has_instance(key), f"实例 {key} 未创建"
+        if not self.factory.has_instance(key):
+            raise AssertionError(f"实例 {key} 未创建")
 
     def assert_instance_not_created(self, key: str) -> None:
         """断言实例未创建
@@ -234,7 +237,8 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果实例已创建
         """
-        assert not self.factory.has_instance(key), f"实例 {key} 已创建"
+        if self.factory.has_instance(key):
+            raise AssertionError(f"实例 {key} 已创建")
 
     def assert_instance_count(self, expected_count: int) -> None:
         """断言实例数量
@@ -245,10 +249,9 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果实例数量不匹配
         """
-        actual_count = len(self.factory._instances)
-        assert actual_count == expected_count, (
-            f"实例数量不匹配: 期望 {expected_count}, 实际 {actual_count}"
-        )
+        actual_count = len(self.factory.list_instances())
+        if actual_count != expected_count:
+            raise AssertionError(f"实例数量不匹配: 期望 {expected_count}, 实际 {actual_count}")
 
     def assert_registered_count(self, expected_count: int) -> None:
         """断言注册类型数量
@@ -259,10 +262,9 @@ class TestFactoryHelper:
         Raises:
             AssertionError: 如果注册类型数量不匹配
         """
-        actual_count = len(self.factory._registry)
-        assert actual_count == expected_count, (
-            f"注册类型数量不匹配: 期望 {expected_count}, 实际 {actual_count}"
-        )
+        actual_count = len(self.factory.list_registered_types())
+        if actual_count != expected_count:
+            raise AssertionError(f"注册类型数量不匹配: 期望 {expected_count}, 实际 {actual_count}")
 
 
 class FactoryTestMixin:
@@ -316,10 +318,14 @@ class FactoryTestMixin:
         Raises:
             AssertionError: 如果工厂未正确初始化
         """
-        assert hasattr(factory, "_registry"), "工厂缺少注册表"
-        assert hasattr(factory, "_instances"), "工厂缺少实例字典"
-        assert hasattr(factory, "_logger"), "工厂缺少日志记录器"
-        assert hasattr(factory, "_config"), "工厂缺少配置"
+        if not hasattr(factory, "_registry"):
+            raise AssertionError("工厂缺少注册表")
+        if not hasattr(factory, "_instances"):
+            raise AssertionError("工厂缺少实例字典")
+        if not hasattr(factory, "_logger"):
+            raise AssertionError("工厂缺少日志记录器")
+        if not hasattr(factory, "_config"):
+            raise AssertionError("工厂缺少配置")
 
     def test_factory_registration(self, factory: BaseFactory, key: str, cls: type) -> None:
         """测试工厂注册功能
@@ -333,8 +339,10 @@ class FactoryTestMixin:
         factory.register(key, cls)
 
         # 验证注册
-        assert factory.has_type(key), "类型注册失败"
-        assert key in factory.list_registered_types(), "类型未在列表中"
+        if not factory.has_type(key):
+            raise AssertionError("类型注册失败")
+        if key not in factory.list_registered_types():
+            raise AssertionError("类型未在列表中")
 
     def test_factory_creation(self, factory: BaseFactory, key: str, cls: type) -> None:
         """测试工厂创建功能
@@ -351,8 +359,10 @@ class FactoryTestMixin:
         instance = factory.create(key)
 
         # 验证创建
-        assert isinstance(instance, cls), "实例类型不匹配"
-        assert factory.has_instance(key), "实例未保存"
+        if not isinstance(instance, cls):
+            raise AssertionError("实例类型不匹配")
+        if not factory.has_instance(key):
+            raise AssertionError("实例未保存")
 
     def test_factory_singleton(self, factory: BaseFactory, key: str, cls: type) -> None:
         """测试工厂单例功能
@@ -370,7 +380,8 @@ class FactoryTestMixin:
         instance2 = factory.get_instance(key)
 
         # 验证单例
-        assert instance1 is instance2, "单例模式失败"
+        if instance1 is not instance2:
+            raise AssertionError("单例模式失败")
 
     def test_factory_error_handling(self, factory: BaseFactory) -> None:
         """测试工厂错误处理

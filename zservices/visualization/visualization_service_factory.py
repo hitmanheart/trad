@@ -42,7 +42,7 @@ class _HybridGetInstance:
         def _get_service_instance(
             self=None, config: dict[str, Any] | None = None, config_manager=None, **kwargs
         ):
-            return obj._get_or_create_service(
+            return obj.get_or_create_service(
                 config=config, config_manager=config_manager, **kwargs
             )
 
@@ -83,9 +83,10 @@ class VisualizationServiceFactory(SingletonFactory):
     # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
     get_instance = _HybridGetInstance()
 
-    def _get_or_create_service(
+    def get_or_create_service(
         self, config: dict[str, Any] | None = None, config_manager=None, **kwargs
     ):
+        """获取或创建可视化服务实例。"""
         if self._service_instance is None:
             self._service_instance = self._create_instance(
                 config=config,
@@ -93,6 +94,14 @@ class VisualizationServiceFactory(SingletonFactory):
                 **kwargs,
             )
         return self._service_instance
+
+    def _get_or_create_service(
+        self, config: dict[str, Any] | None = None, config_manager=None, **kwargs
+    ):
+        """Backward-compatible private alias for legacy callers."""
+        return self.get_or_create_service(
+            config=config, config_manager=config_manager, **kwargs
+        )
 
     def reset_service(self) -> None:
         """重置服务实例（用于测试/迁移期）。"""

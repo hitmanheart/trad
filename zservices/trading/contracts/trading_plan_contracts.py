@@ -178,9 +178,9 @@ def _validate_signal_seat_action_mode_minimal(signals: list[dict[str, Any]] | No
             if not (shares_total_ok and sellable_shares_ok and locked_shares_today_ok and has_position_ok):
                 pass
             else:
-                assert shares_total is not None
-                assert sellable_shares is not None
-                assert locked_shares_today is not None
+                if shares_total is None or sellable_shares is None or locked_shares_today is None:
+                    issues.append(f"signals_current_symbol_position_invalid:numeric_parse_none:{i}")
+                    continue
                 if has_position and shares_total <= 0.0:
                     issues.append(f"signals_current_symbol_position_invalid:has_position_without_shares:{i}")
                 if (not has_position) and (shares_total > 0.0 or sellable_shares > 0.0 or locked_shares_today > 0.0):

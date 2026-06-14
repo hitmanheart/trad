@@ -699,17 +699,6 @@ def reset_web_performance_manager():
 
     with _manager_lock:
         if _global_performance_manager:
-            # 异步关闭需要在事件循环中处理
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    # 如果事件循环正在运行，创建任务
-                    asyncio.create_task(_global_performance_manager._shutdown_sync())
-                else:
-                    # 如果没有运行的事件循环，直接运行
-                    loop.run_until_complete(_global_performance_manager._shutdown_sync())
-            except RuntimeError:
-                # 没有事件循环时的处理
-                pass
+            _global_performance_manager.shutdown()
 
         _global_performance_manager = None

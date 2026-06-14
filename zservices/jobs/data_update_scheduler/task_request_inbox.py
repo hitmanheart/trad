@@ -82,6 +82,18 @@ TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
 )
 
 
+def _create_daily_workflow(
+    scheduler: Any,
+    *,
+    as_of_date: str | None,
+    workflow_id: str,
+) -> str:
+    create_workflow = getattr(scheduler, "create_daily_workflow", None)
+    if callable(create_workflow):
+        return str(create_workflow(as_of_date=as_of_date, workflow_id=workflow_id))
+    return str(scheduler._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
 def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
     try:
         if not env_path.exists():
@@ -686,7 +698,8 @@ def process_task_request_inbox(
                     _move_file_best_effort(req_path, _processed_marker_path(p, rid))
                     continue
 
-                created_workflow_id = scheduler._create_daily_workflow(
+                created_workflow_id = _create_daily_workflow(
+                    scheduler,
                     as_of_date=as_of_date,
                     workflow_id=workflow_id,
                 )

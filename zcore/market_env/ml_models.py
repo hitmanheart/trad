@@ -282,7 +282,7 @@ class KMeansTransformerModel(IMarketEnvModel):
 
         # 设备
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        logger.info(f"使用设备: {self.device}")
+        logger.info("使用设备: %s", self.device)
 
     def train(
         self,
@@ -322,14 +322,14 @@ class KMeansTransformerModel(IMarketEnvModel):
             self.metrics = metrics
             self.is_trained = True
 
-            logger.info(f"模型训练完成，用时: {training_time:.2f}秒")
-            logger.info(f"轮廓系数: {metrics.silhouette_score:.4f}")
-            logger.info(f"Transformer准确率: {metrics.accuracy:.4f}")
+            logger.info("模型训练完成，用时: %.2f秒", training_time)
+            logger.info("轮廓系数: %.4f", metrics.silhouette_score)
+            logger.info("Transformer准确率: %.4f", metrics.accuracy)
 
             return metrics
 
         except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"模型训练失败: {e}")
+            logger.error("模型训练失败: %s", e)
             raise
 
     def _preprocess_features(self, features: np.ndarray) -> np.ndarray:
@@ -475,15 +475,17 @@ class KMeansTransformerModel(IMarketEnvModel):
                 patience_counter += 1
 
                 if patience_counter >= self.config.early_stopping_patience:
-                    logger.info(f"早停于第{epoch + 1}轮")
+                    logger.info("早停于第%s轮", epoch + 1)
                     break
 
             if (epoch + 1) % 10 == 0:
                 logger.info(
-                    f"Epoch {epoch + 1}/{self.config.num_epochs}, "
-                    f"Train Loss: {train_loss:.4f}, "
-                    f"Val Loss: {val_loss:.4f}, "
-                    f"Val Acc: {val_accuracy:.4f}",
+                    "Epoch %s/%s, Train Loss: %.4f, Val Loss: %.4f, Val Acc: %.4f",
+                    epoch + 1,
+                    self.config.num_epochs,
+                    train_loss,
+                    val_loss,
+                    val_accuracy,
                 )
 
         return best_val_loss, val_accuracy
@@ -628,7 +630,7 @@ class KMeansTransformerModel(IMarketEnvModel):
             return kmeans_labels, transformer_probs
 
         except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"预测失败: {e}")
+            logger.error("预测失败: %s", e)
             raise
 
     def _predict_transformer(self, features: np.ndarray) -> np.ndarray:
@@ -683,10 +685,10 @@ class KMeansTransformerModel(IMarketEnvModel):
             with open(filepath, "wb") as f:
                 pickle.dump(model_state, f)
 
-            logger.info(f"模型已保存到: {filepath}")
+            logger.info("模型已保存到: %s", filepath)
 
         except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"模型保存失败: {e}")
+            logger.error("模型保存失败: %s", e)
             raise
 
     def load_model(self, filepath: str) -> None:
@@ -731,10 +733,10 @@ class KMeansTransformerModel(IMarketEnvModel):
                     raise RuntimeError("Transformer model is not initialized")
                 transformer.load_state_dict(model_state["transformer_state_dict"])
 
-            logger.info(f"模型已从 {filepath} 加载")
+            logger.info("模型已从 %s 加载", filepath)
 
         except MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"模型加载失败: {e}")
+            logger.error("模型加载失败: %s", e)
             raise
 
     def get_model_info(self) -> dict[str, Any]:

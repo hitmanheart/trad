@@ -483,6 +483,10 @@ class DataUpdateSchedulerCoreMixin:
         """构建任务类型到处理函数的映射。"""
         return self._get_task_registry().build_task_handlers()
 
+    def get_task_handler(self, task_type: DataUpdateTaskType) -> Any:
+        """返回指定任务类型的处理器，供拆分后的 runner 使用。"""
+        return self._task_handlers.get(task_type)
+
     def initialize(self):
         snapshot_reconcile: dict[str, Any] = {}
         try:
@@ -821,6 +825,10 @@ class DataUpdateSchedulerCoreMixin:
     def _task_to_dict(self, task: DataUpdateTask) -> dict[str, Any]:
         return self._get_task_state_service().task_to_dict(task)
 
+    def persist_task_history(self, task: DataUpdateTask) -> None:
+        """持久化任务历史，供拆分后的 runner 使用。"""
+        self._persist_task_history(task)
+
     def _persist_task_history(self, task: DataUpdateTask):
         self._get_task_state_service().persist_task_history(task)
 
@@ -840,6 +848,19 @@ class DataUpdateSchedulerCoreMixin:
     def _queue_task(self, task: DataUpdateTask) -> None:
         """将任务加入调度队列（供每日工作流起点任务使用）。"""
         enqueue_task(self, task)
+
+    def queue_task(self, task: DataUpdateTask) -> None:
+        """将任务加入调度队列，供 workflow factory 使用。"""
+        self._queue_task(task)
+
+    def create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str:
+        """创建每日工作流，供 request inbox 等外部接线复用。"""
+        return self._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id)
 
     def _create_daily_workflow(
         self,

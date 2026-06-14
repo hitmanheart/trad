@@ -208,7 +208,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             _ = lookback_period  # reserved (kept for signature compatibility)
             return ana.analyze_sector_heat(sector_daily_data, ts_code_to_name=mapping)
         except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
-            logger.error(f"analyze_sector_heat failed: {e}")
+            logger.error("analyze_sector_heat failed: %s", e)
             return []
 
 
@@ -267,7 +267,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             return False
 
         except Exception as e:
-            logger.error(f"模型训练失败: {e}")
+            logger.error("模型训练失败: %s", e)
             return False
 
     def save_model(self, model_path: str, version: str | None = None) -> bool:
@@ -284,10 +284,10 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         try:
             self.ml_model.save_model(model_path)
             self._is_model_loaded = True
-            logger.info(f"模型已保存到: {model_path}")
+            logger.info("模型已保存到: %s", model_path)
             return True
         except _RECOVERABLE_MODEL_PERSISTENCE_EXCEPTIONS as e:
-            logger.error(f"模型保存失败: {e}")
+            logger.error("模型保存失败: %s", e)
             return False
 
     def load_model(self, model_path: str, version: str | None = None) -> bool:
@@ -332,10 +332,10 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 self.config.model_version = str(resolved_version)
             self.config.model_feature_profile = str(loaded_profile)
             self._is_model_loaded = True
-            logger.info(f"模型已从 {model_path} 加载")
+            logger.info("模型已从 %s 加载", model_path)
             return True
         except _RECOVERABLE_MODEL_PERSISTENCE_EXCEPTIONS as e:
-            logger.error(f"模型加载失败: {e}")
+            logger.error("模型加载失败: %s", e)
             return False
 
     def get_model_info(self) -> dict[str, Any]:
@@ -390,7 +390,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         # 记录分区统计信息
         partition_stats = {env.value: len(df) for env, df in partitions.items()}
-        logger.info(f"数据分区完成，各环境数据量: {partition_stats}")
+        logger.info("数据分区完成，各环境数据量: %s", partition_stats)
 
         return partitions
 
@@ -420,7 +420,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             window = 20
 
         if len(data) < window:
-            logger.warning(f"数据长度({len(data)})小于分析窗口({window})，使用全部数据")
+            logger.warning("数据长度(%s)小于分析窗口(%s)，使用全部数据", len(data), window)
             window = len(data)
 
         try:
@@ -430,11 +430,11 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             # 基于特征判断环境类型
             environment = self._classify_environment(features)
 
-            logger.info(f"识别市场环境: {environment.value}, 特征: {features}")
+            logger.info("识别市场环境: %s, 特征: %s", environment.value, features)
             return environment
 
         except Exception as e:
-            logger.error(f"市场环境识别失败: {e}")
+            logger.error("市场环境识别失败: %s", e)
             # 返回默认环境类型
             return ShareMarketEnvironment.NEUTRAL
 
@@ -499,7 +499,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 self.load_model(str(model_path))
                 logger.info("MarketEnvJudgeService 初始化完成")
         except Exception as e:
-            logger.warning(f"加载已有模型失败: {e}")
+            logger.warning("加载已有模型失败: %s", e)
 
     def _get_model_path(self) -> Path:
         """获取模型保存路径"""
