@@ -207,7 +207,7 @@ class ProgressRenderer:
                             st.write(f"**{key}**: {value}")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染下载进度失败: {e}")
+            logger.error("渲染下载进度失败: %s", e)
             st.error(f"显示进度时出错: {e!s}")
 
     def render_batch_progress(
@@ -247,7 +247,7 @@ class ProgressRenderer:
                 st.write(f"预计完成时间: {eta.strftime('%H:%M:%S')}")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染批处理进度失败: {e}")
+            logger.error("渲染批处理进度失败: %s", e)
             st.error(f"显示批处理进度时出错: {e!s}")
 
     def render_multi_task_progress(self, tasks: list[dict[str, Any]]) -> None:
@@ -307,7 +307,7 @@ class ProgressRenderer:
                     st.divider()
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染多任务进度失败: {e}")
+            logger.error("渲染多任务进度失败: %s", e)
             st.error(f"显示多任务进度时出错: {e!s}")
 
     def render_system_status(self, status_data: dict[str, Any]) -> None:
@@ -362,7 +362,7 @@ class ProgressRenderer:
                             st.warning(f"🟡 {service_status}")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染系统状态失败: {e}")
+            logger.error("渲染系统状态失败: %s", e)
             st.error(f"显示系统状态时出错: {e!s}")
 
     def render_data_processing_progress(
@@ -410,7 +410,7 @@ class ProgressRenderer:
                     st.write(f"处理速度: ~{files_per_second} 文件/秒")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染数据处理进度失败: {e}")
+            logger.error("渲染数据处理进度失败: %s", e)
             st.error(f"显示数据处理进度时出错: {e!s}")
 
     def update_progress(self, task_name: str, progress: float) -> None:
@@ -425,7 +425,7 @@ class ProgressRenderer:
             if task_name in self.progress_bars:
                 self.progress_bars[task_name].progress(progress)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"更新进度失败: {e}")
+            logger.error("更新进度失败: %s", e)
 
     def clear_progress(self, task_name: str) -> None:
         """清除指定任务的进度显示
@@ -440,7 +440,7 @@ class ProgressRenderer:
             if task_name in self.status_containers:
                 del self.status_containers[task_name]
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"清除进度显示失败: {e}")
+            logger.error("清除进度显示失败: %s", e)
 
     def render_loading_spinner(self, message: str = "加载中...") -> None:
         """渲染加载动画
@@ -453,7 +453,7 @@ class ProgressRenderer:
             with st.spinner(message):
                 time.sleep(0.1)  # 短暂延迟以显示动画
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染加载动画失败: {e}")
+            logger.error("渲染加载动画失败: %s", e)
 
     @staticmethod
     def _get_streamlit_columns(count: int):

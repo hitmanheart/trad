@@ -91,7 +91,7 @@ class DataStatisticsComponent(BaseUIComponent):
             # 使用统一架构的依赖验证
             return super().validate_dependencies()
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"依赖验证失败: {e}")
+            self.logger.error("依赖验证失败: %s", e)
             return False
 
     def render(self, context: RenderContext | None = None) -> Any:
@@ -105,11 +105,11 @@ class DataStatisticsComponent(BaseUIComponent):
         try:
             # 可以根据上下文信息调整渲染行为
             page_name = getattr(context, "page_name", None) or getattr(context, "get", lambda *a, **k: None)("page_name", None) or "unknown"
-            self.logger.info(f"使用上下文渲染数据统计组件: {page_name}")
+            self.logger.info("使用上下文渲染数据统计组件: %s", page_name)
             self._render_data_statistics()
             return {"status": "success", "component": "data_statistics"}
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"上下文渲染失败: {e}")
+            self.logger.error("上下文渲染失败: %s", e)
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
@@ -119,7 +119,7 @@ class DataStatisticsComponent(BaseUIComponent):
             self._render_data_statistics()
             return {"status": "success", "component": "data_statistics"}
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"传统渲染失败: {e}")
+            self.logger.error("传统渲染失败: %s", e)
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 

@@ -156,7 +156,7 @@ class RollbackManager:
         migration_state: dict[str, Any] = None,
     ) -> str:
         """创建回滚点"""
-        logger.info(f"创建回滚点: {description}")
+        logger.info("创建回滚点: %s", description)
 
         point_id = self._generate_point_id()
 
@@ -191,11 +191,11 @@ class RollbackManager:
             if self.config.auto_cleanup:
                 self._cleanup_old_rollback_points()
 
-            logger.info(f"回滚点创建成功: {point_id}")
+            logger.info("回滚点创建成功: %s", point_id)
             return point_id
 
         except Exception as e:
-            logger.error(f"创建回滚点失败: {e}")
+            logger.error("创建回滚点失败: %s", e)
             raise
 
     def rollback_to_point(
@@ -205,7 +205,7 @@ class RollbackManager:
         if dry_run is None:
             dry_run = self.config.dry_run_first
 
-        logger.info(f"开始回滚到点: {point_id} (dry_run={dry_run})")
+        logger.info("开始回滚到点: %s (dry_run=%s)", point_id, dry_run)
 
         with self.rollback_lock:
             if self.rollback_status != RollbackStatus.READY:
@@ -244,14 +244,14 @@ class RollbackManager:
             result.success = success
 
             if success:
-                logger.info(f"回滚成功: {point_id}")
+                logger.info("回滚成功: %s", point_id)
                 self.rollback_status = RollbackStatus.COMPLETED
             else:
-                logger.error(f"回滚失败: {point_id}")
+                logger.error("回滚失败: %s", point_id)
                 self.rollback_status = RollbackStatus.FAILED
 
         except Exception as e:
-            logger.error(f"回滚过程中出现异常: {e}")
+            logger.error("回滚过程中出现异常: %s", e)
             result.error_message = str(e)
             self.rollback_status = RollbackStatus.FAILED
 
@@ -340,7 +340,7 @@ class RollbackManager:
             },
         )
 
-        logger.info(f"完整备份创建完成: {file_count} 文件, {total_size} 字节")
+        logger.info("完整备份创建完成: %s 文件, %s 字节", file_count, total_size)
         return backup_info
 
     def _create_incremental_backup(self, point_id: str, backup_path: Path) -> BackupInfo:
@@ -382,7 +382,7 @@ class RollbackManager:
             },
         )
 
-        logger.info(f"增量备份创建完成: {file_count} 文件, {total_size} 字节")
+        logger.info("增量备份创建完成: %s 文件, %s 字节", file_count, total_size)
         return backup_info
 
     def _create_differential_backup(self, point_id: str, backup_path: Path) -> BackupInfo:
@@ -417,7 +417,7 @@ class RollbackManager:
             return success
 
         except Exception as e:
-            logger.error(f"立即回滚失败: {e}")
+            logger.error("立即回滚失败: %s", e)
             return False
 
     def _graceful_rollback(self, rollback_point: RollbackPoint, dry_run: bool) -> bool:
@@ -449,7 +449,7 @@ class RollbackManager:
             return True
 
         except Exception as e:
-            logger.error(f"优雅回滚失败: {e}")
+            logger.error("优雅回滚失败: %s", e)
             return False
 
     def _conditional_rollback(self, rollback_point: RollbackPoint, dry_run: bool) -> bool:
@@ -472,13 +472,13 @@ class RollbackManager:
 
     def _restore_files(self, backup_info: BackupInfo, dry_run: bool) -> bool:
         """恢复文件"""
-        logger.info(f"恢复文件从备份: {backup_info.backup_path}")
+        logger.info("恢复文件从备份: %s", backup_info.backup_path)
 
         try:
             backup_path = Path(backup_info.backup_path)
 
             if not backup_path.exists():
-                logger.error(f"备份文件不存在: {backup_path}")
+                logger.error("备份文件不存在: %s", backup_path)
                 return False
 
             if dry_run:
@@ -493,7 +493,7 @@ class RollbackManager:
             return True
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"文件恢复失败: {e}")
+            logger.error("文件恢复失败: %s", e)
             return False
 
     def _restore_files_to_directory(
@@ -504,7 +504,7 @@ class RollbackManager:
             backup_path = Path(backup_info.backup_path)
 
             if dry_run:
-                logger.info(f"DRY RUN: 模拟恢复文件到 {target_dir}")
+                logger.info("DRY RUN: 模拟恢复文件到 %s", target_dir)
                 return True
 
             with zipfile.ZipFile(backup_path, "r") as zipf:
@@ -513,7 +513,7 @@ class RollbackManager:
             return True
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"恢复文件到目录失败: {e}")
+            logger.error("恢复文件到目录失败: %s", e)
             return False
 
     def _graceful_file_replacement(self, source_dir: Path) -> bool:
@@ -542,12 +542,12 @@ class RollbackManager:
                 raise e
 
         except Exception as e:
-            logger.error(f"优雅文件替换失败: {e}")
+            logger.error("优雅文件替换失败: %s", e)
             return False
 
     def _verify_backup(self, backup_info: BackupInfo) -> bool:
         """验证备份"""
-        logger.info(f"验证备份: {backup_info.backup_id}")
+        logger.info("验证备份: %s", backup_info.backup_id)
 
         try:
             backup_path = Path(backup_info.backup_path)
@@ -570,7 +570,7 @@ class RollbackManager:
                         # 测试ZIP文件
                         bad_files = zipf.testzip()
                         if bad_files:
-                            logger.error(f"ZIP文件损坏: {bad_files}")
+                            logger.error("ZIP文件损坏: %s", bad_files)
                             return False
                 except zipfile.BadZipFile:
                     logger.error("ZIP文件格式错误")
@@ -580,7 +580,7 @@ class RollbackManager:
             return True
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"备份验证失败: {e}")
+            logger.error("备份验证失败: %s", e)
             return False
 
     def _verify_restored_files(self, restored_dir: Path) -> bool:
@@ -597,7 +597,7 @@ class RollbackManager:
             for file_name in critical_files:
                 file_path = restored_dir / file_name
                 if not file_path.exists():
-                    logger.warning(f"关键文件/目录不存在: {file_name}")
+                    logger.warning("关键文件/目录不存在: %s", file_name)
 
             # 检查Python语法
             python_files = list(restored_dir.rglob("*.py"))
@@ -606,13 +606,13 @@ class RollbackManager:
                     with open(py_file, encoding="utf-8") as f:
                         compile(f.read(), str(py_file), "exec")
                 except SyntaxError as e:
-                    logger.error(f"Python语法错误 {py_file}: {e}")
+                    logger.error("Python语法错误 %s: %s", py_file, e)
                     return False
 
             return True
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"恢复文件验证失败: {e}")
+            logger.error("恢复文件验证失败: %s", e)
             return False
 
     def _capture_config_snapshot(self) -> dict[str, Any]:
@@ -643,7 +643,7 @@ class RollbackManager:
             return config_snapshot
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"捕获配置快照失败: {e}")
+            logger.warning("捕获配置快照失败: %s", e)
             return {}
 
     def _restore_config(self, config_snapshot: dict[str, Any]):
@@ -659,7 +659,7 @@ class RollbackManager:
             logger.info("配置恢复完成")
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"配置恢复失败: {e}")
+            logger.error("配置恢复失败: %s", e)
 
     def _get_current_dependencies(self) -> list[str]:
         """获取当前依赖"""
@@ -673,7 +673,7 @@ class RollbackManager:
                     dependencies = [line.strip() for line in f if line.strip()]
 
         except (OSError, TypeError, ValueError) as e:
-            logger.warning(f"获取依赖失败: {e}")
+            logger.warning("获取依赖失败: %s", e)
 
         return dependencies
 
@@ -754,7 +754,7 @@ class RollbackManager:
 
                 self.rollback_points[rollback_point.point_id] = rollback_point
 
-            logger.info(f"加载了 {len(self.rollback_points)} 个回滚点")
+            logger.info("加载了 %s 个回滚点", len(self.rollback_points))
 
         except (
             OSError,
@@ -764,7 +764,7 @@ class RollbackManager:
             ValueError,
             KeyError,
         ) as e:
-            logger.warning(f"加载回滚点失败: {e}")
+            logger.warning("加载回滚点失败: %s", e)
 
     def _cleanup_old_rollback_points(self):
         """清理旧的回滚点"""
@@ -791,7 +791,7 @@ class RollbackManager:
                     self._remove_rollback_point(point.point_id)
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"清理旧回滚点失败: {e}")
+            logger.warning("清理旧回滚点失败: %s", e)
 
     def _remove_rollback_point(self, point_id: str):
         """删除回滚点"""
@@ -812,10 +812,10 @@ class RollbackManager:
                 # 从内存中删除
                 del self.rollback_points[point_id]
 
-                logger.info(f"删除回滚点: {point_id}")
+                logger.info("删除回滚点: %s", point_id)
 
         except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
-            logger.error(f"删除回滚点失败 {point_id}: {e}")
+            logger.error("删除回滚点失败 %s: %s", point_id, e)
 
     def list_rollback_points(self) -> list[dict[str, Any]]:
         """列出所有回滚点"""

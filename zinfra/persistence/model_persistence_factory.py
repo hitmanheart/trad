@@ -99,11 +99,11 @@ class ModelPersistenceFactory:
             # 缓存实例
             cls._instances[cache_key] = instance
 
-            logger.info(f"创建持久化实例成功: {target_type.value} ({instance_name})")
+            logger.info("创建持久化实例成功: %s (%s)", target_type.value, instance_name)
             return instance
 
         except (ModelPersistenceError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"创建持久化实例失败: {e}")
+            logger.error("创建持久化实例失败: %s", e)
             raise ModelPersistenceError(f"创建持久化实例失败: {e}") from e
 
     @classmethod
@@ -133,7 +133,7 @@ class ModelPersistenceFactory:
             try:
                 config["type"] = PersistenceType(env_type.lower())
             except ValueError:
-                logger.warning(f"无效的持久化类型环境变量: {env_type}")
+                logger.warning("无效的持久化类型环境变量: %s", env_type)
 
         # MongoDB配置
         env_mongo_uri = mongo_uri_from_env()
@@ -167,7 +167,7 @@ class ModelPersistenceFactory:
             try:
                 config_type = PersistenceType(config_type)
             except ValueError:
-                logger.warning(f"未知的持久化类型: {config_type}, 使用AUTO模式")
+                logger.warning("未知的持久化类型: %s, 使用AUTO模式", config_type)
                 config_type = PersistenceType.AUTO
 
         if config_type != PersistenceType.AUTO:
@@ -180,7 +180,7 @@ class ModelPersistenceFactory:
                 logger.info("检测到MongoDB可用, 使用MongoDB持久化")
                 return PersistenceType.MONGODB
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.debug(f"MongoDB不可用: {e}")
+            logger.debug("MongoDB不可用: %s", e)
 
         # 回退到文件系统
         logger.info("使用文件系统持久化")
@@ -286,7 +286,7 @@ class ModelPersistenceFactory:
                 try:
                     instance.close()
                 except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                    logger.warning(f"关闭持久化实例失败: {e}")
+                    logger.warning("关闭持久化实例失败: %s", e)
 
         cls._instances.clear()
         logger.info("持久化实例缓存已清理")
@@ -301,7 +301,7 @@ class ModelPersistenceFactory:
             if cls._is_mongodb_available(cast(dict[str, Any], cls._default_config["mongodb"])):
                 available.append(PersistenceType.MONGODB)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.debug(f"MongoDB不可用: {e}")
+            logger.debug("MongoDB不可用: %s", e)
 
         return available
 
@@ -332,7 +332,7 @@ def get_model_persistence(
         try:
             enum_type = PersistenceType(persistence_type.lower())
         except ValueError:
-            logger.warning(f"无效的持久化类型: {persistence_type}")
+            logger.warning("无效的持久化类型: %s", persistence_type)
 
     return ModelPersistenceFactory.create_persistence(config=config, persistence_type=enum_type)
 

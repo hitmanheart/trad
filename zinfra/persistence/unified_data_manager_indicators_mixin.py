@@ -114,7 +114,7 @@ class UnifiedDataManagerIndicatorsMixin:
             )
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取股票数据失败 {symbol}: {e}")
+            self.logger.error("获取股票数据失败 %s: %s", symbol, e)
             return None
 
     def get_index_data(
@@ -157,7 +157,7 @@ class UnifiedDataManagerIndicatorsMixin:
             )
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取指数数据失败 {symbol}: {e}")
+            self.logger.error("获取指数数据失败 %s: %s", symbol, e)
             return None
 
     @classmethod
@@ -194,7 +194,7 @@ class UnifiedDataManagerIndicatorsMixin:
             return sorted(symbols)
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取可用代码列表失败: {e}")
+            self.logger.error("获取可用代码列表失败: %s", e)
             return []
 
     def get_data_info(self, symbol: str, data_type: str = "stock") -> dict[str, Any]:
@@ -232,12 +232,12 @@ class UnifiedDataManagerIndicatorsMixin:
                     info["row_count"] = sum(1 for _ in f) - 1  # 减去标题行
 
             except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.warning(f"获取数据详细信息失败 {symbol}: {e}")
+                self.logger.warning("获取数据详细信息失败 %s: %s", symbol, e)
 
             return info
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取数据信息失败 {symbol}: {e}")
+            self.logger.error("获取数据信息失败 %s: %s", symbol, e)
             return {}
 
     def add_technical_indicators(
@@ -293,7 +293,7 @@ class UnifiedDataManagerIndicatorsMixin:
             return data
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"添加技术指标失败: {e}")
+            self.logger.error("添加技术指标失败: %s", e)
             return data
 
     def calculate_sma(
@@ -313,7 +313,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 else pd.Series(dtype=float, index=series.index)
             )
         except (RuntimeError, OSError, ValueError, AttributeError) as e:
-            self.logger.error(f"SMA 计算失败: {e}")
+            self.logger.error("SMA 计算失败: %s", e)
         return pd.Series(dtype=float, index=series.index)
 
     def calculate_ema(
@@ -332,7 +332,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 else pd.Series(dtype=float, index=series.index)
             )
         except (RuntimeError, OSError, ValueError, AttributeError) as e:
-            self.logger.error(f"EMA 计算失败: {e}")
+            self.logger.error("EMA 计算失败: %s", e)
         # 最小回退实现
         try:
             return series.ewm(span=period).mean()
@@ -349,7 +349,7 @@ class UnifiedDataManagerIndicatorsMixin:
             if calculator and hasattr(calculator, "calculate_rsi"):
                 return calculator.calculate_rsi(series, period=period)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"RSI 计算失败: {e}")
+            self.logger.error("RSI 计算失败: %s", e)
         # 简单回退实现
         try:
             delta = series.diff()

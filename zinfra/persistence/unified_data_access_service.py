@@ -107,7 +107,7 @@ class UnifiedDataAccessService:
             logger.warning("数据治理注册表模块未找到，返回空列表")
             return []
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"获取已注册数据类型失败: {e}")
+            logger.error("获取已注册数据类型失败: %s", e)
             return []
 
     def get_supported_data_types(self) -> list[str]:
@@ -156,7 +156,7 @@ class UnifiedDataAccessService:
             try:
                 dt = DataType.from_string(data_type)
             except ValueError:
-                self.logger.warning(f"未知的数据类型: {data_type}")
+                self.logger.warning("未知的数据类型: %s", data_type)
                 return {
                     "data_type": data_type,
                     "status": "unknown",
@@ -226,7 +226,7 @@ class UnifiedDataAccessService:
                 "error": "数据治理服务不可用",
             }
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取数据覆盖信息失败: {e}")
+            self.logger.error("获取数据覆盖信息失败: %s", e)
             return {
                 "data_type": data_type,
                 "status": "error",
@@ -289,18 +289,18 @@ class UnifiedDataAccessService:
                 ],
             }
 
-            self.logger.info(f"数据治理系统初始化完成: {result}")
+            self.logger.info("数据治理系统初始化完成: %s", result)
             return result
 
         except ImportError as e:
-            self.logger.error(f"无法导入数据治理模块: {e}")
+            self.logger.error("无法导入数据治理模块: %s", e)
             return {
                 "status": "error",
                 "error": "数据治理模块不可用",
                 "details": str(e),
             }
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"数据治理系统初始化失败: {e}")
+            self.logger.error("数据治理系统初始化失败: %s", e)
             return {
                 "status": "error",
                 "error": str(e),
@@ -380,13 +380,13 @@ class UnifiedDataAccessService:
             return summary
 
         except ImportError as e:
-            self.logger.error(f"无法导入数据治理模块: {e}")
+            self.logger.error("无法导入数据治理模块: %s", e)
             return {
                 "status": "error",
                 "error": "数据治理模块不可用",
             }
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取治理系统概览失败: {e}")
+            self.logger.error("获取治理系统概览失败: %s", e)
             return {
                 "status": "error",
                 "error": str(e),
@@ -445,7 +445,7 @@ class UnifiedDataAccessService:
                     hasher.update(chunk)
             return hasher.hexdigest()
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"计算文件哈希失败: {e}")
+            self.logger.error("计算文件哈希失败: %s", e)
             return ""
 
     def _calculate_quality_score(self, file_path: Path, data_type: str) -> float:

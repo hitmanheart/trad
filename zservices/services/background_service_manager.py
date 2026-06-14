@@ -287,7 +287,7 @@ class BackgroundServiceManager:
                 for service_id, service_info in list(self._services.items()):
                     self._check_service_health(service_id, service_info)
             except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-                logger.error(f"Error in service monitor: {e}")
+                logger.error("Error in service monitor: %s", e)
 
     def _check_service_health(self, service_id: str, service_info: ServiceInfo):
         """Check individual service health"""
@@ -295,20 +295,20 @@ class BackgroundServiceManager:
             if service_info.status == ServiceLifecycleState.RUNNING:
                 # Check if thread is still alive
                 if service_info._thread and not service_info._thread.is_alive():
-                    logger.warning(f"Service {service_id} thread died unexpectedly")
+                    logger.warning("Service %s thread died unexpectedly", service_id)
                     service_info.status = ServiceLifecycleState.ERROR
                     service_info.error_message = "Service thread died unexpectedly"
 
                     # Handle restart based on policy
                     if service_info.config.restart_policy != RestartPolicy.NEVER:
                         if service_info.restart_count < service_info.config.max_restart_attempts:
-                            logger.info(f"Attempting to restart service {service_id}")
+                            logger.info("Attempting to restart service %s", service_id)
                             self._restart_service(service_id, service_info)
                         else:
-                            logger.error(f"Service {service_id} exceeded max restart attempts")
+                            logger.error("Service %s exceeded max restart attempts", service_id)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error checking health for service {service_id}: {e}")
+            logger.error("Error checking health for service %s: %s", service_id, e)
 
     def _restart_service(self, service_id: str, service_info: ServiceInfo):
         """Restart a failed service"""
@@ -321,13 +321,13 @@ class BackgroundServiceManager:
 
             # Attempt restart
             if self.start_service(service_id):
-                logger.info(f"Service {service_id} restarted successfully")
+                logger.info("Service %s restarted successfully", service_id)
             else:
-                logger.error(f"Failed to restart service {service_id}")
+                logger.error("Failed to restart service %s", service_id)
                 service_info.status = ServiceLifecycleState.ERROR
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error restarting service {service_id}: {e}")
+            logger.error("Error restarting service %s: %s", service_id, e)
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
 
@@ -335,41 +335,41 @@ class BackgroundServiceManager:
         """Register a new service"""
         try:
             if config.service_id in self._services:
-                logger.warning(f"Service {config.service_id} already registered")
+                logger.warning("Service %s already registered", config.service_id)
                 return False
 
             service_info = ServiceInfo(config)
             self._services[config.service_id] = service_info
 
-            logger.info(f"Service {config.service_id} registered successfully")
+            logger.info("Service %s registered successfully", config.service_id)
             return True
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error registering service {config.service_id}: {e}")
+            logger.error("Error registering service %s: %s", config.service_id, e)
             return False
 
     def start_service(self, service_id: str) -> bool:
         """Start a service"""
         try:
             if service_id not in self._services:
-                logger.error(f"Service {service_id} not found")
+                logger.error("Service %s not found", service_id)
                 return False
 
             service_info = self._services[service_id]
 
             if service_info.status == ServiceLifecycleState.RUNNING:
-                logger.info(f"Service {service_id} is already running")
+                logger.info("Service %s is already running", service_id)
                 return True
 
             # Check dependencies
             for dep_id in service_info.config.dependencies:
                 if dep_id not in self._services:
-                    logger.error(f"Dependency {dep_id} not found for service {service_id}")
+                    logger.error("Dependency %s not found for service %s", dep_id, service_id)
                     return False
 
                 dep_service = self._services[dep_id]
                 if dep_service.status != ServiceLifecycleState.RUNNING:
-                    logger.error(f"Dependency {dep_id} is not running for service {service_id}")
+                    logger.error("Dependency %s is not running for service %s", dep_id, service_id)
                     return False
 
             # Start service
@@ -402,11 +402,11 @@ class BackgroundServiceManager:
             if service_info.status == ServiceLifecycleState.STARTING:
                 service_info.status = ServiceLifecycleState.RUNNING
 
-            logger.info(f"Service {service_id} started successfully")
+            logger.info("Service %s started successfully", service_id)
             return True
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error starting service {service_id}: {e}")
+            logger.error("Error starting service %s: %s", service_id, e)
             if service_id in self._services:
                 self._services[service_id].status = ServiceLifecycleState.ERROR
                 self._services[service_id].error_message = str(e)
@@ -415,23 +415,23 @@ class BackgroundServiceManager:
     def _run_service(self, service_id: str, service_info: ServiceInfo):
         """Run service in dedicated thread"""
         try:
-            logger.info(f"Service {service_id} thread started")
+            logger.info("Service %s thread started", service_id)
 
             # Simulate service work - in real implementation, this would
             # call the actual service logic
             stop_event = service_info._stop_event
             if stop_event is None:
-                logger.warning(f"Service {service_id} has no stop event; exiting thread")
+                logger.warning("Service %s has no stop event; exiting thread", service_id)
                 return
 
             while not stop_event.wait(1.0):
                 # Service main loop
                 pass
 
-            logger.info(f"Service {service_id} thread stopped")
+            logger.info("Service %s thread stopped", service_id)
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error in service {service_id} thread: {e}")
+            logger.error("Error in service %s thread: %s", service_id, e)
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
 
@@ -443,13 +443,13 @@ class BackgroundServiceManager:
         """Stop a service"""
         try:
             if service_id not in self._services:
-                logger.error(f"Service {service_id} not found")
+                logger.error("Service %s not found", service_id)
                 return False
 
             service_info = self._services[service_id]
 
             if service_info.status != ServiceLifecycleState.RUNNING:
-                logger.info(f"Service {service_id} is not running")
+                logger.info("Service %s is not running", service_id)
                 return True
 
             service_info.status = ServiceLifecycleState.STOPPING
@@ -463,18 +463,18 @@ class BackgroundServiceManager:
                 service_info._thread.join(timeout=service_info.config.timeout)
 
                 if service_info._thread.is_alive():
-                    logger.warning(f"Service {service_id} thread did not stop gracefully")
+                    logger.warning("Service %s thread did not stop gracefully", service_id)
 
             service_info.status = ServiceLifecycleState.STOPPED
             service_info.last_stop_time = time.time()
             service_info._thread = None
             service_info._stop_event = None
 
-            logger.info(f"Service {service_id} stopped successfully")
+            logger.info("Service %s stopped successfully", service_id)
             return True
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error stopping service {service_id}: {e}")
+            logger.error("Error stopping service %s: %s", service_id, e)
             return False
 
     def restart_service(self, service_id: str) -> bool:
@@ -486,7 +486,7 @@ class BackgroundServiceManager:
             return False
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error restarting service {service_id}: {e}")
+            logger.error("Error restarting service %s: %s", service_id, e)
             return False
 
     def get_service_status(self, service_id: str) -> dict[str, Any] | None:
@@ -511,7 +511,7 @@ class BackgroundServiceManager:
             }
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error getting status for service {service_id}: {e}")
+            logger.error("Error getting status for service %s: %s", service_id, e)
             return None
 
     def get_all_services_status(self) -> dict[str, dict[str, Any]]:
@@ -525,7 +525,7 @@ class BackgroundServiceManager:
             return result
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error getting all services status: {e}")
+            logger.error("Error getting all services status: %s", e)
             return {}
 
     def start_all_auto_services(self) -> dict[str, bool]:
@@ -538,7 +538,7 @@ class BackgroundServiceManager:
             return results
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error starting auto services: {e}")
+            logger.error("Error starting auto services: %s", e)
             return {}
 
     def stop_all_services(self) -> dict[str, bool]:
@@ -551,7 +551,7 @@ class BackgroundServiceManager:
             return results
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error stopping all services: {e}")
+            logger.error("Error stopping all services: %s", e)
             return {}
 
     def shutdown(self):
@@ -573,7 +573,7 @@ class BackgroundServiceManager:
             logger.info("Background service manager shutdown complete")
 
         except BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error during shutdown: {e}")
+            logger.error("Error during shutdown: %s", e)
 
 
 # Global instance

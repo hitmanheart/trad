@@ -51,10 +51,10 @@ class CatalogDataStatusDisplay(BaseUIComponent):
     def _render_with_context(self, context: RenderContext) -> Any:
         try:
             page_name = getattr(context, "page_name", None) or "unknown"
-            self.logger.info(f"渲染数据目录状态组件: {page_name}")
+            self.logger.info("渲染数据目录状态组件: %s", page_name)
             return self._render_catalog_status()
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"上下文渲染失败: {e}")
+            self.logger.error("上下文渲染失败: %s", e)
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
@@ -63,7 +63,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
         try:
             return self._render_catalog_status()
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"传统渲染失败: {e}")
+            self.logger.error("传统渲染失败: %s", e)
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
@@ -99,7 +99,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
                 result = {}
             model = result if isinstance(result, dict) else {}
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取 Catalog 状态失败: {e}")
+            self.logger.error("获取 Catalog 状态失败: %s", e)
             st.error(f"获取 Catalog 状态失败: {e}")
             return {"status": "error", "error": str(e)}
 

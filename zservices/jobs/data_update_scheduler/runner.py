@@ -180,7 +180,7 @@ def start_task_execution(scheduler, task) -> None:
 
 def execute_task(scheduler, task) -> None:
     logger = scheduler.logger
-    logger.info(f"开始执行任务: {task.task_id} ({task.task_type})")
+    logger.info("开始执行任务: %s (%s)", task.task_id, task.task_type)
     # 使用 TaskContext 作为通用上下文载体，将 trace_id 放入 metadata 中
     trace_id = generate_trace_id()
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": trace_id})
@@ -196,7 +196,7 @@ def execute_task(scheduler, task) -> None:
                 return
             task.status = scheduler.TaskStatus.COMPLETED
             task.completed_at = datetime.datetime.now()
-            logger.info(f"任务完成: {task.task_id}")
+            logger.info("任务完成: %s", task.task_id)
         else:
             task.status = scheduler.TaskStatus.FAILED
             task.error_message = f"未知的任务类型: {task.task_type}"
@@ -230,7 +230,7 @@ def execute_task(scheduler, task) -> None:
         if _task_marked_timeout(task):
             logger.warning("任务已被超时收口，忽略迟到异常结果: %s, error=%s", task.task_id, e)
             return
-        logger.error(f"任务执行失败: {task.task_id}, 错误: {e}")
+        logger.error("任务执行失败: %s, 错误: %s", task.task_id, e)
         task.status = scheduler.TaskStatus.FAILED
         task.error_message = str(e)
         _trigger_callbacks(scheduler, "on_task_fail", task, context)
@@ -269,7 +269,7 @@ def _trigger_callbacks(scheduler, event: str, task, context: TaskContext) -> Non
         try:
             callback(task, context)
         except SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS as e:
-            scheduler.logger.warning(f"回调执行失败: {event}, 错误: {e}")
+            scheduler.logger.warning("回调执行失败: %s, 错误: %s", event, e)
 
 
 def _handle_task_retry(scheduler, task) -> bool:
@@ -277,13 +277,16 @@ def _handle_task_retry(scheduler, task) -> bool:
     if scheduler.config.enable_retry and task.retry_count < task.max_retries:
         task.retry_count += 1
         scheduler.logger.info(
-            f"任务重试: {task.task_id}, 重试次数: {task.retry_count}/{task.max_retries}, "
-            f"{scheduler.config.retry_delay=}"
+            "任务重试: %s, 重试次数: %d/%d, retry_delay=%s",
+            task.task_id,
+            task.retry_count,
+            task.max_retries,
+            scheduler.config.retry_delay,
         )
         threading.Timer(scheduler.config.retry_delay, _retry_task, args=[scheduler, task]).start()
         return True
     else:
-        scheduler.logger.warning(f"任务重试达到上限或重试未启用: {task.task_id}")
+        scheduler.logger.warning("任务重试达到上限或重试未启用: %s", task.task_id)
 
 
     return False
@@ -294,7 +297,7 @@ def _retry_task(scheduler, task) -> None:
         task.status = scheduler.TaskStatus.PENDING
         task.error_message = None
         enqueue_task(scheduler, task)
-        scheduler.logger.info(f"任务已重新入队: {task.task_id}")
+        scheduler.logger.info("任务已重新入队: %s", task.task_id)
     scheduler._persist_task_history(task)
 
 
@@ -329,10 +332,13 @@ def enqueue_task(scheduler, task) -> None:
     if queue is not None:
         queue.append(task)
         scheduler.logger.info(
-            f"任务入队: {task.task_id} ({task.task_type}), 优先级: {task.priority}"
+            "任务入队: %s (%s), 优先级: %s",
+            task.task_id,
+            task.task_type,
+            task.priority,
         )
     else:
-        scheduler.logger.error(f"未知的任务优先级: {task.priority}")
+        scheduler.logger.error("未知的任务优先级: %s", task.priority)
 
 
 __all__ = [

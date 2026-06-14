@@ -112,7 +112,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 self.logger.info("Web性能管理器初始化完成")
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"性能管理器初始化失败: {e}")
+            self.logger.error("性能管理器初始化失败: %s", e)
             raise
 
     def _initialize_components_sync(self):
@@ -154,7 +154,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             self.logger.info("性能组件初始化完成")
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"性能组件初始化失败: {e}")
+            self.logger.error("性能组件初始化失败: %s", e)
             raise
 
     async def _start_background_monitoring_sync(self):
@@ -202,7 +202,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 await asyncio.sleep(collection_interval)
 
             except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"性能数据收集失败: {e}")
+                self.logger.error("性能数据收集失败: %s", e)
                 await asyncio.sleep(5)  # 错误时短暂等待
 
     async def _auto_optimization_loop(self):
@@ -222,7 +222,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 await asyncio.sleep(auto_optimization_interval)
 
             except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"自动优化失败: {e}")
+                self.logger.error("自动优化失败: %s", e)
                 await asyncio.sleep(60)  # 错误时等待1分钟
 
     async def _cache_cleanup_loop(self):
@@ -246,7 +246,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 await asyncio.sleep(cleanup_interval)
 
             except WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"缓存清理失败: {e}")
+                self.logger.error("缓存清理失败: %s", e)
                 await asyncio.sleep(300)  # 错误时等待5分钟
 
     async def _should_run_optimization(self) -> bool:
@@ -352,7 +352,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
             self.logger.info("性能监控已停止")
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"停止性能监控失败: {e}")
+            self.logger.error("停止性能监控失败: %s", e)
 
     def get_performance_report(self) -> dict[str, Any]:
         """获取性能报告"""
@@ -564,7 +564,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                             await cache_opt_result
                         optimization_results.append("缓存优化完成")
                     except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                        self.logger.warning(f"缓存优化失败: {e}")
+                        self.logger.warning("缓存优化失败: %s", e)
 
             # 刷新优化
             if self._refresh_manager:
@@ -590,15 +590,16 @@ class WebPerformanceManager(IWebPerformanceManager):
                             )
                         else:
                             self.logger.warning(
-                                f"{opt_type.value}优化失败: "
-                                f"{getattr(opt_result, 'error_message', None) or '未知错误'}"
+                                "%s优化失败: %s",
+                                opt_type.value,
+                                getattr(opt_result, "error_message", None) or "未知错误",
                             )
                     except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                        self.logger.error(f"{opt_type.value}优化异常: {e}")
+                        self.logger.error("%s优化异常: %s", opt_type.value, e)
 
-            self.logger.info(f"全面优化完成: {', '.join(optimization_results)}")
+            self.logger.info("全面优化完成: %s", ", ".join(optimization_results))
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"全面优化失败: {e}")
+            self.logger.error("全面优化失败: %s", e)
 
     def clear_all_caches(self) -> None:
         """清除所有缓存（同步接口）"""
@@ -625,9 +626,9 @@ class WebPerformanceManager(IWebPerformanceManager):
                             await result
                         self.logger.info("所有缓存已清除")
                     except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                        self.logger.error(f"清除缓存失败: {e}")
+                        self.logger.error("清除缓存失败: %s", e)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"清除缓存失败: {e}")
+            self.logger.error("清除缓存失败: %s", e)
 
     def shutdown(self) -> None:
         """关闭性能管理器（同步接口）"""
@@ -671,7 +672,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             self._initialized = False
             self.logger.info("Web性能管理器已关闭")
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"关闭性能管理器失败: {e}")
+            self.logger.error("关闭性能管理器失败: %s", e)
 
 
 # 全局实例管理

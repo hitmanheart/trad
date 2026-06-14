@@ -682,8 +682,11 @@ def _collect_plan_files(
         default_path = _plan_path_for(plan_dir, None)
         if mode == "force_regenerate" or not os.path.exists(default_path):
             logger.info(
-                f"[{trace_id}] 先生成 default 计划，为 trader 计划复用统一 seat_state_snapshot "
-                f"[mode={mode}, trader_type=default, path={default_path}]"
+                "[%s] 先生成 default 计划，为 trader 计划复用统一 seat_state_snapshot "
+                "[mode=%s, trader_type=default, path=%s]",
+                trace_id,
+                mode,
+                default_path,
             )
             default_plan_inputs = _build_plan_inputs_default(
                 as_of_date=as_of_date,
@@ -708,8 +711,12 @@ def _collect_plan_files(
             path = _plan_path_for(plan_dir, tr_type)
             if mode == "force_regenerate" or not os.path.exists(path):
                 logger.info(
-                    f"[{trace_id}] 调用 generate_trading_plan_for_date 生成计划 "
-                    f"[mode={mode}, trader_type={tr_type}, path={path}]"
+                    "[%s] 调用 generate_trading_plan_for_date 生成计划 "
+                    "[mode=%s, trader_type=%s, path=%s]",
+                    trace_id,
+                    mode,
+                    tr_type,
+                    path,
                 )
                 plan_inputs = _build_plan_inputs_for_trader(
                     as_of_date=as_of_date,
@@ -737,8 +744,11 @@ def _collect_plan_files(
     path = _plan_path_for(plan_dir, "default")
     if mode == "force_regenerate" or not os.path.exists(path):
         logger.info(
-            f"[{trace_id}] 调用 generate_trading_plan_for_date 生成计划 "
-            f"[mode={mode}, trader_type=default, path={path}]"
+            "[%s] 调用 generate_trading_plan_for_date 生成计划 "
+            "[mode=%s, trader_type=default, path=%s]",
+            trace_id,
+            mode,
+            path,
         )
         plan_inputs = _build_plan_inputs_default(
             as_of_date=as_of_date,
@@ -802,7 +812,7 @@ def _load_orders_from_plan_files(
                 full_plan = json.load(f)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             msg = f"加载计划文件失败: {path}: {exc}"
-            logger.error(f"[{trace_id}] {msg}", exc_info=True)
+            logger.error("[%s] %s", trace_id, msg, exc_info=True)
             return [], 0.0, 0, 0, 0, 0, msg
 
         plan_count += 1
@@ -832,7 +842,7 @@ def _load_orders_from_plan_files(
             f"error_plan_count={error_plan_count}, "
             f"unknown_plan_status_count={unknown_plan_status_count}"
         )
-        logger.error(f"[{trace_id}] {msg}")
+        logger.error("[%s] %s", trace_id, msg)
         return (
             all_orders,
             total_value,
@@ -1168,7 +1178,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             generate_trading_plan_for_date,
         )
 
-        logger.info(f"[{trace_id}] 开始 Trader 计划导出任务...")
+        logger.info("[%s] 开始 Trader 计划导出任务...", trace_id)
 
         requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
         as_of_date: str = str(requested_as_of_date)
@@ -1737,7 +1747,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         # 读取 full_plan 进行汇总
         if not plan_files:
             msg = f"计划文件不存在: {plan_dir} 下未找到任何 trading_plan_*.json"
-            logger.error(f"[{trace_id}] {msg}")
+            logger.error("[%s] %s", trace_id, msg)
             summary_payload = {
                 "has_plan": False,
                 "reason": "plan_file_missing",
@@ -1855,7 +1865,7 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
             return False
 
         if not all_orders:
-            logger.info(f"[{trace_id}] 计划中无订单, 输出空汇总。")
+            logger.info("[%s] 计划中无订单, 输出空汇总。", trace_id)
             summary = {
                 "has_plan": True,
                 "total_orders": 0,
@@ -1907,12 +1917,15 @@ def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -
         )
 
         logger.info(
-            f"[{trace_id}] Trader 计划导出完成: orders={len(all_orders)}, "
-            f"total_value={total_value:.2f}, summary={summary_path}"
+            "[%s] Trader 计划导出完成: orders=%s, total_value=%.2f, summary=%s",
+            trace_id,
+            len(all_orders),
+            total_value,
+            summary_path,
         )
         return True
 
     except TRADER_PLAN_EXPORT_TASK_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
-        logger.error(f"[{trace_id}] Trader 计划导出任务执行失败: {e}", exc_info=True)
+        logger.error("[%s] Trader 计划导出任务执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

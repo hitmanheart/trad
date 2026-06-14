@@ -178,14 +178,14 @@ class CacheMonitor:
             if cache_name not in self._cache_stats:
                 self._cache_stats[cache_name] = CacheStats(cache_name=cache_name)
                 self._metric_collectors[cache_name] = MetricCollector(cache_name)
-                self.logger.info(f"注册缓存监控: {cache_name}")
+                self.logger.info("注册缓存监控: %s", cache_name)
 
     def unregister_cache(self, cache_name: str) -> None:
         """注销缓存"""
         with self._lock:
             self._cache_stats.pop(cache_name, None)
             self._metric_collectors.pop(cache_name, None)
-            self.logger.info(f"注销缓存监控: {cache_name}")
+            self.logger.info("注销缓存监控: %s", cache_name)
 
     def record_hit(self, cache_name: str, response_time: float = 0.0) -> None:
         """记录缓存命中"""
@@ -305,7 +305,7 @@ class CacheMonitor:
         """设置告警阈值"""
         with self._lock:
             self._alert_thresholds[alert_type] = threshold
-            self.logger.info(f"设置告警阈值 {alert_type} = {threshold}")
+            self.logger.info("设置告警阈值 %s = %s", alert_type, threshold)
 
     def get_alerts(self, limit: int | None = None) -> list[dict[str, Any]]:
         """获取告警"""
@@ -323,13 +323,13 @@ class CacheMonitor:
         """注册自定义指标收集器"""
         with self._lock:
             self._custom_collectors[name] = collector
-            self.logger.info(f"注册自定义指标收集器: {name}")
+            self.logger.info("注册自定义指标收集器: %s", name)
 
     def unregister_custom_collector(self, name: str) -> None:
         """注销自定义指标收集器"""
         with self._lock:
             self._custom_collectors.pop(name, None)
-            self.logger.info(f"注销自定义指标收集器: {name}")
+            self.logger.info("注销自定义指标收集器: %s", name)
 
     def start_monitoring(self) -> None:
         """启动监控"""
@@ -443,7 +443,7 @@ class CacheMonitor:
                 if isinstance(custom_metrics, dict):
                     metrics[f"custom_{name}"] = custom_metrics
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.warning(f"自定义收集器 {name} 执行失败: {e}")
+                self.logger.warning("自定义收集器 %s 执行失败: %s", name, e)
 
         return metrics
 

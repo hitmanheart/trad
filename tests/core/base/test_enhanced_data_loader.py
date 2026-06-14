@@ -16,11 +16,11 @@ from zinfra.exceptions import DataLoaderError
 class ConcreteEnhancedDataLoader(EnhancedDataLoader):
     """Concrete enhanced data loader implementation for testing"""
 
-    def __init__(self, config=None, config_manager=None):
+    def __init__(self, config=None, config_manager=None, logger=None):
         # Keep a legacy-friendly signature for tests, but map to the current
         # EnhancedDataLoader API (requires a `name`).
         _ = config_manager
-        super().__init__(name="test_enhanced_loader", config=config)
+        super().__init__(name="test_enhanced_loader", config=config, logger=logger)
         self.load_count = 0
 
     def _load_data(self, source, **kwargs):
@@ -200,22 +200,16 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def test_logging_functionality_inherited(self):
         """Test inherited logging functionality"""
-        with patch("logging.getLogger") as mock_get_logger:
-            mock_logger = Mock()
-            mock_get_logger.return_value = mock_logger
+        mock_logger = Mock()
+        loader = ConcreteEnhancedDataLoader(config=self.config, logger=mock_logger)
 
-            loader = ConcreteEnhancedDataLoader(config=self.config)
+        # Perform operations (should generate logs)
+        loader.load(source="TEST001")
 
-            # Verify logger is created
-            mock_get_logger.assert_called()
-
-            # Perform operations (should generate logs)
-            loader.load(source="TEST001")
-
-            # Verify log methods are called (specific calls depend on implementation)
-            self.assertTrue(
-                mock_logger.info.called or mock_logger.debug.called or mock_logger.warning.called
-            )
+        # Verify log methods are called (specific calls depend on implementation)
+        self.assertTrue(
+            mock_logger.info.called or mock_logger.debug.called or mock_logger.warning.called
+        )
 
     def test_loader_exposes_expected_interface(self):
         """Test loader exposes expected interface"""

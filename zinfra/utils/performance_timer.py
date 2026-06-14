@@ -36,7 +36,7 @@ class PerformanceTimer:
         """进入上下文"""
         self.start_time = time.time()
         if self.log_level == "DEBUG":
-            logger.debug(f"⏱️ 开始: {self.operation}")
+            logger.debug("⏱️ 开始: %s", self.operation)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> Literal[False]:
@@ -52,12 +52,15 @@ class PerformanceTimer:
         # 根据耗时选择日志级别
         if elapsed > self.warn_threshold:
             logger.warning(
-                f"⚠️ {self.operation}: {elapsed:.3f}秒 (超过阈值 {self.warn_threshold}秒)"
+                "⚠️ %s: %.3f秒 (超过阈值 %s秒)",
+                self.operation,
+                elapsed,
+                self.warn_threshold,
             )
         elif self.log_level == "INFO":
-            logger.info(f"⏱️ {self.operation}: {elapsed:.3f}秒")
+            logger.info("⏱️ %s: %.3f秒", self.operation, elapsed)
         elif self.log_level == "DEBUG":
-            logger.debug(f"⏱️ 完成: {self.operation} - {elapsed:.3f}秒")
+            logger.debug("⏱️ 完成: %s - %.3f秒", self.operation, elapsed)
 
         return False  # Don't suppress exceptions
 

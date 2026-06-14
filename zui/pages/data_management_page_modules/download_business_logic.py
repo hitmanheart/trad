@@ -31,33 +31,34 @@ def get_stock_symbols_for_download() -> list[str]:
 
         _module_logger.info("🔍 开始获取股票代码...")
         factory = StockPoolManagerFactory.get_instance()
-        _module_logger.info(f"✅ 工厂状态 = {factory.get_status()}")
+        _module_logger.info("✅ 工厂状态 = %s", factory.get_status())
 
         spm = factory.get_stock_pool_manager(config_manager=None)
-        _module_logger.info(f"✅ StockPoolManager已获取，is_initialized = {spm.is_initialized}")
+        _module_logger.info("✅ StockPoolManager已获取，is_initialized = %s", spm.is_initialized)
 
         # 确保StockPoolManager已初始化
         if not spm.is_initialized:
             _module_logger.info("⏳ StockPoolManager未初始化，正在初始化...")
             spm.initialize()
-            _module_logger.info(f"✅ 初始化完成，data_loader = {spm.data_loader}")
+            _module_logger.info("✅ 初始化完成，data_loader = %s", spm.data_loader)
 
         stock_pool = spm.get_stock_pool()
         _module_logger.info(
-            f"✅ 获取股票池，行数 = {len(stock_pool) if stock_pool is not None else 0}"
+            "✅ 获取股票池，行数 = %s",
+            len(stock_pool) if stock_pool is not None else 0,
         )
 
         if stock_pool is not None and not stock_pool.empty:
             symbols = stock_pool["symbol"].tolist()
             if symbols:
-                _module_logger.info(f"✅ 成功获取{len(symbols)}只股票")
+                _module_logger.info("✅ 成功获取%s只股票", len(symbols))
                 return symbols
 
         _module_logger.warning("⚠️ 股票池为空，返回空列表")
         return []
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"❌ 获取股票池失败: {e}", exc_info=True)
+        _module_logger.error("❌ 获取股票池失败: %s", e, exc_info=True)
         # ✅ 在Streamlit界面显示详细错误
         import traceback
 
@@ -81,13 +82,13 @@ def get_index_symbols_for_download() -> list[str]:
         result = symbol_service.get_index_symbols()
 
         if result and result.symbols:
-            _module_logger.info(f"成功获取{len(result.symbols)}个指数")
+            _module_logger.info("成功获取%s个指数", len(result.symbols))
             return result.symbols
 
         _module_logger.warning("指数服务返回空，使用默认列表")
         return ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH", "000852.SH"]
     except (ImportError, AttributeError, RuntimeError, ValueError) as e:
-        _module_logger.warning(f"获取指数列表失败，使用默认列表: {e}")
+        _module_logger.warning("获取指数列表失败，使用默认列表: %s", e)
         return ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000905.SH", "000852.SH"]
 
 
@@ -106,7 +107,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
     try:
         from zservices.data.data_download_web_service import DataDownloadWebService
 
-        _module_logger.info(f"=== 开始初始数据下载（近{years}年）===")
+        _module_logger.info("=== 开始初始数据下载（近%s年）===", years)
 
         # 创建 WEB 服务实例
         web_service = DataDownloadWebService()
@@ -174,10 +175,10 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         else:
             error_msg = result.get("error", "未知错误")
             st.error(f"❌ **初始数据下载失败**\n\n{error_msg}")
-            _module_logger.error(f"初始数据下载失败: {error_msg}")
+            _module_logger.error("初始数据下载失败: %s", error_msg)
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"初始数据下载失败: {e}", exc_info=True)
+        _module_logger.error("初始数据下载失败: %s", e, exc_info=True)
         st.error(f"❌ **初始数据下载失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
@@ -210,7 +211,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
         if "gap_analysis_result" in st.session_state:
             old_result = st.session_state.gap_analysis_result
             old_gaps = old_result.get("summary", {}).get("total_gaps", "未知")
-            _module_logger.warning(f"检测到旧缓存数据（缺口数: {old_gaps}），正在清除...")
+            _module_logger.warning("检测到旧缓存数据（缺口数: %s），正在清除...", old_gaps)
             del st.session_state.gap_analysis_result
             _module_logger.info("✅ 已清除旧缓存")
 
@@ -263,7 +264,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
 
             # ✅ 添加调试信息
             new_summary = orchestration_result.get("summary", {})
-            _module_logger.info(f"✅ 新分析完成: 缺口数={new_summary.get('total_gaps', 'N/A')}")
+            _module_logger.info("✅ 新分析完成: 缺口数=%s", new_summary.get("total_gaps", "N/A"))
 
         st.success("✅ 缺口分析完成！")
 
@@ -282,14 +283,15 @@ def execute_unified_data_download(data_adapter=None) -> None:
         # 🔍 临时调试日志 - 在WEB展示前打印汇总信息
         _module_logger.info("=" * 80)
         _module_logger.info("🔍 [DEBUG-WEB] 即将在WEB展示的缺口分析结果:")
-        _module_logger.info(f"   总缺口数: {summary['total_gaps']}")
-        _module_logger.info(f"   预估时间: {summary['total_estimated_time_minutes']:.1f} 分钟")
-        _module_logger.info(f"   预估数据量: {summary['total_estimated_volume_mb']} MB")
-        _module_logger.info(f"   数据类型数: {summary['data_types_count']}")
+        _module_logger.info("   总缺口数: %s", summary["total_gaps"])
+        _module_logger.info("   预估时间: %.1f 分钟", summary["total_estimated_time_minutes"])
+        _module_logger.info("   预估数据量: %s MB", summary["total_estimated_volume_mb"])
+        _module_logger.info("   数据类型数: %s", summary["data_types_count"])
         _module_logger.info(
-            f"   Gate状态: PASS={gate_summary['pass_count']}, "
-            f"WARN={gate_summary['warn_count']}, "
-            f"BLOCK={gate_summary['block_count']}"
+            "   Gate状态: PASS=%s, WARN=%s, BLOCK=%s",
+            gate_summary["pass_count"],
+            gate_summary["warn_count"],
+            gate_summary["block_count"],
         )
 
         # 打印每种数据类型的缺口数
@@ -297,12 +299,12 @@ def execute_unified_data_download(data_adapter=None) -> None:
         for data_type, result in analysis_results.items():
             if isinstance(result, dict):
                 if result.get("error"):
-                    _module_logger.info(f"      {data_type}: 错误 - {result.get('error')}")
+                    _module_logger.info("      %s: 错误 - %s", data_type, result.get("error"))
                 else:
                     total_gaps = result.get("total_gaps", 0)
-                    _module_logger.info(f"      {data_type}: {total_gaps} 个缺口")
+                    _module_logger.info("      %s: %s 个缺口", data_type, total_gaps)
             else:
-                _module_logger.info(f"      {data_type}: {result.total_gaps} 个缺口")
+                _module_logger.info("      %s: %s 个缺口", data_type, result.total_gaps)
         _module_logger.info("=" * 80)
 
         # 汇总统计
@@ -408,7 +410,7 @@ def execute_unified_data_download(data_adapter=None) -> None:
                 st.caption(f"Gate决策: {result.gate_message} | 总标的数: {result.total_symbols}")
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"智能下载失败: {e}", exc_info=True)
+        _module_logger.error("智能下载失败: %s", e, exc_info=True)
         st.error(f"❌ 智能下载失败: {str(e)}")
         with st.expander("查看详细错误信息"):
             import traceback
@@ -438,7 +440,7 @@ def _create_background_download_task(summary: dict) -> None:
             },
         )
 
-        _module_logger.info(f"创建后台下载任务成功: {task_id}")
+        _module_logger.info("创建后台下载任务成功: %s", task_id)
 
         # 显示成功消息
         st.success(f"✅ **下载任务已创建！**\n\n任务ID: `{task_id}`")
@@ -467,7 +469,7 @@ def _create_background_download_task(summary: dict) -> None:
         st.rerun()
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"创建后台下载任务失败: {e}", exc_info=True)
+        _module_logger.error("创建后台下载任务失败: %s", e, exc_info=True)
         st.error(f"❌ **创建下载任务失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback
@@ -551,11 +553,11 @@ def _start_sync_download() -> None:
             else:
                 error_msg = download_result.get("error", "未知错误")
                 st.error(f"❌ **数据下载失败**\n\n{error_msg}")
-                _module_logger.error(f"数据下载失败: {error_msg}")
+                _module_logger.error("数据下载失败: %s", error_msg)
 
         except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
             progress_container.empty()
-            _module_logger.error(f"调用下载任务失败: {e}", exc_info=True)
+            _module_logger.error("调用下载任务失败: %s", e, exc_info=True)
             st.error(f"❌ **调用下载任务失败**\n\n{str(e)}")
             with st.expander("查看详细错误"):
                 import traceback
@@ -563,7 +565,7 @@ def _start_sync_download() -> None:
                 st.code(traceback.format_exc())
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"同步下载失败: {e}", exc_info=True)
+        _module_logger.error("同步下载失败: %s", e, exc_info=True)
         st.error(f"❌ **同步下载失败**\n\n{str(e)}")
 
 
@@ -691,10 +693,10 @@ def execute_today_data_update() -> None:
         else:
             error_msg = result.get("error", "未知错误")
             st.error(f"❌ **今日数据下载失败**\n\n{error_msg}")
-            _module_logger.error(f"今日数据下载失败: {error_msg}")
+            _module_logger.error("今日数据下载失败: %s", error_msg)
 
     except DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS as e:
-        _module_logger.error(f"今日数据更新失败: {e}", exc_info=True)
+        _module_logger.error("今日数据更新失败: %s", e, exc_info=True)
         st.error(f"❌ **今日数据更新失败**\n\n{str(e)}")
         with st.expander("查看详细错误"):
             import traceback

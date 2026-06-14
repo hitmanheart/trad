@@ -196,11 +196,11 @@ class PerformanceMonitor:
                     uptime=0.0,
                 )
 
-            self.logger.info(f"组件已注册: {name}")
+            self.logger.info("组件已注册: %s", name)
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"注册组件失败: {name}, 错误: {e}")
+            self.logger.error("注册组件失败: %s, 错误: %s", name, e)
             return False
 
     def unregister_component(self, name: str) -> bool:
@@ -210,13 +210,13 @@ class PerformanceMonitor:
                 if name in self.components:
                     del self.components[name]
                     del self.component_status[name]
-                    self.logger.info(f"组件已注销: {name}")
+                    self.logger.info("组件已注销: %s", name)
                     return True
-                self.logger.warning(f"组件不存在: {name}")
+                self.logger.warning("组件不存在: %s", name)
                 return False
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"注销组件失败: {name}, 错误: {e}")
+            self.logger.error("注销组件失败: %s, 错误: %s", name, e)
             return False
 
     def start_monitoring(self):
@@ -346,7 +346,7 @@ class PerformanceMonitor:
     def set_alert_threshold(self, metric_name: str, threshold: float):
         """设置告警阈值"""
         self.config.alert_thresholds[metric_name] = threshold
-        self.logger.info(f"告警阈值已设置: {metric_name} = {threshold}")
+        self.logger.info("告警阈值已设置: %s = %s", metric_name, threshold)
 
     def resolve_alert(self, alert_id: str) -> bool:
         """解决告警"""
@@ -360,9 +360,9 @@ class PerformanceMonitor:
                 self.alert_history.append(alert)
                 del self.active_alerts[alert_id]
 
-                self.logger.info(f"告警已解决: {alert_id}")
+                self.logger.info("告警已解决: %s", alert_id)
                 return True
-            self.logger.warning(f"告警不存在: {alert_id}")
+            self.logger.warning("告警不存在: %s", alert_id)
             return False
 
     def get_monitoring_summary(self) -> dict[str, Any]:
@@ -409,7 +409,7 @@ class PerformanceMonitor:
                 time.sleep(self.config.collection_interval)
 
             except PERFORMANCE_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"监控循环错误: {e}")
+                self.logger.error("监控循环错误: %s", e)
                 time.sleep(1.0)
 
     def _collect_component_metrics(self):
@@ -430,7 +430,7 @@ class PerformanceMonitor:
                         self._collect_refresh_metrics(name, component)
 
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.error(f"收集组件指标失败: {name}, 错误: {e}")
+                    self.logger.error("收集组件指标失败: %s, 错误: %s", name, e)
 
     def _collect_cache_metrics(self, component_name: str, component: Any):
         """收集缓存指标"""
@@ -450,9 +450,9 @@ class PerformanceMonitor:
                         f"{component_name}.cache.hit_rate", hit_rate, MetricType.GAUGE
                     )
             else:
-                self.logger.debug(f"组件 {component_name} 不是缓存管理器")
+                self.logger.debug("组件 %s 不是缓存管理器", component_name)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"收集缓存指标失败 {component_name}: {e}")
+            self.logger.warning("收集缓存指标失败 %s: %s", component_name, e)
 
     def _collect_optimization_metrics(self, component_name: str, component: Any):
         """收集优化指标"""
@@ -462,11 +462,11 @@ class PerformanceMonitor:
                 # 使用hasattr检查方法是否存在，避免类型检查错误
                 if hasattr(component, "get_stats"):
                     stats = component.get_stats()
-                    self.logger.debug(f"优化器统计: {stats}")
+                    self.logger.debug("优化器统计: %s", stats)
             else:
-                self.logger.debug(f"组件 {component_name} 不是优化器")
+                self.logger.debug("组件 %s 不是优化器", component_name)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"收集优化指标失败 {component_name}: {e}")
+            self.logger.warning("收集优化指标失败 %s: %s", component_name, e)
 
     def _collect_refresh_metrics(self, name: str, refresh_manager: Any):
         """收集刷新管理器指标"""
@@ -495,7 +495,7 @@ class PerformanceMonitor:
                     )
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.debug(f"收集刷新管理器指标失败: {name}, 错误: {e}")
+            self.logger.debug("收集刷新管理器指标失败: %s, 错误: %s", name, e)
 
     def _update_component_health(self):
         """更新组件健康状态"""
@@ -511,7 +511,7 @@ class PerformanceMonitor:
                     status.uptime = (current_time - self.start_time).total_seconds()
 
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.error(f"更新组件健康状态失败: {name}, 错误: {e}")
+                    self.logger.error("更新组件健康状态失败: %s, 错误: %s", name, e)
                     status.health = ComponentHealth.UNKNOWN
 
     def _calculate_component_health(self, name: str, status: ComponentStatus) -> ComponentHealth:
@@ -591,9 +591,9 @@ class PerformanceMonitor:
                     try:
                         callback(alert)
                     except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                        self.logger.error(f"告警回调执行失败: {e}")
+                        self.logger.error("告警回调执行失败: %s", e)
 
-                self.logger.warning(f"产生告警: {alert.message}")
+                self.logger.warning("产生告警: %s", alert.message)
 
     def _get_alert_level(self, value: float, threshold: float) -> AlertLevel:
         """获取告警级别"""

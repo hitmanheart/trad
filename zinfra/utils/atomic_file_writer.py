@@ -219,7 +219,7 @@ class AtomicFileWriter:
             # 原子性替换
             self._atomic_replace(temp_file_path, file_path)
 
-            self.logger.debug(f"原子写入成功: {file_path}")
+            self.logger.debug("原子写入成功: %s", file_path)
             return True
 
         except (OSError, TypeError, ValueError, ValidationError) as e:
@@ -317,7 +317,7 @@ class AtomicFileWriter:
         if os.path.exists(file_path):
             backup_path = f"{file_path}.backup"
             shutil.copy2(file_path, backup_path)
-            self.logger.debug(f"已备份原文件: {backup_path}")
+            self.logger.debug("已备份原文件: %s", backup_path)
 
     def _atomic_replace(self, temp_path: str, target_path: str):
         """原子性替换文件
@@ -346,9 +346,9 @@ class AtomicFileWriter:
         if temp_path and os.path.exists(temp_path):
             try:
                 os.remove(temp_path)
-                self.logger.debug(f"已清理临时文件: {temp_path}")
+                self.logger.debug("已清理临时文件: %s", temp_path)
             except OSError as e:
-                self.logger.warning(f"清理临时文件失败: {temp_path}: {e}")
+                self.logger.warning("清理临时文件失败: %s: %s", temp_path, e)
 
     def get_file_info(self, file_path: str) -> dict[str, Any]:
         """获取文件信息

@@ -99,7 +99,7 @@ class EvolutionVisualization:
             st.plotly_chart(fig, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染进化时间线失败: {e}")
+            logger.error("渲染进化时间线失败: %s", e)
             st.error(f"显示进化时间线时出错: {e!s}")
 
     def render_parameter_evolution(self, param_history: dict[str, list[float]]) -> None:
@@ -147,7 +147,7 @@ class EvolutionVisualization:
             self._render_parameter_statistics(param_history)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染参数进化失败: {e}")
+            logger.error("渲染参数进化失败: %s", e)
             st.error(f"显示参数进化时出错: {e!s}")
 
     def render_fitness_landscape(self, fitness_data: list[dict[str, Any]]) -> None:
@@ -205,7 +205,7 @@ class EvolutionVisualization:
                 st.plotly_chart(fig, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染适应度景观失败: {e}")
+            logger.error("渲染适应度景观失败: %s", e)
             st.error(f"显示适应度景观时出错: {e!s}")
 
     def render_population_diversity(self, diversity_data: list[dict[str, Any]]) -> None:
@@ -273,7 +273,7 @@ class EvolutionVisualization:
                     st.plotly_chart(fig, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染种群多样性失败: {e}")
+            logger.error("渲染种群多样性失败: %s", e)
             st.error(f"显示种群多样性时出错: {e!s}")
 
     def render_convergence_analysis(self, convergence_data: dict[str, Any]) -> None:
@@ -356,7 +356,7 @@ class EvolutionVisualization:
                 st.plotly_chart(fig, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染收敛性分析失败: {e}")
+            logger.error("渲染收敛性分析失败: %s", e)
             st.error(f"显示收敛性分析时出错: {e!s}")
 
     def render_strategy_comparison(self, strategies: list[dict[str, Any]]) -> None:
@@ -416,7 +416,7 @@ class EvolutionVisualization:
             self._render_strategy_table(strategies)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染策略对比失败: {e}")
+            logger.error("渲染策略对比失败: %s", e)
             st.error(f"显示策略对比时出错: {e!s}")
 
     def _render_parameter_statistics(self, param_history: dict[str, list[float]]) -> None:
@@ -444,7 +444,7 @@ class EvolutionVisualization:
                 st.dataframe(df, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染参数统计失败: {e}")
+            logger.error("渲染参数统计失败: %s", e)
 
     def _render_strategy_table(self, strategies: list[dict[str, Any]]) -> None:
         """渲染策略对比表格"""
@@ -470,7 +470,7 @@ class EvolutionVisualization:
                 st.dataframe(df, use_container_width=True)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"渲染策略表格失败: {e}")
+            logger.error("渲染策略表格失败: %s", e)
 
 
 # 全局可视化实例

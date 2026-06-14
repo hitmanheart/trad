@@ -78,7 +78,7 @@ class UnifiedDataManagerMiscMixin:
             if data_type in required_columns:
                 missing_cols = set(required_columns[data_type]) - set(data.columns)
                 if missing_cols:
-                    self.logger.warning(f"缺少必需列: {missing_cols}")
+                    self.logger.warning("缺少必需列: %s", missing_cols)
                     return False
 
             # 数据完整性检查
@@ -89,7 +89,7 @@ class UnifiedDataManagerMiscMixin:
             return True
 
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"数据验证失败: {e}")
+            self.logger.error("数据验证失败: %s", e)
             return False
 
     def check_data_quality(self, data: pd.DataFrame) -> dict[str, Any]:
@@ -105,7 +105,7 @@ class UnifiedDataManagerMiscMixin:
                 "empty": False,
             }
         except (TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"检查数据质量失败: {e}")
+            self.logger.error("检查数据质量失败: %s", e)
             return {"missing_values": 0, "duplicate_rows": 0, "empty": True}
 
     def register_custom_indicator(self, name: str, func: Callable[..., pd.Series]) -> None:
@@ -177,13 +177,13 @@ class UnifiedDataManagerMiscMixin:
                         if data is not None and not data.empty:
                             result[symbol] = data
                     except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-                        self.logger.warning(f"加载回测数据失败 {symbol}: {e}")
+                        self.logger.warning("加载回测数据失败 %s: %s", symbol, e)
                         continue
 
                 return result
 
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取回测数据失败: {e}")
+            self.logger.error("获取回测数据失败: %s", e)
             if isinstance(symbols, str):
                 return pd.DataFrame()
             else:
@@ -200,9 +200,9 @@ class UnifiedDataManagerMiscMixin:
             # BaseManager 里 config 是只读 copy，真实存储在 _config
             self._config[key] = value
 
-            self.logger.debug(f"设置配置 {key} = {value}")
+            self.logger.debug("设置配置 %s = %s", key, value)
 
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"设置配置失败 {key}: {e}")
+            self.logger.error("设置配置失败 %s: %s", key, e)
 
     # ========== UnifiedBaseManager 抽象方法实现 ==========

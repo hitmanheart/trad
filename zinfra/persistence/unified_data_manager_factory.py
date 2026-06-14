@@ -45,7 +45,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         super().__init__(name=self.__class__.__name__, config=config or {}, logger=logger)
         # 兼容旧代码：使用 self.logger 字段
         self.logger = self._logger
-        self.logger.info(f"初始化{self.__class__.__name__}")
+        self.logger.info("初始化%s", self.__class__.__name__)
 
     def _create_instance(self, **kwargs) -> IUnifiedDataManager:
         """创建UnifiedDataManager实例
@@ -78,10 +78,10 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
             merged_config = {**base_config, **kwargs.get("config", {})}
             kwargs["config"] = merged_config
 
-            self.logger.info(f"创建UnifiedDataManager实例，配置: {merged_config}")
+            self.logger.info("创建UnifiedDataManager实例，配置: %s", merged_config)
             return UnifiedDataManager(**kwargs)
         except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"创建UnifiedDataManager实例失败: {e}")
+            self.logger.error("创建UnifiedDataManager实例失败: %s", e)
             raise
         finally:
             # 确保在任何情况下都重置创建标志
@@ -100,7 +100,8 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         注意：该方法同时作为类方法/实例方法入口使用（测试与旧调用方均依赖）。
         """
         factory = get_unified_data_manager_factory()
-        assert isinstance(factory, UnifiedDataManagerFactory)
+        if not isinstance(factory, UnifiedDataManagerFactory):
+            raise TypeError("get_unified_data_manager_factory returned unexpected factory type")
 
         with cls._managers_lock:
             if instance_key == "default":

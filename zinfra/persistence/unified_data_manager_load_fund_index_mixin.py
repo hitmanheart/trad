@@ -82,7 +82,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return data
 
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"加载资金数据失败 {symbol}: {e}")
+            self.logger.error("加载资金数据失败 %s: %s", symbol, e)
             return None
 
     def get_fund_data(
@@ -131,10 +131,10 @@ class UnifiedDataManagerLoadFundIndexMixin:
                         data_type=DataTypeCategory.FUND_DATA,
                         end_date=end_date_str,
                     )
-                    self.logger.debug(f"使用配置化时间窗口 {start_date_str} - {end_date_str}")
+                    self.logger.debug("使用配置化时间窗口 %s - %s", start_date_str, end_date_str)
                 except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     # 向后兼容: 如果配置加载失败, 使用默认
-                    self.logger.warning(f"时间窗口配置加载失败, 使用默认 {e}")
+                    self.logger.warning("时间窗口配置加载失败, 使用默认 %s", e)
                     end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
                     years = get_lookback_years("fund_behavior")
                     start_dt = end_dt - timedelta(days=years * 365)
@@ -147,7 +147,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             if use_cache and not force_refresh:
                 cached_data = self._get_cache(cache_key)
                 if cached_data is not None:
-                    self.logger.debug(f"从缓存获取资金数据 {symbol}")
+                    self.logger.debug("从缓存获取资金数据 %s", symbol)
                     return cached_data
 
             # 直接使用Tushare加载器获取资金数据
@@ -165,13 +165,13 @@ class UnifiedDataManagerLoadFundIndexMixin:
                     **kwargs,
                 )
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as loader_error:
-                self.logger.error(f"创建Tushare加载器失败 {loader_error}")
+                self.logger.error("创建Tushare加载器失败 %s", loader_error)
                 return None
 
             # 注意: Tushare的资金数据API主要提供市场整体数据, 不是特定股票的数据
             # 如果需要特定股票的资金数据, 可以在这里进行过滤
             if fund_data is None:
-                self.logger.warning(f"未能获取资金数据: {symbol}")
+                self.logger.warning("未能获取资金数据: %s", symbol)
                 return None
 
             # 数据质量检查
@@ -180,18 +180,18 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 available_keys = self._get_available_fund_data_keys(fund_data)
 
                 if not available_keys:
-                    self.logger.warning(f"资金数据为空或格式不正确: {symbol}")
+                    self.logger.warning("资金数据为空或格式不正确: %s", symbol)
                     return None
 
-                self.logger.info(f"成功获取资金数据: {symbol}, 包含数据类型: {available_keys}")
+                self.logger.info("成功获取资金数据: %s, 包含数据类型: %s", symbol, available_keys)
 
                 # 打印数据摘要信息用于调试
                 for key in available_keys:
                     df = fund_data[key]
                     if isinstance(df, pd.DataFrame) and not df.empty:
-                        self.logger.info(f"{key}数据: {len(df)}行 {len(df.columns)}列")
+                        self.logger.info("%s数据: %s行 %s列", key, len(df), len(df.columns))
                     else:
-                        self.logger.info(f"{key}数据: 空数据框")
+                        self.logger.info("%s数据: 空数据框", key)
 
             # 缓存数据
             if use_cache:
@@ -200,7 +200,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return fund_data
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取资金数据失败 {symbol}: {e}")
+            self.logger.error("获取资金数据失败 %s: %s", symbol, e)
             return None
 
     def _get_available_fund_data_keys(self, fund_data: dict[str, Any]) -> list[str]:
@@ -254,7 +254,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 results[symbol] = fund_data
 
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.error(f"批量获取资金数据失败 {symbol}: {e}")
+                self.logger.error("批量获取资金数据失败 %s: %s", symbol, e)
                 results[symbol] = None
 
         return results
@@ -305,7 +305,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 results[symbol] = fund_data
 
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.error(f"批量加载资金数据失败 {symbol}: {e}")
+                self.logger.error("批量加载资金数据失败 %s: %s", symbol, e)
                 results[symbol] = None
 
         return results
@@ -361,7 +361,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 )
 
             if data is None or data.empty:
-                self.logger.warning(f"指数数据为空, 跳过保存: {symbol}")
+                self.logger.warning("指数数据为空, 跳过保存: %s", symbol)
                 return None
 
             # 数据预处理
@@ -384,7 +384,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return data
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"加载指数数据失败 {symbol}: {e}")
+            self.logger.error("加载指数数据失败 %s: %s", symbol, e)
             return None
 
     def load_index_pool_data(
@@ -462,11 +462,11 @@ class UnifiedDataManagerLoadFundIndexMixin:
             else:
                 raise ValueError(f"不支持的保存格式: {format}")
 
-            self.logger.info(f"数据保存成功: {file_path}")
+            self.logger.info("数据保存成功: %s", file_path)
             return True
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"保存数据失败 {symbol}: {e}")
+            self.logger.error("保存数据失败 %s: %s", symbol, e)
             return False
 
     def export_to_csv(self, data: pd.DataFrame, file_path: str, **kwargs) -> bool:
@@ -476,7 +476,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             data.to_csv(file_path, index=False, **kwargs)
             return True
         except (OSError, UnicodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"导出 CSV 失败 {file_path}: {e}")
+            self.logger.error("导出 CSV 失败 %s: %s", file_path, e)
             return False
 
     def import_from_csv(self, file_path: str, **kwargs) -> pd.DataFrame:
@@ -484,7 +484,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         try:
             return pd.read_csv(file_path, **kwargs)
         except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"导入 CSV 失败 {file_path}: {e}")
+            self.logger.error("导入 CSV 失败 %s: %s", file_path, e)
             return pd.DataFrame()
 
     # ==================== THS Sector (同花顺板块，SSOT) ====================
@@ -545,7 +545,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         try:
             return pd.read_csv(fp)
         except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"load_sector_index failed: {fp}: {e}")
+            self.logger.error("load_sector_index failed: %s: %s", fp, e)
             return pd.DataFrame()
 
     def load_sector_member(self, date: str | None = None) -> pd.DataFrame:
@@ -568,7 +568,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         try:
             return pd.read_csv(fp)
         except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"load_sector_member failed: {fp}: {e}")
+            self.logger.error("load_sector_member failed: %s: %s", fp, e)
             return pd.DataFrame()
 
     def get_sector_member_snapshot_dates(self) -> list[str]:
@@ -653,7 +653,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     parts.append(df)
             except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
-                self.logger.warning(f"load_sector_daily skip unreadable file: {p}: {exc}")
+                self.logger.warning("load_sector_daily skip unreadable file: %s: %s", p, exc)
                 continue
 
         if not parts:
@@ -707,7 +707,11 @@ class UnifiedDataManagerLoadFundIndexMixin:
                 if isinstance(df, pd.DataFrame) and not df.empty:
                     parts.append(df)
             except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
-                self.logger.warning(f"_load_sector_date_based_snapshots skip unreadable file: {p}: {exc}")
+                self.logger.warning(
+                    "_load_sector_date_based_snapshots skip unreadable file: %s: %s",
+                    p,
+                    exc,
+                )
                 continue
 
         if not parts:

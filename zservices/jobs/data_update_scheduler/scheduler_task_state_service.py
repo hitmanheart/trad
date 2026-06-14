@@ -103,7 +103,7 @@ class SchedulerTaskStateService:
             if task.depends_on:
                 self.ensure_pending_workflow_tasks()[task.task_id] = task
         self.persist_task_history(task)
-        host.logger.info(f"创建任务: {task.task_id} ({task.task_type}), 优先级: {task.priority}")
+        host.logger.info("创建任务: %s (%s), 优先级: %s", task.task_id, task.task_type, task.priority)
         return task_id
 
     def cancel_task(self, task_id: str) -> bool:
@@ -111,15 +111,15 @@ class SchedulerTaskStateService:
         with host.lock:
             if task_id in host.running_tasks:
                 del host.running_tasks[task_id]
-                host.logger.info(f"运行任务已取消: {task_id}")
+                host.logger.info("运行任务已取消: %s", task_id)
                 return True
             for queue in host.task_queues.values():
                 for task in list(queue):
                     if task.task_id == task_id:
                         queue.remove(task)
-                        host.logger.info(f"排队任务已取消: {task_id}")
+                        host.logger.info("排队任务已取消: %s", task_id)
                         return True
-        host.logger.warning(f"未找到需要取消的任务: {task_id}")
+        host.logger.warning("未找到需要取消的任务: %s", task_id)
         return False
 
     def get_task_status(self, task_id: str) -> dict[str, Any] | None:
@@ -182,9 +182,9 @@ class SchedulerTaskStateService:
             history_file = os.path.join(host.config.history_dir, f"{task.task_id}.json")
             with open(history_file, "w", encoding="utf-8") as f:
                 json.dump(self.task_to_dict(task), f, ensure_ascii=False, indent=2)
-            host.logger.info(f"任务历史记录已保存: {history_file}")
+            host.logger.info("任务历史记录已保存: %s", history_file)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            host.logger.error(f"保存任务历史记录失败: {e}")
+            host.logger.error("保存任务历史记录失败: %s", e)
 
     def clear_task_history(self) -> int:
         host = self._host
@@ -198,9 +198,9 @@ class SchedulerTaskStateService:
                     if (now - file_time).days > host.config.history_retention_days:
                         os.remove(file_path)
                         deleted += 1
-            host.logger.info(f"清理历史记录完成, 删除 {deleted} 条记录")
+            host.logger.info("清理历史记录完成, 删除 %s 条记录", deleted)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            host.logger.error(f"清理历史记录失败: {e}")
+            host.logger.error("清理历史记录失败: %s", e)
         return deleted
 
 

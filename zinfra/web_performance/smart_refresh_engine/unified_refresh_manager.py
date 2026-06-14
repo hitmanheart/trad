@@ -168,7 +168,7 @@ class UnifiedRefreshManager(IRefreshManager):
                 self.stats.total_components += 1
                 self.stats.active_components += 1
 
-        self.logger.info(f"Component registered: {component_id}")
+        self.logger.info("Component registered: %s", component_id)
 
     def unregister_component(self, component_id: str) -> None:
         """Unregister a component."""
@@ -186,7 +186,7 @@ class UnifiedRefreshManager(IRefreshManager):
                 self.stats.total_components -= 1
                 self.stats.active_components -= 1
 
-        self.logger.info(f"Component unregistered: {component_id}")
+        self.logger.info("Component unregistered: %s", component_id)
 
     def _get_trigger_priority(self, trigger: RefreshTrigger) -> int:
         mapping = {
@@ -261,7 +261,7 @@ class UnifiedRefreshManager(IRefreshManager):
             priority=self._get_trigger_priority(trigger),
             metadata={"trigger": getattr(trigger, "value", str(trigger))},
         )
-        self.logger.debug(f"Refresh scheduled: {component_id}, task_id={task_id}")
+        self.logger.debug("Refresh scheduled: %s, task_id=%s", component_id, task_id)
         return True
 
     def refresh_all(self, trigger: RefreshTrigger = RefreshTrigger.MANUAL) -> dict[str, bool]:
@@ -275,7 +275,9 @@ class UnifiedRefreshManager(IRefreshManager):
             else:
                 results[cid] = bool(self.refresh_component(cid, force=trigger))
         self.logger.info(
-            f"Refresh all: {sum(1 for ok in results.values() if ok)}/{len(active)} components"
+            "Refresh all: %s/%s components",
+            sum(1 for ok in results.values() if ok),
+            len(active),
         )
         return results
 

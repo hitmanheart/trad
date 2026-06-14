@@ -149,7 +149,7 @@ class EnhancedDataLoader(ABC):
             cached_data = self._cache_manager.get(cache_key)
             if cached_data is not None:
                 self._stats["cache_hits"] += 1
-                self._logger.debug(f"从缓存加载数据: {source}")
+                self._logger.debug("从缓存加载数据: %s", source)
                 self._data = cached_data
                 self._loaded = True
                 self._source = str(source)
@@ -170,12 +170,12 @@ class EnhancedDataLoader(ABC):
             self._loaded = True
             self._source = str(source)
 
-            self._logger.info(f"数据加载完成，数据大小: {self._get_data_size()}")
+            self._logger.info("数据加载完成，数据大小: %s", self._get_data_size())
             return self._data
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self._stats["error_count"] += 1
-            self._logger.error(f"数据加载失败: {e}")
+            self._logger.error("数据加载失败: %s", e)
             raise DataLoaderError(f"数据加载失败: {e}") from e
 
     def reload(self, **kwargs) -> Any:
@@ -257,7 +257,7 @@ class EnhancedDataLoader(ABC):
         if "retry_delay" in config:
             self._retry_delay = config["retry_delay"]
 
-        self._logger.info(f"更新数据加载器 {self._name} 的配置")
+        self._logger.info("更新数据加载器 %s 的配置", self._name)
 
     @abstractmethod
     def _load_data(self, source: str | Path, **kwargs) -> Any:
@@ -293,14 +293,14 @@ class EnhancedDataLoader(ABC):
             try:
                 if attempt > 0:
                     self._stats["retry_count"] += 1
-                    self._logger.warning(f"第 {attempt} 次重试加载数据: {source}")
+                    self._logger.warning("第 %s 次重试加载数据: %s", attempt, source)
                     time.sleep(self._retry_delay)
 
                 return self._load_data(source, **kwargs)
 
             except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 last_exception = e
-                self._logger.warning(f"第 {attempt + 1} 次加载失败: {e}")
+                self._logger.warning("第 %s 次加载失败: %s", attempt + 1, e)
 
         # 所有重试都失败
         raise DataLoaderError(

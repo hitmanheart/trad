@@ -170,7 +170,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 self.logger.info("统一优化引擎初始化成功")
 
             except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"引擎初始化失败: {e}", exc_info=True)
+                self.logger.error("引擎初始化失败: %s", e, exc_info=True)
                 raise
 
     def shutdown(self) -> None:
@@ -192,7 +192,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 self.logger.info("统一优化引擎已关闭")
 
             except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"引擎关闭失败: {e}", exc_info=True)
+                self.logger.error("引擎关闭失败: %s", e, exc_info=True)
 
     def optimize(
         self,
@@ -231,12 +231,14 @@ class UnifiedOptimizationEngine(IOptimizer):
             self._execute_optimization_callbacks(result)
 
             self.logger.info(
-                f"优化完成: {optimization_type.value}, 改进: {result.performance_improvement:.2%}"
+                "优化完成: %s, 改进: %.2f%%",
+                optimization_type.value,
+                result.performance_improvement * 100,
             )
             return result
 
         except OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"优化失败: {optimization_type.value}, 错误: {e}")
+            self.logger.error("优化失败: %s, 错误: %s", optimization_type.value, e)
 
             # 返回失败结果
             return OptimizationResult(
@@ -295,7 +297,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 task_ids.append(task_id)
                 session.task_ids.append(task_id)
 
-            self.logger.info(f"优化会话已开启: {session_id}, 任务数: {len(task_ids)}")
+            self.logger.info("优化会话已开启: %s, 任务数: %s", session_id, len(task_ids))
             return session_id
 
     def end_optimization_session(self, session_id: str) -> OptimizationReport:
@@ -399,7 +401,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             )
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"获取优化建议失败: {e}")
+            self.logger.error("获取优化建议失败: %s", e)
             return [f"获取建议失败: {e}"]
 
     def schedule_adaptive_optimization(self) -> str:
@@ -418,7 +420,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 config={"adaptive": True, "auto_generated": True},
             )
 
-            self.logger.info(f"自适应优化已调度: {session_id}, 任务数: {len(task_ids)}")
+            self.logger.info("自适应优化已调度: %s, 任务数: %s", session_id, len(task_ids))
             return session_id
         self.logger.info("当前无需自适应优化")
         return ""
@@ -459,7 +461,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         """更新配置"""
         with self._lock:
             self._config.update(config)
-            self.logger.info(f"配置已更新: {config}")
+            self.logger.info("配置已更新: %s", config)
 
     def _establish_performance_baseline(self) -> None:
         """建立性能基线"""
@@ -479,7 +481,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             self.logger.info("性能基线已建立")
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"建立性能基线失败: {e}")
+            self.logger.error("建立性能基线失败: %s", e)
 
     def _get_current_performance_metrics(self) -> PerformanceMetrics:
         """获取当前性能指标"""
@@ -503,7 +505,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             missing.extend(["cpu_usage", "memory_usage"])
             if not self._metrics_warning_emitted:
                 # 只提示一次，避免刷屏；同时确保不会用模拟指标"冒充真实能力"。
-                self.logger.warning(f"性能指标采集不可用（psutil/系统权限等原因）: {e!s}")
+                self.logger.warning("性能指标采集不可用（psutil/系统权限等原因）: %s", e)
                 self._metrics_warning_emitted = True
 
         # 这些指标当前未接入真实采集：保持默认 0.0，但必须显式声明为 missing。
@@ -599,7 +601,11 @@ class UnifiedOptimizationEngine(IOptimizer):
             # 执行会话回调
             self._execute_session_callbacks(session)
 
-            self.logger.info(f"优化会话已结束: {session_id}, 改进: {session.total_improvement:.2%}")
+            self.logger.info(
+                "优化会话已结束: %s, 改进: %.2f%%",
+                session_id,
+                session.total_improvement * 100,
+            )
             return report
 
     def _update_optimization_stats(self, result: OptimizationResult) -> None:
@@ -621,7 +627,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             try:
                 callback(result)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"优化回调执行失败: {e}")
+                self.logger.error("优化回调执行失败: %s", e)
 
     def _execute_session_callbacks(self, session: OptimizationSession) -> None:
         """执行会话回调"""
@@ -629,7 +635,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             try:
                 callback(session)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"会话回调执行失败: {e}")
+                self.logger.error("会话回调执行失败: %s", e)
 
     # ========== 性能装饰器方法 ==========
     def measure_execution_time(self, func: Callable[..., R]) -> Callable[..., R]:
@@ -863,7 +869,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 result = self.optimize(opt_type)
                 results.append(result)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"优化失败 {opt_type}: {e}")
+                self.logger.error("优化失败 %s: %s", opt_type, e)
                 results.append(
                     OptimizationResult(
                         optimization_name=f"{opt_type.value}_optimization",

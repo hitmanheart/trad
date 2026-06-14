@@ -78,7 +78,7 @@ class ServiceOrchestratorHeavyMixin:
         for service, deps in self._dependency_graph.items():
             for dep in deps:
                 in_degree[service] += 1
-                self.logger.debug(f"Service {service} depends on {dep}")
+                self.logger.debug("Service %s depends on %s", service, dep)
 
         # 拓扑排序
         queue = deque([service for service in all_services if in_degree[service] == 0])
@@ -97,7 +97,7 @@ class ServiceOrchestratorHeavyMixin:
         # 检查是否存在循环依赖
         if len(start_order) != len(all_services):
             remaining_services = all_services - set(start_order)
-            self.logger.error(f"检测到循环依赖: {remaining_services}")
+            self.logger.error("检测到循环依赖: %s", remaining_services)
 
             # 审计循环依赖
             audit_logger.info(
@@ -113,7 +113,7 @@ class ServiceOrchestratorHeavyMixin:
             start_order.extend(remaining_services)
 
         self._service_start_order = start_order
-        self.logger.info(f"服务启动顺序: {start_order}")
+        self.logger.info("服务启动顺序: %s", start_order)
 
     def _process_task_queue(self):
         """处理任务队列"""
@@ -255,7 +255,7 @@ class ServiceOrchestratorHeavyMixin:
                 },
             )
 
-            self.logger.error(f"执行任务 {task.task_id} 时出错 {e}")
+            self.logger.error("执行任务 %s 时出错 %s", task.task_id, e)
 
     def _check_running_tasks(self):
         """检查运行中的任务"""
@@ -269,7 +269,7 @@ class ServiceOrchestratorHeavyMixin:
                     seconds=task.timeout,
                 ):
                     timeout_tasks.append(task)
-                    self.logger.debug(f"Task {task_id} has timed out")
+                    self.logger.debug("Task %s has timed out", task_id)
 
         # 处理超时任务
         for task in timeout_tasks:
@@ -296,7 +296,7 @@ class ServiceOrchestratorHeavyMixin:
                 },
             )
 
-            self.logger.warning(f"任务 {task.task_id} 执行超时")
+            self.logger.warning("任务 %s 执行超时", task.task_id)
 
     def _enqueue_task(
         self,

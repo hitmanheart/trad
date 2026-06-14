@@ -53,7 +53,7 @@ class UnifiedDataManagerTransformMixin:
             return processed_data
 
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"数据预处理失败 {e}")
+            self.logger.error("数据预处理失败 %s", e)
             return data
 
     def _fill_missing_values(self, data):
@@ -91,7 +91,7 @@ class UnifiedDataManagerTransformMixin:
                     normalized[col] = (series - series.mean()) / std
             return normalized.fillna(0)
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"标准化数据失败: {e}")
+            self.logger.error("标准化数据失败: %s", e)
             return data
 
     def aggregate_data(self, data: pd.DataFrame, freq: str = "D") -> pd.DataFrame:
@@ -106,7 +106,7 @@ class UnifiedDataManagerTransformMixin:
             agg = df.resample(freq).mean().dropna(how="all")
             return agg.reset_index() if "date" in agg.index.names else agg
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"聚合数据失败: {e}")
+            self.logger.error("聚合数据失败: %s", e)
             return data
 
     def filter_by_date_range(
@@ -124,7 +124,7 @@ class UnifiedDataManagerTransformMixin:
                 df = df[df["date"] <= pd.to_datetime(end_date)]
             return df
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"日期过滤失败: {e}")
+            self.logger.error("日期过滤失败: %s", e)
             return data
 
     def filter_by_value(
@@ -145,7 +145,7 @@ class UnifiedDataManagerTransformMixin:
                 df = df[df[column] <= max_value]
             return df
         except (TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"值过滤失败: {e}")
+            self.logger.error("值过滤失败: %s", e)
             return data
 
     def get_default_config(self) -> dict[str, Any]:
@@ -171,7 +171,7 @@ class UnifiedDataManagerTransformMixin:
             if indicators_service and hasattr(indicators_service, "get_available_indicators"):
                 return indicators_service.get_available_indicators()
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"获取技术指标列表失败 {e}")
+            self.logger.warning("获取技术指标列表失败 %s", e)
 
         # 如果技术指标服务不可用，返回默认指标列表
         return ["sma", "ema", "rsi", "macd", "bollinger_bands"]

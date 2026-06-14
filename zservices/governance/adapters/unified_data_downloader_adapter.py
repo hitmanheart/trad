@@ -95,7 +95,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             "total_download_time": 0.0,
         }
 
-        self.logger.info(f"UnifiedDataDownloader适配器初始化完成: {service_name}")
+        self.logger.info("UnifiedDataDownloader适配器初始化完成: %s", service_name)
 
     def get_config(self, key: str, default=None):
         """获取配置值"""
@@ -131,7 +131,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             except ADAPTER_OPERATION_EXCEPTIONS as e:
                 self._initialization_error = e
-                self.logger.error(f"DataDownloadFacade 初始化失败: {e}")
+                self.logger.error("DataDownloadFacade 初始化失败: %s", e)
 
                 # 审计初始化失败
                 self.audit_exception(
@@ -454,8 +454,8 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                     },
                 )
 
-            self.logger.info(f"服务 {self.service_name} 已关闭")
+            self.logger.info("服务 %s 已关闭", self.service_name)
 
         except ADAPTER_OPERATION_EXCEPTIONS as e:
-            self.logger.error(f"关闭服务时出错: {e}")
+            self.logger.error("关闭服务时出错: %s", e)
             self.audit_exception(exception=e, operation="service_shutdown")

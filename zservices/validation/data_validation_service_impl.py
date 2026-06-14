@@ -43,7 +43,7 @@ class DataValidationServiceImpl(IDataValidationService):
                 return True
             return str(status).lower() in {"healthy", "ok", "true"}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"健康检查失败: {e}")
+            self.logger.error("健康检查失败: %s", e)
             return False
 
     def validate_data(self, data_type: DataType, data_path: str, **kwargs) -> dict[str, Any]:
@@ -83,7 +83,7 @@ class DataValidationServiceImpl(IDataValidationService):
                 )
             return self._convert_validation_result(result)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"数据验证失败: {e}")
+            self.logger.error("数据验证失败: %s", e)
             return {
                 "is_valid": False,
                 "errors": [f"验证过程异常: {e!s}"],
@@ -105,7 +105,7 @@ class DataValidationServiceImpl(IDataValidationService):
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"DataFrame验证失败: {e}")
+            self.logger.error("DataFrame验证失败: %s", e)
             return {
                 "is_valid": False,
                 "errors": [f"DataFrame验证过程异常: {e!s}"],
@@ -127,7 +127,7 @@ class DataValidationServiceImpl(IDataValidationService):
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"文件验证失败: {e}")
+            self.logger.error("文件验证失败: %s", e)
             return {
                 "is_valid": False,
                 "errors": [f"文件验证过程异常: {e!s}"],
@@ -153,7 +153,7 @@ class DataValidationServiceImpl(IDataValidationService):
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"目录验证失败: {e}")
+            self.logger.error("目录验证失败: %s", e)
             return {
                 "is_valid": False,
                 "errors": [f"目录验证过程异常: {e!s}"],
@@ -240,7 +240,7 @@ class DataValidationServiceImpl(IDataValidationService):
             priority: 规则优先级
         """
         self._unified_service.register_validation_rule(rule, data_types, priority)
-        self.logger.info(f"注册验证规则: {rule.__class__.__name__}")
+        self.logger.info("注册验证规则: %s", rule.__class__.__name__)
 
     def unregister_validation_rule(self, rule_name: str, data_types: list[str]) -> None:
         """注销验证规则
@@ -249,7 +249,7 @@ class DataValidationServiceImpl(IDataValidationService):
             data_types: 适用数据类型列表
         """
         self._unified_service.unregister_validation_rule(rule_name, data_types)
-        self.logger.info(f"注销验证规则: {rule_name}")
+        self.logger.info("注销验证规则: %s", rule_name)
 
     def clear_cache(self) -> None:
         """清空验证结果缓存"""

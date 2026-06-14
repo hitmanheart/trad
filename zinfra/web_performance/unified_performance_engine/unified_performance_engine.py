@@ -233,7 +233,7 @@ class UnifiedPerformanceEngine:
                 return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"引擎初始化失败: {e}")
+            self.logger.error("引擎初始化失败: %s", e)
             return False
 
     def start(self) -> bool:
@@ -293,7 +293,7 @@ class UnifiedPerformanceEngine:
             return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"引擎启动失败: {e}")
+            self.logger.error("引擎启动失败: %s", e)
             self._set_state(EngineState.ERROR)
             return False
 
@@ -338,7 +338,7 @@ class UnifiedPerformanceEngine:
             return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"引擎停止失败: {e}")
+            self.logger.error("引擎停止失败: %s", e)
             self._set_state(EngineState.ERROR)
             return False
 
@@ -369,18 +369,18 @@ class UnifiedPerformanceEngine:
             if self.mode == mode:
                 return True
 
-            self.logger.info(f"切换性能模式: {self.mode.value} -> {mode.value}")
+            self.logger.info("切换性能模式: %s -> %s", self.mode.value, mode.value)
 
             self.mode = mode
 
             # 根据模式调整配置
             self._apply_mode_config(mode)
 
-            self.logger.info(f"性能模式已切换到: {mode.value}")
+            self.logger.info("性能模式已切换到: %s", mode.value)
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"设置性能模式失败: {e}")
+            self.logger.error("设置性能模式失败: %s", e)
             return False
 
     def get_stats(self) -> EngineStats:
@@ -424,7 +424,7 @@ class UnifiedPerformanceEngine:
             return report
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"生成性能报告失败: {e}")
+            self.logger.error("生成性能报告失败: %s", e)
             return PerformanceReport()
 
     def optimize_performance(self, target_metrics: dict[str, float] | None = None) -> bool:
@@ -474,7 +474,7 @@ class UnifiedPerformanceEngine:
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"性能优化失败: {e}")
+            self.logger.error("性能优化失败: %s", e)
             return False
 
     def add_state_change_callback(self, callback: Callable[[EngineState, EngineState], None]):
@@ -510,7 +510,7 @@ class UnifiedPerformanceEngine:
                 try:
                     callback(old_state, new_state)
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.error(f"状态变更回调执行失败: {e}")
+                    self.logger.error("状态变更回调执行失败: %s", e)
 
     def _update_stats(self):
         """更新统计信息"""
@@ -574,7 +574,7 @@ class UnifiedPerformanceEngine:
             self.config_manager.update_config(config)
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"应用模式配置失败: {e}")
+            self.logger.error("应用模式配置失败: %s", e)
 
     def _start_background_tasks(self):
         """启动后台任务"""
@@ -608,12 +608,12 @@ class UnifiedPerformanceEngine:
                             try:
                                 callback(report)
                             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                                self.logger.error(f"性能报告回调执行失败: {e}")
+                                self.logger.error("性能报告回调执行失败: %s", e)
 
                 time.sleep(1.0)
 
             except UNIFIED_PERFORMANCE_ENGINE_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"后台任务执行失败: {e}")
+                self.logger.error("后台任务执行失败: %s", e)
                 time.sleep(5.0)
 
     def _on_config_changed(self, config: PerformanceConfig):
@@ -643,7 +643,7 @@ class UnifiedPerformanceEngine:
             self.logger.info("配置变更已应用")
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"应用配置变更失败: {e}")
+            self.logger.error("应用配置变更失败: %s", e)
 
     def _collect_current_metrics(self) -> dict[str, float]:
         """收集当前性能指标"""
@@ -664,7 +664,7 @@ class UnifiedPerformanceEngine:
                 metrics["optimization_efficiency"] = float(opt_stats.get("efficiency", 0.0))
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"收集性能指标失败: {e}")
+            self.logger.error("收集性能指标失败: %s", e)
 
         return metrics
 
@@ -724,7 +724,7 @@ class UnifiedPerformanceEngine:
                 }
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"性能分析失败: {e}")
+            self.logger.error("性能分析失败: %s", e)
 
         return analysis
 
@@ -750,7 +750,7 @@ class UnifiedPerformanceEngine:
                 recommendations.append("当前为节能模式，可考虑切换到平衡模式以提升性能")
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"生成建议失败: {e}")
+            self.logger.error("生成建议失败: %s", e)
 
         return recommendations
 

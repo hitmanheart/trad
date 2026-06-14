@@ -438,7 +438,7 @@ class DataUpdateSchedulerCoreMixin:
             "on_task_fail": [],
             "on_emergency_event": [],
         }
-        logger.info(f"数据更新调度器初始化完成, 最大并发任务数: {self.config.max_concurrent_tasks}")
+        logger.info("数据更新调度器初始化完成, 最大并发任务数: %s", self.config.max_concurrent_tasks)
 
     if TYPE_CHECKING:
         def _handle_stock_price_update(self, task: DataUpdateTask, trace_id: str) -> bool: ...
@@ -488,7 +488,7 @@ class DataUpdateSchedulerCoreMixin:
         try:
             snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
         except Exception as e:
-            logger.error(f"trad_data 快照启动对账失败: {e}")
+            logger.error("trad_data 快照启动对账失败: %s", e)
         try:
             repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
                 snapshot_reconcile=snapshot_reconcile,
@@ -500,7 +500,7 @@ class DataUpdateSchedulerCoreMixin:
                 ",".join(str((item or {}).get("as_of_date") or "") for item in (repair_result.get("failed_days") or []) if isinstance(item, dict)) or "-",
             )
         except Exception as e:
-            logger.error(f"scheduler 启动补洞失败: {e}", exc_info=True)
+            logger.error("scheduler 启动补洞失败: %s", e, exc_info=True)
         try:
             # 通过治理工厂获取服务编排器实例，而不是直接构造，避免脑裂。
             # 说明：调度器核心任务（数据下载、每日工作流）并不强依赖 ServiceOrchestrator；
@@ -517,10 +517,10 @@ class DataUpdateSchedulerCoreMixin:
             self.service_orchestrator = ServiceOrchestrator(service_factory=service_factory)
             logger.info("服务编排器初始化成功")
         except Exception as e:  # pragma: no cover - 启动路径兜底
-            logger.error(f"服务编排器初始化失败: {e}")
+            logger.error("服务编排器初始化失败: %s", e)
             self.service_orchestrator = None
         schedule_config = self.config.schedule_config
-        logger.info(f"加载调度配置: {schedule_config}")
+        logger.info("加载调度配置: %s", schedule_config)
         for job_id, cron_expr in schedule_config.items():
             try:
                 trigger = CronTrigger.from_crontab(cron_expr)
@@ -534,14 +534,14 @@ class DataUpdateSchedulerCoreMixin:
                     coalesce=True,
                     max_instances=1,
                 )
-                logger.info(f"调度任务添加成功: {job_id} -> {cron_expr}")
+                logger.info("调度任务添加成功: %s -> %s", job_id, cron_expr)
             except Exception as e:
-                logger.error(f"添加调度任务失败: {job_id} -> {cron_expr}, 错误: {e}")
+                logger.error("添加调度任务失败: %s -> %s, 错误: %s", job_id, cron_expr, e)
         try:
             self.scheduler.start()
             logger.info("调度器启动成功")
         except Exception as e:
-            logger.error(f"调度器启动失败: {e}")
+            logger.error("调度器启动失败: %s", e)
         threading.Thread(target=self._monitor_queues, daemon=True).start()
 
     def _monitor_queues(self):
@@ -553,12 +553,12 @@ class DataUpdateSchedulerCoreMixin:
 
                 _ = process_task_request_inbox(scheduler=self)
             except Exception as e:
-                logger.warning(f"处理 task_request inbox 失败（将忽略，不影响主队列）：{e}")
+                logger.warning("处理 task_request inbox 失败（将忽略，不影响主队列）：%s", e)
 
             try:
                 self._process_task_queues()
             except Exception as e:
-                logger.error(f"监控队列时发生错误: {e}")
+                logger.error("监控队列时发生错误: %s", e)
             threading.Event().wait(self.config.queue_check_interval)
 
     # BaseTaskScheduler 抽象方法适配：复用现有队列处理逻辑
@@ -573,12 +573,12 @@ class DataUpdateSchedulerCoreMixin:
     def _process_task_queues(self):
         with self.lock:
             tasks_to_run = get_runnable_tasks(self)
-            logger.debug(f"可运行任务数: {len(tasks_to_run)}")
+            logger.debug("可运行任务数: %s", len(tasks_to_run))
             for task in tasks_to_run:
                 start_task_execution(self, task)
 
     def _create_scheduled_task(self, job_id: str):
-        logger.info(f"触发调度任务: {job_id}")
+        logger.info("触发调度任务: %s", job_id)
 
         # 全局调度开关控制：如未启用每日调度，则不创建任何定时任务实例
         if not is_daily_scheduler_enabled():
@@ -780,7 +780,7 @@ class DataUpdateSchedulerCoreMixin:
             else:
                 self.create_task(task_type)
         else:
-            logger.warning(f"未知的调度任务: {job_id}")
+            logger.warning("未知的调度任务: %s", job_id)
 
     def create_task(
         self,
@@ -828,9 +828,9 @@ class DataUpdateSchedulerCoreMixin:
     def add_task_callback(self, event: str, callback):
         if event in self.task_callbacks:
             self.task_callbacks[event].append(callback)
-            logger.info(f"回调添加成功: {event}")
+            logger.info("回调添加成功: %s", event)
         else:
-            logger.warning(f"未知的回调事件: {event}")
+            logger.warning("未知的回调事件: %s", event)
 
     def clear_task_history(self) -> int:
         return self._get_task_state_service().clear_task_history()

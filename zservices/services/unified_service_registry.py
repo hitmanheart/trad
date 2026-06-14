@@ -52,7 +52,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         self._health_checkers: dict[str, Callable[[Any], bool]] = {}
         self._event_listeners: list[Callable[[str, str, ServiceLifecycleState], None]] = []
 
-        logger.info(f"初始化服务注册表: {registry_name}")
+        logger.info("初始化服务注册表: %s", registry_name)
 
     def register_service(self, registration: ServiceRegistration[Any]) -> bool:
         """注册服务
@@ -73,7 +73,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             with self._lock:
                 # 检查服务是否已存在
                 if service_id in self._services:
-                    logger.warning(f"服务 {service_id} 已存在, 将覆盖原有注册信息")
+                    logger.warning("服务 %s 已存在, 将覆盖原有注册信息", service_id)
 
                 # 更新注册时间
                 registration.metadata.updated_at = datetime.now()
@@ -83,8 +83,9 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
                 self._services[service_id] = registration
 
                 logger.info(
-                    f"成功注册服务: {service_id} "
-                    f"(类型: {registration.metadata.service_type.value})",
+                    "成功注册服务: %s (类型: %s)",
+                    service_id,
+                    registration.metadata.service_type.value,
                 )
 
                 # 发送事件通知
@@ -93,7 +94,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
                 return True
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"注册服务 {service_id} 失败: {e!s}")
+            logger.error("注册服务 %s 失败: %s", service_id, e)
             raise ServiceRegistrationError(
                 f"Failed to register service {service_id}: {e!s}",
             ) from e
@@ -110,7 +111,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         """
         with self._lock:
             if service_id not in self._services:
-                logger.warning(f"尝试注销不存在的服务: {service_id}")
+                logger.warning("尝试注销不存在的服务: %s", service_id)
                 return False
 
             # 更新服务状态为停止
@@ -124,7 +125,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             if service_id in self._health_checkers:
                 del self._health_checkers[service_id]
 
-            logger.info(f"成功注销服务: {service_id}")
+            logger.info("成功注销服务: %s", service_id)
 
             # 发送事件通知
             self._notify_state_change(service_id, "unregister", ServiceLifecycleState.STOPPED)
@@ -175,14 +176,19 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         try:
             with self._lock:
                 if service_id not in self._services:
-                    logger.warning(f"尝试更新不存在服务的状态: {service_id}")
+                    logger.warning("尝试更新不存在服务的状态: %s", service_id)
                     return False
 
                 old_state = self._services[service_id].state
                 self._services[service_id].state = state
                 self._services[service_id].metadata.updated_at = datetime.now()
 
-                logger.debug(f"服务 {service_id} 状态从 {old_state.value} 更新到 {state.value}")
+                logger.debug(
+                    "服务 %s 状态从 %s 更新到 %s",
+                    service_id,
+                    old_state.value,
+                    state.value,
+                )
 
                 # 发送事件通知
                 self._notify_state_change(service_id, "state_change", state)
@@ -190,7 +196,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
                 return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"更新服务 {service_id} 状态失败: {e!s}")
+            logger.error("更新服务 %s 状态失败: %s", service_id, e)
             return False
 
     def health_check(self, service_id: str) -> bool:
@@ -213,7 +219,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
                 try:
                     return self._health_checkers[service_id](registration.service_instance)
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    logger.error(f"自定义健康检查失败 {service_id}: {e!s}")
+                    logger.error("自定义健康检查失败 %s: %s", service_id, e)
                     return False
 
             # 默认健康检查: 检查服务状态
@@ -233,7 +239,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             service_count = len(self._services)
             self._services.clear()
             self._health_checkers.clear()
-            logger.info(f"清空了 {service_count} 个服务注册信息")
+            logger.info("清空了 %s 个服务注册信息", service_count)
             return True
 
     def get_service_count(self) -> int:
@@ -259,11 +265,11 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         """
         with self._lock:
             if service_id not in self._services:
-                logger.warning(f"尝试为不存在的服务注册健康检查器: {service_id}")
+                logger.warning("尝试为不存在的服务注册健康检查器: %s", service_id)
                 return False
 
             self._health_checkers[service_id] = checker
-            logger.info(f"为服务 {service_id} 注册了健康检查器")
+            logger.info("为服务 %s 注册了健康检查器", service_id)
             return True
 
     def add_event_listener(
@@ -326,7 +332,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             try:
                 listener(service_id, event_type, state)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                logger.error(f"事件监听器执行失败: {e!s}")
+                logger.error("事件监听器执行失败: %s", e)
 
     def get_stats(self) -> dict[str, Any]:
         """获取注册表统计信息

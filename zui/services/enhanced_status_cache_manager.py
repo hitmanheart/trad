@@ -305,7 +305,7 @@ class EnhancedStatusCacheManager:
         for key in expired_keys:
             self._remove_from_memory(key)
 
-        self.logger.info(f"清理了 {len(expired_keys)} 个过期缓存条目")
+        self.logger.info("清理了 %s 个过期缓存条目", len(expired_keys))
         return len(expired_keys)
 
     def get_stats(self) -> dict[str, Any]:
@@ -390,7 +390,7 @@ class EnhancedStatusCacheManager:
                     self._stats["disk_reads"] += 1
                     return data
         except (OSError, EOFError, pickle.PickleError, AttributeError, ValueError) as e:
-            self.logger.warning(f"从磁盘读取缓存失败 {key}: {e}")
+            self.logger.warning("从磁盘读取缓存失败 %s: %s", key, e)
 
         return None
 
@@ -402,7 +402,7 @@ class EnhancedStatusCacheManager:
                 pickle.dump(value, f)
                 self._stats["disk_writes"] += 1
         except (OSError, pickle.PickleError, TypeError, AttributeError, RecursionError) as e:
-            self.logger.warning(f"持久化到磁盘失败 {key}: {e}")
+            self.logger.warning("持久化到磁盘失败 %s: %s", key, e)
 
     async def _async_persist_to_disk(self, key: str, value: Any) -> None:
         """异步持久化到磁盘"""
@@ -420,7 +420,7 @@ class EnhancedStatusCacheManager:
                         self._persist_to_disk(key, value)
                     self._update_queue.task_done()
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.error(f"后台工作线程错误: {e}")
+                    self.logger.error("后台工作线程错误: %s", e)
 
         try:
             loop = asyncio.get_running_loop()

@@ -229,7 +229,7 @@ class DataUpdateSchedulerSelectionMixin:
         try:
             import os
 
-            logger.info(f"[{trace_id}] 开始交易信号生成任务...")
+            logger.info("[%s] 开始交易信号生成任务...", trace_id)
 
             requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
             as_of_date: str = str(requested_as_of_date)
@@ -263,7 +263,7 @@ class DataUpdateSchedulerSelectionMixin:
             formal_plan_path = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
             if formal_plan_path is None:
                 msg = f"missing formal_team_plan: {plan_dir}"
-                logger.error(f"[{trace_id}] {msg}")
+                logger.error("[%s] %s", trace_id, msg)
                 task.error_message = "missing_formal_team_plan"
                 task.metadata["signal_generation"] = {
                     "generated": False,
@@ -277,7 +277,7 @@ class DataUpdateSchedulerSelectionMixin:
                     formal_plan = json.load(f)
             except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
                 msg = f"load formal_team_plan failed: {exc}"
-                logger.error(f"[{trace_id}] {msg}", exc_info=True)
+                logger.error("[%s] %s", trace_id, msg, exc_info=True)
                 task.error_message = "load_formal_team_plan_failed"
                 task.metadata["signal_generation"] = {
                     "generated": False,
@@ -346,7 +346,10 @@ class DataUpdateSchedulerSelectionMixin:
                             per_plan = json.load(f)
                     except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
                         logger.warning(
-                            f"[{trace_id}] 加载 trader 计划失败，将跳过信号导出: {plan_path}: {exc}",
+                            "[%s] 加载 trader 计划失败，将跳过信号导出: %s: %s",
+                            trace_id,
+                            plan_path,
+                            exc,
                             exc_info=True,
                         )
                         continue
@@ -488,7 +491,9 @@ class DataUpdateSchedulerSelectionMixin:
                 }
             except SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
                 logger.warning(
-                    f"[{trace_id}] 写入 trade_gate_post_signal 预览事实失败: {exc}",
+                    "[%s] 写入 trade_gate_post_signal 预览事实失败: %s",
+                    trace_id,
+                    exc,
                     exc_info=True,
                 )
                 task.metadata["trade_gate_post_signal"] = {
@@ -497,13 +502,11 @@ class DataUpdateSchedulerSelectionMixin:
                     "error": str(exc),
                 }
 
-            logger.info(
-                f"[{trace_id}] 交易信号生成完成: count={len(signals_df)}, path={output_path}"
-            )
+            logger.info("[%s] 交易信号生成完成: count=%s, path=%s", trace_id, len(signals_df), output_path)
             return True
 
         except SIGNAL_GENERATION_TASK_EXCEPTIONS as e:  # pragma: no cover
-            logger.error(f"[{trace_id}] 交易信号生成任务执行失败: {e}", exc_info=True)
+            logger.error("[%s] 交易信号生成任务执行失败: %s", trace_id, e, exc_info=True)
             task.error_message = str(e)
             return False
 

@@ -101,7 +101,7 @@ class PersistentCacheBackend(CacheBackend):
                 with open(index_file, encoding="utf-8") as f:
                     self._index = json.load(f)
             except (OSError, json.JSONDecodeError) as e:
-                self.logger.warning(f"加载索引文件失败: {e}")
+                self.logger.warning("加载索引文件失败: %s", e)
                 self._index = {}
 
     def _save_index(self) -> None:
@@ -111,7 +111,7 @@ class PersistentCacheBackend(CacheBackend):
             with open(index_file, "w", encoding="utf-8") as f:
                 json.dump(self._index, f, ensure_ascii=False, indent=2)
         except OSError as e:
-            self.logger.warning(f"保存索引文件失败: {e}")
+            self.logger.warning("保存索引文件失败: %s", e)
 
     def _remove_from_index(self, key: str) -> None:
         """从索引中移除条目"""
@@ -152,7 +152,7 @@ class MemoryCacheBackend(CacheBackend):
                 self._cache[key] = entry
                 return True
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.warning(f"设置缓存失败 {key}: {e}")
+                self.logger.warning("设置缓存失败 %s: %s", key, e)
                 return False
 
     def delete(self, key: str) -> bool:
@@ -398,7 +398,7 @@ class UnifiedCacheEngine:
             if memory_backend:
                 memory_backend.set(key, value)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"缓存提升失败 {key}: {e}")
+            self.logger.warning("缓存提升失败 %s: %s", key, e)
 
     def _apply_eviction_strategy(
         self,
@@ -427,10 +427,10 @@ class UnifiedCacheEngine:
         try:
             # 这里应该更新配置并重新创建后端
             # 简化实现，只记录日志
-            self.logger.info(f"应用优化: {cache_name} - {optimization.reason}")
+            self.logger.info("应用优化: %s - %s", cache_name, optimization.reason)
             return True
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"应用优化失败 {cache_name}: {e}")
+            self.logger.warning("应用优化失败 %s: %s", cache_name, e)
             return False
 
     def _cleanup_expired_caches(self) -> None:
@@ -446,10 +446,13 @@ class UnifiedCacheEngine:
                         if expired_keys:
                             removed = backend.remove_entries(expired_keys)
                             self.logger.debug(
-                                f"清理过期缓存: {cache_name}({level.value}) - {removed}项",
+                                "清理过期缓存: %s(%s) - %s项",
+                                cache_name,
+                                level.value,
+                                removed,
                             )
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"清理过期缓存失败: {e}")
+            self.logger.warning("清理过期缓存失败: %s", e)
 
     def _estimate_size(self, value: Any) -> int:
         """估算值的大小"""
@@ -477,7 +480,7 @@ class UnifiedCacheEngine:
 
             return success
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"设置缓存失败 {key}: {e}")
+            self.logger.warning("设置缓存失败 %s: %s", key, e)
             return False
 
     def get(self, key: str, default: Any = None, level: CacheLevel | None = None) -> Any:
@@ -501,7 +504,7 @@ class UnifiedCacheEngine:
             self.monitor.record_miss(cache_name)
             return default
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"获取缓存失败 {key}: {e}")
+            self.logger.warning("获取缓存失败 %s: %s", key, e)
             self.monitor.record_miss(cache_name)
             return default
 
@@ -524,7 +527,7 @@ class UnifiedCacheEngine:
 
             return deleted
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"删除缓存失败 {key}: {e}")
+            self.logger.warning("删除缓存失败 %s: %s", key, e)
             return False
 
     def exists(self, key: str, level: CacheLevel | None = None) -> bool:
@@ -542,7 +545,7 @@ class UnifiedCacheEngine:
                     return True
             return False
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"检查缓存存在性失败 {key}: {e}")
+            self.logger.warning("检查缓存存在性失败 %s: %s", key, e)
             return False
 
     def clear(self, pattern: str | None = None, level: CacheLevel | None = None) -> int:
@@ -568,7 +571,7 @@ class UnifiedCacheEngine:
 
             return cleared_count
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"清除缓存失败: {e}")
+            self.logger.warning("清除缓存失败: %s", e)
             return 0
 
     def get_or_set(
@@ -603,7 +606,7 @@ class UnifiedCacheEngine:
                 if cache_info:
                     info[cache_name] = cache_info
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.warning(f"获取缓存信息失败: {e}")
+            self.logger.warning("获取缓存信息失败: %s", e)
 
         return info
 
@@ -616,7 +619,7 @@ class UnifiedCacheEngine:
 
             return total_hits / total_requests if total_requests > 0 else 0.0
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"获取缓存命中率失败: {e}")
+            self.logger.warning("获取缓存命中率失败: %s", e)
             return 0.0
 
     def preload_cache(self, keys: list[str], factory: Callable[[str], Any]) -> dict[str, bool]:
@@ -629,10 +632,10 @@ class UnifiedCacheEngine:
                     success = self.set(key, value)
                     results[key] = success
                 except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-                    self.logger.warning(f"预加载缓存失败 {key}: {e}")
+                    self.logger.warning("预加载缓存失败 %s: %s", key, e)
                     results[key] = False
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"预加载缓存过程失败: {e}")
+            self.logger.warning("预加载缓存过程失败: %s", e)
 
         return results
 
@@ -651,7 +654,7 @@ class UnifiedCacheEngine:
                         total_size += backend.get_size()
             return total_size
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"获取缓存大小失败: {e}")
+            self.logger.warning("获取缓存大小失败: %s", e)
             return 0
 
     def optimize_cache(self) -> dict[str, Any]:
@@ -663,7 +666,7 @@ class UnifiedCacheEngine:
                 "details": optimizations,
             }
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"优化缓存失败: {e}")
+            self.logger.warning("优化缓存失败: %s", e)
             return {"optimizations": 0, "error": str(e)}
 
     def register_cache_config(self, config: CacheConfig) -> None:
@@ -748,7 +751,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                 gzip.BadGzipFile,
                 pickle.PickleError,
             ) as e:
-                self.logger.warning(f"读取缓存文件失败 {key}: {e}")
+                self.logger.warning("读取缓存文件失败 %s: %s", key, e)
                 self._remove_from_index(key)
 
             return None
@@ -788,7 +791,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                 AttributeError,
                 pickle.PickleError,
             ) as e:
-                self.logger.warning(f"设置持久化缓存失败 {key}: {e}")
+                self.logger.warning("设置持久化缓存失败 %s: %s", key, e)
                 return False
 
     def delete(self, key: str) -> bool:
@@ -802,7 +805,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                     if file_path.exists():
                         file_path.unlink()
                 except OSError as e:
-                    self.logger.warning(f"删除缓存文件失败 {key}: {e}")
+                    self.logger.warning("删除缓存文件失败 %s: %s", key, e)
 
                 return True
             return False
@@ -826,7 +829,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                 try:
                     file_path.unlink()
                 except OSError as e:
-                    self.logger.warning(f"删除缓存文件失败 {file_path}: {e}")
+                    self.logger.warning("删除缓存文件失败 %s: %s", file_path, e)
 
             self._index.clear()
             self._save_index()

@@ -137,7 +137,7 @@ class OptimizationScheduler:
         # 回调函数
         self._task_callbacks: dict[str, list[Callable]] = defaultdict(list)
 
-        self.logger.info(f"优化调度器初始化完成，最大工作线程数: {max_workers}")
+        self.logger.info("优化调度器初始化完成，最大工作线程数: %s", max_workers)
 
     def start(self) -> None:
         """启动调度器"""
@@ -213,7 +213,7 @@ class OptimizationScheduler:
                 self._stats.tasks_by_priority.get(task.priority.value, 0) + 1
             )
 
-            self.logger.info(f"任务已提交: {task.task_id} ({task.optimization_type.value})")
+            self.logger.info("任务已提交: %s (%s)", task.task_id, task.optimization_type.value)
             return task.task_id
 
     def cancel_task(self, task_id: str) -> bool:
@@ -228,7 +228,7 @@ class OptimizationScheduler:
                 if task_id in self._running_tasks:
                     task.status = TaskStatus.CANCELLED
                     # 注意：实际的线程可能仍在运行，需要在执行函数中检查状态
-                    self.logger.info(f"任务已标记为取消: {task_id}")
+                    self.logger.info("任务已标记为取消: %s", task_id)
                     return True
             elif task.status == TaskStatus.PENDING:
                 # 从队列中移除
@@ -241,7 +241,7 @@ class OptimizationScheduler:
                     self._stats.pending_tasks -= 1
                     self._stats.cancelled_tasks += 1
 
-                    self.logger.info(f"任务已取消: {task_id}")
+                    self.logger.info("任务已取消: %s", task_id)
                     return True
                 except ValueError:
                     pass
@@ -318,7 +318,7 @@ class OptimizationScheduler:
                 if task_id:
                     task_ids.append(task_id)
 
-        self.logger.info(f"自适应优化调度完成，创建了 {len(task_ids)} 个任务")
+        self.logger.info("自适应优化调度完成，创建了 %s 个任务", len(task_ids))
         return task_ids
 
     def _scheduler_loop(self) -> None:
@@ -344,7 +344,7 @@ class OptimizationScheduler:
                 time.sleep(1.0)
 
             except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-                self.logger.error(f"调度器循环出错: {e}", exc_info=True)
+                self.logger.error("调度器循环出错: %s", e, exc_info=True)
                 time.sleep(5.0)  # 出错时休眠更长时间
         self.logger.info("调度器主循环已退出")
 
@@ -424,10 +424,10 @@ class OptimizationScheduler:
             # 添加完成回调
             future.add_done_callback(lambda f: self._on_task_completed(task, f))
 
-            self.logger.info(f"任务开始执行: {task.task_id}")
+            self.logger.info("任务开始执行: %s", task.task_id)
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"执行任务失败: {task.task_id}, 错误: {e}")
+            self.logger.error("执行任务失败: %s, 错误: %s", task.task_id, e)
             self._on_task_failed(task, str(e))
 
     def _run_optimization_task(self, task: OptimizationTask) -> OptimizationResult:
@@ -455,7 +455,7 @@ class OptimizationScheduler:
             )
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"优化任务执行出错: {task.task_id}, 错误: {e}")
+            self.logger.error("优化任务执行出错: %s, 错误: %s", task.task_id, e)
             raise
 
     def _on_task_completed(self, task: OptimizationTask, future: Future) -> None:
@@ -479,7 +479,7 @@ class OptimizationScheduler:
                 self._stats.total_execution_time += execution_time
                 self._execution_history.append(execution_time)
 
-                self.logger.info(f"任务执行成功: {task.task_id}, 耗时: {execution_time:.2f}s")
+                self.logger.info("任务执行成功: %s, 耗时: %.2fs", task.task_id, execution_time)
 
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self._on_task_failed(task, str(e))
@@ -523,9 +523,9 @@ class OptimizationScheduler:
             self._stats.pending_tasks += 1
             self._stats.failed_tasks -= 1
 
-            self.logger.info(f"任务将重试: {task.task_id} (第{task.retry_count}次)")
+            self.logger.info("任务将重试: %s (第%s次)", task.task_id, task.retry_count)
         else:
-            self.logger.error(f"任务执行失败: {task.task_id}, 错误: {error}")
+            self.logger.error("任务执行失败: %s, 错误: %s", task.task_id, error)
 
     def _check_timeout_tasks(self) -> None:
         """检查超时任务"""
@@ -538,7 +538,7 @@ class OptimizationScheduler:
                     timeout_tasks.append(task)
 
         for task in timeout_tasks:
-            self.logger.warning(f"任务超时: {task.task_id}")
+            self.logger.warning("任务超时: %s", task.task_id)
             self._on_task_failed(task, f"任务超时 ({task.timeout}s)")
 
     def _adaptive_scheduling(self) -> None:
@@ -582,7 +582,7 @@ class OptimizationScheduler:
                 self._tasks_by_priority[task.priority].remove(task_id)
 
             if expired_task_ids:
-                self.logger.info(f"清理了 {len(expired_task_ids)} 个过期任务")
+                self.logger.info("清理了 %s 个过期任务", len(expired_task_ids))
 
     def _validate_dependencies(self, task: OptimizationTask) -> None:
         """验证任务依赖关系"""
@@ -631,7 +631,7 @@ class OptimizationScheduler:
                 and dep_task.status == TaskStatus.PENDING
                 and self._are_dependencies_satisfied(dep_task)
             ):
-                self.logger.info(f"依赖任务可执行: {dep_id}")
+                self.logger.info("依赖任务可执行: %s", dep_id)
 
     def _execute_task_callbacks(self, task: OptimizationTask) -> None:
         """执行任务回调"""
@@ -640,7 +640,7 @@ class OptimizationScheduler:
             try:
                 callback(task)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"任务回调执行失败: {e}")
+                self.logger.error("任务回调执行失败: %s", e)
 
     def _create_issue_optimization_task(self, issue: PerformanceIssue) -> str | None:
         """根据性能问题创建优化任务"""
@@ -707,7 +707,7 @@ class OptimizationScheduler:
             time.sleep(0.5)
 
         if self._running_tasks:
-            self.logger.warning(f"仍有 {len(self._running_tasks)} 个任务在运行")
+            self.logger.warning("仍有 %s 个任务在运行", len(self._running_tasks))
 
     def _cancel_all_tasks(self) -> None:
         """取消所有任务"""

@@ -68,11 +68,11 @@ class FileUtils:
                 else:
                     content = file.read()
 
-            self.logger.debug(f"成功读取文件: {file_path}")
+            self.logger.debug("成功读取文件: %s", file_path)
             return content
 
         except (ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
-            self.logger.error(f"读取文件失败: {file_path}: {e}")
+            self.logger.error("读取文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"读取文件失败: {file_path}") from e
 
     def write_file(
@@ -109,11 +109,11 @@ class FileUtils:
                 else:
                     file.write(content)
 
-            self.logger.debug(f"成功写入文件: {file_path}")
+            self.logger.debug("成功写入文件: %s", file_path)
             return True
 
         except (ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
-            self.logger.error(f"写入文件失败: {file_path}: {e}")
+            self.logger.error("写入文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"写入文件失败: {file_path}") from e
 
     def read_json(self, file_path: str | Path) -> dict[str, Any]:
@@ -130,10 +130,10 @@ class FileUtils:
             return json.loads(content)
 
         except json.JSONDecodeError as e:
-            self.logger.error(f"JSON解析失败: {file_path}: {e}")
+            self.logger.error("JSON解析失败: %s: %s", file_path, e)
             raise FileOperationError(f"JSON解析失败: {file_path}") from e
         except (FileOperationError, ValidationError, OSError, TypeError, ValueError) as e:
-            self.logger.error(f"读取JSON文件失败: {file_path}: {e}")
+            self.logger.error("读取JSON文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"读取JSON文件失败: {file_path}") from e
 
     def write_json(
@@ -159,7 +159,7 @@ class FileUtils:
             return self.write_file(file_path, content)
 
         except (FileOperationError, TypeError, ValueError) as e:
-            self.logger.error(f"写入JSON文件失败: {file_path}: {e}")
+            self.logger.error("写入JSON文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"写入JSON文件失败: {file_path}") from e
 
     def read_yaml(self, file_path: str | Path) -> dict[str, Any]:
@@ -176,10 +176,10 @@ class FileUtils:
             return yaml.safe_load(content)
 
         except yaml.YAMLError as e:
-            self.logger.error(f"YAML解析失败: {file_path}: {e}")
+            self.logger.error("YAML解析失败: %s: %s", file_path, e)
             raise FileOperationError(f"YAML解析失败: {file_path}") from e
         except (FileOperationError, ValidationError, OSError, TypeError, ValueError) as e:
-            self.logger.error(f"读取YAML文件失败: {file_path}: {e}")
+            self.logger.error("读取YAML文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"读取YAML文件失败: {file_path}") from e
 
     def write_yaml(
@@ -200,7 +200,7 @@ class FileUtils:
             return self.write_file(file_path, content)
 
         except (FileOperationError, TypeError, ValueError, yaml.YAMLError) as e:
-            self.logger.error(f"写入YAML文件失败: {file_path}: {e}")
+            self.logger.error("写入YAML文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"写入YAML文件失败: {file_path}") from e
 
     def copy_file(self, source_path: str | Path, target_path: str | Path) -> bool:
@@ -226,11 +226,11 @@ class FileUtils:
             # 复制文件
             shutil.copy2(source_path, target_path)
 
-            self.logger.debug(f"成功复制文件: {source_path} -> {target_path}")
+            self.logger.debug("成功复制文件: %s -> %s", source_path, target_path)
             return True
 
         except (ValidationError, OSError, TypeError, ValueError, shutil.Error) as e:
-            self.logger.error(f"复制文件失败: {source_path} -> {target_path}: {e}")
+            self.logger.error("复制文件失败: %s -> %s: %s", source_path, target_path, e)
             raise FileOperationError(f"复制文件失败: {source_path} -> {target_path}") from e
 
     def move_file(self, source_path: str | Path, target_path: str | Path) -> bool:
@@ -256,11 +256,11 @@ class FileUtils:
             # 移动文件
             shutil.move(str(source_path), str(target_path))
 
-            self.logger.debug(f"成功移动文件: {source_path} -> {target_path}")
+            self.logger.debug("成功移动文件: %s -> %s", source_path, target_path)
             return True
 
         except (ValidationError, OSError, TypeError, ValueError, shutil.Error) as e:
-            self.logger.error(f"移动文件失败: {source_path} -> {target_path}: {e}")
+            self.logger.error("移动文件失败: %s -> %s: %s", source_path, target_path, e)
             raise FileOperationError(f"移动文件失败: {source_path} -> {target_path}") from e
 
     def delete_file(self, file_path: str | Path) -> bool:
@@ -277,17 +277,17 @@ class FileUtils:
 
             # 验证文件路径
             if not file_path.exists():
-                self.logger.warning(f"文件不存在: {file_path}")
+                self.logger.warning("文件不存在: %s", file_path)
                 return False
 
             # 删除文件
             file_path.unlink()
 
-            self.logger.debug(f"成功删除文件: {file_path}")
+            self.logger.debug("成功删除文件: %s", file_path)
             return True
 
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"删除文件失败: {file_path}: {e}")
+            self.logger.error("删除文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"删除文件失败: {file_path}") from e
 
     def create_temp_file(
@@ -314,11 +314,11 @@ class FileUtils:
                 if content:
                     temp_file.write(content)
 
-                self.logger.debug(f"成功创建临时文件: {temp_path}")
+                self.logger.debug("成功创建临时文件: %s", temp_path)
                 return temp_path
 
         except (OSError, UnicodeError, TypeError, ValueError) as e:
-            self.logger.error(f"创建临时文件失败: {e}")
+            self.logger.error("创建临时文件失败: %s", e)
             raise FileOperationError("创建临时文件失败") from e
 
     def get_file_info(self, file_path: str | Path) -> dict[str, Any]:
@@ -356,7 +356,7 @@ class FileUtils:
             return file_info
 
         except (ValidationError, OSError, TypeError, ValueError) as e:
-            self.logger.error(f"获取文件信息失败: {file_path}: {e}")
+            self.logger.error("获取文件信息失败: %s: %s", file_path, e)
             raise FileOperationError(f"获取文件信息失败: {file_path}") from e
 
     def detect_encoding(self, file_path: str | Path) -> str | None:
@@ -380,17 +380,17 @@ class FileUtils:
                     with open(file_path, encoding=encoding) as file:
                         file.read()
 
-                    self.logger.debug(f"检测到文件编码: {file_path} -> {encoding}")
+                    self.logger.debug("检测到文件编码: %s -> %s", file_path, encoding)
                     return encoding
 
                 except UnicodeDecodeError:
                     continue
 
-            self.logger.warning(f"无法检测文件编码: {file_path}")
+            self.logger.warning("无法检测文件编码: %s", file_path)
             return None
 
         except (FileOperationError, ValidationError, OSError, UnicodeError, TypeError, ValueError) as e:
-            self.logger.error(f"检测文件编码失败: {file_path}: {e}")
+            self.logger.error("检测文件编码失败: %s: %s", file_path, e)
             return None
 
     def validate_file_format(self, file_path: str | Path) -> str | None:
@@ -415,11 +415,11 @@ class FileUtils:
                 if file_extension in extensions:
                     return format_name
 
-            self.logger.warning(f"不支持的文件格式: {file_path}")
+            self.logger.warning("不支持的文件格式: %s", file_path)
             return None
 
         except (ValidationError, OSError, TypeError, ValueError) as e:
-            self.logger.error(f"验证文件格式失败: {file_path}: {e}")
+            self.logger.error("验证文件格式失败: %s: %s", file_path, e)
             return None
 
     def _validate_file_path(self, file_path: Path):

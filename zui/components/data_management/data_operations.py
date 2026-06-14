@@ -74,7 +74,7 @@ class DataOperationsComponent(BaseUIComponent):
             # 使用统一架构的依赖验证
             return super().validate_dependencies()
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"依赖验证失败: {e}")
+            self.logger.error("依赖验证失败: %s", e)
             return False
 
     def render(self, context: RenderContext | None = None) -> Any:
@@ -94,11 +94,11 @@ class DataOperationsComponent(BaseUIComponent):
             elif hasattr(context, "get"):
                 page_name = context.get("page_name", None)  # type: ignore[call-arg]
             page_name = page_name if isinstance(page_name, str) else "unknown"
-            self.logger.info(f"使用上下文渲染数据操作组件: {page_name}")
+            self.logger.info("使用上下文渲染数据操作组件: %s", page_name)
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"上下文渲染失败: {e}")
+            self.logger.error("上下文渲染失败: %s", e)
             st.error(f"数据操作组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
@@ -108,7 +108,7 @@ class DataOperationsComponent(BaseUIComponent):
             self._render_data_operations()
             return {"status": "success", "component": "data_operations"}
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"传统渲染失败: {e}")
+            self.logger.error("传统渲染失败: %s", e)
             st.error(f"数据操作组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 

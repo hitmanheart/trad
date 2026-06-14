@@ -119,7 +119,7 @@ class DownloadMixin:
             )
 
         except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
-            self._download_logger.error(f"适配器校验异常: {e}")
+            self._download_logger.error("适配器校验异常: %s", e)
             return DownloadValidationResult(
                 success=False,
                 message=f"Adapter validation exception: {e!s}",
@@ -147,7 +147,7 @@ class DownloadMixin:
             return False
 
         except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
-            self._download_logger.error(f"检查下载状态异常: {e}")
+            self._download_logger.error("检查下载状态异常: %s", e)
             return False
 
     def _refresh_download_caches(self) -> list[bool]:
@@ -167,7 +167,7 @@ class DownloadMixin:
                 self._download_logger.warning("统一数据状态服务不可用")
                 results.append(False)
         except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
-            self._download_logger.error(f"刷新数据状态缓存失败: {e}")
+            self._download_logger.error("刷新数据状态缓存失败: %s", e)
             results.append(False)
 
         # 刷新状态查询服务缓存
@@ -179,7 +179,7 @@ class DownloadMixin:
                 self._download_logger.warning("统一状态查询服务不可用")
                 results.append(False)
         except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS as e:
-            self._download_logger.error(f"刷新状态查询缓存失败: {e}")
+            self._download_logger.error("刷新状态查询缓存失败: %s", e)
             results.append(False)
 
         return results

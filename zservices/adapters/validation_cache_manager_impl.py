@@ -64,7 +64,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             缓存键
         """
         try:
-            self.logger.info(f"缓存验证结果: {validation_id}, 范围: {scope.value}")
+            self.logger.info("缓存验证结果: %s, 范围: %s", validation_id, scope.value)
 
             # 调用底层服务缓存结果
             if self._validation_cache_manager:
@@ -86,7 +86,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             self.logger.error("缓存验证结果失败: 底层服务不可用")
             return ""
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"缓存验证结果失败: {e}")
+            self.logger.error("缓存验证结果失败: %s", e)
             return ""
 
     def get_cached_result(self, validation_id: str) -> ValidationCacheEntry | None:
@@ -99,7 +99,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             缓存条目，不存在或已过期时返回None
         """
         try:
-            self.logger.debug(f"获取缓存结果: {validation_id}")
+            self.logger.debug("获取缓存结果: %s", validation_id)
 
             # 调用底层服务获取缓存
             if self._validation_cache_manager:
@@ -125,7 +125,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
                     )
             return None
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取缓存结果失败: {e}")
+            self.logger.error("获取缓存结果失败: %s", e)
             return None
 
     def get_cached_result_by_key(self, cache_key: str) -> ValidationCacheEntry | None:
@@ -150,11 +150,11 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             是否成功使缓存失效
         """
         try:
-            self.logger.info(f"使缓存失效: {validation_id}")
+            self.logger.info("使缓存失效: %s", validation_id)
             # 简单实现，实际应该调用底层失效方法
             return True
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"使缓存失效失败: {e}")
+            self.logger.error("使缓存失效失败: %s", e)
             return False
 
     def invalidate_cache_by_key(self, cache_key: str) -> bool:
@@ -192,12 +192,12 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
         """
         try:
             scope_value = scope.value if scope else "all"
-            self.logger.info(f"清理缓存: 范围={scope_value}")
+            self.logger.info("清理缓存: 范围=%s", scope_value)
 
             # 简单实现
             return 0
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"清理缓存失败: {e}")
+            self.logger.error("清理缓存失败: %s", e)
             return 0
 
     def cleanup_expired(self) -> int:
@@ -212,7 +212,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
             # 简单实现
             return 0
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"清理过期缓存失败: {e}")
+            self.logger.error("清理过期缓存失败: %s", e)
             return 0
 
     def get_cache_stats(self) -> ValidationCacheStats:
@@ -253,7 +253,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
                 last_cleanup=datetime.now(),
             )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取缓存统计失败: {e}")
+            self.logger.error("获取缓存统计失败: %s", e)
             return ValidationCacheStats(
                 total_entries=0,
                 hit_count=0,

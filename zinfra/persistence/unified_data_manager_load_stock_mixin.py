@@ -202,7 +202,7 @@ class UnifiedDataManagerLoadStockMixin:
                 )
 
             if data is None or data.empty:
-                self.logger.warning(f"股票数据为空, 跳过保存: {symbol}")
+                self.logger.warning("股票数据为空, 跳过保存: %s", symbol)
                 return None
 
             # 数据预处理
@@ -225,7 +225,7 @@ class UnifiedDataManagerLoadStockMixin:
             return data
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"加载股票数据失败 {symbol}: {e}")
+            self.logger.error("加载股票数据失败 %s: %s", symbol, e)
             return None
 
     def load_cyq_perf(
@@ -258,7 +258,7 @@ class UnifiedDataManagerLoadStockMixin:
         try:
             df = pd.read_csv(fp)
         except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as exc:
-            self.logger.warning(f"load_cyq_perf unreadable file: {fp}: {exc}")
+            self.logger.warning("load_cyq_perf unreadable file: %s: %s", fp, exc)
             return pd.DataFrame()
         if df.empty:
             return pd.DataFrame()
@@ -354,10 +354,10 @@ class UnifiedDataManagerLoadStockMixin:
         try:
             # 这里可以实现具体的元数据更新逻辑
             # 目前作为兼容接口返回True
-            self.logger.debug(f"更新元数据 {symbol}, {data_type}")
+            self.logger.debug("更新元数据 %s, %s", symbol, data_type)
             return True
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"更新元数据失败 {e}")
+            self.logger.error("更新元数据失败 %s", e)
             return False
 
     def load_stock_pool_data(

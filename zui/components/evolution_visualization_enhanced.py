@@ -128,7 +128,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
 
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染适应度趋势图表失败: {e}")
+            self.logger.exception("渲染适应度趋势图表失败: %s", e)
             st.error(f"渲染适应度趋势图表失败: {e}")
 
     def render_evolution_heatmap(self, data: pd.DataFrame) -> None:
@@ -168,7 +168,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             )
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染进化热力图失败: {e}")
+            self.logger.exception("渲染进化热力图失败: %s", e)
             st.error(f"渲染进化热力图失败: {e}")
 
     def _render_trend_statistics(self, data: pd.DataFrame) -> None:
@@ -193,7 +193,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             with cols[3]:
                 st.metric("Last Update", datetime.now().strftime("%H:%M:%S"))
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染趋势统计失败: {e}")
+            self.logger.exception("渲染趋势统计失败: %s", e)
 
     def _render_kpi_leaderboard(self, kpis: list[Any]) -> None:
         """渲染 KPI 排行榜（测试用：只要求 subheader/dataframe 被调用）"""
@@ -209,7 +209,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                     rows.append({"value": str(item)})
             st.dataframe(pd.DataFrame(rows))
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染 KPI 排行榜失败: {e}")
+            self.logger.exception("渲染 KPI 排行榜失败: %s", e)
             st.error(f"渲染 KPI 排行榜失败: {e}")
 
     def _render_generation_comparison_table(self, data: pd.DataFrame) -> None:
@@ -218,7 +218,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             st.subheader("📊 代际对比明细")
             st.dataframe(data if data is not None else pd.DataFrame())
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染代际对比表格失败: {e}")
+            self.logger.exception("渲染代际对比表格失败: %s", e)
             st.error(f"渲染代际对比表格失败: {e}")
 
     def _render_convergence_metrics(self, data: pd.DataFrame) -> None:
@@ -251,7 +251,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             with cols[2]:
                 st.metric("Improvement", f"{improvement:.4f}")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染收敛指标失败: {e}")
+            self.logger.exception("渲染收敛指标失败: %s", e)
 
     def render_fitness_trend_analysis(
         self,
@@ -270,7 +270,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 show_smoothed=show_smoothed,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染适应度趋势分析失败: {e}")
+            self.logger.error("渲染适应度趋势分析失败: %s", e)
             st.error(f"渲染适应度趋势分析失败: {e}")
 
 
@@ -314,7 +314,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             self._render_performance_table(kpi_data)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染 Trader 性能对比失败: {e}")
+            self.logger.error("渲染 Trader 性能对比失败: %s", e)
             st.error(f"渲染 Trader 性能对比失败: {e}")
         return fig
 
@@ -365,7 +365,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             return df
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取适应度趋势数据失败: {e}")
+            self.logger.error("获取适应度趋势数据失败: %s", e)
             return pd.DataFrame()
 
 
@@ -381,7 +381,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             kernel = np.ones(window) / float(window)
             return np.convolve(np.asarray(data, dtype=float), kernel, mode="same")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"平滑数据失败: {e}")
+            self.logger.exception("平滑数据失败: %s", e)
             return np.asarray(data, dtype=float) if data is not None else np.array([])
 
     def _show_fitness_statistics(
@@ -393,7 +393,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return
             self._render_trend_statistics(trend_data)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"展示适应度统计失败: {e}")
+            self.logger.exception("展示适应度统计失败: %s", e)
 
     def _render_fitness_comparison_bar(self, kpi_data: dict[str, Any]) -> None:
         """渲染适应度对比柱状图"""
@@ -412,7 +412,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             fig.update_layout(title="平均适应度对比", yaxis_title="Avg Fitness")
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染适应度对比柱状图失败: {e}")
+            self.logger.exception("渲染适应度对比柱状图失败: %s", e)
 
     def _render_performance_radar(self, kpi_data: dict[str, Any]) -> None:
         """渲染性能雷达图（简版）"""
@@ -435,7 +435,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             fig.update_layout(title="性能雷达图", polar=dict(radialaxis=dict(visible=True)))
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染性能雷达图失败: {e}")
+            self.logger.exception("渲染性能雷达图失败: %s", e)
 
     def _render_performance_table(self, kpi_data: dict[str, Any]) -> None:
         """渲染性能表格"""
@@ -445,7 +445,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             df = pd.DataFrame(list(kpi_data.values()))
             st.dataframe(df)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染性能表格失败: {e}")
+            self.logger.exception("渲染性能表格失败: %s", e)
 
     def _add_convergence_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
         try:
@@ -461,7 +461,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 col=col,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"添加收敛曲线失败: {e}")
+            self.logger.exception("添加收敛曲线失败: %s", e)
 
     def _add_variance_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
         try:
@@ -477,7 +477,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 col=col,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"添加方差曲线失败: {e}")
+            self.logger.exception("添加方差曲线失败: %s", e)
 
     def _add_improvement_rate(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
         try:
@@ -493,7 +493,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 col=col,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"添加改进率曲线失败: {e}")
+            self.logger.exception("添加改进率曲线失败: %s", e)
 
     def _add_convergence_indicator(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
         try:
@@ -513,7 +513,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 col=col,
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"添加收敛指示器失败: {e}")
+            self.logger.exception("添加收敛指示器失败: %s", e)
 
     def _show_convergence_diagnosis(self, data: pd.DataFrame) -> None:
         try:
@@ -533,7 +533,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             else:
                 st.warning("收敛状态：尚未收敛")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"收敛诊断失败: {e}")
+            self.logger.exception("收敛诊断失败: %s", e)
 
     def _get_generation_comparison_data(
         self, generation_list: list[int], metrics: list[str]
@@ -560,7 +560,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                         records.append(row)
             return pd.DataFrame(records)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"获取代际对比数据失败: {e}")
+            self.logger.exception("获取代际对比数据失败: %s", e)
             return pd.DataFrame()
 
     def _render_metrics_comparison(self, comparison_data: pd.DataFrame, metrics: list[str]) -> None:
@@ -574,7 +574,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             summary = comparison_data.groupby(["generation"])[metrics].mean().reset_index()
             st.dataframe(summary)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染指标对比失败: {e}")
+            self.logger.exception("渲染指标对比失败: %s", e)
 
     def _render_distribution_comparison(
         self, comparison_data: pd.DataFrame, generation_list: list[int]
@@ -598,7 +598,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             fig.update_layout(barmode="overlay", title="Fitness 分布对比")
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染分布对比失败: {e}")
+            self.logger.exception("渲染分布对比失败: %s", e)
 
     def _render_evolution_trajectory(
         self, comparison_data: pd.DataFrame, generation_list: list[int]
@@ -629,7 +629,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             )
             st.plotly_chart(fig, use_container_width=True)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"渲染进化轨迹失败: {e}")
+            self.logger.exception("渲染进化轨迹失败: %s", e)
 
     def _apply_time_range_filter(
         self, df: pd.DataFrame, time_range: EvolutionTimeRange
@@ -647,7 +647,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return df[df["generation"] >= max_gen - 99]
             return df
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.exception(f"应用时间范围过滤失败: {e}")
+            self.logger.exception("应用时间范围过滤失败: %s", e)
             return df
 
     def _calculate_improvement_rate(self, window_fitness: list[float]) -> float:
@@ -659,7 +659,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             base = abs(start) if abs(start) > 1e-8 else 1.0
             return (end - start) / base
         except (TypeError, ValueError, OverflowError) as e:
-            self.logger.exception(f"计算改进率失败: {e}")
+            self.logger.exception("计算改进率失败: %s", e)
             return 0.0
 
     def _calculate_convergence_score(self, window_fitness: list[float]) -> float:
@@ -673,5 +673,5 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             score = 1.0 - (std / denom)
             return float(max(0.0, min(1.0, score)))
         except (TypeError, ValueError, OverflowError) as e:
-            self.logger.exception(f"计算收敛分数失败: {e}")
+            self.logger.exception("计算收敛分数失败: %s", e)
             return 0.0

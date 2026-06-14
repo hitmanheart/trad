@@ -477,7 +477,11 @@ class OptimizationStrategyManager:
             self._strategies[config.name] = strategy
             self._configs[config.name] = config
 
-            self.logger.info(f"注册优化策略: {config.name} ({config.optimization_type.value})")
+            self.logger.info(
+                "注册优化策略: %s (%s)",
+                config.name,
+                config.optimization_type.value,
+            )
 
     def unregister_strategy(self, name: str) -> bool:
         """注销优化策略"""
@@ -485,7 +489,7 @@ class OptimizationStrategyManager:
             if name in self._strategies:
                 del self._strategies[name]
                 del self._configs[name]
-                self.logger.info(f"注销优化策略: {name}")
+                self.logger.info("注销优化策略: %s", name)
                 return True
             return False
 
@@ -557,7 +561,7 @@ class OptimizationStrategyManager:
             strategy_class = self._strategy_classes.get(config.optimization_type)
             if strategy_class:
                 self._strategies[name] = strategy_class(config)
-                self.logger.info(f"更新优化策略配置: {name}")
+                self.logger.info("更新优化策略配置: %s", name)
                 return True
 
             return False
@@ -603,7 +607,7 @@ class OptimizationStrategyManager:
             try:
                 self.register_strategy(config)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.warning(f"注册默认策略失败 {config.name}: {e}")
+                self.logger.warning("注册默认策略失败 %s: %s", config.name, e)
 
     def initialize_default_strategies(self) -> None:
         """初始化默认策略（对外兼容入口）。

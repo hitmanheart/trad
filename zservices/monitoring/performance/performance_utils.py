@@ -78,7 +78,7 @@ def calculate_performance_metrics(returns: pd.Series) -> dict[str, float]:
         metrics["var_5pct"] = cast(float, numeric_returns.quantile(0.05))
 
     except (TypeError, ValueError, ZeroDivisionError, FloatingPointError, KeyError, IndexError) as e:
-        logger.error(f"计算性能指标时出错: {e}")
+        logger.error("计算性能指标时出错: %s", e)
     return metrics
 
 
@@ -99,7 +99,7 @@ def plot_cumulative_returns(
     fig, ax = plt.subplots(figsize=(12, 6))
     try:
         if cumulative_returns_column not in data.columns:
-            logger.error(f"列 '{cumulative_returns_column}' 不存在于数据中")
+            logger.error("列 '%s' 不存在于数据中", cumulative_returns_column)
             return fig
         # 绘制累计收益曲线
         ax.plot(
@@ -121,7 +121,7 @@ def plot_cumulative_returns(
         # 调整布局
         plt.tight_layout()
     except (AttributeError, KeyError, TypeError, ValueError) as e:
-        logger.error(f"绘制累计收益曲线时出错: {e}")
+        logger.error("绘制累计收益曲线时出错: %s", e)
     return fig
 
 
@@ -141,7 +141,7 @@ def plot_drawdown(
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8), sharex=True)
     try:
         if cumulative_returns_column not in data.columns:
-            logger.error(f"列 '{cumulative_returns_column}' 不存在于数据中")
+            logger.error("列 '%s' 不存在于数据中", cumulative_returns_column)
             return fig
         cumulative_returns = data[cumulative_returns_column]
         # 计算回撤
@@ -167,7 +167,7 @@ def plot_drawdown(
         plt.setp(ax2.xaxis.get_majorticklabels(), rotation=45)
         plt.tight_layout()
     except (AttributeError, KeyError, TypeError, ValueError) as e:
-        logger.error(f"绘制回撤图时出错: {e}")
+        logger.error("绘制回撤图时出错: %s", e)
     return fig
 
 
@@ -202,7 +202,7 @@ def create_performance_report(
         # 时间段分析
         report["periods"] = analyze_periods(returns)
     except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError, FloatingPointError) as e:
-        logger.error(f"创建性能报告时出错: {e}")
+        logger.error("创建性能报告时出错: %s", e)
         report["error"] = str(e)
     return report
 
@@ -225,7 +225,7 @@ def calculate_beta(returns: pd.Series, benchmark_returns: pd.Series) -> float:
             return 0.0
         return covariance / benchmark_variance
     except (TypeError, ValueError, ZeroDivisionError, FloatingPointError, IndexError) as e:
-        logger.error(f"计算Beta时出错: {e}")
+        logger.error("计算Beta时出错: %s", e)
         return 0.0
 
 
@@ -247,7 +247,7 @@ def calculate_information_ratio(returns: pd.Series, benchmark_returns: pd.Series
             return 0.0
         return float(excess_returns.mean()) / tracking_error
     except (AttributeError, TypeError, ValueError, ZeroDivisionError, FloatingPointError) as e:
-        logger.error(f"计算信息比率时出错: {e}")
+        logger.error("计算信息比率时出错: %s", e)
         return 0.0
 
 
@@ -278,7 +278,7 @@ def analyze_periods(returns: pd.Series) -> dict[str, dict[str, float]]:
         # 全部
         periods["All"] = calculate_performance_metrics(returns)
     except (AttributeError, TypeError, ValueError) as e:
-        logger.error(f"分析时间段性能时出错: {e}")
+        logger.error("分析时间段性能时出错: %s", e)
     return periods
 
 

@@ -86,7 +86,7 @@ class ErrorHandler:
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"错误处理失败: {e}")
+            self.logger.error("错误处理失败: %s", e)
             return False
 
     def catch_errors(self, operation: str | None = None, context: dict[str, Any] | None = None):
@@ -147,7 +147,10 @@ class ErrorHandler:
 
                         # 记录重试信息
                         self.logger.warning(
-                            f"操作 {operation or func.__name__} 第 {attempt + 1} 次重试: {e}"
+                            "操作 %s 第 %s 次重试: %s",
+                            operation or func.__name__,
+                            attempt + 1,
+                            e,
                         )
 
                 # 理论上不会执行到这里
@@ -165,7 +168,7 @@ class ErrorHandler:
             recovery_func: 恢复函数
         """
         self._recovery_strategies[error_type] = recovery_func
-        self.logger.debug(f"注册错误恢复策略: {error_type.__name__}")
+        self.logger.debug("注册错误恢复策略: %s", error_type.__name__)
 
     def configure(self, config: dict[str, Any]) -> bool:
         """配置错误处理器
@@ -187,7 +190,7 @@ class ErrorHandler:
             return True
 
         except ValidationError as e:
-            self.logger.error(f"错误处理器配置失败: {e}")
+            self.logger.error("错误处理器配置失败: %s", e)
             return False
 
     def get_error_stats(self) -> dict[str, int]:
@@ -268,7 +271,7 @@ class ErrorHandler:
         if self._config["log_stack_trace"]:
             stack_trace = traceback.format_exc()
             if stack_trace and stack_trace != "NoneType: None\n":
-                self.logger.debug(f"堆栈跟踪:\n{stack_trace}")
+                self.logger.debug("堆栈跟踪:\n%s", stack_trace)
 
     def _attempt_recovery(
         self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
@@ -287,24 +290,24 @@ class ErrorHandler:
         for error_type, recovery_func in self._recovery_strategies.items():
             if isinstance(error, error_type):
                 try:
-                    self.logger.info(f"尝试恢复错误: {error_type.__name__}")
+                    self.logger.info("尝试恢复错误: %s", error_type.__name__)
 
                     # 执行恢复函数
                     result = recovery_func(error, context, operation)
 
                     if result:
-                        self.logger.info(f"错误恢复成功: {error_type.__name__}")
+                        self.logger.info("错误恢复成功: %s", error_type.__name__)
                         return True
                     else:
-                        self.logger.warning(f"错误恢复失败: {error_type.__name__}")
+                        self.logger.warning("错误恢复失败: %s", error_type.__name__)
                         return False
 
                 except ERROR_HANDLER_RECOVERABLE_EXCEPTIONS as recovery_error:
-                    self.logger.error(f"恢复策略执行失败: {recovery_error}")
+                    self.logger.error("恢复策略执行失败: %s", recovery_error)
                     return False
 
         # 没有找到匹配的恢复策略
-        self.logger.debug(f"未找到匹配的恢复策略: {error.__class__.__name__}")
+        self.logger.debug("未找到匹配的恢复策略: %s", error.__class__.__name__)
         return False
 
     def _validate_config(self, config: dict[str, Any]):

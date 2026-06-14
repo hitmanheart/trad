@@ -42,7 +42,7 @@ class GPTAssistant:
             elif not self.api_key:
                 logger.warning("未找到OpenAI API密钥，GPT助手将 fail-fast（不提供模拟响应）")
 
-        logger.info(f"GPT助手初始化成功，使用模型: {self.model}")
+        logger.info("GPT助手初始化成功，使用模型: %s", self.model)
 
     def _get_prompt(self, task: str, sub_task: str | None = None) -> str | None:
         """从配置中获取提示"""
@@ -72,7 +72,7 @@ class GPTAssistant:
                 return content
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 retries += 1
-                logger.error(f"API调用失败 (尝试 {retries}/{self.max_retries}): {e!s}")
+                logger.error("API调用失败 (尝试 %d/%d): %s", retries, self.max_retries, e)
                 if retries >= self.max_retries:
                     time.sleep(2)  # 重试前等待
                 return None
@@ -83,7 +83,7 @@ class GPTAssistant:
         analysis_type: str = "technical",
     ) -> str | None:
         if analysis_type not in ["technical", "fundamental", "sentiment"]:
-            logger.error(f"无效的分析类型: {analysis_type}")
+            logger.error("无效的分析类型: %s", analysis_type)
             return None
 
         try:
@@ -104,11 +104,11 @@ class GPTAssistant:
             )
 
             if response:
-                logger.info(f"成功生成{analysis_type}分析报告")
+                logger.info("成功生成%s分析报告", analysis_type)
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"股票分析失败: {e!s}")
+            logger.error("股票分析失败: %s", e)
             return None
 
     def code_completion(
@@ -132,11 +132,11 @@ class GPTAssistant:
             )
 
             if response:
-                logger.info(f"成功生成{language}代码")
+                logger.info("成功生成%s代码", language)
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"代码生成失败: {e!s}")
+            logger.error("代码生成失败: %s", e)
             return None
 
     def code_explanation(self, code: str, language: str = "python") -> str | None:
@@ -160,7 +160,7 @@ class GPTAssistant:
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"代码解释失败: {e!s}")
+            logger.error("代码解释失败: %s", e)
             return None
 
     def bug_fix(self, code: str, error_message: str = "", language: str = "python") -> str | None:
@@ -187,7 +187,7 @@ class GPTAssistant:
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"bug修复失败: {e!s}")
+            logger.error("bug修复失败: %s", e)
             return None
 
     def documentation(self, code: str, language: str = "python") -> str | None:
@@ -211,7 +211,7 @@ class GPTAssistant:
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"文档生成失败: {e!s}")
+            logger.error("文档生成失败: %s", e)
             return None
 
     def strategy_optimization(
@@ -243,7 +243,7 @@ class GPTAssistant:
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"策略优化失败: {e!s}")
+            logger.error("策略优化失败: %s", e)
             return None
 
     def market_trend_analysis(self, market_data: dict[str, Any]) -> str | None:
@@ -267,7 +267,7 @@ class GPTAssistant:
             return response
 
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"市场趋势分析失败: {e!s}")
+            logger.error("市场趋势分析失败: %s", e)
             return None
 
 

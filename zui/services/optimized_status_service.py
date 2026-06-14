@@ -173,7 +173,9 @@ class OptimizedStatusService:
                 self._notify_subscribers(status_info)
 
         self.logger.debug(
-            f"状态已更新: {status_id} - {title}",
+            "状态已更新: %s - %s",
+            status_id,
+            title,
             extra={
                 "status_id": status_id,
                 "type": status_type.value,
@@ -491,7 +493,7 @@ class OptimizedStatusService:
                     callback(status_info)
                     self._stats["notifications_sent"] += 1
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.error(f"通知订阅者失败: {e}")
+                    self.logger.error("通知订阅者失败: %s", e)
 
         # 通知特定类型的订阅者
         if status_info.type in self._type_subscribers:
@@ -500,7 +502,7 @@ class OptimizedStatusService:
                     callback(status_info)
                     self._stats["notifications_sent"] += 1
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.error(f"通知类型订阅者失败: {e}")
+                    self.logger.error("通知类型订阅者失败: %s", e)
 
     async def _async_notify_subscribers(self, status_info: StatusInfo) -> None:
         """异步通知订阅者"""
@@ -517,7 +519,7 @@ class OptimizedStatusService:
                         self._notify_subscribers(data)
                     self._update_queue.task_done()
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.error(f"后台工作线程错误: {e}")
+                    self.logger.error("后台工作线程错误: %s", e)
 
         try:
             loop = asyncio.get_running_loop()

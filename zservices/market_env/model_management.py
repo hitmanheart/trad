@@ -107,7 +107,7 @@ class ModelRegistry:
         """注册新的模型版本"""
         self.versions[version.version_id] = version
         self._save_versions()
-        logger.info(f"注册模型版本: {version.version_id}")
+        logger.info("注册模型版本: %s", version.version_id)
 
     def get_version(self, version_id: str) -> ModelVersion | None:
         """获取模型版本信息"""
@@ -192,7 +192,7 @@ class ModelRegistry:
                 del self.evaluations[eval_id]
             self._save_evaluations()
 
-            logger.info(f"删除模型版本: {version_id}")
+            logger.info("删除模型版本: %s", version_id)
             return True
 
         return False
@@ -201,7 +201,7 @@ class ModelRegistry:
         """创建训练任务"""
         self.training_jobs[job.job_id] = job
         self._save_training_jobs()
-        logger.info(f"创建训练任务: {job.job_id}")
+        logger.info("创建训练任务: %s", job.job_id)
 
     def update_training_job(self, job_id: str, updates: dict[str, Any]) -> bool:
         """更新训练任务"""
@@ -236,7 +236,7 @@ class ModelRegistry:
         """添加模型评估结果"""
         self.evaluations[evaluation.evaluation_id] = evaluation
         self._save_evaluations()
-        logger.info(f"添加评估结果: {evaluation.evaluation_id}")
+        logger.info("添加评估结果: %s", evaluation.evaluation_id)
 
     def get_evaluations(self, version_id: str) -> list[ModelEvaluation]:
         """获取模型的评估结果"""
@@ -269,7 +269,7 @@ class ModelRegistry:
             ValueError,
             KeyError,
         ) as e:
-            logger.error(f"加载版本信息失败: {e}")
+            logger.error("加载版本信息失败: %s", e)
             return {}
 
     def _save_versions(self) -> None:
@@ -284,7 +284,7 @@ class ModelRegistry:
             with open(self.versions_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"保存版本信息失败: {e}")
+            logger.error("保存版本信息失败: %s", e)
 
     def _load_training_jobs(self) -> dict[str, TrainingJob]:
         """加载训练任务"""
@@ -313,7 +313,7 @@ class ModelRegistry:
             ValueError,
             KeyError,
         ) as e:
-            logger.error(f"加载训练任务失败: {e}")
+            logger.error("加载训练任务失败: %s", e)
             return {}
 
     def _save_training_jobs(self) -> None:
@@ -332,7 +332,7 @@ class ModelRegistry:
             with open(self.jobs_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"保存训练任务失败: {e}")
+            logger.error("保存训练任务失败: %s", e)
 
     def _load_evaluations(self) -> dict[str, ModelEvaluation]:
         """加载评估结果"""
@@ -357,7 +357,7 @@ class ModelRegistry:
             ValueError,
             KeyError,
         ) as e:
-            logger.error(f"加载评估结果失败: {e}")
+            logger.error("加载评估结果失败: %s", e)
             return {}
 
     def _save_evaluations(self) -> None:
@@ -372,7 +372,7 @@ class ModelRegistry:
             with open(self.evaluations_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False, default=str)
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"保存评估结果失败: {e}")
+            logger.error("保存评估结果失败: %s", e)
 
     def get_current_version(self, model_type: str) -> ModelVersion | None:
         """获取当前模型版本"""
@@ -429,7 +429,7 @@ class ModelManager:
             features = self._prepare_features(training_data)
 
             # 训练模型
-            logger.info(f"开始训练模型，任务ID: {job_id}")
+            logger.info("开始训练模型，任务ID: %s", job_id)
             metrics = model.train(features)
 
             # 生成版本ID
@@ -474,11 +474,11 @@ class ModelManager:
                 },
             )
 
-            logger.info(f"模型训练完成，版本ID: {version_id}")
+            logger.info("模型训练完成，版本ID: %s", version_id)
             return version_id
 
         except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-            logger.error(f"模型训练失败: {e}")
+            logger.error("模型训练失败: %s", e)
 
             # 更新任务状态
             self.registry.update_training_job(
@@ -497,12 +497,12 @@ class ModelManager:
 
         version = self.registry.get_version(version_id)
         if not version:
-            logger.error(f"未找到模型版本: {version_id}")
+            logger.error("未找到模型版本: %s", version_id)
             return None
 
         model_path = self.models_dir / f"{version_id}.pkl"
         if not model_path.exists():
-            logger.error(f"模型文件不存在: {model_path}")
+            logger.error("模型文件不存在: %s", model_path)
             return None
 
         try:
@@ -518,11 +518,11 @@ class ModelManager:
             # 加载模型
             model.load_model(str(model_path))
 
-            logger.info(f"成功加载模型: {version_id}")
+            logger.info("成功加载模型: %s", version_id)
             return model
 
         except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-            logger.error(f"加载模型失败: {e}")
+            logger.error("加载模型失败: %s", e)
             return None
 
     def evaluate_model(
@@ -560,7 +560,7 @@ class ModelManager:
                         metric: evaluation.metrics.get(metric, 0.0) for metric in metrics
                     }
             except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-                logger.error(f"评估模型 {version_id} 失败: {e}")
+                logger.error("评估模型 %s 失败: %s", version_id, e)
                 continue
 
         return results
@@ -605,7 +605,7 @@ class ModelManager:
             if self.registry.delete_version(version.version_id):
                 deleted_count += 1
 
-        logger.info(f"清理了 {deleted_count} 个旧模型版本")
+        logger.info("清理了 %s 个旧模型版本", deleted_count)
         return deleted_count
 
     def export_model(self, version_id: str, export_path: str) -> bool:
@@ -635,11 +635,11 @@ class ModelManager:
             with open(export_dir / f"{version_id}_metadata.json", "w", encoding="utf-8") as f:
                 json.dump(metadata, f, indent=2, ensure_ascii=False, default=str)
 
-            logger.info(f"模型导出成功: {export_path}")
+            logger.info("模型导出成功: %s", export_path)
             return True
 
         except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-            logger.error(f"模型导出失败: {e}")
+            logger.error("模型导出失败: %s", e)
             return False
 
     def import_model(self, import_path: str) -> str | None:
@@ -670,7 +670,7 @@ class ModelManager:
             target_model_path = self.models_dir / f"{version_id}.pkl"
 
             if not source_model_path.exists():
-                logger.error(f"模型文件不存在: {source_model_path}")
+                logger.error("模型文件不存在: %s", source_model_path)
                 return None
 
             shutil.copy2(source_model_path, target_model_path)
@@ -678,11 +678,11 @@ class ModelManager:
             # 注册版本
             self.registry.register_version(version)
 
-            logger.info(f"模型导入成功: {version_id}")
+            logger.info("模型导入成功: %s", version_id)
             return version_id
 
         except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-            logger.error(f"模型导入失败: {e}")
+            logger.error("模型导入失败: %s", e)
             return None
 
     # 私有方法
@@ -764,7 +764,7 @@ class ModelManager:
             return evaluation
 
         except _RECOVERABLE_MODEL_MANAGEMENT_EXCEPTIONS as e:
-            logger.error(f"模型评估失败: {e}")
+            logger.error("模型评估失败: %s", e)
             return None
 
     def _calculate_evaluation_metrics(

@@ -144,7 +144,7 @@ class UnifiedStatusQueryService:
             return result
 
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"查询执行失败: {e}", extra={"query_id": request.query_id})
+            self.logger.error("查询执行失败: %s", e, extra={"query_id": request.query_id})
             self._metrics["failed_queries"] += 1
             return QueryResult(
                 query_id=request.query_id,
@@ -298,7 +298,7 @@ class UnifiedStatusQueryService:
 
         """
         self._data_source_adapters[data_source] = adapter
-        self.logger.info(f"数据源适配器已注册: {data_source.value}")
+        self.logger.info("数据源适配器已注册: %s", data_source.value)
 
     def register_query_handler(
         self,
@@ -313,7 +313,7 @@ class UnifiedStatusQueryService:
 
         """
         self._query_handlers[query_type] = handler
-        self.logger.info(f"查询处理器已注册: {query_type.value}")
+        self.logger.info("查询处理器已注册: %s", query_type.value)
 
     def invalidate_cache(
         self,

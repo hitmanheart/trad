@@ -244,7 +244,7 @@ class ConfigurationManager:
             return True
 
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"更新配置失败: {e}")
+            self.logger.error("更新配置失败: %s", e)
             return False
 
     def update_cache_config(self, cache_config: CacheConfig, save: bool = True) -> bool:
@@ -361,11 +361,11 @@ class ConfigurationManager:
             with self.config_lock:
                 self.current_config = config
 
-            self.logger.info(f"配置已从文件加载: {self.config_path}")
+            self.logger.info("配置已从文件加载: %s", self.config_path)
             return True
 
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"加载配置失败: {e}")
+            self.logger.error("加载配置失败: %s", e)
             return False
 
     def save_config(self) -> bool:
@@ -380,11 +380,11 @@ class ConfigurationManager:
             with open(self.config_path, "w", encoding="utf-8") as f:
                 json.dump(config_data, f, indent=2, ensure_ascii=False)
 
-            self.logger.info(f"配置已保存到文件: {self.config_path}")
+            self.logger.info("配置已保存到文件: %s", self.config_path)
             return True
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"保存配置失败: {e}")
+            self.logger.error("保存配置失败: %s", e)
             return False
 
     def validate_config(self, config: PerformanceConfig) -> bool:
@@ -437,7 +437,7 @@ class ConfigurationManager:
         try:
             with self.config_lock:
                 if len(self.config_history) < steps:
-                    self.logger.error(f"配置历史不足，无法回滚{steps}步")
+                    self.logger.error("配置历史不足，无法回滚%s步", steps)
                     return False
 
                 # 获取回滚目标配置
@@ -457,11 +457,11 @@ class ConfigurationManager:
             # 通知配置变更
             self._notify_config_change(old_config, target_config)
 
-            self.logger.info(f"配置已回滚{steps}步")
+            self.logger.info("配置已回滚%s步", steps)
             return True
 
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"配置回滚失败: {e}")
+            self.logger.error("配置回滚失败: %s", e)
             return False
 
     def reset_to_defaults(self) -> bool:
@@ -483,11 +483,11 @@ class ConfigurationManager:
             with open(export_file, "w", encoding="utf-8") as f:
                 json.dump(config_data, f, indent=2, ensure_ascii=False)
 
-            self.logger.info(f"配置已导出到: {export_path}")
+            self.logger.info("配置已导出到: %s", export_path)
             return True
 
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"导出配置失败: {e}")
+            self.logger.error("导出配置失败: %s", e)
             return False
 
     def import_config(self, import_path: str) -> bool:
@@ -495,7 +495,7 @@ class ConfigurationManager:
         try:
             import_file = Path(import_path)
             if not import_file.exists():
-                self.logger.error(f"导入文件不存在 {import_path}")
+                self.logger.error("导入文件不存在 %s", import_path)
                 return False
 
             with open(import_file, encoding="utf-8") as f:
@@ -506,7 +506,7 @@ class ConfigurationManager:
             return self.update_config(config)
 
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"导入配置失败: {e}")
+            self.logger.error("导入配置失败: %s", e)
             return False
 
     def _validate_cache_config(self, config: CacheConfig) -> bool:
@@ -529,7 +529,7 @@ class ConfigurationManager:
         """验证优化配置"""
         valid_levels = ["minimal", "balanced", "aggressive", "custom"]
         if config.default_optimization_level not in valid_levels:
-            self.logger.error(f"无效的优化级别 {config.default_optimization_level}")
+            self.logger.error("无效的优化级别 %s", config.default_optimization_level)
             return False
 
         if config.optimization_interval <= 0:
@@ -570,7 +570,7 @@ class ConfigurationManager:
         """验证协调配置"""
         valid_strategies = ["sequential", "parallel", "priority", "resource", "adaptive"]
         if config.coordination_strategy not in valid_strategies:
-            self.logger.error(f"无效的协调策略 {config.coordination_strategy}")
+            self.logger.error("无效的协调策略 %s", config.coordination_strategy)
             return False
 
         if config.max_concurrent_tasks <= 0:
@@ -586,7 +586,7 @@ class ConfigurationManager:
                 try:
                     callback(new_config)
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.error(f"配置变更回调执行失败: {e}")
+                    self.logger.error("配置变更回调执行失败: %s", e)
 
     def _dict_to_config(self, config_data: dict) -> PerformanceConfig:
         """字典转配置对象"""

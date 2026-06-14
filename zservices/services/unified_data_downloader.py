@@ -81,11 +81,11 @@ class NewsDataSource(DataSource):
                 if response.status_code == 200:
                     data = response.json()
                     return data.get("articles", [])
-                logger.error(f"新闻数据下载失败: {response.status_code}")
+                logger.error("新闻数据下载失败: %s", response.status_code)
                 return []
 
         except (httpx.HTTPError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"下载新闻数据时出错: {e}")
+            logger.error("下载新闻数据时出错: %s", e)
             return []
 
     def process_data(self, raw_data: list[dict]) -> list[dict]:
@@ -156,11 +156,11 @@ class FinancialDataSource(DataSource):
                 if response.status_code == 200:
                     data = response.json()
                     return data.get("data", [])
-                logger.error(f"金融数据下载失败: {response.status_code}")
+                logger.error("金融数据下载失败: %s", response.status_code)
                 return []
 
         except (httpx.HTTPError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"下载金融数据时出错: {e}")
+            logger.error("下载金融数据时出错: %s", e)
             return []
 
     def process_data(self, raw_data: list[dict]) -> list[dict]:
@@ -221,7 +221,7 @@ class UnifiedDataDownloader:
 
         """
         if source_type not in self.data_sources:
-            logger.error(f"不支持的数据源类型: {source_type}")
+            logger.error("不支持的数据源类型: %s", source_type)
             return []
 
         try:
@@ -231,11 +231,11 @@ class UnifiedDataDownloader:
             # 处理数据
             processed_data = self.data_sources[source_type].process_data(raw_data)
 
-            logger.info(f"成功下载并处理 {len(processed_data)} 条 {source_type} 数据")
+            logger.info("成功下载并处理 %s 条 %s 数据", len(processed_data), source_type)
             return processed_data
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"下载 {source_type} 数据时出错: {e}")
+            logger.error("下载 %s 数据时出错: %s", source_type, e)
             return []
 
     def add_data_source(self, source_type: str, data_source: DataSource) -> None:
@@ -247,7 +247,7 @@ class UnifiedDataDownloader:
 
         """
         self.data_sources[source_type] = data_source
-        logger.info(f"已添加数据源: {source_type}")
+        logger.info("已添加数据源: %s", source_type)
 
     def remove_data_source(self, source_type: str) -> bool:
         """移除数据源
@@ -261,7 +261,7 @@ class UnifiedDataDownloader:
         """
         if source_type in self.data_sources:
             del self.data_sources[source_type]
-            logger.info(f"已移除数据源: {source_type}")
+            logger.info("已移除数据源: %s", source_type)
             return True
         return False
 
@@ -286,14 +286,14 @@ class UnifiedDataDownloader:
                 task = self.download(source_type, params)
                 tasks.append((source_type, task))
             else:
-                logger.warning(f"跳过不支持的数据源类型: {source_type}")
+                logger.warning("跳过不支持的数据源类型: %s", source_type)
 
         # 并发执行下载任务
         for source_type, task in tasks:
             try:
                 results[source_type] = await task
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"下载 {source_type} 数据时出错: {e}")
+                logger.error("下载 %s 数据时出错: %s", source_type, e)
                 results[source_type] = []
 
         return results

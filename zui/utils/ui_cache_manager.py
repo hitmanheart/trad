@@ -85,11 +85,11 @@ class UICacheManager:
 
             cached_data = self._unified_cache_manager.get(full_cache_key)
             if cached_data is not None:
-                self.logger.debug(f'缓存命中: {full_cache_key}')
+                self.logger.debug('缓存命中: %s', full_cache_key)
                 return cast(T, cached_data)
 
             try:
-                self.logger.debug(f'缓存未命中，加载数据: {full_cache_key}')
+                self.logger.debug('缓存未命中，加载数据: %s', full_cache_key)
                 new_data = data_loader()
 
                 ttl_map: dict[str, int] = {
@@ -104,7 +104,7 @@ class UICacheManager:
                 return new_data
 
             except UI_CACHE_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f'数据加载失败 {full_cache_key}: {e}')
+                self.logger.error('数据加载失败 %s: %s', full_cache_key, e)
                 return None
 
     def invalidate_cache(self, cache_type: str | None = None, cache_key: str | None = None) -> None:
@@ -117,12 +117,12 @@ class UICacheManager:
             if cache_key:
                 full_cache_key = f'ui_{cache_type}:{cache_key}'
                 self._unified_cache_manager.delete(full_cache_key)
-                self.logger.info(f'已清空缓存: {full_cache_key}')
+                self.logger.info('已清空缓存: %s', full_cache_key)
                 return
 
             pattern = f'ui_{cache_type}:*'
             self._unified_cache_manager.invalidate_pattern(pattern)
-            self.logger.info(f'已清空缓存类型: {cache_type}')
+            self.logger.info('已清空缓存类型: %s', cache_type)
 
     def get_cache_stats(self) -> dict[str, dict[str, Any]]:
         with self._lock:

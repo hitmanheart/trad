@@ -120,7 +120,7 @@ class UnifiedDataManagerConfigMixin:
                 "baostock": data_source_config.baostock,
             }
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取数据源配置失败 {e}")
+            self.logger.error("获取数据源配置失败 %s", e)
             return {}
 
     def _create_tushare_loader(self):
@@ -138,7 +138,7 @@ class UnifiedDataManagerConfigMixin:
             tushare_config = TushareConfig.from_unified_config(data_sources_config)
             return TushareLoader(tushare_config)
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"创建 Tushare 加载器失败 {e}")
+            self.logger.error("创建 Tushare 加载器失败 %s", e)
             return None
 
     def _initialize(
@@ -179,7 +179,7 @@ class UnifiedDataManagerConfigMixin:
 
                 # 从配置中获取首选数据源，避免硬编码
                 preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
-                self.logger.info(f"UnifiedDataManager使用数据源 {preferred_source}")
+                self.logger.info("UnifiedDataManager使用数据源 %s", preferred_source)
 
                 # 使用DataLoaderFactory创建数据加载器实例，避免循环依赖
                 try:
@@ -192,17 +192,17 @@ class UnifiedDataManagerConfigMixin:
                         available_loaders = factory.get_available_loaders()
                         if available_loaders:
                             fallback_source = available_loaders[0]
-                            self.logger.info(f"首选数据源不可用，使用备用数据源 {fallback_source}")
+                            self.logger.info("首选数据源不可用，使用备用数据源 %s", fallback_source)
                             self.data_loader = factory.get_loader(fallback_source)
 
                     if self.data_loader is not None:
                         loader_name = type(self.data_loader).__name__
-                        self.logger.info(f"成功通过DataLoaderFactory创建数据加载器 {loader_name}")
+                        self.logger.info("成功通过DataLoaderFactory创建数据加载器 %s", loader_name)
                     else:
                         self.logger.warning("DataLoaderFactory无法创建任何数据加载器")
 
                 except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.warning(f"通过DataLoaderFactory创建数据加载器失败 {e}，将使用None")
+                    self.logger.warning("通过DataLoaderFactory创建数据加载器失败 %s，将使用None", e)
                     self.data_loader = None
 
             finally:
@@ -264,14 +264,14 @@ class UnifiedDataManagerConfigMixin:
         # 如果基础路径或缓存目录发生变化，重新初始化相关组件
         if "base_path" in config_updates:
             self.base_path = config_updates["base_path"]
-            self.logger.info(f"基础路径已更改 {self.base_path}")
+            self.logger.info("基础路径已更改 %s", self.base_path)
 
         if "cache_dir" in config_updates:
             self.cache_dir = config_updates["cache_dir"]
             self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
             os.makedirs(self.cache_dir, exist_ok=True)
             os.makedirs(self.data_cache_dir, exist_ok=True)
-            self.logger.info(f"缓存目录已更改 {self.cache_dir}")
+            self.logger.info("缓存目录已更改 %s", self.cache_dir)
 
         # 如果技术指标配置发生变化，重新初始化技术指标
         if "enable_indicators" in config_updates or "default_indicators" in config_updates:
@@ -364,7 +364,7 @@ class UnifiedDataManagerConfigMixin:
             self._technical_indicators = _TechnicalIndicatorsAdapter(indicators_service)
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"技术指标初始化失败，使用 DummyIndicators: {e}")
+            self.logger.warning("技术指标初始化失败，使用 DummyIndicators: %s", e)
 
             class DummyIndicators:
                 def calculate_indicators(self, data, configs, symbol=None, use_cache=True):

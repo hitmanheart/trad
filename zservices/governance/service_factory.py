@@ -70,13 +70,13 @@ class ServiceRegistry:
             service_name = service.service_name
 
             if service_name in self._services:
-                self.logger.warning(f"服务 {service_name} 已存在, 将被替换")
+                self.logger.warning("服务 %s 已存在, 将被替换", service_name)
 
             self._services[service_name] = service
             if config:
                 self._service_configs[service_name] = config
 
-            self.logger.info(f"服务 {service_name} 注册成功")
+            self.logger.info("服务 %s 注册成功", service_name)
 
             # 审计服务注册
             audit_logger.info(
@@ -123,9 +123,9 @@ class ServiceRegistry:
         with self._lock:
             if service_name in self._services:
                 del self._services[service_name]
-                self.logger.info(f"服务 {service_name} 注销成功")
+                self.logger.info("服务 %s 注销成功", service_name)
                 return True
-            self.logger.warning(f"尝试注销不存在的服务: {service_name}")
+            self.logger.warning("尝试注销不存在的服务: %s", service_name)
             return False
 
     def get_service_health_summary(self) -> ServiceHealthSummary:
@@ -177,10 +177,10 @@ class ServiceRegistry:
         with self._lock:
             for name, service in self._services.items():
                 try:
-                    self.logger.info(f"正在关闭服务: {name}")
+                    self.logger.info("正在关闭服务: %s", name)
                     service.shutdown()
                 except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
-                    self.logger.error(f"关闭服务 {name} 失败: {e}")
+                    self.logger.error("关闭服务 %s 失败: %s", name, e)
 
             # 清空注册表
             self._services.clear()
@@ -258,7 +258,7 @@ class ServiceGovernanceFactory:
                 },
             )
 
-            self.logger.info(f"服务 {service_name} 创建成功")
+            self.logger.info("服务 %s 创建成功", service_name)
             return service
 
         except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
@@ -274,7 +274,7 @@ class ServiceGovernanceFactory:
                 },
             )
 
-            self.logger.error(f"创建服务 {service_name} 失败: {e}")
+            self.logger.error("创建服务 %s 失败: %s", service_name, e)
             raise
 
     def register_service(

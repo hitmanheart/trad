@@ -161,7 +161,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             self._show_fitness_statistics(trend_data, trader_types)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染适应度趋势图失败: {e}")
+            self.logger.error("渲染适应度趋势图失败: %s", e)
             if st is not None:
                 st.error(f"渲染适应度趋势图失败: {e}")
         return fig
@@ -225,7 +225,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             self._show_convergence_diagnosis(convergence_data)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染收敛分析失败: {e}")
+            self.logger.error("渲染收敛分析失败: %s", e)
             if st is not None:
                 st.error(f"渲染收敛分析失败: {e}")
         return fig
@@ -276,7 +276,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 self._render_evolution_trajectory(comparison_data, generation_list)
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"渲染代际对比分析失败: {e}")
+            self.logger.error("渲染代际对比分析失败: %s", e)
             if st is not None:
                 st.error(f"渲染代际对比分析失败: {e}")
         return fig
@@ -352,7 +352,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             return kpi_data
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取 Trader KPI 数据失败: {e}")
+            self.logger.error("获取 Trader KPI 数据失败: %s", e)
             return {}
 
     def _get_convergence_data(
@@ -480,5 +480,5 @@ class EvolutionVisualizationEnhancedHeavyMixin:
 
             return pd.DataFrame(convergence_records)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取收敛分析数据失败: {e}")
+            self.logger.error("获取收敛分析数据失败: %s", e)
             return pd.DataFrame()

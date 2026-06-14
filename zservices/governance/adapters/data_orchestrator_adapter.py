@@ -164,7 +164,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             return health_info
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"健康检查失败: {e}", exc_info=True)
+            self.logger.error("健康检查失败: %s", e, exc_info=True)
             health_info.update(
                 {
                     "status": ServiceHealthStatus.UNHEALTHY,
@@ -282,7 +282,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             # 返回默认支持的数据类型
             return [dt.value for dt in DataType]
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取支持的数据类型失败: {e}", exc_info=True)
+            self.logger.error("获取支持的数据类型失败: %s", e, exc_info=True)
             return []
 
     def get_orchestrator_status(self) -> dict[str, Any]:
@@ -307,7 +307,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             return base_status
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取编排器状态失败: {e}", exc_info=True)
+            self.logger.error("获取编排器状态失败: %s", e, exc_info=True)
             return {
                 "service_name": self.service_name,
                 "health_status": ServiceHealthStatus.UNHEALTHY.value,
@@ -333,7 +333,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             return True
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"重新加载配置失败: {e}", exc_info=True)
+            self.logger.error("重新加载配置失败: %s", e, exc_info=True)
             return False
 
     def stop(self) -> bool:

@@ -405,7 +405,7 @@ def _handle_stock_selection_snapshot_persist_error(
         task.error_message = msg
         logger.error("[%s] %s", trace_id, msg, exc_info=True)
         raise exc
-    logger.warning(f"[{trace_id}] 写入 StockSelector 状态快照失败: {exc}", exc_info=True)
+    logger.warning("[%s] 写入 StockSelector 状态快照失败: %s", trace_id, exc, exc_info=True)
 
 
 def _should_refresh_canonical_latest(
@@ -1675,7 +1675,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             run_stock_selection,
         )
 
-        logger.info(f"[{trace_id}] 开始智能选股任务...")
+        logger.info("[%s] 开始智能选股任务...", trace_id)
 
         selector_cfg = get_config_value("stock_selector", {})
         if not isinstance(selector_cfg, dict):
@@ -1761,13 +1761,13 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         if not universe:
             msg = "SSOT 股票池为空，无法执行智能选股"
             task.error_message = msg
-            logger.error(f"[{trace_id}] {msg}")
+            logger.error("[%s] %s", trace_id, msg)
             return False
 
         if str(res.source or "").lower() == "fallback":
             msg = "SSOT 股票池返回 fallback（疑似假数据），已拒绝继续执行"
             task.error_message = msg
-            logger.error(f"[{trace_id}] {msg}")
+            logger.error("[%s] %s", trace_id, msg)
             return False
 
         # Resolve as_of_date to a local-SSOT-available date to avoid producing
@@ -1847,7 +1847,7 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
             )
         except STOCK_SELECTION_MARKET_DATA_LOAD_EXCEPTIONS as exc:
             msg = f"加载统一行情数据失败: {exc}"
-            logger.error(f"[{trace_id}] {msg}", exc_info=True)
+            logger.error("[%s] %s", trace_id, msg, exc_info=True)
             task.error_message = msg
             return False
 
@@ -2006,6 +2006,6 @@ def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> b
         return True
 
     except STOCK_SELECTION_TASK_EXCEPTIONS as e:  # pragma: no cover
-        logger.error(f"[{trace_id}] 智能选股任务执行失败: {e}", exc_info=True)
+        logger.error("[%s] 智能选股任务执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

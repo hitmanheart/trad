@@ -340,7 +340,15 @@ class TushareDataInitializer:
                 rate_limit=200,
                 points_cost=1,
             ),
-            standard_fields=["ts_code", "con_code", "con_name", "is_new"],
+            standard_fields=[
+                "ts_code",
+                "con_code",
+                "con_name",
+                "weight",
+                "in_date",
+                "out_date",
+                "is_new",
+            ],
             field_mapping={
                 "ts_code": "ts_code",
                 "con_code": "con_code",
@@ -407,8 +415,14 @@ class TushareDataInitializer:
                 "high",
                 "low",
                 "close",
+                "pre_close",
+                "avg_price",
+                "change",
                 "pct_change",
                 "vol",
+                "turnover_rate",
+                "total_mv",
+                "float_mv",
             ],
             field_mapping={  # SSOT: 保持原始字段名
                 "ts_code": "ts_code",
@@ -549,13 +563,14 @@ class TushareDataInitializer:
             try:
                 self._governance_manager.register_tushare_data_type(registry_entry)
                 initialized_count += 1
-                logger.info(f"成功初始化数据类型 {data_type.value}")
+                logger.info("成功初始化数据类型 %s", data_type.value)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                logger.error(f"初始化数据类型{data_type.value} 失败: {e}")
+                logger.error("初始化数据类型%s 失败: %s", data_type.value, e)
 
         logger.info(
-            f"Tushare数据类型初始化完成，共初始化 {initialized_count}/"
-            f"{len(self._registry_definitions)} 个数据类型",
+            "Tushare数据类型初始化完成，共初始化 %s/%s 个数据类型",
+            initialized_count,
+            len(self._registry_definitions),
         )
 
     def initialize_data_type(self, data_type: DataType) -> bool:
@@ -569,16 +584,16 @@ class TushareDataInitializer:
 
         """
         if data_type not in self._registry_definitions:
-            logger.warning(f"数据类型 {data_type.value} 没有预定义的注册信息")
+            logger.warning("数据类型 %s 没有预定义的注册信息", data_type.value)
             return False
 
         try:
             registry_entry = self._registry_definitions[data_type]
             self.governance_manager.register_tushare_data_type(registry_entry)
-            logger.info(f"成功初始化数据类型 {data_type.value}")
+            logger.info("成功初始化数据类型 %s", data_type.value)
             return True
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"初始化数据类型{data_type.value} 失败: {e}")
+            logger.error("初始化数据类型%s 失败: %s", data_type.value, e)
             return False
 
     def get_available_data_types(self) -> list[DataType]:

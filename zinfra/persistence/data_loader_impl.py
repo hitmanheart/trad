@@ -95,7 +95,7 @@ class DataLoaderImpl(IDataManager):
                 **kwargs,
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.error(f"获取指数数据失败: {e}")
+            self._logger.error("获取指数数据失败: %s", e)
             return None
 
     def get_stock_data(
@@ -128,7 +128,7 @@ class DataLoaderImpl(IDataManager):
                 **kwargs,
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.error(f"获取股票数据失败: {e}")
+            self._logger.error("获取股票数据失败: %s", e)
             return None
 
     def clear_cache(self, symbol: str | None = None, data_type: str | None = None) -> bool:
@@ -155,7 +155,7 @@ class DataLoaderImpl(IDataManager):
 
                 return self._cache_manager.clear_cache(pattern)
             except (AttributeError, TypeError, ValueError) as e:
-                self._logger.error(f"清理缓存失败: {e}")
+                self._logger.error("清理缓存失败: %s", e)
                 return False
         return True
 
@@ -170,7 +170,7 @@ class DataLoaderImpl(IDataManager):
             try:
                 return self._cache_manager.get_cache_info()
             except (AttributeError, TypeError, ValueError) as e:
-                self._logger.error(f"获取缓存统计信息失败: {e}")
+                self._logger.error("获取缓存统计信息失败: %s", e)
                 return {}
         return {"status": "no_cache_manager"}
 
@@ -194,13 +194,15 @@ class DataLoaderImpl(IDataManager):
         try:
             # 暂时返回空DataFrame，待后续实现具体财务数据获取逻辑
             self._logger.warning(
-                f"财务数据获取功能待实现: symbol={symbol}, report_type={report_type}",
+                "财务数据获取功能待实现: symbol=%s, report_type=%s",
+                symbol,
+                report_type,
             )
             if pd is not None:
                 return pd.DataFrame()
             return None
         except (AttributeError, TypeError, ValueError) as e:
-            self._logger.error(f"获取财务数据失败: {e}")
+            self._logger.error("获取财务数据失败: %s", e)
             return None
 
     def get_multiple_stocks_data(
@@ -231,7 +233,7 @@ class DataLoaderImpl(IDataManager):
                 if data is not None:
                     result[symbol] = data
             except (AttributeError, TypeError, ValueError) as e:
-                self._logger.error(f"获取股票数据失败: {symbol}, 错误: {e}")
+                self._logger.error("获取股票数据失败: %s, 错误: %s", symbol, e)
                 result[symbol] = None
         return result
 
@@ -245,7 +247,7 @@ class DataLoaderImpl(IDataManager):
                 if callable(validator):
                     return bool(validator(data, data_type=data_type))
             except (AttributeError, TypeError, ValueError) as e:
-                self._logger.warning(f"验证服务执行失败: {e}")
+                self._logger.warning("验证服务执行失败: %s", e)
 
         # Minimal built-in validation (keeps production behavior non-blocking).
         if pd is not None and isinstance(data, pd.DataFrame):
@@ -305,5 +307,5 @@ class DataLoaderImpl(IDataManager):
                 )
             return self.get_stock_data(symbol, start_date, end_date, frequency=frequency, **kwargs)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"load_stock_data failed: {e}")
+            self._logger.warning("load_stock_data failed: %s", e)
             return None

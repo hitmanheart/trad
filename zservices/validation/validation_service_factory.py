@@ -305,10 +305,10 @@ class ValidationServiceFactory:
 
                 if rule_instance:
                     service.register_validation_rule(rule_instance, data_types, priority)
-                    self.logger.debug(f"从配置注册规则: {rule_name}")
+                    self.logger.debug("从配置注册规则: %s", rule_name)
 
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"注册规则失败 {rule_name}: {e}")
+                self.logger.error("注册规则失败 %s: %s", rule_name, e)
 
     def _create_rule_instance(self, rule_name: str, params: dict[str, Any]):
         """根据规则名称和参数创建规则实例"""
@@ -331,10 +331,10 @@ class ValidationServiceFactory:
             try:
                 return rule_class(**params)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"创建规则实例失败 {rule_name}: {e}")
+                self.logger.error("创建规则实例失败 %s: %s", rule_name, e)
                 return None
         else:
-            self.logger.warning(f"未知规则类型: {rule_name}")
+            self.logger.warning("未知规则类型: %s", rule_name)
             return None
 
 

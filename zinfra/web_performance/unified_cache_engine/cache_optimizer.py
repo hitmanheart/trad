@@ -128,7 +128,7 @@ class CacheOptimizer:
         """设置优化阈值"""
         with self._lock:
             self._thresholds[threshold_name] = value
-            self.logger.info(f"设置优化阈值 {threshold_name} = {value}")
+            self.logger.info("设置优化阈值 %s = %s", threshold_name, value)
 
     def analyze_cache_performance(self, cache_name: str) -> dict[str, Any]:
         """分析缓存性能"""
@@ -189,9 +189,9 @@ class CacheOptimizer:
                         and result.expected_improvement >= self._thresholds["min_improvement"]
                     ):
                         optimizations.append(result)
-                        self.logger.info(f"应用优化规则 {rule.name} 到缓存 {cache_name}")
+                        self.logger.info("应用优化规则 %s 到缓存 %s", rule.name, cache_name)
             except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-                self.logger.warning(f"优化规则 {rule.name} 执行失败: {e}")
+                self.logger.warning("优化规则 %s 执行失败: %s", rule.name, e)
 
         # 按预期改进排序
         optimizations.sort(key=lambda x: x.expected_improvement, reverse=True)
@@ -256,7 +256,7 @@ class CacheOptimizer:
         with self._lock:
             self._optimization_rules.append(rule)
             self._optimization_rules.sort(key=lambda x: x.priority, reverse=True)
-            self.logger.info(f"添加优化规则: {rule.name}")
+            self.logger.info("添加优化规则: %s", rule.name)
 
     def remove_optimization_rule(self, rule_name: str) -> bool:
         """移除优化规则"""
@@ -264,7 +264,7 @@ class CacheOptimizer:
             for i, rule in enumerate(self._optimization_rules):
                 if rule.name == rule_name:
                     del self._optimization_rules[i]
-                    self.logger.info(f"移除优化规则: {rule_name}")
+                    self.logger.info("移除优化规则: %s", rule_name)
                     return True
             return False
 
@@ -439,7 +439,7 @@ class CacheOptimizer:
             )
         )
 
-        self.logger.info(f"初始化了 {len(self._optimization_rules)} 个默认优化规则")
+        self.logger.info("初始化了 %s 个默认优化规则", len(self._optimization_rules))
 
     def _identify_performance_issues(self, stats: CacheStats) -> list[str]:
         """识别性能问题"""

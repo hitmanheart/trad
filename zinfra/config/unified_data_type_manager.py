@@ -257,7 +257,7 @@ class UnifiedDataTypeManager:
             )
             self._core_types[data_type] = core_info
 
-        self.logger.info(f"初始化了{len(self._core_types)}个核心数据类型")
+        self.logger.info("初始化了%s个核心数据类型", len(self._core_types))
 
         # 审计日志
         audit_logger, generate_trace_id = _get_audit_logger()
@@ -330,7 +330,7 @@ class UnifiedDataTypeManager:
             if data_type in self._core_types:
                 self._core_types[data_type].config = config
 
-        self.logger.info(f"初始化了{len(default_configs)}个默认配置")
+        self.logger.info("初始化了%s个默认配置", len(default_configs))
 
         # 审计日志
         audit_logger, generate_trace_id = _get_audit_logger()
@@ -519,7 +519,7 @@ class UnifiedDataTypeManager:
                         break
 
                 if not data_type:
-                    self.logger.warning(f"未找到数据类型: {type_name}")
+                    self.logger.warning("未找到数据类型: %s", type_name)
                     continue
 
                 # 创建配置对象
@@ -537,7 +537,7 @@ class UnifiedDataTypeManager:
                 imported_count += 1
 
             except (KeyError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"导入配置失败 {type_name}: {e}")
+                self.logger.error("导入配置失败 %s: %s", type_name, e)
 
         try:
             audit_logger, generate_trace_id = _get_audit_logger()

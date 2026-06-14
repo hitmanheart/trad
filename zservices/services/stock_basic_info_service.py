@@ -158,7 +158,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             return pd.DataFrame()
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f": {e}")
+            self.logger.error(": %s", e)
             return pd.DataFrame()
 
     def get_stock_info(self, symbol: str, use_cache: bool = True) -> StockBasicInfo | None:
@@ -184,7 +184,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             )
 
         except (KeyError, TypeError, AttributeError) as e:
-            self.logger.error(f" {symbol}: {e}")
+            self.logger.error(" %s: %s", symbol, e)
             return None
 
     def get_stocks_by_exchange(self, exchange: str, use_cache: bool = True) -> pd.DataFrame:
@@ -198,7 +198,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             )
 
         except (KeyError, TypeError, AttributeError) as e:
-            self.logger.error(f" {exchange}: {e}")
+            self.logger.error(" %s: %s", exchange, e)
             return pd.DataFrame()
 
     def refresh_cache(self, cache_strategy: CacheStrategy = CacheStrategy.MEMORY_AND_FILE) -> bool:
@@ -215,7 +215,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f": {e}")
+            self.logger.error(": %s", e)
             return False
 
     def clear_cache(self, cache_strategy: CacheStrategy = CacheStrategy.MEMORY_AND_FILE) -> bool:
@@ -249,7 +249,7 @@ class StockBasicInfoService(IStockBasicInfoService):
             self._cache_timestamp[cache_key] = datetime.now()
 
         except (AttributeError, TypeError) as e:
-            self.logger.error(f": {e}")
+            self.logger.error(": %s", e)
 
     def _get_from_data_source(
         self,
@@ -274,11 +274,11 @@ class StockBasicInfoService(IStockBasicInfoService):
             )
 
             if stock_basic is not None and not stock_basic.empty:
-                self.logger.info(f"Tushare{len(stock_basic)}")
+                self.logger.info("Tushare%s", len(stock_basic))
                 return stock_basic
 
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"Tushare: {e}")
+            self.logger.warning("Tushare: %s", e)
 
         try:
             # Baostock
@@ -291,11 +291,11 @@ class StockBasicInfoService(IStockBasicInfoService):
             )
 
             if stock_basic is not None and not stock_basic.empty:
-                self.logger.info(f"Baostock{len(stock_basic)}")
+                self.logger.info("Baostock%s", len(stock_basic))
                 return stock_basic
 
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f": {e}")
+            self.logger.error(": %s", e)
 
         return None
 

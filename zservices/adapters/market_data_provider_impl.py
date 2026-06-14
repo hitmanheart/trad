@@ -46,7 +46,12 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             市场数据响应
         """
-        self.logger.info(f"获取市场数据: {request.symbols}, {request.start_date}-{request.end_date}")
+        self.logger.info(
+            "获取市场数据: %s, %s-%s",
+            request.symbols,
+            request.start_date,
+            request.end_date,
+        )
 
         # 调用底层服务获取数据
         data = self._market_data_provider.get_all_data(
@@ -87,7 +92,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             股票数据DataFrame
         """
-        self.logger.info(f"获取股票数据: {symbols}, {start_date}-{end_date}")
+        self.logger.info("获取股票数据: %s, %s-%s", symbols, start_date, end_date)
         # 代理到get_all_data方法
         return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
@@ -109,7 +114,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
         Returns:
             指数数据DataFrame
         """
-        self.logger.info(f"获取指数数据: {symbols}, {start_date}-{end_date}")
+        self.logger.info("获取指数数据: %s, %s-%s", symbols, start_date, end_date)
         # 代理到get_all_data方法
         return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
@@ -134,7 +139,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             市场数据DataFrame
         """
         self.logger.info(
-            f"获取所有数据: {symbols}, {start_date}-{end_date}, 类型: {market_type.value}"
+            "获取所有数据: %s, %s-%s, 类型: %s",
+            symbols,
+            start_date,
+            end_date,
+            market_type.value,
         )
         return self._market_data_provider.get_all_data(symbols, start_date, end_date)
 
@@ -149,11 +158,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             交易日期列表
         """
         try:
-            self.logger.info(f"获取交易日历: {start_date}-{end_date}")
+            self.logger.info("获取交易日历: %s-%s", start_date, end_date)
             # 简单实现：返回一个空列表
             return []
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取交易日历失败: {e}")
+            self.logger.error("获取交易日历失败: %s", e)
             return []
 
     def get_symbol_info(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
@@ -166,11 +175,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             标的信息字典
         """
         try:
-            self.logger.info(f"获取标的信息: {symbols}")
+            self.logger.info("获取标的信息: %s", symbols)
             # 简单实现：返回一个空字典
             return {}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取标的信息失败: {e}")
+            self.logger.error("获取标的信息失败: %s", e)
             return {}
 
     def validate_symbols(self, symbols: list[str], market_type: MarketType) -> dict[str, bool]:
@@ -184,11 +193,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             验证结果字典
         """
         try:
-            self.logger.info(f"验证标的代码: {symbols}, 类型: {market_type.value}")
+            self.logger.info("验证标的代码: %s, 类型: %s", symbols, market_type.value)
             # 简单实现：假设所有代码都有效
             return {symbol: True for symbol in symbols}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"验证标的代码失败: {e}")
+            self.logger.error("验证标的代码失败: %s", e)
             return {symbol: False for symbol in symbols}
 
     def get_latest_data(
@@ -204,11 +213,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             最新数据DataFrame
         """
         try:
-            self.logger.info(f"获取最新数据: {symbols}, 类型: {market_type.value}")
+            self.logger.info("获取最新数据: %s, 类型: %s", symbols, market_type.value)
             # 简单实现：返回一个空DataFrame
             return pd.DataFrame()
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取最新数据失败: {e}")
+            self.logger.error("获取最新数据失败: %s", e)
             return pd.DataFrame()
 
     def check_data_availability(
@@ -230,11 +239,11 @@ class MarketDataProviderImpl(IMarketDataProvider):
             数据可用性信息
         """
         try:
-            self.logger.info(f"检查数据可用性: {symbols}, {start_date}-{end_date}")
+            self.logger.info("检查数据可用性: %s, %s-%s", symbols, start_date, end_date)
             # 简单实现：返回一个空字典
             return {}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"检查数据可用性失败: {e}")
+            self.logger.error("检查数据可用性失败: %s", e)
             return {}
 
     def get_supported_frequencies(self, market_type: MarketType) -> list[DataFrequency]:
@@ -250,5 +259,5 @@ class MarketDataProviderImpl(IMarketDataProvider):
             # 简单实现：只支持日线数据
             return [DataFrequency.DAILY]
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取支持的数据频率失败: {e}")
+            self.logger.error("获取支持的数据频率失败: %s", e)
             return [DataFrequency.DAILY]

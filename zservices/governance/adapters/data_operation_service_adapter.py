@@ -105,7 +105,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             },
         }
 
-        self.logger.info(f"DataOperationService适配器初始化完成: {service_name}")
+        self.logger.info("DataOperationService适配器初始化完成: %s", service_name)
 
     @staticmethod
     def _start_governed_operation(trace_id: str | None = None) -> tuple[str, datetime]:
@@ -262,7 +262,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             # BaseManager/UnifiedManager 的初始化状态是属性（bool），不是可调用方法
             return bool(getattr(service, "is_initialized", False))
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"DataOperationService适配器初始化失败: {e}")
+            self.logger.error("DataOperationService适配器初始化失败: %s", e)
             return False
 
     def get_config(self, key: str, default=None):
@@ -308,7 +308,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
             except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self._initialization_error = e
-                self.logger.error(f"DataOperationService初始化失败: {e}")
+                self.logger.error("DataOperationService初始化失败: %s", e)
 
                 # 审计初始化失败
                 self.audit_exception(
@@ -317,7 +317,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                     additional_data={"service_type": "DataOperationService"},
                 )
 
-                raise RuntimeError(f"DataOperationService初始化失败: {e}") from e
+            raise RuntimeError(f"DataOperationService初始化失败: {e}") from e
 
         if self._initialization_error:
             raise RuntimeError(f"DataOperationService初始化失败: {self._initialization_error}")
@@ -374,7 +374,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 },
             )
 
-            self.logger.error(f"健康检查失败 {e}")
+            self.logger.error("健康检查失败 %s", e)
 
         return health_info
 
@@ -575,10 +575,10 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                     },
                 )
 
-            self.logger.info(f"服务 {self.service_name} 已关闭")
+            self.logger.info("服务 %s 已关闭", self.service_name)
 
         except DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS as e:
-            self.logger.error(f"关闭服务时出错 {e}")
+            self.logger.error("关闭服务时出错 %s", e)
             self.audit_exception(exception=e, operation="service_shutdown")
 
     def _perform_shutdown(self):
@@ -596,5 +596,5 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
                 },
             )
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"关闭服务时出错: {e}")
+            self.logger.error("关闭服务时出错: %s", e)
             self.audit_exception(exception=e, operation="service_shutdown")

@@ -144,13 +144,13 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         def lazy_loader():
             """Lazy loader that imports the module only when called"""
             try:
-                logger.debug(f"Lazy loading page: {page_key} from {module_path}.{func_name}")
+                logger.debug("Lazy loading page: %s from %s.%s", page_key, module_path, func_name)
                 mod = importlib.import_module(module_path)
                 func = getattr(mod, func_name)
-                logger.info(f"Successfully loaded page: {page_key}")
+                logger.info("Successfully loaded page: %s", page_key)
                 return func
             except (ImportError, AttributeError) as e:
-                logger.error(f"Failed to load page {page_key}: {e}")
+                logger.error("Failed to load page %s: %s", page_key, e)
 
                 # Return error page
                 @error_handler()
@@ -163,7 +163,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
         # Store the lazy loader, not the actual function
         self._pages[page_key] = lazy_loader
-        logger.debug(f"Registered lazy page: {page_key}")
+        logger.debug("Registered lazy page: %s", page_key)
 
     def _register_optional_page(
         self, key: str, module_path: str, func_name: str, title: str, icon: str
@@ -176,10 +176,14 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             mod = importlib.import_module(module_path)
             render_func = getattr(mod, func_name)
             self.register_page(key, render_func)
-            logger.info(f"Registered page: {key} <- {module_path}.{func_name}")
+            logger.info("Registered page: %s <- %s.%s", key, module_path, func_name)
         except (ImportError, AttributeError) as e:
             logger.warning(
-                f"Page {key} not available ({module_path}.{func_name}): {e}, using placeholder",
+                "Page %s not available (%s.%s): %s, using placeholder",
+                key,
+                module_path,
+                func_name,
+                e,
             )
 
             @error_handler()
@@ -194,7 +198,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     def register_page(self, page_key: str, render_func: Callable[[], Any]) -> None:
         """Register page"""
         self._pages[page_key] = render_func
-        logger.info(f"Registered page: {page_key}")
+        logger.info("Registered page: %s", page_key)
 
     def register_sub_component(self, parent_page: str, component: SubPageComponent) -> bool:
         """Register sub-component to specific page
@@ -215,7 +219,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             existing_names = [comp.metadata.name for comp in self._sub_components[parent_page]]
             if component.metadata.name in existing_names:
                 logger.warning(
-                    f"Component {component.metadata.name} already exists in page {parent_page}",
+                    "Component %s already exists in page %s",
+                    component.metadata.name,
+                    parent_page,
                 )
                 return False
 
@@ -223,14 +229,15 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             if component.activate():
                 self._sub_components[parent_page].append(component)
                 logger.info(
-                    f"Successfully registered sub-component "
-                    f"{component.metadata.name} to page {parent_page}",
+                    "Successfully registered sub-component %s to page %s",
+                    component.metadata.name,
+                    parent_page,
                 )
                 return True
-            logger.error(f"Component {component.metadata.name} activation failed")
+            logger.error("Component %s activation failed", component.metadata.name)
             return False
         except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to register sub-component: {e}")
+            logger.error("Failed to register sub-component: %s", e)
             return False
 
     def get_sub_components(self, page_name: str) -> list[SubPageComponent]:
@@ -268,7 +275,11 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 try:
                     component.render(context)
                 except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
-                    logger.error(f"Failed to render sub-component {component.metadata.name}: {e}")
+                    logger.error(
+                        "Failed to render sub-component %s: %s",
+                        component.metadata.name,
+                        e,
+                    )
                     st.error(f"Component {component.metadata.display_name} render failed")
 
     def get_page(self, page_key: str) -> Callable[[], Any] | None:
@@ -387,9 +398,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         if page_key in self._pages:
             st.session_state.current_page = page_key
             self._current_page = page_key
-            logger.info(f"Switched to page: {page_key}")
+            logger.info("Switched to page: %s", page_key)
         else:
-            logger.error(f"Attempted to switch to non-existent page: {page_key}")
+            logger.error("Attempted to switch to non-existent page: %s", page_key)
 
     def get_current_page(self) -> str:
         """Get current page"""
@@ -422,7 +433,9 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                 default_page = "data_management"
                 st.warning(f"Page '{current_page}' not found, fallback to '{default_page}'")
                 logger.warning(
-                    f"Page '{current_page}' not registered, fallback to '{default_page}'",
+                    "Page '%s' not registered, fallback to '%s'",
+                    current_page,
+                    default_page,
                 )
                 self.set_current_page(default_page)
                 current_page = default_page
@@ -433,7 +446,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
             # Lazy load page on first access
             if current_page not in self._lazy_loaded:
-                logger.debug(f"Lazy loading page: {current_page}")
+                logger.debug("Lazy loading page: %s", current_page)
                 render_func = page_entry()  # Call lazy loader to get actual render function
                 self._pages[current_page] = render_func
                 self._lazy_loaded.add(current_page)
@@ -447,7 +460,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         except PAGE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
             if placeholder is not None:
                 placeholder.empty()
-            logger.error(f"Error rendering page: {e}", exc_info=True)
+            logger.error("Error rendering page: %s", e, exc_info=True)
             st.error(f"❌ 页面渲染失败: {e}")
             with st.expander("查看详细错误信息"):
                 import traceback

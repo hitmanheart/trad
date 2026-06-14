@@ -163,11 +163,11 @@ class PerformanceCoordinator:
                 )
                 self.components[component_type] = component_info
 
-            self.logger.info(f"组件已注册: {component_type.value}, 优先级 {priority.value}")
+            self.logger.info("组件已注册: %s, 优先级 %s", component_type.value, priority.value)
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"注册组件失败: {component_type.value}, 错误: {e}")
+            self.logger.error("注册组件失败: %s, 错误: %s", component_type.value, e)
             return False
 
     def unregister_component(self, component_type: ComponentType) -> bool:
@@ -176,13 +176,13 @@ class PerformanceCoordinator:
             with self.components_lock:
                 if component_type in self.components:
                     del self.components[component_type]
-                    self.logger.info(f"组件已注销: {component_type.value}")
+                    self.logger.info("组件已注销: %s", component_type.value)
                     return True
-                self.logger.warning(f"组件不存在: {component_type.value}")
+                self.logger.warning("组件不存在: %s", component_type.value)
                 return False
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"注销组件失败: {component_type.value}, 错误: {e}")
+            self.logger.error("注销组件失败: %s, 错误: %s", component_type.value, e)
             return False
 
     def schedule_task(
@@ -212,7 +212,7 @@ class PerformanceCoordinator:
         with self.stats_lock:
             self.stats.total_tasks += 1
 
-        self.logger.debug(f"任务已调度: {task_id}")
+        self.logger.debug("任务已调度: %s", task_id)
         return task_id
 
     def start_coordination(self):
@@ -300,7 +300,7 @@ class PerformanceCoordinator:
 
                     # 如果当前任务优先级更高，尝试取消冲突任务
                     if task.priority.value < conflict_task.priority.value:
-                        self.logger.info(f"取消低优先级冲突任务: {conflict_id}")
+                        self.logger.info("取消低优先级冲突任务: %s", conflict_id)
                         # 这里可以实现任务取消逻辑
 
             with self.stats_lock:
@@ -309,7 +309,7 @@ class PerformanceCoordinator:
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"解决冲突失败: {e}")
+            self.logger.error("解决冲突失败: %s", e)
             return False
 
     def _coordination_loop(self):
@@ -322,7 +322,7 @@ class PerformanceCoordinator:
                 time.sleep(0.1)  # 避免过度占用CPU
 
             except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-                self.logger.error(f"协调循环错误: {e}")
+                self.logger.error("协调循环错误: %s", e)
                 time.sleep(1.0)
 
     def _process_pending_tasks(self):
@@ -385,7 +385,7 @@ class PerformanceCoordinator:
                         self.stats.completed_tasks += 1
                         self.stats.active_tasks -= 1
 
-                self.logger.debug(f"任务执行成功: {task.task_id}")
+                self.logger.debug("任务执行成功: %s", task.task_id)
 
             except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
                 task.error = e
@@ -395,7 +395,7 @@ class PerformanceCoordinator:
                     self.stats.failed_tasks += 1
                     self.stats.active_tasks -= 1
 
-                self.logger.error(f"任务执行失败: {task.task_id}, 错误: {e}")
+                self.logger.error("任务执行失败: %s, 错误: %s", task.task_id, e)
 
             finally:
                 # 移动到已完成任务
@@ -422,7 +422,7 @@ class PerformanceCoordinator:
 
         # 处理超时任务
         for task_id in timeout_tasks:
-            self.logger.warning(f"任务超时: {task_id}")
+            self.logger.warning("任务超时: %s", task_id)
             # 这里可以实现任务超时处理逻辑
 
     def _cleanup_completed_tasks(self):

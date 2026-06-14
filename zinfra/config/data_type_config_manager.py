@@ -145,12 +145,12 @@ class DataTypeConfigManager:
         for mapping in all_mappings:
             self.register_mapping(mapping)
 
-        self.logger.info(f"初始化完成，注册了{len(self._mappings)}个数据类型映射")
+        self.logger.info("初始化完成，注册了%s个数据类型映射", len(self._mappings))
 
     def register_mapping(self, mapping: DataTypeMapping):
         """注册数据类型映射"""
         if mapping.enum_type in self._mappings:
-            self.logger.warning(f"数据类型{mapping.enum_type}已存在，将覆盖现有配置")
+            self.logger.warning("数据类型%s已存在，将覆盖现有配置", mapping.enum_type)
 
         self._mappings[mapping.enum_type] = mapping
         self._catalog_string_to_enum[mapping.catalog_string] = mapping.enum_type
@@ -257,28 +257,30 @@ class DataTypeConfigManager:
             # 检查枚举到字符串的映射是否完整
             for data_type in DataType:
                 if data_type not in self._mappings:
-                    self.logger.warning(f"数据类型{data_type}未配置映射")
+                    self.logger.warning("数据类型%s未配置映射", data_type)
                     return False
 
             # 检查字符串到枚举的映射是否完整
             for catalog_string, data_type in self._catalog_string_to_enum.items():
                 if data_type not in self._mappings:
                     self.logger.warning(
-                        f"Catalog字符串{catalog_string}映射到无效的数据类型{data_type}"
+                        "Catalog字符串%s映射到无效的数据类型%s",
+                        catalog_string,
+                        data_type,
                     )
                     return False
 
             # 检查双向映射的一致性
             for data_type, mapping in self._mappings.items():
                 if self._catalog_string_to_enum.get(mapping.catalog_string) != data_type:
-                    self.logger.warning(f"数据类型{data_type}的双向映射不一致")
+                    self.logger.warning("数据类型%s的双向映射不一致", data_type)
                     return False
 
             self.logger.info("数据类型映射配置一致性验证通过")
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"数据类型映射配置一致性验证失败: {e}")
+            self.logger.error("数据类型映射配置一致性验证失败: %s", e)
             return False
 
 

@@ -270,7 +270,7 @@ class AdaptiveStrategy(CacheStrategyBase):
         else:
             self.current_strategy = LRUStrategy(self.config)
 
-        self.logger.info(f"切换到策略 {type(self.current_strategy).__name__}")
+        self.logger.info("切换到策略 %s", type(self.current_strategy).__name__)
 
 
 class CacheStrategyManager:
@@ -300,9 +300,9 @@ class CacheStrategyManager:
             strategy_class = self._strategy_factories.get(config.strategy)
             if strategy_class:
                 self._strategies[config.name] = strategy_class(config)
-                self.logger.info(f"注册缓存策略: {config.name} ({config.strategy.value})")
+                self.logger.info("注册缓存策略: %s (%s)", config.name, config.strategy.value)
             else:
-                self.logger.warning(f"未知的缓存策略 {config.strategy}")
+                self.logger.warning("未知的缓存策略 %s", config.strategy)
 
     def get_strategy(self, name: str) -> CacheStrategyBase | None:
         """获取缓存策略"""
@@ -326,7 +326,7 @@ class CacheStrategyManager:
                 del self._configs[name]
                 if name in self._strategies:
                     del self._strategies[name]
-                self.logger.info(f"移除缓存配置: {name}")
+                self.logger.info("移除缓存配置: %s", name)
                 return True
             return False
 
@@ -414,7 +414,7 @@ class CacheStrategyManager:
         for config in default_configs:
             self.register_config(config)
 
-        self.logger.info(f"创建了 {len(default_configs)} 个默认缓存配置")
+        self.logger.info("创建了 %s 个默认缓存配置", len(default_configs))
 
 
 # 全局缓存策略管理器实例

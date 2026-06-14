@@ -197,13 +197,16 @@ class DataGovernanceManager:
         data_type = registry_entry.data_type
 
         if data_type in self._tushare_registry:
-            logger.warning(f"Data type {data_type.value} already exists, will be overwritten")
+            logger.warning(
+                "Data type %s already exists, will be overwritten",
+                data_type.value,
+            )
 
         # Validate registry entry
         registry_entry.__post_init__()
 
         self._tushare_registry[data_type] = registry_entry
-        logger.info(f"Register Tushare data type: {data_type.value}")
+        logger.info("Register Tushare data type: %s", data_type.value)
 
         # Record registration audit log
         self._log_audit_event(
@@ -229,7 +232,7 @@ class DataGovernanceManager:
         consumer_mapping.__post_init__()
 
         self._consumer_mapping[consumer_id] = consumer_mapping
-        logger.info(f"Register data consumer {consumer_id}")
+        logger.info("Register data consumer %s", consumer_id)
 
         # Record registration audit log
         self._log_audit_event(
@@ -277,9 +280,17 @@ class DataGovernanceManager:
         """
         return list(self._consumer_mapping.values())
 
+    def get_all_consumers(self) -> list[DataConsumerMapping]:
+        """Get all registered consumer mappings (legacy service alias)."""
+        return self.get_all_consumer_mappings()
+
     def get_registered_data_types(self) -> list[DataType]:
         """Get all registered data types"""
         return list(self._tushare_registry.keys())
+
+    def get_all_registered_data_types(self) -> list[DataType]:
+        """Get all registered data types (legacy service alias)."""
+        return self.get_registered_data_types()
 
     def get_data_governance_summary(self) -> dict[str, Any]:
         """Get data governance overview information
@@ -408,8 +419,10 @@ class DataGovernanceManager:
         )
 
         logger.info(
-            f"Configure access permissions for consumer {consumer_id} "
-            f"on data type {data_type.value}: {permissions}",
+            "Configure access permissions for consumer %s on data type %s: %s",
+            consumer_id,
+            data_type.value,
+            permissions,
         )
 
     def check_data_access_permission(
@@ -480,8 +493,11 @@ class DataGovernanceManager:
         )
 
         logger.warning(
-            f"Access denied: {consumer_id} attempted {operation} "
-            f"on {data_type.value}, reason: {reason}",
+            "Access denied: %s attempted %s on %s, reason: %s",
+            consumer_id,
+            operation,
+            data_type.value,
+            reason,
         )
 
     def configure_audit_rule(self, data_type: DataType, rule_config: dict[str, Any]) -> None:
@@ -505,7 +521,11 @@ class DataGovernanceManager:
             },
         )
 
-        logger.info(f"Configure audit rules for data type {data_type.value}: {rule_config}")
+        logger.info(
+            "Configure audit rules for data type %s: %s",
+            data_type.value,
+            rule_config,
+        )
 
     def get_audit_rules(self, data_type: DataType) -> dict[str, Any]:
         """Get audit rules
@@ -600,4 +620,4 @@ class DataGovernanceManager:
 
         # Here audit log can be written to database or file
         # Currently only log to application log
-        logger.info(f"Audit event: {audit_entry}")
+        logger.info("Audit event: %s", audit_entry)

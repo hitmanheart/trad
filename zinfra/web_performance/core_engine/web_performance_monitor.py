@@ -128,7 +128,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"启动性能监控失败: {e}")
+            self.logger.error("启动性能监控失败: %s", e)
             return False
 
     async def stop_monitoring(self) -> bool:
@@ -148,7 +148,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 return True
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"停止性能监控失败: {e}")
+            self.logger.error("停止性能监控失败: %s", e)
             return False
 
     async def _start_background_tasks(self):
@@ -187,7 +187,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 await asyncio.sleep(self._collection_interval)
 
             except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"自定义收集器执行失败: {e}")
+                self.logger.error("自定义收集器执行失败: %s", e)
                 await asyncio.sleep(5)
 
     async def _run_custom_collector(self, collector: MetricCollector):
@@ -205,7 +205,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self._collection_stats["last_collection_time"] = timestamp
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"收集器 {collector.name} 执行失败: {e}")
+            self.logger.error("收集器 %s 执行失败: %s", collector.name, e)
             self._collection_stats["collection_errors"] += 1
 
     async def _alert_check_loop(self):
@@ -216,7 +216,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 await asyncio.sleep(self._alert_check_interval)
 
             except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"告警检查失败: {e}")
+                self.logger.error("告警检查失败: %s", e)
                 await asyncio.sleep(10)
 
     async def _check_alert_rules(self):
@@ -242,7 +242,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                     await self._trigger_alert(rule, latest_value, current_time)
 
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"检查告警规则 {rule.metric_name} 失败: {e}")
+                self.logger.error("检查告警规则 %s 失败: %s", rule.metric_name, e)
 
     def _evaluate_alert_condition(self, value: float, rule: AlertRule) -> bool:
         """评估告警条件"""
@@ -280,7 +280,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             self._alert_history.append(alert)
             rule.last_triggered = timestamp
 
-        self.logger.warning(f"性能告警: {message}")
+        self.logger.warning("性能告警: %s", message)
 
     async def _data_cleanup_loop(self):
         """数据清理循环"""
@@ -290,7 +290,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                 await asyncio.sleep(3600)  # 每小时清理一次
 
             except WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"数据清理失败: {e}")
+                self.logger.error("数据清理失败: %s", e)
                 await asyncio.sleep(300)
 
     async def _cleanup_old_metrics(self):
@@ -355,7 +355,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"记录指标 {name} 失败: {e}")
+            self.logger.error("记录指标 %s 失败: %s", name, e)
             return False
 
     async def set_alert_threshold(
@@ -383,11 +383,11 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             with self._lock:
                 self._alert_rules[metric_name] = rule
 
-            self.logger.info(f"设置告警规则: {metric_name} {comparison} {threshold}")
+            self.logger.info("设置告警规则: %s %s %s", metric_name, comparison, threshold)
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"设置告警阈值失败: {e}")
+            self.logger.error("设置告警阈值失败: %s", e)
             return False
 
     async def get_alerts(
@@ -418,7 +418,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"清除告警失败: {e}")
+            self.logger.error("清除告警失败: %s", e)
             return False
 
     async def get_performance_report(
@@ -486,7 +486,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             return report
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"生成性能报告失败: {e}")
+            self.logger.error("生成性能报告失败: %s", e)
             return {}
 
     async def export_metrics(
@@ -530,11 +530,11 @@ class WebPerformanceMonitor(IPerformanceMonitor):
                         f"{item['name']},{item['type']},{item['value']},{item['timestamp']}"
                     )
                 return "\n".join(lines)
-            self.logger.error(f"不支持的导出格式: {format_type}")
+            self.logger.error("不支持的导出格式: %s", format_type)
             return None
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"导出指标数据失败: {e}")
+            self.logger.error("导出指标数据失败: %s", e)
             return None
 
     async def register_custom_collector(
@@ -551,11 +551,11 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             with self._lock:
                 self._custom_collectors[name] = collector
 
-            self.logger.info(f"注册自定义收集器: {name}")
+            self.logger.info("注册自定义收集器: %s", name)
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"注册自定义收集器失败: {e}")
+            self.logger.error("注册自定义收集器失败: %s", e)
             return False
 
     async def unregister_custom_collector(self, name: str) -> bool:
@@ -564,13 +564,13 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             with self._lock:
                 if name in self._custom_collectors:
                     del self._custom_collectors[name]
-                    self.logger.info(f"注销自定义收集器: {name}")
+                    self.logger.info("注销自定义收集器: %s", name)
                     return True
-                self.logger.warning(f"收集器 {name} 不存在")
+                self.logger.warning("收集器 %s 不存在", name)
                 return False
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            self.logger.error(f"注销自定义收集器失败: {e}")
+            self.logger.error("注销自定义收集器失败: %s", e)
             return False
 
     async def _get_latest_metric_value(self, metric_name: str) -> float | None:

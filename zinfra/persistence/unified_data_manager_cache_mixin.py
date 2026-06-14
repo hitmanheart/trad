@@ -145,7 +145,7 @@ class UnifiedDataManagerCacheMixin:
                 if key in self.cache_metadata:
                     del self.cache_metadata[key]
 
-            self.logger.info(f"清理缓存: 删除 {len(keys_to_remove)} 个缓存项")
+            self.logger.info("清理缓存: 删除 %s 个缓存项", len(keys_to_remove))
 
     def _estimate_size(self, data: Any) -> int:
         """估算数据大小(字节)"""
@@ -177,7 +177,7 @@ class UnifiedDataManagerCacheMixin:
                 raise ValueError("缓存元数据格式错误")
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             # 自愈：损坏时重置为空，避免重复 WARN 噪声
-            self.logger.warning(f"加载缓存元数据失败 {metadata_file}: {e}，将重置为空")
+            self.logger.warning("加载缓存元数据失败 %s: %s，将重置为空", metadata_file, e)
             self.cache_metadata.clear()
             try:
                 import json
@@ -185,7 +185,11 @@ class UnifiedDataManagerCacheMixin:
                 with open(metadata_file, "w", encoding="utf-8") as f:
                     json.dump({}, f, ensure_ascii=False, indent=2)
             except (OSError, TypeError, ValueError) as reset_err:
-                self.logger.warning(f"重置缓存元数据失败 {metadata_file}: {reset_err}")
+                self.logger.warning(
+                    "重置缓存元数据失败 %s: %s",
+                    metadata_file,
+                    reset_err,
+                )
 
     def _save_cache_metadata(self) -> None:
         """保存缓存元数据"""
@@ -196,7 +200,7 @@ class UnifiedDataManagerCacheMixin:
             with open(metadata_file, "w", encoding="utf-8") as f:
                 json.dump(self.cache_metadata.copy(), f, ensure_ascii=False, indent=2)
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning(f"保存缓存元数据失败 {e}")
+            self.logger.warning("保存缓存元数据失败 %s", e)
 
     def clear_cache(self, pattern: str | None = None) -> int:
         """清空缓存

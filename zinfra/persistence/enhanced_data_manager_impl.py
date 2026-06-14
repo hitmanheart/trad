@@ -61,7 +61,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 resolved = get_container().try_resolve(UnifiedDataManager)
                 self._enhanced_manager = resolved or UnifiedDataManager(**kwargs)
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.warning(f"通过DI容器获取UnifiedDataManager失败: {e}")
+                self.logger.warning("通过DI容器获取UnifiedDataManager失败: %s", e)
                 self._enhanced_manager = UnifiedDataManager(**kwargs)
 
         # 获取缓存管理器（通过DI容器）
@@ -73,7 +73,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
 
                 self._cache_manager = get_container().try_resolve(ICacheManager)
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.warning(f"通过DI容器获取缓存管理器失败: {e}")
+                self.logger.warning("通过DI容器获取缓存管理器失败: %s", e)
                 self._cache_manager = None
 
         # 设置验证服务提供者
@@ -85,7 +85,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         self._service_start_time = datetime.now()
 
         self.logger.info(
-            f"增强数据管理器初始化完成: {self.manager_name}",
+            "增强数据管理器初始化完成: %s",
+            self.manager_name,
             extra={
                 "trace_id": self._init_trace_id,
                 "service_name": self.manager_name,
@@ -124,7 +125,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return self._enhanced_manager.get_available_symbols(data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取可用代码列表失败: {e}",
+                "获取可用代码列表失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "data_type": data_type,
@@ -147,7 +149,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return {"status": "ok", **info}
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取数据范围失败: {e}",
+                "获取数据范围失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -163,7 +166,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return today, today
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(
-                f"获取最新交易日期失败: {e}",
+                "获取最新交易日期失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "error": str(e),
@@ -207,7 +211,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取股票数据失败: {e}",
+                "获取股票数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -256,7 +261,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取指数数据失败: {e}",
+                "获取指数数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "index_code": index_code,
@@ -297,7 +303,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return None
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取财务数据失败: {e}",
+                "获取财务数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -343,7 +350,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"批量获取股票数据失败: {e}",
+                "批量获取股票数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbols_count": len(symbols),
@@ -418,7 +426,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return results
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"批量获取指数数据失败: {e}",
+                "批量获取指数数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbols_count": len(symbols),
@@ -459,7 +468,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             # 如果没有验证服务, 进行基本验证
             return self._validate_dataframe_integrity(data)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"数据验证失败: {e}")
+            self._logger.error("数据验证失败: %s", e)
             return False
 
     def _validate_dataframe_integrity(self, data: pd.DataFrame) -> bool:
@@ -479,7 +488,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return self._validation_service
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error(
-                f"获取验证服务失败: {e}",
+                "获取验证服务失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "error": str(e),
@@ -495,7 +505,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return {"status": "warning", "message": "验证服务未配置"}
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"验证数据完整性失败: {e}",
+                "验证数据完整性失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -515,7 +526,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return True
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"清空缓存失败: {e}",
+                "清空缓存失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "error": str(e),
@@ -531,7 +543,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return {"status": "not_supported"}
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取缓存统计失败: {e}",
+                "获取缓存统计失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "error": str(e),
@@ -563,7 +576,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return health_info
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"健康检查失败: {e}",
+                "健康检查失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "service_name": self.manager_name,
@@ -646,7 +660,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             raise ValueError(f"不支持的数据类型: {data_type}")
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"获取数据失败: {e}",
+                "获取数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -679,7 +694,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"保存数据失败: {e}",
+                "保存数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,
@@ -718,7 +734,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             return self._store_to_backend(symbol=symbol, data=data, data_type=data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
-                f"保存数据失败: {e}",
+                "保存数据失败: %s",
+                e,
                 extra={
                     "trace_id": self._generate_trace_id(),
                     "symbol": symbol,

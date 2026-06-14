@@ -137,10 +137,10 @@ class BaseManager(LifecycleHooksMixin, ABC):
         """
         try:
             if self._initialized:
-                self._logger.warning(f"管理器 {self._name} 已经初始化")
+                self._logger.warning("管理器 %s 已经初始化", self._name)
                 return
 
-            self._logger.info(f"初始化管理器 {self._name}")
+            self._logger.info("初始化管理器 %s", self._name)
 
             # 执行初始化前检查
             self._pre_initialize()
@@ -152,7 +152,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             self._post_initialize()
 
             self._initialized = True
-            self._logger.info(f"管理器 {self._name} 初始化完成")
+            self._logger.info("管理器 %s 初始化完成", self._name)
 
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"初始化管理器失败: {e}") from e
@@ -168,10 +168,10 @@ class BaseManager(LifecycleHooksMixin, ABC):
                 raise ManagerError(f"管理器 {self._name} 未初始化")
 
             if self._started:
-                self._logger.warning(f"管理器 {self._name} 已经启动")
+                self._logger.warning("管理器 %s 已经启动", self._name)
                 return
 
-            self._logger.info(f"启动管理器 {self._name}")
+            self._logger.info("启动管理器 %s", self._name)
 
             # 执行启动前检查
             self._pre_start()
@@ -184,7 +184,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
 
             self._started = True
             self._stopped = False
-            self._logger.info(f"管理器 {self._name} 启动完成")
+            self._logger.info("管理器 %s 启动完成", self._name)
 
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"启动管理器失败: {e}") from e
@@ -197,14 +197,14 @@ class BaseManager(LifecycleHooksMixin, ABC):
         """
         try:
             if not self._started:
-                self._logger.warning(f"管理器 {self._name} 未启动")
+                self._logger.warning("管理器 %s 未启动", self._name)
                 return
 
             if self._stopped:
-                self._logger.warning(f"管理器 {self._name} 已经停止")
+                self._logger.warning("管理器 %s 已经停止", self._name)
                 return
 
-            self._logger.info(f"停止管理器 {self._name}")
+            self._logger.info("停止管理器 %s", self._name)
 
             # 执行停止前检查
             self._pre_stop()
@@ -217,7 +217,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
 
             self._started = False
             self._stopped = True
-            self._logger.info(f"管理器 {self._name} 停止完成")
+            self._logger.info("管理器 %s 停止完成", self._name)
 
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"停止管理器失败: {e}") from e
@@ -229,7 +229,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             ManagerError: 如果重启失败
         """
         try:
-            self._logger.info(f"重启管理器 {self._name}")
+            self._logger.info("重启管理器 %s", self._name)
 
             # 如果已启动，先停止
             if self._started:
@@ -238,7 +238,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             # 重新启动
             self.start()
 
-            self._logger.info(f"管理器 {self._name} 重启完成")
+            self._logger.info("管理器 %s 重启完成", self._name)
 
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"重启管理器失败: {e}") from e
@@ -250,7 +250,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             config: 新的配置字典
         """
         self._config.update(config)
-        self._logger.info(f"更新管理器 {self._name} 的配置")
+        self._logger.info("更新管理器 %s 的配置", self._name)
 
     def register_plugin(self, name: str, plugin: Any) -> None:
         """注册插件
@@ -263,11 +263,11 @@ class BaseManager(LifecycleHooksMixin, ABC):
             ManagerError: 如果注册失败
         """
         if name in self._plugins:
-            self._logger.warning(f"插件 {name} 已存在，将被覆盖")
+            self._logger.warning("插件 %s 已存在，将被覆盖", name)
 
         try:
             self._plugins[name] = plugin
-            self._logger.info(f"注册插件 {name}")
+            self._logger.info("注册插件 %s", name)
 
         except (TypeError, AttributeError) as e:
             raise ManagerError(f"注册插件失败: {e}") from e
@@ -282,12 +282,12 @@ class BaseManager(LifecycleHooksMixin, ABC):
             ManagerError: 如果注销失败
         """
         if name not in self._plugins:
-            self._logger.warning(f"插件 {name} 不存在")
+            self._logger.warning("插件 %s 不存在", name)
             return
 
         try:
             del self._plugins[name]
-            self._logger.info(f"注销插件 {name}")
+            self._logger.info("注销插件 %s", name)
 
         except (KeyError, TypeError, AttributeError) as e:
             raise ManagerError(f"注销插件失败: {e}") from e
@@ -539,7 +539,7 @@ class UnifiedManager(BaseManager):
             return
 
         try:
-            self._logger.info(f"初始化管理器 {self._name}")
+            self._logger.info("初始化管理器 %s", self._name)
 
             # Prefer legacy hook if subclass defines it.
             initialize_hook = getattr(self, "_initialize", None)
@@ -553,9 +553,9 @@ class UnifiedManager(BaseManager):
                 self._initialize_impl()
 
             self._initialized = True
-            self._logger.info(f"管理器 {self._name} 初始化完成")
+            self._logger.info("管理器 %s 初始化完成", self._name)
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
-            self._logger.error(f"初始化管理器 {self._name} 失败: {e!s}")
+            self._logger.error("初始化管理器 %s 失败: %s", self._name, e)
             raise
 
     def _initialize(self, **kwargs: Any) -> None:
@@ -573,11 +573,11 @@ class UnifiedManager(BaseManager):
             ManagerError: 如果注册失败
         """
         if name in self._sub_managers:
-            self._logger.warning(f"子管理器 {name} 已存在，将被覆盖")
+            self._logger.warning("子管理器 %s 已存在，将被覆盖", name)
 
         try:
             self._sub_managers[name] = manager
-            self._logger.info(f"注册子管理器 {name}")
+            self._logger.info("注册子管理器 %s", name)
 
         except (TypeError, AttributeError) as e:
             raise ManagerError(f"注册子管理器失败: {e}") from e
@@ -592,12 +592,12 @@ class UnifiedManager(BaseManager):
             ManagerError: 如果注销失败
         """
         if name not in self._sub_managers:
-            self._logger.warning(f"子管理器 {name} 不存在")
+            self._logger.warning("子管理器 %s 不存在", name)
             return
 
         try:
             del self._sub_managers[name]
-            self._logger.info(f"注销子管理器 {name}")
+            self._logger.info("注销子管理器 %s", name)
 
         except (KeyError, TypeError, AttributeError) as e:
             raise ManagerError(f"注销子管理器失败: {e}") from e
@@ -643,7 +643,7 @@ class UnifiedManager(BaseManager):
             self._dependencies[dependent] = set()
 
         self._dependencies[dependent].add(dependency)
-        self._logger.info(f"添加依赖关系: {dependent} -> {dependency}")
+        self._logger.info("添加依赖关系: %s -> %s", dependent, dependency)
 
     def remove_dependency(self, dependent: str, dependency: str) -> None:
         """移除依赖关系
@@ -654,7 +654,7 @@ class UnifiedManager(BaseManager):
         """
         if dependent in self._dependencies and dependency in self._dependencies[dependent]:
             self._dependencies[dependent].remove(dependency)
-            self._logger.info(f"移除依赖关系: {dependent} -> {dependency}")
+            self._logger.info("移除依赖关系: %s -> %s", dependent, dependency)
 
     def get_dependencies(self, name: str) -> set[str]:
         """获取依赖关系
@@ -676,7 +676,7 @@ class UnifiedManager(BaseManager):
         # 初始化所有子管理器
         for name, manager in self._sub_managers.items():
             try:
-                self._logger.info(f"初始化子管理器 {name}")
+                self._logger.info("初始化子管理器 %s", name)
                 manager.initialize()
             except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
                 raise ManagerError(f"初始化子管理器 {name} 失败: {e}") from e
@@ -704,7 +704,7 @@ class UnifiedManager(BaseManager):
             # 启动当前管理器
             manager = self._sub_managers[name]
             if not manager.is_started:
-                self._logger.info(f"启动子管理器 {name}")
+                self._logger.info("启动子管理器 %s", name)
                 manager.start()
 
             started_managers.add(name)
@@ -723,10 +723,10 @@ class UnifiedManager(BaseManager):
         for name, manager in reversed(list(self._sub_managers.items())):
             if manager.is_started:
                 try:
-                    self._logger.info(f"停止子管理器 {name}")
+                    self._logger.info("停止子管理器 %s", name)
                     manager.stop()
                 except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
-                    self._logger.error(f"停止子管理器 {name} 失败: {e}")
+                    self._logger.error("停止子管理器 %s 失败: %s", name, e)
 
     def __str__(self) -> str:
         """字符串表示

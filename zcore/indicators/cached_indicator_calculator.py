@@ -17,8 +17,11 @@ import numpy as np
 import pandas as pd
 
 from share.interfaces import ICacheManager, IDataManager, IIndicatorCalculator
+from zinfra.logging import get_logger
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
+
+logger = get_logger(__name__)
 
 CACHED_INDICATOR_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -409,7 +412,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                     if col not in data.columns:  # 避免覆盖原始数据列
                         result_data[col] = indicator_result[col]
             except (ValueError, TypeError, KeyError, AttributeError) as e:
-                print(f"计算指标 {indicator_name} 失败: {e}")
+                logger.warning("计算指标 %s 失败: %s", indicator_name, e)
 
         return result_data
 
@@ -556,7 +559,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             TypeError,
             ValueError,
         ) as e:
-            print(f"从缓存获取数据失败: {e}")
+            logger.warning("从缓存获取数据失败: %s", e)
 
         return None
 
@@ -582,7 +585,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             TypeError,
             ValueError,
         ) as e:
-            print(f"保存到缓存失败: {e}")
+            logger.warning("保存到缓存失败: %s", e)
 
     def _get_from_file_cache(self, cache_key: str) -> pd.DataFrame | None:
         """从文件缓存获取结果"""
@@ -619,7 +622,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             with open(cache_file, "wb") as f:
                 pickle.dump(result, f)
         except (OSError, pickle.PickleError, TypeError) as e:
-            print(f"保存文件缓存失败: {e}")
+            logger.warning("保存文件缓存失败: %s", e)
 
     def _clear_file_cache(self, symbol: str | None = None) -> None:
         """清除文件缓存"""
@@ -685,10 +688,10 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         """
         if not self.data_manager:
-            print("预热缓存需要设置数据管理器")
+            logger.warning("预热缓存需要设置数据管理器")
             return
 
-        print(f"开始预热缓存: {len(symbols)} 个标的, {len(configs)} 个指标")
+        logger.info("开始预热缓存: %s 个标的, %s 个指标", len(symbols), len(configs))
 
         for symbol in symbols:
             try:
@@ -703,6 +706,6 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                         self.calculate_single_indicator(data, config)
 
             except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError) as e:
-                print(f"预热 {symbol} 缓存失败: {e}")
+                logger.warning("预热 %s 缓存失败: %s", symbol, e)
 
-        print("缓存预热完成")
+        logger.info("缓存预热完成")

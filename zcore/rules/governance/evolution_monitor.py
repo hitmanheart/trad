@@ -16,6 +16,9 @@ import numpy as np
 import pandas as pd
 
 from share.types.business_types import TraderType
+from zinfra.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 class EvolutionMonitor:
@@ -70,7 +73,7 @@ class EvolutionMonitor:
                                        格式: {trader_type: [(strategy_config, eval_dict)]}
 
         """
-        print(f"\n--- 策略进化监控器 正在归档第{generation} 代的结果 ---")
+        logger.info("策略进化监控器正在归档第%s代的结果", generation)
         for trader_type, best_strategies in best_strategies_per_tribe.items():
             if not best_strategies:
                 continue
@@ -93,17 +96,21 @@ class EvolutionMonitor:
                 "novelty_score": best_strategy_eval["novelty_score"],
             }
             self.performance_archive[trader_type.value][generation].append(record)
-            print(f"  已归档部落[{trader_type.name}] 的冠军策略 {record['strategy_name']}")
+            logger.info(
+                "已归档部落[%s] 的冠军策略 %s",
+                trader_type.name,
+                record["strategy_name"],
+            )
 
     def update_tribe_kpis(self) -> None:
         """基于完整的历史数据, 更新计算跨代部落的KPI."""
-        print("\n--- 策略进化监控器 正在更新跨代KPI ---")
+        logger.info("策略进化监控器正在更新跨代KPI")
         all_records = []
         for tribe_records in self.performance_archive.values():
             for records in tribe_records.values():
                 all_records.extend(records)
         if not all_records:
-            print("  没有足够历史数据计算KPI.")
+            logger.info("没有足够历史数据计算KPI")
             return
 
         df = pd.DataFrame(all_records)
@@ -121,7 +128,7 @@ class EvolutionMonitor:
             )
             .reset_index()
         )
-        print("   部落KPI 更新完成.")
+        logger.info("部落KPI更新完成")
 
     def get_kpi_report(self) -> pd.DataFrame:
         """获取当前部落的KPI 报告.
@@ -143,7 +150,7 @@ class EvolutionMonitor:
 
         """
         if self.tribe_kpis.empty:
-            print("警告: 无法推荐冠军, 因为没有KPI 数据.")
+            logger.warning("无法推荐冠军, 因为没有KPI数据")
             return None
 
         champion_tribe_info = self.tribe_kpis.loc[self.tribe_kpis["avg_fitness"].idxmax()]
@@ -151,7 +158,7 @@ class EvolutionMonitor:
         try:
             champion_tribe_enum = TraderType(champion_tribe_value)
         except ValueError:
-            print(f" 错误: 未知部落类型 '{champion_tribe_value}'")
+            logger.error("未知部落类型 '%s'", champion_tribe_value)
             return None
 
         # 找到该部落历史上平均适应度最高的策略
@@ -172,13 +179,14 @@ class EvolutionMonitor:
             "strategy_details": best_record,
         }
 
-        print("\n--- 策略进化监控器 冠军推荐 ---")
-        print(f"   推荐部落: {recommendation['champion_tribe']}")
-        print(
-            f"   推荐策略: {recommendation['recommended_strategy_name']} "
-            f"(第 {recommendation['strategy_generation']} 代)",
+        logger.info("策略进化监控器冠军推荐")
+        logger.info("推荐部落: %s", recommendation["champion_tribe"])
+        logger.info(
+            "推荐策略: %s (第 %s 代)",
+            recommendation["recommended_strategy_name"],
+            recommendation["strategy_generation"],
         )
-        print(f"   推荐理由: {recommendation['reason']}")
+        logger.info("推荐理由: %s", recommendation["reason"])
 
         return recommendation
 
@@ -236,9 +244,11 @@ class EvolutionMonitor:
         )
 
         if is_converged:
-            print(
-                f"  部落 [{trader_type_value}] 已收敛: "
-                f"方差={fitness_variance:.6f}, 改进={improvement:.6f}",
+            logger.info(
+                "部落 [%s] 已收敛: 方差=%.6f, 改进=%.6f",
+                trader_type_value,
+                fitness_variance,
+                improvement,
             )
 
         return is_converged
@@ -350,9 +360,10 @@ class EvolutionMonitor:
         is_sufficient = overall_diversity >= self.diversity_threshold
 
         if not is_sufficient:
-            print(
-                f"  ⚠️  种群多样性不足: {overall_diversity:.4f} "
-                f"< 阈值 {self.diversity_threshold:.4f}",
+            logger.warning(
+                "种群多样性不足: %.4f < 阈值 %.4f",
+                overall_diversity,
+                self.diversity_threshold,
             )
 
         return is_sufficient

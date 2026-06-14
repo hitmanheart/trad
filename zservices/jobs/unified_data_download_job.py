@@ -219,7 +219,7 @@ def execute_daily_data_update(
 
         if not analysis_result.get("success"):
             error_msg = analysis_result.get("error", "未知错误")
-            logger.error(f"[{trace_id}] 缺口分析失败: {error_msg}")
+            logger.error("[%s] 缺口分析失败: %s", trace_id, error_msg)
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="daily_data_update/analysis",
@@ -240,14 +240,15 @@ def execute_daily_data_update(
 
         summary = analysis_result["summary"]
         logger.info(
-            f"[{trace_id}] 缺口分析完成 - "
-            f"总缺口数:{summary['total_gaps']}, "
-            f"预估时间:{summary['total_estimated_time_minutes']:.1f}分钟"
+            "[%s] 缺口分析完成 - 总缺口数:%s, 预估时间:%.1f分钟",
+            trace_id,
+            summary["total_gaps"],
+            summary["total_estimated_time_minutes"],
         )
 
         # 如果没有缺口，直接返回
         if summary["total_gaps"] == 0:
-            logger.info(f"[{trace_id}] 所有数据完整，无需下载")
+            logger.info("[%s] 所有数据完整，无需下载", trace_id)
             audit_logger.log(
                 action=AuditAction.EXECUTE,
                 resource="daily_data_update",
@@ -268,7 +269,7 @@ def execute_daily_data_update(
             }
 
         # ========== 阶段2: 执行下载 ==========
-        logger.info(f"[{trace_id}] 开始执行多数据类型下载")
+        logger.info("[%s] 开始执行多数据类型下载", trace_id)
 
         # 使用核心下载器执行下载
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
@@ -300,20 +301,23 @@ def execute_daily_data_update(
 
             # 跳过错误或无缺口的数据类型
             if isinstance(gap_result, dict) and gap_result.get("error"):
-                logger.warning(f"[{trace_id}] 跳过{data_type_str}：分析失败")
+                logger.warning("[%s] 跳过%s：分析失败", trace_id, data_type_str)
                 download_details[data_type_str] = {"skipped": True, "reason": "analysis_failed"}
                 continue
 
             if gap_result.total_gaps == 0:
-                logger.info(f"[{trace_id}] 跳过{data_type_str}：无缺口")
+                logger.info("[%s] 跳过%s：无缺口", trace_id, data_type_str)
                 download_details[data_type_str] = {"skipped": True, "reason": "no_gaps"}
                 continue
 
             # 执行下载
             try:
                 logger.info(
-                    f"[{trace_id}] 下载{data_type_str}: "
-                    f"{len(gap_result.gaps)}个缺口, {gap_result.total_symbols}个标的"
+                    "[%s] 下载%s: %d个缺口, %d个标的",
+                    trace_id,
+                    data_type_str,
+                    len(gap_result.gaps),
+                    gap_result.total_symbols,
                 )
 
                 # 从字符串转换为DataType枚举
@@ -343,13 +347,15 @@ def execute_daily_data_update(
                 }
 
                 logger.info(
-                    f"[{trace_id}] {data_type_str}下载完成: "
-                    f"成功{download_result.completed_symbols}, "
-                    f"失败{len(download_result.failed_symbols)}"
+                    "[%s] %s下载完成: 成功%d, 失败%d",
+                    trace_id,
+                    data_type_str,
+                    download_result.completed_symbols,
+                    len(download_result.failed_symbols),
                 )
 
             except RECOVERABLE_JOB_EXCEPTIONS as e:
-                logger.error(f"[{trace_id}] {data_type_str}下载失败: {e}", exc_info=True)
+                logger.error("[%s] %s下载失败: %s", trace_id, data_type_str, e, exc_info=True)
                 download_details[data_type_str] = {
                     "success": False,
                     "error": str(e),
@@ -357,14 +363,14 @@ def execute_daily_data_update(
                 total_failed += gap_result.total_symbols
 
         # ========== 阶段3: 刷新元数据 ==========
-        logger.info(f"[{trace_id}] 开始刷新元数据（确保缺口分析准确性）")
+        logger.info("[%s] 开始刷新元数据（确保缺口分析准确性）", trace_id)
         try:
             _refresh_metadata_for_downloaded_types(
                 download_details=download_details,
                 trace_id=trace_id,
             )
         except RECOVERABLE_JOB_EXCEPTIONS as exc:
-            logger.error(f"[{trace_id}] 元数据刷新过程失败: {exc}", exc_info=True)
+            logger.error("[%s] 元数据刷新过程失败: %s", trace_id, exc, exc_info=True)
 
         # 计算总耗时
         duration = (datetime.now() - start_time).total_seconds() / 60.0
@@ -394,10 +400,12 @@ def execute_daily_data_update(
         )
 
         logger.info(
-            f"[{trace_id}] 数据更新任务完成 - "
-            f"缺口数:{summary['total_gaps']}, "
-            f"成功:{total_downloaded}, 失败:{total_failed}, "
-            f"耗时:{duration:.1f}分钟"
+            "[%s] 数据更新任务完成 - 缺口数:%s, 成功:%d, 失败:%d, 耗时:%.1f分钟",
+            trace_id,
+            summary["total_gaps"],
+            total_downloaded,
+            total_failed,
+            duration,
         )
 
         return {
@@ -416,7 +424,7 @@ def execute_daily_data_update(
 
     except RECOVERABLE_JOB_EXCEPTIONS as e:
         duration = (datetime.now() - start_time).total_seconds() / 60.0
-        logger.error(f"[{trace_id}] 数据更新任务失败: {e}", exc_info=True)
+        logger.error("[%s] 数据更新任务失败: %s", trace_id, e, exc_info=True)
 
         # ✅ 更新MongoDB任务状态为失败
         _update_mongodb_task_status(

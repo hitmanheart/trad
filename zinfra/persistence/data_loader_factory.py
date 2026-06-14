@@ -98,7 +98,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             self._loader_classes[name] = loader_class
             if default_config:
                 self._default_configs[name] = default_config
-            self.logger.info(f"注册数据加载器: {name} -> {loader_class.__name__}")
+            self.logger.info("注册数据加载器: %s -> %s", name, loader_class.__name__)
 
     def get_loader(
         self,
@@ -121,7 +121,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
 
             # 检查是否已注册该类型的加载器
             if name not in self._loader_classes:
-                self.logger.error(f"未注册的数据加载器类型: {name}")
+                self.logger.error("未注册的数据加载器类型: %s", name)
                 return None
 
             try:
@@ -150,11 +150,11 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
                 # 缓存实例
                 self._loaders[name] = loader
 
-                self.logger.info(f"创建数据加载器实例: {name}")
+                self.logger.info("创建数据加载器实例: %s", name)
                 return loader
 
             except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-                self.logger.error(f"创建数据加载器失败: {name}: {e}")
+                self.logger.error("创建数据加载器失败: %s: %s", name, e)
                 return None
 
     def get_available_loaders(self) -> list[str]:
@@ -176,7 +176,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         with self._lock:
             if name in self._loaders:
                 del self._loaders[name]
-                self.logger.info(f"移除数据加载器实例: {name}")
+                self.logger.info("移除数据加载器实例: %s", name)
                 return True
             return False
 
@@ -215,7 +215,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         """
         with self._lock:
             self._default_configs[name] = config.copy()
-            self.logger.info(f"设置默认配置: {name}")
+            self.logger.info("设置默认配置: %s", name)
 
     def get_default_config(self, name: str) -> dict[str, Any]:
         """获取默认配置

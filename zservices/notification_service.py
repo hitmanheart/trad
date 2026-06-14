@@ -47,7 +47,10 @@ class NotificationService:
 
         # 日志通知
         logger.critical(
-            f"🔴 【严重风险预警】{symbol}\n   消息：{message}\n   建议：{recommended_action}"
+            "🔴 【严重风险预警】%s\n   消息：%s\n   建议：%s",
+            symbol,
+            message,
+            recommended_action,
         )
 
         # TODO: 邮件通知
@@ -79,7 +82,10 @@ class NotificationService:
 
         # 日志通知
         logger.warning(
-            f"🟡 【风险预警】{symbol}\n   消息：{message}\n   建议：{recommended_action}"
+            "🟡 【风险预警】%s\n   消息：%s\n   建议：%s",
+            symbol,
+            message,
+            recommended_action,
         )
 
         # TODO: 邮件通知
@@ -101,7 +107,7 @@ class NotificationService:
         message = notification["message"]
 
         # 日志通知
-        logger.info(f"ℹ️ 【风险提示】{symbol}\n   消息：{message}")
+        logger.info("ℹ️ 【风险提示】%s\n   消息：%s", symbol, message)
 
         return True
 
@@ -115,7 +121,7 @@ class NotificationService:
             是否发送成功
         """
         # TODO: 实现邮件发送逻辑
-        logger.debug(f"邮件通知（未实现）: {notification['title']}")
+        logger.debug("邮件通知（未实现）: %s", notification["title"])
         return False
 
     def _send_dingtalk(self, notification: dict) -> bool:
@@ -128,7 +134,7 @@ class NotificationService:
             是否发送成功
         """
         # TODO: 实现钉钉机器人通知逻辑
-        logger.debug(f"钉钉通知（未实现）: {notification['title']}")
+        logger.debug("钉钉通知（未实现）: %s", notification["title"])
         return False
 
     def _send_wechat(self, notification: dict) -> bool:
@@ -141,7 +147,7 @@ class NotificationService:
             是否发送成功
         """
         # TODO: 实现微信公众号/企业微信通知逻辑
-        logger.debug(f"微信通知（未实现）: {notification['title']}")
+        logger.debug("微信通知（未实现）: %s", notification["title"])
         return False
 
     def get_notification_history(self, limit: int = 20) -> list[dict]:

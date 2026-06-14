@@ -130,7 +130,7 @@ class BaseDataLoader(ABC):
             DataLoaderError: 如果加载失败
         """
         try:
-            self._logger.info(f"正在从 {source} 加载数据")
+            self._logger.info("正在从 %s 加载数据", source)
 
             # 验证数据源
             self._validate_source(source)
@@ -140,11 +140,11 @@ class BaseDataLoader(ABC):
             self._loaded = True
             self._source = str(source)
 
-            self._logger.info(f"数据加载完成，数据大小: {self._get_data_size()}")
+            self._logger.info("数据加载完成，数据大小: %s", self._get_data_size())
             return self._data
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"数据加载失败: {e}")
+            self._logger.error("数据加载失败: %s", e)
             raise DataLoaderError(f"数据加载失败: {e}") from e
 
     def reload(self, **kwargs) -> Any:
@@ -202,7 +202,7 @@ class BaseDataLoader(ABC):
             self._on_config_updated(config_updates=config)
         except (RuntimeError, TypeError, ValueError, AttributeError):
             pass
-        self._logger.info(f"更新数据加载器 {self._name} 的配置")
+        self._logger.info("更新数据加载器 %s 的配置", self._name)
 
     def _load_data(self, source: str | Path, **kwargs) -> Any:
         """旧接口：从 source 加载数据（子类可覆盖）。

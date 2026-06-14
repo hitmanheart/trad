@@ -11,7 +11,7 @@ class ValidationCacheManager:
             from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
             cache_strategy_manager = get_cache_strategy_manager()
-            self.cache_manager = cache_strategy_manager.get_cache_manager()
+            self.cache_manager = cache_strategy_manager.get_cache_manager("default")
         else:
             self.cache_manager = cache_manager
         self.performance_monitor = performance_monitor

@@ -111,7 +111,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             self.data_adapter = get_data_adapter()
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            _module_logger.error("获取数据适配器失败: %s", e, exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
         validation = self._prepare_download("data")
@@ -121,14 +121,14 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             submit_task("download_unified_data", self.data_adapter.download_unified_data)
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"统一数据下载失败: {e!s}", exc_info=True)
+            _module_logger.error("统一数据下载失败: %s", e, exc_info=True)
             st.error(f"下载失败: {e!s}")
 
     def download_stock_data(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            _module_logger.error("获取数据适配器失败: %s", e, exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
         validation = self._prepare_download("stock")
@@ -138,14 +138,14 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             submit_task("download_stock_data", self.data_adapter.download_stock_data)
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"股票数据下载失败: {e!s}", exc_info=True)
+            _module_logger.error("股票数据下载失败: %s", e, exc_info=True)
             st.error(f"下载失败: {e!s}")
 
     def get_stock_codes(self) -> None:
         try:
             self.data_adapter = get_data_adapter()
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            _module_logger.error("获取数据适配器失败: %s", e, exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
         submit_task("get_stock_codes", self._get_stock_codes)
@@ -154,7 +154,7 @@ class DataManagementPage(BasePage, DownloadMixin):
         try:
             self.data_adapter = get_data_adapter()
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"获取数据适配器失败: {e!s}", exc_info=True)
+            _module_logger.error("获取数据适配器失败: %s", e, exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
         submit_task("get_stock_data", self._get_stock_data)
@@ -182,7 +182,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             else:
                 raise AttributeError("data_adapter does not support download_stock_data")
         except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
-            _module_logger.error(f"下载股票数据失败: {e!s}", exc_info=True)
+            _module_logger.error("下载股票数据失败: %s", e, exc_info=True)
             st.error(f"下载失败: {e!s}")
 
     def _get_stock_codes(self) -> list[str]:
@@ -191,7 +191,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 return self.data_adapter.get_stock_codes()
             raise AttributeError("data_adapter does not support get_stock_codes")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            _module_logger.error(f"获取股票代码失败: {e!s}", exc_info=True)
+            _module_logger.error("获取股票代码失败: %s", e, exc_info=True)
             st.error(f"获取股票代码失败: {e!s}")
             return []
 
@@ -201,7 +201,7 @@ class DataManagementPage(BasePage, DownloadMixin):
                 return self.data_adapter.get_stock_data()
             raise AttributeError("data_adapter does not support get_stock_data")
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            _module_logger.error(f"获取股票数据失败: {e!s}", exc_info=True)
+            _module_logger.error("获取股票数据失败: %s", e, exc_info=True)
             st.error(f"获取股票数据失败: {e!s}")
             return {}
 
@@ -376,7 +376,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             _loading_placeholder.empty()
             import logging
 
-            logging.getLogger(__name__).error(f"渲染数据管理页面失败: {e}", exc_info=True)
+            logging.getLogger(__name__).error("渲染数据管理页面失败: %s", e, exc_info=True)
             st.error(f"页面渲染失败：{e!s}")
 
 

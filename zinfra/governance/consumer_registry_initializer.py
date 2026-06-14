@@ -237,14 +237,15 @@ class ConsumerRegistryInitializer:
             try:
                 # Register consumer with governance manager
                 self._governance_manager.register_data_consumer(consumer_mapping)
-                logger.info(f"Successfully initialized consumer {consumer_id}")
+                logger.info("Successfully initialized consumer %s", consumer_id)
                 initialized_count += 1
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                logger.error(f"Failed to initialize consumer {consumer_id}: {e}")
+                logger.error("Failed to initialize consumer %s: %s", consumer_id, e)
 
         logger.info(
-            f"Consumer initialization completed, initialized {initialized_count}/"
-            f"{len(self._consumer_definitions)} consumers",
+            "Consumer initialization completed, initialized %s/%s consumers",
+            initialized_count,
+            len(self._consumer_definitions),
         )
 
     def initialize_consumer(self, consumer_id: str) -> bool:
@@ -258,16 +259,19 @@ class ConsumerRegistryInitializer:
 
         """
         if consumer_id not in self._consumer_definitions:
-            logger.warning(f"Consumer {consumer_id} has no predefined registration information")
+            logger.warning(
+                "Consumer %s has no predefined registration information",
+                consumer_id,
+            )
             return False
 
         try:
             _consumer_mapping = self._consumer_definitions[consumer_id]
             # Here would be the actual registration logic
-            logger.info(f"Successfully initialized consumer {consumer_id}")
+            logger.info("Successfully initialized consumer %s", consumer_id)
             return True
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"Failed to initialize consumer {consumer_id}: {e}")
+            logger.error("Failed to initialize consumer %s: %s", consumer_id, e)
             return False
 
     def get_available_consumer_ids(self) -> list[str]:
