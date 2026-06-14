@@ -206,7 +206,7 @@ class ServiceHealthMonitor:
                 if self._stop_event.wait(timeout=self.config.check_interval):
                     break
             except RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"监控循环异常: {e}")
+                self.logger.error("监控循环异常: %s", e)
 
                 # 审计监控异常
                 audit_logger.log_exception(
@@ -237,7 +237,7 @@ class ServiceHealthMonitor:
                 # 处理检查结果
                 self._process_health_result(result)
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.error(f"检查服务 {service_name} 健康状态失败: {e}")
+                self.logger.error("检查服务 %s 健康状态失败: %s", service_name, e)
 
                 # 构建失败结果
                 result = HealthCheckResult(
@@ -293,7 +293,7 @@ class ServiceHealthMonitor:
                     metrics = service.get_metrics()
                     health_info["metrics"] = metrics
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.warning(f"获取服务 {service_name} 指标失败: {e}")
+                    self.logger.warning("获取服务 %s 指标失败: %s", service_name, e)
 
         # 构建检查结果
         result = HealthCheckResult(
@@ -462,11 +462,11 @@ class ServiceHealthMonitor:
             )
 
             if success:
-                self.logger.info(f"服务 {service_name} 恢复成功")
+                self.logger.info("服务 %s 恢复成功", service_name)
             else:
-                self.logger.warning(f"服务 {service_name} 恢复失败")
+                self.logger.warning("服务 %s 恢复失败", service_name)
         except RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"服务 {service_name} 恢复异常: {e}")
+            self.logger.error("服务 %s 恢复异常: %s", service_name, e)
 
             # 审计异常
             audit_logger.log_exception(
@@ -498,7 +498,7 @@ class ServiceHealthMonitor:
                 return True
             return False
         except RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"重启服务 {service_name} 失败: {e}")
+            self.logger.error("重启服务 %s 失败: %s", service_name, e)
             return False
 
     def _reset_service(self, service_name: str) -> bool:
@@ -518,7 +518,7 @@ class ServiceHealthMonitor:
                 return True
             return False
         except RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"重置服务 {service_name} 失败: {e}")
+            self.logger.error("重置服务 %s 失败: %s", service_name, e)
             return False
 
     def _execute_custom_recovery(self, service_name: str) -> bool:
@@ -537,7 +537,7 @@ class ServiceHealthMonitor:
                 return recovery_func(service_name)
             return False
         except RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"自定义恢复动作失败: {e}")
+            self.logger.error("自定义恢复动作失败: %s", e)
             return False
 
     def _trigger_alert(self, result: HealthCheckResult):
@@ -562,7 +562,7 @@ class ServiceHealthMonitor:
             data=alert_data,
             trace_id=self._monitor_trace_id,
         )
-        self.logger.warning(f"服务告警: {result.service_name} - {result.error_message}")
+        self.logger.warning("服务告警: %s - %s", result.service_name, result.error_message)
 
     def _update_monitor_metrics(self, results: list[HealthCheckResult]):
         """更新监控指标
@@ -629,7 +629,7 @@ class ServiceHealthMonitor:
 
         """
         self._custom_recovery_actions[service_name] = recovery_func
-        self.logger.info(f"为服务 {service_name} 注册了自定义恢复动作")
+        self.logger.info("为服务 %s 注册了自定义恢复动作", service_name)
 
     def get_health_summary(self) -> dict[str, Any]:
         """获取健康状态摘要

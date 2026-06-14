@@ -117,7 +117,7 @@ class TushareExplorer:
                 self.pro = ts.pro_api()
                 logger.info("Successfully connected to Tushare API.")
             except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
-                logger.error(f"Failed to connect to Tushare API: {e}")
+                logger.error("Failed to connect to Tushare API: %s", e)
                 raise
 
     def discover_all_apis(self):
@@ -140,9 +140,9 @@ class TushareExplorer:
                 if not name.startswith("_") and callable(getattr(self.pro, name))
             ]
             self.all_apis = sorted(api_list)
-            logger.info(f"Successfully discovered {len(self.all_apis)} APIs.")
+            logger.info("Successfully discovered %s APIs.", len(self.all_apis))
         except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to discover APIs: {e}")
+            logger.error("Failed to discover APIs: %s", e)
 
     def get_official_fields(self, api_name):
         """Get the official field list of the specified API"""
@@ -154,7 +154,7 @@ class TushareExplorer:
             ].tolist()
             return fields
         except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
-            logger.warning(f"Failed to get official fields for API '{api_name}': {e}")
+            logger.warning("Failed to get official fields for API '%s': %s", api_name, e)
             return []
 
     def explore_api(self, api_name, **kwargs):
@@ -163,7 +163,7 @@ class TushareExplorer:
         if not self.pro:
             return None
 
-        logger.info(f"Exploring API: {api_name}...")
+        logger.info("Exploring API: %s...", api_name)
         try:
             # Get the API function object
             api_func = getattr(self.pro, api_name)
@@ -177,17 +177,17 @@ class TushareExplorer:
             time.sleep(0.5)  # To avoid exceeding the frequency limit
 
             if df is None or df.empty:
-                logger.warning(f"API '{api_name}' returned empty result.")
+                logger.warning("API '%s' returned empty result.", api_name)
                 return {"fields": [], "error": "Empty result"}
 
             # Record exploration results
             fields = df.columns.tolist()
-            logger.info(f"API '{api_name}' returned {len(fields)} fields: {fields}")
+            logger.info("API '%s' returned %s fields: %s", api_name, len(fields), fields)
             return {"fields": fields, "error": None}
 
         except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
             error_message = str(e)
-            logger.error(f"Error exploring API '{api_name}': {error_message}")
+            logger.error("Error exploring API '%s': %s", api_name, error_message)
 
             # Check for permission errors
             if "permission" in error_message.lower():
@@ -309,7 +309,7 @@ class TushareExplorer:
             self.output_dir,
             f"tushare_api_exploration_report_{datetime.now():%Y%m%d%H%M%S}.md",
         )
-        logger.info(f"Generating exploration report: {report_path}")
+        logger.info("Generating exploration report: %s", report_path)
 
         report_content = []
         report_content.append("# Tushare API Exploration Report")

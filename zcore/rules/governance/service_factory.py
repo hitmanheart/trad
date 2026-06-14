@@ -101,7 +101,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             # 如果审计日志失败，只记录到本地日志
-            self._logger.warning(f"审计日志记录失败: {e}")
+            self._logger.warning("审计日志记录失败: %s", e)
 
     def _create_instance(
         self,
@@ -146,9 +146,9 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
                 )
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 # 如果审计日志失败，只记录到本地日志
-                self._logger.warning(f"审计日志记录失败: {e}")
+                self._logger.warning("审计日志记录失败: %s", e)
 
-            self._logger.info(f"服务 {service_name} 创建成功")
+            self._logger.info("服务 %s 创建成功", service_name)
             return service
 
         except RULE_SERVICE_FACTORY_RECOVERABLE_EXCEPTIONS as e:
@@ -174,9 +174,9 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
                 AttributeError,
             ) as log_error:
                 # 如果审计日志失败，只记录到本地日志
-                self._logger.warning(f"审计日志记录失败: {log_error}")
+                self._logger.warning("审计日志记录失败: %s", log_error)
 
-            self._logger.error(f"创建服务 {service_name} 失败: {e}")
+            self._logger.error("创建服务 %s 失败: %s", service_name, e)
             raise
 
     def create_service(
@@ -216,7 +216,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             try:
                 self.registry.register_service(service_name, service, singleton=True)
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self._logger.warning(f"服务注册失败: {e}")
+                self._logger.warning("服务注册失败: %s", e)
 
         return service  # type: ignore
 
@@ -267,7 +267,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             try:
                 self.registry.register_service(service_name, service, singleton=True)
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self._logger.warning(f"服务注册失败: {e}")
+                self._logger.warning("服务注册失败: %s", e)
 
     def unregister_service(self, service_name: str) -> bool:
         """注销服务
@@ -283,7 +283,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
             self.registry.unregister_service(service_name)
             return True
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"服务注销失败: {e}")
+            self._logger.warning("服务注销失败: %s", e)
             return False
         return False
 
@@ -331,7 +331,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         try:
             return self.registry.get_service(service_name)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"获取服务失败: {e}")
+            self._logger.warning("获取服务失败: %s", e)
         return None
 
     def list_services(self) -> list[str]:
@@ -343,7 +343,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         try:
             return self.registry.get_registered_services()
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"列出服务失败: {e}")
+            self._logger.warning("列出服务失败: %s", e)
         return []
 
     def get_health_summary(self) -> dict[str, Any]:
@@ -354,7 +354,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         try:
             return self.registry.health_check()
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"获取健康摘要失败: {e}")
+            self._logger.warning("获取健康摘要失败: %s", e)
         return {}
 
     def perform_health_checks(self) -> dict[str, Any]:
@@ -365,7 +365,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         try:
             return self.registry.health_check()
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self._logger.warning(f"执行健康检查失败: {e}")
+            self._logger.warning("执行健康检查失败: %s", e)
         return {}
 
     def _validate_type(self, cls: type[ServiceGovernanceBase]) -> None:

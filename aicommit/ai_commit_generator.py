@@ -81,9 +81,9 @@ class AICommitGenerator:
             if config_file.exists():
                 self.ai_assistant = GPTAssistant(str(config_file))
             else:
-                self.logger.warning(f"AI配置文件不存在: {config_file}")
+                self.logger.warning("AI配置文件不存在: %s", config_file)
         except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"初始化AI助手失败: {e}")
+            self.logger.error("初始化AI助手失败: %s", e)
 
     def _load_prompt_config(self):
         """加载提示模板配置"""
@@ -93,10 +93,10 @@ class AICommitGenerator:
                 with open(config_file, encoding="utf-8") as f:
                     self.prompt_config = json.load(f)
             else:
-                self.logger.warning(f"提示配置文件不存在: {config_file}")
+                self.logger.warning("提示配置文件不存在: %s", config_file)
                 self.prompt_config = {}
         except (OSError, json.JSONDecodeError) as e:
-            self.logger.error(f"加载提示配置失败: {e}")
+            self.logger.error("加载提示配置失败: %s", e)
             self.prompt_config = {}
 
     def analyze_staged_changes(self) -> list[FileChange]:
@@ -134,7 +134,7 @@ class AICommitGenerator:
             return changes
 
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
-            self.logger.error(f"分析暂存区变更失败: {e}")
+            self.logger.error("分析暂存区变更失败: %s", e)
             return []
 
     def _get_file_stats(self, file_path: str) -> tuple[int, int, bool]:
@@ -238,7 +238,7 @@ class AICommitGenerator:
                 return response.strip()
 
         except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"AI类型检测失败: {e}")
+            self.logger.warning("AI类型检测失败: %s", e)
 
         return None
 
@@ -310,7 +310,7 @@ class AICommitGenerator:
                     return scope
 
         except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"AI scope检测失败: {e}")
+            self.logger.warning("AI scope检测失败: %s", e)
 
         return None
 
@@ -365,7 +365,7 @@ class AICommitGenerator:
             return self._generate_description_fallback(changes)
 
         except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"AI生成描述失败，使用备用方案: {e}")
+            self.logger.warning("AI生成描述失败，使用备用方案: %s", e)
             return self._generate_description_fallback(changes)
 
     def _build_change_summary(self, changes: list[FileChange]) -> str:
@@ -435,12 +435,12 @@ class AICommitGenerator:
             )
 
             message = commit_info.format_message()
-            self.logger.info(f"生成提交信息: {message}")
+            self.logger.info("生成提交信息: %s", message)
 
             return message
 
         except AI_COMMIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"生成提交信息失败: {e}")
+            self.logger.error("生成提交信息失败: %s", e)
             return None
 
 
@@ -452,9 +452,9 @@ def main():
     message = generator.generate_commit_message()
 
     if message:
-        print(f"生成的提交信息:\n{message}")
+        logging.getLogger(__name__).info("生成的提交信息:\n%s", message)
     else:
-        print("未能生成提交信息")
+        logging.getLogger(__name__).info("未能生成提交信息")
 
 
 if __name__ == "__main__":

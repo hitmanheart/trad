@@ -110,7 +110,7 @@ class SafeCommitExecutor:
             return []
 
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
-            self.logger.error(f"Failed to get staged files: {e}")
+            self.logger.error("Failed to get staged files: %s", e)
             return []
 
     def _check_file_encoding(self, files: list[str]) -> list[str]:
@@ -168,14 +168,14 @@ class SafeCommitExecutor:
                 )
 
                 if result.returncode != 0:
-                    self.logger.error(f"Failed to set Git config: {key}={value}")
+                    self.logger.error("Failed to set Git config: %s=%s", key, value)
                     return False
 
             self.logger.info("Git configuration setup completed")
             return True
 
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
-            self.logger.error(f"Failed to set Git configuration: {e}")
+            self.logger.error("Failed to set Git configuration: %s", e)
             return False
 
     def execute_commit(self, message: str, force: bool = False) -> dict[str, Any]:
@@ -230,7 +230,7 @@ class SafeCommitExecutor:
                 if hash_result.returncode == 0:
                     result["commit_hash"] = hash_result.stdout.strip()
 
-                self.logger.info(f"提交成功: {result['commit_hash']}")
+                self.logger.info("提交成功: %s", result["commit_hash"])
 
             else:
                 result["errors"].append(f"Git提交失败: {commit_result.stderr.strip()}")
@@ -329,13 +329,13 @@ class SafeCommitExecutor:
                 result["success"] = True
                 result["message"] = f"提交成功: {message}"
                 result["steps_completed"].append("Git提交执行")
-                self.logger.info(f"Python原生安全提交成功: {message}")
+                self.logger.info("Python原生安全提交成功: %s", message)
             else:
                 result["errors"].extend(commit_result["errors"])
 
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
             result["errors"].append(f"Python原生提交执行失败: {e}")
-            self.logger.error(f"Python原生提交执行失败: {e}")
+            self.logger.error("Python原生提交执行失败: %s", e)
 
         return result
 
@@ -365,7 +365,7 @@ class SafeCommitExecutor:
 
                 if cmd_result.returncode == 0:
                     result["configs_set"].append(f"{config_key}={config_value}")
-                    self.logger.debug(f"Git配置设置成功: {config_key}={config_value}")
+                    self.logger.debug("Git配置设置成功: %s=%s", config_key, config_value)
                 else:
                     error_msg = (
                         f"设置Git配置失败: {config_key}={config_value}, "
@@ -510,15 +510,15 @@ class SafeCommitExecutor:
                 except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
                     pass  # 获取哈希失败不影响提交成功
 
-                self.logger.info(f"Git提交成功: {safe_message}")
+                self.logger.info("Git提交成功: %s", safe_message)
             else:
                 error_output = commit_result.stderr.strip()
                 result["errors"].append(f"Git提交失败: {error_output}")
-                self.logger.error(f"Git提交失败: {error_output}")
+                self.logger.error("Git提交失败: %s", error_output)
 
         except (OSError, subprocess.SubprocessError, UnicodeError) as e:
             result["errors"].append(f"执行Git提交时出错: {e}")
-            self.logger.error(f"执行Git提交时出错: {e}")
+            self.logger.error("执行Git提交时出错: %s", e)
 
         return result
 
@@ -597,13 +597,17 @@ def main():
 
     # 检查前提条件
     prereq = executor.check_prerequisites()
-    print("前提条件检查:")
-    print(json.dumps(prereq, indent=2, ensure_ascii=False))
+    logging.getLogger(__name__).info(
+        "前提条件检查:\n%s",
+        json.dumps(prereq, indent=2, ensure_ascii=False),
+    )
 
     # 验证暂存区内容
     validation = executor.validate_staged_content()
-    print("\n暂存区内容验证:")
-    print(json.dumps(validation, indent=2, ensure_ascii=False))
+    logging.getLogger(__name__).info(
+        "暂存区内容验证:\n%s",
+        json.dumps(validation, indent=2, ensure_ascii=False),
+    )
 
 
 if __name__ == "__main__":

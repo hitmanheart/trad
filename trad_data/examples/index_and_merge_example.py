@@ -25,7 +25,7 @@ try:
     from trad_data.scripts.analyze_and_merge_stock_files import StockFileAnalyzer
     from zinfra.persistence.unified_data_manager import UnifiedDataManager as DataManager
 except ImportError as e:
-    logger.error(f"导入模块失败: {e}")
+    logger.error("导入模块失败: %s", e)
     exit(1)
 
 
@@ -44,16 +44,16 @@ def demonstrate_index_features():
         symbol_to_check = "000001"
         file_info = global_index_manager.get_file_info("stock", symbol_to_check, "daily")
         if file_info:
-            logger.info(f"股票 {symbol_to_check} 的文件信息: {file_info}")
+            logger.info("股票 %s 的文件信息: %s", symbol_to_check, file_info)
         else:
-            logger.warning(f"未找到股票 {symbol_to_check} 的文件信息")
+            logger.warning("未找到股票 %s 的文件信息", symbol_to_check)
 
         # 获取所有股票代码
         logger.info("3. 获取所有股票代码")
         all_symbols = global_index_manager.get_all_symbols("stock", "daily")
         if all_symbols:
-            logger.info(f"共有 {len(all_symbols)} 只股票的索引信息")
-            logger.info(f"前10只股票代码: {all_symbols[:10]}")
+            logger.info("共有 %s 只股票的索引信息", len(all_symbols))
+            logger.info("前10只股票代码: %s", all_symbols[:10])
         else:
             logger.warning("未找到任何股票的索引信息")
 
@@ -63,10 +63,10 @@ def demonstrate_index_features():
         if consistency_result["is_consistent"]:
             logger.info("索引文件与实际文件一致")
         else:
-            logger.warning(f"索引文件与实际文件不一致: {consistency_result['issues']}")
+            logger.warning("索引文件与实际文件不一致: %s", consistency_result["issues"])
 
     except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
-        logger.error(f"演示索引管理器功能时出错: {e}", exc_info=True)
+        logger.error("演示索引管理器功能时出错: %s", e, exc_info=True)
 
 
 def demonstrate_file_analysis_and_merge():
@@ -83,13 +83,13 @@ def demonstrate_file_analysis_and_merge():
 
         # 统计分析结果
         multiple_files_count = sum(1 for r in analysis_results if r["file_count"] > 1)
-        logger.info(f"分析完成，发现 {multiple_files_count} 只股票有多个数据文件需要合并。")
+        logger.info("分析完成，发现 %s 只股票有多个数据文件需要合并。", multiple_files_count)
 
         # 如果有需要合并的文件，则进行合并
         if multiple_files_count > 0:
             # 获取需要合并的股票代码
             symbols_to_merge = [r["symbol"] for r in analysis_results if r["file_count"] > 1]
-            logger.info(f"需要合并的股票 (前5个): {symbols_to_merge[:5]}")
+            logger.info("需要合并的股票 (前5个): %s", symbols_to_merge[:5])
 
             # 批量合并文件
             analyzer.batch_merge_files(symbols_to_merge)
@@ -103,7 +103,7 @@ def demonstrate_file_analysis_and_merge():
             logger.info("所有股票都只有一个数据文件，无需合并")
 
     except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
-        logger.error(f"演示文件分析和合并功能时出错: {e}", exc_info=True)
+        logger.error("演示文件分析和合并功能时出错: %s", e, exc_info=True)
 
 
 def demonstrate_data_manager_integration():
@@ -119,10 +119,10 @@ def demonstrate_data_manager_integration():
         symbol_to_load = "000001"
         stock_data = dm.load_stock_data(symbol_to_load, freq="daily")
         if stock_data is not None and not stock_data.empty:
-            logger.info(f"成功加载股票 {symbol_to_load} 的数据，共{len(stock_data)}条记录")
-            logger.info(f"数据日期范围: {stock_data.index.min()} 至 {stock_data.index.max()}")
+            logger.info("成功加载股票 %s 的数据，共%s条记录", symbol_to_load, len(stock_data))
+            logger.info("数据日期范围: %s 至 %s", stock_data.index.min(), stock_data.index.max())
         else:
-            logger.warning(f"未找到或无法加载股票 {symbol_to_load} 的数据")
+            logger.warning("未找到或无法加载股票 %s 的数据", symbol_to_load)
 
         # 保存数据（应该会自动更新索引）
         logger.info("2. 保存数据并自动更新索引")
@@ -134,19 +134,19 @@ def demonstrate_data_manager_integration():
             # 保存
             symbol_to_save = "_TEST_SAVE_001"
             dm.save_data(test_subset, symbol_to_save, data_type="stock", freq="daily")
-            logger.info(f"已为股票 {symbol_to_save} 保存演示数据")
+            logger.info("已为股票 %s 保存演示数据", symbol_to_save)
 
             # 验证索引是否已更新
             new_info = global_index_manager.get_file_info("stock", symbol_to_save, "daily")
             if new_info:
-                logger.info(f"测试股票 {symbol_to_save} 的索引已自动更新: {new_info}")
+                logger.info("测试股票 %s 的索引已自动更新: %s", symbol_to_save, new_info)
             else:
-                logger.warning(f"测试股票 {symbol_to_save} 的索引未自动更新")
+                logger.warning("测试股票 %s 的索引未自动更新", symbol_to_save)
         else:
             logger.warning("没有可用于保存演示的数据")
 
     except INDEX_MERGE_EXAMPLE_RECOVERABLE_EXCEPTIONS as e:
-        logger.error(f"演示数据管理器与索引功能集成时出错: {e}", exc_info=True)
+        logger.error("演示数据管理器与索引功能集成时出错: %s", e, exc_info=True)
 
 
 def main():

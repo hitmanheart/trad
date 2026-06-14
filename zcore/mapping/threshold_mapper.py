@@ -71,14 +71,16 @@ class ThresholdMapper:
             thresholds = self._apply_constraints(thresholds, strategy_config)
 
             logger.info(
-                f"成功映射环境指标到阈值, 策略: {strategy}, "
-                f"输入指标数: {len(env_indicators)}, 输出阈值数: {len(thresholds)}",
+                "成功映射环境指标到阈值, 策略: %s, 输入指标数: %s, 输出阈值数: %s",
+                strategy,
+                len(env_indicators),
+                len(thresholds),
             )
 
             return thresholds
 
         except (MappingNotFoundError, MappingError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"映射环境指标到阈值失败: {e}")
+            logger.error("映射环境指标到阈值失败: %s", e)
             raise MappingError(f"映射环境指标到阈值失败: {e}", source=strategy) from e
 
     def _apply_mapping_rule(
@@ -132,7 +134,7 @@ class ThresholdMapper:
             if indicator in env_indicators:
                 result += coeff * env_indicators[indicator]
             else:
-                logger.warning(f"环境指标 {indicator} 不存在, 跳过")
+                logger.warning("环境指标 %s 不存在, 跳过", indicator)
 
         return result
 
@@ -164,7 +166,7 @@ class ThresholdMapper:
             if indicator in env_indicators:
                 result += coefficient * (env_indicators[indicator] ** power)
             else:
-                logger.warning(f"环境指标 {indicator} 不存在, 跳过项")
+                logger.warning("环境指标 %s 不存在, 跳过项", indicator)
 
         return result
 
@@ -188,7 +190,7 @@ class ThresholdMapper:
         default_value = rule.get("default", 0.0)
 
         if indicator not in env_indicators:
-            logger.warning(f"环境指标 {indicator} 不存在, 使用默认值")
+            logger.warning("环境指标 %s 不存在, 使用默认值", indicator)
             return default_value
 
         value = env_indicators[indicator]
@@ -231,7 +233,7 @@ class ThresholdMapper:
         target_range = rule.get("target_range", [0.0, 1.0])
 
         if indicator not in env_indicators:
-            logger.warning(f"环境指标 {indicator} 不存在, 使用默认值")
+            logger.warning("环境指标 %s 不存在, 使用默认值", indicator)
             return rule.get("default", 0.0)
 
         # 获取或创建缩放器
@@ -252,7 +254,7 @@ class ThresholdMapper:
 
         # 如果缩放器未拟合, 需要先拟合
         if not hasattr(scaler, "scale_") or scaler.scale_ is None:
-            logger.warning(f"缩放器 {scaler_key} 未拟合, 使用单个值进行拟合")
+            logger.warning("缩放器 %s 未拟合, 使用单个值进行拟合", scaler_key)
             # 使用当前值和一些假设的范围进行拟合
             sample_data = np.array([[value * 0.5], [value], [value * 1.5]])
             scaler.fit(sample_data)
@@ -404,7 +406,7 @@ class ThresholdMapper:
         scaler.fit(values)
 
         self._scalers[scaler_key] = scaler
-        logger.info(f"成功拟合缩放器: {scaler_key}")
+        logger.info("成功拟合缩放器: %s", scaler_key)
 
     def get_supported_strategies(self) -> list[str]:
         """获取支持的策略列表

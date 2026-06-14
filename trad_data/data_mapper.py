@@ -83,7 +83,7 @@ class DataSourceMapper:
             with exception_context("generic_operation", "data_module", "default") as ctx:
                 ctx["operation_detail"] = "akshare_field_mapping"
                 df = df.rename(columns=self.akshare_mapping)
-                logger.info(f"Mapped akshare fields. Columns after mapping: {list(df.columns)}")
+                logger.info("Mapped akshare fields. Columns after mapping: %s", list(df.columns))
                 if "date" not in df.columns:
                     logger.error("'date' column not found after initial mapping")
                     date_columns = [
@@ -95,11 +95,11 @@ class DataSourceMapper:
                         )
                     ]
                     for col in date_columns:
-                        logger.info(f"Found potential date column: {col}")
+                        logger.info("Found potential date column: %s", col)
                         try:
                             pd.to_datetime(df[col])
                             df = df.rename(columns={col: "date"})
-                            logger.info(f"Successfully renamed '{col}' to 'date'")
+                            logger.info("Successfully renamed '%s' to 'date'", col)
                             break
                         except (TypeError, ValueError, AttributeError):
                             continue
@@ -108,7 +108,7 @@ class DataSourceMapper:
                         df["date"] = pd.to_datetime(df["date"])
                 return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping akshare fields: {e}")
+            logger.error("Error mapping akshare fields: %s", e)
             return df
 
     def map_tushare_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -118,10 +118,10 @@ class DataSourceMapper:
         """
         try:
             df = df.rename(columns=self.tushare_mapping)
-            logger.info(f"Mapped tushare fields. Columns after mapping: {list(df.columns)}")
+            logger.info("Mapped tushare fields. Columns after mapping: %s", list(df.columns))
             return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping tushare fields: {e}")
+            logger.error("Error mapping tushare fields: %s", e)
             return df
 
     def map_baostock_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -131,10 +131,10 @@ class DataSourceMapper:
         """
         try:
             df = df.rename(columns=self.baostock_mapping)
-            logger.info(f"Mapped baostock fields. Columns after mapping: {list(df.columns)}")
+            logger.info("Mapped baostock fields. Columns after mapping: %s", list(df.columns))
             return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping baostock fields: {e}")
+            logger.error("Error mapping baostock fields: %s", e)
             return df
 
     def map_general_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
@@ -149,7 +149,7 @@ class DataSourceMapper:
             return self.map_tushare_fields(df)
         if source == "baostock":
             return self.map_baostock_fields(df)
-        logger.warning(f"Unsupported data source for mapping: {source}")
+        logger.warning("Unsupported data source for mapping: %s", source)
         return df
 
     def map_akshare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -170,7 +170,7 @@ class DataSourceMapper:
                 df["date"] = pd.to_datetime(df["date"])
             return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping akshare index fields: {e}")
+            logger.error("Error mapping akshare index fields: %s", e)
             return df
 
     def map_tushare_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -191,7 +191,7 @@ class DataSourceMapper:
                 df["date"] = pd.to_datetime(df["date"])
             return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping tushare index fields: {e}")
+            logger.error("Error mapping tushare index fields: %s", e)
             return df
 
     def map_baostock_index_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -212,7 +212,7 @@ class DataSourceMapper:
                 df["date"] = pd.to_datetime(df["date"])
             return df
         except (TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping baostock index fields: {e}")
+            logger.error("Error mapping baostock index fields: %s", e)
             return df
 
     def map_tushare_financial_fields(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -230,5 +230,5 @@ class DataSourceMapper:
                     df["end_date"] = pd.to_datetime(df["end_date"])
             return df
         except (ImportError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Error mapping tushare financial fields: {e}")
+            logger.error("Error mapping tushare financial fields: %s", e)
             return df

@@ -60,26 +60,32 @@ class MarketStateMapper:
             # 查找映射
             if state_key in market_mapping:
                 mapped_state = market_mapping[state_key]
-                logger.debug(f"市场状态映射: {state_key} -> {mapped_state} (市场: {market})")
+                logger.debug("市场状态映射: %s -> %s (市场: %s)", state_key, mapped_state, market)
                 return mapped_state
 
             # 尝试模糊匹配
             fuzzy_match = self._fuzzy_match_state(state_key, market_mapping)
             if fuzzy_match:
                 logger.warning(
-                    f"使用模糊匹配映射市场状态: {state_key} -> {fuzzy_match} (市场: {market})",
+                    "使用模糊匹配映射市场状态: %s -> %s (市场: %s)",
+                    state_key,
+                    fuzzy_match,
+                    market,
                 )
                 return fuzzy_match
 
             # 找不到映射, 返回默认状态
             default_state = self._market_config[market].get("default_state", "未知")
             logger.warning(
-                f"未找到市场状态映射: {state_key}, 使用默认状态: {default_state} (市场: {market})",
+                "未找到市场状态映射: %s, 使用默认状态: %s (市场: %s)",
+                state_key,
+                default_state,
+                market,
             )
             return default_state
 
         except (MappingNotFoundError, KeyError, AttributeError, TypeError, ValueError) as e:
-            logger.error(f"映射市场状态失败: {e}")
+            logger.error("映射市场状态失败: %s", e)
             raise MappingError(f"映射市场状态失败: {e}", source=market) from e
 
     def _extract_state_from_dict(self, state_dict: dict[str, Any]) -> str:
@@ -146,7 +152,7 @@ class MarketStateMapper:
                 # 在映射中查找对应的标准状态
                 for key, value in mapping.items():
                     if standard_state in value:
-                        logger.debug(f"Found mapping for key {key}: {value}")
+                        logger.debug("Found mapping for key %s: %s", key, value)
                         return value
 
         return None
@@ -182,7 +188,10 @@ class MarketStateMapper:
 
                 if start_time <= current_time <= end_time:
                     logger.debug(
-                        f"时间 {current_time} 映射到交易时段: {session_name} (市场: {market})",
+                        "时间 %s 映射到交易时段: %s (市场: %s)",
+                        current_time,
+                        session_name,
+                        market,
                     )
                     return session_name
 
@@ -190,7 +199,7 @@ class MarketStateMapper:
             return "CLOSED"
 
         except (MappingNotFoundError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"映射交易时段失败: {e}")
+            logger.error("映射交易时段失败: %s", e)
             return "未知时段"
 
     def is_trading_time(self, current_time: datetime | time | str, market: str = "A股") -> bool:
@@ -285,5 +294,5 @@ class MarketStateMapper:
             return to_state in transitions[from_state]
 
         except (MappingNotFoundError, KeyError, TypeError, ValueError) as e:
-            logger.warning(f"检查状态转换失败: {e}")
+            logger.warning("检查状态转换失败: %s", e)
             return True  # 默认允许转换

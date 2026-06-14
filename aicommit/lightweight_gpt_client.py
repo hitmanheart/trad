@@ -89,13 +89,13 @@ class LightweightGPTClient:
                     return self._clean_commit_message(commit_message)
 
                 except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
-                    self.logger.warning(f"Attempt {attempt + 1} failed: {e}")
+                    self.logger.warning("Attempt %s failed: %s", attempt + 1, e)
                     if attempt == self.max_retries - 1:
                         raise
                     time.sleep(2**attempt)  # Exponential backoff
 
         except GPT_CLIENT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"Failed to generate AI commit message: {e}")
+            self.logger.error("Failed to generate AI commit message: %s", e)
             return self._fallback_commit_message(diff_content)
 
     def _build_commit_prompt(self, diff_content: str, context: str | None = None) -> str:

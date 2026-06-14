@@ -59,7 +59,7 @@ class TribeManager(UnifiedBaseManager):
         ] = defaultdict(dict)
         self._cache_timestamp: datetime | None = None
 
-        self.logger.info(f"部落管理器初始化完成: {self._name}")
+        self.logger.info("部落管理器初始化完成: %s", self._name)
 
     def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
         """配置更新回调
@@ -70,7 +70,7 @@ class TribeManager(UnifiedBaseManager):
             config_updates: 更新的配置项
 
         """
-        self.logger.info(f"部落管理器配置已更新: {config_updates}")
+        self.logger.info("部落管理器配置已更新: %s", config_updates)
 
         # 清除性能缓存，强制重新计算
         if any(key.startswith("performance") for key in config_updates):
@@ -161,7 +161,7 @@ class TribeManager(UnifiedBaseManager):
             # 检查是否已存在相同的环境特定部落
             existing_tribe_id = self._environment_tribes.get((trader_type, env_tag))
             if existing_tribe_id and existing_tribe_id in self._tribes:
-                self.logger.info(f"环境特定部落已存在: {existing_tribe_id}")
+                self.logger.info("环境特定部落已存在: %s", existing_tribe_id)
                 return existing_tribe_id
 
             # 创建部落信息
@@ -195,12 +195,15 @@ class TribeManager(UnifiedBaseManager):
             }
 
             self.logger.info(
-                f"创建环境特定部落成功: {tribe_id} ({trader_type.value} -> {env_tag.value})",
+                "创建环境特定部落成功: %s (%s -> %s)",
+                tribe_id,
+                trader_type.value,
+                env_tag.value,
             )
             return tribe_id
 
         except TRIBE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"创建环境特定部落失败: {e}")
+            self.logger.error("创建环境特定部落失败: %s", e)
             raise
 
     def get_tribe_performance_by_environment(
@@ -284,12 +287,14 @@ class TribeManager(UnifiedBaseManager):
             self._cache_timestamp = datetime.now()
 
             self.logger.info(
-                f"获取部落环境性能完成: {trader_type.value} ({len(env_performance)} 个环境)",
+                "获取部落环境性能完成: %s (%s 个环境)",
+                trader_type.value,
+                len(env_performance),
             )
             return env_performance
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取部落环境性能失败: {e}")
+            self.logger.error("获取部落环境性能失败: %s", e)
             return {}
 
     def update_tribe_fitness_performance(
@@ -313,11 +318,11 @@ class TribeManager(UnifiedBaseManager):
         """
         try:
             if tribe_id not in self._tribes:
-                self.logger.warning(f"部落不存在: {tribe_id}")
+                self.logger.warning("部落不存在: %s", tribe_id)
                 return False
 
             if not fitness_scores:
-                self.logger.warning(f"适应度分数为空: {tribe_id}")
+                self.logger.warning("适应度分数为空: %s", tribe_id)
                 return False
 
             # 计算基础性能指标
@@ -354,13 +359,15 @@ class TribeManager(UnifiedBaseManager):
             self._invalidate_performance_cache()
 
             self.logger.debug(
-                f"更新部落性能成功: {tribe_id} (代数: {generation}, "
-                f"最佳适应度: {best_fitness:.4f})",
+                "更新部落性能成功: %s (代数: %s, 最佳适应度: %.4f)",
+                tribe_id,
+                generation,
+                best_fitness,
             )
             return True
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"更新部落性能失败: {e}")
+            self.logger.error("更新部落性能失败: %s", e)
             return False
 
     def list_tribes_by_trader_type(self, trader_type: TraderType) -> list[str]:
@@ -440,7 +447,7 @@ class TribeManager(UnifiedBaseManager):
             return "bottom_20%"
 
         except (RuntimeError, TypeError, ValueError, KeyError, ZeroDivisionError) as e:
-            self.logger.error(f"计算性能排名失败: {e}")
+            self.logger.error("计算性能排名失败: %s", e)
             return "unknown"
 
     def _calculate_stability_score(self, fitness_history: list[dict[str, Any]]) -> float:
@@ -468,7 +475,7 @@ class TribeManager(UnifiedBaseManager):
             return min(1.0, stability_score)
 
         except (TypeError, ValueError, KeyError, ZeroDivisionError) as e:
-            self.logger.error(f"计算稳定性分数失败: {e}")
+            self.logger.error("计算稳定性分数失败: %s", e)
             return 0.0
 
     def create_environment_tribe(
@@ -491,7 +498,7 @@ class TribeManager(UnifiedBaseManager):
             env_key = (trader_type, environment)
             if env_key in self._environment_tribes:
                 existing_tribe_id = self._environment_tribes[env_key]
-                self.logger.info(f"环境部落已存在: {existing_tribe_id}")
+                self.logger.info("环境部落已存在: %s", existing_tribe_id)
                 return existing_tribe_id
 
             # 生成新的部落ID
@@ -524,11 +531,11 @@ class TribeManager(UnifiedBaseManager):
                 "last_updated": datetime.now(),
             }
 
-            self.logger.info(f"成功创建环境部落: {tribe_id}")
+            self.logger.info("成功创建环境部落: %s", tribe_id)
             return tribe_id
 
         except TRIBE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"创建环境部落失败: {e}")
+            self.logger.error("创建环境部落失败: %s", e)
             raise
 
     def get_environment_performance(
@@ -570,7 +577,7 @@ class TribeManager(UnifiedBaseManager):
             return env_performance
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取环境性能失败: {e}")
+            self.logger.error("获取环境性能失败: %s", e)
             return {}
 
     def register_tribe_strategy(self, tribe_id: str, strategy: Any) -> bool:
@@ -586,7 +593,7 @@ class TribeManager(UnifiedBaseManager):
         """
         try:
             if tribe_id not in self._tribes:
-                self.logger.error(f"部落不存在: {tribe_id}")
+                self.logger.error("部落不存在: %s", tribe_id)
                 return False
 
             # 添加策略到部落
@@ -596,11 +603,11 @@ class TribeManager(UnifiedBaseManager):
             self._tribes[tribe_id]["strategy_count"] = len(self._tribe_strategies[tribe_id])
             self._tribes[tribe_id]["last_strategy_update"] = datetime.now()
 
-            self.logger.info(f"成功为部落 {tribe_id} 注册策略")
+            self.logger.info("成功为部落 %s 注册策略", tribe_id)
             return True
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"注册部落策略失败: {e}")
+            self.logger.error("注册部落策略失败: %s", e)
             return False
 
     def update_tribe_performance(
@@ -622,7 +629,7 @@ class TribeManager(UnifiedBaseManager):
         """
         try:
             if tribe_id not in self._tribes:
-                self.logger.error(f"部落不存在: {tribe_id}")
+                self.logger.error("部落不存在: %s", tribe_id)
                 return False
 
             # 更新性能数据
@@ -660,11 +667,11 @@ class TribeManager(UnifiedBaseManager):
             # 清除相关缓存
             self._env_performance_cache.clear()
 
-            self.logger.info(f"部落性能已更新: {tribe_id}")
+            self.logger.info("部落性能已更新: %s", tribe_id)
             return True
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"更新部落性能失败: {tribe_id}, 错误: {e}")
+            self.logger.error("更新部落性能失败: %s, 错误: %s", tribe_id, e)
             return False
 
     def get_tribe_info(self, tribe_id: str) -> dict[str, Any] | None:
@@ -691,7 +698,7 @@ class TribeManager(UnifiedBaseManager):
             return tribe_info
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取部落信息失败: {e}")
+            self.logger.error("获取部落信息失败: %s", e)
             return None
 
     def list_tribes_by_type(self, trader_type: TraderType) -> list[str]:
@@ -714,7 +721,7 @@ class TribeManager(UnifiedBaseManager):
             return matching_tribe_ids
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"按类型列出部落失败: {e}")
+            self.logger.error("按类型列出部落失败: %s", e)
             return []
 
     def get_best_performing_tribe(
@@ -764,7 +771,7 @@ class TribeManager(UnifiedBaseManager):
             }
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取最佳部落失败: {e}")
+            self.logger.error("获取最佳部落失败: %s", e)
             return None
 
     def _is_cache_valid(self) -> bool:

@@ -35,11 +35,15 @@ class StockDataFetcher:
         for attempt in range(self.max_attempts):
             try:
                 logger.info(
-                    f"Fetching daily stock data for {ts_code} "
-                    f"from Tushare... (Attempt {attempt + 1}/{self.max_attempts})",
+                    "Fetching daily stock data for %s from Tushare... (Attempt %s/%s)",
+                    ts_code,
+                    attempt + 1,
+                    self.max_attempts,
                 )
                 logger.debug(
-                    f"Requesting data range: {start_date} to {end_date}",
+                    "Requesting data range: %s to %s",
+                    start_date,
+                    end_date,
                 )
 
                 self.rate_limiter()  # 频率控制
@@ -51,15 +55,18 @@ class StockDataFetcher:
 
                 if df.empty:
                     logger.warning(
-                        f"No daily stock data returned from Tushare "
-                        f"for {ts_code} in range {start_date}-{end_date}.",
+                        "No daily stock data returned from Tushare for %s in range %s-%s.",
+                        ts_code,
+                        start_date,
+                        end_date,
                     )
                     self.last_empty = True
                     return None
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of daily stock "
-                    f"data for {ts_code} from Tushare.",
+                    "Successfully fetched %s rows of daily stock data for %s from Tushare.",
+                    len(df),
+                    ts_code,
                 )
                 self.last_empty = False
                 return df
@@ -67,7 +74,9 @@ class StockDataFetcher:
             except Exception as e:
                 if not self._should_retry(attempt, str(e)):
                     logger.error(
-                        f"Failed to fetch daily stock data for {ts_code} from Tushare: {e}",
+                        "Failed to fetch daily stock data for %s from Tushare: %s",
+                        ts_code,
+                        e,
                     )
                     break
 
@@ -82,7 +91,7 @@ class StockDataFetcher:
         retryable_keywords = ["频率", "rate", "limit", "too many", "请求过于频繁",
                               "timed out", "timeout", "connectionerror", "connection reset"]
         if any(keyword in err_lower for keyword in retryable_keywords):
-            logger.warning(f"Retryable error detected, retrying... ({error_msg})")
+            logger.warning("Retryable error detected, retrying... (%s)", error_msg)
             return True
 
         return False
@@ -109,10 +118,11 @@ class FallbackDataHandler:
 
         if recent_df is not None and not recent_df.empty:
             logger.info(
-                f"Found recent data for {ts_code}, but original range was empty.",
+                "Found recent data for %s, but original range was empty.",
+                ts_code,
             )
             return True
-        logger.warning(f"No recent data available for {ts_code} either.")
+        logger.warning("No recent data available for %s either.", ts_code)
         return False
 
 
@@ -146,7 +156,7 @@ class DataProcessor:
 
         # Schema验证
         if not self.schema_validator.validate_standard_schema(df, "stock"):
-            logger.warning(f"TushareLoader: schema validation failed for {ts_code}")
+            logger.warning("TushareLoader: schema validation failed for %s", ts_code)
             return pd.DataFrame()
 
         return df

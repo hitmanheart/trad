@@ -113,10 +113,10 @@ class EvolutionDataAdapter:
             records.sort(key=lambda x: (x["generation"], -x["fitness"]))
             # 更新缓存
             self._update_cache(cache_key, records)
-            self.logger.debug(f"获取到{len(records)}条世代记录")
+            self.logger.debug("获取到%s条世代记录", len(records))
             return records
         except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
-            self.logger.error(f"获取世代记录失败: {e}")
+            self.logger.error("获取世代记录失败: %s", e)
             return []
 
     def get_tribe_kpis(self):
@@ -155,10 +155,10 @@ class EvolutionDataAdapter:
             kpis.sort(key=lambda x: x.get("avg_fitness", 0.0), reverse=True)
             # 更新缓存
             self._update_cache(cache_key, kpis)
-            self.logger.debug(f"获取到{len(kpis)}个部落KPI")
+            self.logger.debug("获取到%s个部落KPI", len(kpis))
             return kpis
         except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
-            self.logger.error(f"获取部落KPI失败: {e}")
+            self.logger.error("获取部落KPI失败: %s", e)
             return []
 
     def get_summary_stats(self):
@@ -250,7 +250,7 @@ class EvolutionDataAdapter:
             self.logger.debug("获取汇总统计完成")
             return stats
         except RECOVERABLE_EVOLUTION_READ_EXCEPTIONS as e:
-            self.logger.error(f"获取汇总统计失败: {e}")
+            self.logger.error("获取汇总统计失败: %s", e)
             return {
                 "total_generations": 0,
                 "active_tribes": [],

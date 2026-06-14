@@ -152,8 +152,11 @@ class TushareLoaderHeavyMixin:
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching {freq} stock data for {ts_code} "
-                    f"from Tushare... (Attempt {attempt + 1}/{max_attempts})",
+                    "Fetching %s stock data for %s from Tushare... (Attempt %s/%s)",
+                    freq,
+                    ts_code,
+                    attempt + 1,
+                    max_attempts,
                 )
                 self._wait_rate_limit()
                 df = ts.pro_bar(
@@ -164,7 +167,7 @@ class TushareLoaderHeavyMixin:
                 )
 
                 if df.empty:
-                    logger.warning(f"No {freq} stock data returned from Tushare for {ts_code}")
+                    logger.warning("No %s stock data returned from Tushare for %s", freq, ts_code)
                     return None
 
                 df = self.mapper.map_general_fields(df, "tushare")
@@ -175,19 +178,25 @@ class TushareLoaderHeavyMixin:
 
                 if not StandardDataFormat.validate_standard_schema(df, "stock"):
                     logger.warning(
-                        f"TushareLoader: schema validation failed for {ts_code} minute data",
+                        "TushareLoader: schema validation failed for %s minute data",
+                        ts_code,
                     )
                     return pd.DataFrame()
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of {freq} stock "
-                    f"data for {ts_code} from Tushare.",
+                    "Successfully fetched %s rows of %s stock data for %s from Tushare.",
+                    len(df),
+                    freq,
+                    ts_code,
                 )
                 return df
             except Exception as e:
                 if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
                     logger.error(
-                        f"Failed to fetch {freq} stock data for {ts_code} from Tushare: {e}",
+                        "Failed to fetch %s stock data for %s from Tushare: %s",
+                        freq,
+                        ts_code,
+                        e,
                     )
                     break
         return None
@@ -234,7 +243,7 @@ class TushareLoaderHeavyMixin:
         supported_types = FundDataProcessorFactory.get_supported_types()
         invalid_types = [dt for dt in data_types if dt not in supported_types]
         if invalid_types:
-            logger.warning(f"不支持的数据类型将被忽略: {invalid_types}")
+            logger.warning("不支持的数据类型将被忽略: %s", invalid_types)
             data_types = [dt for dt in data_types if dt in supported_types]
 
         if not data_types:
@@ -256,10 +265,10 @@ class TushareLoaderHeavyMixin:
                 )
                 result[data_type] = processor.process(start_date, end_date, **kwargs)
             except Exception as e:
-                logger.error(f"处理{data_type}数据时发生错误: {e}")
+                logger.error("处理%s数据时发生错误: %s", data_type, e)
                 result[data_type] = pd.DataFrame()
 
-        logger.info(f"资金数据获取完成，共获取{len(result)}种数据类型")
+        logger.info("资金数据获取完成，共获取%s种数据类型", len(result))
         return result
 
     def get_share_capital_data(
@@ -298,8 +307,9 @@ class TushareLoaderHeavyMixin:
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching daily basic data from Tushare... "
-                        f"(Attempt {attempt + 1}/{max_attempts})",
+                        "Fetching daily basic data from Tushare... (Attempt %s/%s)",
+                        attempt + 1,
+                        max_attempts,
                     )
                     self._wait_rate_limit()
 
@@ -347,8 +357,8 @@ class TushareLoaderHeavyMixin:
                         )
                         result["daily_basic"] = basic_df
                         logger.info(
-                            f"Successfully fetched {len(basic_df)} rows "
-                            f"of daily basic data from Tushare",
+                            "Successfully fetched %s rows of daily basic data from Tushare",
+                            len(basic_df),
                         )
                     else:
                         result["daily_basic"] = pd.DataFrame()
@@ -356,7 +366,7 @@ class TushareLoaderHeavyMixin:
                     break
                 except Exception as e:
                     if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
-                        logger.error(f"Failed to fetch daily basic data from Tushare: {e}")
+                        logger.error("Failed to fetch daily basic data from Tushare: %s", e)
                         result["daily_basic"] = pd.DataFrame()
                         break
 
@@ -365,8 +375,9 @@ class TushareLoaderHeavyMixin:
             for attempt in range(max_attempts):
                 try:
                     logger.info(
-                        f"Fetching share float data from Tushare... "
-                        f"(Attempt {attempt + 1}/{max_attempts})",
+                        "Fetching share float data from Tushare... (Attempt %s/%s)",
+                        attempt + 1,
+                        max_attempts,
                     )
                     self._wait_rate_limit()
 
@@ -407,8 +418,8 @@ class TushareLoaderHeavyMixin:
                         )
                         result["share_float"] = float_df
                         logger.info(
-                            f"Successfully fetched {len(float_df)} rows "
-                            f"of share float data from Tushare",
+                            "Successfully fetched %s rows of share float data from Tushare",
+                            len(float_df),
                         )
                     else:
                         result["share_float"] = pd.DataFrame()
@@ -416,7 +427,7 @@ class TushareLoaderHeavyMixin:
                     break
                 except Exception as e:
                     if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
-                        logger.error(f"Failed to fetch share float data from Tushare: {e}")
+                        logger.error("Failed to fetch share float data from Tushare: %s", e)
                         result["share_float"] = pd.DataFrame()
                         break
 
@@ -425,7 +436,8 @@ class TushareLoaderHeavyMixin:
             self._save_share_capital_data(result, symbols, start_date, end_date)
 
         logger.info(
-            f"Tushare share capital data fetch completed. Retrieved {len(result)} data types.",
+            "Tushare share capital data fetch completed. Retrieved %s data types.",
+            len(result),
         )
         return result
 
@@ -484,10 +496,10 @@ class TushareLoaderHeavyMixin:
 
                 # 保存CSV文件
                 df.to_csv(file_path, index=False, encoding="utf-8")
-                logger.info(f"Saved {data_type} data to {file_path} ({len(df)} rows)")
+                logger.info("Saved %s data to %s (%s rows)", data_type, file_path, len(df))
 
         except _RECOVERABLE_SAVE_EXCEPTIONS as e:
-            logger.error(f"Failed to save share capital data: {e}")
+            logger.error("Failed to save share capital data: %s", e)
             raise RuntimeError(
                 "Failed to save share capital data while save_to_file=True.",
             ) from e

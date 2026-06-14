@@ -156,9 +156,65 @@ def _communicate_parallel_process(
     started_at: float,
     result_sink: dict[str, dict[str, Any]],
     sink_lock: threading.Lock,
+    stdout_path: Path | None = None,
+    stderr_path: Path | None = None,
 ) -> None:
+    def _read_file_text(path: Path | None) -> str:
+        if path is None or not path.exists():
+            return ""
+        try:
+            return path.read_text(encoding="utf-8")
+        except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
+            return ""
+
+    def _drain_stream_to_file(*, stream: Any, path: Path, sink: list[str]) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w", encoding="utf-8", newline="") as fh:
+                while True:
+                    chunk = stream.readline()
+                    if chunk == "":
+                        break
+                    text = str(chunk)
+                    sink.append(text)
+                    fh.write(text)
+                    fh.flush()
+        except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
+            return
+        finally:
+            try:
+                stream.close()
+            except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS:
+                pass
+
     try:
-        stdout, stderr = proc.communicate()
+        if (
+            stdout_path is not None
+            and stderr_path is not None
+            and getattr(proc, "stdout", None) is not None
+            and getattr(proc, "stderr", None) is not None
+        ):
+            stdout_chunks: list[str] = []
+            stderr_chunks: list[str] = []
+            stdout_worker = threading.Thread(
+                target=_drain_stream_to_file,
+                kwargs={"stream": proc.stdout, "path": stdout_path, "sink": stdout_chunks},
+                daemon=True,
+            )
+            stderr_worker = threading.Thread(
+                target=_drain_stream_to_file,
+                kwargs={"stream": proc.stderr, "path": stderr_path, "sink": stderr_chunks},
+                daemon=True,
+            )
+            stdout_worker.start()
+            stderr_worker.start()
+            proc.wait()
+            stdout_worker.join()
+            stderr_worker.join()
+            stdout = "".join(stdout_chunks)
+            stderr = "".join(stderr_chunks)
+        else:
+            stdout, stderr = proc.communicate()
         payload = {
             "trader": str(trader),
             "command": list(command),
@@ -167,15 +223,26 @@ def _communicate_parallel_process(
             "stderr": str(stderr or ""),
             "wall_seconds": round(time.monotonic() - float(started_at), 3),
         }
+        if stdout_path is not None:
+            payload["stdout_path"] = str(stdout_path)
+        if stderr_path is not None:
+            payload["stderr_path"] = str(stderr_path)
     except RECOVERABLE_BATCH_RUNNER_EXCEPTIONS as exc:
         payload = {
             "trader": str(trader),
             "command": list(command),
             "returncode": int(getattr(proc, "returncode", -1) or -1),
-            "stdout": "",
+            "stdout": _read_file_text(stdout_path),
             "stderr": f"parallel_child_communicate_failed:{exc}",
             "wall_seconds": round(time.monotonic() - float(started_at), 3),
         }
+        existing_stderr = _read_file_text(stderr_path)
+        if existing_stderr:
+            payload["stderr"] = f"{existing_stderr}\nparallel_child_communicate_failed:{exc}"
+        if stdout_path is not None:
+            payload["stdout_path"] = str(stdout_path)
+        if stderr_path is not None:
+            payload["stderr_path"] = str(stderr_path)
     with sink_lock:
         result_sink[str(trader)] = payload
 
@@ -189,6 +256,8 @@ def run_trader_batches(
     ignore_pids: set[int] | None = None,
     trader_arg: str = "--trader-types",
     residual_process_prefix: str = "python tools/run_rl_training_from_schedule.py",
+    command_builder: Any = None,
+    logs_root: Path | None = None,
 ) -> dict[str, Any]:
     normalized_parallel = _normalize_max_parallel_traders(
         requested=int(max_parallel_traders),
@@ -225,7 +294,11 @@ def run_trader_batches(
         parallel_results: dict[str, dict[str, Any]] = {}
         parallel_results_lock = threading.Lock()
         for trader in wave_traders:
-            command = _replace_named_arg(base_command=base_command, flag_name=str(trader_arg), value=str(trader))
+            command = (
+                list(command_builder(str(trader), list(base_command)))
+                if callable(command_builder)
+                else _replace_named_arg(base_command=base_command, flag_name=str(trader_arg), value=str(trader))
+            )
             if normalized_parallel <= 1:
                 completed = subprocess.run(command, capture_output=True, text=True, check=False)
                 results_by_trader[str(trader)] = {
@@ -253,6 +326,8 @@ def run_trader_batches(
                 )
                 running = []
             else:
+                stdout_path = Path(logs_root) / f"{trader}.stdout.log" if logs_root is not None else None
+                stderr_path = Path(logs_root) / f"{trader}.stderr.log" if logs_root is not None else None
                 proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 worker = threading.Thread(
                     target=_communicate_parallel_process,
@@ -263,6 +338,8 @@ def run_trader_batches(
                         "started_at": time.monotonic(),
                         "result_sink": parallel_results,
                         "sink_lock": parallel_results_lock,
+                        "stdout_path": stdout_path,
+                        "stderr_path": stderr_path,
                     },
                     daemon=True,
                 )

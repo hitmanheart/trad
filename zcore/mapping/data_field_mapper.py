@@ -28,7 +28,7 @@ class DataFieldMapper:
         """
         self.config_manager = config_manager or MappingConfigManager()
         self._supported_sources = self.config_manager.get_supported_sources()
-        logger.info(f"数据字段映射器初始化完成, 支持数据: {', '.join(self._supported_sources)}")
+        logger.info("数据字段映射器初始化完成, 支持数据: %s", ", ".join(self._supported_sources))
 
     def map_fields(
         self,
@@ -65,14 +65,17 @@ class DataFieldMapper:
             mapped_df = self._standardize_date_fields(mapped_df, source)
 
             logger.info(
-                f"成功映射 {source} 字段, 映射类型: {mapping_type}, "
-                f"原始列数: {len(df.columns)}, 映射后列数: {len(mapped_df.columns)}",
+                "成功映射 %s 字段, 映射类型: %s, 原始列数: %s, 映射后列数: %s",
+                source,
+                mapping_type,
+                len(df.columns),
+                len(mapped_df.columns),
             )
 
             return mapped_df
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"映射 {source} 字段失败: {e}")
+            logger.error("映射 %s 字段失败: %s", source, e)
             raise MappingError(f"映射 {source} 字段失败: {e}", source=source) from e
 
     def _get_mapping_dict(self, source: str, mapping_type: str) -> dict[str, str]:
@@ -140,7 +143,7 @@ class DataFieldMapper:
             return df
 
         except (AttributeError, KeyError, TypeError, ValueError) as e:
-            logger.warning(f"标准化日期字段时出现警告: {e}")
+            logger.warning("标准化日期字段时出现警告: %s", e)
             return df
 
     def map_akshare_fields(self, df: pd.DataFrame) -> pd.DataFrame:

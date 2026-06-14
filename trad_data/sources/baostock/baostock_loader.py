@@ -32,13 +32,13 @@ class BaostockLoader(BaseDataLoader):
                 ctx["operation_detail"] = "initialization"
                 lg = bs.login()
                 if lg.error_code != "0":
-                    logger.error(f"Baostock login failed: {lg.error_msg}")
+                    logger.error("Baostock login failed: %s", lg.error_msg)
                     self.bs_connected = False
                 else:
                     logger.info("Baostock login successful")
                     self.bs_connected = True
         except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to initialize Baostock: {e}")
+            logger.error("Failed to initialize Baostock: %s", e)
             self.bs_connected = False
 
     def _ensure_baostock_connection(self) -> bool:
@@ -48,14 +48,14 @@ class BaostockLoader(BaseDataLoader):
             try:
                 lg = bs.login()
                 if lg.error_code != "0":
-                    logger.error(f"Baostock reconnection failed: {lg.error_msg}")
+                    logger.error("Baostock reconnection failed: %s", lg.error_msg)
                     self.bs_connected = False
                     return False
                 logger.info("Baostock reconnection successful")
                 self.bs_connected = True
                 return True
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"Failed to reconnect Baostock: {e}")
+                logger.error("Failed to reconnect Baostock: %s", e)
                 self.bs_connected = False
                 return False
         return True
@@ -130,7 +130,7 @@ class BaostockLoader(BaseDataLoader):
 
             if rs is None or rs.error_code != "0":
                 error_msg = rs.error_msg if rs else "Query returned None"
-                logger.error(f"Baostock query failed for {symbol}: {error_msg}")
+                logger.error("Baostock query failed for %s: %s", symbol, error_msg)
                 return None
 
             df = rs.get_data()
@@ -167,13 +167,13 @@ class BaostockLoader(BaseDataLoader):
 
             # 验证数据格式 - 现在应该通过，因为包含必需的date字段且为datetime类型
             if not StandardDataFormat.validate_standard_schema(df, "stock"):
-                logger.warning(f"BaostockLoader: schema validation failed for {symbol}")
+                logger.warning("BaostockLoader: schema validation failed for %s", symbol)
                 return pd.DataFrame()
 
             return df
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to load daily stock data for {symbol} from Baostock: {e}")
+            logger.error("Failed to load daily stock data for %s from Baostock: %s", symbol, e)
             return None
 
     def load_stock_minute(
@@ -267,7 +267,7 @@ class BaostockLoader(BaseDataLoader):
             rs = bs.query_stock_basic()
 
             if rs.error_code != "0":
-                logger.error(f"Baostock query stock basic failed: {rs.error_msg}")
+                logger.error("Baostock query stock basic failed: %s", rs.error_msg)
                 return None
 
             df = rs.get_data()
@@ -321,11 +321,11 @@ class BaostockLoader(BaseDataLoader):
                 lambda x: "SSE" if x.endswith(".SH") else "SZSE",
             )
 
-            logger.info(f"Successfully fetched {len(df)} stocks basic info from Baostock")
+            logger.info("Successfully fetched %s stocks basic info from Baostock", len(df))
             return df
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch stock basic data from Baostock: {e}")
+            logger.error("Failed to fetch stock basic data from Baostock: %s", e)
             return None
 
     def _load_from_source(
@@ -356,7 +356,7 @@ class BaostockLoader(BaseDataLoader):
             return self.load_stock_minute(symbol, start_date, end_date, freq, **kwargs)
         if data_type == "basic":
             return self.load_stock_basic(**kwargs)
-        logger.warning(f"Unsupported data type: {data_type}")
+        logger.warning("Unsupported data type: %s", data_type)
         return pd.DataFrame()
 
     def __del__(self) -> None:
@@ -380,7 +380,7 @@ class BaostockLoader(BaseDataLoader):
                 pass
             except (RuntimeError, TypeError, ValueError) as e:
                 try:
-                    logger.error(f"Error closing Baostock connection: {e}")
+                    logger.error("Error closing Baostock connection: %s", e)
                 except (RuntimeError, TypeError, ValueError, AttributeError):
                     # 如果logger也不可用，则静默忽略
                     pass

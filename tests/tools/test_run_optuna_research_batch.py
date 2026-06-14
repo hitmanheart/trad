@@ -54,6 +54,7 @@ def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path,
         assert kwargs["trader_arg"] == "--trader-type"
         assert kwargs["residual_process_prefix"] == "python tools/run_optuna_research_once.py"
         assert kwargs["max_parallel_traders"] == 2
+        assert kwargs["logs_root"].name == "child_logs"
         base_command = list(kwargs["base_command"])
         assert "--skip-last-pointer" in base_command
         assert "--json" in base_command

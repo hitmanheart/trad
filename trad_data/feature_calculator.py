@@ -56,9 +56,9 @@ class FeatureCalculator:
                     out = getattr(self, method_name)(out, **params)
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     # 不中断执行，记录并继续其它指标
-                    self.logger.warning(f"计算指标失败 {name}: {e}")
+                    self.logger.warning("计算指标失败 %s: %s", name, e)
             else:
-                self.logger.warning(f"未找到指标的计算方法: {name}")
+                self.logger.warning("未找到指标的计算方法: %s", name)
         return out
 
     def calculate_features(self, features: list[str]) -> pd.DataFrame:
@@ -75,9 +75,9 @@ class FeatureCalculator:
                 try:
                     df = getattr(self, method_name)(df)
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    self.logger.warning(f"计算特征失败 {feature}: {e}")
+                    self.logger.warning("计算特征失败 %s: %s", feature, e)
             else:
-                self.logger.warning(f"未找到特征的计算方法: {feature}")
+                self.logger.warning("未找到特征的计算方法: %s", feature)
 
         self.data = df
         return df

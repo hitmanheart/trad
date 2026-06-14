@@ -28,7 +28,7 @@ class AkshareLoader:
             self.is_initialized = True
             return True
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to initialize Akshare loader: {e}")
+            logger.error("Failed to initialize Akshare loader: %s", e)
             return False
 
     def fetch_stock_list(self) -> pd.DataFrame:
@@ -63,10 +63,10 @@ class AkshareLoader:
 
                 stock_list["symbol"] = stock_list["symbol"].apply(convert_to_full_symbol)
 
-            logger.info(f"Fetched {len(stock_list)} stocks from Akshare")
+            logger.info("Fetched %s stocks from Akshare", len(stock_list))
             return stock_list
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch stock list: {e}")
+            logger.error("Failed to fetch stock list: %s", e)
             return pd.DataFrame()
 
     def fetch_stock_data(self, symbol: str, period: str = "daily") -> pd.DataFrame:
@@ -94,10 +94,10 @@ class AkshareLoader:
             if not data.empty:
                 data["symbol"] = symbol
 
-            logger.info(f"Fetched {len(data)} records for stock {symbol}")
+            logger.info("Fetched %s records for stock %s", len(data), symbol)
             return data
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch stock data for {symbol}: {e}")
+            logger.error("Failed to fetch stock data for %s: %s", symbol, e)
             return pd.DataFrame()
 
     def fetch_north_flow_data(self) -> pd.DataFrame:
@@ -133,10 +133,13 @@ class AkshareLoader:
                 },
             )
 
-            logger.info(f"Akshare north flow data fetch completed. Retrieved {len(result)} records")
+            logger.info(
+                "Akshare north flow data fetch completed. Retrieved %s records",
+                len(result),
+            )
             return result
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch north flow data: {e}")
+            logger.error("Failed to fetch north flow data: %s", e)
             return pd.DataFrame()
 
     def fetch_fund_data(self) -> dict[str, pd.DataFrame]:
@@ -158,11 +161,12 @@ class AkshareLoader:
             result["fund_portfolio"] = fund_portfolio
 
             logger.info(
-                f"Akshare fund data fetch completed. Retrieved data for {len(fund_list)} funds",
+                "Akshare fund data fetch completed. Retrieved data for %s funds",
+                len(fund_list),
             )
             return result
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch fund data: {e}")
+            logger.error("Failed to fetch fund data: %s", e)
             return {}
 
     def fetch_economic_data(self) -> dict[str, pd.DataFrame]:
@@ -186,7 +190,7 @@ class AkshareLoader:
             logger.info("Akshare economic data fetch completed")
             return result
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"Failed to fetch economic data: {e}")
+            logger.error("Failed to fetch economic data: %s", e)
             return {}
 
 
@@ -196,8 +200,8 @@ if __name__ == "__main__":
     if loader.initialize():
         # Test fetching stock list
         stocks = loader.fetch_stock_list()
-        print(f"Retrieved {len(stocks)} stocks")
+        logger.info("Retrieved %s stocks", len(stocks))
 
         # Test fetching north flow data
         north_flow = loader.fetch_north_flow_data()
-        print(f"Retrieved {len(north_flow)} north flow records")
+        logger.info("Retrieved %s north flow records", len(north_flow))

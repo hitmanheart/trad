@@ -65,11 +65,11 @@ class BaseFactory(ABC, Generic[T]):
             FactoryError: 如果注册失败
         """
         if key in self._registry:
-            self._logger.warning(f"类型 {key} 已存在，将被覆盖")
+            self._logger.warning("类型 %s 已存在，将被覆盖", key)
 
         try:
             self._registry[key] = {"class": cls, "args": args, "kwargs": kwargs}
-            self._logger.info(f"注册类型 {key}: {cls.__name__}")
+            self._logger.info("注册类型 %s: %s", key, cls.__name__)
         except AttributeError as e:
             raise FactoryError(f"注册类型失败: {e}") from e
 
@@ -83,7 +83,7 @@ class BaseFactory(ABC, Generic[T]):
             FactoryError: 如果注销失败
         """
         if key not in self._registry:
-            self._logger.warning(f"类型 {key} 不存在")
+            self._logger.warning("类型 %s 不存在", key)
             return
 
         try:
@@ -94,7 +94,7 @@ class BaseFactory(ABC, Generic[T]):
             if key in self._instances:
                 del self._instances[key]
 
-            self._logger.info(f"注销类型 {key}: {cls_name}")
+            self._logger.info("注销类型 %s: %s", key, cls_name)
 
         except (KeyError, AttributeError) as e:
             raise FactoryError(f"注销类型失败: {e}") from e
@@ -126,7 +126,7 @@ class BaseFactory(ABC, Generic[T]):
 
             # 创建实例
             instance = cls(*merged_args, **merged_kwargs)
-            self._logger.info(f"创建实例 {key}: {cls.__name__}")
+            self._logger.info("创建实例 %s: %s", key, cls.__name__)
 
             return instance
 
@@ -175,7 +175,7 @@ class BaseFactory(ABC, Generic[T]):
         """
         try:
             if key not in self._instances:
-                self._logger.warning(f"实例 {key} 不存在")
+                self._logger.warning("实例 %s 不存在", key)
                 return
 
             # 调用实例的销毁方法（如果存在）
@@ -184,7 +184,7 @@ class BaseFactory(ABC, Generic[T]):
                 instance.destroy()
 
             del self._instances[key]
-            self._logger.info(f"销毁实例 {key}")
+            self._logger.info("销毁实例 %s", key)
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             raise FactoryError(f"销毁实例失败: {e}") from e
@@ -245,7 +245,7 @@ class BaseFactory(ABC, Generic[T]):
             config: 新的配置字典
         """
         self._config.update(config)
-        self._logger.info(f"更新工厂 {self._name} 的配置")
+        self._logger.info("更新工厂 %s 的配置", self._name)
 
     @abstractmethod
     def _validate_type(self, cls: type[T]) -> None:

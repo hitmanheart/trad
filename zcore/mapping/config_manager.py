@@ -52,10 +52,10 @@ class MappingConfigManager:
             # 加载阈值映射配置
             self._load_threshold_configs(json_config)
 
-            logger.info(f"成功加载映射配置, 共 {len(self._configs)} 个配置文件")
+            logger.info("成功加载映射配置, 共 %s 个配置文件", len(self._configs))
 
         except (ConfigurationError, ImportError, AttributeError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"加载映射配置失败: {e}")
+            logger.error("加载映射配置失败: %s", e)
             raise ConfigurationError(f"加载映射配置失败: {e}") from e
 
     def _load_json_config(self) -> dict[str, Any]:

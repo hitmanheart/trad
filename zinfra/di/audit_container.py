@@ -92,7 +92,7 @@ class AuditServiceContainer:
         )
 
         self._factories[service_name] = lambda: self._create_instance(implementation)
-        self.logger.debug(f"注册单例服务: {service_name}")
+        self.logger.debug("注册单例服务: %s", service_name)
         return self
 
     def register_transient(
@@ -133,14 +133,14 @@ class AuditServiceContainer:
             else:
                 # 使用依赖注入构建实例
                 instance = self._create_instance_with_injection(implementation)
-            self.logger.debug(f"创建瞬态服务 {service_name}")
+            self.logger.debug("创建瞬态服务 %s", service_name)
             return instance
 
         self._factories[service_name] = factory
         impl_name = (
             implementation.__name__ if hasattr(implementation, "__name__") else str(implementation)
         )
-        self.logger.info(f"注册瞬态服务 {service_name} -> {impl_name}")
+        self.logger.info("注册瞬态服务 %s -> %s", service_name, impl_name)
         return self
 
     def register_instance(self, interface: type[T], instance: T, name: str | None = None) -> None:
@@ -158,7 +158,7 @@ class AuditServiceContainer:
 
         # 记录注册信息
         self._services[service_name] = instance
-        self.logger.info(f"注册服务实例: {service_name}")
+        self.logger.info("注册服务实例: %s", service_name)
 
     def get(self, interface: type[T], name: str | None = None) -> T:
         """获取服务实例
@@ -188,7 +188,7 @@ class AuditServiceContainer:
             return self._factories[service_name]()
 
         # 服务未找到，应抛出异常
-        self.logger.warning(f"服务未找到 {service_name}")
+        self.logger.warning("服务未找到 %s", service_name)
         raise ValueError(f"Service not registered: {service_name}")
 
     def has(self, interface, name: str | None = None) -> bool:
@@ -247,7 +247,7 @@ class AuditServiceContainer:
         )
 
         self._factories[service_name] = factory
-        self.logger.debug(f"注册工厂服务: {service_name}")
+        self.logger.debug("注册工厂服务: %s", service_name)
         return self
 
     def _create_instance(self, implementation: type[T]) -> T:
@@ -261,10 +261,10 @@ class AuditServiceContainer:
         """
         try:
             instance = implementation()
-            self.logger.debug(f"创建实例: {implementation.__name__}")
+            self.logger.debug("创建实例: %s", implementation.__name__)
             return instance
         except AUDIT_CONTAINER_INSTANCE_EXCEPTIONS as e:
-            self.logger.error(f"创建实例失败: {implementation.__name__}, 错误: {e}")
+            self.logger.error("创建实例失败: %s, 错误: %s", implementation.__name__, e)
             raise
 
     def _create_instance_with_injection(self, implementation: type[T]) -> T:
@@ -299,10 +299,10 @@ class AuditServiceContainer:
                             raise
 
             instance = implementation(**args)
-            self.logger.debug(f"使用依赖注入创建实例: {implementation.__name__}")
+            self.logger.debug("使用依赖注入创建实例: %s", implementation.__name__)
             return instance
         except AUDIT_CONTAINER_INSTANCE_EXCEPTIONS as e:
-            self.logger.error(f"使用依赖注入创建实例失败: {implementation.__name__}, 错误: {e}")
+            self.logger.error("使用依赖注入创建实例失败: %s, 错误: %s", implementation.__name__, e)
             raise
 
     def dispose(self) -> None:

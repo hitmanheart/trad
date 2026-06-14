@@ -143,10 +143,11 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         self.max_retry_delay = 120  # 最大重试延迟（秒）
 
         logger.info(
-            f"TushareLoader initialized with global "
-            f"{1 / _GLOBAL_CALL_INTERVAL:.1f} calls/minute limit "
-            f"and exponential backoff retry "
-            f"(base={self.base_retry_delay}s, max={self.max_retry_delay}s)",
+            "TushareLoader initialized with global %.1f calls/minute limit "
+            "and exponential backoff retry (base=%ss, max=%ss)",
+            1 / _GLOBAL_CALL_INTERVAL,
+            self.base_retry_delay,
+            self.max_retry_delay,
         )
 
     def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
@@ -200,7 +201,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         if data_type == "index_daily":
             df = self.load_index_daily(symbol, start_date, end_date)
             return df if df is not None else pd.DataFrame()
-        logger.warning(f"Unsupported data type: {data_type}")
+        logger.warning("Unsupported data type: %s", data_type)
         return pd.DataFrame()
 
     @property
@@ -226,7 +227,8 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             if _GLOBAL_CALL_COUNT >= _GLOBAL_MAX_CALLS_PER_MINUTE:
                 wait_time = 60 - (current_time - _LAST_CALL_TIME)
                 logger.warning(
-                    f"Tushare API rate limit reached. Waiting for {wait_time:.2f} seconds.",
+                    "Tushare API rate limit reached. Waiting for %.2f seconds.",
+                    wait_time,
                 )
                 if wait_time > 0:
                     time.sleep(wait_time)
@@ -235,7 +237,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 _GLOBAL_CALL_COUNT = 0
 
             _GLOBAL_CALL_COUNT += 1
-            logger.debug(f"Tushare API calls in last minute: {_GLOBAL_CALL_COUNT}")
+            logger.debug("Tushare API calls in last minute: %s", _GLOBAL_CALL_COUNT)
 
     def _handle_rate_limit_error(self, attempt: int, max_attempts: int, error_msg: str) -> bool:
         """处理频率限制/超时/连接错误 - 使用指数退避+确定性抖动策略（避免引入随机污染）
@@ -261,14 +263,18 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             jitter = float((attempt * 137) % 50) / 10.0
             total_delay = min(exponential_delay + jitter, self.max_retry_delay)
             logger.warning(
-                f"Retryable error detected. Retrying in {total_delay:.1f}s... "
-                f"(Attempt {attempt + 1}/{max_attempts}, Base Delay: {exponential_delay:.1f}s, "
-                f"Jitter: {jitter:.1f}s)",
+                "Retryable error detected. Retrying in %.1fs... "
+                "(Attempt %s/%s, Base Delay: %.1fs, Jitter: %.1fs)",
+                total_delay,
+                attempt + 1,
+                max_attempts,
+                exponential_delay,
+                jitter,
             )
             time.sleep(total_delay)
             return True
 
-        logger.error(f"Reached max retries ({max_attempts}) or non-retryable error occurred.")
+        logger.error("Reached max retries (%s) or non-retryable error occurred.", max_attempts)
         return False
 
     @staticmethod
@@ -555,8 +561,10 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching daily index data for {ts_code} "
-                    f"from Tushare... (Attempt {attempt + 1}/{max_attempts})",
+                    "Fetching daily index data for %s from Tushare... (Attempt %s/%s)",
+                    ts_code,
+                    attempt + 1,
+                    max_attempts,
                 )
                 self._wait_rate_limit()
                 df = self.pro.index_daily(
@@ -566,7 +574,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 )
 
                 if df.empty:
-                    logger.warning(f"No daily index data returned from Tushare for {ts_code}")
+                    logger.warning("No daily index data returned from Tushare for %s", ts_code)
                     return None
 
                 df = self.mapper.map_data_fields(df, "tushare")
@@ -576,18 +584,21 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     df = df.sort_values("date").reset_index(drop=True)
 
                 if not StandardDataFormat.validate_standard_schema(df, "index"):
-                    logger.warning(f"TushareLoader: schema validation failed for {ts_code}")
+                    logger.warning("TushareLoader: schema validation failed for %s", ts_code)
                     return pd.DataFrame()
 
                 logger.info(
-                    f"Successfully fetched {len(df)} rows of daily index "
-                    f"data for {ts_code} from Tushare.",
+                    "Successfully fetched %s rows of daily index data for %s from Tushare.",
+                    len(df),
+                    ts_code,
                 )
                 return df
             except Exception as e:
                 if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
                     logger.error(
-                        f"Failed to fetch daily index data for {ts_code} from Tushare: {e}",
+                        "Failed to fetch daily index data for %s from Tushare: %s",
+                        ts_code,
+                        e,
                     )
                     break
         return None
@@ -671,8 +682,9 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         for attempt in range(max_attempts):
             try:
                 logger.info(
-                    f"Fetching A-share stock basic info from Tushare... "
-                    f"(Attempt {attempt + 1}/{max_attempts})",
+                    "Fetching A-share stock basic info from Tushare... (Attempt %s/%s)",
+                    attempt + 1,
+                    max_attempts,
                 )
                 parts: list[pd.DataFrame] = []
                 for status in ["L", "P", "D"]:
@@ -738,11 +750,11 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                         .drop(columns=["_status_rank"])
                     )
 
-                logger.info(f"Successfully fetched {len(df)} stocks basic info from Tushare")
+                logger.info("Successfully fetched %s stocks basic info from Tushare", len(df))
                 return df
             except Exception as e:
                 if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
-                    logger.error(f"Failed to fetch stock basic data from Tushare: {e}")
+                    logger.error("Failed to fetch stock basic data from Tushare: %s", e)
                     break
         return pd.DataFrame()
 
@@ -856,7 +868,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                             out["circ_mv"] = pd.to_numeric(out["circ_mv"], errors="coerce")
                             return out.dropna(subset=["symbol", "circ_mv"])
         except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
-            logger.debug(f"get_market_cap: failed local share_capital daily fast path: {exc}")
+            logger.debug("get_market_cap: failed local share_capital daily fast path: %s", exc)
 
         # 2) 回退：API 路径（可能较慢；在离线/测试环境中直接返回空）
         if getattr(self, "offline_mode", False):
@@ -882,7 +894,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             out["circ_mv"] = pd.to_numeric(out["circ_mv"], errors="coerce")
             return out.dropna(subset=["symbol", "circ_mv"])
         except Exception as exc:
-            logger.warning(f"get_market_cap fallback failed: {exc}")
+            logger.warning("get_market_cap fallback failed: %s", exc)
             return pd.DataFrame(columns=["symbol", "circ_mv"])
 
     def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
@@ -908,7 +920,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                         out["close"] = pd.to_numeric(out["close"], errors="coerce")
                         return out.dropna(subset=["symbol", "close"])
         except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
-            logger.debug(f"get_latest_prices: failed local stock_daily daily fast path: {exc}")
+            logger.debug("get_latest_prices: failed local stock_daily daily fast path: %s", exc)
 
         # 2) 回退：逐个 symbol 读取（会较慢）
         rows: list[dict[str, Any]] = []
@@ -963,7 +975,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                     df["close"] = pd.to_numeric(df["close"], errors="coerce")
                 return df.dropna(subset=["symbol"]) if "symbol" in df.columns else df
         except _RECOVERABLE_LOCAL_READ_EXCEPTIONS as exc:
-            logger.debug(f"get_daily_data: local per-symbol fast path failed: {exc}")
+            logger.debug("get_daily_data: local per-symbol fast path failed: %s", exc)
 
         try:
             df = self.load_stock_data(
@@ -976,7 +988,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 return pd.DataFrame()
             return df
         except Exception as exc:
-            logger.warning(f"get_daily_data fallback failed for {sym}: {exc}")
+            logger.warning("get_daily_data fallback failed for %s: %s", sym, exc)
             return pd.DataFrame()
 
     def get_share_float_data(
@@ -1049,21 +1061,24 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                 if df is not None and not df.empty:
                     # 数据格式标准化
                     df = self.mapper.standardize_dataframe(df, StandardDataFormat.DRAGON_TIGER_LIST)
-                    logger.info(f"成功获取龙虎榜数据: {trade_date}, 共{len(df)}条记录")
+                    logger.info("成功获取龙虎榜数据: %s, 共%s条记录", trade_date, len(df))
                     return df
-                logger.warning(f"龙虎榜数据为空: {trade_date}")
+                logger.warning("龙虎榜数据为空: %s", trade_date)
                 return pd.DataFrame()
 
             except Exception as e:
                 if attempt < max_attempts - 1:
                     delay = min(self.base_retry_delay * (2**attempt), self.max_retry_delay)
                     logger.warning(
-                        f"获取龙虎榜数据失败 "
-                        f"(尝试 {attempt + 1}/{max_attempts}): {e}, {delay}秒后重试",
+                        "获取龙虎榜数据失败 (尝试 %s/%s): %s, %s秒后重试",
+                        attempt + 1,
+                        max_attempts,
+                        e,
+                        delay,
                     )
                     time.sleep(delay)
                 else:
-                    logger.error(f"获取龙虎榜数据最终失败: {e}")
+                    logger.error("获取龙虎榜数据最终失败: %s", e)
                     break
 
         return pd.DataFrame()
@@ -1108,23 +1123,29 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
                         StandardDataFormat.ENHANCED_MONEY_FLOW,
                     )
                     logger.info(
-                        f"成功获取增强资金流数据: {symbol} "
-                        f"({start_date}-{end_date}), 共{len(df)}条记录",
+                        "成功获取增强资金流数据: %s (%s-%s), 共%s条记录",
+                        symbol,
+                        start_date,
+                        end_date,
+                        len(df),
                     )
                     return df
-                logger.warning(f"增强资金流数据为空: {symbol} ({start_date}-{end_date})")
+                logger.warning("增强资金流数据为空: %s (%s-%s)", symbol, start_date, end_date)
                 return pd.DataFrame()
 
             except Exception as e:
                 if attempt < max_attempts - 1:
                     delay = min(self.base_retry_delay * (2**attempt), self.max_retry_delay)
                     logger.warning(
-                        f"获取增强资金流数据失败 "
-                        f"(尝试 {attempt + 1}/{max_attempts}): {e}, {delay}秒后重试",
+                        "获取增强资金流数据失败 (尝试 %s/%s): %s, %s秒后重试",
+                        attempt + 1,
+                        max_attempts,
+                        e,
+                        delay,
                     )
                     time.sleep(delay)
                 else:
-                    logger.error(f"获取增强资金流数据最终失败: {e}")
+                    logger.error("获取增强资金流数据最终失败: %s", e)
                     break
 
         return pd.DataFrame()

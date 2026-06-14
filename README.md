@@ -1126,6 +1126,7 @@
   - Pandera 容器运行时验真：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/show_capability_status.py --capability pandera_dataframe_validation --json"`
   - RL Optuna runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_once.py --trader-type stable --symbols 000001.SZ,000002.SZ --n-trials 2 --json"`
   - RL Optuna 4-trader 批量 runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --json"`
+  - RL Optuna 4-trader 分 trader section 批量 runner：`docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --param-section schedule_overrides_execution_focus_v1 --param-section-by-trader stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1 --n-trials 2 --json"`
   - RL Optuna batch 结果导出为 challenger overrides：`docker compose exec -T app sh -lc "cd /app && python tools/export_rl_optuna_batch_algo_overrides.py --batch-summary-path runtime_data/experiments/optuna_batch/<batch_id>/summary.json --json"`
   - 运行中 batch 的 provisional overrides 预览：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`（只做 research-only 预览，不冒充正式 completed batch export）
   - LGBM Optuna runner：`docker compose exec -T scheduler sh -lc "cd /app && python tools/run_optuna_lgbm_research_once.py --as-of-date 2026-06-03 --trader-types stable --n-trials 2 --json"`
@@ -1150,14 +1151,20 @@
     - 若下一轮要先搜 execution / holding / 分化旋钮，而不是继续主烧 PPO，可把 `--param-section` 切到 `schedule_overrides_execution_focus_v1`
       - 会优先开放：`turnover_penalty_coef / invalid_action_penalty / preferred_holding_count_min / preferred_holding_count_max / holding_count_penalty_coef / risk_pressure_reward_scale / fine_selection_priority_mode / fine_selection_priority_ratio / fine_selection_min_ordered_count / fine_selection_backfill_shuffle`
       - 人话：先搜"更少卡单、更少无效动作、更像目标 holding 风格、4 条腿别过度同质化"的旋钮，再把 PPO 放到次级确认
+    - 若已经确认 4-trader 同质化的一部分来自"所有 trader 被同一套搜索边界约束"，可继续用 `--param-section schedule_overrides_execution_focus_v1` 做共享兜底，但额外显式传 `--param-section-by-trader`
+      - 推荐值：`stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1`
+      - 人话：一轮 batch 里仍是 4 trader 并行，但每个 trader 复用自己现成的 section，降低“想做分化却先被同一把尺子量平”的风险
     - 若本轮还要把"候选前排分化"一起纳入低风险搜索，可把 `--param-section` 切到 `schedule_overrides_diversify_v1`；它会在现有 holding / turnover 旋钮之外，再开放 `fine_selection_priority_mode / fine_selection_priority_ratio / fine_selection_min_ordered_count / fine_selection_backfill_shuffle`
     - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_drawdown_guard_v1`；若同一轮里存在"持仓风格对齐且回撤门通过"的 trial，会优先把它选成 `best_trial`
     - 若你想把 recent/扣费后/fill_ratio 也前置成研究预筛，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v1`
-      - 当前 guard 会同时要求：holding 对齐、drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高
+      - 当前 guard 会要求：drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高；`holding_alignment` 只保留为软警告/解释字段
       - 人话：先把"看起来像能上岗，但其实成交打折或近窗赚钱质量太差"的组合排在后面
     - 若你想更早淘汰"明显不可能 formal"的 trial，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v2`
       - 当前 guard 会在 `formal_quality_guard_v1` 的基础上进一步收紧：`profitability_after_fee`、`buy_fill_ratio_total_mean`、`buy_zero_fill_count_mean / buy_request_count_mean`，并新增 `buy_lot_size_blocked_count_mean / buy_request_count_mean` 预筛
-      - 人话：先挡掉"扣费后仍明显亏、成交率太差、lot size 卡单太重、holding 还没对齐"的组合，再谈 confirm / challenger
+      - 人话：先挡掉"扣费后仍明显亏、成交率太差、lot size 卡单太重"的组合；holding 是否跑偏继续记录，但不再在 research-only 里直接一票否决
+    - 若这轮明确是“wide 覆盖先找真钱方向”，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v2_wide_v1`
+      - 当前模式只把 `rolling_20d_profitability_after_fee` floor 从 `0.005` 放宽到 `0.003`；`profitability_after_fee / fill_ratio / blocked_ratio / lot_blocked_ratio / drawdown guard` 都与 `formal_quality_guard_v2` 一致
+      - 人话：只放宽一点近窗门槛，避免 wide 阶段把“真钱已转正、但 roll20 只差一点”的候选过早丢掉；更严确认仍留给后续 confirm / challenger
     - 若你只想先看持仓风格，不想让 drawdown guard 参与二级验收，才显式改回 `--secondary-acceptance-mode holding_band_guard_v1`
     - 当前 RL Optuna runner 的每个 trial 直接走底层单次 `run_scheduled_trader_rl_training_job`；即使 `schedule_mode=formal`，trial 内也不会自动展开 `formal_repeat_runs`
     - 人话：Optuna 这一步负责"更宽覆盖地找方向"；`cross_seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger

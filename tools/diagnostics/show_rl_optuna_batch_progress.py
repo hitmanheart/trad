@@ -23,6 +23,7 @@ _ARTIFACT_NAME = "rl_optuna_batch_progress.json"
 _BATCH_TS_SUFFIX_RE = re.compile(r"_(\d{8}_\d{6})$")
 _TRIAL_PART_RE = re.compile(r"^trial_(\d+)$")
 _OPTUNA_CONFIG_PATH = _REPO_ROOT / "config" / "optuna_research_config.json"
+_STALE_PROGRESS_AGE_SEC = 900
 
 
 def _utc_now_iso() -> str:
@@ -102,6 +103,27 @@ def _read_json_if_exists(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
+    try:
+        from zservices.training.training_activity_runtime import list_active_training_tasks
+
+        rows = list_active_training_tasks()
+    except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, ImportError):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        job_key = str(row.get("job_key") or "").strip().lower()
+        status = str(row.get("status") or "").strip().lower()
+        if not job_key.startswith("rl_"):
+            continue
+        if status != "running":
+            continue
+        out.append(dict(row))
+    return out
+
+
 def _load_param_space(config_path: Path) -> dict[str, Any]:
     payload = _read_json_if_exists(config_path)
     param_space = payload.get("param_space") if isinstance(payload.get("param_space"), dict) else {}
@@ -126,7 +148,13 @@ def _read_progress_node(experiment_root: Path) -> dict[str, Any]:
     if not progress_files:
         return {}
     latest = max(progress_files, key=lambda p: p.stat().st_mtime)
-    payload = _read_json_if_exists(latest)
+    parse_error = False
+    try:
+        raw_payload = json.loads(latest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raw_payload = {}
+        parse_error = True
+    payload = raw_payload if isinstance(raw_payload, dict) else {}
     overall = payload.get("overall") if isinstance(payload.get("overall"), dict) else {}
     stage_progress = payload.get("stage_progress") if isinstance(payload.get("stage_progress"), dict) else {}
     return {
@@ -137,6 +165,7 @@ def _read_progress_node(experiment_root: Path) -> dict[str, Any]:
         "updated_at_utc": str(payload.get("updated_at_utc") or ""),
         "progress_file_mtime_utc": _file_mtime_utc_iso(latest),
         "progress_file_age_sec": _file_age_sec(latest),
+        "progress_parse_error": bool(parse_error),
         "overall_percent": overall.get("percent"),
         "stage_percent": stage_progress.get("percent"),
         "eta_sec": stage_progress.get("eta_sec"),
@@ -254,6 +283,29 @@ def _derive_trader_type(study_id: str, study_tag: str) -> str:
     return raw[:idx] if idx > 0 else raw
 
 
+def _derive_runtime_health(
+    *,
+    study: dict[str, Any],
+    active_training_tasks: list[dict[str, Any]],
+) -> str:
+    if int(study.get("running_trials") or 0) <= 0:
+        return "inactive"
+    if active_training_tasks:
+        return "running"
+    if bool(study.get("progress_parse_error")):
+        return "stale_running_progress_corrupted"
+    if not str(study.get("progress_path") or "").strip():
+        return "stale_running_progress_missing"
+    age_sec = study.get("progress_file_age_sec")
+    try:
+        age_value = int(age_sec)
+    except (TypeError, ValueError):
+        return "stale_running_progress_unknown"
+    if age_value >= _STALE_PROGRESS_AGE_SEC:
+        return "stale_running_progress_stale"
+    return "running_no_registry_task"
+
+
 def build_rl_optuna_batch_progress(
     *,
     repo_root: Path | None = None,
@@ -270,6 +322,7 @@ def build_rl_optuna_batch_progress(
     summary_path = batch_root / "summary.json" if resolved_batch_id else Path("")
     summary_payload = _read_json_if_exists(summary_path)
     batch_requested_trials_raw = summary_payload.get("n_trials_requested")
+    active_training_tasks = _list_active_rl_training_tasks()
 
     studies: list[dict[str, Any]] = []
     optuna_root = resolved_runtime_root / "experiments" / "optuna"
@@ -280,19 +333,23 @@ def build_rl_optuna_batch_progress(
         progress_node = _read_progress_node(root)
         manifest_node = _read_manifest_node(root, progress_node.get("trial_number"))
         db_node = _read_study_db(root, param_space=param_space)
-        studies.append(
-            {
-                "study_id": study_id,
-                "trader_type": _derive_trader_type(study_id, resolved_study_tag),
-                "experiment_root": _normalize_path(root),
-                **db_node,
-                **progress_node,
-                **manifest_node,
-            }
+        item = {
+            "study_id": study_id,
+            "trader_type": _derive_trader_type(study_id, resolved_study_tag),
+            "experiment_root": _normalize_path(root),
+            **db_node,
+            **progress_node,
+            **manifest_node,
+        }
+        item["runtime_health"] = _derive_runtime_health(
+            study=item,
+            active_training_tasks=active_training_tasks,
         )
+        studies.append(item)
 
     active = [item for item in studies if int(item.get("running_trials") or 0) > 0]
     completed = [item for item in studies if int(item.get("running_trials") or 0) == 0 and int(item.get("completed_trials") or 0) > 0]
+    stale_running = [item for item in active if str(item.get("runtime_health") or "").startswith("stale_running_")]
     eta_values = [
         int(item.get("eta_sec"))
         for item in studies
@@ -315,7 +372,9 @@ def build_rl_optuna_batch_progress(
         )
     )
     batch_status = str(summary_payload.get("status") or "").strip()
-    if batch_status:
+    if batch_status == "running" and active and len(stale_running) == len(active):
+        status = "stale_running_without_active_training_task"
+    elif batch_status:
         status = batch_status
     elif studies and active:
         status = "running"
@@ -342,6 +401,8 @@ def build_rl_optuna_batch_progress(
             "study_count": len(studies),
             "active_study_count": len(active),
             "completed_study_count": len(completed),
+            "stale_running_study_count": len(stale_running),
+            "active_training_task_count": len(active_training_tasks),
             "n_trials_requested": int(batch_requested_trials_raw) if batch_requested_trials_raw is not None else None,
             "trial_count_semantics": "studies[].total_trials/materialized_trials 表示当前 sqlite 已物化 trial 数；运行中 batch 的计划总轮数优先看 diagnostics.n_trials_requested",
             "max_eta_sec": max(eta_values) if eta_values else None,
@@ -388,6 +449,7 @@ def _print_human_summary(payload: dict[str, Any]) -> None:
             f"trial={item.get('trial_number')}, "
             f"stage={item.get('stage') or '-'}, "
             f"status={item.get('status') or '-'}, "
+            f"runtime_health={item.get('runtime_health') or '-'}, "
             f"overall_pct={item.get('overall_percent')}, "
             f"stage_pct={item.get('stage_percent')}, "
             f"eta_sec={item.get('eta_sec')}"

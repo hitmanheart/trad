@@ -102,6 +102,20 @@ def _normalize_allowed_keys(raw: str | None) -> list[str]:
     return items or ["learning_rate", "batch_size", "n_epochs"]
 
 
+def _normalize_section_by_trader(raw: str | None) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for token in str(raw or "").split(","):
+        piece = str(token or "").strip()
+        if not piece or ":" not in piece:
+            continue
+        trader_raw, section_raw = piece.split(":", 1)
+        trader = _normalize_token(trader_raw)
+        section = str(section_raw or "").strip()
+        if trader and section:
+            mapping[trader] = section
+    return mapping
+
+
 def _normalize_trader_types(raw: str | None) -> list[str]:
     items: list[str] = []
     for token in str(raw or "").split(","):
@@ -179,6 +193,15 @@ def _resolve_allowed_keys_for_section(
     return out or list(allowed_keys)
 
 
+def _replace_arg_value(*, base_command: list[str], flag_name: str, value: str) -> list[str]:
+    out = list(base_command)
+    for idx, token in enumerate(out[:-1]):
+        if token == str(flag_name):
+            out[idx + 1] = str(value)
+            return out
+    raise ValueError(f"flag_not_found:{flag_name}")
+
+
 def _extract_trader_run(
     *,
     trader_type: str,
@@ -187,10 +210,16 @@ def _extract_trader_run(
 ) -> dict[str, Any]:
     stdout_text = str(result.get("stdout") or "")
     stderr_text = str(result.get("stderr") or "")
-    stdout_path = logs_root / f"{trader_type}.stdout.log"
-    stderr_path = logs_root / f"{trader_type}.stderr.log"
-    stdout_path.write_text(stdout_text, encoding="utf-8")
-    stderr_path.write_text(stderr_text, encoding="utf-8")
+    stdout_path = Path(str(result.get("stdout_path") or (logs_root / f"{trader_type}.stdout.log")))
+    stderr_path = Path(str(result.get("stderr_path") or (logs_root / f"{trader_type}.stderr.log")))
+    if stdout_path.exists():
+        stdout_text = stdout_text or stdout_path.read_text(encoding="utf-8")
+    else:
+        stdout_path.write_text(stdout_text, encoding="utf-8")
+    if stderr_path.exists():
+        stderr_text = stderr_text or stderr_path.read_text(encoding="utf-8")
+    else:
+        stderr_path.write_text(stderr_text, encoding="utf-8")
 
     child_summary = _load_child_summary(stdout_text)
     artifacts = child_summary.get("artifacts") if isinstance(child_summary.get("artifacts"), dict) else {}
@@ -244,7 +273,9 @@ def _build_running_batch_payload(
     trader_types: list[str],
     max_parallel_traders: int,
     section: str,
+    section_by_trader: dict[str, str],
     allowed_keys: list[str],
+    allowed_keys_by_trader: dict[str, list[str]],
     n_trials: int,
     timeout_sec: int | None,
     schedule_mode: str,
@@ -284,7 +315,9 @@ def _build_running_batch_payload(
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "param_section": str(section),
+        "param_section_by_trader": dict(section_by_trader),
         "allowed_keys": list(allowed_keys),
+        "allowed_keys_by_trader": dict(allowed_keys_by_trader),
         "n_trials_requested": int(n_trials),
         "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
         "schedule_mode": str(schedule_mode),
@@ -364,16 +397,35 @@ def run_optuna_research_batch(
     study_tag: str = "",
     write_last_pointer: bool = True,
     extra_metadata_json: str = "",
+    param_section_by_trader: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     config_payload = _read_json_dict(config_path)
-    param_target = _resolve_param_target(config_payload, section=section)
-    allowed_keys = _resolve_allowed_keys_for_section(
-        config_payload,
-        section=section,
-        allowed_keys=allowed_keys,
-        param_target=param_target,
-    )
     normalized_traders = _normalize_trader_types(",".join(trader_types))
+    normalized_section_by_trader = {
+        str(trader): str(section_name)
+        for trader, section_name in dict(param_section_by_trader or {}).items()
+        if str(trader) and str(section_name)
+    }
+    trader_section_by_trader: dict[str, str] = {}
+    trader_target_by_trader: dict[str, str] = {}
+    trader_allowed_keys_by_trader: dict[str, list[str]] = {}
+    for trader in normalized_traders:
+        trader_section = str(normalized_section_by_trader.get(str(trader)) or section)
+        trader_target = _resolve_param_target(config_payload, section=trader_section)
+        trader_allowed_keys = _resolve_allowed_keys_for_section(
+            config_payload,
+            section=trader_section,
+            allowed_keys=allowed_keys,
+            param_target=trader_target,
+        )
+        trader_section_by_trader[str(trader)] = trader_section
+        trader_target_by_trader[str(trader)] = trader_target
+        trader_allowed_keys_by_trader[str(trader)] = list(trader_allowed_keys)
+    unique_targets = sorted({str(item) for item in trader_target_by_trader.values() if str(item)})
+    if len(unique_targets) != 1:
+        raise ValueError(f"mixed_param_targets_not_supported:{','.join(unique_targets)}")
+    param_target = unique_targets[0]
+    allowed_keys = list(trader_allowed_keys_by_trader.get(str(normalized_traders[0])) or allowed_keys)
     normalized_study_tag = _normalize_token(study_tag)
     batch_id = _build_batch_id(study_tag=normalized_study_tag)
     experiment_root = base_runtime_root / "experiments" / "optuna_batch" / batch_id
@@ -396,7 +448,9 @@ def run_optuna_research_batch(
         trader_types=list(normalized_traders),
         max_parallel_traders=int(max_parallel_traders),
         section=str(section),
+        section_by_trader=dict(trader_section_by_trader),
         allowed_keys=list(allowed_keys),
+        allowed_keys_by_trader=dict(trader_allowed_keys_by_trader),
         n_trials=int(n_trials),
         timeout_sec=timeout_sec,
         schedule_mode=str(schedule_mode),
@@ -435,7 +489,9 @@ def run_optuna_research_batch(
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "param_section": str(section),
+        "param_section_by_trader": dict(trader_section_by_trader),
         "allowed_keys": list(allowed_keys),
+        "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "n_trials_requested": int(n_trials),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
@@ -510,6 +566,25 @@ def run_optuna_research_batch(
     if normalized_abort_reason:
         base_command.extend(["--abort-reason", normalized_abort_reason])
 
+    def _command_builder(trader: str, command_seed: list[str]) -> list[str]:
+        trader_key = str(trader)
+        trader_command = _replace_arg_value(
+            base_command=command_seed,
+            flag_name="--trader-type",
+            value=trader_key,
+        )
+        trader_command = _replace_arg_value(
+            base_command=trader_command,
+            flag_name="--param-section",
+            value=str(trader_section_by_trader[trader_key]),
+        )
+        trader_command = _replace_arg_value(
+            base_command=trader_command,
+            flag_name="--allowed-keys",
+            value=",".join(trader_allowed_keys_by_trader[trader_key]),
+        )
+        return trader_command
+
     def _progress_callback(payload: dict[str, Any]) -> None:
         if str(payload.get("event") or "") != "wave_started":
             return
@@ -524,6 +599,8 @@ def run_optuna_research_batch(
             progress_callback=_progress_callback,
             trader_arg="--trader-type",
             residual_process_prefix="python tools/run_optuna_research_once.py",
+            command_builder=_command_builder,
+            logs_root=logs_root,
         )
     except _OptunaBatchAbort as exc:
         caught_abort = str(exc)
@@ -576,6 +653,11 @@ def run_optuna_research_batch(
     failed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) != 0]
     aligned_runs = [item for item in completed_runs if str(item.get("holding_alignment_status") or "") == "aligned"]
     quality_pass_runs = [item for item in completed_runs if bool(item.get("quality_gate_passed"))]
+    accepted_best_runs = [
+        item
+        for item in completed_runs
+        if str(item.get("best_trial_selection_reason") or "") == "secondary_acceptance_preferred"
+    ]
     best_value_by_trader = {
         str(item.get("trader_type") or ""): item.get("best_value")
         for item in trader_runs
@@ -593,6 +675,17 @@ def run_optuna_research_batch(
     elif failed_runs and not completed_runs:
         status = "failed"
 
+    challenger_allowed = bool(status == "completed" and accepted_best_runs)
+    notes: list[str] = [
+        "research_only",
+        "batch_runs_isolated_single_trader_studies",
+        "child_runs_force_skip_last_pointer",
+    ]
+    if not challenger_allowed:
+        notes.append("do_not_run_challenger")
+        if not accepted_best_runs:
+            notes.append("no_secondary_acceptance_preferred_trials")
+
     summary = {
         "schema_version": _BATCH_MANIFEST_VERSION,
         "status": status,
@@ -606,7 +699,9 @@ def run_optuna_research_batch(
         "objective_mode": str(objective_mode),
         "secondary_acceptance_mode": str(secondary_acceptance_mode),
         "param_section": str(section),
+        "param_section_by_trader": dict(trader_section_by_trader),
         "allowed_keys": list(allowed_keys),
+        "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "n_trials_requested": int(n_trials),
         "timeout_sec": int(timeout_sec) if timeout_sec is not None else None,
         "schedule_mode": str(schedule_mode),
@@ -625,10 +720,12 @@ def run_optuna_research_batch(
         "data_root": _normalize_path(data_root),
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
+        "challenger_allowed": bool(challenger_allowed),
         "trader_runs": list(trader_runs),
         "aggregate": {
             "aligned_best_trial_count": int(len(aligned_runs)),
             "quality_gate_passed_count": int(len(quality_pass_runs)),
+            "accepted_best_trial_count": int(len(accepted_best_runs)),
             "best_value_by_trader": best_value_by_trader,
             "holding_alignment_status_by_trader": holding_status_by_trader,
         },
@@ -650,6 +747,7 @@ def run_optuna_research_batch(
             "logs_root": _normalize_path(logs_root),
         },
         "followup_hints": _build_followup_hints(),
+        "notes": notes,
     }
     if status == "completed":
         try:
@@ -681,17 +779,14 @@ def run_optuna_research_batch(
         "n_trials_requested": int(n_trials),
         "completed_trader_count": int(len(completed_runs)),
         "failed_trader_count": int(len(failed_runs)),
+        "challenger_allowed": bool(challenger_allowed),
         "summary_path": _normalize_path(summary_path),
         "history_path": _normalize_path(history_path),
         "last_path": _normalize_path(last_path),
         "report_summary_path": _normalize_path(report_summary_path),
         "algo_overrides_path": str((summary.get("artifacts") or {}).get("algo_overrides_path") or ""),
         "algo_overrides_report_path": str((summary.get("artifacts") or {}).get("algo_overrides_report_path") or ""),
-        "notes": [
-            "research_only",
-            "batch_runs_isolated_single_trader_studies",
-            "child_runs_force_skip_last_pointer",
-        ],
+        "notes": list(notes),
     }
 
     _write_json(summary_path, summary)
@@ -744,11 +839,16 @@ def main() -> int:
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 作为更贴近正式 replace 目标的研究预筛",
+        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 作为更贴近正式 replace 目标的研究预筛",
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 batch 目录与 history，不覆盖 optuna_batch_last.json")
+    parser.add_argument(
+        "--param-section-by-trader",
+        default="",
+        help="可选：按 trader 覆盖 child param_section，例如 stable:...,trend:...,opportunistic:...,explorer:...",
+    )
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols，透传给 child runner")
     parser.add_argument("--extra-metadata-json", default="", help="可选额外 metadata JSON，透传给 child runner")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
@@ -781,6 +881,7 @@ def main() -> int:
         study_tag=str(args.study_tag or ""),
         write_last_pointer=not bool(args.skip_last_pointer),
         extra_metadata_json=str(args.extra_metadata_json or ""),
+        param_section_by_trader=_normalize_section_by_trader(str(args.param_section_by_trader or "")),
     )
     if bool(args.json):
         print(json.dumps(summary, ensure_ascii=False, indent=2))

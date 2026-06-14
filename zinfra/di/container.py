@@ -147,13 +147,13 @@ class Container:
             if key in self._registrations:
                 interface_name = getattr(interface, "__name__", str(interface))
                 if not allow_override:
-                    logger.warning(f"组件 '{interface_name}' 已注册，拒绝重复注册")
+                    logger.warning("组件 '%s' 已注册，拒绝重复注册", interface_name)
                     raise ValueError(f"组件 {interface_name} 已注册")
                 # 如果允许覆盖，清理旧的单例实例
                 if key in self._singletons:
-                    logger.debug(f"清理组件 '{interface_name}' 的旧单例实例")
+                    logger.debug("清理组件 '%s' 的旧单例实例", interface_name)
                     del self._singletons[key]
-                logger.info(f"覆盖注册组件 '{interface_name}'")
+                logger.info("覆盖注册组件 '%s'", interface_name)
 
             # 创建注册信息
             registration = ComponentRegistration(
@@ -166,7 +166,7 @@ class Container:
             )
             self._registrations[key] = registration
             interface_name = getattr(interface, "__name__", str(interface))
-            logger.debug(f"成功注册组件 '{interface_name}' (allow_override={allow_override})")
+            logger.debug("成功注册组件 '%s' (allow_override=%s)", interface_name, allow_override)
 
             # 如果是单例实例，直接缓存
             if scope == LifecycleScope.SINGLETON and instance is not None:

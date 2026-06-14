@@ -182,6 +182,44 @@ def test_write_rl_optuna_batch_progress_artifact(tmp_path: Path) -> None:
     assert json.loads(path.read_text(encoding="utf-8"))["status"] == "running"
 
 
+def test_build_rl_optuna_batch_progress_marks_stale_running_when_progress_is_corrupted_and_no_active_tasks(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    batch_id = "optuna_batch_rl4trader_formal_nt43_money_primary_pertrader_wide_v3_20260614_021132"
+    batch_root = runtime_root / "experiments" / "optuna_batch" / batch_id
+    batch_root.mkdir(parents=True, exist_ok=True)
+    (batch_root / "summary.json").write_text(
+        json.dumps({"status": "running"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    trend_root = runtime_root / "experiments" / "optuna" / "optuna_trend_rl4trader_formal_nt43_money_primary_pertrader_wide_v3_20260614_021138"
+    _seed_study_db(trend_root / "study.sqlite3", completed=[(0, 0.01)], running=[1])
+
+    corrupted_progress = trend_root / "trial_runtime" / "trial_001" / "tmp" / "rl_training_progress" / "trend.json"
+    corrupted_progress.parent.mkdir(parents=True, exist_ok=True)
+    corrupted_progress.write_bytes(b"\x00" * 512)
+
+    monkeypatch.setattr(m, "_list_active_rl_training_tasks", lambda: [])
+
+    out = m.build_rl_optuna_batch_progress(
+        repo_root=repo_root,
+        runtime_root=runtime_root,
+        batch_id=batch_id,
+    )
+
+    assert out["status"] == "stale_running_without_active_training_task"
+    assert out["diagnostics"]["active_training_task_count"] == 0
+    assert out["diagnostics"]["stale_running_study_count"] == 1
+    trend = out["studies"][0]
+    assert trend["running_trials"] == 1
+    assert trend["progress_parse_error"] is True
+    assert trend["runtime_health"] == "stale_running_progress_corrupted"
+
+
 def test_resolve_latest_batch_id_prefers_newer_active_batch_dir_over_stale_last_pointer(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     batch_root = runtime_root / "experiments" / "optuna_batch"

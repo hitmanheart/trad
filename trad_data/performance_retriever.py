@@ -42,9 +42,13 @@ class PerformanceRetriever:
             self.client.admin.command("ismaster")
             self.db = self.client[self.db_config["database"]]
             self.collection = self.db[self.db_config["collection"]]
-            logger.info(f"成功连接到性能数据库: {self.db_config['host']}:{self.db_config['port']}")
+            logger.info(
+                "成功连接到性能数据库: %s:%s",
+                self.db_config["host"],
+                self.db_config["port"],
+            )
         except (PyMongoError, KeyError, TypeError, ValueError) as e:
-            logger.error(f"连接性能数据库失败: {e}", exc_info=True)
+            logger.error("连接性能数据库失败: %s", e, exc_info=True)
             self.client = None
 
     def get_performance(self, strategy_id: str, start_date=None, end_date=None) -> pd.DataFrame:
@@ -76,12 +80,15 @@ class PerformanceRetriever:
             cursor = self.collection.find(query)
             df = pd.DataFrame(list(cursor))
             if df.empty:
-                logger.warning(f"在数据库中未找到策略ID为 '{strategy_id}' 的性能数据。")
+                logger.warning("在数据库中未找到策略ID为 '%s' 的性能数据。", strategy_id)
                 return pd.DataFrame()
 
             # 假设数据中包含 'daily_return' 字段
             if "daily_return" not in df.columns:
-                logger.warning(f"策略 '{strategy_id}' 的性能数据中缺少 'daily_return' 字段。")
+                logger.warning(
+                    "策略 '%s' 的性能数据中缺少 'daily_return' 字段。",
+                    strategy_id,
+                )
 
             # 删除MongoDB的内部_id字段
             if "_id" in df.columns:
@@ -93,7 +100,12 @@ class PerformanceRetriever:
 
             return df
         except (PyMongoError, TypeError, ValueError, KeyError) as e:
-            logger.error(f"从数据库检索策略 '{strategy_id}' 的性能数据时出错: {e}", exc_info=True)
+            logger.error(
+                "从数据库检索策略 '%s' 的性能数据时出错: %s",
+                strategy_id,
+                e,
+                exc_info=True,
+            )
             return pd.DataFrame()
 
     def close(self):

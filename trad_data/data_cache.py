@@ -139,7 +139,7 @@ class DataCache:
             return default
 
         except TypeError as e:
-            logger.error(f"Cache get operation failed for key {key}: {e}")
+            logger.error("Cache get operation failed for key %s: %s", key, e)
             self._record_error()
             return default
         finally:
@@ -156,7 +156,7 @@ class DataCache:
             self._kv_dict[key] = value
 
         except TypeError as e:
-            logger.error(f"Cache set operation failed for key {key}: {e}")
+            logger.error("Cache set operation failed for key %s: %s", key, e)
             self._record_error()
         finally:
             # 记录性能数据
@@ -183,7 +183,7 @@ class DataCache:
             return existed
 
         except TypeError as e:
-            logger.error(f"Cache delete operation failed for key {key}: {e}")
+            logger.error("Cache delete operation failed for key %s: %s", key, e)
             self._record_error()
             return False
         finally:
@@ -206,7 +206,7 @@ class DataCache:
             self._kv_dict.clear()
 
         except (AttributeError, RuntimeError) as e:
-            logger.error(f"Cache clear error: {e}")
+            logger.error("Cache clear error: %s", e)
             self._record_error()
             success = False
         finally:
@@ -299,10 +299,10 @@ class DataCache:
             alerts.append(f"缓存错误率过高: {error_rate:.2%}")
 
         if alerts:
-            logger.warning(f"DataCache 报警: {'; '.join(alerts)}")
-            logger.warning(f"统计详情: {stats}")
+            logger.warning("DataCache 报警: %s", "; ".join(alerts))
+            logger.warning("统计详情: %s", stats)
         else:
-            logger.info(f"DataCache 统计: 命中率 {hit_rate:.2%}, 总请求 {total_requests}")
+            logger.info("DataCache 统计: 命中率 %.2f%%, 总请求 %s", hit_rate * 100.0, total_requests)
 
     def get_cache_stats(self) -> dict[str, Any]:
         """获取缓存统计信息"""
@@ -370,7 +370,7 @@ class DataCache:
                     self._record_miss()
 
         except TypeError as e:
-            logger.error(f"Batch get error: {e}")
+            logger.error("Batch get error: %s", e)
             self._record_error()
         finally:
             elapsed_time = time.time() - start_time
@@ -398,7 +398,7 @@ class DataCache:
             self._kv_dict.update(mapping)
 
         except (TypeError, ValueError) as e:
-            logger.error(f"Batch set error: {e}")
+            logger.error("Batch set error: %s", e)
             self._record_error()
             success = False
         finally:
@@ -427,7 +427,7 @@ class DataCache:
                 self._kv_dict.pop(key, None)
 
         except TypeError as e:
-            logger.error(f"Batch delete error: {e}")
+            logger.error("Batch delete error: %s", e)
             self._record_error()
             success = False
         finally:

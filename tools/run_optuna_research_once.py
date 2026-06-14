@@ -94,6 +94,7 @@ _FORMAL_MONEY_PRIMARY_ROLL20_WEIGHT = 20.0
 _FORMAL_MONEY_PRIMARY_RAR_WEIGHT = 2.0
 _FORMAL_MONEY_PRIMARY_DRAWDOWN_WEIGHT = 15.0
 _FORMAL_QUALITY_GUARD_ROLL20_FLOOR = 0.005
+_FORMAL_QUALITY_GUARD_V2_WIDE_V1_ROLL20_FLOOR = 0.003
 _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR = 0.35
 _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING = 0.70
 _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR = -0.10
@@ -583,7 +584,7 @@ def _resolve_secondary_acceptance(
             "holding_alignment": dict(holding_alignment),
             "drawdown_guard": dict(drawdown_guard),
         }
-    if normalized_mode in {"formal_quality_guard_v1", "formal_quality_guard_v2"}:
+    if normalized_mode in {"formal_quality_guard_v1", "formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}:
         quality_guard = _resolve_formal_quality_guard(
             dict(quality_metrics or {}),
             mode=normalized_mode,
@@ -591,15 +592,8 @@ def _resolve_secondary_acceptance(
         drawdown_available = bool(drawdown_guard.get("available"))
         drawdown_passed = bool(drawdown_guard.get("accepted"))
         quality_passed = bool(quality_guard.get("accepted"))
-        accepted = bool(holding_aligned and drawdown_available and drawdown_passed and quality_passed)
-        if not holding_aligned:
-            status = "holding_alignment_missing" if holding_status in {"", "unknown"} else "holding_alignment_mismatch"
-            reason = (
-                "holding_alignment_missing_or_unknown"
-                if holding_status in {"", "unknown"}
-                else "holding_outside_primary_style_band"
-            )
-        elif not drawdown_available:
+        accepted = bool(drawdown_available and drawdown_passed and quality_passed)
+        if not drawdown_available:
             status = "drawdown_guard_missing"
             reason = "drawdown_guard_missing"
         elif not drawdown_passed:
@@ -608,6 +602,13 @@ def _resolve_secondary_acceptance(
         elif not quality_passed:
             status = str(quality_guard.get("status") or "formal_quality_guard_failed")
             reason = str(quality_guard.get("reason") or "formal_quality_guard_failed")
+        elif not holding_aligned:
+            status = "accepted_with_holding_alignment_warning"
+            reason = (
+                "formal_quality_guard_passed_but_holding_alignment_missing"
+                if holding_status in {"", "unknown"}
+                else "formal_quality_guard_passed_but_holding_outside_primary_style_band"
+            )
         else:
             status = "aligned_drawdown_quality_passed"
             reason = "holding_drawdown_and_formal_quality_guard_passed"
@@ -617,6 +618,7 @@ def _resolve_secondary_acceptance(
             "status": str(status),
             "selection_reason": str(reason),
             "holding_alignment": dict(holding_alignment),
+            "holding_alignment_soft_warning": bool(not holding_aligned),
             "drawdown_guard": dict(drawdown_guard),
             "quality_guard": dict(quality_guard),
         }
@@ -758,25 +760,21 @@ def _resolve_formal_quality_guard(
     fill_ratio = _safe_float_or_none(quality_metrics.get("buy_fill_ratio_total_mean"))
     blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_blocked_ratio"))
     lot_blocked_ratio = _safe_float_or_none(quality_metrics.get("buy_lot_size_blocked_ratio"))
-    after_fee_floor = (
-        _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR
-        if normalized_mode == "formal_quality_guard_v2"
-        else _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR
+    v2_like_mode = normalized_mode in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
+    roll20_floor = (
+        _FORMAL_QUALITY_GUARD_V2_WIDE_V1_ROLL20_FLOOR
+        if normalized_mode == "formal_quality_guard_v2_wide_v1"
+        else _FORMAL_QUALITY_GUARD_ROLL20_FLOOR
     )
-    fill_ratio_floor = (
-        _FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR
-        if normalized_mode == "formal_quality_guard_v2"
-        else _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR
-    )
+    after_fee_floor = _FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR if v2_like_mode else _FORMAL_QUALITY_GUARD_AFTER_FEE_FLOOR
+    fill_ratio_floor = _FORMAL_QUALITY_GUARD_V2_FILL_RATIO_FLOOR if v2_like_mode else _FORMAL_QUALITY_GUARD_FILL_RATIO_FLOOR
     blocked_ratio_ceiling = (
-        _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING
-        if normalized_mode == "formal_quality_guard_v2"
-        else _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING
+        _FORMAL_QUALITY_GUARD_V2_BLOCKED_RATIO_CEILING if v2_like_mode else _FORMAL_QUALITY_GUARD_BLOCKED_RATIO_CEILING
     )
     failed_checks: list[str] = []
     if roll20 is None:
         failed_checks.append("rolling_20d_profitability_after_fee_missing")
-    elif roll20 < _FORMAL_QUALITY_GUARD_ROLL20_FLOOR:
+    elif roll20 < roll20_floor:
         failed_checks.append("rolling_20d_profitability_after_fee_too_low")
     if profitability_after_fee is None:
         failed_checks.append("profitability_after_fee_missing")
@@ -790,7 +788,7 @@ def _resolve_formal_quality_guard(
         failed_checks.append("buy_blocked_ratio_missing")
     elif blocked_ratio > blocked_ratio_ceiling:
         failed_checks.append("buy_blocked_ratio_too_high")
-    if normalized_mode == "formal_quality_guard_v2":
+    if v2_like_mode:
         if lot_blocked_ratio is None:
             failed_checks.append("buy_lot_size_blocked_ratio_missing")
         elif lot_blocked_ratio > _FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING:
@@ -802,13 +800,13 @@ def _resolve_formal_quality_guard(
         "reason": "formal_quality_guard_passed" if accepted else str(failed_checks[0]),
         "failed_checks": list(failed_checks),
         "thresholds": {
-            "rolling_20d_profitability_after_fee_min": float(_FORMAL_QUALITY_GUARD_ROLL20_FLOOR),
+            "rolling_20d_profitability_after_fee_min": float(roll20_floor),
             "profitability_after_fee_min": float(after_fee_floor),
             "buy_fill_ratio_total_mean_min": float(fill_ratio_floor),
             "buy_blocked_ratio_max": float(blocked_ratio_ceiling),
             "buy_lot_size_blocked_ratio_max": (
                 float(_FORMAL_QUALITY_GUARD_V2_LOT_BLOCKED_RATIO_CEILING)
-                if normalized_mode == "formal_quality_guard_v2"
+                if v2_like_mode
                 else None
             ),
         },
@@ -836,16 +834,21 @@ def _resolve_formal_after_fee_hard_prune(
     if (
         normalized_objective_mode
         not in {"formal_gate_margin_hold_quality_v3", "formal_money_primary_v1", "formal_money_hold_primary_v1"}
-        or normalized_secondary_mode != "formal_quality_guard_v2"
+        or normalized_secondary_mode not in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
     ):
         return {}
     profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
     if profitability_after_fee is None:
         return {}
-    prune_floor = max(
-        float(_FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR),
-        float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR),
-    )
+    # `formal_money_*` research probes should respect the published v2 guard floor.
+    # Keep the stricter v3 floor only for the v3 gate-margin path itself.
+    if normalized_objective_mode == "formal_gate_margin_hold_quality_v3":
+        prune_floor = max(
+            float(_FORMAL_GATE_MARGIN_V3_AFTER_FEE_FLOOR),
+            float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR),
+        )
+    else:
+        prune_floor = float(_FORMAL_QUALITY_GUARD_V2_AFTER_FEE_FLOOR)
     if profitability_after_fee >= prune_floor:
         return {}
     return {
@@ -881,7 +884,7 @@ def _resolve_compare_ready_precheck_hard_prune(
     )
     if (
         normalized_objective_mode != "formal_gate_margin_hold_quality_v3"
-        or normalized_secondary_mode != "formal_quality_guard_v2"
+        or normalized_secondary_mode not in {"formal_quality_guard_v2", "formal_quality_guard_v2_wide_v1"}
     ):
         return {}
     promotion_decision = (
@@ -1961,7 +1964,8 @@ def main() -> int:
         help=(
             "research-only 二级验收口径；当前默认 holding_drawdown_guard_v1，也支持 "
             "holding_band_guard_v1 仅按风格 band 验收，或 formal_quality_guard_v1 / "
-            "formal_quality_guard_v2 把 recent/after-fee/fill_ratio/lot_blocked 前置为研究预筛"
+            "formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 把 recent/after-fee/fill_ratio/lot_blocked "
+            "前置为研究预筛，holding 仅保留软警告"
         ),
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")

@@ -352,7 +352,7 @@ class UnifiedMapper:
                 results.append(mapped_df)
 
             except (TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"批量映射数据失败: {e}")
+                logger.error("批量映射数据失败: %s", e)
                 # 返回原始数据以保持列表长度一致
                 results.append(data_info["df"])
 
@@ -379,7 +379,7 @@ class UnifiedMapper:
                 results.append(mapped_state)
 
             except (TypeError, ValueError, KeyError, AttributeError) as e:
-                logger.error(f"批量映射市场状态失败: {e}")
+                logger.error("批量映射市场状态失败: %s", e)
                 results.append("未知")
 
         return results
@@ -400,7 +400,7 @@ class UnifiedMapper:
 
         """
         self.config_manager.update_config(config_type, config_data)
-        logger.info(f"配置 {config_type} 更新完成")
+        logger.info("配置 %s 更新完成", config_type)
 
     # ==================== 统计和监控接口 ====================
 

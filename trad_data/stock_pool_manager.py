@@ -167,7 +167,7 @@ class StockPoolManager(UnifiedBaseManager):
         try:
             self.stop_auto_retry()
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"析构时发生异常: {e}")  # 记录析构时的异常
+            self.logger.warning("析构时发生异常: %s", e)  # 记录析构时的异常
 
     def set_data_loader(self, data_loader: "DataLoader"):
         """注入 DataLoader 实例
@@ -199,9 +199,7 @@ class StockPoolManager(UnifiedBaseManager):
                 and isinstance(stock_basic_local, pd.DataFrame)
                 and not stock_basic_local.empty
             ):
-                self.logger.info(
-                    f"优先使用本地 stock_basic（LocalLoader），{len(stock_basic_local)} 只"
-                )
+                self.logger.info("优先使用本地 stock_basic（LocalLoader），%s 只", len(stock_basic_local))
                 self._cache_current_data(stock_basic_local)
                 self._record_success(is_fallback=True)
                 return stock_basic_local
@@ -214,7 +212,7 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("🔍 [StockPoolManager] 使用历史数据（达到最大重试次数）")
             return self._get_fallback_data()
 
-        self.logger.info(f"🔍 [StockPoolManager] data_loader 状态: {self.data_loader is not None}")
+        self.logger.info("🔍 [StockPoolManager] data_loader 状态: %s", self.data_loader is not None)
         if not self.data_loader:
             error_msg = "DataLoader未初始化，无法获取股票基本信息"
             self.logger.error(error_msg)
@@ -227,14 +225,15 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("获取所有A股股票基本信息")
             stock_basic = self.data_loader.get_stock_basic()
             self.logger.info(
-                f"🔍 [StockPoolManager] DataLoader 返回结果: {stock_basic is not None}, "
-                f"empty={stock_basic.empty if stock_basic is not None else 'N/A'}"
+                "🔍 [StockPoolManager] DataLoader 返回结果: %s, empty=%s",
+                stock_basic is not None,
+                stock_basic.empty if stock_basic is not None else "N/A",
             )
 
             # 检查返回结果是否有效
             if stock_basic is None or (isinstance(stock_basic, pd.DataFrame) and stock_basic.empty):
                 error_msg = "DataLoader返回空数据"
-                self.logger.warning(f"{error_msg}，尝试使用本地文件备用方案")
+                self.logger.warning("%s，尝试使用本地文件备用方案", error_msg)
                 self.logger.info(
                     "🔍 [StockPoolManager] DataLoader 失败，调用 _try_local_fallback()"
                 )
@@ -243,16 +242,18 @@ class StockPoolManager(UnifiedBaseManager):
 
             # 成功获取数据，缓存当前数据并记录成功状态
             self.logger.info(
-                f"🔍 [StockPoolManager] DataLoader 成功，返回 {len(stock_basic)} 只股票"
+                "🔍 [StockPoolManager] DataLoader 成功，返回 %s 只股票",
+                len(stock_basic),
             )
             self._cache_current_data(stock_basic)
             self._record_success()
             return stock_basic
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             error_msg = f"获取股票基本信息失败: {e}"
-            self.logger.error(f"{error_msg}，尝试使用本地文件备用方案")
+            self.logger.error("%s，尝试使用本地文件备用方案", error_msg)
             self.logger.info(
-                f"🔍 [StockPoolManager] DataLoader 异常: {e}，调用 _try_local_fallback()"
+                "🔍 [StockPoolManager] DataLoader 异常: %s，调用 _try_local_fallback()",
+                e,
             )
             self._record_error(error_msg)
             return self._try_local_fallback()
@@ -269,16 +270,17 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.info("🔍 [StockPoolManager] 导入 LocalLoader 成功")
             self.logger.info("尝试使用LocalLoader获取股票基本信息")
             local_loader = LocalLoader()
-            self.logger.info(f"🔍 [StockPoolManager] LocalLoader 实例创建成功: {local_loader}")
+            self.logger.info("🔍 [StockPoolManager] LocalLoader 实例创建成功: %s", local_loader)
 
             stock_basic = local_loader.get_stock_basic()
             self.logger.info(
-                f"🔍 [StockPoolManager] LocalLoader 返回结果: {stock_basic is not None}, "
-                f"empty={stock_basic.empty if stock_basic is not None else 'N/A'}"
+                "🔍 [StockPoolManager] LocalLoader 返回结果: %s, empty=%s",
+                stock_basic is not None,
+                stock_basic.empty if stock_basic is not None else "N/A",
             )
 
             if stock_basic is not None and not stock_basic.empty:
-                self.logger.info(f"LocalLoader成功获取{len(stock_basic)}只股票信息")
+                self.logger.info("LocalLoader成功获取%s只股票信息", len(stock_basic))
                 # 备用方案成功，缓存数据并记录为部分成功
                 self._cache_current_data(stock_basic)
                 self._record_success(is_fallback=True)
@@ -293,10 +295,10 @@ class StockPoolManager(UnifiedBaseManager):
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             error_msg = f"LocalLoader备用方案失败: {e}"
             self.logger.error(error_msg)
-            self.logger.error(f"🔍 [StockPoolManager] LocalLoader 异常: {e}")
+            self.logger.error("🔍 [StockPoolManager] LocalLoader 异常: %s", e)
             import traceback
 
-            self.logger.error(f"🔍 [StockPoolManager] 异常堆栈:\n{traceback.format_exc()}")
+            self.logger.error("🔍 [StockPoolManager] 异常堆栈:\n%s", traceback.format_exc())
             self._record_error(error_msg)
             # 尝试使用历史数据作为最后的降级方案
             self.logger.info("🔍 [StockPoolManager] 调用 _get_fallback_data()")
@@ -779,7 +781,7 @@ class StockPoolManager(UnifiedBaseManager):
             )
             return pd.DataFrame(), report
 
-        self.logger.info(f"开始构建核心股票池（Universe），初始股票数量: {len(stocks)}")
+        self.logger.info("开始构建核心股票池（Universe），初始股票数量: %s", len(stocks))
         filtered_stocks = stocks.copy()
 
         stock_pool_config = self._config.get("stock_pool", {})
@@ -1016,7 +1018,7 @@ class StockPoolManager(UnifiedBaseManager):
             details=details,
         )
 
-        self.logger.info(f"核心股票池构建完成，最终股票池数量: {len(filtered_stocks)}")
+        self.logger.info("核心股票池构建完成，最终股票池数量: %s", len(filtered_stocks))
         return filtered_stocks, report
 
     def get_all_stocks_full(self) -> pd.DataFrame:
@@ -1033,7 +1035,7 @@ class StockPoolManager(UnifiedBaseManager):
             self.logger.error("无法获取股票基本信息")
             return pd.DataFrame()
 
-        self.logger.info(f"获取到{len(all_stocks)}只A股股票")
+        self.logger.info("获取到%s只A股股票", len(all_stocks))
         return all_stocks
 
     def apply_junk_filter(self, stocks: pd.DataFrame) -> pd.DataFrame:
@@ -1045,9 +1047,9 @@ class StockPoolManager(UnifiedBaseManager):
         if stocks.empty:
             return stocks
 
-        self.logger.info(f"开始对{len(stocks)}只股票应用垃圾股过滤")
+        self.logger.info("开始对%s只股票应用垃圾股过滤", len(stocks))
         filtered_stocks = self.filter_junk_stocks(stocks)
-        self.logger.info(f"垃圾股过滤完成，剩余{len(filtered_stocks)}只股票")
+        self.logger.info("垃圾股过滤完成，剩余%s只股票", len(filtered_stocks))
         return filtered_stocks
 
     def build_stock_pool(self) -> pd.DataFrame:
@@ -1068,7 +1070,7 @@ class StockPoolManager(UnifiedBaseManager):
         if self.cache:
             self.cache.set("stock_pool", self.stock_pool)
 
-        self.logger.info(f"核心股票池构建完成，包含{len(self.stock_pool)}只股票")
+        self.logger.info("核心股票池构建完成，包含%s只股票", len(self.stock_pool))
         return self.stock_pool
 
     def update_stock_pool(self) -> pd.DataFrame:
@@ -1080,7 +1082,7 @@ class StockPoolManager(UnifiedBaseManager):
             days_since_update = (datetime.now() - last_update).days
             update_frequency = self._config.get("stock_pool", {}).get("update_frequency", 30)
             if days_since_update < update_frequency:
-                self.logger.info(f"核心股票池无需更新，距离上次更新仅{days_since_update}天")
+                self.logger.info("核心股票池无需更新，距离上次更新仅%s天", days_since_update)
                 if not current_pool.empty:
                     return current_pool
                 return self.build_stock_pool()
@@ -1118,10 +1120,10 @@ class StockPoolManager(UnifiedBaseManager):
                             pass
 
                     self.stock_pool = pool
-                    self.logger.info(f"从缓存加载核心股票池，包含{len(pool)}只股票")
+                    self.logger.info("从缓存加载核心股票池，包含%s只股票", len(pool))
                     return self.update_stock_pool()
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"从缓存加载股票池失败: {e}")
+                self.logger.error("从缓存加载股票池失败: %s", e)
 
         return self.build_stock_pool()
 
@@ -1140,10 +1142,10 @@ class StockPoolManager(UnifiedBaseManager):
         # 获取股票列表
         if apply_filter:
             stocks = self.get_stock_pool()  # 使用过滤后的股票池
-            self.logger.info(f"加载过滤后的股票池数据，共{len(stocks)}只股票")
+            self.logger.info("加载过滤后的股票池数据，共%s只股票", len(stocks))
         else:
             stocks = self.get_all_stocks_full()  # 使用全量股票
-            self.logger.info(f"加载全量股票数据，共{len(stocks)}只股票")
+            self.logger.info("加载全量股票数据，共%s只股票", len(stocks))
 
         if stocks.empty:
             self.logger.warning("股票列表为空，无法加载数据")
@@ -1157,14 +1159,14 @@ class StockPoolManager(UnifiedBaseManager):
         for _, row in stocks.iterrows():
             symbol = row["symbol"]
             try:
-                self.logger.info(f"加载股票数据: {symbol} ({row.get('name', '')})")
+                self.logger.info("加载股票数据: %s (%s)", symbol, row.get("name", ""))
                 df = self.data_loader.get_daily_data(symbol, start_date, end_date)
                 if not df.empty:
                     stock_data[symbol] = df
             except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"加载股票{symbol}数据失败: {e}")
+                self.logger.error("加载股票%s数据失败: %s", symbol, e)
 
-        self.logger.info(f"成功加载{len(stock_data)}/{len(stocks)}只股票的数据")
+        self.logger.info("成功加载%s/%s只股票的数据", len(stock_data), len(stocks))
         return stock_data
 
     def load_stock_pool_data(self, start_date: str, end_date: str) -> dict[str, pd.DataFrame]:
@@ -1271,7 +1273,8 @@ class StockPoolManager(UnifiedBaseManager):
 
             self._retry_scheduler.start()
             self.logger.info(
-                f"股票池自动重试调度器已启动，间隔: {self._retry_interval_minutes}分钟",
+                "股票池自动重试调度器已启动，间隔: %s分钟",
+                self._retry_interval_minutes,
             )
 
     def stop_auto_retry(self) -> None:
@@ -1298,28 +1301,29 @@ class StockPoolManager(UnifiedBaseManager):
 
             if self._daily_retry_count >= self._max_daily_retries:
                 self.logger.warning(
-                    f"今日重试次数已达上限({self._max_daily_retries}次)，跳过本次重试",
+                    "今日重试次数已达上限(%s次)，跳过本次重试",
+                    self._max_daily_retries,
                 )
                 return
 
             # 先增加重试计数
             self._daily_retry_count += 1
 
-            self.logger.info(f"开始自动重试获取基础股票信息 (今日第{self._daily_retry_count}次)")
+            self.logger.info("开始自动重试获取基础股票信息 (今日第%s次)", self._daily_retry_count)
 
             # 执行重试
             result = self.get_all_stocks()
 
             # 检查重试结果
             if result is not None and not result.empty:
-                self.logger.info(f"自动重试成功，获取到{len(result)}只股票信息")
+                self.logger.info("自动重试成功，获取到%s只股票信息", len(result))
                 # 重试成功后可以选择停止调度器或继续监控
                 # 这里选择继续监控以防后续出现问题
             else:
                 self.logger.warning("自动重试失败，未获取到有效数据")
 
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"自动重试任务执行失败: {e}")
+            self.logger.error("自动重试任务执行失败: %s", e)
             # 异常情况下不需要再次增加计数，因为已经在开始时增加了
 
     def _should_retry(self) -> bool:
@@ -1373,11 +1377,11 @@ class StockPoolManager(UnifiedBaseManager):
         """
         if max_daily_retries is not None:
             self._max_daily_retries = max_daily_retries
-            self.logger.info(f"设置每日最大重试次数: {max_daily_retries}")
+            self.logger.info("设置每日最大重试次数: %s", max_daily_retries)
 
         if retry_interval_minutes is not None:
             self._retry_interval_minutes = retry_interval_minutes
-            self.logger.info(f"设置重试间隔: {retry_interval_minutes}分钟")
+            self.logger.info("设置重试间隔: %s分钟", retry_interval_minutes)
 
             # 如果调度器正在运行，需要重新配置
             if self._retry_scheduler and self._retry_scheduler.running:
@@ -1400,7 +1404,8 @@ class StockPoolManager(UnifiedBaseManager):
         if self._daily_retry_count >= self._max_daily_retries:
             if self._has_valid_fallback_data():
                 self.logger.warning(
-                    f"当天重试次数已达上限({self._max_daily_retries})，使用历史数据",
+                    "当天重试次数已达上限(%s)，使用历史数据",
+                    self._max_daily_retries,
                 )
                 return True
 
@@ -1420,7 +1425,7 @@ class StockPoolManager(UnifiedBaseManager):
             if (today - cache_date).days > self._fallback_data_retention_days:
                 # 清理过期数据
                 del self._fallback_data_cache[date_key]
-                self.logger.info(f"清理过期历史数据: {date_key}")
+                self.logger.info("清理过期历史数据: %s", date_key)
 
         return len(self._fallback_data_cache) > 0
 
@@ -1447,7 +1452,10 @@ class StockPoolManager(UnifiedBaseManager):
                 self._update_fallback_usage_stats(target_date)
 
                 self.logger.warning(
-                    f"使用{days_back}天前({date_key})的历史数据，连续使用历史数据{self._fallback_usage_days}天",
+                    "使用%s天前(%s)的历史数据，连续使用历史数据%s天",
+                    days_back,
+                    date_key,
+                    self._fallback_usage_days,
                 )
 
                 # 检查告警条件
@@ -1478,7 +1486,7 @@ class StockPoolManager(UnifiedBaseManager):
         # 清理过期数据
         self._cleanup_expired_cache()
 
-        self.logger.info(f"缓存当前数据: {date_key}, 数据量: {len(data)}")
+        self.logger.info("缓存当前数据: %s, 数据量: %s", date_key, len(data))
 
     def _update_fallback_usage_stats(self, fallback_date: date) -> None:
         """更新降级使用统计
@@ -1502,14 +1510,16 @@ class StockPoolManager(UnifiedBaseManager):
         if self._fallback_usage_days >= 4:
             # 第4天严重告警
             self.logger.error(
-                f"严重告警：连续使用历史数据{self._fallback_usage_days}天，数据差异分析功能已停止",
+                "严重告警：连续使用历史数据%s天，数据差异分析功能已停止",
+                self._fallback_usage_days,
             )
             # 这里可以添加停止数据差异分析的逻辑
             # 由于用户确认其他功能继续，所以只记录日志
         elif self._fallback_usage_days >= 3:
             # 连用3天告警
             self.logger.warning(
-                f"告警：连续使用历史数据{self._fallback_usage_days}天，请检查数据源状态",
+                "告警：连续使用历史数据%s天，请检查数据源状态",
+                self._fallback_usage_days,
             )
 
     def _cleanup_expired_cache(self) -> None:
@@ -1524,7 +1534,7 @@ class StockPoolManager(UnifiedBaseManager):
 
         for key in expired_keys:
             del self._fallback_data_cache[key]
-            self.logger.info(f"清理过期历史数据: {key}")
+            self.logger.info("清理过期历史数据: %s", key)
 
     def get_fallback_status(self) -> dict[str, Any]:
         """获取历史数据降级状态

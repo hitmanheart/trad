@@ -190,7 +190,7 @@ class DataLoader(BaseDataLoader):
                 "baostock": data_source_config.baostock,
             }
         except (ImportError, AttributeError, TypeError, ValueError) as e:
-            self.logger.error(f"获取数据源配置失败: {e}")
+            self.logger.error("获取数据源配置失败: %s", e)
             return {}
 
     def _get_data_manager(self):
@@ -235,7 +235,7 @@ class DataLoader(BaseDataLoader):
             try:
                 self._source_manager.set_data_loader(self)
             except (AttributeError, TypeError, RuntimeError, ValueError) as e:
-                self.logger.warning(f"Failed to set data loader in source manager: {e}")
+                self.logger.warning("Failed to set data loader in source manager: %s", e)
 
     def _get_loader(self, source: str | None) -> Any:
         """获取数据源加载器"""
@@ -263,7 +263,7 @@ class DataLoader(BaseDataLoader):
                 return LocalLoader()
             raise ValueError(f"不支持的数据源: {source}")
         except (ImportError, AttributeError, TypeError, ValueError) as e:
-            self.logger.error(f"创建数据源加载器失败 {source}: {e}")
+            self.logger.error("创建数据源加载器失败 %s: %s", source, e)
             raise
 
     def _load_from_source(
@@ -300,7 +300,7 @@ class DataLoader(BaseDataLoader):
                 )
             return self._load_daily_data(symbol, start_date, end_date, source, **kwargs)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"从数据源加载数据失败 {symbol}: {e}")
+            self.logger.error("从数据源加载数据失败 %s: %s", symbol, e)
             return None
 
     def _load_daily_data(
@@ -403,9 +403,9 @@ class DataLoader(BaseDataLoader):
         if data is not None and not data.empty:
             try:
                 self._get_data_manager().save_stock_data(symbol, data)
-                logging.getLogger(__name__).info(f"股票数据已保存: {symbol}")
+                logging.getLogger(__name__).info("股票数据已保存: %s", symbol)
             except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-                logging.getLogger(__name__).warning(f"保存股票数据失败 {symbol}: {e}")
+                logging.getLogger(__name__).warning("保存股票数据失败 %s: %s", symbol, e)
 
         return data
 
@@ -497,7 +497,7 @@ class DataLoader(BaseDataLoader):
 
         """
         # 暂时返回空列表，避免阻塞测试
-        logging.getLogger(__name__).warning(f"get_financial_reports not implemented for {symbol}")
+        logging.getLogger(__name__).warning("get_financial_reports not implemented for %s", symbol)
         return []
 
     def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
@@ -686,7 +686,7 @@ class DataLoader(BaseDataLoader):
             pd.errors.EmptyDataError,
             pd.errors.ParserError,
         ) as e:
-            logging.getLogger(__name__).error(f"获取{symbol}基本面数据失败(本地): {e}")
+            logging.getLogger(__name__).error("获取%s基本面数据失败(本地): %s", symbol, e)
             return {}
 
     def get_news_sentiment_data(
@@ -710,7 +710,8 @@ class DataLoader(BaseDataLoader):
         """
         # 严格约束：禁止返回模拟/随机数据。
         logging.getLogger(__name__).warning(
-            f"get_news_sentiment_data not implemented (no-fake policy): {symbol}",
+            "get_news_sentiment_data not implemented (no-fake policy): %s",
+            symbol,
         )
         return pd.DataFrame()
 
@@ -733,7 +734,8 @@ class DataLoader(BaseDataLoader):
         """
         # 严格约束：禁止返回模拟/随机数据。
         logging.getLogger(__name__).warning(
-            f"get_all_fundamental_data not implemented (no-fake policy): {len(symbols)}",
+            "get_all_fundamental_data not implemented (no-fake policy): %s",
+            len(symbols),
         )
         return pd.DataFrame()
 
@@ -851,8 +853,8 @@ class DataLoader(BaseDataLoader):
         # 检查加载器是否支持股本数据获取
         if not hasattr(loader, "get_share_capital_data"):
             logging.getLogger(__name__).warning(
-                f"Data source '{source or self._default_source}' "
-                f"does not support share capital data",
+                "Data source '%s' does not support share capital data",
+                source or self._default_source,
             )
             import pandas as pd
 
@@ -994,8 +996,9 @@ class DataLoader(BaseDataLoader):
                     "memory", 80
                 ):
                     logging.getLogger(__name__).warning(
-                        f"资源超限（CPU: {cpu_percent:.1f}%, 内存: {memory_percent:.1f}%），"
-                        f"自动降级为顺序加载"
+                        "资源超限（CPU: %.1f%%, 内存: %.1f%%），自动降级为顺序加载",
+                        cpu_percent,
+                        memory_percent,
                     )
                     return self._batch_load_sequential(
                         symbols,
@@ -1037,7 +1040,7 @@ class DataLoader(BaseDataLoader):
                 pd.errors.ParserError,
             ) as e:
                 error_msg = str(e)
-                logging.getLogger(__name__).warning(f"加载股票 {symbol} 数据失败: {error_msg}")
+                logging.getLogger(__name__).warning("加载股票 %s 数据失败: %s", symbol, error_msg)
                 return symbol, False, error_msg
 
         # 使用线程池批量处理
@@ -1063,10 +1066,12 @@ class DataLoader(BaseDataLoader):
                             try:
                                 progress_callback(completed_count, results["total_symbols"], symbol)
                             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                                logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
+                                logging.getLogger(__name__).warning("进度回调函数执行失败: %s", e)
 
         logging.getLogger(__name__).info(
-            f"批量加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票",
+            "批量加载完成: 成功 %s/%s 只股票",
+            results["success_count"],
+            results["total_symbols"],
         )
 
         return results
@@ -1130,7 +1135,7 @@ class DataLoader(BaseDataLoader):
                 pd.errors.ParserError,
             ) as e:
                 error_msg = str(e)
-                logging.getLogger(__name__).warning(f"加载股票 {symbol} 数据失败: {error_msg}")
+                logging.getLogger(__name__).warning("加载股票 %s 数据失败: %s", symbol, error_msg)
                 results["failed_count"] += 1
                 results["failed_symbols"].append({"symbol": symbol, "error": error_msg})
 
@@ -1139,10 +1144,12 @@ class DataLoader(BaseDataLoader):
                 try:
                     progress_callback(idx, results["total_symbols"], symbol)
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    logging.getLogger(__name__).warning(f"进度回调函数执行失败: {e}")
+                    logging.getLogger(__name__).warning("进度回调函数执行失败: %s", e)
 
         logging.getLogger(__name__).info(
-            f"顺序加载完成: 成功 {results['success_count']}/{results['total_symbols']} 只股票",
+            "顺序加载完成: 成功 %s/%s 只股票",
+            results["success_count"],
+            results["total_symbols"],
         )
 
         return results

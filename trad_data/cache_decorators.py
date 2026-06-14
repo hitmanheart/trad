@@ -100,7 +100,9 @@ def cache_operation_monitor(operation_type: str = "unknown"):
                 cache_metrics.record_error(duration)
 
                 logger.error(
-                    f"Cache {operation_type} operation failed: {e!s}",
+                    "Cache %s operation failed: %s",
+                    operation_type,
+                    e,
                     extra={
                         "operation": operation_type,
                         "duration": duration,
@@ -136,7 +138,9 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
             except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
                 if log_errors:
                     logger.warning(
-                        f"Cache operation {func.__name__} failed, using fallback: {e!s}",
+                        "Cache operation %s failed, using fallback: %s",
+                        func.__name__,
+                        e,
                         extra={"function": func.__name__, "error": str(e)},
                     )
                 return fallback_value
@@ -161,7 +165,8 @@ def cache_operation_context(operation_name: str, key: str | None = None):
 
     try:
         logger.debug(
-            f"Starting cache {operation_name}",
+            "Starting cache %s",
+            operation_name,
             extra={"operation": operation_name, "key": key},
         )
         yield
@@ -169,7 +174,10 @@ def cache_operation_context(operation_name: str, key: str | None = None):
     except CACHE_OPERATION_RECOVERABLE_EXCEPTIONS as e:
         duration = time.time() - start_time
         logger.error(
-            f"Cache {operation_name} failed after {duration:.3f}s: {e!s}",
+            "Cache %s failed after %.3fs: %s",
+            operation_name,
+            duration,
+            e,
             extra={"operation": operation_name, "key": key, "duration": duration, "error": str(e)},
         )
         raise
@@ -177,7 +185,9 @@ def cache_operation_context(operation_name: str, key: str | None = None):
     else:
         duration = time.time() - start_time
         logger.debug(
-            f"Cache {operation_name} completed in {duration:.3f}s",
+            "Cache %s completed in %.3fs",
+            operation_name,
+            duration,
             extra={"operation": operation_name, "key": key, "duration": duration},
         )
 

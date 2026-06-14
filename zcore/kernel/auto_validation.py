@@ -109,13 +109,13 @@ class ValidationRegistry:
         """注册数据契约"""
         contract_key = f"{contract.name}:{contract.version}"
         self._data_contracts[contract_key] = contract
-        logger.info(f"注册数据契约: {contract_key}")
+        logger.info("注册数据契约: %s", contract_key)
 
     def register_service_contract(self, contract: ServiceContract) -> None:
         """注册服务契约"""
         contract_key = f"{contract.name}:{contract.version}"
         self._service_contracts[contract_key] = contract
-        logger.info(f"注册服务契约: {contract_key}")
+        logger.info("注册服务契约: %s", contract_key)
 
     def get_data_contract(self, name: str, version: str = "latest") -> DataContract | None:
         """获取数据契约"""
@@ -177,7 +177,7 @@ class ValidationRegistry:
         with self._cache_lock:
             if cache_key in self._validation_cache:
                 cached_result = self._validation_cache[cache_key]
-                logger.debug(f"使用缓存的验证结果: {contract_name}")
+                logger.debug("使用缓存的验证结果: %s", contract_name)
                 return ContractValidationResult(
                     is_valid=cached_result.is_valid,
                     errors=cached_result.errors,

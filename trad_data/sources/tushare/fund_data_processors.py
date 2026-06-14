@@ -44,7 +44,10 @@ class BaseFundDataProcessor(ABC):
         for attempt in range(self.max_attempts):
             try:
                 self.logger.info(
-                    f"获取{config.data_type}数据... (尝试 {attempt + 1}/{self.max_attempts})",
+                    "获取%s数据... (尝试 %s/%s)",
+                    config.data_type,
+                    attempt + 1,
+                    self.max_attempts,
                 )
 
                 # 频率限制等待
@@ -60,7 +63,7 @@ class BaseFundDataProcessor(ABC):
                 # 标准化列名
                 df = self._standardize_columns(df, config)
 
-                self.logger.info(f"成功获取{len(df)}行{config.data_type}数据")
+                self.logger.info("成功获取%s行%s数据", len(df), config.data_type)
                 return df
 
             except Exception as e:
@@ -89,10 +92,10 @@ class BaseFundDataProcessor(ABC):
         """处理错误，返回是否继续重试"""
         if attempt < self.max_attempts - 1:
             if "频率" in str(error) or "rate" in str(error).lower():
-                self.logger.warning(f"频率限制错误，等待重试: {error}")
+                self.logger.warning("频率限制错误，等待重试: %s", error)
                 return True
 
-        self.logger.error(f"获取{self.get_config().data_type}数据失败: {error}")
+        self.logger.error("获取%s数据失败: %s", self.get_config().data_type, error)
         return False
 
 
@@ -268,23 +271,32 @@ class DragonTigerListProcessor(BaseFundDataProcessor):
 
                         all_data.append(df)
                         self.logger.info(
-                            f"成功获取{config.data_type}数据: {trade_date_str}, 共{len(df)}条记录",
+                            "成功获取%s数据: %s, 共%s条记录",
+                            config.data_type,
+                            trade_date_str,
+                            len(df),
                         )
                     else:
-                        self.logger.debug(f"{config.data_type}数据为空: {trade_date_str}")
+                        self.logger.debug("%s数据为空: %s", config.data_type, trade_date_str)
 
                     break  # 成功获取数据，跳出重试循环
 
                 except Exception as e:
                     if attempt < self.max_attempts - 1:
                         self.logger.warning(
-                            f"获取{config.data_type}数据失败 "
-                            f"(尝试 {attempt + 1}/{self.max_attempts}): {e}",
+                            "获取%s数据失败 (尝试 %s/%s): %s",
+                            config.data_type,
+                            attempt + 1,
+                            self.max_attempts,
+                            e,
                         )
                         time.sleep(2**attempt)  # 指数退避
                     else:
                         self.logger.error(
-                            f"获取{config.data_type}数据最终失败: {trade_date_str}, {e}",
+                            "获取%s数据最终失败: %s, %s",
+                            config.data_type,
+                            trade_date_str,
+                            e,
                         )
 
             # 移动到下一个交易日
@@ -293,9 +305,9 @@ class DragonTigerListProcessor(BaseFundDataProcessor):
         # 合并所有数据
         if all_data:
             result = pd.concat(all_data, ignore_index=True)
-            self.logger.info(f"{config.data_type}数据获取完成，总计{len(result)}条记录")
+            self.logger.info("%s数据获取完成，总计%s条记录", config.data_type, len(result))
             return result
-        self.logger.warning(f"未获取到任何{config.data_type}数据")
+        self.logger.warning("未获取到任何%s数据", config.data_type)
         return pd.DataFrame()
 
 
@@ -384,12 +396,20 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
 
                         all_data.append(df)
                         self.logger.info(
-                            f"成功获取{config.data_type}数据: {symbol} "
-                            f"({start_date}-{end_date}), 共{len(df)}条记录",
+                            "成功获取%s数据: %s (%s-%s), 共%s条记录",
+                            config.data_type,
+                            symbol,
+                            start_date,
+                            end_date,
+                            len(df),
                         )
                     else:
                         self.logger.debug(
-                            f"{config.data_type}数据为空: {symbol} ({start_date}-{end_date})",
+                            "%s数据为空: %s (%s-%s)",
+                            config.data_type,
+                            symbol,
+                            start_date,
+                            end_date,
                         )
 
                     break  # 成功获取数据，跳出重试循环
@@ -397,21 +417,28 @@ class EnhancedMoneyFlowProcessor(BaseFundDataProcessor):
                 except Exception as e:
                     if attempt < self.max_attempts - 1:
                         self.logger.warning(
-                            f"获取{config.data_type}数据失败 "
-                            f"(尝试 {attempt + 1}/{self.max_attempts}): {symbol}, {e}",
+                            "获取%s数据失败 (尝试 %s/%s): %s, %s",
+                            config.data_type,
+                            attempt + 1,
+                            self.max_attempts,
+                            symbol,
+                            e,
                         )
                         time.sleep(2**attempt)  # 指数退避
                     else:
                         self.logger.error(
-                            f"获取{config.data_type}数据最终失败: {symbol}, {e}",
+                            "获取%s数据最终失败: %s, %s",
+                            config.data_type,
+                            symbol,
+                            e,
                         )
 
         # 合并所有数据
         if all_data:
             result = pd.concat(all_data, ignore_index=True)
-            self.logger.info(f"{config.data_type}数据获取完成，总计{len(result)}条记录")
+            self.logger.info("%s数据获取完成，总计%s条记录", config.data_type, len(result))
             return result
-        self.logger.warning(f"未获取到任何{config.data_type}数据")
+        self.logger.warning("未获取到任何%s数据", config.data_type)
         return pd.DataFrame()
 
 

@@ -168,7 +168,7 @@ class PerformanceMonitor:
                         "timestamp": time.time(),
                     },
                 )
-                logger.warning(f"慢测试检测: {test_name} 耗时 {duration_seconds:.2f}s")
+                logger.warning("慢测试检测: %s 耗时 %.2fs", test_name, duration_seconds)
 
     def record_container_startup(self, container_name: str, startup_time_seconds: float) -> None:
         """记录容器启动时间"""
@@ -181,7 +181,7 @@ class PerformanceMonitor:
                 self.metrics[metric_name] = []
             self.metrics[metric_name].append(startup_time_seconds)
 
-        logger.info(f"容器启动: {container_name} 耗时 {startup_time_seconds:.2f}s")
+        logger.info("容器启动: %s 耗时 %.2fs", container_name, startup_time_seconds)
 
     def record_database_operation(self, operation: str, duration_seconds: float) -> None:
         """记录数据库操作时间"""

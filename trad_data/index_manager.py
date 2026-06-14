@@ -76,8 +76,9 @@ class IndexManager(UnifiedBaseManager):
                 with self.alias_file_path.open("r", encoding="utf-8") as f:
                     self._alias_to_canonical = json.load(f)
                 self.logger.info(
-                    f"Loaded {len(self._alias_to_canonical)} symbol aliases "
-                    f"from {self.alias_file_path}",
+                    "Loaded %s symbol aliases from %s",
+                    len(self._alias_to_canonical),
+                    self.alias_file_path,
                 )
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             count = _record_fallback("load_symbol_aliases_error")
@@ -106,7 +107,8 @@ class IndexManager(UnifiedBaseManager):
                         self.index_cache = data.get("index", {})
                         self.last_update_time = datetime.now()
                         self.logger.info(
-                            f"Successfully loaded index with {len(self.index_cache)} entries.",
+                            "Successfully loaded index with %s entries.",
+                            len(self.index_cache),
                         )
                 else:
                     count = _record_fallback("index_file_missing")
@@ -125,7 +127,7 @@ class IndexManager(UnifiedBaseManager):
                     self.index_cache = {}
             except (OSError, json.JSONDecodeError) as e:
                 count = _record_fallback("load_index_error")
-                self.logger.error(f"Failed to load index file: {e}", exc_info=True)
+                self.logger.error("Failed to load index file: %s", e, exc_info=True)
                 self.logger.error("Index load failed; falling back to empty index. count=%d", count)
                 self.index_cache = {}
 
@@ -141,9 +143,9 @@ class IndexManager(UnifiedBaseManager):
                         "index": self.index_cache,
                     }
                     json.dump(payload, f, indent=4)
-                self.logger.info(f"Successfully saved index with {len(self.index_cache)} entries.")
+                self.logger.info("Successfully saved index with %s entries.", len(self.index_cache))
             except OSError as e:
-                self.logger.error(f"Failed to save index file: {e}", exc_info=True)
+                self.logger.error("Failed to save index file: %s", e, exc_info=True)
 
     def _check_cache_expiry(self) -> bool:
         """Checks if the cache is expired and reloads if necessary."""
@@ -307,11 +309,11 @@ class IndexManager(UnifiedBaseManager):
         with self.update_lock:
             data_path = UnifiedDataManager.get_data_path("raw", "stock", data_type)
             if not data_path.exists():
-                self.logger.warning(f"Data directory does not exist: {data_path}")
+                self.logger.warning("Data directory does not exist: %s", data_path)
                 return
 
             csv_files = list(data_path.rglob("*.csv"))
-            self.logger.info(f"Found {len(csv_files)} CSV files in {data_path} for update.")
+            self.logger.info("Found %s CSV files in %s for update.", len(csv_files), data_path)
 
             aggregations: dict[str, dict[str, Any]] = {}
             processed_count = 0
@@ -356,15 +358,16 @@ class IndexManager(UnifiedBaseManager):
                     self._merge_file_into_entry(aggregations[key], file_info)
                     processed_count += 1
                 except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
-                    self.logger.error(f"Error processing file {file}: {e}", exc_info=True)
+                    self.logger.error("Error processing file %s: %s", file, e, exc_info=True)
 
             # Write back to the main index cache
             for key, agg_entry in aggregations.items():
                 self.index_cache[key] = agg_entry
             self.save_index()
             self.logger.info(
-                f"Batch update complete. Processed {processed_count} files "
-                f"into {len(aggregations)} index entries.",
+                "Batch update complete. Processed %s files into %s index entries.",
+                processed_count,
+                len(aggregations),
             )
 
     def get_symbol_coverage_map(self, data_type: str = "daily") -> dict[str, dict[str, Any]]:

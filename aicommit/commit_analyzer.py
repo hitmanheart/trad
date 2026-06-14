@@ -134,7 +134,7 @@ class CommitAnalyzer:
             return analyses
 
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
-            self.logger.error(f"分析文件变更失败: {e}")
+            self.logger.error("分析文件变更失败: %s", e)
             return analyses
 
     def _analyze_single_file(self, path: str, status: str) -> FileAnalysis | None:
@@ -401,7 +401,7 @@ def main():
     analysis = analyzer.analyze_staged_changes()
 
     report = analyzer.generate_summary_report(analysis)
-    print(report)
+    logging.getLogger(__name__).info("%s", report)
 
 
 if __name__ == "__main__":

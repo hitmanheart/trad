@@ -48,31 +48,32 @@ def test_workflow_creation() -> bool:
         with scheduler.lock:
             from zservices.jobs.data_update_scheduler import TaskPriority
 
-            logger.info(f"  - 运行中任务: {len(scheduler.running_tasks)}")
+            logger.info("  - 运行中任务: %s", len(scheduler.running_tasks))
             logger.info(
-                f"  - 待执行任务（HIGH队列）: {len(scheduler.task_queues[TaskPriority.HIGH])}"
+                "  - 待执行任务（HIGH队列）: %s",
+                len(scheduler.task_queues[TaskPriority.HIGH]),
             )
-            logger.info(f"  - 待触发工作流任务: {len(scheduler.pending_workflow_tasks)}")
+            logger.info("  - 待触发工作流任务: %s", len(scheduler.pending_workflow_tasks))
 
             # 显示待触发任务详情
             logger.info("\n待触发工作流任务列表：")
             for _task_id, task in scheduler.pending_workflow_tasks.items():
                 step_name = task.metadata.get("step_name", "未知")
                 depends_on = task.depends_on
-                logger.info(f"  - {step_name} (依赖: {depends_on})")
+                logger.info("  - %s (依赖: %s)", step_name, depends_on)
 
             # 检查HIGH队列中的起点任务
             if len(scheduler.task_queues[TaskPriority.HIGH]) > 0:
                 start_task = list(scheduler.task_queues[TaskPriority.HIGH])[0]
-                logger.info(f"\n起点任务: {start_task.metadata.get('step_name', '未知')}")
-                logger.info(f"  - 任务ID: {start_task.task_id}")
-                logger.info(f"  - 下游任务: {start_task.dependent_tasks}")
+                logger.info("\n起点任务: %s", start_task.metadata.get("step_name", "未知"))
+                logger.info("  - 任务ID: %s", start_task.task_id)
+                logger.info("  - 下游任务: %s", start_task.dependent_tasks)
 
         logger.info("\n[ok] 测试1通过：工作流创建成功\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"[fail] 测试1失败: {e}", exc_info=True)
+        logger.error("[fail] 测试1失败: %s", e, exc_info=True)
         return False
 
 
@@ -96,16 +97,16 @@ def test_workflow_task_types() -> bool:
         for type_name in required_types:
             if hasattr(DataUpdateTaskType, type_name):
                 type_value = getattr(DataUpdateTaskType, type_name).value
-                logger.info(f"  [ok] {type_name} = '{type_value}'")
+                logger.info("  [ok] %s = '%s'", type_name, type_value)
             else:
-                logger.error(f"  [fail] 缺失: {type_name}")
+                logger.error("  [fail] 缺失: %s", type_name)
                 return False
 
         logger.info("\n[ok] 测试2通过：所有业务任务类型已定义\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"[fail] 测试2失败: {e}", exc_info=True)
+        logger.error("[fail] 测试2失败: %s", e, exc_info=True)
         return False
 
 
@@ -140,7 +141,7 @@ def test_dag_structure() -> bool:
             # 从待触发队列获取其他任务
             all_tasks.update(scheduler.pending_workflow_tasks)
 
-            logger.info(f"\n总任务数: {len(all_tasks)}")
+            logger.info("\n总任务数: %s", len(all_tasks))
 
             # 验证依赖链
             logger.info("\nDAG依赖链验证：")
@@ -152,17 +153,18 @@ def test_dag_structure() -> bool:
                 depends_on = task.depends_on
                 dependent_tasks = task.dependent_tasks
 
-                logger.info(f"\n  步骤{step}: {step_name}")
-                logger.info(f"    - 依赖于: {depends_on if depends_on else '无（起点任务）'}")
+                logger.info("\n  步骤%s: %s", step, step_name)
+                logger.info("    - 依赖于: %s", depends_on if depends_on else "无（起点任务）")
                 logger.info(
-                    f"    - 下游任务: {dependent_tasks if dependent_tasks else '无（终点任务）'}"
+                    "    - 下游任务: %s",
+                    dependent_tasks if dependent_tasks else "无（终点任务）",
                 )
 
         logger.info("\n[ok] 测试3通过：DAG结构正确\n")
         return True
 
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        logger.error(f"[fail] 测试3失败: {e}", exc_info=True)
+        logger.error("[fail] 测试3失败: %s", e, exc_info=True)
         return False
 
 
@@ -184,7 +186,7 @@ def main() -> int:
             result = test_func()
             results.append((test_name, result))
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"测试 '{test_name}' 出现异常: {e}")
+            logger.error("测试 '%s' 出现异常: %s", test_name, e)
             results.append((test_name, False))
 
     # 汇总结果
@@ -197,15 +199,15 @@ def main() -> int:
 
     for test_name, result in results:
         status = "[ok] 通过" if result else "[fail] 失败"
-        logger.info(f"  {test_name}: {status}")
+        logger.info("  %s: %s", test_name, status)
 
-    logger.info(f"\n总计: {passed}/{total} 通过")
+    logger.info("\n总计: %s/%s 通过", passed, total)
 
     if passed == total:
         logger.info("\n[done] 所有测试通过！工作流功能正常运行。")
         return 0
     else:
-        logger.error(f"\n[warn]️ {total - passed} 个测试失败，请检查日志。")
+        logger.error("\n[warn]️ %s 个测试失败，请检查日志。", total - passed)
         return 1
 
 

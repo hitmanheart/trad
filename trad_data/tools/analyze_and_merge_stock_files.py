@@ -59,10 +59,10 @@ class StockFileAnalyzer:
 
     def analyze(self) -> dict:
         """分析当前股票数据文件情况"""
-        logger.info(f"开始分析 {self.data_type} 类型的股票数据文件，路径: {self.data_path}")
+        logger.info("开始分析 %s 类型的股票数据文件，路径: %s", self.data_type, self.data_path)
 
         if not self.data_path.exists():
-            logger.error(f"数据目录不存在: {self.data_path}")
+            logger.error("数据目录不存在: %s", self.data_path)
             return {}
 
         csv_files = list(self.data_path.glob("*.csv"))
@@ -72,7 +72,7 @@ class StockFileAnalyzer:
                 symbol = file.name.split("_")[0]
                 symbol_to_files[symbol].append(file)
             except IndexError:
-                logger.warning(f"无法从文件名 {file.name} 中解析股票代码")
+                logger.warning("无法从文件名 %s 中解析股票代码", file.name)
 
         total_files = len(csv_files)
         total_symbols = len(symbol_to_files)
@@ -96,18 +96,18 @@ class StockFileAnalyzer:
     def _print_analysis_results(self, stats: dict):
         """打印分析结果"""
         logger.info("===== 股票数据文件分析结果 =====")
-        logger.info(f"总文件数: {stats['total_files']}")
-        logger.info(f"股票总数: {stats['total_symbols']}")
-        logger.info(f"单文件股票数: {stats['single_file_symbols_count']}")
-        logger.info(f"多文件股票数: {stats['multi_file_symbols_count']}")
+        logger.info("总文件数: %s", stats["total_files"])
+        logger.info("股票总数: %s", stats["total_symbols"])
+        logger.info("单文件股票数: %s", stats["single_file_symbols_count"])
+        logger.info("多文件股票数: %s", stats["multi_file_symbols_count"])
 
         if stats["multi_file_details"]:
             avg_files = (
                 sum(stats["multi_file_details"].values()) / stats["multi_file_symbols_count"]
             )
             max_files = max(stats["multi_file_details"].items(), key=lambda item: item[1])
-            logger.info(f"多文件股票的平均文件数: {avg_files:.2f}")
-            logger.info(f"文件数最多的股票: {max_files[0]} ({max_files[1]}个文件)")
+            logger.info("多文件股票的平均文件数: %.2f", avg_files)
+            logger.info("文件数最多的股票: %s (%s个文件)", max_files[0], max_files[1])
 
             file_count_dist = defaultdict(int)
             for count in stats["multi_file_details"].values():
@@ -115,7 +115,7 @@ class StockFileAnalyzer:
 
             logger.info("文件数分布:")
             for count, num_symbols in sorted(file_count_dist.items()):
-                logger.info(f"  {count}个文件: {num_symbols}只股票")
+                logger.info("  %s个文件: %s只股票", count, num_symbols)
 
     def batch_merge(self, stats: dict | None = None):
         """批量合并多文件股票"""
@@ -126,7 +126,7 @@ class StockFileAnalyzer:
             logger.info("没有需要合并的股票文件")
             return 0
 
-        logger.info(f"开始批量合并 {stats['multi_file_symbols_count']} 只股票的数据文件...")
+        logger.info("开始批量合并 %s 只股票的数据文件...", stats["multi_file_symbols_count"])
         start_time = datetime.now()
         success_count = 0
         failed_count = 0
@@ -134,23 +134,23 @@ class StockFileAnalyzer:
 
         for symbol in stats["multi_file_details"]:
             try:
-                logger.info(f"合并股票 {symbol} 的数据文件...")
+                logger.info("合并股票 %s 的数据文件...", symbol)
                 self.data_manager.load_stock_data(symbol, self.data_type, force_merge=True)
                 success_count += 1
-                logger.info(f"成功合并股票 {symbol} 的数据文件")
+                logger.info("成功合并股票 %s 的数据文件", symbol)
             except STOCK_FILE_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-                logger.error(f"合并股票 {symbol} 的数据文件失败: {e}", exc_info=True)
+                logger.error("合并股票 %s 的数据文件失败: %s", symbol, e, exc_info=True)
                 failed_count += 1
                 failed_symbols.append(symbol)
 
         end_time = datetime.now()
         duration = (end_time - start_time).total_seconds()
-        logger.info(f"批量合并完成，耗时: {duration:.2f}秒")
+        logger.info("批量合并完成，耗时: %.2f秒", duration)
         logger.info("===== 批量合并结果 =====")
-        logger.info(f"成功合并: {success_count}只股票")
-        logger.info(f"合并失败: {failed_count}只股票")
+        logger.info("成功合并: %s只股票", success_count)
+        logger.info("合并失败: %s只股票", failed_count)
         if failed_symbols:
-            logger.warning(f"失败的股票代码: {', '.join(failed_symbols)}")
+            logger.warning("失败的股票代码: %s", ", ".join(failed_symbols))
 
         return success_count
 
@@ -159,26 +159,26 @@ class StockFileAnalyzer:
         logger.info("开始验证合并结果...")
         new_stats = self.analyze()
         new_multi_file_count = new_stats["multi_file_symbols_count"]
-        logger.info(f"验证后多文件股票数: {new_multi_file_count}")
+        logger.info("验证后多文件股票数: %s", new_multi_file_count)
 
         if stats:
             if new_multi_file_count < stats["multi_file_symbols_count"]:
                 logger.info(
-                    f"合并成功，减少了 "
-                    f"{stats['multi_file_symbols_count'] - new_multi_file_count} 只多文件股票",
+                    "合并成功，减少了 %s 只多文件股票",
+                    stats["multi_file_symbols_count"] - new_multi_file_count,
                 )
             elif new_multi_file_count == stats["multi_file_symbols_count"]:
                 logger.info("没有新增多文件股票，合并结果保持稳定")
             else:
                 logger.warning(
-                    f"发现了 "
-                    f"{new_multi_file_count - stats['multi_file_symbols_count']} 只新的多文件股票",
+                    "发现了 %s 只新的多文件股票",
+                    new_multi_file_count - stats["multi_file_symbols_count"],
                 )
 
         if new_multi_file_count == 0:
             logger.info("所有股票均已合并为单一文件，验证通过！")
         else:
-            logger.warning(f"仍有 {new_multi_file_count} 只股票存在多个文件，请检查合并过程。")
+            logger.warning("仍有 %s 只股票存在多个文件，请检查合并过程。", new_multi_file_count)
 
         return new_multi_file_count
 
@@ -222,7 +222,7 @@ class StockFileAnalyzer:
         with open(report_file, "w", encoding="utf-8") as f:
             f.write("\n".join(report))
 
-        logger.info(f"分析报告已保存到: {report_file}")
+        logger.info("分析报告已保存到: %s", report_file)
         return str(report_file)
 
     def suggest_index_file(self):
@@ -237,7 +237,7 @@ class StockFileAnalyzer:
 
         total_size = sum(file.stat().st_size for file in files)
 
-        logger.info(f"当前文件总数: {total_files}, 总大小: {total_size / 1024 / 1024:.2f} MB")
+        logger.info("当前文件总数: %s, 总大小: %.2f MB", total_files, total_size / 1024 / 1024)
 
         if total_files > 1000:
             logger.info("建议: 当前文件数量较多 (>1000)，创建索引文件可以显著提高数据加载速度。")
@@ -290,11 +290,11 @@ def main():
     # 如果没有指定任何操作，打印使用建议
     if not any([args.merge, args.report, args.index_check, args.validate]):
         logger.info("\n使用建议:")
-        logger.info(f"1. 分析文件: python {sys.argv[0]} --type {args.type}")
-        logger.info(f"2. 生成报告: python {sys.argv[0]} --type {args.type} --report")
-        logger.info(f"3. 执行合并: python {sys.argv[0]} --type {args.type} --merge")
-        logger.info(f"4. 验证合并: python {sys.argv[0]} --type {args.type} --validate")
-        logger.info(f"5. 评估索引: python {sys.argv[0]} --type {args.type} --index-check")
+        logger.info("1. 分析文件: python %s --type %s", sys.argv[0], args.type)
+        logger.info("2. 生成报告: python %s --type %s --report", sys.argv[0], args.type)
+        logger.info("3. 执行合并: python %s --type %s --merge", sys.argv[0], args.type)
+        logger.info("4. 验证合并: python %s --type %s --validate", sys.argv[0], args.type)
+        logger.info("5. 评估索引: python %s --type %s --index-check", sys.argv[0], args.type)
 
 
 if __name__ == "__main__":

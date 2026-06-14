@@ -41,7 +41,7 @@ class DataValidator:
 
         # 基础防御：空表直接返回，并给出提示但不判定为失败（兼容旧逻辑）
         if df is None or df.empty:
-            self.logger.warning(f"DataValidator: 输入数据为空 data_type={data_type}")
+            self.logger.warning("DataValidator: 输入数据为空 data_type=%s", data_type)
             report["is_valid"] = True
             return report
 
@@ -55,7 +55,7 @@ class DataValidator:
             (null_counts / max(1, len(df))).loc[lambda s: s > 0.5].index.tolist()
         )
         if high_null_cols:
-            self.logger.warning(f"DataValidator[{data_type}]: 高空值率列 {high_null_cols}")
+            self.logger.warning("DataValidator[%s]: 高空值率列 %s", data_type, high_null_cols)
             report["issues"].append(f"高空值率列: {high_null_cols}")
 
         # 2) 数值范围检查（对价格型数据）
@@ -66,7 +66,10 @@ class DataValidator:
                 non_positive = int((series <= 0).sum())
                 if non_positive > 0:
                     self.logger.warning(
-                        f"DataValidator[{data_type}]: {col} 存在 {non_positive} 个非正值",
+                        "DataValidator[%s]: %s 存在 %s 个非正值",
+                        data_type,
+                        col,
+                        non_positive,
                     )
                     report["issues"].append(f"{col} 列存在 {non_positive} 个非正值")
 
@@ -76,7 +79,10 @@ class DataValidator:
                     extreme_count = int((series > 3 * q99).sum()) if q99 > 0 else 0
                     if extreme_count > 0:
                         self.logger.warning(
-                            f"DataValidator[{data_type}]: {col} 存在 {extreme_count} 个极值",
+                            "DataValidator[%s]: %s 存在 %s 个极值",
+                            data_type,
+                            col,
+                            extreme_count,
                         )
                         report["issues"].append(f"{col} 列存在 {extreme_count} 个极值")
 
@@ -84,7 +90,7 @@ class DataValidator:
         if "trade_date" in df.columns:
             # 允许字符串日期或 datetime，直接使用 is_monotonic_increasing 判断
             if not df["trade_date"].is_monotonic_increasing:
-                self.logger.warning(f"DataValidator[{data_type}]: 时间序列非单调递增")
+                self.logger.warning("DataValidator[%s]: 时间序列非单调递增", data_type)
                 report["issues"].append("时间序列非单调递增")
 
         report["is_valid"] = len(report["issues"]) == 0
@@ -138,7 +144,7 @@ class DataValidator:
                     result["time_series_issues"].append(str(col))
             except (TypeError, ValueError, KeyError, AttributeError) as e:
                 # 非可比较序列，跳过
-                self.logger.debug(f"Could not check monotonicity for column {col}: {e}")
+                self.logger.debug("Could not check monotonicity for column %s: %s", col, e)
                 continue
 
         return result

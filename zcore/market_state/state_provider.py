@@ -43,7 +43,7 @@ class MarketStateProvider:
             if mj is not None:
                 return mj
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logging.warning(f"无法获取市场环境判断服务: {e}")
+            logging.warning("无法获取市场环境判断服务: %s", e)
 
         return None
 
@@ -115,7 +115,7 @@ class MarketStateProvider:
                 self._cache[cache_key] = details
             return details["news_state"]
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logging.warning(f"get_current_market_state failed (fail-fast): {e}")
+            logging.warning("get_current_market_state failed (fail-fast): %s", e)
             return "no_data"
 
     def get_unified_market_state(
@@ -136,7 +136,7 @@ class MarketStateProvider:
             )
             return details["unified_state"]
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logging.warning(f"get_unified_market_state failed (fail-fast): {e}")
+            logging.warning("get_unified_market_state failed (fail-fast): %s", e)
             return "no_data"
 
     def get_market_state_with_details(

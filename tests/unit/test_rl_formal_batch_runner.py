@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import threading
+from io import StringIO
 from pathlib import Path
 from typing import cast
 
@@ -150,3 +151,54 @@ def test_run_trader_batches_drains_parallel_children_without_pipe_head_of_line_b
     results_by_trader = cast(dict[str, dict[str, str]], result["results_by_trader"])
     assert results_by_trader["stable"]["stdout"] == "stable-stdout"
     assert results_by_trader["trend"]["stdout"] == "trend-stdout"
+
+
+def test_run_trader_batches_parallel_streams_live_logs_to_disk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeProc:
+        def __init__(self, trader: str) -> None:
+            self.trader = trader
+            self.returncode = 0
+            self.stdout = StringIO(f"{trader}-stdout\n")
+            self.stderr = StringIO(f"{trader}-stderr\n")
+
+        def wait(self) -> int:
+            self.returncode = 0
+            return 0
+
+    def _fake_popen(
+        command: list[str],
+        stdout: object = None,
+        stderr: object = None,
+        text: object = None,
+    ) -> _FakeProc:
+        _ = (stdout, stderr, text)
+        trader = command[command.index("--trader-types") + 1]
+        return _FakeProc(trader)
+
+    monkeypatch.setattr(mod, "ensure_clean_training_room", lambda **kwargs: [])  # noqa: ANN003
+    monkeypatch.setattr(mod, "list_residual_training_processes", lambda **kwargs: [])  # noqa: ANN003
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+    logs_root = tmp_path / "logs"
+    result = run_trader_batches(
+        traders=["stable", "trend"],
+        base_command=[
+            "python",
+            "tools/run_rl_training_from_schedule.py",
+            "--mode",
+            "formal",
+            "--trader-types",
+            "stable,trend",
+        ],
+        max_parallel_traders=2,
+        logs_root=logs_root,
+    )
+
+    results_by_trader = cast(dict[str, dict[str, str]], result["results_by_trader"])
+    assert results_by_trader["stable"]["stdout_path"].endswith("stable.stdout.log")
+    assert results_by_trader["trend"]["stderr_path"].endswith("trend.stderr.log")
+    assert (logs_root / "stable.stdout.log").read_text(encoding="utf-8") == "stable-stdout\n"
+    assert (logs_root / "trend.stderr.log").read_text(encoding="utf-8") == "trend-stderr\n"

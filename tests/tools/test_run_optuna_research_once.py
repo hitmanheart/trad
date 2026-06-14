@@ -1670,8 +1670,10 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
 
     assert summary["best_objective_trial"]["trial_number"] == 0
     assert summary["best_trial"]["trial_number"] == 1
-    assert summary["best_trial_selection_reason"] == "secondary_proxy_preferred_no_full_pass"
-    assert summary["best_trial"]["secondary_acceptance"]["accepted"] is False
+    assert summary["best_trial_selection_reason"] == "secondary_acceptance_preferred"
+    assert summary["best_trial"]["secondary_acceptance"]["accepted"] is True
+    assert summary["best_trial"]["secondary_acceptance"]["status"] == "accepted_with_holding_alignment_warning"
+    assert summary["best_trial"]["secondary_acceptance"]["holding_alignment_soft_warning"] is True
     assert (
         summary["best_objective_trial"]["secondary_acceptance"]["quality_guard"]["failed_checks"]
         == [
@@ -1686,6 +1688,51 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
         == []
     )
     assert summary["pruned_trial_count"] == 0
+
+
+def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll20_only() -> None:
+    drawdown_guard = {
+        "available": True,
+        "accepted": True,
+        "status": "passed",
+        "reason": "drawdown_gate_passed",
+    }
+    holding_alignment = {
+        "primary_style_band": "band_20d",
+        "band_min_days": 18,
+        "band_max_days": 22,
+        "position_holding_days_p50": 4.0,
+        "position_holding_days_mean": 4.0,
+        "status": "shorter_than_style_band",
+    }
+    quality_metrics = {
+        "rolling_20d_profitability_after_fee": 0.0042,
+        "profitability_after_fee": 0.02,
+        "buy_fill_ratio_total_mean": 0.88,
+        "buy_blocked_ratio": 0.0,
+        "buy_lot_size_blocked_ratio": 0.0,
+    }
+
+    strict = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v2",
+        holding_alignment=holding_alignment,
+        drawdown_guard=drawdown_guard,
+        quality_metrics=quality_metrics,
+    )
+    wide = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        holding_alignment=holding_alignment,
+        drawdown_guard=drawdown_guard,
+        quality_metrics=quality_metrics,
+    )
+
+    assert strict["accepted"] is False
+    assert strict["status"] == "rolling_20d_profitability_after_fee_too_low"
+    assert strict["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.005
+    assert wide["accepted"] is True
+    assert wide["status"] == "accepted_with_holding_alignment_warning"
+    assert wide["holding_alignment_soft_warning"] is True
+    assert wide["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.003
 
 
 def test_run_optuna_research_once_hard_prunes_clearly_negative_after_fee_for_formal_quality_modes(
@@ -2248,7 +2295,7 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
 
 
 @pytest.mark.parametrize("objective_mode", ["formal_money_primary_v1", "formal_money_hold_primary_v1"])
-def test_run_optuna_research_once_formal_money_primary_keeps_after_fee_hard_prune(
+def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
     tmp_path: Path,
     monkeypatch,
     objective_mode: str,
@@ -2399,9 +2446,9 @@ def test_run_optuna_research_once_formal_money_primary_keeps_after_fee_hard_prun
         secondary_acceptance_mode="formal_quality_guard_v2",
     )
 
-    assert summary["completed_trial_count"] == 1
-    assert summary["pruned_trial_count"] == 1
-    assert summary["trials"][0]["prune_reason"] == "profitability_after_fee_hard_pruned"
+    assert summary["completed_trial_count"] == 2
+    assert summary["pruned_trial_count"] == 0
+    assert summary["trials"][0].get("prune_reason") is None
     assert summary["best_trial"]["trial_number"] == 1
 
 

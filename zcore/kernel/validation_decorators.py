@@ -188,7 +188,10 @@ def _validate_with_timeout(
 
         if duration > timeout:
             logger.warning(
-                f"契约验证超时: {contract.name}, 耗时: {duration:.3f}s, 超时阈值: {timeout}s",
+                "契约验证超时: %s, 耗时: %.3fs, 超时阈值: %ss",
+                contract.name,
+                duration,
+                timeout,
             )
 
         return ContractValidationResult(
@@ -204,7 +207,7 @@ def _validate_with_timeout(
         end_time = time.time()
         duration = end_time - start_time
 
-        logger.error(f"契约验证异常: {contract.name}, 错误: {e}")
+        logger.error("契约验证异常: %s, 错误: %s", contract.name, e)
 
         return ContractValidationResult(
             is_valid=False,
@@ -235,7 +238,7 @@ def _handle_validation_result(result: ContractValidationResult, func_name: str):
 
     # 记录验证性能
     if result.validation_time > 0.1:  # 超过100ms记录
-        logger.info(f"契约验证耗时: {result.contract_name} - {result.validation_time:.3f}s")
+        logger.info("契约验证耗时: %s - %.3fs", result.contract_name, result.validation_time)
 
 
 def _validate_class_contract(cls: type, contract: ServiceContract):

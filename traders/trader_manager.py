@@ -73,7 +73,7 @@ class TraderManager:
                 self._create_default_traders()
 
         except TRADER_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"初始化交易员失败: {e}")
+            self.logger.error("初始化交易员失败: %s", e)
             # 创建默认交易员作为后备
             self._create_default_traders()
 
@@ -102,7 +102,7 @@ class TraderManager:
             self.logger.info("已创建默认交易员配置")
 
         except TRADER_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"创建默认交易员失败: {e}")
+            self.logger.error("创建默认交易员失败: %s", e)
 
     def get_trader(
         self,
@@ -120,7 +120,9 @@ class TraderManager:
         trader = self.traders.get(trader_name)
         if trader is None:
             self.logger.warning(
-                f"未找到交易员: {trader_name}，可用的交易员: {list(self.traders.keys())}",
+                "未找到交易员: %s，可用的交易员: %s",
+                trader_name,
+                list(self.traders.keys()),
             )
         return trader
 
@@ -133,7 +135,7 @@ class TraderManager:
 
         """
         self.traders[name] = trader
-        self.logger.info(f"已添加交易员: {name}")
+        self.logger.info("已添加交易员: %s", name)
 
     def remove_trader(self, name: str) -> bool:
         """移除交易员
@@ -147,9 +149,9 @@ class TraderManager:
         """
         if name in self.traders:
             del self.traders[name]
-            self.logger.info(f"已移除交易员: {name}")
+            self.logger.info("已移除交易员: %s", name)
             return True
-        self.logger.warning(f"尝试移除不存在的交易员: {name}")
+        self.logger.warning("尝试移除不存在的交易员: %s", name)
         return False
 
     def list_traders(self) -> list[str]:

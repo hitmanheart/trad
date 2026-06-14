@@ -82,7 +82,7 @@ class SystemIntrospector:
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             # 约束：内省/工具类接口不得返回演示/硬编码的"看起来合理"的数据，避免误导。
-            logger.warning(f"无法从AI角色注册中心获取角色信息: {e}")
+            logger.warning("无法从AI角色注册中心获取角色信息: %s", e)
             return {
                 "ai_roles": [],
                 "system_components": [],
@@ -106,7 +106,7 @@ class SystemIntrospector:
                 "timestamp": datetime.now().isoformat(),
             }
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
-            logger.warning(f"获取数据消费关系失败: {e}")
+            logger.warning("获取数据消费关系失败: %s", e)
             return {
                 "data_types": 0,
                 "consumers": 0,
@@ -151,7 +151,7 @@ class SystemIntrospector:
                     coverage_info = self.data_service.get_data_coverage_info(data_type.value)
                     coverage_by_type[data_type.value] = coverage_info
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    logger.debug(f"无法获取 {data_type.value} 的覆盖信息: {e}")
+                    logger.debug("无法获取 %s 的覆盖信息: %s", data_type.value, e)
                     coverage_by_type[data_type.value] = {"status": "unknown", "error": str(e)}
 
             return {
@@ -161,7 +161,7 @@ class SystemIntrospector:
                 "timestamp": datetime.now().isoformat(),
             }
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"获取数据覆盖状态失败: {e}")
+            logger.warning("获取数据覆盖状态失败: %s", e)
             return {
                 "status": "error",
                 "error": str(e),

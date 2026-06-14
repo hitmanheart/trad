@@ -64,20 +64,21 @@ class DataValidator:
         """
         if not self.is_enabled:
             logger.debug(
-                f"[DataValidator] Validation skipped for '{self.data_type}' as it is disabled.",
+                "[DataValidator] Validation skipped for '%s' as it is disabled.",
+                self.data_type,
             )
             return df, self.report
 
         if df.empty:
             logger.warning(
-                f"[DataValidator] Input DataFrame for '{self.data_type}' "
-                f"is empty. Skipping validation.",
+                "[DataValidator] Input DataFrame for '%s' is empty. Skipping validation.",
+                self.data_type,
             )
             self.report.record_initial_state(df)
             self.report.record_final_state(df)
             return df, self.report
 
-        logger.info(f"Starting data validation for '{self.data_type}'...")
+        logger.info("Starting data validation for '%s'...", self.data_type)
         self.report.record_initial_state(df)
 
         df_clean = df.copy()
@@ -89,12 +90,14 @@ class DataValidator:
                 if missing_info:
                     self.report.record_missing_values(missing_info)
                     logger.warning(
-                        f"[DataValidator] Missing values found and handled for '{self.data_type}'.",
+                        "[DataValidator] Missing values found and handled for '%s'.",
+                        self.data_type,
                     )
             except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(
-                    f"[DataValidator] Error during missing value handling "
-                    f"for '{self.data_type}': {e}",
+                    "[DataValidator] Error during missing value handling for '%s': %s",
+                    self.data_type,
+                    e,
                     exc_info=True,
                 )
 
@@ -105,11 +108,14 @@ class DataValidator:
                 if outlier_info:
                     self.report.record_outliers(outlier_info)
                     logger.warning(
-                        f"[DataValidator] Outliers found and handled for '{self.data_type}'.",
+                        "[DataValidator] Outliers found and handled for '%s'.",
+                        self.data_type,
                     )
             except (TypeError, ValueError, KeyError, AttributeError) as e:
                 logger.error(
-                    f"[DataValidator] Error during outlier detection for '{self.data_type}': {e}",
+                    "[DataValidator] Error during outlier detection for '%s': %s",
+                    self.data_type,
+                    e,
                     exc_info=True,
                 )
 
@@ -118,7 +124,7 @@ class DataValidator:
         self.report.save()
         self._check_and_warn(self.report, symbol)
 
-        logger.info(f"Data validation for '{self.data_type}' completed.")
+        logger.info("Data validation for '%s' completed.", self.data_type)
 
         return df_clean, self.report
 
@@ -130,15 +136,17 @@ class DataValidator:
         missing_ratio_threshold = thresholds.get("missing_value_ratio", 0.05)
         if summary.get("total_missing_ratio", 0) > missing_ratio_threshold:
             logger.warning(
-                f"DATA_QUALITY_ALERT for {symbol}: "
-                f"Missing value ratio ({summary['total_missing_ratio']:.2%}) "
-                f"exceeds threshold ({missing_ratio_threshold:.2%})",
+                "DATA_QUALITY_ALERT for %s: Missing value ratio (%.2f%%) exceeds threshold (%.2f%%)",
+                symbol,
+                float(summary["total_missing_ratio"]) * 100.0,
+                float(missing_ratio_threshold) * 100.0,
             )
 
         outlier_ratio_threshold = thresholds.get("outlier_ratio", 0.01)
         if summary.get("total_outlier_ratio", 0) > outlier_ratio_threshold:
             logger.warning(
-                f"DATA_QUALITY_ALERT for {symbol}: "
-                f"Outlier ratio ({summary['total_outlier_ratio']:.2%}) "
-                f"exceeds threshold ({outlier_ratio_threshold:.2%})",
+                "DATA_QUALITY_ALERT for %s: Outlier ratio (%.2f%%) exceeds threshold (%.2f%%)",
+                symbol,
+                float(summary["total_outlier_ratio"]) * 100.0,
+                float(outlier_ratio_threshold) * 100.0,
             )
