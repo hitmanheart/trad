@@ -207,7 +207,7 @@ class VisualizationServiceFactory(SingletonFactory):
             return service
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"创建可视化服务实例失败: {e}")
+            self._logger.error("创建可视化服务实例失败: %s", e)
             raise
 
     def _merge_config(self, user_config: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -261,7 +261,7 @@ class VisualizationServiceFactory(SingletonFactory):
             required_keys = ["chart_types", "performance", "rendering"]
             for key in required_keys:
                 if key not in config:
-                    self._logger.warning(f"配置验证失败: 缺少必需的配置项 {key}")
+                    self._logger.warning("配置验证失败: 缺少必需的配置项 %s", key)
                     return False
 
             # 验证图表类型配置
@@ -285,7 +285,7 @@ class VisualizationServiceFactory(SingletonFactory):
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"配置验证失败: {e}")
+            self._logger.error("配置验证失败: %s", e)
             return False
 
     def get_service_info(self) -> dict[str, Any]:
@@ -320,7 +320,7 @@ class VisualizationServiceFactory(SingletonFactory):
             self._logger.info("可视化服务工厂清理完成")
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"可视化服务工厂清理失败: {e}")
+            self._logger.error("可视化服务工厂清理失败: %s", e)
 
 
 # 便捷函数

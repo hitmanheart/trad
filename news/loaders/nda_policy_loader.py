@@ -63,12 +63,12 @@ class NDAPolicyLoader:
                     else datetime.now().strftime("%Y%m%d"),
                 )
             except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
-                logger.warning(f"央视新闻获取失败: {e}, 使用东方财富")
+                logger.warning("央视新闻获取失败: %s, 使用东方财富", e)
                 try:
                     # 备选东方财富
                     news_df = ak.stock_info_global_em()
                 except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e2:
-                    logger.error(f"东方财富获取也失败: {e2}")
+                    logger.error("东方财富获取也失败: %s", e2)
                     return []
 
             if news_df is None or news_df.empty:
@@ -99,11 +99,11 @@ class NDAPolicyLoader:
                 }
                 policy_list.append(policy_item)
 
-            logger.info(f"Successfully fetched {len(policy_list)} policy interpretations")
+            logger.info("Successfully fetched %s policy interpretations", len(policy_list))
             return policy_list
 
         except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to fetch policy interpretations: {e}")
+            logger.error("Failed to fetch policy interpretations: %s", e)
             return []
 
     def fetch_policy_by_id(self, policy_id: str) -> dict[str, Any] | None:
@@ -113,7 +113,7 @@ class NDAPolicyLoader:
         """
         try:
             url = f"{self.config['base_url']}{self.config['policy_endpoint']}/{policy_id}"
-            logger.info(f"Fetching policy interpretation by ID from NDA: {url}")
+            logger.info("Fetching policy interpretation by ID from NDA: %s", url)
 
             response = self.session.get(url, timeout=self.config["timeout"])
             response.raise_for_status()
@@ -129,18 +129,19 @@ class NDAPolicyLoader:
                 "category": data.get("category", "政策解读"),
             }
 
-            logger.info(f"Successfully fetched policy interpretation by ID from NDA: {policy_id}")
+            logger.info("Successfully fetched policy interpretation by ID from NDA: %s", policy_id)
             return policy_item
 
         except requests.exceptions.RequestException as e:
-            logger.error(f"Failed to fetch policy interpretation by ID from NDA: {e}")
+            logger.error("Failed to fetch policy interpretation by ID from NDA: %s", e)
             return None
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse JSON response from NDA: {e}")
+            logger.error("Failed to parse JSON response from NDA: %s", e)
             return None
         except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
             logger.error(
-                f"Unexpected error when fetching policy interpretation by ID from NDA: {e}",
+                "Unexpected error when fetching policy interpretation by ID from NDA: %s",
+                e,
             )
             return None
 
@@ -154,7 +155,7 @@ class NDAPolicyLoader:
             url = f"{self.config['base_url']}/search"
             params = {"keywords": ",".join(keywords), "limit": limit}
 
-            logger.info(f"Searching policy interpretations from NDA with keywords: {keywords}")
+            logger.info("Searching policy interpretations from NDA with keywords: %s", keywords)
 
             response = self.session.get(url, params=params, timeout=self.config["timeout"])
             response.raise_for_status()
@@ -173,15 +174,18 @@ class NDAPolicyLoader:
                 }
                 policy_list.append(policy_item)
 
-            logger.info(f"Successfully searched {len(policy_list)} policy interpretations from NDA")
+            logger.info(
+                "Successfully searched %s policy interpretations from NDA",
+                len(policy_list),
+            )
             return policy_list
 
         except requests.exceptions.RequestException as e:
-            logger.error(f"Failed to search policy interpretations from NDA: {e}")
+            logger.error("Failed to search policy interpretations from NDA: %s", e)
             return []
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse JSON response from NDA: {e}")
+            logger.error("Failed to parse JSON response from NDA: %s", e)
             return []
         except NDA_POLICY_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Unexpected error when searching policy interpretations from NDA: {e}")
+            logger.error("Unexpected error when searching policy interpretations from NDA: %s", e)
             return []

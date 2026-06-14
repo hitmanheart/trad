@@ -39,7 +39,7 @@ def daily_check():
             logging.warning("索引完整性检查发现问题，请查看详细日志")
 
     except DAILY_INDEX_CHECK_RECOVERABLE_EXCEPTIONS as e:
-        logging.exception(f"每日检查执行失败: {e!s}")
+        logging.exception("每日检查执行失败: %s", e)
         raise
 
 

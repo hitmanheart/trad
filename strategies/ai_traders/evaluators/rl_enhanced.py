@@ -155,7 +155,7 @@ def evaluate_rl_enhanced(
         EvaluationResult: 增强评估结果
 
     """
-    logger.info(f"开始强化学习增强评估，模式: {config.evaluation_mode.value}")
+    logger.info("开始强化学习增强评估，模式: %s", config.evaluation_mode.value)
 
     # 默认增强配置
     if enhanced_config is None:
@@ -240,11 +240,11 @@ def evaluate_rl_enhanced(
             },
         )
 
-        logger.info(f"强化学习增强评估完成，平均奖励: {mean_reward:.4f} ± {std_reward:.4f}")
+        logger.info("强化学习增强评估完成，平均奖励: %.4f ± %.4f", mean_reward, std_reward)
         return result
 
     except RL_ENHANCED_EVALUATION_EXCEPTIONS as e:
-        logger.error(f"RL增强评估失败: {e}")
+        logger.error("RL增强评估失败: %s", e)
         return _create_fallback_result(config, model_or_engine, str(e))
 
 
@@ -528,11 +528,19 @@ def _calculate_rl_enhanced_metrics(
 
     # 按MetricType分类的日志记录
     logger.debug("RL指标按类型生成完成")
-    logger.debug(f"RETURN类: total_return={total_return:.4f}, alpha={alpha:.4f}")
-    logger.debug(f"RISK类: volatility={volatility:.4f}, max_drawdown={max_drawdown:.4f}")
-    logger.debug(f"EFFICIENCY类: sharpe_ratio={sharpe_ratio:.4f}, calmar_ratio={calmar_ratio:.4f}")
-    logger.debug(f"STABILITY类: win_rate={win_rate:.4f}, consistency_score={consistency_score:.4f}")
-    logger.debug(f"OVERALL类: overall_fitness={overall_fitness:.4f}")
+    logger.debug("RETURN类: total_return=%.4f, alpha=%.4f", total_return, alpha)
+    logger.debug("RISK类: volatility=%.4f, max_drawdown=%.4f", volatility, max_drawdown)
+    logger.debug(
+        "EFFICIENCY类: sharpe_ratio=%.4f, calmar_ratio=%.4f",
+        sharpe_ratio,
+        calmar_ratio,
+    )
+    logger.debug(
+        "STABILITY类: win_rate=%.4f, consistency_score=%.4f",
+        win_rate,
+        consistency_score,
+    )
+    logger.debug("OVERALL类: overall_fitness=%.4f", overall_fitness)
 
     return PerformanceMetrics(
         # RETURN类指标
@@ -604,7 +612,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
         # 确保返回类型为 list[dict[str, Any]]
         return [{str(k): v for k, v in record.items()} for record in records]
     except RL_ENHANCED_DF_TO_DICT_EXCEPTIONS as e:
-        logger.warning(f"DataFrame转换失败: {e}")
+        logger.warning("DataFrame转换失败: %s", e)
         return []
 
 

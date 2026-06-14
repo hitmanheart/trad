@@ -50,7 +50,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             return unified
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"获取市场环境失败: {e}")
+            self.logger.error("获取市场环境失败: %s", e)
             return "neutral"  # 默认返回中性环境
 
     def analyze_market_trend(self, market_data: pd.DataFrame) -> dict[str, Any]:
@@ -86,7 +86,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             }
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"市场趋势分析失败: {e}")
+            self.logger.error("市场趋势分析失败: %s", e)
             return {
                 "status": "error",
                 "environment": "neutral",

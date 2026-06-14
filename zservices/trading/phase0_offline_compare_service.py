@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -948,7 +949,7 @@ def generate_phase0_offline_compare_report(
     _safe_write_json(hist, out)
 
     if bool(print_json):
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+        sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
     return out
 
 

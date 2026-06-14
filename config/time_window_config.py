@@ -278,14 +278,14 @@ class TimeWindowConfigManager:
         try:
             if self.config_file.exists():
                 self._load_from_file()
-                logger.info(f"时间窗口配置已从 {self.config_file} 加载")
+                logger.info("时间窗口配置已从 %s 加载", self.config_file)
             else:
                 logger.info("配置文件不存在，使用默认配置")
                 self._config = TimeWindowConfig()
                 self._load_enhanced_defaults()
                 self._save_default_config()
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            logger.error(f"加载时间窗口配置失败: {e}，使用默认配置")
+            logger.error("加载时间窗口配置失败: %s，使用默认配置", e)
             self._config = TimeWindowConfig()
             self._load_enhanced_defaults()
 
@@ -356,9 +356,9 @@ class TimeWindowConfigManager:
             with open(self.config_file, "w", encoding="utf-8") as f:
                 json.dump(config_data, f, ensure_ascii=False, indent=2)
 
-            logger.info(f"默认时间窗口配置已保存到 {self.config_file}")
+            logger.info("默认时间窗口配置已保存到 %s", self.config_file)
         except (OSError, TypeError, ValueError) as e:
-            logger.error(f"保存默认配置失败: {e}")
+            logger.error("保存默认配置失败: %s", e)
 
     def get_config(self) -> TimeWindowConfig:
         """获取配置对象"""
@@ -383,7 +383,7 @@ class TimeWindowConfigManager:
     def add_config(self, name: str, config: TimeWindowConfig):
         """添加新的时间窗口配置"""
         self._config_cache[name] = config
-        self.logger.info(f"添加时间窗口配置: {name}")
+        self.logger.info("添加时间窗口配置: %s", name)
         self._audit_config_change("ADD", name, None, config)
 
     def update_config(self, name: str, config: TimeWindowConfig):
@@ -391,7 +391,7 @@ class TimeWindowConfigManager:
         if name in self._config_cache:
             old_config = self._config_cache[name]
             self._config_cache[name] = config
-            self.logger.info(f"更新时间窗口配置: {name}")
+            self.logger.info("更新时间窗口配置: %s", name)
             self._audit_config_change("UPDATE", name, old_config, config)
         else:
             raise KeyError(f"配置项不存在: {name}")
@@ -478,12 +478,15 @@ class TimeWindowConfigManager:
             )
 
             self.logger.debug(
-                f"时间窗口计算完成: {window_type.value if window_type else 'default'} "
-                f"[{start_date} - {end_date_str}] [trace_id: {trace_id}]",
+                "时间窗口计算完成: %s [%s - %s] [trace_id: %s]",
+                window_type.value if window_type else "default",
+                start_date,
+                end_date_str,
+                trace_id,
             )
 
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"记录时间窗口计算审计日志失败: {e}")
+            self.logger.warning("记录时间窗口计算审计日志失败: %s", e)
 
         return start_date, end_date_str
 
@@ -566,12 +569,14 @@ class TimeWindowConfigManager:
             )
 
             self.logger.info(
-                f"数据状态判定审计记录完成: {data_state} -> {decision_result} "
-                f"[trace_id: {trace_id}]",
+                "数据状态判定审计记录完成: %s -> %s [trace_id: %s]",
+                data_state,
+                decision_result,
+                trace_id,
             )
 
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"记录数据状态判定审计日志失败: {e}")
+            self.logger.warning("记录数据状态判定审计日志失败: %s", e)
 
     def audit_config_usage(
         self,
@@ -613,10 +618,14 @@ class TimeWindowConfigManager:
                 trace_id=trace_id,
             )
 
-            self.logger.debug(f"配置使用审计记录完成: {usage_context} [trace_id: {trace_id}]")
+            self.logger.debug(
+                "配置使用审计记录完成: %s [trace_id: %s]",
+                usage_context,
+                trace_id,
+            )
 
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"记录配置使用审计日志失败: {e}")
+            self.logger.warning("记录配置使用审计日志失败: %s", e)
 
     def reload_config(self):
         """重新加载配置"""
@@ -634,9 +643,9 @@ class TimeWindowConfigManager:
             with open(self.config_file, "w", encoding="utf-8") as f:
                 json.dump(config_data, f, ensure_ascii=False, indent=2)
 
-            self.logger.info(f"配置已保存到: {self.config_file}")
+            self.logger.info("配置已保存到: %s", self.config_file)
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"保存配置失败: {e}")
+            self.logger.error("保存配置失败: %s", e)
             raise
 
     def _audit_config_change(
@@ -689,10 +698,15 @@ class TimeWindowConfigManager:
                 trace_id=trace_id,
             )
 
-            self.logger.info(f"配置变更审计记录完成: {action} {config_name} [trace_id: {trace_id}]")
+            self.logger.info(
+                "配置变更审计记录完成: %s %s [trace_id: %s]",
+                action,
+                config_name,
+                trace_id,
+            )
 
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.warning(f"记录审计日志失败: {e}")
+            self.logger.warning("记录审计日志失败: %s", e)
 
     def _summarize_config(self, config: TimeWindowConfig) -> dict[str, Any]:
         """生成配置摘要"""

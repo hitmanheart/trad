@@ -85,7 +85,7 @@ def evaluate_policy(model, env, n_eval_episodes=10):
         totals.append(total)
     mean_reward = np.mean(totals)
     std_reward = np.std(totals)
-    logger.info(f"Fallback evaluation: mean_reward={mean_reward:.2f} +/- {std_reward:.2f}")
+    logger.info("Fallback evaluation: mean_reward=%.2f +/- %.2f", mean_reward, std_reward)
     return mean_reward, std_reward
 
 
@@ -175,17 +175,24 @@ class ParameterOptimizer:
                 self.best_params = current_best_params
                 self.no_improvement_count = 0
                 logger.info(
-                    f"Generation {generation}: New best score {self.best_score:.4f} "
-                    f"with params {self.best_params}",
+                    "Generation %s: New best score %.4f with params %s",
+                    generation,
+                    self.best_score,
+                    self.best_params,
                 )
             else:
                 self.no_improvement_count += 1
                 logger.info(
-                    f"Generation {generation}: No improvement. Count: {self.no_improvement_count}",
+                    "Generation %s: No improvement. Count: %s",
+                    generation,
+                    self.no_improvement_count,
                 )
 
             if self._check_early_stopping():
-                logger.info(f"Early stopping after {generation} generations due to no improvement.")
+                logger.info(
+                    "Early stopping after %s generations due to no improvement.",
+                    generation,
+                )
                 break
 
         self._save_best_params("best_params.json")
@@ -243,7 +250,9 @@ class ParameterOptimizer:
                         individual_to_fitness[str(individual)] = fitness
                     except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
                         logger.error(
-                            f"Error evaluating individual {individual}: {e}",
+                            "Error evaluating individual %s: %s",
+                            individual,
+                            e,
                             exc_info=True,
                         )
                         individual_to_fitness[str(individual)] = -float("inf")
@@ -255,7 +264,7 @@ class ParameterOptimizer:
                 try:
                     results.append(evaluate_func(individual))
                 except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
-                    logger.error(f"Error evaluating individual {individual}: {e}", exc_info=True)
+                    logger.error("Error evaluating individual %s: %s", individual, e, exc_info=True)
                     results.append(-float("inf"))
 
         return results
@@ -269,7 +278,12 @@ class ParameterOptimizer:
             mean_reward, _ = evaluate_policy(model, env, n_eval_episodes=5)
             return mean_reward
         except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
-            logger.error(f"Error evaluating individual with params {params}: {e}", exc_info=True)
+            logger.error(
+                "Error evaluating individual with params %s: %s",
+                params,
+                e,
+                exc_info=True,
+            )
             return -np.inf
 
     def _select_parents(
@@ -385,6 +399,6 @@ class ParameterOptimizer:
         try:
             with open(file_path, "w") as f:
                 json.dump(data_to_save, f, indent=4)
-            logger.info(f"Best parameters saved to {file_path}")
+            logger.info("Best parameters saved to %s", file_path)
         except EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS as e:
-            logger.error(f"Error saving best parameters to {file_path}: {e}", exc_info=True)
+            logger.error("Error saving best parameters to %s: %s", file_path, e, exc_info=True)

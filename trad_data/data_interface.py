@@ -7,6 +7,8 @@ from typing import Any, cast
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 
 class BaseDataInterface(ABC):
     """数据接口基类
@@ -95,7 +97,7 @@ class StandardDataFormat:
                 if cols_to_keep:
                     standardized_df = standardized_df.loc[:, cols_to_keep]
         except (TypeError, ValueError, KeyError) as e:
-            logging.warning(f"Standardize data failed: {e}")
+            logger.warning("Standardize data failed: %s", e)
 
         for date_col in ("date", "report_date"):
             if date_col in standardized_df.columns:
@@ -106,7 +108,7 @@ class StandardDataFormat:
                             errors="coerce",
                         )
                 except (TypeError, ValueError, AttributeError) as e:
-                    logging.warning(f"Failed to convert {date_col} to datetime: {e}")
+                    logger.warning("Failed to convert %s to datetime: %s", date_col, e)
 
         return standardized_df
 

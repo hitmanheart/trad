@@ -184,11 +184,11 @@ class ValuationDeviationDetector:
                 "percentiles": percentiles,
             }
 
-            logger.info(f"股票 {symbol} 估值分位数计算完成")
+            logger.info("股票 %s 估值分位数计算完成", symbol)
             return result
 
         except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
-            logger.error(f"计算估值分位数失败: {e}")
+            logger.error("计算估值分位数失败: %s", e)
             return {"error": str(e)}
 
     def detect_valuation_deviation(
@@ -254,11 +254,11 @@ class ValuationDeviationDetector:
                 ),
             }
 
-            logger.info(f"股票 {symbol} 估值偏差检测完成，偏差评分: {deviation_score:.2f}")
+            logger.info("股票 %s 估值偏差检测完成，偏差评分: %.2f", symbol, deviation_score)
             return result
 
         except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
-            logger.error(f"估值偏差检测失败: {e}")
+            logger.error("估值偏差检测失败: %s", e)
             return {"error": str(e)}
 
     def _identify_deviation_signals(self, percentile_result: dict) -> dict:
@@ -363,7 +363,7 @@ class ValuationDeviationDetector:
             }
 
         except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
-            logger.warning(f"资金行为分析失败: {e}")
+            logger.warning("资金行为分析失败: %s", e)
             return {"net_inflow_ratio": 0, "inflow_trend": "neutral", "behavior_score": 0}
 
     def _calculate_deviation_score(self, deviation_signals: dict, fund_behavior: dict) -> float:
@@ -471,7 +471,7 @@ class ValuationDeviationDetector:
                 result = self.detect_valuation_deviation(symbol, **kwargs)
                 results[symbol] = result
             except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
-                logger.error(f"股票 {symbol} 偏差检测失败: {e}")
+                logger.error("股票 %s 偏差检测失败: %s", symbol, e)
                 results[symbol] = {"error": str(e)}
 
         return results

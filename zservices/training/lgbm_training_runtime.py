@@ -334,7 +334,10 @@ def _base_v2_lgbm_ranker_feature_cols() -> tuple[str, ...]:
 
 def _emit_lgbm_ranker_progress(payload: dict[str, Any]) -> None:
     try:
-        print("lgbm_ranker_progress", json.dumps(payload, ensure_ascii=False, sort_keys=True), flush=True)
+        logger.info(
+            "lgbm_ranker_progress %s",
+            json.dumps(payload, ensure_ascii=False, sort_keys=True),
+        )
     except LGBM_RUNTIME_PROGRESS_EMIT_EXCEPTIONS:
         return
 
@@ -2494,7 +2497,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     )
     if max_date_error:
         return {"success": False, "error": max_date_error, "models": []}
-    assert mx is not None
+    if mx is None:
+        return {"success": False, "error": "lgbm_training_max_date_missing", "models": []}
     try:
         window_cfg = _resolve_lgbm_train_window(
             max_month=int(mx[:6]),

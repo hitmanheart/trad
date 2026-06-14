@@ -110,18 +110,18 @@ class AIRoleRegistry:
 
             # 检查是否已存在
             if metadata.name in self._roles:
-                logger.warning(f"AI角色 {metadata.name} 已存在，将覆盖")
+                logger.warning("AI角色 %s 已存在，将覆盖", metadata.name)
 
             # 更新时间戳
             metadata.updated_at = datetime.now()
 
             # 注册角色
             self._roles[metadata.name] = metadata
-            logger.info(f"AI角色 {metadata.name} 注册成功")
+            logger.info("AI角色 %s 注册成功", metadata.name)
             return True
 
         except AI_ROLE_REGISTRY_EXCEPTIONS as e:
-            logger.error(f"注册AI角色 {metadata.name} 失败: {e}")
+            logger.error("注册AI角色 %s 失败: %s", metadata.name, e)
             return False
 
     def unregister(self, name: str) -> bool:
@@ -136,13 +136,13 @@ class AIRoleRegistry:
         try:
             if name in self._roles:
                 del self._roles[name]
-                logger.info(f"AI角色 {name} 已注销")
+                logger.info("AI角色 %s 已注销", name)
                 return True
             else:
-                logger.warning(f"AI角色 {name} 不存在")
+                logger.warning("AI角色 %s 不存在", name)
                 return False
         except AI_ROLE_REGISTRY_EXCEPTIONS as e:
-            logger.error(f"注销AI角色 {name} 失败: {e}")
+            logger.error("注销AI角色 %s 失败: %s", name, e)
             return False
 
     def get_role(self, name: str) -> AIRoleMetadata | None:
@@ -306,7 +306,7 @@ class AIRoleRegistry:
             return True
 
         except AI_ROLE_REGISTRY_EXCEPTIONS as e:
-            logger.error(f"验证元数据失败: {e}")
+            logger.error("验证元数据失败: %s", e)
             return False
 
     def _load_builtin_roles(self):
@@ -419,10 +419,10 @@ class AIRoleRegistry:
             for role in builtin_roles:
                 self.register(role)
 
-            logger.info(f"已加载 {len(builtin_roles)} 个内置AI角色")
+            logger.info("已加载 %s 个内置AI角色", len(builtin_roles))
 
         except AI_ROLE_REGISTRY_EXCEPTIONS as e:
-            logger.error(f"加载内置AI角色失败: {e}")
+            logger.error("加载内置AI角色失败: %s", e)
 
 
 # 全局注册中心实例
@@ -452,24 +452,25 @@ def search_ai_roles(**criteria) -> list[AIRoleMetadata]:
 
 if __name__ == "__main__":
     # 测试代码
+    logging.basicConfig(level=logging.INFO)
     registry = AIRoleRegistry()
 
     # 打印注册中心摘要
     summary = registry.get_registry_summary()
-    print("AI角色注册中心摘要:")
-    print(f"总角色数: {summary['total_roles']}")
-    print(f"类型分布: {summary['type_distribution']}")
-    print(f"状态分布: {summary['status_distribution']}")
-    print(f"支持ML的角色数: {summary['ml_enabled_count']}")
-    print(f"支持进化的角色数: {summary['evolution_support_count']}")
+    logger.info("AI角色注册中心摘要:")
+    logger.info("总角色数: %s", summary["total_roles"])
+    logger.info("类型分布: %s", summary["type_distribution"])
+    logger.info("状态分布: %s", summary["status_distribution"])
+    logger.info("支持ML的角色数: %s", summary["ml_enabled_count"])
+    logger.info("支持进化的角色数: %s", summary["evolution_support_count"])
 
     # 测试搜索功能
-    print("\n搜索交易员角色:")
+    logger.info("搜索交易员角色:")
     traders = registry.get_roles_by_type(AIRoleType.TRADER)
     for trader in traders:
-        print(f"- {trader.name}: {trader.description}")
+        logger.info("- %s: %s", trader.name, trader.description)
 
-    print("\n搜索支持ML的角色:")
+    logger.info("搜索支持ML的角色:")
     ml_roles = registry.search_roles(ml_enabled=True)
     for role in ml_roles:
-        print(f"- {role.name} ({role.role_type.value}): {role.capabilities}")
+        logger.info("- %s (%s): %s", role.name, role.role_type.value, role.capabilities)

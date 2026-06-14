@@ -6,6 +6,8 @@ import pandas as pd
 
 from trad_data.standard_fields import StandardFieldsPool
 
+logger = logging.getLogger(__name__)
+
 
 class StandardDataFormat:
     """标准数据格式定义，字段来源于 StandardFieldsPool"""
@@ -62,7 +64,7 @@ class StandardDataFormat:
                         errors="coerce",
                     )
             except (TypeError, ValueError, AttributeError) as e:
-                logging.warning(f"Failed to convert date column to datetime: {e}")
+                logger.warning("Failed to convert date column to datetime: %s", e)
 
         if "report_date" in standardized_df.columns:
             try:
@@ -72,7 +74,7 @@ class StandardDataFormat:
                         errors="coerce",
                     )
             except (TypeError, ValueError, AttributeError) as e:
-                logging.warning(f"Failed to convert report_date column to datetime: {e}")
+                logger.warning("Failed to convert report_date column to datetime: %s", e)
 
         return standardized_df
 

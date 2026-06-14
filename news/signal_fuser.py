@@ -80,7 +80,7 @@ class SignalFuser:
                 return fallback_regime
             return str(s)
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"获取市场状态失败: {e}")
+            logger.error("获取市场状态失败: %s", e)
             return fallback_regime
 
     def _load_config(self, config_path: str) -> dict[str, Any]:
@@ -98,7 +98,7 @@ class SignalFuser:
 
             return config
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"加载信号配置失败: {e}")
+            logger.error("加载信号配置失败: %s", e)
             return {
                 "news": {"weight": 1.0, "max_contrib_pct_default": 0.06},
                 "policy": {"weight": 1.2, "max_contrib_pct_default": 0.08},
@@ -120,12 +120,12 @@ class SignalFuser:
             cached_result = self.data_cache.get_data_from_cache("fused_signal", cache_key)
 
             if cached_result is not None:
-                logger.info(f"从 {target_date} 缓存中加载了融合信号")
+                logger.info("从 %s 缓存中加载了融合信号", target_date)
                 if isinstance(cached_result, pd.Series):
                     return cached_result.to_dict()
                 return cached_result
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"加载缓存的融合信号失败: {e}")
+            logger.error("加载缓存的融合信号失败: %s", e)
 
         return None
 
@@ -142,9 +142,9 @@ class SignalFuser:
             # 使用标准缓存接口
             full_cache_key = f"fused_signal:{cache_key}"
             self.data_cache.set(full_cache_key, result)
-            logger.info(f"已将 {target_date} 的融合信号保存到缓存")
+            logger.info("已将 %s 的融合信号保存到缓存", target_date)
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"将融合信号保存到缓存失败: {e}")
+            logger.error("将融合信号保存到缓存失败: %s", e)
 
     def fuse_signals_auto(
         self,

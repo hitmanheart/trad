@@ -238,7 +238,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             },
         )
 
-        self.logger.info(f"注册服务依赖: {service_name} -> {depends_on}")
+        self.logger.info("注册服务依赖: %s -> %s", service_name, depends_on)
 
 
     def start_service(
@@ -266,7 +266,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             audit_event="service_start_requested",
         )
 
-        self.logger.info(f"请求启动服务: {service_name} (任务ID: {task.task_id})")
+        self.logger.info("请求启动服务: %s (任务ID: %s)", service_name, task.task_id)
         return task.task_id
 
     def stop_service(
@@ -291,7 +291,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             audit_event="service_stop_requested",
         )
 
-        self.logger.info(f"请求停止服务: {service_name} (任务ID: {task.task_id})")
+        self.logger.info("请求停止服务: %s (任务ID: %s)", service_name, task.task_id)
         return task.task_id
 
     def restart_service(self, service_name: str, timeout: int | None = None) -> str:
@@ -312,7 +312,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             audit_event="service_restart_requested",
         )
 
-        self.logger.info(f"请求重启服务: {service_name} (任务ID: {task.task_id})")
+        self.logger.info("请求重启服务: %s (任务ID: %s)", service_name, task.task_id)
         return task.task_id
 
     def start_all_services(self, timeout: int | None = None) -> list[str]:
@@ -357,7 +357,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             },
         )
 
-        self.logger.info(f"请求启动所有服务 生成 {len(task_ids)} 个任务")
+        self.logger.info("请求启动所有服务 生成 %s 个任务", len(task_ids))
         return task_ids
 
     def stop_all_services(self, timeout: int | None = None) -> list[str]:
@@ -388,7 +388,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             },
         )
 
-        self.logger.info(f"请求停止所有服务 生成 {len(task_ids)} 个任务")
+        self.logger.info("请求停止所有服务 生成 %s 个任务", len(task_ids))
         return task_ids
 
     def _orchestration_loop(self):
@@ -409,7 +409,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
                     break
 
             except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
-                self.logger.error(f"编排循环异常: {e}")
+                self.logger.error("编排循环异常: %s", e)
 
                 # 审计编排异常
                 audit_logger.audit_exception(
@@ -488,12 +488,12 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         try:
             service = self.service_factory.get_service(service_name)
             if not service:
-                self.logger.error(f"服务 {service_name} 不存在")
+                self.logger.error("服务 %s 不存在", service_name)
                 return False
 
             # 检查服务是否已经运行
             if hasattr(service, "is_running") and service.is_running():
-                self.logger.info(f"服务 {service_name} 已在运行")
+                self.logger.info("服务 %s 已在运行", service_name)
                 return True
 
             # 启动服务
@@ -505,11 +505,11 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             # 更新服务状态
             self._service_states[service_name] = ServiceState.RUNNING
 
-            self.logger.info(f"服务 {service_name} 启动成功")
+            self.logger.info("服务 %s 启动成功", service_name)
             return True
 
         except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
-            self.logger.error(f"启动服务 {service_name} 失败: {e}")
+            self.logger.error("启动服务 %s 失败: %s", service_name, e)
             self._service_states[service_name] = ServiceState.FAILED
             return False
 
@@ -527,7 +527,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         try:
             service = self.service_factory.get_service(service_name)
             if not service:
-                self.logger.error(f"服务 {service_name} 不存在")
+                self.logger.error("服务 %s 不存在", service_name)
                 return False
 
             # 停止服务
@@ -539,11 +539,11 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             # 更新服务状态
             self._service_states[service_name] = ServiceState.STOPPED
 
-            self.logger.info(f"服务 {service_name} 停止成功")
+            self.logger.info("服务 %s 停止成功", service_name)
             return True
 
         except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
-            self.logger.error(f"停止服务 {service_name} 失败: {e}")
+            self.logger.error("停止服务 %s 失败: %s", service_name, e)
             return False
 
     def _restart_service_impl(self, service_name: str) -> bool:
@@ -597,7 +597,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
                         self._service_states[service_name] = ServiceState.UNKNOWN
 
             except SERVICE_ORCHESTRATOR_STATUS_EXCEPTIONS as e:
-                self.logger.warning(f"更新服务 {service_name} 状态失败 {e}")
+                self.logger.warning("更新服务 %s 状态失败 %s", service_name, e)
                 self._service_states[service_name] = ServiceState.UNKNOWN
 
     def _generate_task_id(self) -> str:

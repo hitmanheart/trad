@@ -44,14 +44,14 @@ class AppConfig:
             # 增强重复初始化日志，提供更多上下文信息
             init_state = self._check_initialization_state()
             logger.info(
-                f"应用程序已初始化，跳过重复初始化 - "
-                f"容器注册数: {init_state['registrations_count']}, "
-                f"单例数: {init_state['singletons_count']}"
+                "应用程序已初始化，跳过重复初始化 - 容器注册数: %s, 单例数: %s",
+                init_state["registrations_count"],
+                init_state["singletons_count"],
             )
             return
 
         config = config or {}
-        logger.info(f"开始初始化应用程序配置，配置项: {list(config.keys())}")
+        logger.info("开始初始化应用程序配置，配置项: %s", list(config.keys()))
 
         try:
             # 确保编排层已初始化
@@ -78,7 +78,7 @@ class AppConfig:
             logger.info("应用程序依赖注入配置初始化完成")
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"应用程序初始化失败: {e}")
+            logger.error("应用程序初始化失败: %s", e)
             raise
 
     def _check_initialization_state(self) -> dict:
@@ -158,7 +158,7 @@ class AppConfig:
             allow_override=True,
         )
 
-        logger.debug(f"已注册统一缓存管理器: {cache_type}")
+        logger.debug("已注册统一缓存管理器: %s", cache_type)
 
     def _register_data_managers(self, config: dict) -> None:
         """注册数据管理器"""
@@ -192,7 +192,7 @@ class AppConfig:
             register_indicator_calculator(self._container, config)
             logger.debug("已注册技术指标计算器（通过组合根模块）")
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.warning(f"技术指标计算器注册失败，跳过注册: {e}")
+            logger.warning("技术指标计算器注册失败，跳过注册: %s", e)
             return
 
     def _register_market_env_judge(self) -> None:
@@ -222,7 +222,7 @@ class AppConfig:
             logger.debug("已通过service_bootstrap注册业务服务")
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"通过service_bootstrap注册服务失败: {e}")
+            logger.error("通过service_bootstrap注册服务失败: %s", e)
             raise
 
     def _ensure_orchestration_layer_initialized(self) -> None:
@@ -241,7 +241,7 @@ class AppConfig:
             if callable(validate_dependencies):
                 missing = validate_dependencies()
                 if missing:
-                    logger.warning(f"缺少以下服务: {missing}")
+                    logger.warning("缺少以下服务: %s", missing)
                     raise RuntimeError(f"Missing required services: {missing}")
                 logger.debug("依赖关系验证通过")
                 return
@@ -262,13 +262,13 @@ class AppConfig:
                     missing_services.append(service)
 
             if missing_services:
-                logger.warning(f"缺少以下服务: {missing_services}")
+                logger.warning("缺少以下服务: %s", missing_services)
                 raise RuntimeError(f"Missing required services: {missing_services}")
 
             logger.debug("依赖关系验证通过")
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"依赖验证失败: {e}")
+            logger.error("依赖验证失败: %s", e)
             raise
 
     def get_container(self) -> Container:
@@ -293,7 +293,7 @@ class AppConfig:
         try:
             return self._container.resolve(service_name)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            logger.error(f"获取服务 {service_name} 失败: {e}")
+            logger.error("获取服务 %s 失败: %s", service_name, e)
             raise
 
     def is_initialized(self) -> bool:

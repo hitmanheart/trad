@@ -179,7 +179,7 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
             if self.enable_cache and self.cache:
                 cached_report = self.cache.get(data_hash, context)
                 if cached_report:
-                    self.logger.debug(f"使用缓存的验证结果 {data_type}")
+                    self.logger.debug("使用缓存的验证结果 %s", data_type)
 
                     # 记录缓存命中的性能监控事件
                     if self._performance_monitor:
@@ -251,7 +251,7 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
             return report
 
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"数据验证失败: {e}")
+            self.logger.error("数据验证失败: %s", e)
 
             # 记录失败的性能监控事件
             if self._performance_monitor:

@@ -113,9 +113,13 @@ class SyncInMemoryCommandBus(ICommandBus):
     def register_handler(self, command_type: str, handler: CommandHandler) -> None:
         """注册命令处理器"""
         if command_type in self._handlers:
-            self._logger.warning(f"覆盖已存在的处理器: {command_type}")
+            self._logger.warning("覆盖已存在的处理器: %s", command_type)
         self._handlers[command_type] = handler
-        self._logger.debug(f"注册命令处理器: {command_type} -> {handler.__class__.__name__}")
+        self._logger.debug(
+            "注册命令处理器: %s -> %s",
+            command_type,
+            handler.__class__.__name__,
+        )
 
     def dispatch(self, command: Command) -> Any:
         """分发命令"""
@@ -125,13 +129,13 @@ class SyncInMemoryCommandBus(ICommandBus):
             self._logger.error(error_msg)
             raise CommandBusError(error_msg)
         handler = self._handlers[command_type]
-        self._logger.debug(f"开始处理命令: {command_type}, 载荷: {command.__dict__}")
+        self._logger.debug("开始处理命令: %s, 载荷: %s", command_type, command.__dict__)
         try:
             result = handler.handle(command)
-            self._logger.debug(f"命令处理完成: {command_type}")
+            self._logger.debug("命令处理完成: %s", command_type)
             return result
         except COMMAND_BUS_RECOVERABLE_EXCEPTIONS as e:
-            self._logger.error(f"命令处理失败: {command_type}, 错误: {e!s}")
+            self._logger.error("命令处理失败: %s, 错误: %s", command_type, e)
             raise CommandHandlerError(f"处理命令 {command_type} 失败: {e!s}") from e
 
     def is_handler_registered(self, command_type: str) -> bool:
@@ -161,7 +165,7 @@ class SyncInMemoryCommandBus(ICommandBus):
         """
         if command_type in self._handlers:
             del self._handlers[command_type]
-            self._logger.debug(f"取消注册命令处理器: {command_type}")
+            self._logger.debug("取消注册命令处理器: %s", command_type)
             return True
         return False
 
@@ -169,7 +173,7 @@ class SyncInMemoryCommandBus(ICommandBus):
         """清除所有注册的处理器"""
         handler_count = len(self._handlers)
         self._handlers.clear()
-        self._logger.debug(f"清除了 {handler_count} 个命令处理器")
+        self._logger.debug("清除了 %s 个命令处理器", handler_count)
 
     def get_handler_count(self) -> int:
         """获取已注册的处理器数量

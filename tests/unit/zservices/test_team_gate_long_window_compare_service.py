@@ -101,6 +101,43 @@ def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held
     assert (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("experiment_flags") or {}).get("opportunistic_held_add") is True
 
 
+def test_team_gate_long_window_compare_main_cli_writes_stdout(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    monkeypatch.setattr(
+        m.argparse.ArgumentParser,
+        "parse_args",
+        lambda self: SimpleNamespace(
+            sandbox_root="temp/team_gate_apply_18m",
+            months=18,
+            start_date=None,
+            end_date="2026-05-08",
+            update_every_trading_days=5,
+            warmup_trading_days=60,
+            traders="stable,trend",
+            mode="summary_only",
+            resume=False,
+            reuse_existing_artifacts=False,
+            stop_after_stage=None,
+        ),
+        raising=True,
+    )
+    monkeypatch.setattr(
+        m,
+        "generate_team_gate_long_window_compare_report",
+        lambda **_kwargs: {"status": "ok", "window_end": "2026-05-08"},
+    )
+
+    m.main_cli()
+
+    out = capsys.readouterr().out
+    assert '"status": "ok"' in out
+    assert '"window_end": "2026-05-08"' in out
+
+
 def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_config(tmp_path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as replay
     import zservices.trading.trading_plan_generation_service as plan_gen

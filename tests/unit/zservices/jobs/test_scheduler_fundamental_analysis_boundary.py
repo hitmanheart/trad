@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import logging
+
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import (
     DataUpdateSchedulerTrainingMixin,
 )
@@ -40,3 +44,21 @@ def test_scheduler_fundamental_analysis_writes_retired_tombstone_metadata() -> N
     assert meta["top_symbols"] == []
     assert meta["ranked_symbols"] == []
     assert "fundamental_analysis_task_retired" in meta["reason"]
+
+
+def test_scheduler_fundamental_analysis_logs_failure_when_metadata_is_invalid(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR)
+    task = DataUpdateTask(
+        task_id="fa_invalid_meta",
+        task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
+        priority=TaskPriority.LOW,
+        metadata=None,  # type: ignore[arg-type]
+    )
+
+    ok = _Host()._execute_fundamental_analysis(task, "trace-fa-err")
+
+    assert ok is False
+    assert task.error_message == "'NoneType' object has no attribute 'get'"
+    assert "[trace-fa-err] 基本面分析任务执行失败" in caplog.text

@@ -70,7 +70,12 @@ class DataSourceHelper:
             # 使用优先级最高的数据源
             preferred_source = sources[0] if sources else fallback
 
-            logger.debug(f"数据类型 {data_type} 使用数据源: {preferred_source}, 优先级: {sources}")
+            logger.debug(
+                "数据类型 %s 使用数据源: %s, 优先级: %s",
+                data_type,
+                preferred_source,
+                sources,
+            )
 
             return preferred_source
 

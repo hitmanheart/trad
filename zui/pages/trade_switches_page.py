@@ -45,7 +45,7 @@ def _get_raw_config() -> dict[str, Any]:
         raw = get_raw_config_data()
         return raw if isinstance(raw, dict) else {}
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
-        logger.warning(f"读取 raw config 失败: {exc}")
+        logger.warning("读取 raw config 失败: %s", exc)
         return {}
 
 

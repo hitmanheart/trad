@@ -37,10 +37,10 @@ class HookTrader(BaseTrader):
 
     def _pre_decision_hooks(self, data):
         """在决策前记录一条日志"""
-        self.logger.info(f"HookTrader: Pre-decision hook called with data: {data}")
+        self.logger.info("HookTrader: Pre-decision hook called with data: %s", data)
         self.pre_hook_called = True
 
     def _post_decision_hooks(self, data, decision):
         """在决策后记录决策结果"""
-        self.logger.info(f"HookTrader: Post-decision hook called with decision: {decision}")
+        self.logger.info("HookTrader: Post-decision hook called with decision: %s", decision)
         self.post_hook_called = True

@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -193,7 +196,7 @@ class FingerprintManager:
                     json.dump(cache_data, f, ensure_ascii=False, indent=2)
 
             except (OSError, TypeError, ValueError) as e:
-                print(f"Failed to save fingerprint cache: {e}")
+                logger.warning("Failed to save fingerprint cache: %s", e)
 
     def _generate_fingerprint(self, file_path: str) -> FileFingerprint | None:
         """Generate a file fingerprint."""
@@ -294,7 +297,7 @@ class FingerprintManager:
             self._cleanup_processed()
 
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
-            print(f"Failed to load fingerprint cache: {e}")
+            logger.warning("Failed to load fingerprint cache: %s", e)
 
     def _calculate_hit_rate(self) -> int:
         """Calculate cache hit rate (simplified)."""

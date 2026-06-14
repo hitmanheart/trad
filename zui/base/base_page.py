@@ -62,7 +62,10 @@ class BasePage(UnifiedBaseManager, ABC):
             # 如果web_performance_manager未初始化，使用None（页面可选使用）
             import logging
 
-            logging.getLogger(__name__).warning(f"Web性能管理器初始化失败，将不使用刷新管理: {e}")
+            logging.getLogger(__name__).warning(
+                "Web性能管理器初始化失败，将不使用刷新管理: %s",
+                e,
+            )
             self.web_performance_manager = None
             self.refresh_manager = None
 
@@ -246,7 +249,7 @@ class BasePage(UnifiedBaseManager, ABC):
             self.render()
             return True
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"页面 {self.page_name} 渲染失败: {e}")
+            self.logger.error("页面 %s 渲染失败: %s", self.page_name, e)
             st.error(f"页面渲染失败: {e!s}")
 
             # 显示错误详情（开发模式）

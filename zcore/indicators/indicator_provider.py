@@ -11,8 +11,11 @@ from typing import Any
 import pandas as pd
 
 from share.interfaces import IDataManager, IIndicatorCalculator
+from zinfra.logging import get_logger
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
+
+logger = get_logger(__name__)
 
 
 class IndicatorProvider:
@@ -257,7 +260,7 @@ class IndicatorProvider:
                 try:
                     self._load_preset(preset_name)
                 except (OSError, json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, ValueError) as e:
-                    print(f"加载预设 {preset_name} 失败: {e}")
+                    logger.warning("加载预设 %s 失败: %s", preset_name, e)
 
     def _load_preset(self, name: str) -> None:
         """加载单个预设配置

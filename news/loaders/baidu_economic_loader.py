@@ -93,11 +93,11 @@ class BaiduEconomicLoader:
                 }
                 news_list.append(news_item)
 
-            logger.info(f"成功从{self.source_name}获取{len(news_list)}条经济热点")
+            logger.info("成功从%s获取%s条经济热点", self.source_name, len(news_list))
             return news_list
 
         except BAIDU_ECONOMIC_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"从{self.source_name}获取经济热点失败: {e}, 使用备选方案")
+            logger.error("从%s获取经济热点失败: %s, 使用备选方案", self.source_name, e)
             return self._fetch_backup_economic_data(limit)
 
     def _build_policy_content(self, row: pd.Series) -> str:

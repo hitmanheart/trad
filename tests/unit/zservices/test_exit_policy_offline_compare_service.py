@@ -155,3 +155,89 @@ def test_exit_policy_offline_compare_report_contains_usage_contract(
         (out.get("usage_contract") or {}).get("current_promote_guidance")
         == "not_valid_for_current_promote_without_formal_current_pair"
     )
+
+
+def test_exit_policy_offline_compare_print_json_writes_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from zservices.trading import exit_policy_offline_compare_service as svc
+
+    class _Calendar:
+        def get_trading_days(self, start_date: str, end_date: str) -> Any:
+            class _Result:
+                trading_days = ["2026-03-06"]
+
+            return _Result()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "_ensure_calibration_asof_cached", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        svc,
+        "_load_or_build_off_eval_report",
+        lambda **kwargs: {
+            "results": {
+                "default__1": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.01 if "plans_off" in str(kwargs.get("plan_root")) else 0.02,
+                            "max_drawdown": -0.01,
+                            "sharpe_ratio": 1.0,
+                            "volatility": 0.2,
+                            "trade_count": 2,
+                        }
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "window_start": "2026-03-06",
+                    "window_end": "2026-03-06",
+                    "plan_missing_days_count": 0,
+                }
+            }
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "generate_trading_plan_offline_evaluation_report",
+        lambda **_kwargs: {
+            "results": {
+                "default__1": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.02,
+                            "max_drawdown": -0.01,
+                            "sharpe_ratio": 1.0,
+                            "volatility": 0.2,
+                            "trade_count": 2,
+                        }
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "window_start": "2026-03-06",
+                    "window_end": "2026-03-06",
+                    "plan_missing_days_count": 0,
+                }
+            }
+        },
+    )
+    monkeypatch.setattr(
+        svc,
+        "_summarize_exit_effects",
+        lambda **_kwargs: {"exit_policy_applied_symbols_count": 1, "by_action": {"sell": 1}},
+    )
+
+    svc.generate_exit_policy_offline_compare_report(
+        window_end="2026-03-06",
+        eval_horizon_trading_days=1,
+        snapshot_root="runtime_data/stock_selection_history",
+        plan_root_off="reports/exit_policy_compare/plans_off",
+        plan_root_on="reports/exit_policy_compare/plans_on",
+        overwrite_plans=False,
+        print_json=True,
+    )
+
+    out = capsys.readouterr().out
+    assert '"status": "ok"' in out
+    assert '"window_end": "2026-03-06"' in out

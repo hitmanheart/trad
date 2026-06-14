@@ -331,7 +331,7 @@ class ServiceBootstrap:
             import logging
 
             logger = logging.getLogger(__name__)
-            logger.warning(f"Share层接口导入失败，跳过迁移服务注册: {e}")
+            logger.warning("Share层接口导入失败，跳过迁移服务注册: %s", e)
 
     def _register_enhanced_training_services(self) -> None:
         """注册增强训练相关服务"""
@@ -462,7 +462,7 @@ class ServiceBootstrap:
             import logging
 
             logger = logging.getLogger(__name__)
-            logger.warning(f"以下关键服务未注册: {missing_services}")
+            logger.warning("以下关键服务未注册: %s", missing_services)
 
     def get_service_registry_info(self) -> dict:
         """获取服务注册信息"""

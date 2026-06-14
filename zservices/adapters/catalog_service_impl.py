@@ -42,7 +42,7 @@ class CatalogServiceImpl(ICatalogService):
             目录快照对象
         """
         try:
-            self.logger.info(f"创建目录快照: {data_dir}")
+            self.logger.info("创建目录快照: %s", data_dir)
             snapshot = self._catalog_service.create_snapshot(data_dir)
 
             # 转换为标准接口格式
@@ -56,7 +56,7 @@ class CatalogServiceImpl(ICatalogService):
                 metadata=snapshot.metadata,
             )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"创建目录快照失败: {e}")
+            self.logger.error("创建目录快照失败: %s", e)
             raise
 
     def get_snapshot(self, snapshot_id: str) -> CatalogSnapshot | None:
@@ -83,7 +83,7 @@ class CatalogServiceImpl(ICatalogService):
                 metadata=snapshot.metadata,
             )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取目录快照失败: {e}")
+            self.logger.error("获取目录快照失败: %s", e)
             return None
 
     def list_snapshots(self, data_dir: Path | None = None) -> list[CatalogSnapshot]:
@@ -109,7 +109,7 @@ class CatalogServiceImpl(ICatalogService):
                 for snapshot in snapshots
             ]
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"列出目录快照失败: {e}")
+            self.logger.error("列出目录快照失败: %s", e)
             return []
 
     def delete_snapshot(self, snapshot_id: str) -> bool:
@@ -124,7 +124,7 @@ class CatalogServiceImpl(ICatalogService):
         try:
             return self._catalog_service.delete_snapshot(snapshot_id)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"删除目录快照失败: {e}")
+            self.logger.error("删除目录快照失败: %s", e)
             return False
 
     def scan_directory(self, data_dir: Path, recursive: bool = True) -> list[CatalogEntry]:
@@ -140,7 +140,7 @@ class CatalogServiceImpl(ICatalogService):
             entries = self._catalog_service.scan_directory(data_dir, recursive)
             return [self._convert_entry(entry) for entry in entries]
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"扫描数据目录失败: {e}")
+            self.logger.error("扫描数据目录失败: %s", e)
             return []
 
     def get_entry(self, file_path: Path) -> CatalogEntry | None:
@@ -158,7 +158,7 @@ class CatalogServiceImpl(ICatalogService):
                 return None
             return self._convert_entry(entry)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"获取文件条目失败: {e}")
+            self.logger.error("获取文件条目失败: %s", e)
             return None
 
     def detect_changes(self, snapshot_id: str, current_dir: Path) -> dict[str, list[CatalogEntry]]:
@@ -178,7 +178,7 @@ class CatalogServiceImpl(ICatalogService):
                 "deleted": [self._convert_entry(entry) for entry in changes.get("deleted", [])],
             }
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"检测目录变更失败: {e}")
+            self.logger.error("检测目录变更失败: %s", e)
             return {"added": [], "modified": [], "deleted": []}
 
     def cleanup_old_snapshots(self, keep_count: int = 10) -> int:
@@ -191,7 +191,7 @@ class CatalogServiceImpl(ICatalogService):
         try:
             return self._catalog_service.cleanup_old_snapshots(keep_count)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-            self.logger.error(f"清理旧快照失败: {e}")
+            self.logger.error("清理旧快照失败: %s", e)
             return 0
 
     def _convert_entry(self, entry) -> CatalogEntry:

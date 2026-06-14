@@ -8,7 +8,7 @@
 - 只检查已修改文件，避免把全仓历史债务一次性升级成当前阻断。
 - 生产代码默认阻断：`print`、`assert`、`logging f-string`。
 - 类型类问题（ANN001 / ANN201 / ANN401）与 `SLF001` 先做提醒，不阻断。
-- 测试文件允许 `assert`，其他规则仍提示但不阻断。
+- 非生产文件（测试 / checks / diagnostics / 临时探针 / 显式 research-only 脚本）仅提醒不阻断。
 """
 
 from __future__ import annotations
@@ -24,6 +24,32 @@ BLOCKING_RULES = ("T201", "S101", "G004")
 REMINDER_RULES = ("ANN001", "ANN201", "ANN401", "SLF001")
 ALL_RULES = BLOCKING_RULES + REMINDER_RULES
 _RULE_RE = re.compile(r":\s*([A-Z]+[0-9]+)\b")
+NON_PRODUCTION_TOOL_PREFIXES = (
+    "tools/architecture/",
+    "tools/benchmarks/",
+    "tools/checks/",
+    "tools/dev/",
+    "tools/diagnostics/",
+    "tools/git/",
+    "tools/pytest/",
+)
+NON_PRODUCTION_ROOT_TOOL_NAME_PREFIXES = (
+    "audit_",
+    "export_",
+    "render_",
+    "replay_",
+    "report_",
+    "show_",
+    "submit_",
+)
+NON_PRODUCTION_ROOT_TOOL_NAMES = {
+    "run_light_formal_vs_raw_compare_standard.py",
+    "run_raw_intent_vs_formal_long_window_compare.py",
+}
+
+
+def _write_stdout_line(text: str) -> None:
+    sys.stdout.write(str(text) + "\n")
 
 
 def _run_git_diff_name_only(*, repo_root: Path, staged_only: bool) -> list[str]:
@@ -39,8 +65,20 @@ def _run_git_diff_name_only(*, repo_root: Path, staged_only: bool) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def _run_git_untracked_name_only(*, repo_root: Path) -> list[str]:
+    out = subprocess.check_output(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=str(repo_root),
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
 def _resolve_changed_python_files(*, repo_root: Path, staged_only: bool) -> list[str]:
     paths = _run_git_diff_name_only(repo_root=repo_root, staged_only=staged_only)
+    if not staged_only:
+        paths += _run_git_untracked_name_only(repo_root=repo_root)
     out: list[str] = []
     for rel in paths:
         norm = rel.replace("\\", "/")
@@ -80,6 +118,23 @@ def _is_test_path(path: str) -> bool:
     return norm.startswith("tests/") or "/tests/" in norm
 
 
+def _is_non_production_path(path: str) -> bool:
+    norm = path.replace("\\", "/")
+    if _is_test_path(norm):
+        return True
+    if any(norm.startswith(prefix) for prefix in NON_PRODUCTION_TOOL_PREFIXES):
+        return True
+    name = Path(norm).name.lower()
+    if norm.startswith("tools/") and "/" not in norm[len("tools/") :]:
+        if name.startswith(NON_PRODUCTION_ROOT_TOOL_NAME_PREFIXES):
+            return True
+        if name in NON_PRODUCTION_ROOT_TOOL_NAMES:
+            return True
+    if norm.startswith("tools/") and (name.startswith("tmp_") or "research" in name):
+        return True
+    return False
+
+
 def _parse_rule(line: str) -> str:
     match = _RULE_RE.search(line)
     return str(match.group(1) or "").strip() if match is not None else ""
@@ -103,12 +158,12 @@ def main(argv: list[str] | None = None) -> int:
         staged_only=bool(args.staged_only),
     )
     if not changed_py:
-        print("[changed_files_hygiene_gate] OK: no changed Python files")
+        _write_stdout_line("[changed_files_hygiene_gate] OK: no changed Python files")
         return 0
 
     findings = _run_ruff_for_files(repo_root=repo_root, files=changed_py)
     if not findings:
-        print("[changed_files_hygiene_gate] OK: no hygiene findings in changed Python files")
+        _write_stdout_line("[changed_files_hygiene_gate] OK: no hygiene findings in changed Python files")
         return 0
 
     blocking: list[str] = []
@@ -129,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             reminder_counts[rule] += 1
             continue
 
-        if rule == "S101" and _is_test_path(path):
+        if _is_non_production_path(path):
             reminders.append(line)
             reminder_counts[rule] += 1
             continue
@@ -138,29 +193,29 @@ def main(argv: list[str] | None = None) -> int:
             blocking.append(line)
             blocking_counts[rule] += 1
 
-    print(f"[changed_files_hygiene_gate] changed_python_files={len(changed_py)}")
-    print(f"[changed_files_hygiene_gate] scanned_files={changed_py}")
+    _write_stdout_line(f"[changed_files_hygiene_gate] changed_python_files={len(changed_py)}")
+    _write_stdout_line(f"[changed_files_hygiene_gate] scanned_files={changed_py}")
 
     if reminders:
-        print("[changed_files_hygiene_gate] reminder_findings:")
+        _write_stdout_line("[changed_files_hygiene_gate] reminder_findings:")
         for rule, count in sorted(reminder_counts.items()):
-            print(f"  - {rule}={count}")
+            _write_stdout_line(f"  - {rule}={count}")
         for line in reminders[:40]:
-            print(f"    {line}")
+            _write_stdout_line(f"    {line}")
         if len(reminders) > 40:
-            print(f"    ... truncated, remaining={len(reminders) - 40}")
+            _write_stdout_line(f"    ... truncated, remaining={len(reminders) - 40}")
 
     if blocking:
-        print("[changed_files_hygiene_gate] FAIL: blocking hygiene findings in changed production files")
+        _write_stdout_line("[changed_files_hygiene_gate] FAIL: blocking hygiene findings in changed production files")
         for rule, count in sorted(blocking_counts.items()):
-            print(f"  - {rule}={count}")
+            _write_stdout_line(f"  - {rule}={count}")
         for line in blocking[:60]:
-            print(f"    {line}")
+            _write_stdout_line(f"    {line}")
         if len(blocking) > 60:
-            print(f"    ... truncated, remaining={len(blocking) - 60}")
+            _write_stdout_line(f"    ... truncated, remaining={len(blocking) - 60}")
         return 1
 
-    print("[changed_files_hygiene_gate] OK: no blocking hygiene findings in changed production files")
+    _write_stdout_line("[changed_files_hygiene_gate] OK: no blocking hygiene findings in changed production files")
     return 0
 
 

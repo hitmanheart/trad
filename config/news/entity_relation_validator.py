@@ -94,19 +94,22 @@ class EntityRelationValidator:
             if not schema_file.exists():
                 if self._schema_required:
                     raise FileNotFoundError(f"Schema文件不存在: {self.schema_path}")
-                self.logger.warning(f"Schema文件不存在: {self.schema_path}，使用默认验证规则")
+                self.logger.warning(
+                    "Schema文件不存在: %s，使用默认验证规则",
+                    self.schema_path,
+                )
                 self.schema = {}
                 return
 
             self.schema = self.config_manager.load_config(str(schema_file))
-            self.logger.info(f"验证Schema加载成功: {self.schema_path}")
+            self.logger.info("验证Schema加载成功: %s", self.schema_path)
         except FileNotFoundError:
             if self._schema_required:
                 raise
-            self.logger.error(f"Schema加载失败: {self.schema_path} 不存在")
+            self.logger.error("Schema加载失败: %s 不存在", self.schema_path)
             self.schema = {}
         except (OSError, yaml.YAMLError) as e:
-            self.logger.error(f"Schema加载失败: {e}")
+            self.logger.error("Schema加载失败: %s", e)
             self.schema = {}
 
     def validate_config(self, config_data: dict | str) -> ValidationResult:
@@ -138,9 +141,10 @@ class EntityRelationValidator:
         self._validate_completeness(config_data, result)
 
         self.logger.info(
-            f"配置验证完成 - 有效: {result.is_valid}, "
-            f"错误: {len(result.errors)}, "
-            f"警告: {len(result.warnings)}"
+            "配置验证完成 - 有效: %s, 错误: %s, 警告: %s",
+            result.is_valid,
+            len(result.errors),
+            len(result.warnings),
         )
 
         return result
@@ -164,7 +168,7 @@ class EntityRelationValidator:
         except FileNotFoundError:
             raise
         except (OSError, yaml.YAMLError) as e:
-            self.logger.error(f"文件加载失败: {e}")
+            self.logger.error("文件加载失败: %s", e)
             raise ValueError(f"YAML parsing error: {e}") from e
 
         # 验证配置数据
@@ -184,6 +188,9 @@ class EntityRelationValidator:
 
     def _validate_entities(self, entities_config: dict, result: ValidationResult) -> None:
         """验证实体配置"""
+        if not isinstance(entities_config, dict):
+            return
+
         if not entities_config:
             result.errors.append(
                 ValidationError("实体配置为空或类型无效（no entities）", "entities")
@@ -273,6 +280,9 @@ class EntityRelationValidator:
 
     def _validate_relations(self, relations_config: dict, result: ValidationResult) -> None:
         """验证关系配置"""
+        if not isinstance(relations_config, dict):
+            return
+
         if not relations_config:
             result.errors.append(
                 ValidationError("关系配置为空或类型无效（no relations）", "relations")
@@ -367,15 +377,23 @@ class EntityRelationValidator:
 
     def _validate_completeness(self, config_data: dict, result: ValidationResult) -> None:
         """验证配置完整性"""
+        entities_section = config_data.get("entities", {})
+        if not isinstance(entities_section, dict):
+            entities_section = {}
+
+        relations_section = config_data.get("relations", {})
+        if not isinstance(relations_section, dict):
+            relations_section = {}
+
         entities_count = sum(
             len(entity_list)
-            for entity_list in config_data.get("entities", {}).values()
+            for entity_list in entities_section.values()
             if isinstance(entity_list, list)
         )
 
         relations_count = sum(
             len(pattern_list)
-            for pattern_list in config_data.get("relations", {}).values()
+            for pattern_list in relations_section.values()
             if isinstance(pattern_list, list)
         )
 
@@ -406,34 +424,35 @@ class EntityRelationValidator:
         """
         result = self.validate_config(config_path)
 
-        print("\n=== 实体关系配置验证报告 ===")
-        print(f"配置文件: {config_path}")
-        print(f"验证结果: {'通过' if result.is_valid else '失败'}")
+        self.logger.info("=== 实体关系配置验证报告 ===")
+        self.logger.info("配置文件: %s", config_path)
+        self.logger.info("验证结果: %s", "通过" if result.is_valid else "失败")
 
         if result.errors:
-            print(f"\n错误 ({len(result.errors)}):")
+            self.logger.error("错误 (%s):", len(result.errors))
             for i, error in enumerate(result.errors, 1):
-                print(f"  {i}. {error.message}")
+                self.logger.error("  %s. %s", i, error.message)
 
         if result.warnings:
-            print(f"\n警告 ({len(result.warnings)}):")
+            self.logger.warning("警告 (%s):", len(result.warnings))
             for i, warning in enumerate(result.warnings, 1):
-                print(f"  {i}. {warning.message}")
+                self.logger.warning("  %s. %s", i, warning.message)
 
         if result.is_valid and not result.warnings:
-            print("\n✅ 配置文件完全符合规范")
+            self.logger.info("配置文件完全符合规范")
         elif result.is_valid:
-            print("\n✅ 配置文件基本符合规范，但有改进建议")
+            self.logger.info("配置文件基本符合规范，但有改进建议")
         else:
-            print("\n❌ 配置文件存在错误，需要修复")
+            self.logger.error("配置文件存在错误，需要修复")
 
-        print("=" * 40)
+        self.logger.info("%s", "=" * 40)
 
         return result.is_valid
 
 
 # 使用示例
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
     validator = EntityRelationValidator()
 
     # 验证配置文件
@@ -441,6 +460,6 @@ if __name__ == "__main__":
     is_valid = validator.validate_and_report(config_path)
 
     if is_valid:
-        print("配置验证通过，可以安全使用")
+        logger.info("配置验证通过，可以安全使用")
     else:
-        print("配置验证失败，请修复错误后重试")
+        logger.error("配置验证失败，请修复错误后重试")

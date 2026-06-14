@@ -164,7 +164,7 @@ class BaseEnvTrader(IExpertModel):
             return self._convert_to_expert_prediction(prediction_result, features)
 
         except _PREDICT_FALLBACK_EXCEPTIONS as e:
-            logger.error(f"专家预测失败 {self.trader_id}: {e}")
+            logger.error("专家预测失败 %s: %s", self.trader_id, e)
             # 返回保守的默认预测
             return create_expert_prediction(
                 action=ActionType.HOLD,
@@ -209,8 +209,9 @@ class BaseEnvTrader(IExpertModel):
         """
         try:
             logger.info(
-                f"更新模型权重 {self.trader_id}: "
-                f"准确率={performance_feedback.prediction_accuracy:.3f}",
+                "更新模型权重 %s: 准确率=%.3f",
+                self.trader_id,
+                performance_feedback.prediction_accuracy,
             )
 
             # 这里可以实现具体的权重更新逻辑
@@ -236,7 +237,7 @@ class BaseEnvTrader(IExpertModel):
             return True
 
         except _UPDATE_WEIGHTS_EXCEPTIONS as e:
-            logger.error(f"更新模型权重失败 {self.trader_id}: {e}")
+            logger.error("更新模型权重失败 %s: %s", self.trader_id, e)
             return False
 
     def get_confidence_threshold(self) -> float:
@@ -377,7 +378,7 @@ class BaseEnvTrader(IExpertModel):
 
         """
         _ = model
-        logger.info(f"开始历史残留训练结果评估: {self.trader_id}")
+        logger.info("开始历史残留训练结果评估: %s", self.trader_id)
 
         metrics = EvaluationMetrics()
         sample_len = len(validation_data) if hasattr(validation_data, "__len__") else 0
@@ -402,14 +403,14 @@ class BaseEnvTrader(IExpertModel):
             Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
 
         """
-        logger.info(f"开始历史残留模型选择: {self.trader_id}, 候选模型数量: {len(models)}")
+        logger.info("开始历史残留模型选择: %s, 候选模型数量: %s", self.trader_id, len(models))
 
         if not models:
-            logger.warning(f"历史残留模型选择时没有候选模型: {self.trader_id}")
+            logger.warning("历史残留模型选择时没有候选模型: %s", self.trader_id)
             return None, {"error": "没有候选模型", "selection_method": "none"}
 
         if len(models) == 1:
-            logger.info(f"历史残留模型选择只有一个候选模型，直接选择: {self.trader_id}")
+            logger.info("历史残留模型选择只有一个候选模型，直接选择: %s", self.trader_id)
             return models[0], {
                 "selected_index": 0,
                 "selection_method": "single_candidate",
@@ -472,10 +473,10 @@ class BaseEnvTrader(IExpertModel):
                         }
                     )
 
-                    logger.debug(f"历史残留候选模型 {i} 评估完成: 综合评分 {composite_score:.3f}")
+                    logger.debug("历史残留候选模型 %s 评估完成: 综合评分 %.3f", i, composite_score)
 
                 except _MODEL_EVALUATION_EXCEPTIONS as eval_e:
-                    logger.warning(f"历史残留候选模型 {i} 评估失败: {eval_e}")
+                    logger.warning("历史残留候选模型 %s 评估失败: %s", i, eval_e)
                     model_evaluations.append(
                         {
                             "index": i,
@@ -537,14 +538,17 @@ class BaseEnvTrader(IExpertModel):
             }
 
             logger.info(
-                f"历史残留模型选择完成: {self.trader_id}, 选择模型 {best_evaluation['index']}, "
-                f"method={selection_method}, score={best_score:.3f}"
+                "历史残留模型选择完成: %s, 选择模型 %s, method=%s, score=%.3f",
+                self.trader_id,
+                best_evaluation["index"],
+                selection_method,
+                best_score,
             )
 
             return best_model, selection_details
 
         except _MODEL_SELECTION_EXCEPTIONS as e:
-            logger.error(f"历史残留模型选择异常: {self.trader_id} - {e!s}", exc_info=True)
+            logger.error("历史残留模型选择异常: %s - %s", self.trader_id, e, exc_info=True)
             return None, {
                 "selected_index": None,
                 "selection_method": "failed_selection_error",
@@ -561,13 +565,13 @@ class BaseEnvTrader(IExpertModel):
         `IModelArtifactStore` 则直接跳过并记录日志。
         """
         if self._artifact_store is None:
-            logger.info(f"交易器 {self.trader_id} 未注入 IModelArtifactStore，跳过训练后自动保存")
+            logger.info("交易器 %s 未注入 IModelArtifactStore，跳过训练后自动保存", self.trader_id)
             return
 
         try:
             self.save_model(metadata=metadata or {})
         except _AUTO_SAVE_BEST_EFFORT_EXCEPTIONS as e:
-            logger.warning(f"交易器 {self.trader_id} 训练后自动保存失败: {e!s}")
+            logger.warning("交易器 %s 训练后自动保存失败: %s", self.trader_id, e)
 
     def save_model(
         self,
@@ -601,11 +605,11 @@ class BaseEnvTrader(IExpertModel):
                 metadata=metadata or {},
             )
 
-            logger.info(f"交易器 {self.trader_id} 模型保存成功: {save_id}")
+            logger.info("交易器 %s 模型保存成功: %s", self.trader_id, save_id)
             return result
 
         except _MODEL_SAVE_EXCEPTIONS as e:
-            logger.error(f"交易器 {self.trader_id} 模型保存失败: {e}")
+            logger.error("交易器 %s 模型保存失败: %s", self.trader_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
     def load_model(self, model_id: str | None = None, model_cls: Any | None = None) -> bool:
@@ -622,24 +626,24 @@ class BaseEnvTrader(IExpertModel):
         load_id = model_id or self._model_id
 
         if self._artifact_store is None:
-            logger.warning(f"交易器 {self.trader_id} 未注入 IModelArtifactStore，跳过模型加载")
+            logger.warning("交易器 %s 未注入 IModelArtifactStore，跳过模型加载", self.trader_id)
             return False
 
         try:
             model = self._artifact_store.load_model(artifact_id=load_id)
             if model_cls is not None and not isinstance(model, model_cls):
-                logger.warning(f"模型 {load_id} 的类型与期望不一致: {type(model).__name__}")
+                logger.warning("模型 %s 的类型与期望不一致: %s", load_id, type(model).__name__)
 
             self.model = model
             self.is_trained = True
-            logger.info(f"交易器 {self.trader_id} 模型加载成功: {load_id}")
+            logger.info("交易器 %s 模型加载成功: %s", self.trader_id, load_id)
             return True
 
         except ModelNotFoundError:
-            logger.warning(f"交易器 {self.trader_id} 的模型 {load_id} 未找到")
+            logger.warning("交易器 %s 的模型 %s 未找到", self.trader_id, load_id)
             return False
         except _MODEL_LOAD_EXCEPTIONS as e:
-            logger.error(f"交易器 {self.trader_id} 模型加载失败: {e}")
+            logger.error("交易器 %s 模型加载失败: %s", self.trader_id, e)
             return False
 
     def get_model_metadata(self, model_id: str | None = None) -> dict[str, Any] | None:
@@ -654,14 +658,15 @@ class BaseEnvTrader(IExpertModel):
         try:
             if self._artifact_store is None:
                 logger.warning(
-                    f"交易器 {self.trader_id} 未注入 IModelArtifactStore，无法获取元数据"
+                    "交易器 %s 未注入 IModelArtifactStore，无法获取元数据",
+                    self.trader_id,
                 )
                 return None
 
             models = self._artifact_store.list_models(prefix=load_id)
             return models[0] if models else None
         except _MODEL_METADATA_EXCEPTIONS as e:
-            logger.error(f"获取模型元数据失败: {e}")
+            logger.error("获取模型元数据失败: %s", e)
             return None
 
     def list_saved_models(self) -> dict[str, dict[str, Any]]:
@@ -682,7 +687,7 @@ class BaseEnvTrader(IExpertModel):
             return result
 
         except _MODEL_LIST_EXCEPTIONS as e:
-            logger.error(f"列出已保存模型失败: {e}")
+            logger.error("列出已保存模型失败: %s", e)
             return {}
 
     def delete_model(self, model_id: str | None = None) -> bool:
@@ -696,12 +701,13 @@ class BaseEnvTrader(IExpertModel):
 
         try:
             logger.warning(
-                f"delete_model 未实现（需要 IModelArtifactStore 扩展 delete 接口）: {delete_id}"
+                "delete_model 未实现（需要 IModelArtifactStore 扩展 delete 接口）: %s",
+                delete_id,
             )
             return False
 
         except _MODEL_DELETE_EXCEPTIONS as e:
-            logger.error(f"交易器 {self.trader_id} 模型删除失败: {e}")
+            logger.error("交易器 %s 模型删除失败: %s", self.trader_id, e)
             return False
 
     def get_status(self) -> dict[str, Any]:

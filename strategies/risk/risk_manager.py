@@ -154,10 +154,10 @@ class RiskManager:
                 ):
                     raise RiskException(f"参数 {target_key} 必须是数字", 4001)
                 self.config[target_key] = value
-                self.logger.info(f"更新风险参数: {target_key} = {value}")
+                self.logger.info("更新风险参数: %s = %s", target_key, value)
             else:
                 self.risk_params[target_key] = value
-                self.logger.warning(f"未知风险参数: {target_key}")
+                self.logger.warning("未知风险参数: %s", target_key)
 
         self.risk_params.update(params)
 
@@ -175,7 +175,7 @@ class RiskManager:
                 raise RiskException(f"缺少必要的表现字段: {field}", 4003)
 
         self.trader_performance[trader_id] = performance
-        self.logger.info(f"更新交易员 {trader_id} 表现数据")
+        self.logger.info("更新交易员 %s 表现数据", trader_id)
         self._adjust_risk_params_based_on_performance(trader_id)
 
     def _adjust_risk_params_based_on_performance(self, trader_id: str):
@@ -183,7 +183,7 @@ class RiskManager:
         :param trader_id: 交易员ID
         """
         if trader_id not in self.trader_performance:
-            self.logger.warning(f"交易员 {trader_id} 不存在")
+            self.logger.warning("交易员 %s 不存在", trader_id)
             return
 
         performance = self.trader_performance[trader_id]
@@ -191,14 +191,14 @@ class RiskManager:
         max_drawdown = performance.get("max_drawdown", 0)
 
         if sharpe_ratio > 1.5:
-            self.logger.info(f"交易员 {trader_id} Sharpe比率优秀 ({sharpe_ratio}), 增加风险预算")
+            self.logger.info("交易员 %s Sharpe比率优秀 (%s), 增加风险预算", trader_id, sharpe_ratio)
             self.risk_budget[trader_id] = self.risk_budget.get(trader_id, 0.1) * 1.1
         elif sharpe_ratio < 0.5:
-            self.logger.warning(f"交易员 {trader_id} Sharpe比率不佳 ({sharpe_ratio}), 减少风险预算")
+            self.logger.warning("交易员 %s Sharpe比率不佳 (%s), 减少风险预算", trader_id, sharpe_ratio)
             self.risk_budget[trader_id] = max(0.05, self.risk_budget.get(trader_id, 0.1) * 0.9)
 
         if max_drawdown > 0.2:
-            self.logger.warning(f"交易员 {trader_id} 最大回撤过大 ({max_drawdown}), 减少风险预算")
+            self.logger.warning("交易员 %s 最大回撤过大 (%s), 减少风险预算", trader_id, max_drawdown)
             self.risk_budget[trader_id] = max(0.05, self.risk_budget.get(trader_id, 0.1) * 0.8)
 
     def _adjust_risk_params_based_on_volatility(self, asset_id: str, volatility: float):
@@ -212,11 +212,11 @@ class RiskManager:
         current_limit = float(current_params.get("max_position_size", 0.1) or 0.1)
 
         if safe_volatility > 0.15:
-            self.logger.warning(f"资产 {asset_id} 波动率过高 ({volatility}), 降低风险敞口")
+            self.logger.warning("资产 %s 波动率过高 (%s), 降低风险敞口", asset_id, volatility)
             current_params["max_position_size"] = max(0.05, current_limit * 0.8)
             self.asset_specific_risk[asset_id] = current_params
         elif safe_volatility < 0.05:
-            self.logger.info(f"资产 {asset_id} 波动率过低 ({volatility}), 增加风险敞口")
+            self.logger.info("资产 %s 波动率过低 (%s), 增加风险敞口", asset_id, volatility)
             current_params["max_position_size"] = min(0.2, current_limit * 1.1)
             self.asset_specific_risk[asset_id] = current_params
 
@@ -289,7 +289,7 @@ class RiskManager:
         if not isinstance(risk_params, dict):
             raise RiskException("风险参数必须是字典类型", 4007)
         self.asset_specific_risk[asset_id] = risk_params
-        self.logger.info(f"设置资产 {asset_id} 特定风险参数")
+        self.logger.info("设置资产 %s 特定风险参数", asset_id)
 
     def perform_post_trade_risk_check(self, trade: dict, portfolio: dict) -> tuple[bool, str]:
         """执行交易后的二次硬线检查
@@ -373,9 +373,9 @@ class RiskManager:
                 "details": details or {},
             }
             self.audit_logger.info(json.dumps(log_entry))
-            self.logger.info(f"审计记录: {audit_type} - {status} - {message}")
+            self.logger.info("审计记录: %s - %s - %s", audit_type, status, message)
         except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
-            self.logger.error(f"写入审计日志失败: {e!s}")
+            self.logger.error("写入审计日志失败: %s", e)
 
     def _update_portfolio_risk_score(self, portfolio: dict) -> float:
         """更新组合风险评分"""
@@ -392,7 +392,7 @@ class RiskManager:
             total_risk += weight * volatility
 
         self.portfolio_risk_score = total_risk
-        self.logger.info(f"更新组合风险评分: {total_risk:.4f}")
+        self.logger.info("更新组合风险评分: %.4f", total_risk)
         return total_risk
 
     def _check_portfolio_risk_limits(self, portfolio: dict) -> dict[str, Any]:
@@ -572,14 +572,20 @@ class RiskManager:
 
         if stop_loss_threshold is not None and price_change <= -stop_loss_threshold:
             self.logger.info(
-                f"资产 {asset_id} 触发止损: "
-                f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",
+                "资产 %s 触发止损: 入场价 %s, 当前价 %s, 变动 %.4f",
+                asset_id,
+                safe_entry_price,
+                safe_current_price,
+                price_change,
             )
             return "stop_loss", safe_current_price
         if take_profit_threshold is not None and price_change >= take_profit_threshold:
             self.logger.info(
-                f"资产 {asset_id} 触发止盈: "
-                f"入场价 {safe_entry_price}, 当前价 {safe_current_price}, 变动 {price_change:.4f}",
+                "资产 %s 触发止盈: 入场价 %s, 当前价 %s, 变动 %.4f",
+                asset_id,
+                safe_entry_price,
+                safe_current_price,
+                price_change,
             )
             return "take_profit", safe_current_price
 
@@ -731,7 +737,7 @@ class RiskManager:
                 },
             }
         except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
-            self.logger.error(f"计算风控限制失败: {e}")
+            self.logger.error("计算风控限制失败: %s", e)
             return {
                 "status": "error",
                 "reasons": [f"exception:{e!s}"],
@@ -837,7 +843,7 @@ class RiskManager:
             self.asset_specific_risk[asset_id] = {}
 
         self.asset_specific_risk[asset_id]["expected_return"] = expected_return
-        self.logger.info(f"设置资产 {asset_id} 预期收益: {expected_return:.4f}")
+        self.logger.info("设置资产 %s 预期收益: %.4f", asset_id, expected_return)
 
     def validate_position_size(self, asset_id: str, position_size: float) -> tuple[bool, str]:
         """验证仓位大小"""
@@ -846,7 +852,7 @@ class RiskManager:
     def update_with_evaluation_metrics(self, metrics: dict[str, Any]):
         """使用评估指标更新风险管理器的内部状态"""
         if not isinstance(metrics, dict):
-            self.logger.warning(f"接收到的评估指标不是字典格式，已跳过。类型: {type(metrics)}")
+            self.logger.warning("接收到的评估指标不是字典格式，已跳过。类型: %s", type(metrics))
             return
 
         self.current_sharpe_ratio = metrics.get("mean_sharpe_ratio", self.current_sharpe_ratio)
@@ -854,8 +860,10 @@ class RiskManager:
         self.current_cvar = metrics.get("mean_cvar", self.current_cvar)
 
         self.logger.info(
-            f"RiskManager 已通过评估指标更新: 夏普率 {self.current_sharpe_ratio}, "
-            f"最大回撤 {self.current_max_drawdown}, CVaR={self.current_cvar}",
+            "RiskManager 已通过评估指标更新: 夏普率 %s, 最大回撤 %s, CVaR=%s",
+            self.current_sharpe_ratio,
+            self.current_max_drawdown,
+            self.current_cvar,
         )
 
     def size_positions(
@@ -894,10 +902,10 @@ class RiskManager:
                 )
                 adjusted_positions[asset_id] = adjusted_position
         except Exception as exc:
-            self.logger.error(f"现金约束仓位调整失败，回退为原目标仓位: {exc!s}")
+            self.logger.error("现金约束仓位调整失败，回退为原目标仓位: %s", exc)
             return normalized_positions
 
-        self.logger.info(f"已根据可用现金 {available_cash} 调整仓位")
+        self.logger.info("已根据可用现金 %s 调整仓位", available_cash)
         return adjusted_positions
 
     def _normalize_target_positions(self, target_positions: dict[str, float] | Any) -> dict[str, float]:
@@ -1053,11 +1061,11 @@ class RiskManager:
                 except _RECOVERABLE_RISK_INPUT_EXCEPTIONS:
                     self.audit_logger.info("institutional_flow risk assessment recorded")
 
-            self.logger.info(f"机构资金流风险评估完成，风险等级: {risk_level}")
+            self.logger.info("机构资金流风险评估完成，风险等级: %s", risk_level)
             return risk_assessment
 
         except (AttributeError, TypeError, ValueError, KeyError) as e:
-            self.logger.error(f"机构资金流风险评估失败: {e}")
+            self.logger.error("机构资金流风险评估失败: %s", e)
             return {
                 "error": str(e),
                 "assessment_timestamp": datetime.now().isoformat(),
@@ -1084,7 +1092,7 @@ class RiskManager:
             return min(total_exposure, 1.0)  # 限制在0-1之间
 
         except _RECOVERABLE_RISK_INPUT_EXCEPTIONS as e:
-            self.logger.error(f"计算机构暴露度失败: {e}")
+            self.logger.error("计算机构暴露度失败: %s", e)
             return 0.0
 
     def _assess_institutional_risk_level(

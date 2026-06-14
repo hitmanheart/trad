@@ -184,7 +184,7 @@ class RefreshScheduler:
                     self._execute_task(task)
                 time.sleep(self.check_interval)
             except REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.error(f"Scheduler loop error: {e}")
+                self.logger.error("Scheduler loop error: %s", e)
                 time.sleep(0.5)
 
     def _execute_task(self, task: RefreshTask):

@@ -37,5 +37,5 @@ def render_news_tab(page_instance: object) -> None:
             st.caption("如需启用，请接入真实 NewsDataDownloader/PolicyDataDownloader，并在此处打开按钮与进度展示。")
 
     except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-        _module_logger.error(f"渲染新闻管理标签页失败: {e}", exc_info=True)
+        _module_logger.error("渲染新闻管理标签页失败: %s", e, exc_info=True)
         st.error(f"新闻管理显示失败: {e!s}")

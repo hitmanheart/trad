@@ -30,6 +30,7 @@ ENTITY_RELATION_RECOVERABLE_EXCEPTIONS = (
     ValueError,
     KeyError,
     AttributeError,
+    Exception,
 )
 
 
@@ -77,7 +78,7 @@ class EntityRelationExtractor:
         # 加载配置
         self._load_configuration()
 
-        self.logger.info(f"实体关系提取器初始化完成，配置文件: {config_path}")
+        self.logger.info("实体关系提取器初始化完成，配置文件: %s", config_path)
 
     def _load_configuration(self) -> None:
         """加载配置文件"""
@@ -99,12 +100,13 @@ class EntityRelationExtractor:
             self._validate_configuration()
 
             self.logger.info(
-                f"配置加载成功 - 实体类型: {len(self.predefined_entities)}, "
-                f"关系类型: {len(self.relation_patterns)}"
+                "配置加载成功 - 实体类型: %s, 关系类型: %s",
+                len(self.predefined_entities),
+                len(self.relation_patterns),
             )
 
         except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"配置加载失败: {e}")
+            self.logger.error("配置加载失败: %s", e)
             # 使用空配置作为降级方案
             self.predefined_entities = {}
             self.relation_patterns = {}
@@ -121,7 +123,7 @@ class EntityRelationExtractor:
                 raise ValueError(f"实体类型 '{entity_type}' 的值必须是列表格式")
 
             if not entities:
-                self.logger.warning(f"实体类型 '{entity_type}' 为空列表")
+                self.logger.warning("实体类型 '%s' 为空列表", entity_type)
 
         # 验证关系配置
         if not isinstance(self.relation_patterns, dict):
@@ -149,7 +151,7 @@ class EntityRelationExtractor:
             self.logger.info("配置文件重载成功")
             return True
         except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"配置文件重载失败: {e}")
+            self.logger.error("配置文件重载失败: %s", e)
             return False
 
     def get_configuration_info(self) -> dict[str, Any]:
@@ -251,7 +253,7 @@ class EntityRelationExtractor:
                                     )
                                 )
                 except re.error as e:
-                    self.logger.warning(f"关系模式匹配错误 '{pattern}': {e}")
+                    self.logger.warning("关系模式匹配错误 '%s': %s", pattern, e)
 
         return relations
 
@@ -306,12 +308,16 @@ class EntityRelationExtractor:
                 },
             }
 
-            self.logger.debug(f"文本处理完成 - 实体: {len(entities)}, 关系: {len(relations)}")
+            self.logger.debug(
+                "文本处理完成 - 实体: %s, 关系: %s",
+                len(entities),
+                len(relations),
+            )
 
             return result
 
         except ENTITY_RELATION_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"文本处理失败: {e}")
+            self.logger.error("文本处理失败: %s", e)
             return {
                 "entities": [],
                 "relations": [],

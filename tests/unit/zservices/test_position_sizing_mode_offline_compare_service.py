@@ -10,6 +10,110 @@ import argparse
 import logging
 
 
+def test_position_sizing_mode_compare_single_window_summary_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    class _Calendar:
+        def get_trading_days(self, start_date, end_date):  # noqa: ANN001
+            class _Result:
+                trading_days = ["2026-03-31"]
+
+            return _Result()
+
+    def _fake_offline_eval_report(*, cache_key, plan_root, window_end, hz):  # noqa: ANN001
+        return {
+            "results": {
+                f"default__{int(hz)}": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "reason": "ok",
+                            "total_return": 0.01 if str(plan_root).endswith("plans_a") else 0.02,
+                            "max_drawdown": -0.01,
+                            "trade_count": 3,
+                        }
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "universe_size": 2,
+                    "window_start": "2026-03-31",
+                    "window_end": str(window_end),
+                    "plan_missing_days_count": 0,
+                }
+            }
+        }
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "_build_trading_plan_generation_config_with_overrides", lambda **_kwargs: object())
+    monkeypatch.setattr(svc, "_load_or_build_offline_eval_report", _fake_offline_eval_report)
+
+    out = svc.generate_position_sizing_mode_offline_compare_report(
+        window_end="2026-03-31",
+        eval_horizon_trading_days=1,
+        plan_root_a="reports/position_sizing_mode_compare/plans_a",
+        plan_root_b="reports/position_sizing_mode_compare/plans_b",
+        skip_plan_generation=True,
+        print_json=False,
+    )
+
+    assert out.get("status") == "ok"
+    stdout = capsys.readouterr().out
+    assert "position_sizing_mode_compare_done" in stdout
+    assert "window_end=2026-03-31" in stdout
+
+
+def test_position_sizing_mode_compare_print_json_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+    from zservices.trading import position_sizing_mode_offline_compare_service as svc
+
+    class _Calendar:
+        def get_trading_days(self, start_date, end_date):  # noqa: ANN001
+            class _Result:
+                trading_days = ["2026-03-31"]
+
+            return _Result()
+
+    def _fake_offline_eval_report(*, cache_key, plan_root, window_end, hz):  # noqa: ANN001
+        return {
+            "results": {
+                f"default__{int(hz)}": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "reason": "ok",
+                            "total_return": 0.01 if str(plan_root).endswith("plans_a") else 0.02,
+                            "max_drawdown": -0.01,
+                            "trade_count": 3,
+                        }
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "universe_size": 2,
+                    "window_start": "2026-03-31",
+                    "window_end": str(window_end),
+                    "plan_missing_days_count": 0,
+                }
+            }
+        }
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(svc, "_build_trading_plan_generation_config_with_overrides", lambda **_kwargs: object())
+    monkeypatch.setattr(svc, "_load_or_build_offline_eval_report", _fake_offline_eval_report)
+
+    out = svc.generate_position_sizing_mode_offline_compare_report(
+        window_end="2026-03-31",
+        eval_horizon_trading_days=1,
+        plan_root_a="reports/position_sizing_mode_compare/plans_a",
+        plan_root_b="reports/position_sizing_mode_compare/plans_b",
+        skip_plan_generation=True,
+        print_json=True,
+    )
+
+    assert out.get("status") == "ok"
+    stdout = capsys.readouterr().out
+    assert '"status": "ok"' in stdout
+    assert '"window_end": "2026-03-31"' in stdout
+
+
 def test_position_sizing_mode_compare_quiets_noisy_io_debug_logs(monkeypatch) -> None:
     from zservices.trading import position_sizing_mode_offline_compare_service as svc
 

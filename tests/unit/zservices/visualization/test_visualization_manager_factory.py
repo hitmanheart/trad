@@ -170,9 +170,11 @@ class TestVisualizationManagerFactory(BaseTestCase):
             # 缺少 performance_monitoring, health_check, cache_management 节
         }
 
-        # 验证配置
-        is_valid = factory.validate_manager_config(invalid_config)
+        with patch.object(factory._logger, "warning") as mock_warning:
+            is_valid = factory.validate_manager_config(invalid_config)
+
         self.assertFalse(is_valid)
+        mock_warning.assert_called_once_with("缺少必需的配置项: %s", "performance_monitoring")
 
     def test_validate_manager_config_invalid_types(self):
         """测试验证无效类型的管理器配置"""
@@ -260,6 +262,47 @@ class TestVisualizationManagerFactory(BaseTestCase):
 
                 # 验证错误日志被记录
                 mock_error.assert_called()
+
+    def test_validate_manager_config_logs_validation_failure(self):
+        """测试配置验证异常时记录错误日志"""
+        factory = get_visualization_manager_factory()
+
+        class BrokenDict(dict):
+            def get(self, key, default=None):
+                raise RuntimeError("bad config")
+
+        broken_config = BrokenDict(
+            {
+                "service_config": {},
+                "performance_monitoring": {},
+                "health_check": {},
+                "cache_management": {},
+            }
+        )
+
+        with patch.object(factory._logger, "error") as mock_error:
+            is_valid = factory.validate_manager_config(broken_config)
+
+        self.assertFalse(is_valid)
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "配置验证失败: %s")
+        self.assertEqual(str(args[1]), "bad config")
+
+    def test_reset_manager_logs_failure(self):
+        """测试重置管理器异常时记录错误日志"""
+        factory = get_visualization_manager_factory()
+
+        with patch.object(factory, "clear_instances", side_effect=RuntimeError("clear boom")):
+            with patch.object(factory._logger, "error") as mock_error:
+                with self.assertRaises(RuntimeError) as context:
+                    factory.reset_manager()
+
+        self.assertIn("clear boom", str(context.exception))
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "管理器重置失败: %s")
+        self.assertEqual(str(args[1]), "clear boom")
 
 
 class TestVisualizationManagerFactoryConvenience(BaseTestCase):

@@ -39,7 +39,7 @@ class PageRouter:
 
         """
         self.routes[route_name] = page_class
-        logger.debug(f"注册路由: {route_name}")
+        logger.debug("注册路由: %s", route_name)
 
     def navigate_to(self, route_name: str, **kwargs: Any):
         """导航到指定路由
@@ -50,7 +50,7 @@ class PageRouter:
 
         """
         if route_name not in self.routes:
-            logger.error(f"路由不存在: {route_name}")
+            logger.error("路由不存在: %s", route_name)
             st.error(f"页面不存在: {route_name}")
             return
 
@@ -64,11 +64,11 @@ class PageRouter:
 
             # 渲染页面
             self.current_route = route_name
-            logger.info(f"导航到页面: {route_name}")
+            logger.info("导航到页面: %s", route_name)
             page_instance.render(**kwargs)
 
         except ROUTER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"导航到页面 {route_name} 失败: {e}")
+            logger.error("导航到页面 %s 失败: %s", route_name, e)
             st.error(f"页面加载失败: {e}")
 
     def go_back(self):

@@ -171,7 +171,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             return manager
 
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"创建可视化管理器失败: {e}")
+            self._logger.error("创建可视化管理器失败: %s", e)
             raise
 
     def get_manager_config(self) -> dict[str, Any]:
@@ -210,7 +210,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             ]
             for key in required_keys:
                 if key not in config:
-                    self._logger.warning(f"缺少必需的配置项: {key}")
+                    self._logger.warning("缺少必需的配置项: %s", key)
                     return False
 
             service_config = config.get("service_config")
@@ -244,7 +244,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
             return True
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"配置验证失败: {e}")
+            self._logger.error("配置验证失败: %s", e)
             return False
 
     def reset_manager(self, clear_cache: bool = True) -> None:
@@ -269,7 +269,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             self.clear_instances()
             self._logger.info("管理器重置完成")
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"管理器重置失败: {e}")
+            self._logger.error("管理器重置失败: %s", e)
             raise
 
     def _get_default_manager_config(self) -> dict[str, Any]:

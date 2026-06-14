@@ -56,7 +56,12 @@ def _fundamental_filter(
         )
 
         if "error" in analysis:
-            logger.debug(f"[{symbol}] 财务分析失败: {analysis['error']} [trace_id={trace_id}]")
+            logger.debug(
+                "[%s] 财务分析失败: %s [trace_id=%s]",
+                symbol,
+                analysis["error"],
+                trace_id,
+            )
             return None
 
         # 获取综合评分和评级
@@ -71,18 +76,25 @@ def _fundamental_filter(
         # 评分和评级筛选
         if comprehensive_score >= min_score and current_rating_value >= min_rating_value:
             logger.debug(
-                f"[{symbol}] 通过财务筛选 - 评分:{comprehensive_score:.1f}, 评级:{rating} "
-                f"[trace_id={trace_id}]"
+                "[%s] 通过财务筛选 - 评分:%.1f, 评级:%s [trace_id=%s]",
+                symbol,
+                comprehensive_score,
+                rating,
+                trace_id,
             )
             return analysis
         else:
             logger.debug(
-                f"[{symbol}] 未通过财务筛选 - "
-                f"评分:{comprehensive_score:.1f}(要求≥{min_score}), "
-                f"评级:{rating}(要求≥{min_rating}) [trace_id={trace_id}]"
+                "[%s] 未通过财务筛选 - 评分:%.1f(要求≥%s), 评级:%s(要求≥%s) [trace_id=%s]",
+                symbol,
+                comprehensive_score,
+                min_score,
+                rating,
+                min_rating,
+                trace_id,
             )
             return None
 
     except FUNDAMENTAL_FILTER_EXCEPTIONS as e:
-        logger.error(f"[{symbol}] 财务筛选异常: {e} [trace_id={trace_id}]")
+        logger.error("[%s] 财务筛选异常: %s [trace_id=%s]", symbol, e, trace_id)
         return None

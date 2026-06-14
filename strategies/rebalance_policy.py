@@ -89,8 +89,10 @@ class RebalancePolicy:
             if abs(current_weight - target_weight) > self.max_deviation:
                 if asset_class in self.target_allocation:
                     logger.info(
-                        f"资产类别 {asset_class} 偏离目标配置过多: "
-                        f"当前{current_weight:.2f}, 目标{target_weight:.2f}",
+                        "资产类别 %s 偏离目标配置过多: 当前%.2f, 目标%.2f",
+                        asset_class,
+                        current_weight,
+                        target_weight,
                     )
                     return True
 
@@ -122,7 +124,9 @@ class RebalancePolicy:
                         agg_portfolio[asset_type] += float(pos.get("market_value", 0.0))
                     except REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS as e:
                         logger.warning(
-                            f"Error processing position for {_sym} in check_rebalance_needed: {e}",
+                            "Error processing position for %s in check_rebalance_needed: %s",
+                            _sym,
+                            e,
                         )
                         continue
                 # 已聚合为简化视图，直接调用
@@ -170,7 +174,9 @@ class RebalancePolicy:
                         stock_value += market_value
                     except REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS as e:
                         logger.warning(
-                            f"Error processing position for {_sym} in adjust_for_rebalance: {e}",
+                            "Error processing position for %s in adjust_for_rebalance: %s",
+                            _sym,
+                            e,
                         )
                         continue
 
@@ -205,7 +211,7 @@ class RebalancePolicy:
             # 审计：记录异常
             audit_logger.log("rebalance_policy.adjust.error", {"error": str(e)})
             # 遇到错误，不调整
-            logger.error(f"Error during adjust_for_rebalance: {e}", exc_info=True)
+            logger.error("Error during adjust_for_rebalance: %s", e, exc_info=True)
             return signals
 
     def calculate_rebalance(
@@ -235,7 +241,7 @@ class RebalancePolicy:
             adjustment = target_weight - current_weight
             adjustments[asset_class] = adjustment * total_value
 
-        logger.info(f"计算再平衡调整量结果: {adjustments}")
+        logger.info("计算再平衡调整量结果: %s", adjustments)
         return adjustments
 
     def _adjust_target_for_market_env(self, market_env: str) -> dict[str, float]:
@@ -267,7 +273,7 @@ class RebalancePolicy:
             adjusted_target["stock"] = max(0.3, adjusted_target["stock"] - cash_increase * 0.5)
             adjusted_target["bond"] = max(0.3, adjusted_target["bond"] - cash_increase * 0.5)
 
-        logger.info(f"根据市场环境 {market_env} 调整目标配置: {adjusted_target}")
+        logger.info("根据市场环境 %s 调整目标配置: %s", market_env, adjusted_target)
         return adjusted_target
 
     def execute_rebalance(
@@ -296,11 +302,11 @@ class RebalancePolicy:
         # 清理负值资产
         for asset_class, value in list(new_portfolio.items()):
             if value < 0:
-                logger.warning(f"再平衡后 {asset_class} 资产为负: {value}")
+                logger.warning("再平衡后 %s 资产为负: %s", asset_class, value)
                 new_portfolio[asset_class] = 0
 
         self.last_rebalance_date = current_date
-        logger.info(f"执行再平衡完成，新投资组合: {new_portfolio}")
+        logger.info("执行再平衡完成，新投资组合: %s", new_portfolio)
         return new_portfolio
 
     def update_risk_tolerance(self, new_risk_tolerance: float) -> None:
@@ -311,9 +317,9 @@ class RebalancePolicy:
         """
         if 0 <= new_risk_tolerance <= 1:
             self.risk_tolerance = new_risk_tolerance
-            logger.info(f"更新风险容忍度为: {new_risk_tolerance}")
+            logger.info("更新风险容忍度为: %s", new_risk_tolerance)
         else:
-            logger.error(f"无效的风险容忍度: {new_risk_tolerance}，应在0-1之间")
+            logger.error("无效的风险容忍度: %s，应在0-1之间", new_risk_tolerance)
 
     def update_target_allocation(self, new_target: dict[str, float]) -> None:
         """更新目标资产配置
@@ -323,8 +329,8 @@ class RebalancePolicy:
         """
         total = sum(new_target.values())
         if not np.isclose(total, 1.0):
-            logger.error(f"无效的目标配置 总值为{total}，应为1.0")
+            logger.error("无效的目标配置 总值为%s，应为1.0", total)
             return
 
         self.target_allocation = new_target
-        logger.info(f"更新目标资产配置为: {new_target}")
+        logger.info("更新目标资产配置为: %s", new_target)

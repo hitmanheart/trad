@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from types import SimpleNamespace
@@ -96,7 +97,10 @@ def test_initialize_services_uses_process_guard_and_avoids_double_start(monkeypa
     assert state["di_initialized"] is True
 
 
-def test_initialize_services_retries_after_async_failure(monkeypatch) -> None:
+def test_initialize_services_retries_after_async_failure(
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     state = _SessionState()
     monkeypatch.setattr(web_ui, "st", SimpleNamespace(session_state=state), raising=True)
 
@@ -162,17 +166,60 @@ def test_initialize_services_retries_after_async_failure(monkeypatch) -> None:
         raising=True,
     )
 
+    caplog.set_level(logging.ERROR)
+
     assert web_ui.initialize_services() is True
     snap1 = web_ui._get_web_service_init_state()
     assert snap1["init_started"] is False
     assert snap1["init_completed"] is False
     assert "异步启动后台服务失败" in str(snap1["last_error"])
+    assert "异步启动后台服务失败: boom" in caplog.text
 
     assert web_ui.initialize_services() is True
     snap2 = web_ui._get_web_service_init_state()
     assert snap2["init_started"] is True
     assert snap2["init_completed"] is True
     assert attempts["count"] == 2
+
+
+def test_initialize_services_logs_di_failure(
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state = _SessionState()
+    monkeypatch.setattr(web_ui, "st", SimpleNamespace(session_state=state), raising=True)
+
+    class _DummyThread:
+        def __init__(self, *, target, daemon, name):  # noqa: ANN001
+            self._target = target
+            self.daemon = daemon
+            self.name = name
+            self._alive = False
+
+        def start(self) -> None:
+            self._alive = True
+
+        def is_alive(self) -> bool:
+            return self._alive
+
+    monkeypatch.setattr(web_ui.threading, "Thread", _DummyThread, raising=True)
+
+    import zinfra.app_config
+
+    monkeypatch.setattr(
+        zinfra.app_config,
+        "initialize_app",
+        lambda: (_ for _ in ()).throw(RuntimeError("di-boom")),
+        raising=True,
+    )
+
+    caplog.set_level(logging.ERROR)
+
+    assert web_ui.initialize_services() is True
+    snap = web_ui._get_web_service_init_state()
+    assert snap["di_initialized"] is False
+    assert "DI 初始化/跨层注册失败: di-boom" in str(snap["last_error"])
+    assert "DI 初始化/跨层注册失败: di-boom" in caplog.text
 
 
 def test_initialize_services_background_thread_does_not_write_session_state(monkeypatch) -> None:

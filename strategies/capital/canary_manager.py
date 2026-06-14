@@ -55,8 +55,9 @@ class CanaryManager(UnifiedBaseManager):
         self.history: list[dict[str, Any]] = []
 
         self.logger.info(
-            f"CanaryManager initialized for champion '{champion_strategy_id}' "
-            f"and challenger '{challenger_strategy_id}'.",
+            "CanaryManager initialized for champion '%s' and challenger '%s'.",
+            champion_strategy_id,
+            challenger_strategy_id,
         )
 
     def get_current_market_context(self) -> str:
@@ -106,7 +107,7 @@ class CanaryManager(UnifiedBaseManager):
         }
 
         self.record_decision(decision_details, evaluation_result)
-        self.logger.info(f"Evaluation complete. Decision: {decision_details['decision']}.")
+        self.logger.info("Evaluation complete. Decision: %s.", decision_details["decision"])
         return decision_details
 
     def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]):
@@ -126,4 +127,4 @@ class CanaryManager(UnifiedBaseManager):
             "policy": self.policy.__class__.__name__,
         }
         self.history.append(record)
-        self.logger.info(f"Decision recorded: {decision['decision']}")
+        self.logger.info("Decision recorded: %s", decision["decision"])

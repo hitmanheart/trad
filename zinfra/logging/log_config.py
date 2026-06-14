@@ -22,6 +22,8 @@ import yaml
 
 from ..exceptions import ConfigurationError
 
+LOGGER = logging.getLogger(__name__)
+
 APP_LOG_DIR = Path("logs") / "app"
 AUDIT_LOG_DIR = Path("logs") / "audit"
 LEGACY_LOG_DIR = Path("logs")
@@ -196,7 +198,7 @@ class LogConfig:
             ValueError,
             AttributeError,
         ) as exc:
-            print(f"日志配置失败: {exc}")
+            LOGGER.error("日志配置失败: %s", exc)
             return False
 
     def ensure_configured(self, level: str | None = None) -> bool:
@@ -222,7 +224,7 @@ class LogConfig:
             logger.setLevel(getattr(logging, _coerce_level_name(level)))
             return True
         except (OSError, TypeError, ValueError, AttributeError) as exc:
-            print(f"设置日志级别失败: {logger_name} -> {level}: {exc}")
+            LOGGER.error("设置日志级别失败: %s -> %s: %s", logger_name, level, exc)
             return False
 
     def add_file_handler(
@@ -252,7 +254,7 @@ class LogConfig:
             logger.addHandler(handler)
             return True
         except (OSError, TypeError, ValueError, AttributeError) as exc:
-            print(f"添加文件处理器失败: {logger_name} -> {file_path}: {exc}")
+            LOGGER.error("添加文件处理器失败: %s -> %s: %s", logger_name, file_path, exc)
             return False
 
     def add_console_handler(
@@ -279,7 +281,7 @@ class LogConfig:
             logger.addHandler(handler)
             return True
         except (OSError, TypeError, ValueError, AttributeError) as exc:
-            print(f"添加控制台处理器失败: {logger_name}: {exc}")
+            LOGGER.error("添加控制台处理器失败: %s: %s", logger_name, exc)
             return False
 
     def get_config(self) -> dict[str, Any]:

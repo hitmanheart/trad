@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -33,6 +34,8 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -280,7 +283,7 @@ class UnifiedQueueProcessor:
             with self._lock:
                 self._stats["errors"] += 1
 
-            print(f"Batch processing failed: {e}")
+            logger.exception("Batch processing failed: %s", e)
 
     def _execute_batch(self, batch: dict[str, ProcessingTask], batch_id: str):
         """Execute batch tasks."""
@@ -302,7 +305,7 @@ class UnifiedQueueProcessor:
             with open(self.wal_file_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except (OSError, TypeError, ValueError) as e:
-            print(f"WAL write failed: {e}")
+            logger.exception("WAL write failed: %s", e)
 
     def _clear_wal_entry(self, batch_id: str):
         """Clear completed WAL entry."""
@@ -323,7 +326,7 @@ class UnifiedQueueProcessor:
                 f.writelines(remaining_entries)
 
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
-            print(f"WAL clear failed: {e}")
+            logger.exception("WAL clear failed: %s", e)
 
     def _recover_from_wal(self):
         """Recover unfinished tasks from WAL."""
@@ -367,21 +370,25 @@ class UnifiedQueueProcessor:
                                 processor = self._processors[event_type]
                                 processor(recovered_events, batch_id)
                                 recovered_count += 1
-                                print(
-                                    f"Recovered WAL entry: {batch_id} "
-                                    f"({len(recovered_events)} events)"
+                                logger.info(
+                                    "Recovered WAL entry: %s (%s events)",
+                                    batch_id,
+                                    len(recovered_events),
                                 )
 
                     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as entry_error:
-                        print(f"WAL recovery entry failed: {entry_error}")
+                        logger.warning("WAL recovery entry failed: %s", entry_error)
 
             # Clear WAL file (recovery completed)
             if recovered_count > 0:
                 open(self.wal_file_path, "w").close()
-                print(f"WAL recovery completed, recovered {recovered_count} batches")
+                logger.info(
+                    "WAL recovery completed, recovered %s batches",
+                    recovered_count,
+                )
 
         except (OSError, TypeError, ValueError) as e:
-            print(f"WAL recovery failed: {e}")
+            logger.exception("WAL recovery failed: %s", e)
 
         return recovered_count
 
@@ -399,7 +406,7 @@ class UnifiedQueueProcessor:
                 time.sleep(0.1)  # avoid high CPU usage
 
             except QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS as e:
-                print(f"Worker thread error: {e}")
+                logger.exception("Worker thread error: %s", e)
                 time.sleep(1.0)
 
     def get_stats(self) -> dict[str, Any]:

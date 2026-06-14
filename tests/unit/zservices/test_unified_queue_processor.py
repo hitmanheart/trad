@@ -1,0 +1,85 @@
+"""
+文件路径：tests/unit/zservices/test_unified_queue_processor.py
+文件名：test_unified_queue_processor.py
+文件职责：验证 UnifiedQueueProcessor 将生产路径中的异常/WAL 恢复输出收口到正式日志体系，而不是 print。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+
+import pytest
+
+from zservices.events.event_queue import EventQueue
+from zservices.events.event_types import EventType
+from zservices.events.unified_queue_processor import UnifiedQueueProcessor
+
+
+def test_write_wal_entry_logs_error_when_write_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=(tmp_path / "metadata_update.wal").as_posix(),
+    )
+
+    def _raise_makedirs(*_args, **_kwargs) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("zservices.events.unified_queue_processor.os.makedirs", _raise_makedirs)
+
+    caplog.set_level(logging.ERROR)
+
+    processor._write_wal_entry({"batch_id": "batch_1", "tasks": []})  # noqa: SLF001
+
+    assert "WAL write failed: disk full" in caplog.text
+
+
+def test_recover_from_wal_logs_recovery_completion(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    wal_path = tmp_path / "metadata_update.wal"
+    wal_path.write_text(
+        json.dumps(
+            {
+                "batch_id": "batch_1",
+                "tasks": [
+                    {
+                        "file_path": "runtime_data/foo.json",
+                        "event_type": EventType.DATA_SAVE.value,
+                        "data_type": "stock_data",
+                        "metadata": {"source": "test"},
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=wal_path.as_posix(),
+    )
+    seen: list[tuple[int, str | None]] = []
+
+    def _processor(events, batch_id: str | None) -> None:  # noqa: ANN001
+        seen.append((len(events), batch_id))
+
+    processor.register_processor(EventType.DATA_SAVE, _processor)
+
+    caplog.set_level(logging.INFO)
+
+    recovered_count = processor._recover_from_wal()  # noqa: SLF001
+
+    assert recovered_count == 1
+    assert seen == [(1, "batch_1")]
+    assert wal_path.read_text(encoding="utf-8") == ""
+    assert "Recovered WAL entry: batch_1 (1 events)" in caplog.text
+    assert "WAL recovery completed, recovered 1 batches" in caplog.text

@@ -640,6 +640,22 @@ def _holding_alignment_gap_days(holding_alignment: dict[str, Any]) -> float:
     return 0.0
 
 
+def _resolve_holding_alignment_penalty(holding_alignment: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    holding_status = str(holding_alignment.get("status") or "")
+    holding_gap_days = _holding_alignment_gap_days(dict(holding_alignment))
+    if holding_status == "aligned":
+        penalty = 0.0
+    elif holding_gap_days != float("inf"):
+        penalty = float(holding_gap_days) * _FORMAL_GATE_MARGIN_HOLDING_GAP_PENALTY_PER_DAY
+    else:
+        penalty = float(_FORMAL_GATE_MARGIN_HOLDING_UNKNOWN_PENALTY)
+    return float(penalty), {
+        "status": holding_status,
+        "gap_days": None if holding_gap_days == float("inf") else float(holding_gap_days),
+        "penalty": float(penalty),
+    }
+
+
 def _extract_schedule_overrides_effective(meta: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in _SCHEDULE_OVERRIDE_ALLOWED_KEYS:
@@ -819,7 +835,7 @@ def _resolve_formal_after_fee_hard_prune(
     )
     if (
         normalized_objective_mode
-        not in {"formal_gate_margin_hold_quality_v3", "formal_money_primary_v1"}
+        not in {"formal_gate_margin_hold_quality_v3", "formal_money_primary_v1", "formal_money_hold_primary_v1"}
         or normalized_secondary_mode != "formal_quality_guard_v2"
     ):
         return {}
@@ -1139,7 +1155,7 @@ def _extract_objective_snapshot(
         )
         if not isinstance(objective_value, (int, float)):
             raise RuntimeError("formal_delta_anchor_missing")
-    elif normalized_mode == "formal_money_primary_v1":
+    elif normalized_mode in {"formal_money_primary_v1", "formal_money_hold_primary_v1"}:
         profitability_after_fee = _safe_float_or_none(quality_metrics.get("profitability_after_fee"))
         recent_profitability_after_fee = _safe_float_or_none(
             challenger_summary.get("recent_profitability_after_fee")
@@ -1180,13 +1196,25 @@ def _extract_objective_snapshot(
             if max_drawdown is not None
             else 0.0
         )
+        holding_penalty = 0.0
+        holding_penalty_components: dict[str, Any] = {}
+        if normalized_mode == "formal_money_hold_primary_v1":
+            holding_penalty, holding_penalty_components = _resolve_holding_alignment_penalty(
+                dict(holding_alignment)
+            )
         objective_value += recent_component
         objective_value += roll20_component
         objective_value += rar_component
         objective_value += drawdown_component
         objective_value -= float(friction_penalty)
+        objective_value -= float(holding_penalty)
         objective_source = (
             "profitability_after_fee_primary_with_recent_roll20_rar_drawdown_and_execution_penalty"
+            + (
+                "_with_holding_penalty"
+                if normalized_mode == "formal_money_hold_primary_v1"
+                else ""
+            )
         )
         objective_components = {
             "profitability_after_fee": profitability_after_fee,
@@ -1203,6 +1231,8 @@ def _extract_objective_snapshot(
             "execution_friction": dict(friction_components),
             "execution_friction_penalty": float(friction_penalty),
         }
+        if holding_penalty_components:
+            objective_components["holding_alignment"] = dict(holding_penalty_components)
     elif normalized_mode in {
         "formal_gate_margin_v1",
         "formal_gate_margin_hold_v1",
@@ -1921,7 +1951,8 @@ def main() -> int:
             "holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的"
             "绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / "
             "lot_size_blocked 前置进执行摩擦排序；formal_money_primary_v1 会先按真钱 after-fee "
-            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助"
+            "排序，再用 recent/rolling20/RAR/drawdown/execution 做辅助；"
+            "formal_money_hold_primary_v1 会在同样口径上继续把 holding mismatch 前置进排序"
         ),
     )
     parser.add_argument(
@@ -1972,13 +2003,16 @@ def main() -> int:
         extra_metadata=_parse_extra_metadata(str(args.extra_metadata_json)),
     )
     if args.json:
-        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     else:
-        print(f"status: {summary.get('status')}")
-        print(f"study_id: {summary.get('study_id')}")
-        print(f"best_value: {summary.get('best_value')}")
-        print(f"best_params: {json.dumps(summary.get('best_params') or {}, ensure_ascii=False)}")
-        print(f"summary_path: {((summary.get('artifacts') or {}).get('summary_path') if isinstance(summary.get('artifacts'), dict) else '')}")
+        sys.stdout.write(f"status: {summary.get('status')}\n")
+        sys.stdout.write(f"study_id: {summary.get('study_id')}\n")
+        sys.stdout.write(f"best_value: {summary.get('best_value')}\n")
+        sys.stdout.write(f"best_params: {json.dumps(summary.get('best_params') or {}, ensure_ascii=False)}\n")
+        sys.stdout.write(
+            "summary_path: "
+            f"{((summary.get('artifacts') or {}).get('summary_path') if isinstance(summary.get('artifacts'), dict) else '')}\n"
+        )
     return 0
 
 

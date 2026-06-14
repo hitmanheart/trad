@@ -92,7 +92,7 @@ class ServiceGovernanceBase(ABC):
             return self.config_manager.get_config(key_path, default)
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.warning(f"获取配置失败 {key_path}: {e}, 使用默认值: {default}")
+            self.logger.warning("获取配置失败 %s: %s, 使用默认值: %s", key_path, e, default)
             return default
 
     def audit_operation(

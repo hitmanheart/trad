@@ -62,7 +62,9 @@ class ServiceGovernanceBase:
         """设置服务健康状态"""
         self._health_status = status
         self.logger.info(
-            f"服务健康状态更新: {self.service_name} -> {status}",
+            "服务健康状态更新: %s -> %s",
+            self.service_name,
+            status,
             extra={
                 "trace_id": self._init_trace_id,
                 "service_name": self.service_name,
@@ -91,7 +93,8 @@ class ServiceGovernanceBase:
         """启动服务"""
         self.set_health_status(ServiceHealthStatus.HEALTHY)
         self.logger.info(
-            f"服务启动: {self.service_name}",
+            "服务启动: %s",
+            self.service_name,
             extra={
                 "trace_id": self._init_trace_id,
                 "service_name": self.service_name,
@@ -102,7 +105,8 @@ class ServiceGovernanceBase:
         """停止服务"""
         self.set_health_status(ServiceHealthStatus.UNHEALTHY)
         self.logger.info(
-            f"服务停止: {self.service_name}",
+            "服务停止: %s",
+            self.service_name,
             extra={
                 "trace_id": self._init_trace_id,
                 "service_name": self.service_name,
@@ -139,7 +143,8 @@ class ServiceRegistry:
                 self._service_configs[service_name] = config
 
             self.logger.info(
-                f"服务注册成功: {service_name}",
+                "服务注册成功: %s",
+                service_name,
                 extra={
                     "service_name": service_name,
                     "trace_id": generate_trace_id(),
@@ -197,7 +202,8 @@ class ServiceRegistry:
             service.stop()
 
             self.logger.info(
-                f"服务注销成功: {service_name}",
+                "服务注销成功: %s",
+                service_name,
                 extra={
                     "service_name": service_name,
                     "trace_id": generate_trace_id(),
@@ -269,7 +275,9 @@ class ServiceGovernanceFactory(IUnifiedServiceFactory):
         self.registry.register_service(service_name, service, config)
 
         self.logger.info(
-            f"服务创建成功: {service_type} -> {service_name}",
+            "服务创建成功: %s -> %s",
+            service_type,
+            service_name,
             extra={
                 "trace_id": self._factory_trace_id,
                 "service_type": service_type,

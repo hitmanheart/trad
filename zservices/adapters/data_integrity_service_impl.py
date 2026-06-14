@@ -59,7 +59,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             完整性检查报告
         """
         try:
-            self.logger.info(f"开始数据完整性检查，级别: {level.value}")
+            self.logger.info("开始数据完整性检查，级别: %s", level.value)
 
             # 适配：底层实现以 symbols/data_dir/data_type 为核心输入
             if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
@@ -83,7 +83,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self._reports[report.check_id] = report
             return report
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"数据完整性检查失败: {e}")
+            self.logger.error("数据完整性检查失败: %s", e)
             raise
 
     def check_file_integrity(
@@ -98,7 +98,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             完整性检查报告
         """
         try:
-            self.logger.info(f"检查文件完整性: {file_path}")
+            self.logger.info("检查文件完整性: %s", file_path)
             issues: list[IntegrityIssue] = []
             if not file_path.exists():
                 issues.append(
@@ -144,7 +144,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self._reports[report.check_id] = report
             return report
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"文件完整性检查失败: {e}")
+            self.logger.error("文件完整性检查失败: %s", e)
             raise
 
     def check_directory_integrity(self, directory: Path, recursive: bool = True) -> IntegrityReport:
@@ -157,7 +157,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             完整性检查报告
         """
         try:
-            self.logger.info(f"检查目录完整性: {directory}")
+            self.logger.info("检查目录完整性: %s", directory)
             issues: list[IntegrityIssue] = []
             total_files = 0
             if not directory.exists():
@@ -206,7 +206,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self._reports[report.check_id] = report
             return report
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"目录完整性检查失败: {e}")
+            self.logger.error("目录完整性检查失败: %s", e)
             raise
 
     def validate_data_schema(self, data: Any, schema: dict[str, Any]) -> IntegrityReport:
@@ -241,7 +241,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self._reports[report.check_id] = report
             return report
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-            self.logger.error(f"数据模式验证失败: {e}")
+            self.logger.error("数据模式验证失败: %s", e)
             raise
 
     def get_report(self, check_id: str) -> IntegrityReport | None:
@@ -282,7 +282,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         Returns:
             修复后的检查报告
         """
-        self.logger.info(f"开始修复数据问题: {check_id}")
+        self.logger.info("开始修复数据问题: %s", check_id)
         # 当前底层未提供可用 repair API：显式 fail-fast，避免调用方误以为已修复。
         raise NotImplementedError("repair_data 暂未实现（底层无可用修复接口）")
 
@@ -301,7 +301,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self._rules[rule_name] = dict(rule_config)
             return True
         except (TypeError, ValueError) as e:
-            self.logger.error(f"注册完整性规则失败: {e}")
+            self.logger.error("注册完整性规则失败: %s", e)
             return False
 
     def get_rule(self, rule_name: str) -> dict[str, Any] | None:
@@ -329,7 +329,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
                 self._reports.pop(k, None)
             return len(to_delete)
         except (AttributeError, TypeError, ValueError, OverflowError) as e:
-            self.logger.error(f"清理旧报告失败: {e}")
+            self.logger.error("清理旧报告失败: %s", e)
             return 0
 
     def _build_report(

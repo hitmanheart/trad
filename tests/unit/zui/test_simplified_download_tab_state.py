@@ -1,7 +1,11 @@
+from unittest.mock import patch
+
+from zui.pages.data_management_page_modules import simplified_download_tab as simplified_download_tab_module
 from zui.pages.data_management_page_modules.simplified_download_tab import (
     _compute_initial_download_submit_state,
     _filter_retired_download_detail_rows,
     _filter_retired_download_summary,
+    render_simplified_download_tab,
 )
 
 
@@ -99,3 +103,17 @@ def test_filter_retired_download_summary_hides_index_minute_30m_counts() -> None
     assert summary["total_rows"] == 2
     assert summary["failed_rows"] == 0
     assert "index_minute_30m" not in summary["by_type"]
+
+
+def test_render_simplified_download_tab_logs_error_on_recoverable_failure() -> None:
+    error = RuntimeError("ui boom")
+
+    with (
+        patch.object(simplified_download_tab_module.st, "subheader", side_effect=error),
+        patch.object(simplified_download_tab_module.logger, "error") as mock_error,
+        patch.object(simplified_download_tab_module.st, "error") as mock_st_error,
+    ):
+        render_simplified_download_tab()
+
+    mock_error.assert_called_once_with("渲染简化下载标签页失败: %s", error, exc_info=True)
+    mock_st_error.assert_called_once_with("❌ 页面渲染失败: ui boom")

@@ -785,7 +785,7 @@ def render_simplified_download_tab() -> None:
             st.caption("💡 显示最近7个交易日的下载历史")
 
     except SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS as e:
-        logger.error(f"渲染简化下载标签页失败: {e}", exc_info=True)
+        logger.error("渲染简化下载标签页失败: %s", e, exc_info=True)
         st.error(f"❌ 页面渲染失败: {str(e)}")
 
 

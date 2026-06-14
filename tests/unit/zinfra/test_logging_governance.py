@@ -153,3 +153,54 @@ def test_legacy_audit_logger_defaults_to_formal_audit_log(
     assert audit_log.exists()
     content = audit_log.read_text(encoding="utf-8")
     assert "legacy_audit_bridge" in content
+
+
+def test_configure_logging_logs_failure(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    caplog.set_level(logging.ERROR)
+    cfg = log_config.LogConfig()
+    monkeypatch.setattr(log_config, "_ensure_dir", lambda path: (_ for _ in ()).throw(OSError("mkdir boom")))
+
+    ok = cfg.configure(force=True, log_level="INFO")
+
+    assert ok is False
+    assert "日志配置失败: mkdir boom" in caplog.text
+
+
+def test_set_log_level_logs_failure(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    caplog.set_level(logging.ERROR)
+    cfg = log_config.LogConfig()
+    monkeypatch.setattr(cfg, "ensure_configured", lambda level=None: True)
+    broken_logger = logging.getLogger("demo.logger")
+    monkeypatch.setattr(broken_logger, "setLevel", lambda level: (_ for _ in ()).throw(TypeError("level boom")))
+
+    ok = cfg.set_log_level("demo.logger", "INFO")
+
+    assert ok is False
+    assert "设置日志级别失败: demo.logger -> INFO: level boom" in caplog.text
+
+
+def test_add_file_handler_logs_failure(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    caplog.set_level(logging.ERROR)
+    cfg = log_config.LogConfig()
+    monkeypatch.setattr(cfg, "ensure_configured", lambda level=None: True)
+    monkeypatch.setattr(logging, "FileHandler", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("file boom")))
+
+    ok = cfg.add_file_handler("demo.logger", "demo.log")
+
+    assert ok is False
+    assert "添加文件处理器失败: demo.logger -> demo.log: file boom" in caplog.text
+
+
+def test_add_console_handler_logs_failure(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    caplog.set_level(logging.ERROR)
+    cfg = log_config.LogConfig()
+    monkeypatch.setattr(cfg, "ensure_configured", lambda level=None: True)
+    monkeypatch.setattr(logging, "StreamHandler", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("console boom")))
+
+    ok = cfg.add_console_handler("demo.logger")
+
+    assert ok is False
+    assert "添加控制台处理器失败: demo.logger: console boom" in caplog.text

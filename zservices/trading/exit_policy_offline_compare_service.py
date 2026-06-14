@@ -21,8 +21,10 @@ import argparse
 import bisect
 import hashlib
 import json
+import logging
 import os
 import statistics
+import sys
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -47,6 +49,7 @@ CALIB_ASOF_CACHE_DIR = RUNTIME_DIR / "score_return_calibration_asof_cache"
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
 OFF_EVAL_CACHE_ROOT_ENV = "EXIT_POLICY_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT"
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "exit_policy_offline_compare_off_eval_cache"
+LOGGER = logging.getLogger(__name__)
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
@@ -866,7 +869,12 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                             "delta_trade_count": rm.get("delta_trade_count"),
                         }
                     )
-                    print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=skip", "status=ok", "reason=resume_hit")
+                    LOGGER.info(
+                        "batch_progress %s/%s window_end=%s action=skip status=ok reason=resume_hit",
+                        idx,
+                        len(window_ends),
+                        we,
+                    )
                     continue
             except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
                 pass
@@ -904,14 +912,27 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                 }
             )
             if (not is_batch) or bool(args.print_json):
-                print(json.dumps(out, ensure_ascii=False, indent=2))
+                sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
             if is_batch:
-                print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=run", f"duration_sec={dur:.2f}")
+                LOGGER.info(
+                    "batch_progress %s/%s window_end=%s action=run duration_sec=%.2f",
+                    idx,
+                    len(window_ends),
+                    we,
+                    dur,
+                )
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             dur = float(datetime.now(tz=timezone.utc).timestamp() - t0)
             items.append({"window_end": we, "status": "error", "error": repr(e), "duration_sec": dur})
             if is_batch:
-                print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=error", f"duration_sec={dur:.2f}", f"error={repr(e)}")
+                LOGGER.exception(
+                    "batch_progress %s/%s window_end=%s action=error duration_sec=%.2f error=%r",
+                    idx,
+                    len(window_ends),
+                    we,
+                    dur,
+                    e,
+                )
             else:
                 raise
             if not bool(args.continue_on_error):
@@ -993,7 +1014,12 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         _safe_write_json(tmp, batch)
         tmp.replace(OUT_BATCH_LAST)
         _safe_write_json(out_hist, batch)
-        print("exit_policy_compare_batch_done", f"n={len(window_ends)}", f"duration_sec={batch_dur:.2f}", f"out_batch_last={OUT_BATCH_LAST.as_posix()}")
+        LOGGER.info(
+            "exit_policy_compare_batch_done n=%s duration_sec=%.2f out_batch_last=%s",
+            len(window_ends),
+            batch_dur,
+            OUT_BATCH_LAST.as_posix(),
+        )
 
     if is_batch:
         return batch

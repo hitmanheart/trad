@@ -54,7 +54,7 @@ class TushareNewsLoader(BaseNewsLoader):
             self.pro = ts.pro_api()
             logger.info("Tushare Pro API客户端初始化成功")
         except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Tushare Pro API客户端初始化失败 {e}")
+            logger.error("Tushare Pro API客户端初始化失败 %s", e)
             self.pro = None
 
     def fetch_latest_news(
@@ -89,16 +89,16 @@ class TushareNewsLoader(BaseNewsLoader):
             if end_date:
                 query_params["end_date"] = end_date
 
-            logger.info(f"正在从Tushare Pro获取新闻数据，参数: {query_params}")
+            logger.info("正在从Tushare Pro获取新闻数据，参数: %s", query_params)
 
             # 获取Tushare Pro新闻数据
             df = self.pro.news(**query_params)
 
             if df is None or df.empty:
-                logger.warning(f"Tushare Pro新闻数据为空，来源: {src}")
+                logger.warning("Tushare Pro新闻数据为空，来源: %s", src)
                 return []
 
-            logger.info(f"获取到{len(df)}条新闻数据")
+            logger.info("获取到%s条新闻数据", len(df))
 
             # 限制新闻数量
             df = df.head(limit)
@@ -123,7 +123,7 @@ class TushareNewsLoader(BaseNewsLoader):
             return news_list
 
         except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"从Tushare Pro获取新闻数据失败? {e}", exc_info=True)
+            logger.error("从Tushare Pro获取新闻数据失败? %s", e, exc_info=True)
             return []
 
     def _format_date(self, date_str: str) -> str:
@@ -147,7 +147,7 @@ class TushareNewsLoader(BaseNewsLoader):
             # 如果是datetime对象
             return pd.to_datetime(date_str).strftime("%Y-%m-%d %H:%M:%S")
         except (ValueError, TypeError) as e:
-            logger.warning(f"日期格式化失败 {date_str}, 原因: {e}")
+            logger.warning("日期格式化失败 %s, 原因: %s", date_str, e)
             return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     def get_available_sources(self) -> list[str]:
@@ -175,5 +175,5 @@ class TushareNewsLoader(BaseNewsLoader):
             )
             return test_df is not None
         except TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Tushare Pro客户端测试失败: {e}")
+            logger.error("Tushare Pro客户端测试失败: %s", e)
             return False

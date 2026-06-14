@@ -20,7 +20,11 @@ def postprocess_and_validate(
     :return: 处理后的数据
     """
     if df is None or df.empty:
-        logger.warning(f"No data returned for {symbol} ({data_type}), skipping postprocessing.")
+        logger.warning(
+            "No data returned for %s (%s), skipping postprocessing.",
+            symbol,
+            data_type,
+        )
         return pd.DataFrame()
 
     # 在这里实现具体的后处理和校验逻辑
@@ -104,8 +108,11 @@ def validate_and_resolve_conflicts(
                 max_val, min_val = max(values), min(values)
                 if min_val != 0 and (max_val - min_val) / min_val > 0.05:  # 5% 阈值
                     logger.warning(
-                        f"Data conflict on {date} for {col}: values={values}, "
-                        f"sources={sources_with_data}",
+                        "Data conflict on %s for %s: values=%s, sources=%s",
+                        date,
+                        col,
+                        values,
+                        sources_with_data,
                     )
 
     return result_df

@@ -88,7 +88,11 @@ class BaseTrader(ABC):
                 "hold_decisions": 0,
                 "errors": 0,
             }
-            self.logger.info(f"Trader '{self.name}' created with status {self.status.name}.")
+            self.logger.info(
+                "Trader '%s' created with status %s.",
+                self.name,
+                self.status.name,
+            )
 
         except _BASE_TRADER_INIT_EXCEPTIONS as e:
             raise TraderInitializationError(
@@ -104,22 +108,26 @@ class BaseTrader(ABC):
         """
         if not isinstance(new_status, TraderStatus):
             self.logger.error(
-                f"Attempted to transition to an invalid status type: {type(new_status)}",
+                "Attempted to transition to an invalid status type: %s",
+                type(new_status),
             )
             raise TraderStatusError(f"Invalid status type: {type(new_status)}")
 
         if self.status != new_status:
             self.logger.info(
-                f"Trader '{self.name}' status changed from {self.status.name} to {new_status.name}",
+                "Trader '%s' status changed from %s to %s",
+                self.name,
+                self.status.name,
+                new_status.name,
             )
             self.status = new_status
 
     def initialize(self) -> None:
         """初始化交易员，准备运行。子类可以重写此方法以添加自定义初始化逻辑"""
-        self.logger.info(f"Trader {self.name} is initializing.")
+        self.logger.info("Trader %s is initializing.", self.name)
         # 在这里可以添加加载模型、连接数据源等逻辑
         self._transition_to(TraderStatus.INITIALIZED)
-        self.logger.info(f"Trader {self.name} has been initialized.")
+        self.logger.info("Trader %s has been initialized.", self.name)
 
     def make_decision(
         self,
@@ -139,12 +147,13 @@ class BaseTrader(ABC):
         Returns:
             一个包含交易决策的字典
         """
-        self.logger.debug(f"Attempting to make decision with data: {data}")
+        self.logger.debug("Attempting to make decision with data: %s", data)
 
         if self.status not in [TraderStatus.INITIALIZED, TraderStatus.RUNNING]:
             self.logger.warning(
-                f"Trader {self.name} is not in a runnable state "
-                f"(current: {self.status.name}). Aborting decision.",
+                "Trader %s is not in a runnable state (current: %s). Aborting decision.",
+                self.name,
+                self.status.name,
             )
             return self.generate_empty_decision("Not in runnable state")
 
@@ -268,11 +277,11 @@ class BaseTrader(ABC):
         action = trade_decision.get("action", "hold")
         confidence = trade_decision.get("confidence", 0.0)
         metrics = {"action": action, "confidence": confidence}
-        self.logger.info(f"METRICS: {json.dumps(metrics)}")
+        self.logger.info("METRICS: %s", json.dumps(metrics))
 
     def _handle_error(self, error: Exception) -> None:
         """钩子方法：统一处理异常"""
-        self.logger.error(f"An error occurred during decision making: {error}", exc_info=True)
+        self.logger.error("An error occurred during decision making: %s", error, exc_info=True)
 
     def _update_decision_stats(self, decision: dict[str, Any]) -> None:
         """更新决策统计"""
@@ -305,16 +314,18 @@ class BaseTrader(ABC):
 
     def shutdown(self) -> None:
         """关闭交易员"""
-        self.logger.info(f"Trader {self.name} is shutting down.")
+        self.logger.info("Trader %s is shutting down.", self.name)
         self._transition_to(TraderStatus.STOPPED)
 
     def recover(self) -> bool:
         """从ERROR状态恢复"""
         if self.status == TraderStatus.ERROR:
-            self.logger.info(f"Trader {self.name} is recovering from ERROR state.")
+            self.logger.info("Trader %s is recovering from ERROR state.", self.name)
             self._transition_to(TraderStatus.RUNNING)
             return True
         self.logger.warning(
-            f"Trader {self.name} is not in a recoverable state (current: {self.status.name}).",
+            "Trader %s is not in a recoverable state (current: %s).",
+            self.name,
+            self.status.name,
         )
         return False

@@ -1,0 +1,95 @@
+"""
+文件路径：tests/unit/strategies/test_strategy_evaluator_selector_logging.py
+文件名：test_strategy_evaluator_selector_logging.py
+文件职责：验证 StrategySelector 在本轮日志治理后的关键路径日志与既有行为保持稳定。
+"""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from strategies.strategy_evaluator_selector import StrategySelector
+
+
+class _EvaluatorStub:
+    def evaluate_strategy(
+        self,
+        strategy_name: str,
+        market_data: pd.DataFrame,
+        config: dict[str, object],
+    ) -> dict[str, object]:
+        return {"returns": [0.01, -0.005, 0.02]}
+
+
+class _MarketJudgeStub:
+    def judge_market_state(
+        self,
+        index_data: pd.DataFrame,
+        macro_data: object,
+        timestamp: pd.Timestamp,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(probability_distribution={"bull": 0.7, "bear": 0.3})
+
+
+def _build_market_data() -> pd.DataFrame:
+    return pd.DataFrame({"close": [10.0, 10.2, 10.1]}, index=pd.date_range("2026-01-01", periods=3))
+
+
+def test_evaluate_strategies_logs_successful_strategy_evaluation(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    selector = StrategySelector(evaluator=_EvaluatorStub(), market_judge=_MarketJudgeStub())
+
+    caplog.set_level(logging.INFO)
+    out = selector.evaluate_strategies(["alpha"], _build_market_data())
+
+    assert out["status"] == "success"
+    assert out["rankings"][0]["strategy_name"] == "alpha"
+    assert "开始评估策略: alpha" in caplog.text
+
+
+def test_evaluate_strategies_logs_dependency_error_when_required_services_missing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    selector = StrategySelector()
+
+    caplog.set_level(logging.ERROR)
+    out = selector.evaluate_strategies(["alpha"], _build_market_data())
+
+    assert out["status"] == "error"
+    assert "评估策略时发生错误:" in caplog.text
+
+
+def test_evaluate_single_strategy_logs_per_strategy_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _BrokenEvaluator:
+        def evaluate_strategy(self, strategy_name: str, market_data: pd.DataFrame, config: dict[str, object]):
+            raise ValueError("boom")
+
+    selector = StrategySelector(evaluator=_BrokenEvaluator(), market_judge=_MarketJudgeStub())
+
+    caplog.set_level(logging.ERROR)
+    out = selector.evaluate_strategies(["broken"], _build_market_data())
+
+    assert out["status"] == "success"
+    assert out["results"]["broken"]["error"] == "boom"
+    assert "评估策略 broken 时发生错误: boom" in caplog.text
+
+
+def test_update_methods_log_configuration_changes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    selector = StrategySelector()
+
+    caplog.set_level(logging.INFO)
+    selector.update_strategy_config("alpha", {"window": 20})
+    selector.update_selection_criteria({"sharpe_ratio_weight": 0.5})
+
+    assert selector.strategy_configs["alpha"]["window"] == 20
+    assert "策略 alpha 配置已更新" in caplog.text
+    assert "选择标准已更新:" in caplog.text

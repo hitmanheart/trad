@@ -100,7 +100,7 @@ class TestVisualizationServiceFactory(BaseTestCase):
     @patch("zservices.visualization.visualization_service_factory.get_config_manager")
     def test_create_service_config_exception(self, mock_get_config_manager):
         """Test service creation when config manager raises exception"""
-        mock_get_config_manager.side_effect = Exception("Config error")
+        mock_get_config_manager.side_effect = RuntimeError("Config error")
 
         factory = VisualizationServiceFactory()
         service = factory.create_service()
@@ -270,6 +270,62 @@ class TestVisualizationServiceFactory(BaseTestCase):
         # Verify configuration persistence
         self.assertIs(factory, factory2)
         self.assertEqual(factory2._config, test_config)
+
+    @patch("zservices.visualization.visualization_service.VisualizationService")
+    def test_create_instance_logs_failure(self, mock_service_cls):
+        """Test service creation failure logging"""
+        factory = VisualizationServiceFactory()
+        mock_service_cls.side_effect = RuntimeError("service boom")
+
+        with patch.object(factory._logger, "error") as mock_error:
+            with self.assertRaises(RuntimeError) as context:
+                factory._create_instance()
+
+        self.assertIn("service boom", str(context.exception))
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "创建可视化服务实例失败: %s")
+        self.assertEqual(str(args[1]), "service boom")
+
+    def test_validate_config_logs_missing_required_key(self):
+        """Test validate_config logs missing required key"""
+        factory = VisualizationServiceFactory()
+
+        with patch.object(factory, "_merge_config", return_value={}):
+            with patch.object(factory._logger, "warning") as mock_warning:
+                is_valid = factory.validate_config({})
+
+        self.assertFalse(is_valid)
+        mock_warning.assert_called_once_with("配置验证失败: 缺少必需的配置项 %s", "chart_types")
+
+    def test_validate_config_logs_validation_failure(self):
+        """Test validate_config logs exception path"""
+        factory = VisualizationServiceFactory()
+
+        with patch.object(factory, "_merge_config", side_effect=RuntimeError("merge boom")):
+            with patch.object(factory._logger, "error") as mock_error:
+                is_valid = factory.validate_config({})
+
+        self.assertFalse(is_valid)
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "配置验证失败: %s")
+        self.assertEqual(str(args[1]), "merge boom")
+
+    def test_cleanup_logs_failure(self):
+        """Test cleanup logs shutdown failure"""
+        factory = VisualizationServiceFactory()
+        broken_service = Mock()
+        broken_service.shutdown.side_effect = RuntimeError("shutdown boom")
+        factory._instances["broken"] = broken_service
+
+        with patch.object(factory._logger, "error") as mock_error:
+            factory.cleanup()
+
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "可视化服务工厂清理失败: %s")
+        self.assertEqual(str(args[1]), "shutdown boom")
 
 
 if __name__ == "__main__":

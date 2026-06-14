@@ -121,7 +121,10 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
 
     """
     if not os.path.exists(config_file):
-        logger.warning(f"配置文件 '{config_file}' 不存在。将尝试从统一配置系统创建默认配置。")
+        logger.warning(
+            "配置文件 '%s' 不存在。将尝试从统一配置系统创建默认配置。",
+            config_file,
+        )
         env_config = load_env()  # 使用新的 load_env 函数
 
         # 定义默认结构
@@ -161,12 +164,12 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         try:
             with open(config_file, encoding="utf-8") as f:
                 config = json.load(f)
-            logger.info(f"成功从 '{config_file}' 加载配置。")
+            logger.info("成功从 '%s' 加载配置。", config_file)
         except json.JSONDecodeError as e:
-            logger.error(f"解析配置文件 '{config_file}' 失败: {e}")
+            logger.error("解析配置文件 '%s' 失败: %s", config_file, e)
             raise
         except OSError as e:
-            logger.error(f"读取配置文件 '{config_file}' 时发生未知错误: {e}")
+            logger.error("读取配置文件 '%s' 时发生未知错误: %s", config_file, e)
             raise
 
     # 验证配置
@@ -174,7 +177,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
     is_valid, errors = validator.validate_all_configs(config)
     if not is_valid:
         for error in errors:
-            logger.error(f"配置错误: {error}")
+            logger.error("配置错误: %s", error)
         logger.error("配置验证失败。请检查错误日志。")
         raise ValueError("配置无效。")
 
@@ -198,8 +201,8 @@ def save_config(config_data: dict[str, Any], config_file: str = "config/config.j
         os.makedirs(os.path.dirname(config_file), exist_ok=True)
         with open(config_file, "w", encoding="utf-8") as f:
             json.dump(config_data, f, ensure_ascii=False, indent=4)
-        logger.info(f"配置文件已成功保存至: {config_file}")
+        logger.info("配置文件已成功保存至: %s", config_file)
         return True
     except (OSError, TypeError, ValueError) as e:
-        logger.error(f"保存配置文件至 '{config_file}' 失败: {e}")
+        logger.error("保存配置文件至 '%s' 失败: %s", config_file, e)
         return False

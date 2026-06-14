@@ -202,7 +202,7 @@ class VisualizationManager(UnifiedManager):
         ]
         for key in required_keys:
             if key not in self._config:
-                self._logger.warning(f"缺少必需的配置项: {key}")
+                self._logger.warning("缺少必需的配置项: %s", key)
                 return False
 
         return True
@@ -241,7 +241,7 @@ class VisualizationManager(UnifiedManager):
             )
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._visualization_service = None
-            self._logger.error(f"初始化可视化服务失败: {e}")
+            self._logger.error("初始化可视化服务失败: %s", e)
 
     def get_visualization_service(self) -> Any | None:
         """获取可视化服务实例（契约：服务不可用时返回 None）"""
@@ -311,7 +311,7 @@ class VisualizationManager(UnifiedManager):
                 try:
                     service_detail = get_status()
                 except (AttributeError, TypeError) as e:
-                    self._logger.error(f"获取可视化服务状态失败: {e}")
+                    self._logger.error("获取可视化服务状态失败: %s", e)
                     service_detail = {"error": str(e)}
 
         return {
@@ -360,10 +360,10 @@ class VisualizationManager(UnifiedManager):
             return None
         try:
             result = service.render_chart(chart_type=chart_type, data=data, **kwargs)
-            self._logger.info(f"图表渲染成功: {chart_type}")
+            self._logger.info("图表渲染成功: %s", chart_type)
             return result
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self._logger.error(f"图表渲染失败: {chart_type}, 错误: {e}")
+            self._logger.error("图表渲染失败: %s, 错误: %s", chart_type, e)
             return None
 
     def cleanup(self) -> None:
@@ -401,7 +401,7 @@ class VisualizationManager(UnifiedManager):
                 "config_valid": self._validate_config(),
             }
         except (AttributeError, TypeError) as e:
-            self._logger.error(f"获取状态失败: {e}")
+            self._logger.error("获取状态失败: %s", e)
             return {"error": str(e)}
 
 

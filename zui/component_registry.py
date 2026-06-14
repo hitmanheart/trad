@@ -48,12 +48,12 @@ class ComponentRegistry(UnifiedBaseManager):
 
         """
         if name in self._components:
-            self.logger.warning(f"组件 {name} 已存在，将被覆盖")
+            self.logger.warning("组件 %s 已存在，将被覆盖", name)
 
         self._components[name] = component_class
         self._dependencies[name] = dependencies or []
 
-        self.logger.info(f"组件已注册: {name}")
+        self.logger.info("组件已注册: %s", name)
 
     def unregister_component(self, name: str) -> None:
         """注销组件
@@ -72,9 +72,9 @@ class ComponentRegistry(UnifiedBaseManager):
             if name in self._dependencies:
                 del self._dependencies[name]
 
-            self.logger.info(f"组件已注销: {name}")
+            self.logger.info("组件已注销: %s", name)
         else:
-            self.logger.warning(f"尝试注销不存在的组件: {name}")
+            self.logger.warning("尝试注销不存在的组件: %s", name)
 
     def get_component(self, name: str, **kwargs: Any) -> Any | None:
         """获取组件实例
@@ -88,7 +88,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
         """
         if name not in self._components:
-            self.logger.error(f"组件不存在: {name}")
+            self.logger.error("组件不存在: %s", name)
             return None
 
         # 如果已有实例，直接返回
@@ -111,11 +111,11 @@ class ComponentRegistry(UnifiedBaseManager):
             # 缓存实例
             self._instances[name] = instance
 
-            self.logger.info(f"组件实例已创建: {name}")
+            self.logger.info("组件实例已创建: %s", name)
             return instance
 
         except COMPONENT_REGISTRY_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"创建组件实例失败 {name}: {e}")
+            self.logger.error("创建组件实例失败 %s: %s", name, e)
             return None
 
     def _resolve_dependencies(self, name: str) -> dict[str, Any]:
@@ -136,7 +136,7 @@ class ComponentRegistry(UnifiedBaseManager):
             if dep_instance is not None:
                 dependencies[dep_name] = dep_instance
             else:
-                self.logger.warning(f"无法解析依赖 {dep_name} for 组件 {name}")
+                self.logger.warning("无法解析依赖 %s for 组件 %s", dep_name, name)
 
         return dependencies
 

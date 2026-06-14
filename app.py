@@ -47,19 +47,19 @@ def start_web_interface():
             f"--server.port={server_port}",
             f"--server.address={server_address}",
         ]
-        logger.info(f"Executing command: {' '.join(cmd)}")
+        logger.info("Executing command: %s", " ".join(cmd))
         result = subprocess.run(cmd, check=True)
 
         if result.returncode == 0:
             logger.info("Web interface started successfully")
             return 0
-        logger.error(f"Web interface startup failed, return code: {result.returncode}")
+        logger.error("Web interface startup failed, return code: %s", result.returncode)
         return 1
     except subprocess.CalledProcessError as e:
-        logger.error(f"Web interface startup failed: {e}")
+        logger.error("Web interface startup failed: %s", e)
         return 1
     except APP_ENTRYPOINT_EXCEPTIONS as e:
-        logger.error(f"Unknown error occurred while starting Web interface: {e}")
+        logger.error("Unknown error occurred while starting Web interface: %s", e)
         return 1
 
 
@@ -85,7 +85,7 @@ def start_cli_mode(args):
             success = run_cli(args, session)
             return 0 if success else 1
         except APP_ENTRYPOINT_EXCEPTIONS as e:
-            logger.error(f"CLI mode execution failed: {e}")
+            logger.error("CLI mode execution failed: %s", e)
             if session:
                 session.add_log(f"Error: {e}")
             return 1
@@ -94,11 +94,11 @@ def start_cli_mode(args):
             if session:
                 try:
                     session.complete(success=success)
-                    logger.info(f"CLI session {session.session_id} completed")
+                    logger.info("CLI session %s completed", session.session_id)
                 except APP_ENTRYPOINT_EXCEPTIONS as e:
-                    logger.error(f"Error completing session: {e}")
+                    logger.error("Error completing session: %s", e)
     except APP_ENTRYPOINT_EXCEPTIONS as e:
-        logger.error(f"CLI mode startup failed: {e}")
+        logger.error("CLI mode startup failed: %s", e)
         return 1
 
 

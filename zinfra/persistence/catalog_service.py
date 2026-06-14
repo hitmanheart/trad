@@ -124,10 +124,10 @@ class CatalogService:
             with open(snapshot_file, "w", encoding="utf-8") as f:
                 json.dump(snapshot.to_dict(), f, indent=2, ensure_ascii=False)
 
-            self.logger.info(f"快照已保存: {snapshot_file}")
+            self.logger.info("快照已保存: %s", snapshot_file)
 
         except (OSError, TypeError, ValueError) as e:
-            self.logger.error(f"保存快照失败: {e}")
+            self.logger.error("保存快照失败: %s", e)
 
     def get_current_snapshot(self) -> CatalogSnapshot | None:
         """获取当前快照"""

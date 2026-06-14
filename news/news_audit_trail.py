@@ -65,7 +65,12 @@ class NewsAuditTrail:
             "details": details,
         }
         self.logs.append(event)
-        logger.info(f"审计日志: trace_id={self.trace_id}, stage={stage}, status={status}")
+        logger.info(
+            "审计日志: trace_id=%s, stage=%s, status=%s",
+            self.trace_id,
+            stage,
+            status,
+        )
 
         # 如果提供了数据库连接，则异步写入
         if self.db_connection:
@@ -93,9 +98,9 @@ class NewsAuditTrail:
                 )
 
             collection.insert_one(event)
-            logger.debug(f"事件已成功写入数据库: trace_id={event['trace_id']}")
+            logger.debug("事件已成功写入数据库: trace_id=%s", event["trace_id"])
         except NEWS_AUDIT_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"数据库写入失败: {e}", exc_info=True)
+            logger.error("数据库写入失败: %s", e, exc_info=True)
 
     def get_logs(self) -> list[dict[str, Any]]:
         """获取当前追踪实例的所有日志。
@@ -112,9 +117,9 @@ class NewsAuditTrail:
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 json.dump(self.logs, f, ensure_ascii=False, indent=2)
-            logger.info(f"审计日志已保存到: {filepath}")
+            logger.info("审计日志已保存到: %s", filepath)
         except OSError as e:
-            logger.error(f"无法写入审计日志文件 {filepath}: {e}", exc_info=True)
+            logger.error("无法写入审计日志文件 %s: %s", filepath, e, exc_info=True)
 
     def __str__(self) -> str:
         """返回审计追踪的字符串表示。"""
@@ -166,10 +171,10 @@ def run_audit_trail_example():
     audit_trail.log_event("trading_decision", "INFO", decision_details)
 
     # 打印和保存日志
-    print(audit_trail)
+    logger.info("%s", audit_trail)
     all_logs = audit_trail.get_logs()
-    print("\n--- 完整审计日志 ---")
-    print(json.dumps(all_logs, indent=2, ensure_ascii=False))
+    logger.info("--- 完整审计日志 ---")
+    logger.info("%s", json.dumps(all_logs, indent=2, ensure_ascii=False))
 
     audit_trail.save_to_file(f"{trace_id}_audit_trail.json")
 

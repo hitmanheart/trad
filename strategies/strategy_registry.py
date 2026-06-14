@@ -94,7 +94,7 @@ class StrategyRegistry:
             with open(self.registry_path, encoding="utf-8") as f:
                 return json.load(f)
         except STRATEGY_REGISTRY_READ_EXCEPTIONS as e:
-            logger.error(f"加载注册表失败: {e}")
+            logger.error("加载注册表失败: %s", e)
             return {"strategies": {}, "metadata": {"version": "1.0", "total_strategies": 0}}
 
     def _save_registry(self, registry_data: dict[str, Any]):
@@ -103,7 +103,7 @@ class StrategyRegistry:
             with open(self.registry_path, "w", encoding="utf-8") as f:
                 json.dump(registry_data, f, indent=2, ensure_ascii=False)
         except STRATEGY_REGISTRY_WRITE_EXCEPTIONS as e:
-            logger.error(f"保存注册表失败: {e}")
+            logger.error("保存注册表失败: %s", e)
             raise
 
     def register_strategy(self, metadata: StrategyMetadata) -> str:
@@ -124,7 +124,7 @@ class StrategyRegistry:
         registry["metadata"]["updated_at"] = datetime.now().isoformat()
 
         self._save_registry(registry)
-        logger.info(f"策略注册成功: {metadata.strategy_id} ({metadata.name})")
+        logger.info("策略注册成功: %s (%s)", metadata.strategy_id, metadata.name)
         return metadata.strategy_id
 
     def get_strategy(self, strategy_id: str) -> StrategyMetadata | None:
@@ -142,9 +142,9 @@ class StrategyRegistry:
             registry["strategies"][strategy_id]["status"] = status.value
             registry["strategies"][strategy_id]["updated_at"] = datetime.now().isoformat()
             self._save_registry(registry)
-            logger.info(f"策略状态更新: {strategy_id} -> {status.value}")
+            logger.info("策略状态更新: %s -> %s", strategy_id, status.value)
             return True
-        logger.warning(f"策略不存在: {strategy_id}")
+        logger.warning("策略不存在: %s", strategy_id)
         return False
 
     def list_strategies(
@@ -246,14 +246,14 @@ if __name__ == "__main__":
     )
 
     strategy_id = register_strategy(test_metadata)
-    print(f"注册测试策略: {strategy_id}")
+    logger.info("注册测试策略: %s", strategy_id)
 
     strategy = get_strategy(strategy_id)
     if strategy:
-        print(f"获取策略信息: {asdict(strategy)}")
+        logger.info("获取策略信息: %s", asdict(strategy))
 
     update_strategy_status(strategy_id, StrategyStatus.ACTIVE)
-    print(f"更新策略状态为: {StrategyStatus.ACTIVE.value}")
+    logger.info("更新策略状态为: %s", StrategyStatus.ACTIVE.value)
 
     pending_strategies = list_pending_strategies()
-    print(f"待审核策略数量: {len(pending_strategies)}")
+    logger.info("待审核策略数量: %s", len(pending_strategies))

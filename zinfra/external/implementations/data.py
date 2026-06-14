@@ -131,7 +131,7 @@ class DataImplementation:
             # 执行格式转换
             transformed_data = self._perform_format_transformation(data, target_format)
 
-            self.logger.debug(f"数据格式转换成功: {target_format}")
+            self.logger.debug("数据格式转换成功: %s", target_format)
             return transformed_data
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:

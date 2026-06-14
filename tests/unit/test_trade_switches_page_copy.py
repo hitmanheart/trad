@@ -6,9 +6,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
+from zui.pages import trade_switches_page as trade_switches_page_module
 from zui.pages.trade_switches_page import (
     _build_default_plan_readable_snapshot,
     _build_runtime_fact_rows,
+    _get_raw_config,
     _build_switch_rows,
 )
 
@@ -101,3 +105,16 @@ def test_runtime_fact_rows_are_chinese_and_include_ssot_paths() -> None:
     assert rows[2]["事实项"] == "当前融合权重"
     assert rows[2]["状态"] == "未生成"
     assert rows[2]["SSOT"] == "runtime_data/trading_plan_arbitration_weights_last.json"
+
+
+def test_get_raw_config_logs_warning_and_falls_back_on_failure() -> None:
+    error = RuntimeError("boom")
+
+    with (
+        patch("config.unified_config_v2.get_raw_config_data", side_effect=error),
+        patch.object(trade_switches_page_module.logger, "warning") as mock_warning,
+    ):
+        out = _get_raw_config()
+
+    assert out == {}
+    mock_warning.assert_called_once_with("读取 raw config 失败: %s", error)

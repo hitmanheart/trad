@@ -329,8 +329,10 @@ def _build_trend_lane_score_row(
 
     if data_mode != "daily_basic" and growth_score <= 70:
         logger.debug(
-            f"[{symbol}] 成长性不足 - 成长评分:{growth_score:.1f} (要求>70) "
-            f"[trace_id={trace_id}]"
+            "[%s] 成长性不足 - 成长评分:%.1f (要求>70) [trace_id=%s]",
+            symbol,
+            growth_score,
+            trace_id,
         )
         return None
 
@@ -343,15 +345,16 @@ def _build_trend_lane_score_row(
 
         if not tech_confirmed:
             logger.debug(
-                f"[{symbol}] 技术趋势不确认 - "
-                f"RSI:{rsi:.1f}, MACD:{macd_signal:.2f}, "
-                f"MA趋势:{ma_trend} [trace_id={trace_id}]"
+                "[%s] 技术趋势不确认 - RSI:%.1f, MACD:%.2f, MA趋势:%s [trace_id=%s]",
+                symbol,
+                rsi,
+                macd_signal,
+                ma_trend,
+                trace_id,
             )
             return None
     except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as tech_error:
-        logger.debug(
-            f"[{symbol}] 技术指标计算失败: {tech_error} [trace_id={trace_id}]"
-        )
+        logger.debug("[%s] 技术指标计算失败: %s [trace_id=%s]", symbol, tech_error, trace_id)
         return None
 
     return _build_trend_score_row(
@@ -424,7 +427,7 @@ def _select_explorer_stocks(
       而不是最高位追涨或深跌接飞刀。
     """
     if self.stock_pool is None:
-        logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+        logger.warning("股票池未设置 [trace_id=%s]", trace_id)
         return []
 
     candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
@@ -601,7 +604,7 @@ def _select_stable_stocks(
 ) -> list[str]:
     """选择稳健型股票（增强版：使用综合财务分析）"""
     if not self.stock_pool:
-        logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+        logger.warning("股票池未设置 [trace_id=%s]", trace_id)
         return []
 
     try:
@@ -652,16 +655,20 @@ def _select_stable_stocks(
                         profitability_rating = (analysis.get("ratings", {}) or {}).get("profitability", "D")
                         risk_level = (analysis.get("risk_assessment", {}) or {}).get("risk_level", "high")
                         logger.debug(
-                            f"[{symbol}] 不符合稳健型标准 - "
-                            f"健康:{health_score:.1f}/{health_rating}, "
-                            f"盈利:{profitability_rating}, 风险:{risk_level} [trace_id={trace_id}]"
+                            "[%s] 不符合稳健型标准 - 健康:%.1f/%s, 盈利:%s, 风险:%s [trace_id=%s]",
+                            symbol,
+                            health_score,
+                            health_rating,
+                            profitability_rating,
+                            risk_level,
+                            trace_id,
                         )
                     continue
 
                 stock_scores.append(score_row)
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-                logger.debug(f"处理股票 {symbol} 时发生错误 [trace_id={trace_id}]: {e}")
+                logger.debug("处理股票 %s 时发生错误 [trace_id=%s]: %s", symbol, trace_id, e)
                 continue
 
         selected_stocks = _finalize_traditional_lane_selection(
@@ -674,24 +681,30 @@ def _select_stable_stocks(
         )
 
         logger.info(
-            f"稳健型股票选择完成，共选出 {len(selected_stocks)} 只股票 "
-            f"（候选{len(stock_scores)}只） [trace_id={trace_id}]",
+            "稳健型股票选择完成，共选出 %s 只股票 （候选%s只） [trace_id=%s]",
+            len(selected_stocks),
+            len(stock_scores),
+            trace_id,
         )
 
         if stock_scores:
             top_stock = stock_scores[0]
             logger.info(
-                f"Top稳健股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                f"(综合{top_stock['comprehensive_score']:.1f} + 稳健奖励), "
-                f"评级{top_stock['rating']}, 健康{top_stock['health_rating']}, "
-                f"盈利{top_stock['profitability_rating']}, 风险{top_stock['risk_level']} "
-                f"[trace_id={trace_id}]"
+                "Top稳健股: %s - 评分%.1f (综合%.1f + 稳健奖励), 评级%s, 健康%s, 盈利%s, 风险%s [trace_id=%s]",
+                top_stock["symbol"],
+                top_stock["score"],
+                top_stock["comprehensive_score"],
+                top_stock["rating"],
+                top_stock["health_rating"],
+                top_stock["profitability_rating"],
+                top_stock["risk_level"],
+                trace_id,
             )
 
         return selected_stocks
 
     except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-        logger.error(f"选择稳健型股票时发生错误 [trace_id={trace_id}]: {e}")
+        logger.error("选择稳健型股票时发生错误 [trace_id=%s]: %s", trace_id, e)
         return []
 
 
@@ -702,7 +715,7 @@ def _select_trend_stocks(
 ) -> list[str]:
     """选择趋势型股票（增强版：使用综合财务分析+技术指标）"""
     if not self.stock_pool:
-        logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+        logger.warning("股票池未设置 [trace_id=%s]", trace_id)
         return []
 
     try:
@@ -748,7 +761,7 @@ def _select_trend_stocks(
                 stock_scores.append(score_row)
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-                logger.error(f"计算股票 {symbol} 时出错 [trace_id={trace_id}]: {e}")
+                logger.error("计算股票 %s 时出错 [trace_id=%s]: %s", symbol, trace_id, e)
                 continue
 
         selected_stocks = _finalize_traditional_lane_selection(
@@ -761,24 +774,30 @@ def _select_trend_stocks(
         )
 
         logger.info(
-            f"趋势型选股完成，选中 {len(selected_stocks)} 只股票 "
-            f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
+            "趋势型选股完成，选中 %s 只股票 （候选%s只） [trace_id=%s]",
+            len(selected_stocks),
+            len(stock_scores),
+            trace_id,
         )
 
         if stock_scores:
             top_stock = stock_scores[0]
             logger.info(
-                f"Top趋势股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                f"(综合{top_stock['comprehensive_score']:.1f} + 趋势奖励), "
-                f"评级{top_stock['rating']}, 成长{top_stock['growth_score']:.1f}, "
-                f"PEG:{top_stock['peg_rating']}, RSI:{top_stock['rsi']:.1f} "
-                f"[trace_id={trace_id}]"
+                "Top趋势股: %s - 评分%.1f (综合%.1f + 趋势奖励), 评级%s, 成长%.1f, PEG:%s, RSI:%.1f [trace_id=%s]",
+                top_stock["symbol"],
+                top_stock["score"],
+                top_stock["comprehensive_score"],
+                top_stock["rating"],
+                top_stock["growth_score"],
+                top_stock["peg_rating"],
+                top_stock["rsi"],
+                trace_id,
             )
 
         return selected_stocks
 
     except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-        logger.error(f"选择趋势型股票时发生错误 [trace_id={trace_id}]: {e}")
+        logger.error("选择趋势型股票时发生错误 [trace_id=%s]: %s", trace_id, e)
         return []
 
 
@@ -789,7 +808,7 @@ def _select_opportunistic_stocks(
 ) -> list[str]:
     """选择机会型股票（增强版：使用综合财务分析）"""
     if not self.stock_pool:
-        logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+        logger.warning("股票池未设置 [trace_id=%s]", trace_id)
         return []
 
     try:
@@ -825,7 +844,7 @@ def _select_opportunistic_stocks(
                 )
 
             except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-                logger.error(f"分析股票 {symbol} 基本面时出错 [trace_id={trace_id}]: {e}")
+                logger.error("分析股票 %s 基本面时出错 [trace_id=%s]: %s", symbol, trace_id, e)
                 continue
 
         selected_stocks = _finalize_traditional_lane_selection(
@@ -838,21 +857,26 @@ def _select_opportunistic_stocks(
         )
 
         logger.info(
-            f"机会型选股完成，选中 {len(selected_stocks)} 只股票 "
-            f"（候选{len(stock_scores)}只） [trace_id={trace_id}]"
+            "机会型选股完成，选中 %s 只股票 （候选%s只） [trace_id=%s]",
+            len(selected_stocks),
+            len(stock_scores),
+            trace_id,
         )
 
         if stock_scores:
             top_stock = stock_scores[0]
             logger.info(
-                f"Top机会股: {top_stock['symbol']} - 评分{top_stock['score']:.1f} "
-                f"(综合{top_stock['comprehensive_score']:.1f} + 低估奖励), "
-                f"评级{top_stock['rating']}, PEG:{top_stock['peg_rating']} "
-                f"[trace_id={trace_id}]"
+                "Top机会股: %s - 评分%.1f (综合%.1f + 低估奖励), 评级%s, PEG:%s [trace_id=%s]",
+                top_stock["symbol"],
+                top_stock["score"],
+                top_stock["comprehensive_score"],
+                top_stock["rating"],
+                top_stock["peg_rating"],
+                trace_id,
             )
 
         return selected_stocks
 
     except LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS as e:
-        logger.error(f"选择机会型股票时发生错误 [trace_id={trace_id}]: {e}")
+        logger.error("选择机会型股票时发生错误 [trace_id=%s]: %s", trace_id, e)
         return []

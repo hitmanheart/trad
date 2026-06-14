@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import statistics
+import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +31,7 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "trading_policy_tuning_batch_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "trading_policy_tuning_batch_history"
 OUT_ONE_DIR = RUNTIME_DIR / "trading_policy_tuning_one_history"
+LOGGER = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:
@@ -273,12 +276,11 @@ def generate_trading_policy_tuning_batch_report(
                         d_dd.append(float(dd))
                     if dc is not None:
                         d_cash.append(float(dc))
-                    print(
-                        "batch_progress",
-                        f"{idx}/{len(window_ends)}",
-                        f"window_end={we}",
-                        "action=reuse",
-                        "reason=resume_hit",
+                    LOGGER.info(
+                        "batch_progress %s/%s window_end=%s action=reuse reason=resume_hit",
+                        idx,
+                        len(window_ends),
+                        we,
                     )
                     continue
 
@@ -290,12 +292,11 @@ def generate_trading_policy_tuning_batch_report(
                         "hist_path": str(hit).replace("\\", "/"),
                     }
                 )
-                print(
-                    "batch_progress",
-                    f"{idx}/{len(window_ends)}",
-                    f"window_end={we}",
-                    "action=skip",
-                    "reason=resume_hit_unreadable",
+                LOGGER.info(
+                    "batch_progress %s/%s window_end=%s action=skip reason=resume_hit_unreadable",
+                    idx,
+                    len(window_ends),
+                    we,
                 )
                 continue
 
@@ -381,10 +382,22 @@ def generate_trading_policy_tuning_batch_report(
             if dc is not None:
                 d_cash.append(float(dc))
 
-            print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=run", f"delta_return={dr}")
+            LOGGER.info(
+                "batch_progress %s/%s window_end=%s action=run delta_return=%s",
+                idx,
+                len(window_ends),
+                we,
+                dr,
+            )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             items.append({"window_end": we, "status": "error", "error": repr(exc)})
-            print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=error", f"error={repr(exc)}")
+            LOGGER.exception(
+                "batch_progress %s/%s window_end=%s action=error error=%r",
+                idx,
+                len(window_ends),
+                we,
+                exc,
+            )
             if not bool(args.continue_on_error):
                 raise
 
@@ -439,15 +452,20 @@ def generate_trading_policy_tuning_batch_report(
     }
 
     if bool(args.print_json):
-        print(json.dumps(batch, ensure_ascii=False, indent=2))
+        sys.stdout.write(json.dumps(batch, ensure_ascii=False, indent=2) + "\n")
     else:
         summ = batch.get("summary") if isinstance(batch.get("summary"), dict) else {}
-        print(
-            "trading_policy_tuning_batch_done",
-            f"n={summ.get('n_ok')}/{summ.get('n_total')}",
-            f"mean_delta_return={summ.get('mean_delta_total_return')}",
-            f"win_rate={summ.get('win_rate_by_total_return')}",
-            f"out_last={out_last.as_posix()}",
+        sys.stdout.write(
+            " ".join(
+                [
+                    "trading_policy_tuning_batch_done",
+                    f"n={summ.get('n_ok')}/{summ.get('n_total')}",
+                    f"mean_delta_return={summ.get('mean_delta_total_return')}",
+                    f"win_rate={summ.get('win_rate_by_total_return')}",
+                    f"out_last={out_last.as_posix()}",
+                ]
+            )
+            + "\n"
         )
     return batch
 

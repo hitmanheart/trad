@@ -69,13 +69,13 @@ class NewsPolicyAnalyzer:
             full_path = os.path.join(current_dir, config_path)
             with open(full_path, encoding="utf-8") as f:
                 config = yaml.safe_load(f)
-            logger.info(f"Successfully loaded news config from {full_path}")
+            logger.info("Successfully loaded news config from %s", full_path)
             return config
         except FileNotFoundError:
-            logger.error(f"Config file not found at {full_path}")
+            logger.error("Config file not found at %s", full_path)
             return {}
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Error loading config file: {e}")
+            logger.error("Error loading config file: %s", e)
             return {}
 
     def _coerce_date(self, value: date | str | pd.Timestamp) -> date:
@@ -97,7 +97,7 @@ class NewsPolicyAnalyzer:
             logger.info("TF-IDF vectorizer for news initialized successfully.")
             return vectorizer, []  # 返回一个空的 feature_names
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to initialize news TF-IDF vectorizer: {e}")
+            logger.error("Failed to initialize news TF-IDF vectorizer: %s", e)
             return TfidfVectorizer(), []
 
     def _init_policy_tfidf_vectorizer(self) -> tuple[TfidfVectorizer, list[str]]:
@@ -112,7 +112,7 @@ class NewsPolicyAnalyzer:
             logger.info("TF-IDF vectorizer for policy initialized successfully.")
             return policy_vectorizer, []  # 返回一个空的 feature_names
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to initialize policy TF-IDF vectorizer: {e}")
+            logger.error("Failed to initialize policy TF-IDF vectorizer: %s", e)
             return TfidfVectorizer(), []
 
     def _calculate_keyword_strength(
@@ -141,7 +141,7 @@ class NewsPolicyAnalyzer:
                                 keyword_strengths["events"].setdefault(topic, 0.0)
                                 keyword_strengths["events"][topic] += float(tfidf_scores[i])
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to calculate keyword strength: {e}")
+            logger.error("Failed to calculate keyword strength: %s", e)
         return keyword_strengths
 
     def _load_cached_news(self) -> pd.DataFrame:
@@ -151,10 +151,10 @@ class NewsPolicyAnalyzer:
             cache_key = "news_impact:all_news"
             news_df = self.data_cache.get(cache_key)
             if news_df is not None and not news_df.empty:
-                logger.info(f"Loaded {len(news_df)} cached news items.")
+                logger.info("Loaded %s cached news items.", len(news_df))
                 return news_df
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to load cached news: {e}")
+            logger.error("Failed to load cached news: %s", e)
         return pd.DataFrame()
 
     def _save_news_to_cache(self):
@@ -164,9 +164,9 @@ class NewsPolicyAnalyzer:
                 # 使用标准接口替代兼容接口
                 cache_key = "news_impact:all_news"
                 self.data_cache.set(cache_key, self.news_cache)
-                logger.info(f"Saved {len(self.news_cache)} news items to cache.")
+                logger.info("Saved %s news items to cache.", len(self.news_cache))
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to save news to cache: {e}")
+            logger.error("Failed to save news to cache: %s", e)
 
     def _load_cached_policies(self) -> pd.DataFrame:
         """加载缓存的政策数据。"""
@@ -175,10 +175,10 @@ class NewsPolicyAnalyzer:
             cache_key = "policy_impact:all_policies"
             policy_df = self.data_cache.get(cache_key)
             if policy_df is not None and not policy_df.empty:
-                logger.info(f"Loaded {len(policy_df)} cached policy items.")
+                logger.info("Loaded %s cached policy items.", len(policy_df))
                 return policy_df
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to load cached policies: {e}")
+            logger.error("Failed to load cached policies: %s", e)
         return pd.DataFrame()
 
     def _save_policies_to_cache(self):
@@ -188,9 +188,9 @@ class NewsPolicyAnalyzer:
                 # 使用标准接口替代兼容接口
                 cache_key = "policy_impact:all_policies"
                 self.data_cache.set(cache_key, self.policy_cache)
-                logger.info(f"Saved {len(self.policy_cache)} policy items to cache.")
+                logger.info("Saved %s policy items to cache.", len(self.policy_cache))
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to save policies to cache: {e}")
+            logger.error("Failed to save policies to cache: %s", e)
 
     def analyze_sentiment(self, text: str) -> float:
         """通用情感分析。"""
@@ -315,8 +315,10 @@ class NewsPolicyAnalyzer:
     ) -> list[dict]:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
-            f"Fetching latest news via {self.news_loader.__class__.__name__} "
-            f"(start_date: {start_date}, end_date: {end_date})",
+            "Fetching latest news via %s (start_date: %s, end_date: %s)",
+            self.news_loader.__class__.__name__,
+            start_date,
+            end_date,
         )
 
         if not end_date:
@@ -342,15 +344,20 @@ class NewsPolicyAnalyzer:
                     item["date"] = pd.to_datetime(item["date"]).date()
                     formatted_list.append(item)
                 else:
-                    logger.warning(f"Skipping malformed news item: {item}")
+                    logger.warning("Skipping malformed news item: %s", item)
 
             logger.info(
-                f"Successfully fetched {len(formatted_list)} news items "
-                f"via {self.news_loader.__class__.__name__}.",
+                "Successfully fetched %s news items via %s.",
+                len(formatted_list),
+                self.news_loader.__class__.__name__,
             )
             return formatted_list
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"Failed to fetch news via {self.news_loader.__class__.__name__}: {e}")
+            logger.error(
+                "Failed to fetch news via %s: %s",
+                self.news_loader.__class__.__name__,
+                e,
+            )
             return []
 
     def _get_source_weight(self, source: str) -> float:
@@ -444,7 +451,7 @@ class NewsPolicyAnalyzer:
 
     def update_news_cache(self, limit: int = 50):
         """更新新闻缓存。"""
-        logger.info(f"Updating news cache with last {limit} items.")
+        logger.info("Updating news cache with last %s items.", limit)
         news_list = self.fetch_latest_news()  # 不再硬编码 'src'
         for news in news_list:
             self.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
@@ -474,10 +481,13 @@ if __name__ == "__main__":
 
         news_loader = AkShareNewsLoader()
     except ImportError as e:
-        logger.error(f"Failed to import AkShareNewsLoader: {e}")
+        logger.error("Failed to import AkShareNewsLoader: %s", e)
 
         # 在无法导入时，可以提供一个备用的空加载器
         class EmptyLoader(BaseNewsLoader):
+            def fetch_news_data(self, **kwargs) -> list[dict[str, Any]]:
+                return []
+
             def fetch_latest_news(self, **kwargs) -> list[dict[str, Any]]:
                 return []
 
@@ -494,28 +504,29 @@ if __name__ == "__main__":
     )
 
     # 3. 更新新闻和政策缓存
-    print("Step 1: Updating news and policy cache...")
+    logger.info("Step 1: Updating news and policy cache...")
     # 使用 src 参数来指定新闻源，这里以财联社为例
     analyzer.update_news_cache(limit=100)
     analyzer.update_policy_cache()
-    print("Cache update complete.")
+    logger.info("Cache update complete.")
 
     # 4. 计算昨天的复合信号
-    print("\nStep 2: Calculating composite signal for yesterday...")
+    logger.info("Step 2: Calculating composite signal for yesterday...")
     target_date = date.today() - timedelta(days=1)
     composite_signal = analyzer.calculate_composite_signal(target_date)
-    print(f"Composite signal for {target_date}: {composite_signal:.4f}")
+    logger.info("Composite signal for %s: %.4f", target_date, composite_signal)
 
     # 5. 获取昨天的详细影响事件
-    print(f"\nStep 3: Getting detailed impacts for {target_date}...")
+    logger.info("Step 3: Getting detailed impacts for %s...", target_date)
     impacts = analyzer.get_impact_on_date(target_date)
     if impacts:
         for impact in sorted(impacts, key=lambda x: x["decayed_impact_score"], reverse=True):
-            print(
-                f"  - Title: {impact['title']}\n"
-                f"    Type: {impact['type']}\n"
-                f"    Direction: {impact['impact_direction']}\n"
-                f"    Decayed Score: {impact['decayed_impact_score']:.4f}",
+            logger.info(
+                "  - Title: %s\n    Type: %s\n    Direction: %s\n    Decayed Score: %.4f",
+                impact["title"],
+                impact["type"],
+                impact["impact_direction"],
+                impact["decayed_impact_score"],
             )
     else:
-        print("No significant impacts found for yesterday.")
+        logger.info("No significant impacts found for yesterday.")

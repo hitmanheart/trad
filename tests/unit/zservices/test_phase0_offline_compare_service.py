@@ -302,6 +302,45 @@ def test_phase0_compare_skip_plan_generation_does_not_generate_plans(tmp_path, m
     )
 
 
+def test_phase0_compare_print_json_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+    from zservices.trading import phase0_offline_compare_service as svc
+
+    class _Cal:
+        def get_trading_days(self, *, start_date, end_date):  # noqa: ANN001
+            return type("R", (), {"trading_days": ["2026-05-08"]})()
+
+    def _fake_eval(**_kwargs):  # noqa: ANN001
+        return {
+            "results": {
+                "default__1": {
+                    "candidate": {"metrics": {"success": True, "total_return": 0.1, "max_drawdown": -0.01, "trade_count": 1}},
+                    "execution_diagnostics": {
+                        "cost": {"turnover": 1.0, "fees_total": 0.1, "slippage_cost_abs": 0.0},
+                    },
+                    "plan_coverage_ratio": 1.0,
+                }
+            }
+        }
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Cal())
+    monkeypatch.setattr(svc, "generate_trading_plan_for_date", lambda **_kwargs: (_ for _ in ()).throw(AssertionError("no generation")))
+    monkeypatch.setattr(svc, "generate_trading_plan_offline_evaluation_report", _fake_eval)
+
+    svc.generate_phase0_offline_compare_report(
+        window_end="2026-05-08",
+        eval_horizon_trading_days=1,
+        plan_root_off="reports/phase0_compare/a",
+        plan_root_on="reports/phase0_compare/b",
+        skip_plan_generation=True,
+        print_json=True,
+    )
+
+    out = capsys.readouterr().out
+    assert '"status": "ok"' in out
+    assert '"window_end": "2026-05-08"' in out
+
+
 def test_phase0_compare_quality_rejects_missing_metrics() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 

@@ -60,7 +60,7 @@ class DataIntegrityService:
                 self.gap_analysis_service = container.resolve("IGapAnalysisService")
                 logger.debug("Successfully resolved IGapAnalysisService")
             except (ImportError, RuntimeError, LookupError, TypeError, AttributeError) as e:
-                logger.warning(f"GapAnalysisService not available: {e}")
+                logger.warning("GapAnalysisService not available: %s", e)
                 self.gap_analysis_service = None
         return self.gap_analysis_service
 
@@ -202,7 +202,8 @@ class DataIntegrityService:
 
                 except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError) as e:
                     logger.error(
-                        f"读取文件失败: {e}",
+                        "读取文件失败: %s",
+                        e,
                         extra={"file_path": file_path, "symbol": symbol},
                     )
                     issues.append(

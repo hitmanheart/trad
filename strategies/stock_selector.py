@@ -139,7 +139,7 @@ class StockSelector:
                 # 这里允许上游传入 IUnifiedDataManager 等兼容实现，运行时由实现方兜底。
                 self.tech_calculator.set_data_manager(data_manager)
             except SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS as exc:
-                logger.warning(f"技术指标计算器注入 data_manager 失败，将使用默认数据源: {exc}")
+                logger.warning("技术指标计算器注入 data_manager 失败，将使用默认数据源: %s", exc)
         # 约束：strategies 层禁止反向依赖 zservices（避免双向依赖）。
         # MarketEnvJudge 必须通过主 DI（SSOT: zinfra.di.container.Container）提供；
         # 禁止从 share.di 全局注册表读取（share.di 逐步退役，避免脑裂真值源）。
@@ -171,7 +171,7 @@ class StockSelector:
             try:
                 self.audit_logger = AuditLogger()
             except SELECTOR_AUDIT_LOGGER_INIT_EXCEPTIONS as e:
-                logger.warning(f"审计日志初始化失败: {e}")
+                logger.warning("审计日志初始化失败: %s", e)
 
         # 股票池
         self.stock_pool: list[str] | None = None
@@ -327,7 +327,7 @@ class StockSelector:
 
         """
         self.stock_pool = stock_pool
-        logger.info(f"股票池已设置，包含 {len(stock_pool)} 只股票")
+        logger.info("股票池已设置，包含 %s 只股票", len(stock_pool))
 
     def set_as_of_date(self, as_of_date: str) -> None:
         """允许上游（调度器/服务）设置"选股对齐日期"，用于监督学习特征对齐。"""
@@ -533,7 +533,7 @@ class StockSelector:
                     raise RuntimeError("formal_lgbm_ranker_unavailable:stock_pool_missing")
                 return []
 
-            logger.info(f"使用正式选股主链选择股票 [trace_id={trace_id}]")
+            logger.info("使用正式选股主链选择股票 [trace_id=%s]", trace_id)
             selections = self._select_stocks_traditional(market_data, trader_type, trace_id)
             self.performance_stats["traditional_selections"] += 1
             self._record_selector_runtime_path_stats()
@@ -564,7 +564,7 @@ class StockSelector:
             return selections
 
         except SELECTOR_TOPLEVEL_SELECTION_EXCEPTIONS as e:
-            logger.error(f"选择股票时发生错误 [trace_id={trace_id}]: {e}")
+            logger.error("选择股票时发生错误 [trace_id=%s]: %s", trace_id, e)
             self.performance_stats["error_count"] += 1
             if self._formal_selection_fail_fast_enabled():
                 raise
@@ -675,11 +675,11 @@ class StockSelector:
                     runtime_path_status="explicit_non_lgbm_mode",
                 )
                 return out
-            logger.error(f"未知的交易员类型: {trader_type} [trace_id={trace_id}]")
+            logger.error("未知的交易员类型: %s [trace_id=%s]", trader_type, trace_id)
             return []
 
         except SELECTOR_DIAGNOSTIC_EXCEPTIONS as e:
-            logger.error(f"传统选股过程出错 [trace_id={trace_id}]: {e}")
+            logger.error("传统选股过程出错 [trace_id=%s]: %s", trace_id, e)
             if self._formal_selection_fail_fast_enabled():
                 raise
             return []
@@ -725,15 +725,19 @@ class StockSelector:
         if not bool(self.config.get("lgbm_ranker_enabled", False)):
             return None
         if self.data_manager is None or not callable(getattr(self.data_manager, "get_stock_data", None)):
-            logger.info(f"LGBMRanker 不可用：data_manager 缺失 [trace_id={trace_id}]")
+            logger.info("LGBMRanker 不可用：data_manager 缺失 [trace_id=%s]", trace_id)
             return None
         if not self._as_of_date:
-            logger.info(f"LGBMRanker 不可用：as_of_date 未设置 [trace_id={trace_id}]")
+            logger.info("LGBMRanker 不可用：as_of_date 未设置 [trace_id=%s]", trace_id)
             return None
 
         payload = self._load_lgbm_ranker_model(trader_type)
         if payload is None:
-            logger.info(f"LGBMRanker 不可用：未找到可用模型 [trader_type={trader_type}, trace_id={trace_id}]")
+            logger.info(
+                "LGBMRanker 不可用：未找到可用模型 [trader_type=%s, trace_id=%s]",
+                trader_type,
+                trace_id,
+            )
             return None
 
         candidate_stocks = self._get_candidate_stocks(market_data, trace_id)
@@ -751,7 +755,7 @@ class StockSelector:
                 trader_type=str(trader_type),
             )
         except SELECTOR_LGBM_SCORING_EXCEPTIONS as exc:
-            logger.info(f"LGBMRanker 评分失败: {exc} [trace_id={trace_id}]")
+            logger.info("LGBMRanker 评分失败: %s [trace_id=%s]", exc, trace_id)
             return None
 
         selections = [s for s, _ in scored]
@@ -764,7 +768,7 @@ class StockSelector:
     def _get_candidate_stocks(self, market_data: pd.DataFrame, trace_id: str) -> list[str]:
         """获取候选股票池"""
         if self.stock_pool is None:
-            logger.warning(f"股票池未设置 [trace_id={trace_id}]")
+            logger.warning("股票池未设置 [trace_id=%s]", trace_id)
             return []
 
         # 重要约束（防脑裂 + 可测试性）：
@@ -797,7 +801,7 @@ class StockSelector:
             if chk.is_tradable:
                 candidate_stocks.append(str(stock_code))
 
-        logger.debug(f"候选股票池: {len(candidate_stocks)}只 [trace_id={trace_id}]")
+        logger.debug("候选股票池: %s只 [trace_id=%s]", len(candidate_stocks), trace_id)
         return candidate_stocks
 
     def _prepare_stock_data(self, market_data: pd.DataFrame, stock_code: str) -> pd.DataFrame:
@@ -880,7 +884,7 @@ class StockSelector:
         try:
             self.audit_logger.log_selection(audit_data)
         except SELECTOR_AUDIT_LOG_EXCEPTIONS as e:
-            logger.error(f"审计日志记录失败 [trace_id={trace_id}]: {e}")
+            logger.error("审计日志记录失败 [trace_id=%s]: %s", trace_id, e)
 
     def _select_stable_stocks(
         self,
@@ -1029,7 +1033,7 @@ class StockSelector:
         self.max_pe_ratio = self.config.get("max_pe_ratio", self.max_pe_ratio)
         self.min_roe = self.config.get("min_roe", self.min_roe)
         self.min_dividend_yield = self.config.get("min_dividend_yield", self.min_dividend_yield)
-        logger.info(f"配置已更新: {new_config}")
+        logger.info("配置已更新: %s", new_config)
 
     def get_status(self) -> dict[str, Any]:
         """获取选择器状态"""

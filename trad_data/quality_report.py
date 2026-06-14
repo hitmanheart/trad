@@ -6,6 +6,8 @@ from typing import Any
 
 import pandas as pd
 
+logger = logging.getLogger(__name__)
+
 
 class DataQualityReport:
     """生成和管理数据质量报告。"""
@@ -91,10 +93,11 @@ class DataQualityReport:
         try:
             with open(filepath, "w", encoding="utf-8") as f:
                 json.dump(self.report, f, indent=4, ensure_ascii=False)
-            print(f"[DataQualityReport] Report saved to {filepath}")
+            logger.info("[DataQualityReport] Report saved to %s", filepath)
         except OSError as e:
-            print(f"[DataQualityReport] Error saving report to {filepath}: {e}")
+            logger.error("[DataQualityReport] Error saving report to %s: %s", filepath, e)
         except (TypeError, ValueError) as e:
-            logging.exception(
-                f"[DataQualityReport] An unexpected error occurred while saving report: {e}",
+            logger.exception(
+                "[DataQualityReport] An unexpected error occurred while saving report: %s",
+                e,
             )

@@ -69,10 +69,10 @@ class NBSNewsLoader(BaseNewsLoader):
                 }
                 news_list.append(news_item)
 
-            logger.info(f"成功获取国家统计局 {len(news_list)} 条新闻")
+            logger.info("成功获取国家统计局 %s 条新闻", len(news_list))
 
         except NBS_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"获取国家统计局新闻失败: {e}")
+            logger.error("获取国家统计局新闻失败: %s", e)
 
         return news_list
 

@@ -39,8 +39,9 @@ def format_date(date_str: str, input_format="%Y-%m-%d", output_format="%Y%m%d") 
     except (ValueError, TypeError):
         # 如果格式化失败，返回原字符串，并记录警告
         logger.debug(
-            f"Date formatting failed for '{date_str}' with format "
-            f"'{input_format}'. Returning original.",
+            "Date formatting failed for '%s' with format '%s'. Returning original.",
+            date_str,
+            input_format,
         )
         return date_str
 

@@ -154,7 +154,7 @@ class DataConsistencyManager:
     def register_data_standard(self, standard: DataStandard):
         """注册数据标准"""
         self._data_standards[standard.data_type] = standard
-        self.logger.info(f"注册数据标准: {standard.data_type.value}")
+        self.logger.info("注册数据标准: %s", standard.data_type.value)
 
     def get_consistency_report(
         self,

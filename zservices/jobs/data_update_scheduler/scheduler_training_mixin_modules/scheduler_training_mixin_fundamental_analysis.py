@@ -57,6 +57,6 @@ def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> 
         return True
 
     except FUNDAMENTAL_ANALYSIS_TASK_EXCEPTIONS as e:  # pragma: no cover
-        logger.error(f"[{trace_id}] 基本面分析任务执行失败: {e}", exc_info=True)
+        logger.error("[%s] 基本面分析任务执行失败: %s", trace_id, e, exc_info=True)
         task.error_message = str(e)
         return False

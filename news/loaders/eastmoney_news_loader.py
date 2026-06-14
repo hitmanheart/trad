@@ -66,7 +66,7 @@ class EastMoneyNewsLoader(BaseNewsLoader):
             df = ak.stock_news_em(symbol=symbol)
 
             if df is None or df.empty:
-                logger.warning(f"未获取到股票 {symbol} 的新闻数据")
+                logger.warning("未获取到股票 %s 的新闻数据", symbol)
                 return news_list
 
             # 限制数据条数
@@ -107,13 +107,13 @@ class EastMoneyNewsLoader(BaseNewsLoader):
                     news_list.append(news_item)
 
                 except NEWS_LOADER_RECOVERABLE_EXCEPTIONS as e:
-                    logger.error(f"处理新闻数据时出错: {e}")
+                    logger.error("处理新闻数据时出错: %s", e)
                     continue
 
-            logger.info(f"成功获取 {symbol} 的 {len(news_list)} 条新闻")
+            logger.info("成功获取 %s 的 %s 条新闻", symbol, len(news_list))
 
         except NEWS_LOADER_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"获取东方财富新闻失败: {e}")
+            logger.error("获取东方财富新闻失败: %s", e)
 
         return self.validate_news_data(news_list)
 

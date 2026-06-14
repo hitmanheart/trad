@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tools import run_optuna_research_once as m
 
 
@@ -655,7 +657,23 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
                     "metrics": {
                         "quality_gate": {"passed": True},
                         "evidence_gate": {"passed": True},
-                        "compare": {"challenger_score": 1.0},
+                        "compare": {
+                            "challenger_score": 1.0,
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": 0.11,
+                                    "rolling_20d_profitability_after_fee_mean": 0.10,
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": 0.09,
+                                        }
+                                    },
+                                    "position_holding_days": {"p50": 20.0, "mean": 20.0},
+                                }
+                            },
+                        },
                     },
                 },
                 ensure_ascii=False,
@@ -697,6 +715,7 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
         max_fine_symbols=2,
         base_seed=123,
         symbols=["000001.SZ", "000002.SZ"],
+        objective_mode="formal_anchor_v1",
         extra_metadata=None,
     )
 
@@ -833,6 +852,7 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
+        objective_mode="formal_anchor_v1",
         extra_metadata={
             "action_space_family": "bucketed_target_position",
             "observation_schema_version": "research_override_obs",
@@ -876,6 +896,35 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
     assert rc == 0
     assert payload["study_id"] == "optuna_stable_demo"
     assert str(captured["config_path"]) == str(Path("/tmp/optuna-config.json").resolve())
+
+
+def test_main_supports_text_output(monkeypatch, capsys) -> None:
+    out_payload = {
+        "status": "completed",
+        "study_id": "optuna_stable_demo",
+        "best_value": 1.23,
+        "best_params": {"learning_rate": 0.0003},
+        "artifacts": {"summary_path": "/tmp/demo/summary.json"},
+    }
+
+    monkeypatch.setattr(m, "run_optuna_research_once", lambda **_kwargs: out_payload)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_optuna_research_once.py",
+            "--optuna-config",
+            "/tmp/optuna-config.json",
+        ],
+    )
+
+    rc = m.main()
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "status: completed" in out
+    assert "study_id: optuna_stable_demo" in out
+    assert "best_value: 1.23" in out
+    assert "summary_path: /tmp/demo/summary.json" in out
 
 
 def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptance_available(
@@ -2012,9 +2061,197 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
     assert summary["best_trial"]["objective_mode"] == "formal_money_primary_v1"
 
 
+def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mismatch(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    repo_root = tmp_path / "repo"
+    runtime_root = repo_root / "runtime_data"
+    data_root = repo_root / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol"
+    config_root = repo_root / "config"
+    data_root.mkdir(parents=True, exist_ok=True)
+    runtime_root.mkdir(parents=True, exist_ok=True)
+    config_root.mkdir(parents=True, exist_ok=True)
+
+    (config_root / "optuna_research_config.json").write_text(
+        json.dumps(
+            {
+                "hpo_settings": {"direction": "maximize"},
+                "param_space": {
+                    "ppo_train_config": {
+                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
+                        "batch_size": {"type": "categorical", "values": [32]},
+                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (config_root / "training_schedule.json").write_text(
+        json.dumps(
+            {
+                "stable": {
+                    "action_space_family": "continuous_target_position",
+                    "observation_schema_version": "formal_obs_v1",
+                    "env_family": "seat_portfolio_v1",
+                    "reward_mode": "log_return_net_fee",
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    def _fake_training_runner(
+        *,
+        trader_type: str,
+        window_days: int | None = None,
+        trigger_source: str | None = None,
+        extra_metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        del window_days, trigger_source
+        meta = dict(extra_metadata or {})
+        trial_number = int(meta.get("optuna_trial_number") or 0)
+        trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
+        run_id = f"rl_{trader_type}_{trial_number}"
+        run_dir = trial_runtime_root / "training_runs" / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "manifest.json"
+        if trial_number == 0:
+            after_fee = -0.002
+            recent_after_fee = 0.01
+            roll20 = 0.02
+            rar = 0.8
+            mdd = -0.10
+            holding_p50 = 4.0
+        else:
+            after_fee = -0.01
+            recent_after_fee = 0.005
+            roll20 = 0.015
+            rar = 0.6
+            mdd = -0.09
+            holding_p50 = 20.0
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "metadata": {"training_mode": str(meta.get("schedule_mode") or "")},
+                    "metrics": {
+                        "quality_gate": {"passed": True},
+                        "evidence_gate": {"passed": True},
+                        "compare": {
+                            "promotion_decision": {
+                                "challenger_compare_summary": {
+                                    "rolling_20d_profitability_after_fee_p50": roll20,
+                                    "rolling_20d_profitability_after_fee_mean": roll20,
+                                    "profitability_after_fee": after_fee,
+                                    "recent_profitability_after_fee": recent_after_fee,
+                                    "risk_adjusted_return_mean": rar,
+                                    "max_drawdown_mean": mdd,
+                                    "position_holding_days": {"p50": holding_p50, "mean": holding_p50},
+                                    "trader_window_band_eval_summaries": {
+                                        "band_20d": {
+                                            "min_window_days": 18,
+                                            "max_window_days": 22,
+                                            "profitability_after_fee": roll20,
+                                        }
+                                    },
+                                    "profitability_mean": roll20,
+                                },
+                                "model_gate_metric_breakdown": {
+                                    "thresholds": {"challenger_total_score_min": 60.0},
+                                    "hard_failures": [],
+                                    "max_drawdown_gate": {
+                                        "passed": True,
+                                        "reason": "drawdown_gate_passed",
+                                        "challenger_max_drawdown_mean": mdd,
+                                        "incumbent_max_drawdown_mean": -0.09,
+                                        "degradation": abs(mdd) - 0.09,
+                                        "soft_tol": 0.02,
+                                        "hard_cap": 0.04,
+                                    },
+                                },
+                                "release_gate_metric_breakdown": {
+                                    "thresholds": {"challenger_total_score_min": 60.0},
+                                },
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        history_path = run_dir / "history.json"
+        history_path.write_text("[]\n", encoding="utf-8")
+        return {
+            "success": True,
+            "run_id": run_id,
+            "manifest_path": manifest_path.as_posix(),
+            "history_path": history_path.as_posix(),
+            "metrics": {
+                "eval": {
+                    "rolling_20d_profitability_after_fee": {"p50": roll20, "mean": roll20},
+                    "profitability_after_fee": after_fee,
+                    "risk_adjusted_return_mean": rar,
+                    "buy_execution_diagnostics": {
+                        "buy_request_count_mean": 100.0,
+                        "buy_zero_fill_count_mean": 4.0,
+                        "buy_partial_fill_count_mean": 2.0,
+                        "buy_lot_size_blocked_count_mean": 1.0,
+                        "buy_fill_ratio_total_mean": 0.78,
+                    },
+                }
+            },
+        }
+
+    monkeypatch.setattr(m, "_load_optuna_module", lambda: _FakeOptunaModule())
+    monkeypatch.setattr(m, "run_scheduled_trader_rl_training_job", _fake_training_runner)
+
+    summary = m.run_optuna_research_once(
+        config_path=config_root / "optuna_research_config.json",
+        base_runtime_root=runtime_root,
+        data_root=data_root,
+        trader_type="stable",
+        section="ppo_train_config",
+        allowed_keys=["learning_rate", "batch_size", "n_epochs"],
+        n_trials=2,
+        timeout_sec=None,
+        schedule_mode="formal",
+        stage1_timesteps=8,
+        stage2_timesteps=4,
+        eval_episodes=1,
+        window_days=90,
+        window_size=20,
+        initial_balance=10000.0,
+        max_broad_symbols=2,
+        max_fine_symbols=2,
+        base_seed=123,
+        symbols=[],
+        objective_mode="formal_money_hold_primary_v1",
+        secondary_acceptance_mode="formal_quality_guard_v2",
+    )
+
+    assert summary["completed_trial_count"] == 2
+    assert summary["best_trial"]["trial_number"] == 1
+    assert summary["best_trial"]["objective_mode"] == "formal_money_hold_primary_v1"
+    assert summary["trials"][0]["objective_components"]["holding_alignment"]["penalty"] > 0.0
+    assert summary["trials"][1]["objective_components"]["holding_alignment"]["penalty"] == 0.0
+
+
+@pytest.mark.parametrize("objective_mode", ["formal_money_primary_v1", "formal_money_hold_primary_v1"])
 def test_run_optuna_research_once_formal_money_primary_keeps_after_fee_hard_prune(
     tmp_path: Path,
     monkeypatch,
+    objective_mode: str,
 ) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"
@@ -2158,7 +2395,7 @@ def test_run_optuna_research_once_formal_money_primary_keeps_after_fee_hard_prun
         max_fine_symbols=2,
         base_seed=123,
         symbols=[],
-        objective_mode="formal_money_primary_v1",
+        objective_mode=objective_mode,
         secondary_acceptance_mode="formal_quality_guard_v2",
     )
 
@@ -2519,71 +2756,73 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
     config_path = Path(__file__).resolve().parents[2] / "config" / "optuna_research_config.json"
 
     payload = json.loads(config_path.read_text(encoding="utf-8"))
-    assert payload == {
-        "hpo_settings": {
-            "direction": "maximize",
+    assert payload["hpo_settings"] == {
+        "direction": "maximize",
+    }
+    assert payload["param_space"]["ppo_train_config"] == {
+        "batch_size": {
+            "type": "categorical",
+            "values": [32, 64, 128, 256],
         },
-        "param_space": {
-            "ppo_train_config": {
-                "batch_size": {
-                    "type": "categorical",
-                    "values": [32, 64, 128, 256],
-                },
-                "n_epochs": {
-                    "type": "int",
-                    "low": 5,
-                    "high": 20,
-                    "step": 5,
-                },
-                "learning_rate": {
-                    "type": "float",
-                    "low": 1e-5,
-                    "high": 1e-3,
-                    "log": True,
-                },
-                "gamma": {
-                    "type": "float",
-                    "low": 0.98,
-                    "high": 0.999,
-                    "step": 0.001,
-                },
-                "ent_coef": {
-                    "type": "float",
-                    "low": 0.001,
-                    "high": 0.05,
-                    "log": True,
-                },
-                "gae_lambda": {
-                    "type": "float",
-                    "low": 0.9,
-                    "high": 0.99,
-                    "step": 0.01,
-                },
-                "vf_coef": {
-                    "type": "float",
-                    "low": 0.3,
-                    "high": 1.0,
-                    "step": 0.1,
-                },
-                "max_grad_norm": {
-                    "type": "float",
-                    "low": 0.5,
-                    "high": 1.2,
-                    "step": 0.1,
-                },
-                "clip_range": {
-                    "type": "float",
-                    "low": 0.1,
-                    "high": 0.3,
-                    "step": 0.05,
-                },
-                "n_steps": {
-                    "type": "categorical",
-                    "values": [64, 128, 256, 512, 1024],
-                },
-            }
+        "n_epochs": {
+            "type": "int",
+            "low": 5,
+            "high": 20,
+            "step": 5,
+        },
+        "learning_rate": {
+            "type": "float",
+            "low": 1e-5,
+            "high": 1e-3,
+            "log": True,
+        },
+        "gamma": {
+            "type": "float",
+            "low": 0.98,
+            "high": 0.999,
+            "step": 0.001,
+        },
+        "ent_coef": {
+            "type": "float",
+            "low": 0.001,
+            "high": 0.05,
+            "log": True,
+        },
+        "gae_lambda": {
+            "type": "float",
+            "low": 0.9,
+            "high": 0.99,
+            "step": 0.01,
+        },
+        "vf_coef": {
+            "type": "float",
+            "low": 0.3,
+            "high": 1.0,
+            "step": 0.1,
+        },
+        "max_grad_norm": {
+            "type": "float",
+            "low": 0.5,
+            "high": 1.2,
+            "step": 0.1,
+        },
+        "clip_range": {
+            "type": "float",
+            "low": 0.1,
+            "high": 0.3,
+            "step": 0.05,
+        },
+        "n_steps": {
+            "type": "categorical",
+            "values": [64, 128, 256, 512, 1024],
         },
     }
+    section_targets = payload.get("section_targets")
+    assert isinstance(section_targets, dict)
+    assert section_targets
+    assert all(value == "schedule_overrides" for value in section_targets.values())
+    for section_name in section_targets:
+        assert section_name in payload["param_space"]
     specs = m._resolve_param_specs(
         payload,
         section="ppo_train_config",
@@ -2618,3 +2857,12 @@ def test_repo_default_hpo_config_keeps_active_and_supported_optuna_surface() -> 
         "n_steps",
         "vf_coef",
     ]
+    schedule_section = next(iter(section_targets))
+    schedule_keys = list(payload["param_space"][schedule_section].keys())
+    schedule_specs = m._resolve_param_specs(
+        payload,
+        section=schedule_section,
+        allowed_keys=schedule_keys,
+        param_target="schedule_overrides",
+    )
+    assert sorted(schedule_specs.keys()) == sorted(schedule_keys)

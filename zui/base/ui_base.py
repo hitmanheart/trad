@@ -361,7 +361,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             self.mark_refreshed()
             return True
         except UI_BASE_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.error(f"组件 {self.component_name} 渲染失败: {e}")
+            self.logger.error("组件 %s 渲染失败: %s", self.component_name, e)
             st.error(f"组件渲染失败: {e!s}")
             return False
 

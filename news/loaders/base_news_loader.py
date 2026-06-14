@@ -101,7 +101,7 @@ class BaseNewsLoader(ABC):
                 # 检查必需字段
                 required_fields = ["date", "title", "content", "source"]
                 if not all(field in news for field in required_fields):
-                    self.logger.warning(f"新闻数据缺少必需字段: {news}")
+                    self.logger.warning("新闻数据缺少必需字段: %s", news)
                     continue
 
                 # 标准化数据格式
@@ -120,7 +120,7 @@ class BaseNewsLoader(ABC):
                 validated_news.append(standardized_news)
 
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
-                self.logger.error(f"验证新闻数据时出错: {e}")
+                self.logger.error("验证新闻数据时出错: %s", e)
                 continue
 
         return validated_news

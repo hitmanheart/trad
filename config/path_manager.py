@@ -425,7 +425,7 @@ def get_path_manager() -> PathManager:
     global _path_manager
     if _path_manager is None:
         _path_manager = PathManager()
-        logger.info(f"路径管理器初始化完成: {_path_manager.get_environment_info()}")
+        logger.info("路径管理器初始化完成: %s", _path_manager.get_environment_info())
     return _path_manager
 
 

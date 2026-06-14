@@ -1,5 +1,6 @@
 """目录刷新服务"""
 
+import logging
 import threading
 from dataclasses import dataclass
 from enum import Enum
@@ -44,6 +45,7 @@ class CatalogRefreshService:
     """
 
     def __init__(self):
+        self.logger = logging.getLogger(__name__)
         self._is_running = False
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
@@ -98,7 +100,7 @@ class CatalogRefreshService:
                 self._stop_event.wait(300)  # 5分钟
             except CATALOG_REFRESH_RECOVERABLE_EXCEPTIONS as e:
                 # 记录错误但继续运行
-                print(f"刷新错误: {e}")
+                self.logger.warning("刷新错误: %s", e)
 
     def _perform_refresh(self):
         """执行刷新操作"""

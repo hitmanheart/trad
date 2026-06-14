@@ -46,9 +46,10 @@ class DataUpdateNotifier:
         }
 
         self.logger.info(
-            f"发布数据更新事件: data_type={data_type}, "
-            f"symbols_count={len(symbols) if symbols else 0}, "
-            f"trace_id={trace_id}",
+            "发布数据更新事件: data_type=%s, symbols_count=%s, trace_id=%s",
+            data_type,
+            len(symbols) if symbols else 0,
+            trace_id,
         )
 
         self._publisher.publish_event(

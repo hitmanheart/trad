@@ -95,7 +95,7 @@ def initialize_services():
             register_zservices_adapters(app_config.get_container())
             _update_web_service_init_state(di_initialized=True)
         except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
-            logger.error(f"DI 初始化/跨层注册失败: {e}", exc_info=True)
+            logger.error("DI 初始化/跨层注册失败: %s", e, exc_info=True)
             _update_web_service_init_state(
                 di_initialized=False,
                 last_error=f"DI 初始化/跨层注册失败: {e}",
@@ -132,7 +132,7 @@ def initialize_services():
                 )
 
             except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
-                logger.error(f"异步启动后台服务失败: {e}")
+                logger.error("异步启动后台服务失败: %s", e)
                 _update_web_service_init_state(
                     init_started=False,
                     init_completed=False,
@@ -150,7 +150,7 @@ def initialize_services():
         return True
 
     except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
-        logger.error(f"启动后台服务失败: {e}")
+        logger.error("启动后台服务失败: %s", e)
         _update_web_service_init_state(
             init_started=False,
             init_completed=False,

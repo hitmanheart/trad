@@ -113,7 +113,7 @@ class TestVisualizationManager(BaseTestCase):
         with patch(
             "zservices.visualization.visualization_service.VisualizationService"
         ) as mock_service:
-            mock_service.side_effect = Exception("服务创建失败")
+            mock_service.side_effect = RuntimeError("服务创建失败")
 
             with patch.object(VisualizationManager, "_logger") as mock_logger:
                 manager = VisualizationManager(config=self.test_config)
@@ -121,6 +121,21 @@ class TestVisualizationManager(BaseTestCase):
                 # 验证错误处理
                 self.assertIsNone(manager._visualization_service)
                 mock_logger.error.assert_called()
+
+    def test_validate_config_logs_missing_required_key(self):
+        """测试缺少必需配置项时记录告警"""
+        manager = VisualizationManager(config=self.test_config)
+        manager._config = {
+            "service_config": {},
+            "performance_monitoring": {},
+            "health_check": {},
+        }
+
+        with patch.object(manager._logger, "warning") as mock_warning:
+            is_valid = manager._validate_config()
+
+        self.assertFalse(is_valid)
+        mock_warning.assert_called_once_with("缺少必需的配置项: %s", "cache_management")
 
     def test_get_visualization_service_success(self):
         """测试成功获取可视化服务"""
@@ -231,6 +246,36 @@ class TestVisualizationManager(BaseTestCase):
         self.assertTrue(result)
         mock_service.clear_cache.assert_called_once()
 
+    def test_render_chart_logs_success(self):
+        """测试渲染图表成功时记录日志"""
+        manager = VisualizationManager(config=self.test_config)
+        mock_service = Mock()
+        mock_service.render_chart.return_value = {"chart": "ok"}
+        manager._visualization_service = mock_service
+
+        with patch.object(manager._logger, "info") as mock_info:
+            result = manager.render_chart("line", {"value": 1})
+
+        self.assertEqual(result, {"chart": "ok"})
+        mock_info.assert_called_once_with("图表渲染成功: %s", "line")
+
+    def test_render_chart_logs_failure(self):
+        """测试渲染图表失败时记录错误日志"""
+        manager = VisualizationManager(config=self.test_config)
+        mock_service = Mock()
+        mock_service.render_chart.side_effect = RuntimeError("render boom")
+        manager._visualization_service = mock_service
+
+        with patch.object(manager._logger, "error") as mock_error:
+            result = manager.render_chart("line", {"value": 1})
+
+        self.assertIsNone(result)
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "图表渲染失败: %s, 错误: %s")
+        self.assertEqual(args[1], "line")
+        self.assertEqual(str(args[2]), "render boom")
+
     def test_get_service_status_success(self):
         """测试成功获取服务状态"""
         manager = VisualizationManager(config=self.test_config)
@@ -265,6 +310,22 @@ class TestVisualizationManager(BaseTestCase):
         # 验证状态
         self.assertIsInstance(status, dict)
         self.assertEqual(status["service_status"], "not_available")
+
+    def test_get_service_status_logs_status_failure(self):
+        """测试获取服务状态失败时记录错误日志"""
+        manager = VisualizationManager(config=self.test_config)
+        mock_service = Mock()
+        mock_service.get_service_status.side_effect = TypeError("status boom")
+        manager._visualization_service = mock_service
+
+        with patch.object(manager._logger, "error") as mock_error:
+            status = manager.get_service_status()
+
+        self.assertEqual(status["service_status"], {"error": "status boom"})
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "获取可视化服务状态失败: %s")
+        self.assertEqual(str(args[1]), "status boom")
 
     def test_update_performance_metrics(self):
         """测试更新性能指标"""
@@ -435,6 +496,20 @@ class TestVisualizationManagerIntegration(BaseTestCase):
 
         # 验证配置更新
         self.assertFalse(new_manager._config["performance_monitoring"]["enabled"])
+
+    def test_get_status_logs_failure(self):
+        """测试获取状态失败时记录错误日志"""
+        manager = VisualizationManager(config=self.test_config)
+
+        with patch.object(manager, "_validate_config", side_effect=TypeError("validate boom")):
+            with patch.object(manager._logger, "error") as mock_error:
+                status = manager.get_status()
+
+        self.assertEqual(status, {"error": "validate boom"})
+        mock_error.assert_called_once()
+        args = mock_error.call_args[0]
+        self.assertEqual(args[0], "获取状态失败: %s")
+        self.assertEqual(str(args[1]), "validate boom")
 
 
 if __name__ == "__main__":

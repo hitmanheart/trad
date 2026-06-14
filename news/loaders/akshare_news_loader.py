@@ -51,17 +51,17 @@ class AkShareNewsLoader(BaseNewsLoader):
                         logger.warning("东方财富新闻为空")
                         return []
                 except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-                    logger.error(f"获取市场新闻失败: {e}")
+                    logger.error("获取市场新闻失败: %s", e)
                     return []
             else:
                 # 获取个股新闻
                 try:
                     news_df = ak.stock_news_em(symbol=symbol)
                     if news_df is None or news_df.empty:
-                        logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
+                        logger.warning("股票代码 %s 的东方财富新闻为空", symbol)
                         return []
                 except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-                    logger.error(f"获取个股新闻失败: {e}")
+                    logger.error("获取个股新闻失败: %s", e)
                     return []
 
             # 处理数据格式
@@ -107,7 +107,7 @@ class AkShareNewsLoader(BaseNewsLoader):
             return news_list
 
         except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"从AkShare获取新闻数据时出错: {e}", exc_info=True)
+            logger.error("从AkShare获取新闻数据时出错: %s", e, exc_info=True)
             return []
 
     def fetch_financial_news(self, symbol: str) -> list[dict[str, Any]]:
@@ -118,7 +118,7 @@ class AkShareNewsLoader(BaseNewsLoader):
         try:
             stock_news_df = ak.stock_news_em(symbol=symbol)
             if stock_news_df is None or stock_news_df.empty:
-                logger.warning(f"股票代码 {symbol} 的东方财富新闻为空")
+                logger.warning("股票代码 %s 的东方财富新闻为空", symbol)
                 return []
 
             news_list = []
@@ -139,5 +139,5 @@ class AkShareNewsLoader(BaseNewsLoader):
                 news_list.append(news_item)
             return news_list
         except AKSHARE_NEWS_RECOVERABLE_EXCEPTIONS as e:
-            logger.error(f"为股票{symbol} 获取财经新闻时出错: {e}", exc_info=True)
+            logger.error("为股票%s 获取财经新闻时出错: %s", symbol, e, exc_info=True)
             return []

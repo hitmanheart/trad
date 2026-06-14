@@ -4,11 +4,15 @@
 """
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
+
+
+logger = logging.getLogger(__name__)
 
 
 class OptimizationLevel(Enum):
@@ -155,7 +159,7 @@ class WebPerformanceConfig:
                 config_dict = json.load(f)
             return cls.from_dict(config_dict)
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
-            print(f"加载配置文件失败: {e}")
+            logger.error("加载配置文件失败: %s", e)
             return cls()  # 返回默认配置
 
     def save_to_file(self, config_path: str) -> bool:
@@ -168,7 +172,7 @@ class WebPerformanceConfig:
                 json.dump(self.to_dict(), f, indent=2, ensure_ascii=False)
             return True
         except (OSError, TypeError, ValueError, AttributeError) as e:
-            print(f"保存配置文件失败: {e}")
+            logger.error("保存配置文件失败: %s", e)
             return False
 
     def update_from_env(self) -> None:

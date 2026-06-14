@@ -42,7 +42,7 @@ class ServiceRegistry:
         service_key = name or service_type.__name__
 
         if service_key in self._container:
-            self.logger.warning(f"服务 {service_key} 已存在，将覆盖")
+            self.logger.warning("服务 %s 已存在，将覆盖", service_key)
 
         self._container[service_key] = implementation
 
@@ -50,7 +50,7 @@ class ServiceRegistry:
         if name is None:
             self._container[service_type] = implementation
 
-        self.logger.debug(f"已注册服务: {service_key}")
+        self.logger.debug("已注册服务: %s", service_key)
 
     def is_registered(self, service_type: type, name: str | None = None) -> bool:
         """是否已注册"""

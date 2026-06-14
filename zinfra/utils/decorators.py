@@ -5,6 +5,7 @@
 
 import functools
 import logging
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -60,15 +61,21 @@ class DecoratorUtils:
                     except exceptions as e:
                         if attempt == max_attempts:
                             self._logger.error(
-                                f"函数 {func.__name__} 重试 {max_attempts} 次后失败: {e}"
+                                "函数 %s 重试 %s 次后失败: %s",
+                                func.__name__,
+                                max_attempts,
+                                e,
                             )
                             raise RetryError(
                                 f"函数 {func.__name__} 重试 {max_attempts} 次后失败"
                             ) from e
 
                         self._logger.warning(
-                            f"函数 {func.__name__} 第 {attempt} 次尝试失败，"
-                            f"{current_delay} 秒后重试: {e}"
+                            "函数 %s 第 %s 次尝试失败，%s 秒后重试: %s",
+                            func.__name__,
+                            attempt,
+                            current_delay,
+                            e,
                         )
 
                         time.sleep(current_delay)
@@ -112,7 +119,7 @@ class DecoratorUtils:
 
                     # 检查TTL
                     if ttl is None or (time.time() - timestamp) < ttl:
-                        self._logger.debug(f"缓存命中: {func.__name__} -> {cache_key}")
+                        self._logger.debug("缓存命中: %s -> %s", func.__name__, cache_key)
                         return cached_value
                     else:
                         # 缓存过期，移除
@@ -132,7 +139,7 @@ class DecoratorUtils:
                 cache[cache_key] = (result, time.time())
                 cache_keys.append(cache_key)
 
-                self._logger.debug(f"缓存添加: {func.__name__} -> {cache_key}")
+                self._logger.debug("缓存添加: %s -> %s", func.__name__, cache_key)
 
                 return result
 
@@ -163,7 +170,7 @@ class DecoratorUtils:
                     execution_time = end_time - start_time
 
                     log_method = getattr(self._logger, log_level.lower())
-                    log_method(f"函数 {func.__name__} 执行时间: {execution_time:.4f} 秒")
+                    log_method("函数 %s 执行时间: %.4f 秒", func.__name__, execution_time)
 
             return wrapper
 
@@ -198,11 +205,11 @@ class DecoratorUtils:
                     result = func(*args, **kwargs)
 
                     if log_result:
-                        log_method(f"函数 {func.__name__} 返回结果: {result}")
+                        log_method("函数 %s 返回结果: %s", func.__name__, result)
 
                     return result
                 except DECORATOR_WRAPPER_RECOVERABLE_EXCEPTIONS as e:
-                    self._logger.error(f"函数 {func.__name__} 执行失败: {e}")
+                    self._logger.error("函数 %s 执行失败: %s", func.__name__, e)
                     raise
 
             return wrapper
@@ -341,11 +348,11 @@ def timeit(func: Callable | str | None = None, log_level: str = "DEBUG") -> Call
             finally:
                 execution_time = time.time() - start_time
                 # stdout 输出（测试会捕获并断言包含函数名）
-                print(f"{target.__name__} 执行时间: {execution_time:.4f} 秒")
+                sys.stdout.write(f"{target.__name__} 执行时间: {execution_time:.4f} 秒\n")
                 # 同时保留 logger 行为
                 log_method = getattr(_default_decorator_utils._logger, log_level.lower(), None)
                 if callable(log_method):
-                    log_method(f"函数 {target.__name__} 执行时间: {execution_time:.4f} 秒")
+                    log_method("函数 %s 执行时间: %.4f 秒", target.__name__, execution_time)
 
         return wrapper
 

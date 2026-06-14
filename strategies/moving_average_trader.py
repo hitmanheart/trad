@@ -43,8 +43,9 @@ class MovingAverageTrader(BaseTrader):
         self.position_size = self.config.get("position_size", 0.1)
 
         logger.info(
-            f"移动平均线交易策略初始化完成，"
-            f"短期窗口: {self.short_window}天，长期窗口: {self.long_window}天",
+            "移动平均线交易策略初始化完成，短期窗口: %s天，长期窗口: %s天",
+            self.short_window,
+            self.long_window,
         )
 
     def _core_decision_logic(
@@ -120,7 +121,7 @@ class MovingAverageTrader(BaseTrader):
             }
 
         except _MOVING_AVERAGE_DECISION_EXCEPTIONS as e:
-            logger.error(f"移动平均线策略决策逻辑执行失败: {e}")
+            logger.error("移动平均线策略决策逻辑执行失败: %s", e)
             return {
                 "action": "hold",
                 "position": 0.0,

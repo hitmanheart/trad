@@ -180,7 +180,7 @@ class FundBehaviorAnalyzer:
                 }
             return {}
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.warning(f"融资融券数据分析失败: {e}")
+            logger.warning("融资融券数据分析失败: %s", e)
             return {"error": "数据分析失败"}
 
     def _analyze_block_trade_data(self, block_trade_data: pd.DataFrame) -> dict:
@@ -194,7 +194,7 @@ class FundBehaviorAnalyzer:
                 }
             return {"total_trades": len(block_trade_data)}
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.warning(f"大宗交易数据分析失败: {e}")
+            logger.warning("大宗交易数据分析失败: %s", e)
             return {"error": "数据分析失败"}
 
     def _analyze_hsgt_data(self, hsgt_data: pd.DataFrame) -> dict:
@@ -205,7 +205,7 @@ class FundBehaviorAnalyzer:
                 return {"net_inflow": net_inflow}
             return {}
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.warning(f"沪深港通数据分析失败: {e}")
+            logger.warning("沪深港通数据分析失败: %s", e)
             return {"error": "数据分析失败"}
 
     def get_fund_data_and_analyze(self, symbol: str, trigger_date: str | None = None) -> dict:
@@ -229,14 +229,19 @@ class FundBehaviorAnalyzer:
                     data_type=DataTypeCategory.FUND_DATA,
                     end_date=trigger_date,
                 )
-                logger.debug(f"使用配置化时间窗口: {start_date} - {trigger_date}")
+                logger.debug("使用配置化时间窗口: %s - %s", start_date, trigger_date)
             except FUND_BEHAVIOR_OPTIONAL_CONFIG_EXCEPTIONS as e:
                 # 向后兼容：配置加载失败时使用默认值
-                logger.warning(f"时间窗口配置加载失败，使用默认值: {e}")
+                logger.warning("时间窗口配置加载失败，使用默认值: %s", e)
                 trigger_dt = datetime.strptime(trigger_date, "%Y-%m-%d")
                 start_date = (trigger_dt - timedelta(days=3 * 365)).strftime("%Y-%m-%d")
 
-            logger.info(f"开始获取{symbol}的资金数据，时间范围：{start_date} 到 {trigger_date}")
+            logger.info(
+                "开始获取%s的资金数据，时间范围：%s 到 %s",
+                symbol,
+                start_date,
+                trigger_date,
+            )
 
             # 获取资金数据
             fund_data = self.data_manager.get_fund_data(
@@ -261,7 +266,7 @@ class FundBehaviorAnalyzer:
                 is_empty = True
 
             if is_empty:
-                logger.warning(f"未获取到{symbol}的资金数据")
+                logger.warning("未获取到%s的资金数据", symbol)
                 return {
                     "symbol": symbol,
                     "analysis_date": trigger_date,
@@ -280,7 +285,7 @@ class FundBehaviorAnalyzer:
                     if df is not None and isinstance(df, pd.DataFrame)
                 )
 
-            logger.info(f"成功获取{symbol}的资金数据，共{records_count}条记录")
+            logger.info("成功获取%s的资金数据，共%s条记录", symbol, records_count)
 
             # 从资金数据中分离不同类型的数据
             # 注意：这里假设fund_data包含了所有类型的资金数据
@@ -327,7 +332,7 @@ class FundBehaviorAnalyzer:
             return analysis_result
 
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.error(f"获取资金数据并分析失败: {e}")
+            logger.error("获取资金数据并分析失败: %s", e)
             return {
                 "symbol": symbol,
                 "analysis_date": trigger_date or datetime.now().strftime("%Y-%m-%d"),
@@ -474,14 +479,16 @@ class FundBehaviorAnalyzer:
             best_pattern["evidence"]["analysis_period"] = f"{analysis_days}天"
 
             logger.info(
-                f"[{symbol}] 检测到行为模式：{best_pattern['pattern']} "
-                f"(置信度：{best_pattern['confidence']:.2f})"
+                "[%s] 检测到行为模式：%s (置信度：%.2f)",
+                symbol,
+                best_pattern["pattern"],
+                best_pattern["confidence"],
             )
 
             return best_pattern
 
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.error(f"检测资金流行为模式失败: {e}", exc_info=True)
+            logger.error("检测资金流行为模式失败: %s", e, exc_info=True)
             return {
                 "pattern": "unknown",
                 "confidence": 0.0,
@@ -754,7 +761,7 @@ class FundBehaviorAnalyzer:
                 evidence["lhb_status"] = "数据格式不支持"
 
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.warning(f"分析龙虎榜数据失败: {e}")
+            logger.warning("分析龙虎榜数据失败: %s", e)
             evidence["lhb_error"] = str(e)
 
         return evidence
@@ -916,7 +923,7 @@ class FundBehaviorAnalyzer:
             # 3. 验证输出格式
             is_valid, error_msg = validate_output(standardized_output)
             if not is_valid:
-                logger.error(f"输出格式验证失败: {error_msg}")
+                logger.error("输出格式验证失败: %s", error_msg)
                 raise ValueError(f"输出格式不符合契约: {error_msg}")
 
             # 4. 存储到MongoDB
@@ -926,7 +933,7 @@ class FundBehaviorAnalyzer:
             return standardized_output
 
         except READONLY_FUND_BEHAVIOR_ANALYSIS_EXCEPTIONS as e:
-            logger.error(f"分析并存储失败: {e}", exc_info=True)
+            logger.error("分析并存储失败: %s", e, exc_info=True)
             # 返回错误格式的标准输出
             return {
                 "symbol": symbol,
@@ -1013,7 +1020,7 @@ class FundBehaviorAnalyzer:
                 collection.create_index([("created_at", DESCENDING)])
                 logger.debug("MongoDB索引已创建或已存在")
             except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
-                logger.warning(f"创建MongoDB索引失败（可能已存在）: {e}")
+                logger.warning("创建MongoDB索引失败（可能已存在）: %s", e)
 
             # 插入数据（如果已存在相同symbol+date，则更新）
             filter_query = {
@@ -1029,21 +1036,22 @@ class FundBehaviorAnalyzer:
 
             if result.upserted_id:
                 logger.info(
-                    f"[{output['symbol']}] 资金行为分析结果已插入MongoDB"
-                    f"（ID: {result.upserted_id}）"
+                    "[%s] 资金行为分析结果已插入MongoDB（ID: %s）",
+                    output["symbol"],
+                    result.upserted_id,
                 )
             elif result.modified_count > 0:
-                logger.info(f"[{output['symbol']}] 资金行为分析结果已更新MongoDB")
+                logger.info("[%s] 资金行为分析结果已更新MongoDB", output["symbol"])
             else:
-                logger.debug(f"[{output['symbol']}] 资金行为分析结果无变化")
+                logger.debug("[%s] 资金行为分析结果无变化", output["symbol"])
 
             return True
 
         except PyMongoError as e:
-            logger.error(f"MongoDB存储失败: {e}")
+            logger.error("MongoDB存储失败: %s", e)
             return False
         except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
-            logger.error(f"存储到MongoDB时发生未知错误: {e}", exc_info=True)
+            logger.error("存储到MongoDB时发生未知错误: %s", e, exc_info=True)
             return False
 
     def get_latest_analysis(self, symbol: str) -> FundBehaviorAnalysisOutput | None:
@@ -1072,12 +1080,12 @@ class FundBehaviorAnalyzer:
             if result:
                 # 移除MongoDB的_id字段
                 result.pop("_id", None)
-                logger.info(f"[{symbol}] 从MongoDB获取最新分析结果: {result['analysis_date']}")
+                logger.info("[%s] 从MongoDB获取最新分析结果: %s", symbol, result["analysis_date"])
                 return result
             else:
-                logger.info(f"[{symbol}] MongoDB中未找到分析结果")
+                logger.info("[%s] MongoDB中未找到分析结果", symbol)
                 return None
 
         except FUND_BEHAVIOR_MONGODB_BEST_EFFORT_EXCEPTIONS as e:
-            logger.error(f"从MongoDB获取分析结果失败: {e}")
+            logger.error("从MongoDB获取分析结果失败: %s", e)
             return None

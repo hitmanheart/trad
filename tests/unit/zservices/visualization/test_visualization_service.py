@@ -4,9 +4,10 @@
 import os
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
+from zservices.visualization import visualization_service as visualization_service_module
 from zservices.visualization.visualization_service import VisualizationService
 
 
@@ -120,7 +121,7 @@ class TestVisualizationService(unittest.TestCase):
         """Test evolution chart rendering failure."""
         # Setup mock to raise exception
         mock_component = Mock()
-        mock_component.render_evolution_timeline.side_effect = Exception("Rendering failed")
+        mock_component.render_evolution_timeline.side_effect = RuntimeError("Rendering failed")
         factory = Mock(return_value=mock_component)
 
         service = VisualizationService(evolution_visualization_factory=factory)
@@ -144,6 +145,98 @@ class TestVisualizationService(unittest.TestCase):
 
         # Verify return result (current implementation returns None)
         self.assertIsNone(result)
+
+    def test_initialize_service_logs_failure(self):
+        """Test initialization failure logging."""
+        service = VisualizationService()
+        error = RuntimeError("Initialization failed")
+
+        with (
+            patch.object(
+                service,
+                "_initialize_visualization_components",
+                side_effect=error,
+            ),
+            patch.object(visualization_service_module.logger, "error") as mock_error,
+        ):
+            result = service._initialize_service()
+
+        self.assertFalse(result)
+        mock_error.assert_called_once_with("可视化服务初始化失败: %s", error)
+
+    def test_validate_config_logs_missing_required_key(self):
+        """Test missing required config key warning."""
+        service = VisualizationService()
+        service._config = {"chart_types": {}, "performance": {}}
+
+        with patch.object(visualization_service_module.logger, "warning") as mock_warning:
+            result = service._validate_config()
+
+        self.assertFalse(result)
+        mock_warning.assert_called_once_with("缺少必需的配置项: %s", "rendering")
+
+    def test_initialize_visualization_components_logs_failure(self):
+        """Test component initialization failure logging."""
+        service = VisualizationService()
+        error = RuntimeError("Component failed")
+
+        with (
+            patch.object(service, "_create_chart_renderer", side_effect=error),
+            patch.object(visualization_service_module.logger, "error") as mock_error,
+        ):
+            with self.assertRaises(RuntimeError):
+                service._initialize_visualization_components()
+
+        mock_error.assert_called_once_with("可视化组件初始化失败: %s", error)
+
+    def test_render_chart_logs_disabled_chart_type(self):
+        """Test disabled chart type warning logging."""
+        service = VisualizationService()
+        service._config["chart_types"]["line"]["enabled"] = False
+
+        with patch.object(visualization_service_module.logger, "warning") as mock_warning:
+            result = service.render_chart("line", {"points": [1, 2, 3]})
+
+        self.assertIsNone(result)
+        mock_warning.assert_called_once_with("图表类型 %s 未启用", "line")
+
+    def test_render_chart_logs_success(self):
+        """Test successful render logging."""
+        service = VisualizationService()
+        expected = {"chart": "ok"}
+
+        with (
+            patch.object(service, "_render_chart_impl", return_value=expected),
+            patch.object(visualization_service_module.logger, "info") as mock_info,
+        ):
+            result = service.render_chart("line", {"points": [1, 2, 3]})
+
+        self.assertEqual(result, expected)
+        mock_info.assert_called_once_with("图表渲染成功: %s", "line")
+
+    def test_render_chart_logs_failure(self):
+        """Test render failure logging."""
+        service = VisualizationService()
+        error = RuntimeError("Render failed")
+
+        with (
+            patch.object(service, "_render_chart_impl", side_effect=error),
+            patch.object(visualization_service_module.logger, "error") as mock_error,
+        ):
+            with self.assertRaises(RuntimeError):
+                service.render_chart("line", {"points": [1, 2, 3]})
+
+        mock_error.assert_called_once_with("图表渲染失败: %s", error)
+
+    def test_generate_dashboard_logs_failure(self):
+        """Test dashboard generation failure logging."""
+        service = VisualizationService()
+
+        with patch.object(visualization_service_module.logger, "error") as mock_error:
+            with self.assertRaises(ValueError) as exc_info:
+                service.generate_dashboard(["invalid"], {"points": [1, 2, 3]})
+
+        mock_error.assert_called_once_with("仪表板生成失败: %s", exc_info.exception)
 
     def test_export_chart_success(self):
         """Test chart export success."""
@@ -172,13 +265,36 @@ class TestVisualizationService(unittest.TestCase):
             if os.path.exists(temp_path):
                 os.unlink(temp_path)
 
+    def test_export_chart_logs_success(self):
+        """Test export success logging."""
+        service = VisualizationService()
+        chart_data = Mock()
+        chart_data.write_image = Mock()
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as temp_file:
+            temp_path = temp_file.name
+
+        try:
+            with patch.object(visualization_service_module.logger, "info") as mock_info:
+                result = service.export_chart(
+                    chart_data=chart_data,
+                    export_format="png",
+                    output_path=temp_path,
+                )
+
+            self.assertTrue(result)
+            mock_info.assert_called_once_with("图表导出成功: %s", "png")
+        finally:
+            if os.path.exists(temp_path):
+                os.unlink(temp_path)
+
     def test_export_chart_failure(self):
         """Test chart export failure."""
         service = VisualizationService()
 
         # Mock chart data raising exception
         chart_data = Mock()
-        chart_data.write_image.side_effect = Exception("Export failed")
+        chart_data.write_image.side_effect = RuntimeError("Export failed")
 
         # Export chart should return False
         result = service.export_chart(
@@ -186,6 +302,23 @@ class TestVisualizationService(unittest.TestCase):
         )
 
         self.assertFalse(result)
+
+    def test_export_chart_logs_failure(self):
+        """Test export failure logging."""
+        service = VisualizationService()
+        chart_data = Mock()
+        error = OSError("Export failed")
+        chart_data.write_image.side_effect = error
+
+        with patch.object(visualization_service_module.logger, "error") as mock_error:
+            result = service.export_chart(
+                chart_data=chart_data,
+                export_format="png",
+                output_path="/invalid/path",
+            )
+
+        self.assertFalse(result)
+        mock_error.assert_called_once_with("图表导出失败: %s", error)
 
     def test_get_service_status(self):
         """Test service status retrieval."""
@@ -204,6 +337,20 @@ class TestVisualizationService(unittest.TestCase):
         # Verify status values
         self.assertEqual(status["service_name"], "visualization_service")
         self.assertTrue(status["is_initialized"])
+
+    def test_get_service_status_logs_failure(self):
+        """Test service status failure logging."""
+        service = VisualizationService()
+        error = AttributeError("Status failed")
+
+        with (
+            patch.object(service, "is_initialized", side_effect=error),
+            patch.object(visualization_service_module.logger, "error") as mock_error,
+        ):
+            status = service.get_service_status()
+
+        self.assertEqual(status, {"error": "Status failed"})
+        mock_error.assert_called_once_with("获取服务状态失败: %s", error)
 
     def test_cleanup_resources(self):
         """Test resource cleanup."""

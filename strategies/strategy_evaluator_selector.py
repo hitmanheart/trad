@@ -325,7 +325,7 @@ class StrategySelector:
             evaluation_results = {}
 
             for strategy_name in strategies:
-                logger.info(f"开始评估策略: {strategy_name}")
+                logger.info("开始评估策略: %s", strategy_name)
 
                 # 获取策略配置
                 strategy_config = self.strategy_configs.get(strategy_name, {})
@@ -348,7 +348,7 @@ class StrategySelector:
             }
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"评估策略时发生错误: {e}")
+            logger.error("评估策略时发生错误: %s", e)
             return {"status": "error", "error": str(e)}
 
     def _evaluate_single_strategy(
@@ -408,7 +408,7 @@ class StrategySelector:
             }
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"评估策略 {strategy_name} 时发生错误: {e}")
+            logger.error("评估策略 %s 时发生错误: %s", strategy_name, e)
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
 
     def _calculate_performance_metrics(self, backtest_result: dict[str, Any]) -> dict[str, Any]:
@@ -469,7 +469,7 @@ class StrategySelector:
             }
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"计算性能指标时发生错误: {e}")
+            logger.error("计算性能指标时发生错误: %s", e)
             return {}
 
     def _calculate_strategy_rankings(
@@ -520,7 +520,7 @@ class StrategySelector:
             return rankings
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"计算策略排名时发生错误: {e}")
+            logger.error("计算策略排名时发生错误: %s", e)
             return []
 
     def _is_ai_strategy(self, strategy_name: str) -> bool:
@@ -551,7 +551,7 @@ class StrategySelector:
                 ]
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"更新性能历史时发生错误: {e}")
+            logger.error("更新性能历史时发生错误: %s", e)
 
     def select_best_strategy(
         self,
@@ -583,13 +583,13 @@ class StrategySelector:
             }
 
         except READONLY_STRATEGY_EVALUATION_EXCEPTIONS as e:
-            logger.error(f"选择最佳策略时发生错误: {e}")
+            logger.error("选择最佳策略时发生错误: %s", e)
             return {"status": "error", "error": str(e)}
 
     def update_strategy_config(self, strategy_name: str, config: dict[str, Any]):
         """更新策略配置"""
         self.strategy_configs[strategy_name] = config
-        logger.info(f"策略 {strategy_name} 配置已更新")
+        logger.info("策略 %s 配置已更新", strategy_name)
 
     def update_selection_criteria(self, criteria: dict[str, float]):
         """更新选择标准权重"""
@@ -601,7 +601,7 @@ class StrategySelector:
             for key in self.selection_criteria:
                 self.selection_criteria[key] /= total_weight
 
-        logger.info(f"选择标准已更新: {self.selection_criteria}")
+        logger.info("选择标准已更新: %s", self.selection_criteria)
 
     def get_performance_history(self, strategy_name: str) -> list[dict[str, Any]]:
         """获取策略性能历史"""

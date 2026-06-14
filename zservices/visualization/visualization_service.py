@@ -332,7 +332,7 @@ class VisualizationService(ServiceGovernanceBase):
             return True
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"可视化服务初始化失败: {e}")
+            logger.error("可视化服务初始化失败: %s", e)
             return False
 
     def _validate_config(self) -> bool:
@@ -348,7 +348,7 @@ class VisualizationService(ServiceGovernanceBase):
         required_keys = ["chart_types", "performance", "rendering"]
         for key in required_keys:
             if key not in self._config:
-                logger.warning(f"缺少必需的配置项: {key}")
+                logger.warning("缺少必需的配置项: %s", key)
                 return False
 
         return True
@@ -374,7 +374,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.info("可视化组件初始化完成")
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"可视化组件初始化失败: {e}")
+            logger.error("可视化组件初始化失败: %s", e)
             raise
 
     def _create_chart_renderer(self) -> Any:
@@ -432,7 +432,7 @@ class VisualizationService(ServiceGovernanceBase):
         try:
             # 检查图表类型是否启用
             if not self._config.get("chart_types", {}).get(chart_type, {}).get("enabled", True):
-                logger.warning(f"图表类型 {chart_type} 未启用")
+                logger.warning("图表类型 %s 未启用", chart_type)
                 return None
 
             # 获取样式配置
@@ -441,11 +441,11 @@ class VisualizationService(ServiceGovernanceBase):
             # 渲染图表
             chart_result = self._render_chart_impl(chart_type, data, style_config, kwargs)
 
-            logger.info(f"图表渲染成功: {chart_type}")
+            logger.info("图表渲染成功: %s", chart_type)
             return chart_result
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"图表渲染失败: {e}")
+            logger.error("图表渲染失败: %s", e)
             raise
 
     def _get_style_config(self, chart_type: str, **kwargs: Any) -> dict[str, Any]:
@@ -523,7 +523,7 @@ class VisualizationService(ServiceGovernanceBase):
             return dashboard
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"仪表板生成失败: {e}")
+            logger.error("仪表板生成失败: %s", e)
             raise
 
     def _generate_dashboard_impl(self, dashboard_config: dict[str, Any], data: Any) -> Any:
@@ -573,11 +573,11 @@ class VisualizationService(ServiceGovernanceBase):
                 return False
             write_image(file_path)
             self._export_count += 1
-            logger.info(f"图表导出成功: {export_format}")
+            logger.info("图表导出成功: %s", export_format)
             return True
 
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logger.error(f"图表导出失败: {e}")
+            logger.error("图表导出失败: %s", e)
             return False
 
     def clear_cache(self, cache_type: str | None = None) -> bool:
@@ -610,7 +610,7 @@ class VisualizationService(ServiceGovernanceBase):
                 "status": "active" if initialized else "inactive",
             }
         except (AttributeError, TypeError) as e:
-            logger.error(f"获取服务状态失败: {e}")
+            logger.error("获取服务状态失败: %s", e)
             return {"error": str(e)}
 
     def cleanup_resources(self) -> bool:

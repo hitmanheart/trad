@@ -10,6 +10,68 @@ import json
 from argparse import Namespace
 
 
+def test_max_position_size_single_window_summary_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+    from zservices.trading import max_position_size_offline_compare_service as svc
+
+    class _Calendar:
+        def get_trading_days(self, start_date, end_date):  # noqa: ANN001
+            return type("R", (), {"trading_days": ["2026-03-31"]})()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        svc,
+        "_load_or_build_offline_eval_report",
+        lambda **_kwargs: {
+            "results": {
+                "default__1": {
+                    "candidate": {
+                        "metrics": {
+                            "success": True,
+                            "total_return": 0.01,
+                            "max_drawdown": 0.02,
+                            "trade_count": 1,
+                        },
+                        "execution_diagnostics": {"cost": {"turnover": 0.1}},
+                    },
+                    "plan_coverage_ratio": 1.0,
+                    "plan_missing_days_count": 0,
+                }
+            }
+        },
+    )
+
+    args = Namespace(
+        window_end="2026-03-31",
+        window_ends=None,
+        window_ends_file=None,
+        eval_horizon_trading_days=1,
+        overwrite_plans=False,
+        max_trade_fraction_per_day=0.5,
+        plan_generation_workers=1,
+        snapshot_root="runtime_data/stock_selection_history",
+        plan_root_prefix="reports/max_position_size_compare",
+        position_sizes=[0.10],
+        position_sizing_mode_requested="auto",
+        apply_mode="enforce",
+        require_evidence=False,
+        skip_plan_generation=True,
+        account_snapshot_root=None,
+        research_initial_cash=None,
+        research_account_snapshots={},
+        resume=False,
+        continue_on_error=False,
+        print_json=False,
+    )
+
+    out = svc._run_compare_from_args(args)  # noqa: SLF001
+
+    assert out.get("status") == "ok"
+    stdout = capsys.readouterr().out
+    assert "max_position_size_compare_done" in stdout
+    assert "window_end=2026-03-31" in stdout
+
+
 def test_max_position_size_offline_compare_rejects_formal_trading_plan_root(tmp_path, monkeypatch) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 

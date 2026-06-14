@@ -81,7 +81,7 @@ class TrendTrader(TraderRuntimeBase):
         self.momentum_threshold = float(self.COMPAT_MOMENTUM_THRESHOLD)
         self.position_size = float(self.COMPAT_POSITION_SIZE)
 
-        logger.info(f"趋势交易者策略初始化完成，趋势窗口: {self.trend_window}天")
+        logger.info("趋势交易者策略初始化完成，趋势窗口: %s天", self.trend_window)
 
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> dict[str, Any]:
         """生成交易信号（兼容壳）
@@ -271,7 +271,7 @@ class TrendTrader(TraderRuntimeBase):
             )
 
         except _TREND_GENERATE_SIGNAL_EXCEPTIONS as e:
-            logger.error(f"生成交易信号时发生错误: {e}")
+            logger.error("生成交易信号时发生错误: %s", e)
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
     def _calculate_trend_signals(self, data: pd.DataFrame) -> dict[str, float]:
@@ -321,7 +321,7 @@ class TrendTrader(TraderRuntimeBase):
                     signals["price_trend"] = 0.0  # 震荡
 
         except _TREND_SIGNAL_CALCULATION_EXCEPTIONS as e:
-            logger.error(f"计算趋势信号时发生错误: {e}")
+            logger.error("计算趋势信号时发生错误: %s", e)
             signals = {"ma_trend": 0.0, "price_trend": 0.0}
 
         return signals
@@ -387,7 +387,7 @@ class TrendTrader(TraderRuntimeBase):
                         signals["macd_momentum"] = 0.0
 
         except _TREND_SIGNAL_CALCULATION_EXCEPTIONS as e:
-            logger.error(f"计算动量信号时发生错误: {e}")
+            logger.error("计算动量信号时发生错误: %s", e)
             signals = {"price_momentum": 0.0, "volume_momentum": 0.0, "macd_momentum": 0.0}
 
         return signals
@@ -409,7 +409,7 @@ class TrendTrader(TraderRuntimeBase):
             return macd_line, macd_signal
 
         except _TREND_MACD_EXCEPTIONS as e:
-            logger.error(f"计算MACD时发生错误: {e}")
+            logger.error("计算MACD时发生错误: %s", e)
             return pd.Series(dtype=float), pd.Series(dtype=float)
 
     def _combine_signals(
@@ -471,7 +471,7 @@ class TrendTrader(TraderRuntimeBase):
             }
 
         except _TREND_COMBINE_SIGNAL_EXCEPTIONS as e:
-            logger.error(f"组合信号时发生错误: {e}")
+            logger.error("组合信号时发生错误: %s", e)
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
     def update_config(self, new_config: dict[str, Any]):
@@ -486,7 +486,7 @@ class TrendTrader(TraderRuntimeBase):
         self.momentum_threshold = float(self.COMPAT_MOMENTUM_THRESHOLD)
         self.position_size = float(self.COMPAT_POSITION_SIZE)
 
-        logger.info(f"配置已更新: {new_config}")
+        logger.info("配置已更新: %s", new_config)
 
 def create_trader_trend(config: dict[str, Any] | None = None) -> TrendTrader:
     """创建趋势交易者策略实例

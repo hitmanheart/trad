@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -49,6 +50,7 @@ OFF_EVAL_CACHE_ROOT_ENV = "MAX_POSITION_SIZE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT
 OFF_EVAL_CACHE_DIR = RUNTIME_DIR / "max_position_size_offline_compare_off_eval_cache"
 
 logging.getLogger("trad_data.sources.local.local_loader").setLevel(logging.WARNING)
+LOGGER = logging.getLogger(__name__)
 
 
 def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
@@ -1334,13 +1336,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
                         "duration_sec": 0.0,
                     }
                 )
-                print(
-                    "batch_progress",
-                    f"{idx}/{len(window_ends)}",
-                    f"window_end={we}",
-                    "action=skip",
-                    "status=ok",
-                    "reason=resume_hit",
+                LOGGER.info(
+                    "batch_progress %s/%s window_end=%s action=skip status=ok reason=resume_hit",
+                    idx,
+                    len(window_ends),
+                    we,
                 )
                 continue
 
@@ -1366,21 +1366,30 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
 
             out_status = str(out.get("status") or "")
             if bool(args.print_json) and not is_batch:
-                print(json.dumps(out, ensure_ascii=False, indent=2))
+                sys.stdout.write(json.dumps(out, ensure_ascii=False, indent=2) + "\n")
             else:
                 rm = out.get("reason_metrics") if isinstance(out.get("reason_metrics"), dict) else {}
-                print(
-                    "max_position_size_compare_done",
-                    f"window_end={we}",
-                    f"status={out_status}",
-                    f"baseline_cap={rm.get('baseline_position_size')}",
-                    f"best_total_return={rm.get('best_total_return_position_size')}",
-                    f"best_sharpe={rm.get('best_sharpe_position_size')}",
-                    f"lowest_max_drawdown={rm.get('lowest_max_drawdown_position_size')}",
-                    f"effective_position_sizes={rm.get('effective_position_size_count')}/{rm.get('required_position_size_count')}",
-                    f"duration_sec={dur:.2f}",
-                    f"out_last={OUT_LAST.as_posix()}",
+                summary_line = " ".join(
+                    [
+                        "max_position_size_compare_done",
+                        f"window_end={we}",
+                        f"status={out_status}",
+                        f"baseline_cap={rm.get('baseline_position_size')}",
+                        f"best_total_return={rm.get('best_total_return_position_size')}",
+                        f"best_sharpe={rm.get('best_sharpe_position_size')}",
+                        f"lowest_max_drawdown={rm.get('lowest_max_drawdown_position_size')}",
+                        (
+                            "effective_position_sizes="
+                            f"{rm.get('effective_position_size_count')}/{rm.get('required_position_size_count')}"
+                        ),
+                        f"duration_sec={dur:.2f}",
+                        f"out_last={OUT_LAST.as_posix()}",
+                    ]
                 )
+                if is_batch:
+                    LOGGER.info("%s", summary_line)
+                else:
+                    sys.stdout.write(summary_line + "\n")
 
             items.append(
                 {
@@ -1400,12 +1409,23 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
             dur = float(_utc_now_ts() - t0)
             items.append({"window_end": we, "status": "error", "error": repr(exc), "duration_sec": dur})
-            print("max_position_size_compare_error", f"window_end={we}", f"duration_sec={dur:.2f}", f"error={repr(exc)}")
+            LOGGER.exception(
+                "max_position_size_compare_error window_end=%s duration_sec=%.2f error=%r",
+                we,
+                dur,
+                exc,
+            )
             if not bool(args.continue_on_error):
                 raise
 
         if is_batch:
-            print("batch_progress", f"{idx}/{len(window_ends)}", f"window_end={we}", "action=run", f"duration_sec={dur:.2f}")
+            LOGGER.info(
+                "batch_progress %s/%s window_end=%s action=run duration_sec=%.2f",
+                idx,
+                len(window_ends),
+                we,
+                dur,
+            )
 
     if is_batch:
         batch_ended_at = _utc_now_iso()
@@ -1449,11 +1469,11 @@ def _run_compare_from_args(args: argparse.Namespace) -> dict[str, Any]:
         out_hist = OUT_BATCH_HIST_DIR / f"{batch_started_at.replace(':', '').replace('-', '')}_{batch_id}_max_position_size_offline_compare_batch.json"
         _safe_write_json(OUT_BATCH_LAST, batch)
         _safe_write_json(out_hist, batch)
-        print(
-            "max_position_size_compare_batch_done",
-            f"n={len(window_ends)}",
-            f"duration_sec={batch_dur:.2f}",
-            f"out_batch_last={OUT_BATCH_LAST.as_posix()}",
+        LOGGER.info(
+            "max_position_size_compare_batch_done n=%s duration_sec=%.2f out_batch_last=%s",
+            len(window_ends),
+            batch_dur,
+            OUT_BATCH_LAST.as_posix(),
         )
         return batch
 

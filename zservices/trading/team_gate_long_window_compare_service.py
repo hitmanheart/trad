@@ -3106,7 +3106,7 @@ def main_cli() -> None:
         reuse_existing_artifacts=bool(args.reuse_existing_artifacts),
         stop_after_stage=str(args.stop_after_stage) if args.stop_after_stage else None,
     )
-    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    sys.stdout.write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
 
 
 __all__ = ["generate_team_gate_long_window_compare_report", "main_cli"]

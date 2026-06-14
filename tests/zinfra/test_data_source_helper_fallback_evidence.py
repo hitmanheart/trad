@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import NoReturn
 
@@ -18,6 +19,7 @@ import zinfra.config.data_source_helper as helper
 def test_get_preferred_data_source_records_evidence_on_exception(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -25,9 +27,11 @@ def test_get_preferred_data_source_records_evidence_on_exception(
         raise RuntimeError("boom")
 
     monkeypatch.setattr(helper, "get_data_source_config", boom)
+    caplog.set_level(logging.WARNING)
 
     got = helper.DataSourceHelper.get_preferred_data_source(data_type="stock_basic", fallback="tushare")
     assert got == "tushare"
+    assert "从配置获取数据源失败，使用降级数据源 tushare" in caplog.text
 
     evidence_path = tmp_path / "runtime_data" / "legacy_fallback_counters.json"
     raw = json.loads(evidence_path.read_text(encoding="utf-8"))
