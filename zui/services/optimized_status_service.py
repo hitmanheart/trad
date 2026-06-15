@@ -473,7 +473,7 @@ class OptimizedStatusService:
         timestamp = self._cache_timestamps.get(cache_key, 0)
         return time.time() - timestamp < self.cache_ttl
 
-    def _set_cache(self, cache_key: str, data: Any) -> None:
+    def _set_cache(self, cache_key: str, data: object) -> None:
         """设置缓存"""
         self._status_cache[cache_key] = data
         self._cache_timestamps[cache_key] = time.time()

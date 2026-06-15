@@ -135,7 +135,7 @@ class EnhancedStatusCacheManager:
         if self.enable_async_update:
             self._start_background_worker()
 
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: object = None) -> object:
         """获取缓存值
 
         Args:
@@ -442,7 +442,7 @@ enhanced_cache_manager = EnhancedStatusCacheManager()
 
 
 # 便捷函数
-def get_cache(key: str, default: Any = None) -> Any:
+def get_cache(key: str, default: object = None) -> object:
     """便捷的获取缓存函数"""
     return enhanced_cache_manager.get(key, default)
 

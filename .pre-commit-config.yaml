@@ -2,29 +2,24 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      # - id: check-merge-conflict  # DISABLED: 可能引起问题
-      # - id: check-added-large-files  # DISABLED: 可能引起问题
+      - id: check-merge-conflict
+      - id: check-added-large-files
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: mixed-line-ending
         args: ["--fix=lf"]
 
-  # Local hooks are disabled for now
-  # - repo: local
-  #   hooks:
-  #     # 编码和 U+FFFD 检查 - DISABLED: 可能引起问题
-  #     # - id: utf8-encoding-and-replacement-check
-  #     #   name: Block non-UTF-8 files and U+FFFD replacement chars
-  #     #   entry: python tools/checks/check_utf8_readonly.py  # historical
-  #     #   language: system
-  #     #   types: [text]
-  #     #   stages: [pre-commit]
-  #     #   exclude: '^\.qoder/'
+  - repo: local
+    hooks:
+      - id: utf8-encoding-check-only
+        name: UTF-8 Encoding Check (Read-only)
+        entry: python tools/checks/check_utf8_readonly.py
+        language: system
+        types: [text]
+        exclude: '^\.qoder/'
 
-  #     # Python 语法检查 - DISABLED: 可能引起问题
-  #     # - id: python-syntax-check
-  #     #   name: Python Syntax Check
-  #     #   entry: python -m py_compile
-  #     #   language: system
-  #     #   types: [python]
-  #     #   stages: [pre-commit]
+      - id: python-syntax-check
+        name: Python Syntax Check (No pyc)
+        entry: python tools/checks/no_pyc_syntax_gate.py
+        language: system
+        types: [python]

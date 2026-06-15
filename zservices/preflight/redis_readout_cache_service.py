@@ -34,7 +34,7 @@ def catalog_ui_model_key_pattern() -> str:
     return f"{CATALOG_UI_MODEL_KEY_PREFIX}:*"
 
 
-def _client() -> Any | None:
+def _client() -> object | None:
     if redis is None:
         return None
     try:

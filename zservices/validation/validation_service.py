@@ -46,10 +46,10 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
     def validate_dataframe(
         self,
-        data: Any,
+        data: object,
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ValidationReport:
         issues: list[ValidationIssue] = []
         try:
@@ -115,7 +115,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
     def _validate_registered_rules(
         self,
-        data: Any,
+        data: object,
         data_type: str,
         *,
         row_limit: int | None = None,
@@ -164,7 +164,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
     def _extract_validation_records(
         self,
-        data: Any,
+        data: object,
         *,
         row_limit: int | None = None,
     ) -> list[dict[str, Any]]:
@@ -196,7 +196,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
     def _convert_validation_result_to_issues(
         self,
-        result: ValidationResult | Any,
+        result: ValidationResult | object,
         *,
         data_type: str,
         rule_name: str,
@@ -271,7 +271,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         file_path: str | Path,
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ValidationReport:
         path = Path(file_path)
         issues: list[ValidationIssue] = []
@@ -318,7 +318,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         symbols: list[str] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> ValidationReport:
         directory = Path(directory_path)
         issues: list[ValidationIssue] = []

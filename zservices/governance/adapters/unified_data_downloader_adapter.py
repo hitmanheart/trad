@@ -206,7 +206,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         symbols: list[str],
         start_date: datetime | None = None,
         end_date: datetime | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """下载股票数据（带治理增强）
         Args:

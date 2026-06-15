@@ -14,14 +14,20 @@ from typing import Any, Protocol
 
 DEFAULT_CONTEXT_HUB_MONGO_COLLECTION = "context_hub_asset_index"
 SCHEMA_VERSION = "context_hub_mongo_asset_index_v1"
+IndexKeys = str | list[tuple[str, int]]
+MongoResult = object
 
 
 class _MongoCollection(Protocol):
-    def create_index(self, keys: Any, **kwargs: Any) -> Any: ...
+    def create_index(self, keys: IndexKeys, **kwargs: object) -> MongoResult: ...
 
-    def replace_one(self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False) -> Any: ...
+    def replace_one(
+        self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False
+    ) -> MongoResult: ...
 
-    def find(self, filter: dict[str, Any], projection: dict[str, Any] | None = None) -> Any: ...
+    def find(
+        self, filter: dict[str, Any], projection: dict[str, Any] | None = None
+    ) -> object: ...
 
 
 @dataclass(frozen=True)

@@ -9,9 +9,32 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import sys
+
+
+def _iter_python_files(argv: list[str]) -> list[pathlib.Path]:
+    if argv:
+        return [pathlib.Path(arg) for arg in argv if str(arg).endswith(".py")]
+    ignored_parts = {
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+        "venv",
+    }
+    return [
+        p
+        for p in pathlib.Path(".").rglob("*.py")
+        if not any(part in ignored_parts for part in p.parts)
+    ]
+
 
 bad: list[str] = []
-for p in pathlib.Path(".").rglob("*.py"):
+for p in _iter_python_files(sys.argv[1:]):
+    if not p.exists() or not p.is_file():
+        continue
     try:
         ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
     except SyntaxError as e:

@@ -25,8 +25,8 @@ class CatalogUIDataService:
 
     def __init__(
         self,
-        catalog_service: Any,
-        gap_analysis_service: Any | None = None,
+        catalog_service: object,
+        gap_analysis_service: object | None = None,
         *,
         cache_ttl_seconds: int = 300,
         enable_cache: bool = True,
@@ -35,7 +35,7 @@ class CatalogUIDataService:
         self._gap_analysis_service = gap_analysis_service
         self.cache_ttl_seconds = cache_ttl_seconds
         self.enable_cache = enable_cache
-        self._cache: dict[str, Any] = {}
+        self._cache: dict[str, object] = {}
         self._cache_meta: dict[str, dict[str, Any]] = {}
 
     def get_catalog_data(self, force_refresh: bool = False) -> dict[str, Any]:
@@ -113,7 +113,7 @@ class CatalogUIDataService:
             "time_range": time_range,
         }
 
-    def _get_from_cache(self, key: str) -> Any | None:
+    def _get_from_cache(self, key: str) -> object | None:
         if key not in self._cache:
             return None
         ts = self._cache_meta.get(key, {}).get("timestamp", 0)
@@ -123,7 +123,7 @@ class CatalogUIDataService:
             return None
         return self._cache[key]
 
-    def _set_cache(self, key: str, value: Any) -> None:
+    def _set_cache(self, key: str, value: object) -> None:
         self._cache[key] = value
         self._cache_meta[key] = {"timestamp": time.time()}
 

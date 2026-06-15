@@ -26,13 +26,13 @@ from share.types.business_types import TraderType
 
 class EvolutionVisualizationEnhancedHeavyMixin:
     # Type-only contract for composed class (implemented by EvolutionVisualizationEnhanced).
-    evolution_monitor: Any | None
+    evolution_monitor: object | None
     logger: logging.Logger
     color_palette: dict[TraderType, str]
     chart_config: dict[str, Any]
 
     if TYPE_CHECKING:
-        def _refresh_streamlit_module(self) -> Any: ...
+        def _refresh_streamlit_module(self) -> object: ...
 
         def _get_fitness_trend_data(
             self,
@@ -40,7 +40,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             time_range: EvolutionTimeRange,
         ) -> pd.DataFrame: ...
 
-        def _smooth_data(self, data: Any, window: int = 5) -> Any: ...
+        def _smooth_data(self, data: np.ndarray, window: int = 5) -> np.ndarray: ...
         def _show_fitness_statistics(self, trend_data: pd.DataFrame, trader_types: list[TraderType]) -> None: ...
 
         def _add_convergence_curve(self, fig: go.Figure, df: pd.DataFrame, *, row: int, col: int) -> None: ...

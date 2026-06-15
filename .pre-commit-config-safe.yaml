@@ -1,19 +1,18 @@
 repos:
 - hooks:
   - id: check-merge-conflict
-    stages:
-    - commit
   - id: check-added-large-files
-    stages:
-    - commit
   repo: https://github.com/pre-commit/pre-commit-hooks
-  rev: v4.4.0
+  rev: v6.0.0
 - hooks:
   - entry: python tools/checks/check_utf8_readonly.py
     files: \.py$
     id: utf8-encoding-check-only
     language: system
     name: UTF-8 Encoding Check (Read-only)
-    stages:
-    - commit
+  - entry: python tools/checks/no_pyc_syntax_gate.py
+    files: \.py$
+    id: python-syntax-check
+    language: system
+    name: Python Syntax Check (No pyc)
   repo: local

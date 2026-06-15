@@ -6,10 +6,9 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-
-def run_data_update_task_preflight(*, scheduler: Any, task: Any, context: Any) -> None:
+def run_data_update_task_preflight(
+    *, scheduler: object, task: object, context: object
+) -> None:
     if scheduler is None:
         raise ValueError("scheduler is required")
     if task is None:
