@@ -165,7 +165,7 @@ def _extract_metrics(off: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     }
 
 
-def _delta(a: Any, b: Any) -> float | None:
+def _delta(a: object, b: object) -> float | None:
     try:
         if a is None or b is None:
             return None

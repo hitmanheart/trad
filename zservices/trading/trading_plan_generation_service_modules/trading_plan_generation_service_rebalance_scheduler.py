@@ -27,7 +27,7 @@ def _clip01(x: float) -> float:
         return 0.0
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None

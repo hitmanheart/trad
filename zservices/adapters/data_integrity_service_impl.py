@@ -46,7 +46,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
 
     def check_integrity(
         self,
-        data: Any,
+        data: object,
         config: dict[str, Any] | None = None,
         level: IntegrityLevel = IntegrityLevel.STANDARD,
     ) -> IntegrityReport:
@@ -209,7 +209,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self.logger.error("目录完整性检查失败: %s", e)
             raise
 
-    def validate_data_schema(self, data: Any, schema: dict[str, Any]) -> IntegrityReport:
+    def validate_data_schema(self, data: object, schema: dict[str, Any]) -> IntegrityReport:
         """验证数据模式
 
         Args:

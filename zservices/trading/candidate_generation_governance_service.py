@@ -50,11 +50,11 @@ def _parse_iso_date(value: str) -> date:
         raise ValueError(f"invalid as_of_date: {value!r}") from exc
 
 
-def _safe_dict(value: Any) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _extract_candidate_symbols_by_trader(payload: Any) -> dict[str, list[str]]:
+def _extract_candidate_symbols_by_trader(payload: object) -> dict[str, list[str]]:
     data = _safe_dict(payload)
     by_trader = data.get("candidate_symbols_by_trader")
     if not isinstance(by_trader, dict):
@@ -75,7 +75,7 @@ def _jaccard(a: list[str], b: list[str]) -> float:
     return (len(sa & sb) / denom) if denom else 0.0
 
 
-def _normalise_close_df(df: Any) -> pd.DataFrame:
+def _normalise_close_df(df: object) -> pd.DataFrame:
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
         return pd.DataFrame()
     work = df.copy()

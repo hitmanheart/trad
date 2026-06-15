@@ -14,14 +14,14 @@ import pandas as pd
 import streamlit as st
 
 
-def _metric_text(value: Any) -> str:
+def _metric_text(value: object) -> str:
     if value is None:
         return "-"
     text = str(value).strip()
     return text if text else "-"
 
 
-def _status_text(value: Any) -> str:
+def _status_text(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
         "success": "成功",

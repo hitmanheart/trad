@@ -26,12 +26,12 @@ from zui.pages.system_overview_page import (
 )
 
 
-def _safe_metric_text(value: Any, *, default: str = "N/A") -> str:
+def _safe_metric_text(value: object, *, default: str = "N/A") -> str:
     text = str(value or "").strip()
     return text or default
 
 
-def _style_fit_source_human(value: Any) -> str:
+def _style_fit_source_human(value: object) -> str:
     source = str(value or "").strip().lower()
     if source == "supervised":
         return "监督学习影子证据"
@@ -40,7 +40,7 @@ def _style_fit_source_human(value: Any) -> str:
     return f"非正式来源：{source}"
 
 
-def _style_fit_status_human(value: Any) -> str:
+def _style_fit_status_human(value: object) -> str:
     status = str(value or "").strip()
     mapping = {
         "supervised_shadow_trained": "监督式影子模型已训练完成",
@@ -122,14 +122,14 @@ def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
     return out
 
 
-def _safe_float_text(value: Any, *, digits: int = 2) -> str:
+def _safe_float_text(value: object, *, digits: int = 2) -> str:
     try:
         return f"{float(value):.{digits}f}"
     except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
-def _yes_no_text(value: Any) -> str:
+def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
@@ -167,7 +167,7 @@ _SELECTOR_CONFIG_NOTES = {
 }
 
 
-def _format_selector_config_value(value: Any) -> str:
+def _format_selector_config_value(value: object) -> str:
     if isinstance(value, bool):
         return "是" if value else "否"
     if value is None:

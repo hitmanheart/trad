@@ -76,7 +76,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -95,11 +95,11 @@ def _plan_path_for(*, plan_root: Path, window_end: str, trader_type: str) -> Pat
     return plan_root / str(window_end) / f"trading_plan_{str(trader_type)}.json"
 
 
-def _norm_path_str(v: Any) -> str:
+def _norm_path_str(v: object) -> str:
     return str(v or "").strip().replace("\\", "/")
 
 
-def _is_official_like_plan_root(v: Any) -> bool:
+def _is_official_like_plan_root(v: object) -> bool:
     s = _norm_path_str(v).strip("/")
     if s == "reports/trader_plans":
         return True
@@ -109,7 +109,7 @@ def _is_official_like_plan_root(v: Any) -> bool:
     )
 
 
-def _append_unique(xs: list[str], v: Any) -> None:
+def _append_unique(xs: list[str], v: object) -> None:
     s = _norm_path_str(v)
     if s and s not in xs:
         xs.append(s)

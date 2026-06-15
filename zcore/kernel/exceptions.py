@@ -70,7 +70,7 @@ class ValidationError(BaseError):
         self,
         message: str,
         field_name: str | None = None,
-        field_value: Any = None,
+        field_value: object | None = None,
         validation_rule: str | None = None,
         **kwargs,
     ):
@@ -95,7 +95,7 @@ class ConfigurationError(BaseError):
         self,
         message: str,
         config_key: str | None = None,
-        config_value: Any = None,
+        config_value: object | None = None,
         **kwargs,
     ):
         context = kwargs.pop("context", {})
@@ -454,7 +454,7 @@ class StrategyRegistrationError(StrategyError):
 def create_validation_error(
     message: str,
     field_name: str,
-    field_value: Any = None,
+    field_value: object | None = None,
 ) -> ValidationError:
     """创建验证错误"""
     return ValidationError(message=message, field_name=field_name, field_value=field_value)
@@ -463,7 +463,7 @@ def create_validation_error(
 def create_config_error(
     message: str,
     config_key: str,
-    config_value: Any = None,
+    config_value: object | None = None,
 ) -> ConfigurationError:
     """创建配置错误"""
     return ConfigurationError(message=message, config_key=config_key, config_value=config_value)

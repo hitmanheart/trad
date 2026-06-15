@@ -18,12 +18,12 @@ _TRADER_LABELS: dict[str, str] = {
 }
 
 
-def _label_trader(trader: Any) -> str:
+def _label_trader(trader: object) -> str:
     key = str(trader or "").strip()
     return _TRADER_LABELS.get(key, key or "未知席位")
 
 
-def _label_non_buy_reason(reason: Any) -> str:
+def _label_non_buy_reason(reason: object) -> str:
     key = str(reason or "").strip().lower()
     mapping = {
         "seat_blocked": "席位限制阻断新买入",
@@ -36,7 +36,7 @@ def _label_non_buy_reason(reason: Any) -> str:
     return mapping.get(key, str(reason or "未知原因"))
 
 
-def _label_held_reasoning_key(reason: Any) -> str:
+def _label_held_reasoning_key(reason: object) -> str:
     key = str(reason or "").strip().lower()
     mapping = {
         "held_add_minimal": "保守加仓",
@@ -47,7 +47,7 @@ def _label_held_reasoning_key(reason: Any) -> str:
     return mapping.get(key, str(reason or "未知原因"))
 
 
-def _fmt_pct_compact(value: Any) -> str:
+def _fmt_pct_compact(value: object) -> str:
     try:
         if value is None or value == "":
             return ""
@@ -56,7 +56,7 @@ def _fmt_pct_compact(value: Any) -> str:
         return ""
 
 
-def _fmt_money_compact(value: Any) -> str:
+def _fmt_money_compact(value: object) -> str:
     try:
         if value is None or value == "":
             return ""
@@ -65,7 +65,7 @@ def _fmt_money_compact(value: Any) -> str:
         return ""
 
 
-def _parse_pct_text(value: Any) -> float | None:
+def _parse_pct_text(value: object) -> float | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -77,7 +77,7 @@ def _parse_pct_text(value: Any) -> float | None:
         return None
 
 
-def _parse_money_text(value: Any) -> float | None:
+def _parse_money_text(value: object) -> float | None:
     text = str(value or "").strip().replace(",", "")
     if not text or text == "-":
         return None

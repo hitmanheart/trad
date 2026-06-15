@@ -151,7 +151,7 @@ class UnifiedQueueProcessor:
         if self._worker_thread:
             self._worker_thread.join(timeout=5.0)
 
-    def submit_event(self, event: Any) -> bool:
+    def submit_event(self, event: object) -> bool:
         """Submit an event to the processor.
         Returns:
             bool: True if accepted, False if deduplicated and dropped.

@@ -42,7 +42,7 @@ _PANDERA_FAIL_FAST = "fail-fast"
 logger = logging.getLogger(__name__)
 
 
-def _svc_helper(name: str) -> Any:
+def _svc_helper(name: str) -> object:
     return getattr(svc, str(name))
 
 
@@ -53,7 +53,7 @@ def _normalize_pandera_strictness(strictness: str | None) -> str:
     return _PANDERA_WARNING_ONLY
 
 
-def _safe_float_for_snapshot_seed(value: Any) -> float:
+def _safe_float_for_snapshot_seed(value: object) -> float:
     try:
         if value in {None, ""}:
             return 0.0

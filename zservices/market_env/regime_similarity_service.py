@@ -68,7 +68,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _parse_probability_distribution(value: Any) -> dict[str, float]:
+def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
         try:

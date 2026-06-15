@@ -647,7 +647,7 @@ class UnifiedMapper:
             return "stable"
         return self.unified_to_news(enum_state)
 
-    def _normalize_state_probabilities(self, raw: Any) -> dict[str, float]:
+    def _normalize_state_probabilities(self, raw: object) -> dict[str, float]:
         """把概率分布统一成 dict[str, float]（容忍 Enum key / 数值字符串）"""
         if not isinstance(raw, dict):
             return {}

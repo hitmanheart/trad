@@ -47,18 +47,18 @@ class ServiceRegistryFacade:
         self._container.register_instance(key, reg, allow_override=True)  # type: ignore[arg-type]
         return reg
 
-    def register_data_service(self, service_id: str, service_instance: Any, **kwargs: Any) -> bool:
+    def register_data_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         return self.register_service(ServiceType.DATA_SERVICE, service_id, service_instance, **kwargs)
 
-    def register_ui_service(self, service_id: str, service_instance: Any, **kwargs: Any) -> bool:
+    def register_ui_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         return self.register_service(ServiceType.UI_SERVICE, service_id, service_instance, **kwargs)
 
-    def register_strategy_service(self, service_id: str, service_instance: Any, **kwargs: Any) -> bool:
+    def register_strategy_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         return self.register_service(
             ServiceType.STRATEGY_SERVICE, service_id, service_instance, **kwargs
         )
 
-    def register_background_service(self, service_id: str, service_instance: Any, **kwargs: Any) -> bool:
+    def register_background_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
         return self.register_service(
             ServiceType.BACKGROUND_SERVICE, service_id, service_instance, **kwargs
         )
@@ -67,8 +67,8 @@ class ServiceRegistryFacade:
         self,
         service_type: ServiceType,
         service_id: str,
-        service_instance: Any,
-        **kwargs: Any,
+        service_instance: object,
+        **kwargs: object,
     ) -> bool:
         reg = self._get_or_create_registry(service_type)
 
@@ -97,12 +97,12 @@ class ServiceRegistryFacade:
         reg = self._get_or_create_registry(service_type)
         return bool(reg.unregister_service(service_id))
 
-    def get_service_by_type(self, service_type: ServiceType, service_id: str) -> Any | None:
+    def get_service_by_type(self, service_type: ServiceType, service_id: str) -> object | None:
         reg = self._get_or_create_registry(service_type)
         found = reg.get_service(service_id)
         return None if found is None else found.service_instance
 
-    def get_service(self, service_id: str) -> Any | None:
+    def get_service(self, service_id: str) -> object | None:
         # Compatibility: search across existing registries when service_type is unknown.
         for service_type in ServiceType:
             key = self._registry_key(service_type)

@@ -30,7 +30,7 @@ def _load_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -42,7 +42,7 @@ def _safe_float(value: Any) -> float | None:
         return None
 
 
-def _normalize_env_label(value: Any) -> str:
+def _normalize_env_label(value: object) -> str:
     raw = str(value or "").strip().lower()
     if raw in _UP_ENVS:
         return "trend_up"
@@ -57,7 +57,7 @@ def _normalize_env_label(value: Any) -> str:
     return raw or "unknown"
 
 
-def _parse_probability_distribution_for_label(value: Any) -> dict[str, float]:
+def _parse_probability_distribution_for_label(value: object) -> dict[str, float]:
     raw = value
     if isinstance(value, str):
         text = str(value or "").strip()
@@ -80,7 +80,7 @@ def _parse_probability_distribution_for_label(value: Any) -> dict[str, float]:
     return parsed
 
 
-def _normalize_trend_sign(env_label: str, trend_direction: Any) -> int:
+def _normalize_trend_sign(env_label: str, trend_direction: object) -> int:
     if str(trend_direction or "").strip().lower() == "upward":
         return 1
     if str(trend_direction or "").strip().lower() == "downward":
@@ -176,7 +176,7 @@ def _load_index_daily_frame(symbol: str) -> pd.DataFrame:
     return frame
 
 
-def _normalize_candidate_semantic_label(value: Any) -> str:
+def _normalize_candidate_semantic_label(value: object) -> str:
     raw = str(value or "").strip().lower()
     if raw == "calm_neutral":
         return "neutral"
@@ -215,7 +215,7 @@ def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | No
     return {label: float(value / count) for label, value in sums.items()}
 
 
-def _parse_probability_distribution(value: Any) -> dict[str, float] | None:
+def _parse_probability_distribution(value: object) -> dict[str, float] | None:
     raw = value
     if isinstance(value, str):
         text = str(value or "").strip()
@@ -245,7 +245,7 @@ def _mean_metric(rows: list[dict[str, Any]], key: str) -> float | None:
     return float(np.mean(values)) if values else None
 
 
-def _normalize_boundary_pair_text(value: Any) -> str:
+def _normalize_boundary_pair_text(value: object) -> str:
     return str(value or "").replace(" ", "").replace("->", "->")
 
 

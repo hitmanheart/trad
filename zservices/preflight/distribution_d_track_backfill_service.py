@@ -43,7 +43,7 @@ DEFAULT_INCLUDE_RESET_ARCHIVES = True
 _ACCOUNT_SNAPSHOT_SUFFIX = "_account_snapshot.json"
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

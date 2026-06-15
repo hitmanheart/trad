@@ -59,7 +59,7 @@ def snapshot_path_for(*, snapshot_root: Path, as_of: date) -> Path:
     return snapshot_root / f"{as_of.isoformat()}_stock_selection_by_trader.json"
 
 
-def _to_float(value: Any, default: float = 0.0) -> float:
+def _to_float(value: object, default: float = 0.0) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):

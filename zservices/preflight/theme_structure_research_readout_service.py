@@ -104,7 +104,7 @@ def _to_ymd(value: str | None) -> str | None:
     return iso.replace("-", "") if iso else None
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None

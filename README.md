@@ -2,48 +2,15 @@
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
-  - 四层接口治理总入口：`docs/architecture/PROJECT_CONTRACTS.md` 中的 `0.2 share/interfaces 与 share/types 当前正式口径`、`0.3 zservices/interfaces 当前正式口径`、`0.4 zinfra/interfaces 当前正式口径`、`0.5 zcore/interfaces 当前正式口径`
-  - 核心治理母文档：
-    - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
-    - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
-    - 仓位 / 日志治理：`docs/architecture/POSITION_GOVERNANCE.md`、`docs/architecture/LOGGING_GOVERNANCE.md`
-  - `runtime_data/` 目录口径入口：`runtime_data/readme-runtime.md`（先看正式/研究/临时目录怎么分，再决定新功能往哪写）
-  - downstream 收口与 `light formal` 实施入口：`fix-downstream-1.md`（先看 raw vs formal 最新证据、两年验证路线、测试防回流和安全清理，再决定是否动正式主链）
-  - 模型主线入口：
-    - RL 正式主线：`docs/architecture/RL_MAINLINE_GUIDE.md`
-    - RL 训练治理：`docs/architecture/RL_TRAINING_GOVERNANCE.md`
-    - 模型版本 / 特征接入：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
-  - 常用 howto：
-    - Bayes 证据维护：`docs/howto/bayes_evidence_maintenance.md`
-    - 交易账户重置：`docs/howto/trading_account_reset.md`
-  - RL 原始环境事实输入新设计：`docs/archive/fix-menv-2-archive.md`（MarketEnv / SectorEnv 状态分类路线已停止，后续 observation 只看可追溯原始事实；v10 仍保留 rollback，候选 schema 仅作过渡）
-  - MarketEnv / SectorEnv 旧状态路线停止证据：`docs/archive/fix-menv-1-archive.md`（压缩归档；只解释为什么停止和如何防回流，不再承担执行计划）
-  - 板块共振事实口径：`sector_heat_resonance_score` 只允许读作连续事实候选；`sector_heat_level_code / sector_heat_resonance_level_code / sector_heat_trend_phase_code` 已从新 LGBM 训练默认特征、v7 候选特征、v10 RL 输入和交易计划主读板退役，只保留旧模型/历史诊断兼容。
-  - RL 职责迁移状态核对表（先看诊断/影子/正式边界）：`docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md`
-  - ICIR / 选股质量入口：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
-  - 外挂能力统一入口（Pandera / RL Optuna / LGBM Optuna / QuantStats）：
-    - 文档入口：`docs/howto/optional_capabilities_entrypoints.md`
-    - 固定状态命令：`python tools/diagnostics/show_capability_status.py --json`
-    - 运行中 RL Optuna batch 进度：`python tools/diagnostics/show_rl_optuna_batch_progress.py --json`（运行中若 `studies[].total_trials` 比预期小，先看 `diagnostics.n_trials_requested`；前者是当前 sqlite 已物化的 trial 数，不是整批计划总轮数）
-    - UI 入口：侧边栏 `系统工具 -> 外挂能力看板`
-    - 人话：如果新窗口想知道这些外挂能力在哪、默认开没开、最近一次研究/报告在哪里，先看这里，不要从 README 后面翻命令碎片开始猜。
-  - Pandera DataFrame 契约外挂层入口：
-    - 设计文档：`docs/architecture/PANDERA_ROLLOUT_DESIGN.md`
-    - 评估入口读法：`docs/howto/evaluation_entrypoints.md` 中的 `选股质量证据层（ICIR）`
-    - 只读告警统一落点：`runtime_data/tmp/pandera_readonly_alerts.jsonl`
-    - 只读告警汇总工具：`python tools/diagnostics/show_pandera_alert_summary.py --json`（新人 / 新 AI 窗口优先用它看最近谁在报、报了什么）
-    - 当前读法：统一验证入口直接看 `ValidationReport`；只读 choke point（`fina_indicator_pit / market_env daily facts / stock_selection` 特征矩阵 / `stock_selection_quality_weekly_rollup / stock_selection_quality_regime_slice / trading_plan_offline_eval`）优先看 warning 日志和上面的 jsonl；其中 `runtime_data/stock_selection_quality_weekly_rollup_last.json` 看 `summary.pandera_readonly_alerts_path`，`runtime_data/stock_selection_quality_regime_slice_last.json` 看 `summary.pandera_readonly_alerts_path`，`runtime_data/trading_plan_offline_eval_last.json` 看 `inputs.pandera_readonly_alerts_path`。人话：如果新窗口想知道 Pandera 在哪里生效、出了错去哪里翻，先看这份设计文档、这份 howto 和这个固定文件。
-  - 板块资金流候选字段研究入口：`tools/build_sector_moneyflow_feature_research.py`（新增/替换板块资金字段，或板块 raw 补历史/修口径后必须跑一次）
-  - 旧 4 字段历史兼容与退役前置条件：`docs/architecture/SECTOR_WEAK_MONEYFLOW_HISTORY_RETIREMENT_PLAN.md`
-  - MarketEnv 验证入口：`tools/diagnostics/build_market_env_validation.py`
-  - SectorEnv 验证入口：`tools/diagnostics/build_sector_env_validation.py`
-  - S5 板块内部广度 dry-run 入口：`tools/diagnostics/build_s5_sector_breadth_ind_dry_run.py`（research-only；只适合最近 1-2 日样例，不写正式 latest/history，不接 selector/RL/仓位/订单）
-  - MarketEnv 根因诊断入口：`tools/diagnostics/build_market_env_rootcause_report.py`
-  - 赚钱证据链新鲜度检查入口：`tools/diagnostics/build_evidence_chain_freshness.py`（只读写 `runtime_data/test/evaluation/evidence_chain_freshness_last.json`，不重算收益、不覆盖正式 latest；同时检查最新交易计划 / stock_selection 是否吃到当前 selector registry）
-  - 赚钱链条诊断入口：`tools/diagnostics/build_profit_path_diagnostics.py`
-  - 结构意图 Phase 1a 只读验证入口：`tools/diagnostics/build_structure_intent_phase1a_probe.py --no-write`（research-only；只验证 `fix-learn-1` 的启动/洗盘/风险标签是否能分层未来收益和回撤，不写正式 latest/history/manifest，不接 RL、LGBM、仓位、订单或计划生成）
-  - 结构意图 Phase 1b 连续分数只读验证入口：`tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --no-write`（research-only；只验证 `startup_strength / pullback_quality / distribution_risk_score / breakdown_risk_score` 的未来收益与回撤分层；当前研究分桶口径优先使用按分数历史分布自适应的 quartile bucket，不写正式 latest/history/manifest，不接 RL、LGBM、仓位、订单或计划生成）
-- 结构意图 Phase 1c research-only 产物刷新入口：`tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --write`（只允许写 `runtime_data/tmp/structure_intent_report_last.json`、`runtime_data/tmp/structure_intent_report_history/*.json`、`runtime_data/tmp/structure_intent_manifest_last.json`；用于固化已通过 Phase 1b 的结构研究结果，不接 RL、LGBM、仓位、订单或计划生成）。默认 `--symbol-scope snapshot_candidates` 只覆盖选股候选池，供 UI/解释层轻量展示；若要给 LGBM v9 research-only 候选特征补历史覆盖，必须显式使用 `--symbol-scope stock_daily_symbols`，按当日 stock_daily 股票范围生成 `symbol_readout_map`，仍不得接正式交易裁决。
+  - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）
+  - 当前主线实施入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
+  - 模型治理入口：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - 评估 / 回放入口：`docs/howto/evaluation_entrypoints.md`
+  - `runtime_data/` 目录口径入口：`runtime_data/readme-runtime.md`
+  - 文档总入口：见 `6) 文档入口`
+  - 新人固定交接清单：见 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
+  - 说明：README 顶部只保留一级导航；专题文档、脚本命令、运行产物和历史追溯统一放到下方章节，不再在首页重复堆叠。
+- 结构意图 Phase 1c research-only 产物刷新入口：`tools/diagnostics/build_structure_intent_phase1a_probe.py --mode phase1b_scores --write`（只允许写 `runtime_data/tmp/structure_intent_report_last.json`、`runtime_data/tmp/structure_intent_report_history/*.json`、`runtime_data/tmp/structure_intent_manifest_last.json`；用于固化已通过 Phase 1b 的结构研究结果，不接 RL、LGBM、仓位、订单或计划生成）。默认 `--symbol-scope snapshot_candidates` 只覆盖选股候选池，供 UI/解释层轻量展示；若要给 `LGBM v9` 这类历史 `research-only` 对照候选补历史覆盖，必须显式使用 `--symbol-scope stock_daily_symbols`，按当日 `stock_daily` 股票范围生成 `symbol_readout_map`，仍不得接正式交易裁决。
 - 结构意图 Phase 1c 自动刷新纪律：每日正式 `stock_selection` 成功写出 canonical 4-trader 快照后，允许 best-effort 自动刷新 `runtime_data/tmp/structure_intent_report_last.json` 与 `runtime_data/tmp/structure_intent_manifest_last.json`；若只是 partial snapshot，则必须显式跳过，禁止把半成品 research 结果冒充最新完整结论。人话：只有当天 4 个 trader 的正式选股快照齐了，才顺手刷新这份结构研究结果；如果当天只生成了部分人，就先别更新 latest。
 - 结构意图 full-scope 自动刷新纪律：自 `2026-05-15` 起，每日正式 `stock_selection` 成功写出 canonical 4-trader 快照后，还允许 best-effort 自动刷新一套 full-scope 产物：`runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json`、`runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json`、`runtime_data/tmp/structure_intent_fullscope/structure_intent_manifest_last.json`。该链固定 `symbol_scope=stock_daily_symbols`；其中 `structure_pullback_quality / structure_distribution_risk_score` 自 `2026-05-16` 起已作为 LGBM v11 正式共享特征使用，其余结构读板字段仍只服务持仓续航 / 止盈节奏 shadow、单票结构联动读板和研究分析。该产物不得直接接正式订单、仓位、TradingPolicy、PositionSizing 或 RL；若只是 partial snapshot，必须与候选池版一起跳过；刷新失败时不得阻断正式 `stock_selection` 主链，不得清空上一版 latest。人话：两个经过 paired-control 晋级的结构分数字段给 LGBM 选股用，不等于整套结构研究结果都能拿去调真钱行为。
 - 结构意图 Phase 1c 读板消费者：允许 `StockSelectionInfoPage`、`trading_plan_brief_last.json`、交易计划页 `TradingPlan diagnostics`、`context_hub` 只读展示 `status / mode / phase1c_allowed / window_count_ready / score_rows` 摘要，帮助人和 AI 理解"这只票更像高质量回踩还是派发风险"；禁止把这些 research-only 结果解释成正式订单、仓位、RL 输入或计划生成裁决。
@@ -51,7 +18,7 @@
 - 结构意图 ICIR 读板消费者：允许 `ICIR选股质量` 页面只读展示 `structure_intent` 摘要，回答"这些结构分数能否作为解释选股质量的补充证据"；禁止把该摘要混成 ICIR 主评分、正式 adopt 依据或 selector registry 写回条件。
 - 结构意图 style_fit 候选解释消费者：允许 `runtime_data/tmp/style_fit_shadow_report_last.json` 的 `per_trader[*].top_candidates[*]` research-only 挂接最新窗口单票 `structure_intent` 字段，例如 `structure_intent_label / structure_intent_risk_flags / structure_intent_label_confidence / structure_intent_score_confidence / structure_intent_pullback_quality / structure_intent_distribution_risk_score / structure_intent_candidate_readout`，供 `StockSelectionInfoPage` 解释"为什么这只票虽然风格贴合，但结构上更像高质量回踩或高位派发风险"。`style_fit` 必须优先只读 `runtime_data/tmp/structure_intent_report_last.json.results.windows[-1].symbol_readout_map`，缺字段时才回退 `sample_rows_preview`；`symbol_readout_map` 是完整候选股票索引，不是正式排序或仓位信号。`structure_intent_candidate_readout` 只允许表达候选级研究读法，例如 `pullback_confirmed / distribution_risk_warning / mixed_structure / insufficient_structure_evidence`，禁止把这些字段混成正式 `style_fit` 主分、正式排序、selector adopt、订单、仓位或 RL 输入；固定 `structure_intent_research_only=true / structure_intent_formal_use_allowed=false`。
 - 结构意图研究摘要入口：`tools/diagnostics/build_structure_intent_research_readout.py` 只允许生成 `runtime_data/tmp/structure_intent_research_readout_last.json` 与 history，用于汇总 `score_rows` 历史分层证据和当前 `style_fit` 候选读法分布，回答"是否值得进入更深 LGBM/stock_selection research-only 候选"；不得读作正式 LGBM 特征已启用、selector adopt、交易信号、仓位或订单依据。结构意图 UI 展示统一复用 `zui/pages/structure_intent_display.py`，独立专题 UI 保留为后续工作项。
-- 结构意图 LGBM 特征边界：`structure_pullback_quality / structure_distribution_risk_score` 已从候选晋级为当前 `stock_selection_features_v11_1_energy_profile_trader_specific` 的正式共享结构字段；训练读取优先使用 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 与 history 内同日 `symbol_readout_map[*].structure_scores`，缺 fullscope 时才兼容旧 `runtime_data/tmp/structure_intent_report_last.json` 与 history；缺日期或缺单票保留 `NaN`，不得用未来收益/回撤补值。v9 / v10.1 / v10.2 / v11 预设仍可作为历史对照和研究候选入口；该晋级只授权 LGBM selector，不授权 RL observation、订单或仓位。
+- 结构意图 LGBM 特征边界：`structure_pullback_quality / structure_distribution_risk_score` 已从候选晋级为当前 `stock_selection_features_v11_1_energy_profile_trader_specific` 的正式共享结构字段；训练读取优先使用 `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json` 与 history 内同日 `symbol_readout_map[*].structure_scores`，缺 fullscope 时才兼容旧 `runtime_data/tmp/structure_intent_report_last.json` 与 history；缺日期或缺单票保留 `NaN`，不得用未来收益/回撤补值。`v9 / v10.1 / v10.2 / v11` 预设当前只保留为历史对照和 `research-only` 候选入口，不属于当前正式 LGBM 口径；该晋级只授权 LGBM selector，不授权 RL observation、订单或仓位。
   - RL 职责迁移根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`
     - `fix_jiaqiang_stage1_rootcause_last.json` 只是一次只读诊断单，不是永久正式报告；先看 `responsibility_layers_completion_overview`，需要先修哪条 trader 线时再看 rootcause 明细。
     - `reentry governance` 仍保留大回撤后是否允许微仓试探的边界规则；关键是避免把恢复期风险边界误读成全面放行。
@@ -95,7 +62,7 @@
     - `zinfra.interfaces`：只保留正式底层接口；`i_cache_manager.py` 兼容 shim 已退役，缓存契约统一从 `share.interfaces.i_cache_manager` 导入
     - `zcore.interfaces`：主要保留策略接口；指标 shim 已退役删除，真正指标标准在 `zcore.kernel.interfaces`
   - 5 分钟固定交接清单：`README.md` 中的 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
-  - 轻量治理入口（2026-05-01 收口）：不新建第二套 `QUICKSTART.md` / `docs/governance` / `docs/history` 入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
+- 轻量治理入口（2026-05-01 收口）：不新建第二套快速上手文档或平行治理入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 - 结论小结
   - 本仓库的目标不是"预测"，而是把"能否交易/为何交易/证据是什么"固化为可回放事实（SSOT），并通过离线对照/回测驱动可验证的迭代。
   - 当前生产语义：只生成以 `as_of_date` 为基准的 T+1 执行计划（落盘为 SSOT），不自动下单；任何会改变"生产交易语义"的升级必须走发布级（代码+git，可回滚）。
@@ -703,11 +670,11 @@
   - 云端桥接层实现不限定 API / CLI，但项目内固定只认 `payload -> 结构化结果 -> 本地验收落盘` 这条链
 ## 2.1) RL 历史归档提醒（重要）
 - 当前正式语义：
-  - 当前 RL 主线只按 `README.md + docs/architecture/PROJECT_CONTRACTS.md + docs/architecture/RL_MAINLINE_GUIDE.md` 读取。
+- 当前 RL 主线只按 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/RL_MAINLINE_GUIDE.md` 读取。
   - 正式学习意图主读口是 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders`。
   - unsupported 清单：旧 `trader_intended_target_position / urgency / trader_local_action_intent` 不再作为正式读板 fallback；历史计划若只有旧字段必须显示为 `legacy_learning_intent_unsupported` 或等价缺口。
   - 交易主链仍是 `trader -> team fusion -> final plan`；4 个正式 trader 仍按 `stable / trend / opportunistic / explorer` 角色理解。
-  - RL 训练、reward、observation、serving、模型版本和产物留痕的当前规则，以 `RL_MAINLINE_GUIDE.md`、`MODEL_VERSION_REGISTRY.md` 和 `PROJECT_CONTRACTS.md` 为准，README 不再展开逐轮实验流水。
+- RL 训练、reward、observation、serving、模型版本和产物留痕的当前规则，以 `docs/architecture/RL_MAINLINE_GUIDE.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准，README 不再展开逐轮实验流水。
 - 只读历史背景：
   - `docs/archive/rl_mainline_history_archive.md` 只用于追溯设计来路和旧阶段收口，不再作为当前实施入口。
   - 旧 shadow 报告、单次 run 数字、cross-seed 实验、bucket 探针、旧 adapter、旧 MoE、旧 FundamentalAnalyzer 等过程记录不再放在 README 主体里展开；需要追溯时看 Git 历史、归档文档和已落盘 runtime/reports。

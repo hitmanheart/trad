@@ -82,7 +82,7 @@ def _run_backtest_via_unified(
     return resp.result
 
 
-def _extract_engine_facts(v: Any) -> dict[str, Any]:
+def _extract_engine_facts(v: object) -> dict[str, Any]:
     meta = getattr(v, "metadata", None)
     if not isinstance(meta, dict) or not meta:
         return {}
@@ -90,7 +90,7 @@ def _extract_engine_facts(v: Any) -> dict[str, Any]:
     return ef if isinstance(ef, dict) else {}
 
 
-def _try_parse_iso_date(value: Any) -> date | None:
+def _try_parse_iso_date(value: object) -> date | None:
     try:
         return date.fromisoformat(str(value))
     except ValueError:
@@ -192,7 +192,7 @@ def _get_ssot_default_cost_model() -> ResolvedCostModel:
     )
 
 
-def _shrink_candidate_pool_exclusions(v: Any) -> dict[str, Any] | None:
+def _shrink_candidate_pool_exclusions(v: object) -> dict[str, Any] | None:
     """Reduce candidate_pool_exclusions to a small facts-only payload for reports.
 
     Notes:
@@ -408,7 +408,7 @@ def _build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | Non
 
 
 
-def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
+def _shrink_executable_orders(v: object) -> dict[str, Any] | None:
     """Reduce executable_orders diagnostics to a compact facts-only payload.
 
     We keep the stable summary bucket plus a few scalar fields to explain
@@ -438,7 +438,7 @@ def _shrink_executable_orders(v: Any) -> dict[str, Any] | None:
     return out if out else None
 
 
-def _shrink_position_sizing_preview(v: Any) -> dict[str, Any] | None:
+def _shrink_position_sizing_preview(v: object) -> dict[str, Any] | None:
     """Reduce position_sizing_preview diagnostics to a compact facts-only payload."""
     if not isinstance(v, dict) or not v:
         return None
@@ -469,7 +469,7 @@ def _shrink_position_sizing_preview(v: Any) -> dict[str, Any] | None:
     return out if out else None
 
 
-def _shrink_trade_gate_fact(v: Any) -> dict[str, Any] | None:
+def _shrink_trade_gate_fact(v: object) -> dict[str, Any] | None:
     """Reduce trade_gate facts to a compact replayable payload."""
     if not isinstance(v, dict) or not v:
         return None
@@ -635,7 +635,7 @@ def _build_order_policy_scope_summary_from_plan_payload(payload: dict[str, Any] 
     }
 
 
-def _shrink_team_account_exposure(v: Any) -> dict[str, Any] | None:
+def _shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
     """Reduce team_account_exposure diagnostics to a compact report summary."""
     if not isinstance(v, dict) or not v:
         return None
@@ -680,7 +680,7 @@ def _shrink_team_account_exposure(v: Any) -> dict[str, Any] | None:
     return out
 
 
-def _shrink_team_seat_budget(v: Any) -> dict[str, Any] | None:
+def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
     """Reduce team_seat_budget diagnostics to a compact report summary."""
     if not isinstance(v, dict) or not v:
         return None
@@ -803,7 +803,7 @@ def _shrink_team_seat_budget(v: Any) -> dict[str, Any] | None:
     return out
 
 
-def _shrink_per_trader_team_seat_feedback(v: Any) -> dict[str, Any] | None:
+def _shrink_per_trader_team_seat_feedback(v: object) -> dict[str, Any] | None:
     if not isinstance(v, dict) or not v:
         return None
     out: dict[str, Any] = {}
@@ -2237,7 +2237,7 @@ def _compute_periodic_return_summaries_from_portfolio_history(
     weekly = _summarise_period_end_values(df, period_key="_year_week")
     monthly = _summarise_period_end_values(df, period_key="_year_month")
 
-    def _safe_float(v: Any) -> float | None:
+    def _safe_float(v: object) -> float | None:
         try:
             x = float(v)
             if x != x:  # NaN

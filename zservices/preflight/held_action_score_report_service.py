@@ -88,7 +88,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _clamp01(value: Any) -> float | None:
+def _clamp01(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -103,7 +103,7 @@ def _mean(values: list[float]) -> float | None:
     return round(float(sum(values) / float(len(values))), 6)
 
 
-def _safe_feature_value(value: Any) -> float:
+def _safe_feature_value(value: object) -> float:
     try:
         if value is None:
             return 0.0
@@ -113,7 +113,7 @@ def _safe_feature_value(value: Any) -> float:
     return out if np.isfinite(out) else 0.0
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -880,7 +880,7 @@ def _build_trader_report(
     }
 
 
-def build_held_action_score_refresh_summary(raw: Any) -> dict[str, Any]:
+def build_held_action_score_refresh_summary(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {
             "status": "missing_held_action_score_report",

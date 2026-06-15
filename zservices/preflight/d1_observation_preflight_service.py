@@ -14,7 +14,7 @@ import re
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -39,6 +39,14 @@ _DATE_SOURCE_TO_REQUIRED_DATASET_KEY: dict[str, str] = {
     "moneyflow_cnt_ths": "ths_concept_moneyflow_snapshot",
 }
 _REQUIRED_CYQ_COLS: tuple[str, ...] = ("winner_rate", "cost_15pct", "cost_50pct", "cost_85pct")
+
+
+class _SectorDataManager(Protocol):
+    def load_sector_index(self) -> pd.DataFrame: ...
+
+    def load_sector_moneyflow_ind(self, *, start_date: str, end_date: str) -> pd.DataFrame: ...
+
+    def load_sector_moneyflow_cnt(self, *, start_date: str, end_date: str) -> pd.DataFrame: ...
 
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
@@ -122,7 +130,7 @@ def _scan_date_based_dates(*, raw_root: Path, rel_dir: str, filename_regex: str,
     return sorted(set(out))
 
 
-def _normalize_sector_code(value: Any) -> str | None:
+def _normalize_sector_code(value: object) -> str | None:
     try:
         if pd.isna(value):
             return None
@@ -136,7 +144,7 @@ def _normalize_sector_code(value: Any) -> str | None:
     return s
 
 
-def _collect_sector_codes(values: Any) -> tuple[set[str], int, list[str]]:
+def _collect_sector_codes(values: object) -> tuple[set[str], int, list[str]]:
     codes: set[str] = set()
     invalid_count = 0
     invalid_sample: list[str] = []
@@ -157,7 +165,7 @@ def _collect_sector_codes(values: Any) -> tuple[set[str], int, list[str]]:
 
 def _check_sector_mapping_for_trade_date(
     *,
-    udm: Any,
+    udm: _SectorDataManager,
     trade_date: str,
 ) -> tuple[bool, list[str], dict[str, Any]]:
     index_df = udm.load_sector_index()

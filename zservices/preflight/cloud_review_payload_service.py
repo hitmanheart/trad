@@ -151,11 +151,11 @@ def _load_prompt_contract(prompt_path: Path) -> dict[str, Any]:
     return payload
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _extract_metrics_compact(raw: Any) -> dict[str, Any]:
+def _extract_metrics_compact(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
     metrics = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
@@ -195,7 +195,7 @@ def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> di
     return out
 
 
-def _build_offline_eval_compact(raw: Any) -> dict[str, Any] | None:
+def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
@@ -254,7 +254,7 @@ def _build_offline_eval_compact(raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _build_promotion_evidence_compact(raw: Any) -> dict[str, Any] | None:
+def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
     recommendation = raw.get("recommendation") if isinstance(raw.get("recommendation"), dict) else {}
@@ -491,7 +491,7 @@ def _build_analysis_request_with_evidence(
     }
 
 
-def _normalize_review_scene(raw: Any) -> str:
+def _normalize_review_scene(raw: object) -> str:
     text = str(raw or "").strip()
     if text in _SUPPORTED_REVIEW_SCENES:
         return text

@@ -30,7 +30,7 @@ DEFAULT_HISTORY_KEEP = 30
 DEFAULT_ROLLING_DAYS = 3
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

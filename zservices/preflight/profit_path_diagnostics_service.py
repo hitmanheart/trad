@@ -46,11 +46,11 @@ def _scene_last_path(*, output_root: Path, scene_type: str) -> Path:
     return output_root / "profit_path_diagnostics_scene_last" / f"{safe_scene}.json"
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _f(value: Any) -> float | None:
+def _f(value: object) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):

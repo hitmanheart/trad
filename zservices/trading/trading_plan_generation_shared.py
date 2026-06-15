@@ -229,7 +229,7 @@ def _dedup_keep_order(symbols: list[str]) -> list[str]:
     return out
 
 
-def _to_jsonable(obj: Any) -> Any:
+def _to_jsonable(obj: object) -> object:
     if obj is None or isinstance(obj, (str, int, float, bool)):
         return obj
 

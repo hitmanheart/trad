@@ -30,11 +30,11 @@ _MIN_REPLAYED_WINDOWS = 120
 _MIN_ACTIONABLE_WINDOWS = 10
 
 
-def _safe_dict(value: Any) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

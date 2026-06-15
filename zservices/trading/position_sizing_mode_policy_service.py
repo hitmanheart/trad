@@ -81,7 +81,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None

@@ -211,7 +211,7 @@ def _set_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, 
         return
 
 
-def _coerce_bool(value: Any, default: bool) -> bool:
+def _coerce_bool(value: object, default: bool) -> bool:
     if value is None:
         return bool(default)
     if isinstance(value, bool):
@@ -226,7 +226,7 @@ def _coerce_bool(value: Any, default: bool) -> bool:
     return bool(default)
 
 
-def _coerce_int(value: Any, default: int, *, min_value: int | None = None) -> int:
+def _coerce_int(value: object, default: int, *, min_value: int | None = None) -> int:
     try:
         out = int(value)
     except (TypeError, ValueError, OverflowError):
@@ -236,7 +236,7 @@ def _coerce_int(value: Any, default: int, *, min_value: int | None = None) -> in
     return int(out)
 
 
-def _coerce_float(value: Any, default: float, *, min_value: float | None = None) -> float:
+def _coerce_float(value: object, default: float, *, min_value: float | None = None) -> float:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -1111,7 +1111,7 @@ def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     return _impl(diag=dict(diag or {}))
 
 
-def _as_yyyymmdd(dt: Any) -> str | None:
+def _as_yyyymmdd(dt: object) -> str | None:
     try:
         if dt is None:
             return None
@@ -1130,7 +1130,7 @@ def _as_yyyymmdd(dt: Any) -> str | None:
     return None
 
 
-def _try_extract_df_max_date_yyyymmdd(df: Any) -> str | None:
+def _try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
     try:
         if df is None or getattr(df, "empty", True):
             return None

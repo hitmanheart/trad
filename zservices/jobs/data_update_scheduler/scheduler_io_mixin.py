@@ -13,7 +13,6 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +27,7 @@ SCHEDULER_JSON_SAFE_ENUM_EXCEPTIONS = (
 
 class DataUpdateSchedulerIOMixin:
     @staticmethod
-    def _json_safe(value: Any) -> Any:
+    def _json_safe(value: object) -> object:
         if value is None:
             return None
         if isinstance(value, (str, int, bool)):
@@ -53,7 +52,7 @@ class DataUpdateSchedulerIOMixin:
         return str(value)
 
     @staticmethod
-    def _write_json(path: Path, payload: Any) -> None:
+    def _write_json(path: Path, payload: object) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)

@@ -118,7 +118,7 @@ def build_plan_input_seat_state_snapshot(
     ledger_seats = seat_ledger.get("seats") if isinstance(seat_ledger.get("seats"), dict) else {}
     evidence = budget.get("evidence_source_summary") if isinstance(budget.get("evidence_source_summary"), dict) else {}
 
-    def _num(value: Any, default: float = 0.0) -> float:
+    def _num(value: object, default: float = 0.0) -> float:
         try:
             if value is None or value == "":
                 return float(default)

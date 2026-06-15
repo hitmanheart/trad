@@ -94,7 +94,7 @@ def _iso_to_ymd(value: str) -> str:
     return _normalize_iso(value).replace("-", "")
 
 
-def _safe_float(value: Any, default: float = float("nan")) -> float:
+def _safe_float(value: object, default: float = float("nan")) -> float:
     try:
         out = float(value)
     except (TypeError, ValueError):
@@ -1355,7 +1355,7 @@ def _build_report_quality_summary(
     }
 
 
-def build_structure_intent_refresh_summary(raw: Any) -> dict[str, Any]:
+def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {
             "status": "missing_structure_intent_report",

@@ -19,7 +19,7 @@ def find_completed_task_metadata(
     completed_tasks: dict[Any, Any],
     *,
     workflow_id: str,
-    task_type: Any,
+    task_type: object,
 ) -> dict[str, Any] | None:
     for completed_task in completed_tasks.values():
         if getattr(completed_task, "task_type", None) != task_type:

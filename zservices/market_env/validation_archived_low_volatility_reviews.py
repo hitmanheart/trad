@@ -19,7 +19,7 @@ LOW_VOL_SHADOW_RESEARCH_LAST_NAME = "market_env_low_volatility_shadow_candidate_
 LOW_VOL_SHADOW_RESEARCH_HISTORY_DIR_NAME = "market_env_low_volatility_shadow_candidate_research_history"
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None or pd.isna(value):
             return None
@@ -440,7 +440,7 @@ def _build_annual_failure_rootcause_review(
     }
 
 
-def _has_reason_code(value: Any, code: str) -> bool:
+def _has_reason_code(value: object, code: str) -> bool:
     if isinstance(value, list):
         return str(code) in {str(item) for item in value}
     return str(value or "") == str(code)

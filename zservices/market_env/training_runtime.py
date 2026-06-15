@@ -139,7 +139,7 @@ def _hash_dataframe_for_training(df: pd.DataFrame) -> str:
     return _hash_bytes(shape + b"|" + sample)
 
 
-def _finite_float(value: Any) -> float | None:
+def _finite_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -1516,7 +1516,7 @@ def build_market_env_shadow_validation_report(
     return payload
 
 
-def _coerce_optional_float(value: Any) -> float | None:
+def _coerce_optional_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

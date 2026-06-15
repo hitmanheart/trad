@@ -154,7 +154,7 @@ class ReplaySignalsStrategy:
         return list(self._signals_by_date.get(key, []))
 
 
-def compute_basic_metrics(results: Any) -> dict[str, Any]:
+def compute_basic_metrics(results: object) -> dict[str, Any]:
     """Compute a compact metric set for evidence reports (facts-only).
 
     Migration note:
@@ -230,7 +230,7 @@ def compute_basic_metrics(results: Any) -> dict[str, Any]:
     }
 
 
-def _extract_engine_facts_from_eval_result(v: Any) -> dict[str, Any]:
+def _extract_engine_facts_from_eval_result(v: object) -> dict[str, Any]:
     meta = getattr(v, "metadata", None)
     if not isinstance(meta, dict) or not meta:
         return {}
@@ -825,7 +825,7 @@ def generate_trade_gate_offline_compare_report(
             _write_compare_report_snapshot(history_key=str(window_end), run_id=str(run_id), payload=out)
         return out
 
-    def _raw_fields(res: Any) -> dict[str, Any]:
+    def _raw_fields(res: object) -> dict[str, Any]:
         ef = _extract_engine_facts_from_eval_result(res)
         return {
             "start_date": getattr(res, "start_date", None) or ef.get("start_date") or str(eval_start),

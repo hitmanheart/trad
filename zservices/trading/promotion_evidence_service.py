@@ -103,7 +103,7 @@ def _read_raw_snapshot_coverage_gate(*, path: Path) -> dict[str, Any]:
     }
 
 
-def _norm_day_yyyymmdd(value: Any) -> str:
+def _norm_day_yyyymmdd(value: object) -> str:
     s = str(value or "").strip()
     if not s:
         return ""
@@ -253,7 +253,7 @@ def _read_paper_equivalent_release_evidence_gate(
     }
 
 
-def _safe_float(x: Any) -> float | None:
+def _safe_float(x: object) -> float | None:
     try:
         if x is None:
             return None
@@ -262,7 +262,7 @@ def _safe_float(x: Any) -> float | None:
         return None
 
 
-def _safe_int(x: Any) -> int | None:
+def _safe_int(x: object) -> int | None:
     try:
         if x is None:
             return None
@@ -271,7 +271,7 @@ def _safe_int(x: Any) -> int | None:
         return None
 
 
-def _fmt_pct_short(value: Any) -> str:
+def _fmt_pct_short(value: object) -> str:
     try:
         if value is None:
             return "N/A"
@@ -607,7 +607,7 @@ def _build_stock_selection_adopt_priority_reference(
 def _build_registry_write_gate_summary_line(
     *,
     registry_write_gate: dict[str, Any] | None,
-    promotion_reason: Any,
+    promotion_reason: object,
 ) -> str | None:
     gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
     reason = str(gate.get("reason") or promotion_reason or "").strip()

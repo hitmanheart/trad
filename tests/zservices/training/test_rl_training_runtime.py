@@ -533,6 +533,35 @@ def test_build_eval_compare_summary_exposes_profitability_after_fee_from_estimat
     )
 
 
+def test_build_eval_compare_summary_keeps_ready_when_no_trade_eval_has_zero_costs() -> None:
+    out = _build_eval_compare_summary(
+        eval_metrics={
+            "profitability_mean": 0.0,
+            "risk_adjusted_return_mean": 0.0,
+            "max_drawdown_mean": 0.0,
+            "win_rate_mean": 0.0,
+            "trade_win_rate_mean": 0.0,
+            "cost_diagnostics": {
+                "status": "ready",
+                "executed": {
+                    "notional_total": 0.0,
+                },
+                "estimated_fees_abs": {
+                    "realistic_with_min_commission": 0.0,
+                },
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        quality_passed=False,
+        evidence_gate={"passed": True},
+    )
+
+    assert str(out.get("status") or "") == "ready"
+    assert out["turnover_cost_ratio"] == pytest.approx(0.0)
+    assert str(out.get("turnover_cost_ratio_source") or "") == "zero_notional_no_trade_cost_diagnostics"
+    assert "turnover_cost_ratio_missing_from_cost_diagnostics" not in list(out.get("errors") or [])
+
+
 def test_compute_compare_score_prefers_profitability_after_fee_when_available() -> None:
     weights = {
         "weights": {
@@ -2430,6 +2459,184 @@ def test_build_post_eval_gate_and_compare_payloads_propagates_trader_type_and_wi
     assert challenger_compare_summary["position_holding_days"] == {}
     assert challenger_compare_summary["trader_window_band_eval_summaries"] == {}
     assert "avg_monthly_return_20d" not in challenger_compare_summary
+
+
+def test_build_post_eval_gate_and_compare_payloads_band_summary_uses_after_fee_and_turnover_fallbacks() -> None:
+    (
+        _quality_passed,
+        _quality_reasons,
+        _quality_gate_payload,
+        _evidence_gate,
+        _member_snapshot_fallback_used,
+        _member_snapshot_earliest_anchor_used,
+        challenger_compare_summary,
+        _challenger_compare_score,
+    ) = _build_post_eval_gate_and_compare_payloads(
+        eval_metrics={
+            "profitability_mean": 0.11,
+            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.08},
+            "risk_adjusted_return_mean": 0.40,
+            "max_drawdown_mean": -0.10,
+            "win_rate_mean": 0.55,
+            "trade_win_rate_mean": 0.52,
+            "cost_diagnostics": {
+                "status": "ready",
+                "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.001},
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        recent_eval_metrics={
+            "profitability_mean": 0.05,
+            "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.03},
+            "risk_adjusted_return_mean": 0.28,
+            "max_drawdown_mean": -0.06,
+            "win_rate_mean": 0.57,
+            "trade_win_rate_mean": 0.53,
+            "cost_diagnostics": {
+                "status": "ready",
+                "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.001},
+            },
+            "action_diagnostics": {"status": "ready"},
+        },
+        trader_window_eval_metrics={
+            "window_18d": {
+                "label": "18d",
+                "window_days": 18,
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.06,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.04},
+                    "risk_adjusted_return_mean": 0.30,
+                    "max_drawdown_mean": -0.05,
+                    "win_rate_mean": 0.58,
+                    "trade_win_rate_mean": 0.54,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0011},
+                    },
+                },
+            },
+            "window_19d": {
+                "label": "19d",
+                "window_days": 19,
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.07,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.05},
+                    "risk_adjusted_return_mean": 0.31,
+                    "max_drawdown_mean": -0.06,
+                    "win_rate_mean": 0.57,
+                    "trade_win_rate_mean": 0.53,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0012},
+                    },
+                },
+            },
+            "window_20d": {
+                "label": "20d",
+                "window_days": 20,
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.08,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.06},
+                    "risk_adjusted_return_mean": 0.32,
+                    "max_drawdown_mean": -0.07,
+                    "win_rate_mean": 0.56,
+                    "trade_win_rate_mean": 0.52,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0013},
+                    },
+                },
+            },
+            "window_21d": {
+                "label": "21d",
+                "window_days": 21,
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.09,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.07},
+                    "risk_adjusted_return_mean": 0.33,
+                    "max_drawdown_mean": -0.08,
+                    "win_rate_mean": 0.55,
+                    "trade_win_rate_mean": 0.51,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0014},
+                    },
+                },
+            },
+            "window_22d": {
+                "label": "22d",
+                "window_days": 22,
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.10,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.08},
+                    "risk_adjusted_return_mean": 0.34,
+                    "max_drawdown_mean": -0.09,
+                    "win_rate_mean": 0.54,
+                    "trade_win_rate_mean": 0.50,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0015},
+                    },
+                },
+            },
+        },
+        trader_window_band_eval_metrics={
+            "band_20d": {
+                "label": "approx20d",
+                "window_days": 20,
+                "min_window_days": 18,
+                "max_window_days": 22,
+                "member_window_days": [18, 19, 20, 21, 22],
+                "metrics": {
+                    "status": "ready",
+                    "profitability_mean": 0.08,
+                    "profitability_after_fee_estimate": {"realistic_with_min_commission": 0.06},
+                    "risk_adjusted_return_mean": 0.32,
+                    "max_drawdown_mean": -0.07,
+                    "win_rate_mean": 0.56,
+                    "trade_win_rate_mean": 0.52,
+                    "cost_diagnostics": {
+                        "status": "ready",
+                        "estimated_fees_ratio_of_notional": {"realistic_with_min_commission": 0.0013},
+                    },
+                },
+            },
+        },
+        trader_type="stable",
+        meta={"trader_type": "stable"},
+        compare_cfg={
+            "weights": {
+                "profitability": 0.45,
+                "risk_adjusted_return": 0.25,
+                "max_drawdown": 0.15,
+                "win_rate": 0.10,
+                "trade_win_rate": 0.0,
+                "turnover_cost": 0.05,
+            },
+            "min_improvement_threshold": 0.006,
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        min_profitability=0.001,
+        min_win_rate=0.01,
+        curriculum_plan={
+            "long_cycle_window_days": 730,
+            "current_market_window_days": 120,
+        },
+    )
+
+    band_20d = challenger_compare_summary["trader_window_band_eval_summaries"]["band_20d"]
+    assert band_20d["profitability_after_fee"] == pytest.approx(0.06)
+    assert band_20d["turnover_cost_ratio"] == pytest.approx(0.0013)
+    assert (
+        band_20d["profitability_after_fee_source"]
+        == "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
+    )
 
 
 def test_build_post_eval_gate_and_compare_payloads_populates_rolling20_and_holding_days_from_episode_metrics() -> None:

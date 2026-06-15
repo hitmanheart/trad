@@ -95,18 +95,18 @@ _DISTRIBUTION_TRACK_LABELS: dict[str, str] = {
 }
 
 
-def _label_trader(trader: Any) -> str:
+def _label_trader(trader: object) -> str:
     key = str(trader or "").strip()
     return _TRADER_LABELS.get(key, key or "未知席位")
 
 
-def _clean_string_list(raw: Any) -> list[str]:
+def _clean_string_list(raw: object) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [str(item).strip() for item in raw if str(item).strip()]
 
 
-def _label_distribution_track(track_id: Any) -> str:
+def _label_distribution_track(track_id: object) -> str:
     key = str(track_id or "").strip().lower()
     return _DISTRIBUTION_TRACK_LABELS.get(key, key or "未知轨")
 

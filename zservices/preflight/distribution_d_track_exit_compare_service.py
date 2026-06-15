@@ -35,7 +35,7 @@ DEFAULT_HORIZON_DAYS = 5
 DEFAULT_ENTRY_DELAY_DAYS = 1
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

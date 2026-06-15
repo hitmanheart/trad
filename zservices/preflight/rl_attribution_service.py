@@ -41,11 +41,11 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _is_number(value: Any) -> bool:
+def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _normalize_score_status(value: Any) -> str:
+def _normalize_score_status(value: object) -> str:
     if not _is_number(value):
         return "missing"
     number = float(value)

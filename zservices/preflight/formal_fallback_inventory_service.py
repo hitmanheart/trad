@@ -806,7 +806,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_read_json(path: Path) -> Any:
+def _safe_read_json(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -881,7 +881,7 @@ def _append(evidence: dict[str, list[dict[str, Any]]], surface_id: str, row: dic
     evidence.setdefault(surface_id, []).append(row)
 
 
-def _count_nested_string(value: Any, needle: str) -> int:
+def _count_nested_string(value: object, needle: str) -> int:
     if isinstance(value, dict):
         return sum(_count_nested_string(v, needle) for v in value.values())
     if isinstance(value, list):

@@ -81,7 +81,7 @@ _FEATURE_NAMES_BY_PROFILE: dict[str, tuple[str, ...]] = {
 }
 
 
-def normalize_market_env_feature_profile(raw: Any) -> str:
+def normalize_market_env_feature_profile(raw: object) -> str:
     profile = str(raw or "").strip()
     if profile in _FEATURE_NAMES_BY_PROFILE:
         return profile
@@ -115,7 +115,7 @@ def infer_market_env_feature_profile(
     return None
 
 
-def _coerce_float(value: Any) -> float:
+def _coerce_float(value: object) -> float:
     try:
         if value is None or value == "":
             return 0.0

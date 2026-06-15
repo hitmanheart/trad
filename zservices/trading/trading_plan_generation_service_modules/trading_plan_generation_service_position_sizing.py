@@ -66,7 +66,7 @@ def _median(vals: list[float]) -> float | None:
     return float(xs[mid - 1] + xs[mid]) / 2.0
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None

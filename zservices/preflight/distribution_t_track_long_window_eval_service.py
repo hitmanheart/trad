@@ -59,7 +59,7 @@ _TRADER_STYLE_HORIZON_CONTRACTS: dict[str, dict[str, Any]] = {
 }
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

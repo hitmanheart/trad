@@ -15,7 +15,7 @@ MIN_BEHAVIOR_CONFIDENCE = 0.65
 MIN_BEHAVIOR_TOP2_MARGIN = 0.10
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value in {None, ""}:
             return None
@@ -27,7 +27,7 @@ def _safe_float(value: Any) -> float | None:
     return float(out)
 
 
-def _parse_probability_distribution(value: Any) -> dict[str, float]:
+def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
         try:

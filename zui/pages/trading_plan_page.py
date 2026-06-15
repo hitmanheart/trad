@@ -153,7 +153,7 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
     return {}
 
 
-def _lookup_stock_name_for_ui(symbol: Any, name_map: dict[str, str] | None) -> str:
+def _lookup_stock_name_for_ui(symbol: object, name_map: dict[str, str] | None) -> str:
     """Best-effort resolve stock Chinese name for read-only UI display."""
     code = str(symbol or "").strip()
     if not code or not name_map:
@@ -319,7 +319,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
     return _impl(market_env=market_env)
 
 
-def _format_ratio_metric(value: Any) -> str:
+def _format_ratio_metric(value: object) -> str:
     try:
         if value is None:
             return "N/A"
@@ -328,7 +328,7 @@ def _format_ratio_metric(value: Any) -> str:
         return "N/A"
 
 
-def _format_money_metric(value: Any) -> str:
+def _format_money_metric(value: object) -> str:
     try:
         if value is None:
             return "N/A"
@@ -337,7 +337,7 @@ def _format_money_metric(value: Any) -> str:
         return "N/A"
 
 
-def _format_cn_date_label(value: Any) -> str:
+def _format_cn_date_label(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
         return "N/A"
@@ -347,7 +347,7 @@ def _format_cn_date_label(value: Any) -> str:
         return raw
 
 
-def _humanize_plan_adoption_status(*, raw_target: Any, formal_target: Any) -> str:
+def _humanize_plan_adoption_status(*, raw_target: object, formal_target: object) -> str:
     raw_value = _to_float_or_none(raw_target)
     formal_value = _to_float_or_none(formal_target)
     if raw_value is None or raw_value <= 0.0:
@@ -361,7 +361,7 @@ def _humanize_plan_adoption_status(*, raw_target: Any, formal_target: Any) -> st
     return "已采纳并上调"
 
 
-def _first_present(*values: Any) -> Any:
+def _first_present(*values: object) -> object | None:
     for value in values:
         if value is not None and value != "":
             return value
@@ -679,7 +679,7 @@ def _build_distribution_t_track_formal_pre_review_readout(
     }
 
 
-def _humanize_distribution_usage_boundary(boundary: Any) -> str:
+def _humanize_distribution_usage_boundary(boundary: object) -> str:
     key = str(boundary or "").strip().lower()
     mapping = {
         "research_only": "只做研究对照（research_only）",
@@ -689,7 +689,7 @@ def _humanize_distribution_usage_boundary(boundary: Any) -> str:
     return mapping.get(key, str(boundary or "未知"))
 
 
-def _humanize_raw_layer_account_mode(account_mode: Any) -> str:
+def _humanize_raw_layer_account_mode(account_mode: object) -> str:
     key = str(account_mode or "").strip().lower()
     if key == "shared_virtual_account_same_total_asset":
         return "共享100000对照视角"
@@ -705,7 +705,7 @@ def _format_file_mtime_text(path: Path) -> str:
         return "更新时间缺失"
 
 
-def _humanize_plan_action(action: Any) -> str:
+def _humanize_plan_action(action: object) -> str:
     text = str(action or "").strip().upper()
     mapping = {
         "CLEAR": "清仓",
@@ -720,7 +720,7 @@ def _humanize_plan_action(action: Any) -> str:
     return mapping.get(text, text or "待定")
 
 
-def _humanize_market_environment_label(value: Any, *, status: Any = None) -> str:
+def _humanize_market_environment_label(value: object, *, status: object = None) -> str:
     text = str(value or "").strip()
     status_text = str(status or "").strip().lower()
     if text and text != "未知":
@@ -730,7 +730,7 @@ def _humanize_market_environment_label(value: Any, *, status: Any = None) -> str
     return "未知"
 
 
-def _humanize_breadth_signal(value: Any) -> str:
+def _humanize_breadth_signal(value: object) -> str:
     key = str(value or "").strip().upper()
     mapping = {
         "GREEN": "GREEN（3个来源一致偏强）",
@@ -740,7 +740,7 @@ def _humanize_breadth_signal(value: Any) -> str:
     return mapping.get(key, str(value or "N/A"))
 
 
-def _humanize_sector_resonance(value: Any) -> str:
+def _humanize_sector_resonance(value: object) -> str:
     try:
         score = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -754,25 +754,25 @@ def _humanize_sector_resonance(value: Any) -> str:
     return f"{score:.2f}（{note}）"
 
 
-def _humanize_sector_state_code(value: Any) -> str:
+def _humanize_sector_state_code(value: object) -> str:
     key = str(value or "").strip().lower()
     if key == "retired":
         return "retired（旧状态码已退役，不再作为主读法）"
     return str(value or "N/A")
 
 
-def _display_text_or_dash(value: Any) -> str:
+def _display_text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text if text else "-"
 
 
-def _humanize_yes_no(value: Any) -> str:
+def _humanize_yes_no(value: object) -> str:
     if value is None:
         return "-"
     return "是" if bool(value) else "否"
 
 
-def _humanize_common_status(value: Any) -> str:
+def _humanize_common_status(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
         "ok": "正常",
@@ -789,7 +789,7 @@ def _humanize_common_status(value: Any) -> str:
     return mapping.get(key, _display_text_or_dash(value))
 
 
-def _humanize_trade_gate_decision(value: Any) -> str:
+def _humanize_trade_gate_decision(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
         "allow": "允许交易",
@@ -802,7 +802,7 @@ def _humanize_trade_gate_decision(value: Any) -> str:
     return mapping.get(key, _display_text_or_dash(value))
 
 
-def _humanize_t_track_review_status(value: Any) -> str:
+def _humanize_t_track_review_status(value: object) -> str:
     key = str(value or "").strip().lower()
     mapping = {
         "ready_for_manual_formal_candidate_review": "可放开手动候选入口",
@@ -957,7 +957,7 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
     return rows
 
 
-def _to_float_or_none(value: Any) -> float | None:
+def _to_float_or_none(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -1668,7 +1668,7 @@ def _humanize_override_reason_counts(
     return _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
 
 
-def _humanize_trader_label(value: Any) -> str:
+def _humanize_trader_label(value: object) -> str:
     return _call_trading_plan_evidence_renderer("_label_trader", value)
 
 

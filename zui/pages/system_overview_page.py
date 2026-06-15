@@ -117,19 +117,19 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _status_text(value: Any) -> str:
+def _status_text(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "暂缺"
     return _STATUS_LABELS.get(text.lower(), text)
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 
 
-def _yes_no_text(value: Any) -> str:
+def _yes_no_text(value: object) -> str:
     if isinstance(value, bool):
         return "是" if value else "否"
     text = str(value or "").strip().lower()
@@ -899,12 +899,12 @@ def _extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
     return max(values) if values else "-"
 
 
-def _normalize_utc_text(value: Any) -> str:
+def _normalize_utc_text(value: object) -> str:
     raw = str(value or "").strip()
     return raw if raw else "-"
 
 
-def _format_eta_compact(seconds: Any) -> str:
+def _format_eta_compact(seconds: object) -> str:
     try:
         if seconds is None:
             return "-"
@@ -918,7 +918,7 @@ def _format_eta_compact(seconds: Any) -> str:
     return f"{minutes}m"
 
 
-def _format_progress_pct(value: Any) -> str:
+def _format_progress_pct(value: object) -> str:
     try:
         if value is None:
             return "-"
@@ -927,7 +927,7 @@ def _format_progress_pct(value: Any) -> str:
         return "-"
 
 
-def _estimate_started_at_from_finish(*, finished_at_utc: Any, wall_seconds: Any) -> str:
+def _estimate_started_at_from_finish(*, finished_at_utc: object, wall_seconds: object) -> str:
     raw_finished = str(finished_at_utc or "").strip()
     if not raw_finished:
         return "-"
@@ -939,7 +939,7 @@ def _estimate_started_at_from_finish(*, finished_at_utc: Any, wall_seconds: Any)
         return "-"
 
 
-def _load_manifest_summary(manifest_path: Any) -> dict[str, Any]:
+def _load_manifest_summary(manifest_path: object) -> dict[str, Any]:
     raw = str(manifest_path or "").strip()
     if not raw:
         return {}
@@ -991,7 +991,7 @@ def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[st
     }
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -1000,7 +1000,7 @@ def _coerce_float(value: Any) -> float | None:
         return None
 
 
-def _format_metric_float(value: Any, *, digits: int = 6) -> str:
+def _format_metric_float(value: object, *, digits: int = 6) -> str:
     coerced = _coerce_float(value)
     if coerced is None:
         return "-"

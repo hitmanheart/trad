@@ -32,15 +32,15 @@ DEFAULT_HISTORY_KEEP = 30
 _EXPECTED_FIRST_PASS_TRADERS = ("stable", "trend")
 
 
-def _safe_dict(value: Any) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _safe_list(value: Any) -> list[Any]:
+def _safe_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
@@ -73,7 +73,7 @@ def _resolve_payload(
     return _safe_dict(payload), str(path or "")
 
 
-def _coerce_int(value: Any) -> int | None:
+def _coerce_int(value: object) -> int | None:
     try:
         if value is None or value == "":
             return None
@@ -204,11 +204,11 @@ def _resolve_completed_run_payload(
     return merged_payload, "|".join(merged_paths)
 
 
-def _normalize_path(path: Any) -> str:
+def _normalize_path(path: object) -> str:
     return str(path or "").strip().replace("\\", "/")
 
 
-def _path_under_root(path: Any, root: Path) -> bool:
+def _path_under_root(path: object, root: Path) -> bool:
     normalized_path = _normalize_path(path)
     normalized_root = _normalize_path(root.as_posix()).rstrip("/")
     if not normalized_path or not normalized_root:

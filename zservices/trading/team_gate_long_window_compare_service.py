@@ -689,7 +689,7 @@ def _mk_plan_inputs_for_snapshot(
     return out
 
 
-def _to_float(value: Any, default: float = 0.0) -> float:
+def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)
@@ -1631,7 +1631,7 @@ def _signals_by_symbol(signals: list[Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _float_or_none(value: Any) -> float | None:
+def _float_or_none(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
@@ -1967,7 +1967,7 @@ def _build_insufficient_trade_evidence_summary(
     started: str,
     trading_days: list[str],
     inputs_payload: dict[str, Any],
-    full_research_profile: Any,
+    full_research_profile: object,
     last_offline_last: Path | None,
     last_policy_last: Path | None,
     replay_res: dict[str, Any],
@@ -2043,7 +2043,7 @@ def _build_invalid_policy_evidence_summary(
     started: str,
     trading_days: list[str],
     inputs_payload: dict[str, Any],
-    full_research_profile: Any,
+    full_research_profile: object,
     last_offline_last: Path | None,
     last_policy_last: Path | None,
     replay_res: dict[str, Any],

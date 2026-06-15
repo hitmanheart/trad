@@ -180,7 +180,7 @@ def _build_paper_diagnostics_summary(paper_payload: dict[str, Any]) -> dict[str,
     }
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
             return float(default)

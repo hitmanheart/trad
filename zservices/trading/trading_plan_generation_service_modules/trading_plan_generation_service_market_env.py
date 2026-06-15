@@ -40,7 +40,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
         return None
 
 
-def _norm_path(value: Any) -> str | None:
+def _norm_path(value: object) -> str | None:
     s = str(value or "").strip()
     return s.replace("\\", "/") if s else None
 
@@ -74,7 +74,7 @@ def _load_market_env_plan_metadata(*, market_env_evidence: dict[str, Any] | None
     }
 
 
-def _parse_probability_distribution(value: Any) -> dict[str, float]:
+def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
         try:

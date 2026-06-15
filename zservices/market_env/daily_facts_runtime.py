@@ -274,7 +274,7 @@ def _build_market_env_default_semantic_row() -> dict[str, Any]:
     }
 
 
-def _serialize_market_env_probability_distribution(probability_distribution: Any) -> str:
+def _serialize_market_env_probability_distribution(probability_distribution: object) -> str:
     if not isinstance(probability_distribution, dict):
         return "{}"
     normalized: dict[str, float] = {}

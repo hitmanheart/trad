@@ -50,14 +50,14 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _status_text(value: Any) -> str:
+def _status_text(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "暂缺"
     return _STATUS_LABELS.get(text.lower(), text)
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 

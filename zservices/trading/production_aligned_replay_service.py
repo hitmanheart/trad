@@ -632,7 +632,7 @@ def _resolve_account_snapshot_history_dir(*, account_snapshot_root: Path | None 
     return RUNTIME_DIR / "accounting" / "account_snapshot_history"
 
 
-def _to_float(value: Any, default: float = 0.0) -> float:
+def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)

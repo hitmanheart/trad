@@ -5717,19 +5717,27 @@ def run_scheduled_trader_rl_training_job(
                 for item in member_payloads
                 if isinstance(item.get("metrics"), dict)
             ]
+            member_summaries = [
+                _build_eval_summary_payload(
+                    eval_metrics=dict(metrics),
+                    window_days=int(payload.get("window_days") or 0),
+                    label=str(payload.get("label") or ""),
+                )
+                for payload, metrics in zip(member_payloads, member_metrics)
+            ]
             aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
             for metric_key in numeric_metric_keys:
                 values = [
-                    float(metrics.get(metric_key))
-                    for metrics in member_metrics
-                    if isinstance(metrics.get(metric_key), (int, float))
+                    float(summary.get(metric_key))
+                    for summary in member_summaries
+                    if isinstance(summary.get(metric_key), (int, float))
                 ]
                 if values:
                     aggregated_metrics[metric_key] = float(sum(values) / float(len(values)))
             profitability_sources = [
-                str(metrics.get("profitability_after_fee_source") or "").strip()
-                for metrics in member_metrics
-                if str(metrics.get("profitability_after_fee_source") or "").strip()
+                str(summary.get("profitability_after_fee_source") or "").strip()
+                for summary in member_summaries
+                if str(summary.get("profitability_after_fee_source") or "").strip()
             ]
             if profitability_sources:
                 aggregated_metrics["profitability_after_fee_source"] = (

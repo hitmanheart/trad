@@ -33,7 +33,7 @@ def utc_now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def normalize_iso_date(value: Any) -> str:
+def normalize_iso_date(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return ""

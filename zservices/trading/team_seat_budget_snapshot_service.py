@@ -76,7 +76,7 @@ def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
     return dict(raw) if isinstance(raw, dict) else None
 
 
-def _to_float(value: Any, default: float = 0.0) -> float:
+def _to_float(value: object, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)

@@ -54,14 +54,14 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _normalize_iso_date(value: Any) -> str:
+def _normalize_iso_date(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
     return text.split(" ")[0].split("T")[0]
 
 
-def _normalize_score_100(value: Any) -> float | None:
+def _normalize_score_100(value: object) -> float | None:
     try:
         score = float(value)
     except (TypeError, ValueError, OverflowError):

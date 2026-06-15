@@ -218,7 +218,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
         return None
 
 
-def _norm_path(value: Any) -> str | None:
+def _norm_path(value: object) -> str | None:
     s = str(value or "").strip()
     return s.replace("\\", "/") if s else None
 
@@ -640,7 +640,7 @@ def _candidate_held_action_from_local_intent(intent: str) -> str:
     return ""
 
 
-def _try_float01(value: Any) -> float | None:
+def _try_float01(value: object) -> float | None:
     try:
         return max(0.0, min(1.0, float(value)))
     except (TypeError, ValueError, OverflowError):
@@ -1011,14 +1011,14 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
     return attached_rows, summary
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
-def _positive_min(*values: Any) -> float:
+def _positive_min(*values: object) -> float:
     parsed = [float(v) for v in values if _safe_float(v, 0.0) > 0.0]
     return float(min(parsed)) if parsed else 0.0
 

@@ -132,7 +132,7 @@ def _daily_counts(path: Path) -> dict[str, Any]:
     }
 
 
-def _normalize_direction(value: Any) -> str:
+def _normalize_direction(value: object) -> str:
     raw = str(value or "").strip().lower()
     if raw in {"up", "upward", "trend_up", "bull_market"}:
         return "up"

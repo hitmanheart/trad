@@ -440,7 +440,7 @@ def _read_json_file(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _round_float(value: Any, digits: int = 4) -> float:
+def _round_float(value: object, digits: int = 4) -> float:
     try:
         return round(float(value), digits)
     except (TypeError, ValueError, OverflowError):
@@ -712,7 +712,7 @@ def _build_missing_date_bounds() -> dict[str, Any]:
     return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
 
 
-def _build_date_bounds(raw_dates: Any) -> dict[str, Any]:
+def _build_date_bounds(raw_dates: object) -> dict[str, Any]:
     dates: list[str] = []
     for raw in raw_dates:
         text = str(raw or "").strip()
@@ -838,7 +838,7 @@ def _is_rl_mainline_signal_minimal(row: dict[str, Any] | None) -> bool:
     return isinstance(payload.get("rl_signature_summary"), dict)
 
 
-def _fmt_pct_text_or_unknown(value: Any) -> str:
+def _fmt_pct_text_or_unknown(value: object) -> str:
     try:
         if value is None or value == "":
             return "未知"
@@ -847,7 +847,7 @@ def _fmt_pct_text_or_unknown(value: Any) -> str:
         return str(value or "未知")
 
 
-def _humanize_budget_block_reason_minimal(reason: Any) -> str:
+def _humanize_budget_block_reason_minimal(reason: object) -> str:
     raw = str(reason or "").strip()
     if not raw:
         return "未记录"

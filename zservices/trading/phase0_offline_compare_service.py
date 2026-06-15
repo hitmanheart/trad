@@ -75,7 +75,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -320,7 +320,7 @@ def _resolve_side_config(
     }
 
 
-def _delta(a: Any, b: Any) -> float | None:
+def _delta(a: object, b: object) -> float | None:
     try:
         if a is None or b is None:
             return None

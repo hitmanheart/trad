@@ -45,7 +45,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_float(x: Any) -> float | None:
+def _safe_float(x: object) -> float | None:
     try:
         if x is None:
             return None
@@ -54,7 +54,7 @@ def _safe_float(x: Any) -> float | None:
         return None
 
 
-def _safe_int(x: Any) -> int | None:
+def _safe_int(x: object) -> int | None:
     try:
         if x is None:
             return None

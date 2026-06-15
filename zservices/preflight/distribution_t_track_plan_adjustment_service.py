@@ -58,7 +58,7 @@ _ADJUSTMENT_USAGE_BOUNDARIES = {"research_only", "formal_candidate", "formal_act
 DistributionAdjustmentUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
 
 
-def _coerce_float(value: Any, *, default: float = 0.0) -> float:
+def _coerce_float(value: object, *, default: float = 0.0) -> float:
     try:
         if value is None or value == "":
             return float(default)

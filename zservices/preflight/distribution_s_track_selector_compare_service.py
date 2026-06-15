@@ -42,7 +42,7 @@ _RISK_WEIGHT_BY_LEVEL = {
 _DEFAULT_RISK_WEIGHT = 1.0
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

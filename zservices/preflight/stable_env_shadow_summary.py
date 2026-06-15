@@ -12,7 +12,7 @@ from typing import Any
 SCHEMA_VERSION = "stable_env_shadow_summary_v1"
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None

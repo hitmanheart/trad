@@ -28,7 +28,7 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 )
 
 
-def _as_yyyymmdd(v: Any) -> str:
+def _as_yyyymmdd(v: object) -> str:
     """Best-effort: normalize date-like value into YYYYMMDD (facts-only helper)."""
     try:
         s = str(v or "").strip()
@@ -156,7 +156,7 @@ def _load_trader_weights_from_offline_eval(
         mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "off") or "off").lower().strip()
         mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
 
-        def _parse_ymd(s: Any) -> date | None:
+        def _parse_ymd(s: object) -> date | None:
             try:
                 ss = str(s or "").strip()
                 if not ss:
@@ -165,7 +165,7 @@ def _load_trader_weights_from_offline_eval(
             except ValueError:
                 return None
 
-        def _parse_iso_dt(s: Any) -> datetime | None:
+        def _parse_iso_dt(s: object) -> datetime | None:
             try:
                 ss = str(s or "").strip()
                 if not ss:
@@ -606,7 +606,7 @@ def _load_trader_weights_from_offline_eval(
     out_diag["horizons_to_try"] = list(horizons_to_try)
     out_diag["horizon_weights"] = dict(horizon_weights)
 
-    def _safe_metric(d: Any, key: str) -> float | None:
+    def _safe_metric(d: object, key: str) -> float | None:
         if not isinstance(d, dict):
             return None
         try:

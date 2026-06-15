@@ -67,7 +67,7 @@ def _build_empty_learned_fields_summary() -> dict[str, Any]:
     }
 
 
-def _clamp01(value: Any) -> float:
+def _clamp01(value: object) -> float:
     try:
         return float(max(0.0, min(1.0, float(value or 0.0))))
     except READONLY_RL_SERVING_PLAN_EXCEPTIONS:

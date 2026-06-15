@@ -207,7 +207,7 @@ def _load_stock_name_map_for_ui() -> dict[str, str]:
     return {}
 
 
-def _format_money(value: Any) -> str:
+def _format_money(value: object) -> str:
     try:
         number = float(value or 0)
     except (TypeError, ValueError, OverflowError):
@@ -215,7 +215,7 @@ def _format_money(value: Any) -> str:
     return f"{number:,.2f}"
 
 
-def _format_pct(value: Any) -> str:
+def _format_pct(value: object) -> str:
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -223,7 +223,7 @@ def _format_pct(value: Any) -> str:
     return f"{number * 100:.1f}%"
 
 
-def _humanize_plan_status(status: Any) -> str:
+def _humanize_plan_status(status: object) -> str:
     mapping = {
         "ready": "已生成可读计划",
         "success": "已生成可读计划",
@@ -237,7 +237,7 @@ def _humanize_plan_status(status: Any) -> str:
     return mapping.get(text, text or "未知")
 
 
-def _humanize_runtime_status(status: Any) -> str:
+def _humanize_runtime_status(status: object) -> str:
     mapping = {
         "ok": "正常",
         "ready": "已就绪",
@@ -260,7 +260,7 @@ def _humanize_runtime_status(status: Any) -> str:
     return mapping.get(text, text or "未知")
 
 
-def _humanize_team_scope(scope: Any) -> str:
+def _humanize_team_scope(scope: object) -> str:
     mapping = {
         "default_team": "默认团队计划",
         "default": "默认团队计划",
@@ -271,7 +271,7 @@ def _humanize_team_scope(scope: Any) -> str:
     return mapping.get(text, text or "-")
 
 
-def _humanize_weights_source_mode(mode: Any) -> str:
+def _humanize_weights_source_mode(mode: object) -> str:
     mapping = {
         "offline_eval_applied": "离线评估权重已接入",
         "market_env_policy": "市场环境权重策略",
@@ -283,7 +283,7 @@ def _humanize_weights_source_mode(mode: Any) -> str:
     return mapping.get(text, text or "-")
 
 
-def _humanize_market_env_mode(mode: Any) -> str:
+def _humanize_market_env_mode(mode: object) -> str:
     mapping = {
         "apply": "正式应用",
         "shadow": "只记诊断，不改计划",

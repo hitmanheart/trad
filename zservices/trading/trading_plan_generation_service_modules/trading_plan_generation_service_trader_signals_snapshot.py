@@ -82,7 +82,7 @@ def _build_effective_selection_scores(
     }
 
 
-def _increment_counter(bucket: dict[str, int], key: Any) -> None:
+def _increment_counter(bucket: dict[str, int], key: object) -> None:
     try:
         k = str(key or "").strip()
     except (TypeError, ValueError):
@@ -240,7 +240,7 @@ def _select_dominant_counter_key(bucket: dict[str, int] | None) -> str | None:
     return ordered[0][0] if ordered else None
 
 
-def _try_float_or_none(v: Any) -> float | None:
+def _try_float_or_none(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -249,7 +249,7 @@ def _try_float_or_none(v: Any) -> float | None:
         return None
 
 
-def _clamp01_or_none(v: Any) -> float | None:
+def _clamp01_or_none(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -258,7 +258,7 @@ def _clamp01_or_none(v: Any) -> float | None:
         return None
 
 
-def _try_str_or_none(v: Any) -> str | None:
+def _try_str_or_none(v: object) -> str | None:
     try:
         s = str(v or "").strip()
     except (TypeError, ValueError):
@@ -266,7 +266,7 @@ def _try_str_or_none(v: Any) -> str | None:
     return s if s else None
 
 
-def _normalize_optimization_lane(raw: Any) -> str:
+def _normalize_optimization_lane(raw: object) -> str:
     lane = str(raw or "").strip().lower()
     if lane in _OPTIMIZATION_LANE_LABELS:
         return lane
@@ -275,10 +275,10 @@ def _normalize_optimization_lane(raw: Any) -> str:
 
 def _build_optimization_summary_line(
     *,
-    lane: Any,
-    pack_id: Any,
-    compare_baseline_run_id: Any,
-    compare_baseline_artifact_id: Any,
+    lane: object,
+    pack_id: object,
+    compare_baseline_run_id: object,
+    compare_baseline_artifact_id: object,
 ) -> str | None:
     lane0 = _normalize_optimization_lane(lane)
     pack0 = _try_str_or_none(pack_id)
@@ -333,7 +333,7 @@ def _summarize_bucket_action_usage(bucket_usage: dict[str, Any] | None) -> dict[
     }
 
 
-def _normalize_bucket_values(raw: Any) -> list[float]:
+def _normalize_bucket_values(raw: object) -> list[float]:
     values = raw if isinstance(raw, (list, tuple)) else []
     out: list[float] = []
     for item in values:

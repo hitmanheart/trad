@@ -81,7 +81,29 @@ def _build_eval_compare_summary(
     try:
         fee_ratio_value = fee_ratio.get("realistic_with_min_commission") if isinstance(fee_ratio, dict) else None
         if fee_ratio_value is None:
-            errors.append("turnover_cost_ratio_missing_from_cost_diagnostics")
+            executed = cost_diag.get("executed") if isinstance(cost_diag.get("executed"), dict) else {}
+            notional_total = executed.get("notional_total") if isinstance(executed, dict) else None
+            estimated_fees_abs = (
+                cost_diag.get("estimated_fees_abs")
+                if isinstance(cost_diag.get("estimated_fees_abs"), dict)
+                else {}
+            )
+            estimated_fees_realistic = (
+                estimated_fees_abs.get("realistic_with_min_commission")
+                if isinstance(estimated_fees_abs, dict)
+                else None
+            )
+            if (
+                isinstance(notional_total, (int, float))
+                and float(notional_total) == 0.0
+                and isinstance(estimated_fees_realistic, (int, float))
+                and float(estimated_fees_realistic) == 0.0
+            ):
+                turnover_cost_ratio = 0.0
+                turnover_cost_ratio_source = "zero_notional_no_trade_cost_diagnostics"
+                notes.append("turnover_cost_ratio_zero_for_no_trade_eval")
+            else:
+                errors.append("turnover_cost_ratio_missing_from_cost_diagnostics")
         else:
             turnover_cost_ratio = float(fee_ratio_value)
             turnover_cost_ratio_source = (

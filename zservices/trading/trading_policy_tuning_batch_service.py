@@ -53,7 +53,7 @@ def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _try_float(x: Any) -> float | None:
+def _try_float(x: object) -> float | None:
     try:
         if x is None:
             return None

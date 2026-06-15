@@ -21,7 +21,7 @@ _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -154,13 +154,13 @@ def _build_executable_orders_summary(diag: dict[str, Any]) -> dict[str, Any]:
     status = str(diag.get("status") or "")
     reason = str(diag.get("reason") or "")
 
-    def _as_int(v: Any) -> int:
+    def _as_int(v: object) -> int:
         try:
             return int(v or 0)
         except (TypeError, ValueError, OverflowError):
             return 0
 
-    def _as_float(v: Any) -> float | None:
+    def _as_float(v: object) -> float | None:
         try:
             if v is None:
                 return None

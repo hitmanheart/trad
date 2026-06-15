@@ -11,7 +11,7 @@ from typing import Any
 ACCOUNT_POSITIONS_SCHEMA_VERSION = "account_positions_v1"
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):

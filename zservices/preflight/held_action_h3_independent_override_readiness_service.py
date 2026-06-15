@@ -113,15 +113,15 @@ def _load_shadow_manifest(*, input_root: Path, training_summary: dict[str, Any])
     return (manifest if isinstance(manifest, dict) else {}, manifest_path.as_posix() if manifest_path is not None else "")
 
 
-def _dict_str_map(raw: Any) -> dict[str, Any]:
+def _dict_str_map(raw: object) -> dict[str, Any]:
     return {str(key): value for key, value in raw.items()} if isinstance(raw, dict) else {}
 
 
-def _list_str(raw: Any) -> list[str]:
+def _list_str(raw: object) -> list[str]:
     return [str(item) for item in list(raw or []) if str(item).strip()]
 
 
-def _json_equal(left: Any, right: Any) -> bool:
+def _json_equal(left: object, right: object) -> bool:
     return json.dumps(left, ensure_ascii=False, sort_keys=True, default=str) == json.dumps(
         right, ensure_ascii=False, sort_keys=True, default=str
     )
@@ -136,7 +136,7 @@ def _extract_plan_signals(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for row in list(raw or []) if isinstance(row, dict)]
 
 
-def _extract_plan_field(plan: dict[str, Any], field: str) -> Any:
+def _extract_plan_field(plan: dict[str, Any], field: str) -> object:
     if field in plan:
         return plan.get(field)
     trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}

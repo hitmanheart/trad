@@ -6,7 +6,7 @@
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from share.interfaces import (
     CacheScope,
@@ -17,6 +17,26 @@ from share.interfaces import (
 )
 
 
+class _ValidationCacheBackend(Protocol):
+    def cache_file_validation_result(
+        self,
+        *,
+        file_path: str,
+        data_type: str,
+        rules: list[str],
+        result: object,
+        ttl: int | None,
+    ) -> bool: ...
+
+    def get_cached_file_validation_result(
+        self,
+        *,
+        file_path: str,
+        data_type: str,
+        rules: list[str],
+    ) -> object | None: ...
+
+
 class ValidationCacheManagerImpl(IValidationCacheManager):
     """验证缓存管理器实现类
 
@@ -24,7 +44,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
     内部委托给zinfra.persistence.ValidationCacheManager进行具体实现。
     """
 
-    def __init__(self, validation_cache_manager=None):
+    def __init__(self, validation_cache_manager: _ValidationCacheBackend | None = None):
         """初始化验证缓存管理器实现
 
         Args:
@@ -46,7 +66,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
     def cache_validation_result(
         self,
         validation_id: str,
-        result: Any,
+        result: object,
         ttl: int | None = None,
         scope: CacheScope = CacheScope.SESSION,
         tags: list[str] | None = None,

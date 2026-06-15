@@ -308,7 +308,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     ok = [x for x in items if isinstance(x, dict) and x.get("status") in ("ok", "skipped")]
     err = [x for x in items if isinstance(x, dict) and x.get("status") == "error"]
 
-    def _f(x: Any) -> float | None:
+    def _f(x: object) -> float | None:
         try:
             if x is None:
                 return None
@@ -578,7 +578,7 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
             by_trader[tr][str(hz)] = _get_metrics(blk)
 
     # 简单数值化 reason：用 60 日窗口的 trade_count / avg_cash_ratio / avg_sum_target_position 看"激进/保守"。
-    def _as_f(x: Any) -> float | None:
+    def _as_f(x: object) -> float | None:
         try:
             if x is None:
                 return None

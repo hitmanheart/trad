@@ -177,7 +177,7 @@ _CLOUD_STATUS_LABELS: dict[str, str] = {
 }
 
 
-def _format_status_value(key: str, value: Any) -> str:
+def _format_status_value(key: str, value: object) -> str:
     if value is None:
         return "-"
     if isinstance(value, bool):
@@ -198,21 +198,21 @@ def _format_status_value(key: str, value: Any) -> str:
     return text
 
 
-def _humanize_cloud_status(value: Any) -> str:
+def _humanize_cloud_status(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "-"
     return _CLOUD_STATUS_LABELS.get(text, text)
 
 
-def _humanize_provider_kind(value: Any) -> str:
+def _humanize_provider_kind(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "-"
     return _PROFILE_KIND_LABELS.get(text, text)
 
 
-def _humanize_api_key_source(value: Any) -> str:
+def _humanize_api_key_source(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "-"
@@ -294,7 +294,7 @@ def _build_auto_send_help_text() -> str:
     )
 
 
-def _parse_time_like(value: Any) -> datetime | None:
+def _parse_time_like(value: object) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -309,7 +309,7 @@ def _parse_time_like(value: Any) -> datetime | None:
         return None
 
 
-def _format_time_like(value: Any) -> str:
+def _format_time_like(value: object) -> str:
     parsed = _parse_time_like(value)
     if parsed is not None:
         return parsed.strftime("%Y-%m-%d %H:%M") if parsed.hour or parsed.minute or parsed.second else parsed.strftime("%Y-%m-%d")

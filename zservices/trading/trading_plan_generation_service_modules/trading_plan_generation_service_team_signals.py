@@ -630,13 +630,13 @@ def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | 
     if not isinstance(selected, dict) or not selected:
         return ""
 
-    def _fmt_pct(value: Any) -> str:
+    def _fmt_pct(value: object) -> str:
         try:
             return f"{float(value) * 100.0:.1f}%"
         except (TypeError, ValueError, OverflowError):
             return "N/A"
 
-    def _label_action(action: Any, *, baseline_target: Any, experiment_target: Any) -> str:
+    def _label_action(action: object, *, baseline_target: object, experiment_target: object) -> str:
         key = str(action or "").strip().lower()
         try:
             baseline_value = float(baseline_target or 0.0)

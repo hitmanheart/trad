@@ -125,7 +125,7 @@ def _build_view_plan_from_raw_plan(
     }
 
 
-def _to_float(value: Any) -> float | None:
+def _to_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -156,11 +156,11 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
         "explorer": "探索席位",
     }
 
-    def _label_trader(value: Any) -> str:
+    def _label_trader(value: object) -> str:
         key = str(value or "").strip()
         return trader_label_map.get(key, key or "unknown")
 
-    def _humanize_override_reason(value: Any) -> str:
+    def _humanize_override_reason(value: object) -> str:
         reason = str(value or "").strip()
         if not reason:
             return ""

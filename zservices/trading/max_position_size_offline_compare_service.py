@@ -522,7 +522,7 @@ def _extract_metrics(rep: dict[str, Any], *, trader_key: str) -> dict[str, Any]:
     }
 
 
-def _delta(a: Any, b: Any) -> float | None:
+def _delta(a: object, b: object) -> float | None:
     try:
         if a is None or b is None:
             return None
@@ -712,7 +712,7 @@ def _load_or_build_offline_eval_report(
     return payload
 
 
-def _normalize_plan_generation_workers(value: Any) -> int:
+def _normalize_plan_generation_workers(value: object) -> int:
     try:
         return max(1, min(8, int(value)))
     except (TypeError, ValueError, OverflowError):
@@ -768,13 +768,13 @@ def _maybe_resume_skip(*, window_end: str, fp_sha12: str, fp_obj: dict[str, Any]
     else:
         inp = prev.get("inputs") if isinstance(prev.get("inputs"), dict) else {}
 
-        def _norm_path(x: Any) -> str:
+        def _norm_path(x: object) -> str:
             return str(x or "").strip().replace("\\", "/")
 
-        def _norm_str(x: Any) -> str:
+        def _norm_str(x: object) -> str:
             return str(x or "").strip()
 
-        def _norm_f(x: Any) -> float:
+        def _norm_f(x: object) -> float:
             try:
                 return float(x)
             except (TypeError, ValueError, OverflowError):

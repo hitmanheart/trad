@@ -8,7 +8,7 @@ performance data retrieval, fitness trend analysis, and data refresh management.
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -23,6 +23,26 @@ from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 
 
+class _EvolutionMonitor(Protocol):
+    current_generation: int
+    performance_archive: dict[object, object]
+
+    def get_kpi_report(self) -> pd.DataFrame: ...
+
+    def get_evolution_summary(self, time_range: EvolutionTimeRange | None = None) -> dict[str, Any]: ...
+
+    def get_fitness_trend(
+        self,
+        *,
+        trader_types: list[TraderType] | None = None,
+        generations: int,
+    ) -> pd.DataFrame: ...
+
+
+class _RefreshManager(Protocol):
+    def trigger_refresh(self, refresh_type: RefreshTrigger) -> bool: ...
+
+
 class EvolutionDataAdapter:
     """Adapter for evolution data operations.
 
@@ -32,8 +52,8 @@ class EvolutionDataAdapter:
 
     def __init__(
         self,
-        evolution_monitor: Any,
-        refresh_manager: Any | None = None,
+        evolution_monitor: _EvolutionMonitor,
+        refresh_manager: _RefreshManager | None = None,
         cache_ttl_seconds: int = 300,
     ):
         """Initialize the evolution data adapter.
@@ -132,7 +152,7 @@ class EvolutionDataAdapter:
                 last_update=summary.get("last_update", datetime.now()),
                 metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
             )
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
+        except Exception as e:
             self.logger.error("Failed to get summary stats: %s", e)
             return EvolutionSummaryStats(
                 total_generations=0,
@@ -459,7 +479,7 @@ class EvolutionDataAdapter:
             ttl = timedelta(seconds=float(ttl))
         return datetime.now() - timestamp < ttl
 
-    def _update_cache(self, cache_key: str, data: Any) -> None:
+    def _update_cache(self, cache_key: str, data: object) -> None:
         """Update cache with new data.
 
         Args:

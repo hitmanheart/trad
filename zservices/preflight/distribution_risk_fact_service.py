@@ -36,7 +36,7 @@ _DRAGON_TIGER_RELATIVE_DIR = Path("trad_data") / "unified" / "raw" / "dragon_tig
 _L2_SECOND_STAGE_INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
@@ -93,7 +93,7 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
     return out
 
 
-def _safe_dict(value: Any) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 

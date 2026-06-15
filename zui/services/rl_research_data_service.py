@@ -177,25 +177,25 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_dict(value: Any) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _safe_list(value: Any) -> list[Any]:
+def _safe_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _yes_no(value: Any) -> str:
+def _yes_no(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _yes_no_unknown(value: Any) -> str:
+def _yes_no_unknown(value: object) -> str:
     if value is None:
         return "-"
     return "是" if bool(value) else "否"
 
 
-def _number_text(value: Any) -> str:
+def _number_text(value: object) -> str:
     if value is None or value == "":
         return "-"
     if isinstance(value, float):
@@ -254,7 +254,7 @@ def _build_step_c_review_rows(payloads: dict[str, dict[str, Any] | None]) -> lis
     return rows
 
 
-def _join_text_list(values: Any) -> str:
+def _join_text_list(values: object) -> str:
     items = [str(item).strip() for item in _safe_list(values) if str(item).strip()]
     return "、".join(items) if items else "-"
 

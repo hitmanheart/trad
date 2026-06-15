@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def _try_float(x: Any) -> float | None:
+def _try_float(x: object) -> float | None:
     try:
         if x is None:
             return None
@@ -20,7 +20,7 @@ def _try_float(x: Any) -> float | None:
         return None
 
 
-def _compute_cash_utilization(portfolio_history: Any) -> dict[str, Any]:
+def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
     """从 portfolio_history 计算现金占比/投入占比（facts-only）。"""
     if not isinstance(portfolio_history, list) or not portfolio_history:
         return {"facts_only": True, "n": 0}

@@ -119,7 +119,7 @@ class DataContract:
             context={"contract_version": self.version},
         )
 
-    def _validate_field(self, field_name: str, value: Any, rules: dict[str, Any]) -> list[str]:
+    def _validate_field(self, field_name: str, value: object, rules: dict[str, Any]) -> list[str]:
         """验证单个字段"""
         errors = []
 
@@ -209,7 +209,7 @@ class DataContract:
 
         return errors
 
-    def _evaluate_constraint(self, data: dict[str, Any], constraint_rule: Any) -> bool:
+    def _evaluate_constraint(self, data: dict[str, Any], constraint_rule: object) -> bool:
         """评估约束条件（简化实现）"""
         # 这里可以实现更复杂的约束评估逻辑
         # 例如: 字段间的依赖关系、条件验证等

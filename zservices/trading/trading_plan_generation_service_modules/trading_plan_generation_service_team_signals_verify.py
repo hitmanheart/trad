@@ -346,7 +346,7 @@ def _build_phase25_verify_business_readout(*, training_summary: dict[str, Any], 
     }
 
 
-def _append_business_note(base_note: Any, extra_note: Any) -> str:
+def _append_business_note(base_note: object, extra_note: object) -> str:
     parts = [str(x).strip() for x in [base_note, extra_note] if str(x).strip()]
     return "；".join(parts)
 

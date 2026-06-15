@@ -712,7 +712,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> Any | None:
+def _try_read_json(path: Path) -> object | None:
     try:
         if not path.exists():
             return None
@@ -722,7 +722,7 @@ def _try_read_json(path: Path) -> Any | None:
         return None
 
 
-def _extract_as_of_date(payload: Any | None) -> str:
+def _extract_as_of_date(payload: object | None) -> str:
     if isinstance(payload, list):
         for item in reversed(payload):
             extracted = _extract_as_of_date(item)
@@ -762,7 +762,7 @@ def _extract_as_of_date(payload: Any | None) -> str:
     )
 
 
-def _extract_window_end(payload: Any | None) -> str:
+def _extract_window_end(payload: object | None) -> str:
     if isinstance(payload, list):
         for item in reversed(payload):
             extracted = _extract_window_end(item)
@@ -791,7 +791,7 @@ def _extract_window_end(payload: Any | None) -> str:
     return str(payload.get("window_end") or payload.get("as_of_date") or "")
 
 
-def _payload_kind(payload: Any | None) -> str:
+def _payload_kind(payload: object | None) -> str:
     if isinstance(payload, dict):
         return "object"
     if isinstance(payload, list):

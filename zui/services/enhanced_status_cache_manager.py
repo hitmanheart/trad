@@ -25,7 +25,7 @@ class CacheEntry:
     def __init__(
         self,
         key: str,
-        value: Any,
+        value: object,
         ttl: int = 300,
         priority: int = 1,
         tags: set[str] | None = None,
@@ -50,7 +50,7 @@ class CacheEntry:
         self.access_count = 0
         self.size = self._calculate_size(value)
 
-    def _calculate_size(self, value: Any) -> int:
+    def _calculate_size(self, value: object) -> int:
         """计算值的大小（字节）"""
         try:
             return len(pickle.dumps(value))
@@ -171,7 +171,7 @@ class EnhancedStatusCacheManager:
     def set(
         self,
         key: str,
-        value: Any,
+        value: object,
         ttl: int | None = None,
         priority: int = 1,
         tags: set[str] | None = None,
@@ -380,7 +380,7 @@ class EnhancedStatusCacheManager:
         key_hash = hashlib.md5(key.encode()).hexdigest()
         return self.disk_cache_dir / f"{key_hash}.cache"
 
-    def _get_from_disk(self, key: str) -> Any:
+    def _get_from_disk(self, key: str) -> object:
         """从磁盘获取缓存值"""
         try:
             disk_path = self._get_disk_path(key)
@@ -394,7 +394,7 @@ class EnhancedStatusCacheManager:
 
         return None
 
-    def _persist_to_disk(self, key: str, value: Any) -> None:
+    def _persist_to_disk(self, key: str, value: object) -> None:
         """持久化到磁盘"""
         try:
             disk_path = self._get_disk_path(key)
@@ -404,7 +404,7 @@ class EnhancedStatusCacheManager:
         except (OSError, pickle.PickleError, TypeError, AttributeError, RecursionError) as e:
             self.logger.warning("持久化到磁盘失败 %s: %s", key, e)
 
-    async def _async_persist_to_disk(self, key: str, value: Any) -> None:
+    async def _async_persist_to_disk(self, key: str, value: object) -> None:
         """异步持久化到磁盘"""
         await self._update_queue.put(("persist", key, value))
         self._stats["async_updates"] += 1
@@ -449,7 +449,7 @@ def get_cache(key: str, default: Any = None) -> Any:
 
 def set_cache(
     key: str,
-    value: Any,
+    value: object,
     ttl: int | None = None,
     tags: set[str] | None = None,
 ) -> None:

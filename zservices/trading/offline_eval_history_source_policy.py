@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def _norm_path(value: Any) -> str:
+def _norm_path(value: object) -> str:
     raw = str(value or "").strip().replace("\\", "/")
     while raw.startswith("./"):
         raw = raw[2:]

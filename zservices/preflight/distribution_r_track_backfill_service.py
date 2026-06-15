@@ -48,7 +48,7 @@ DEFAULT_MAX_WINDOWS = 120
 _SELECTION_SNAPSHOT_SUFFIX = "_stock_selection_by_trader.json"
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None

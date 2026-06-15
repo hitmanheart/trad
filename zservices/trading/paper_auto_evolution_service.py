@@ -67,7 +67,7 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _norm_day_yyyymmdd(value: Any) -> str:
+def _norm_day_yyyymmdd(value: object) -> str:
     s = str(value or "").strip().replace("-", "")[:8]
     return s if len(s) == 8 and s.isdigit() else ""
 

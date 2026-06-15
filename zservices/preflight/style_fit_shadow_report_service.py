@@ -401,7 +401,7 @@ def _predict_supervised_style_fit_score(
     }
 
 
-def build_style_fit_shadow_refresh_summary(raw: Any) -> dict[str, Any]:
+def build_style_fit_shadow_refresh_summary(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {
             "status": "missing_style_fit_shadow_report",

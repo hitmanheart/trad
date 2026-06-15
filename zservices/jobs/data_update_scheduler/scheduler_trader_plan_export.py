@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 import json
 import os
+from collections.abc import Iterable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
@@ -54,7 +56,10 @@ def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
 
 
-def _resolve_trade_executability_snapshot_gate_required_keys(*, datasets_default) -> set[str]:
+def _resolve_trade_executability_snapshot_gate_required_keys(
+    *,
+    datasets_default: Iterable[object] | None,
+) -> set[str]:
     """Resolve tradability snapshot gate required keys from UnifiedConfigManagerV2 (SSOT).
 
     Contract:
@@ -103,7 +108,7 @@ def _resolve_trade_executability_snapshot_gate_required_keys(*, datasets_default
     return set(keys)
 
 
-def _safe_int(raw: Any, default: int = 0) -> int:
+def _safe_int(raw: object, default: int = 0) -> int:
     try:
         return int(raw if raw is not None else default)
     except (TypeError, ValueError, OverflowError):
@@ -222,7 +227,7 @@ def _resolve_distribution_t_track_formal_active_auto_signoff(metadata: dict[str,
 def _resolve_distribution_t_track_effective_usage_boundary(
     *,
     requested_usage_boundary: str,
-    runtime_dir: Any,
+    runtime_dir: Path,
     metadata: dict[str, Any],
 ) -> tuple[str, dict[str, Any]]:
     if requested_usage_boundary != "formal_active":
@@ -1043,12 +1048,10 @@ def _infer_unique_workflow_id_for_as_of_date(
 
 def _build_trade_gate_pre_execution_paths(
     *,
-    runtime_dir: Any,
+    runtime_dir: object,
     as_of_date: str,
     workflow_id: str | None,
 ) -> dict[str, Any]:
-    from pathlib import Path
-
     rt = Path(str(runtime_dir))
     wid = str(workflow_id or "daily_workflow")
     latest = rt / "trade_gate_pre_execution.json"

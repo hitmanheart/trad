@@ -186,7 +186,7 @@ def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
     return raw if isinstance(raw, dict) else {}
 
 
-def _nonempty_str_list(values: Any) -> list[str]:
+def _nonempty_str_list(values: object) -> list[str]:
     return [str(item).strip() for item in (values or []) if str(item).strip()]
 
 
@@ -200,31 +200,31 @@ def _ordered_trader_keys(per_trader: dict[str, Any]) -> list[str]:
     ]
 
 
-def _yes_no(value: Any) -> str:
+def _yes_no(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text if text else "-"
 
 
-def _label_trader(trader: Any) -> str:
+def _label_trader(trader: object) -> str:
     key = str(trader or "").strip()
     return _TRADER_LABELS.get(key, key or "未知席位")
 
 
-def _label_status(status: Any) -> str:
+def _label_status(status: object) -> str:
     key = str(status or "").strip().lower()
     return _STATUS_LABELS.get(key, key or "未知")
 
 
-def _label_constraint(reason: Any) -> str:
+def _label_constraint(reason: object) -> str:
     key = str(reason or "").strip()
     return _CONSTRAINT_LABELS.get(key, key or "未知原因")
 
 
-def _humanize_market_regime_position_bucket(bucket: Any) -> str:
+def _humanize_market_regime_position_bucket(bucket: object) -> str:
     key = str(bucket or "").strip().lower()
     return _MARKET_REGIME_POSITION_BUCKET_LABELS.get(key, key or "未知")
 
@@ -286,7 +286,7 @@ def _humanize_override_reason_counts(reason_counts: dict[str, Any] | None) -> tu
     return dict(human_counts), "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
 
 
-def _label_evidence_status(status: Any) -> str:
+def _label_evidence_status(status: object) -> str:
     key = str(status or "").strip().lower()
     return _EVIDENCE_STATUS_LABELS.get(key, key or "未知")
 
@@ -464,7 +464,7 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
     return rows
 
 
-def _fmt_money_readout(value: Any) -> str:
+def _fmt_money_readout(value: object) -> str:
     try:
         if value is None or value == "":
             return "未知"
@@ -501,7 +501,7 @@ def _load_structure_intent_research_summary_for_display() -> dict[str, Any]:
     return out
 
 
-def _fmt_pct_text(value: Any) -> str:
+def _fmt_pct_text(value: object) -> str:
     try:
         if value is None or value == "":
             return "未知"
@@ -510,7 +510,7 @@ def _fmt_pct_text(value: Any) -> str:
         return str(value or "未知")
 
 
-def _humanize_position_sizing_reason(reason: Any) -> str:
+def _humanize_position_sizing_reason(reason: object) -> str:
     key = str(reason or "").strip()
     mapping = {
         "ok": "证据齐全，按当前模式正常生效",
@@ -533,7 +533,7 @@ def _humanize_position_sizing_reason(reason: Any) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_position_sizing_target_owner(value: Any) -> str:
+def _humanize_position_sizing_target_owner(value: object) -> str:
     key = str(value or "").strip()
     mapping = {
         "upstream_target_position": "上游安全目标仓位（不是 PositionSizing 自己改出来的目标）",
@@ -541,7 +541,7 @@ def _humanize_position_sizing_target_owner(value: Any) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_position_sizing_mode(value: Any, *, formal_boundary: dict[str, Any] | None = None) -> str:
+def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, Any] | None = None) -> str:
     key = str(value or "").strip()
     boundary = formal_boundary if isinstance(formal_boundary, dict) else {}
     if key == "learning_intent_successor_v1" and boundary.get("target_owner_effective") == "upstream_target_position":
@@ -557,7 +557,7 @@ def _humanize_position_sizing_mode(value: Any, *, formal_boundary: dict[str, Any
     return mapping.get(key, key or "未知")
 
 
-def _humanize_position_sizing_behavior_scope(value: Any) -> str:
+def _humanize_position_sizing_behavior_scope(value: object) -> str:
     key = str(value or "").strip()
     mapping = {
         "cap_shrink_fail_closed_only": "只允许压上限、缩仓、证据不足时阻断或保守约束",
@@ -565,7 +565,7 @@ def _humanize_position_sizing_behavior_scope(value: Any) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_position_sizing_candidate_scope(value: Any) -> str:
+def _humanize_position_sizing_candidate_scope(value: object) -> str:
     key = str(value or "").strip()
     mapping = {
         "research_compare_only": "只允许在隔离 compare / diagnostics 中改候选仓位",
@@ -574,7 +574,7 @@ def _humanize_position_sizing_candidate_scope(value: Any) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_budget_block_reason(reason: Any) -> str:
+def _humanize_budget_block_reason(reason: object) -> str:
     raw = str(reason or "").strip()
     if not raw:
         return "未记录"
@@ -729,7 +729,7 @@ def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> 
     }
 
 
-def _humanize_step_c_shadow_attribution_hint(value: Any) -> str:
+def _humanize_step_c_shadow_attribution_hint(value: object) -> str:
     key = str(value or "").strip()
     return _STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS.get(key, key or "未记录")
 
@@ -1060,7 +1060,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
 
 def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
-    def _rows_to_map(rows: Any) -> dict[str, str]:
+    def _rows_to_map(rows: object) -> dict[str, str]:
         out: dict[str, str] = {}
         if not isinstance(rows, list):
             return out
@@ -1265,7 +1265,7 @@ def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched
     signal = signal_row if isinstance(signal_row, dict) else {}
     urgency_source = str(sched.get("local_urgency_source") or "").strip().lower()
 
-    def _as_float(value: Any) -> float | None:
+    def _as_float(value: object) -> float | None:
         try:
             if value is None:
                 return None
@@ -1345,7 +1345,7 @@ def _humanize_reduce_row_missing_reason(*, reason_code: str | None, sched_row: d
     sched = sched_row if isinstance(sched_row, dict) else {}
     signal = signal_row if isinstance(signal_row, dict) else {}
 
-    def _as_float(value: Any) -> float | None:
+    def _as_float(value: object) -> float | None:
         try:
             if value is None:
                 return None
@@ -1390,7 +1390,7 @@ def _humanize_signal_reasoning(row: dict[str, Any] | None) -> str:
     return reasoning
 
 
-def _humanize_feature_set_id(feature_set_id: Any) -> str:
+def _humanize_feature_set_id(feature_set_id: object) -> str:
     raw = str(feature_set_id or "").strip()
     if not raw:
         return ""
@@ -2219,7 +2219,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         return
 
     with st.expander("🔎 证据与诊断（只读事实，可回放）", expanded=False):
-        def _fmt_pct(v: Any) -> str:
+        def _fmt_pct(v: object) -> str:
             try:
                 x = float(v)
             except (TypeError, ValueError, OverflowError):

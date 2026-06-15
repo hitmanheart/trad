@@ -49,12 +49,12 @@ _FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
     "default_team_canonical": "team",
     "canonical_default_team": "team",
 }
-def _safe_float(value: Any, default: float) -> float:
+def _safe_float(value: object, default: float) -> float:
     try:
         return float(value)
     except (TypeError, ValueError):
         return float(default)
-def _safe_str(value: Any, default: str = "") -> str:
+def _safe_str(value: object, default: str = "") -> str:
     if value is None:
         return default
     try:
@@ -63,7 +63,7 @@ def _safe_str(value: Any, default: str = "") -> str:
         return default
     s = s.strip()
     return s if s else default
-def _safe_float_or_none(value: Any) -> float | None:
+def _safe_float_or_none(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError):
@@ -71,10 +71,10 @@ def _safe_float_or_none(value: Any) -> float | None:
     if out != out:
         return None
     return float(out)
-def _canonical_formal_plan_context(value: Any) -> str:
+def _canonical_formal_plan_context(value: object) -> str:
     text = _safe_str(value, "team").lower().replace("-", "_").replace(" ", "_")
     return str(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.get(text, ""))
-def _parse_iso_day(value: Any) -> str | None:
+def _parse_iso_day(value: object) -> str | None:
     text = _safe_str(value, "")
     if not text:
         return None
@@ -1187,7 +1187,7 @@ def derive_policy_params(
         params=params,
     )
     return params, diag, cfg
-def _safe_int(value: Any, default: int) -> int:
+def _safe_int(value: object, default: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -1821,7 +1821,7 @@ def apply_trading_policy(
                 }
             )
         return out_weights, diag_cap
-    def _parse_exposure_entry_score_bands(raw: Any, *, risk_level: str) -> list[dict[str, float]]:
+    def _parse_exposure_entry_score_bands(raw: object, *, risk_level: str) -> list[dict[str, float]]:
         curves = raw if isinstance(raw, dict) else {}
         rows = curves.get(str(risk_level)) if isinstance(curves.get(str(risk_level)), list) else None
         if rows is None:
