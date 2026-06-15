@@ -43,7 +43,7 @@ class AccountSnapshotPaths:
         return self.snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
 
 
-def _json_load(path: Path) -> Any:
+def _json_load(path: Path) -> object | None:
     try:
         with path.open("r", encoding="utf-8") as f:
             return json.load(f)
@@ -51,7 +51,7 @@ def _json_load(path: Path) -> Any:
         return None
 
 
-def _write_json_atomic(path: Path, payload: Any) -> None:
+def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as f:
@@ -68,7 +68,7 @@ def _load_account_epoch(base_dir: Path) -> dict[str, Any] | None:
         return None
 
 
-def _to_float(v: Any, default: float = 0.0) -> float:
+def _to_float(v: object, default: float = 0.0) -> float:
     try:
         if v is None:
             return float(default)
@@ -77,7 +77,7 @@ def _to_float(v: Any, default: float = 0.0) -> float:
         return float(default)
 
 
-def _to_int(v: Any, default: int = 0) -> int:
+def _to_int(v: object, default: int = 0) -> int:
     try:
         if v is None or v == "":
             return int(default)
@@ -86,7 +86,7 @@ def _to_int(v: Any, default: int = 0) -> int:
         return int(default)
 
 
-def _get_trading_plan_seed_value(path: str, default: Any) -> Any:
+def _get_trading_plan_seed_value(path: str, default: object) -> object:
     try:
         from config.unified_config_v2 import get_config_value
 

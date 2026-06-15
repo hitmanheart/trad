@@ -28,26 +28,26 @@ from zcore.evaluation.reward_registry import RewardFunctionRegistry
 logger = logging.getLogger(__name__)
 
 
-def _as_float(value: Any, default: float) -> float:
+def _as_float(value: object, default: float) -> float:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return default
 
 
-def _as_bool(value: Any, default: bool) -> bool:
+def _as_bool(value: object, default: bool) -> bool:
     if isinstance(value, bool):
         return value
     return default
 
 
-def _as_parameters(value: Any) -> dict[str, Any]:
+def _as_parameters(value: object) -> dict[str, Any]:
     if isinstance(value, dict):
         return cast(dict[str, Any], value)
     return {}
 
 
-def _as_trader_types(value: Any) -> list[TraderType] | None:
+def _as_trader_types(value: object) -> list[TraderType] | None:
     if value is None:
         return None
     if not isinstance(value, list):

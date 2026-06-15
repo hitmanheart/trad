@@ -15,11 +15,13 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar, cast
 
 from .contracts import DataContract, ServiceContract
 
 logger = logging.getLogger(__name__)
+F = TypeVar("F", bound=Callable[..., Any])
+DecoratedService = TypeVar("DecoratedService", bound=type | Callable[..., Any])
 CONTRACT_VALIDATION_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -60,7 +62,7 @@ class ValidationConfig:
         return float(os.getenv("CONTRACT_VALIDATION_TIMEOUT", "1.0"))
 
 
-def validate_input_contract(contract: DataContract):
+def validate_input_contract(contract: DataContract) -> Callable[[F], F]:
     """输入数据契约验证装饰器
 
     Args:
@@ -73,7 +75,7 @@ def validate_input_contract(contract: DataContract):
 
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: F) -> F:
         if not ValidationConfig.is_enabled():
             return func
 
@@ -99,12 +101,12 @@ def validate_input_contract(contract: DataContract):
 
             return func(*args, **kwargs)
 
-        return wrapper
+        return cast("F", wrapper)
 
     return decorator
 
 
-def validate_output_contract(contract: DataContract):
+def validate_output_contract(contract: DataContract) -> Callable[[F], F]:
     """输出数据契约验证装饰器
 
     Args:
@@ -117,7 +119,7 @@ def validate_output_contract(contract: DataContract):
 
     """
 
-    def decorator(func: Callable) -> Callable:
+    def decorator(func: F) -> F:
         if not ValidationConfig.is_enabled():
             return func
 
@@ -131,12 +133,14 @@ def validate_output_contract(contract: DataContract):
 
             return result
 
-        return wrapper
+        return cast("F", wrapper)
 
     return decorator
 
 
-def validate_service_contract(contract: ServiceContract):
+def validate_service_contract(
+    contract: ServiceContract,
+) -> Callable[[DecoratedService], DecoratedService]:
     """服务契约验证装饰器
 
     Args:
@@ -150,7 +154,7 @@ def validate_service_contract(contract: ServiceContract):
 
     """
 
-    def decorator(cls_or_func):
+    def decorator(cls_or_func: DecoratedService) -> DecoratedService:
         if not ValidationConfig.is_enabled():
             return cls_or_func
 
@@ -165,7 +169,7 @@ def validate_service_contract(contract: ServiceContract):
             # 这里可以添加运行时的服务契约验证
             return cls_or_func(*args, **kwargs)
 
-        return wrapper
+        return cast("DecoratedService", wrapper)
 
     return decorator
 

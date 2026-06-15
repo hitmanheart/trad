@@ -494,7 +494,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error("清理旧版本失败: %s", e)
             raise ModelPersistenceError(f"清理旧版本失败: {e}") from e
 
-    def close(self):
+    def close(self) -> None:
         """关闭连接"""
         if self._client:
             self._client.close()

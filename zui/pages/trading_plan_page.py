@@ -1807,7 +1807,7 @@ class TradingPlanPage(ZBasePage):
             logger.error("服务初始化失败: %s", e, exc_info=True)
             self._services_initialized = True  # 标记为已初始化,避免重复尝试
 
-    def render_content(self):
+    def render_content(self) -> None:
         """渲染页面主体"""
         # 初始化服务
         self._init_services()

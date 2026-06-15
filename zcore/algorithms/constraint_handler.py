@@ -28,7 +28,7 @@ class ConstraintHandler:
         constraints: dict[str, Any] | None = None,
         use_repair: bool = True,
         violation_penalty: float = 0.5,
-    ):
+    ) -> None:
         """初始化约束处理器.
 
         Args:
@@ -345,7 +345,7 @@ class ConstraintHandler:
             else 0.0,
         }
 
-    def reset(self):
+    def reset(self) -> None:
         """重置违规历史记录."""
         self.violation_history = []
 
@@ -358,7 +358,7 @@ class ConstraintHandler:
         """
         return self.violation_history.copy()
 
-    def update_constraints(self, new_constraints: dict[str, Any]):
+    def update_constraints(self, new_constraints: dict[str, Any]) -> None:
         """更新约束配置.
 
         Args:

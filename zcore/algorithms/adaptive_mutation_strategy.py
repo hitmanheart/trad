@@ -34,7 +34,7 @@ class AdaptiveMutationStrategy:
         diversity_threshold_high: float = 0.2,
         improvement_threshold: float = 0.001,
         generation_decay_rate: float = 0.01,
-    ):
+    ) -> None:
         """初始化自适应变异策略.
 
         Args:
@@ -244,7 +244,7 @@ class AdaptiveMutationStrategy:
             "current_generation": self.mutation_history[-1]["generation"],
         }
 
-    def reset(self):
+    def reset(self) -> None:
         """重置变异历史记录."""
         self.mutation_history = []
 

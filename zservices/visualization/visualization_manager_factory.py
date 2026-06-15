@@ -73,7 +73,12 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             return cls._instance
         return cls._instance.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
-    def get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
+    def get_or_create_instance(
+        self,
+        key: str,
+        create_if_not_exists: bool = True,
+        **kwargs: Any,
+    ) -> "VisualizationManager | None":
         """获取或创建指定 key 的可视化管理器实例。"""
         if key in self._instances:
             return self._instances[key]

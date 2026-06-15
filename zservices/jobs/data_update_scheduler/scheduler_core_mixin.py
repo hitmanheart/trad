@@ -7,6 +7,7 @@
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -432,7 +433,7 @@ class DataUpdateSchedulerCoreMixin:
         # 当前核心数据下载与调度路径不依赖该对象正常工作，初始化失败会被降级处理。
         self.service_orchestrator: ServiceOrchestrator | None = None
         self._task_handlers = self._build_task_handlers()
-        self.task_callbacks: dict[str, list] = {
+        self.task_callbacks: dict[str, list[Callable[[DataUpdateTask, object], None]]] = {
             "on_task_start": [],
             "on_task_complete": [],
             "on_task_fail": [],
@@ -487,7 +488,7 @@ class DataUpdateSchedulerCoreMixin:
         """返回指定任务类型的处理器，供拆分后的 runner 使用。"""
         return self._task_handlers.get(task_type)
 
-    def initialize(self):
+    def initialize(self) -> None:
         snapshot_reconcile: dict[str, Any] = {}
         try:
             snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
@@ -833,7 +834,11 @@ class DataUpdateSchedulerCoreMixin:
         self._get_task_state_service().persist_task_history(task)
 
     # 任务处理器保持原日志文案
-    def add_task_callback(self, event: str, callback):
+    def add_task_callback(
+        self,
+        event: str,
+        callback: Callable[[DataUpdateTask, object], None],
+    ) -> None:
         if event in self.task_callbacks:
             self.task_callbacks[event].append(callback)
             logger.info("回调添加成功: %s", event)

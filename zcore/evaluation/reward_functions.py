@@ -73,7 +73,7 @@ class BaseRewardFunction(IRewardFunction):
 
     # ========== 工具方法 ==========
     @staticmethod
-    def _as_sequence(value: Any) -> list[float]:
+    def _as_sequence(value: object) -> list[float]:
         if value is None:
             return []
         if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):

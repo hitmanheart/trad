@@ -180,7 +180,7 @@ class FeedbackAnalyzer:
                     cycles[current_trace_id][event] = log.get("data")
         return cycles
 
-    def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]):
+    def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]) -> None:
         """分析再平衡周期的表现."""
         logger.info("分析 %s 个再平衡周期...", len(cycles))
         scaling_factors = []
@@ -258,7 +258,7 @@ class FeedbackAnalyzer:
 
         return analysis_result
 
-    def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]):
+    def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]) -> None:
         """分析决策融合过程的表现."""
         logger.info("分析 %s 个决策融合周期...", len(cycles))
         analysis_data = []

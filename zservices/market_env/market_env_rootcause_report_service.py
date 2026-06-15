@@ -125,7 +125,7 @@ def _resolve_validation_report_for_profile(profile: str) -> tuple[Path, dict[str
     return candidates[0]
 
 
-def _to_float(value: Any) -> float | None:
+def _to_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -137,7 +137,7 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
-def _metric_delta(right: Any, left: Any) -> float | None:
+def _metric_delta(right: object, left: object) -> float | None:
     right_f = _to_float(right)
     left_f = _to_float(left)
     if right_f is None or left_f is None:

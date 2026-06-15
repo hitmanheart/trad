@@ -21,7 +21,7 @@ READONLY_MARKET_STATE_EXCEPTIONS = (
 class MarketStateProvider:
     """统一市场状态提供器, 封装市场环境官的调用"""
 
-    def __init__(self, market_env_judge=None):
+    def __init__(self, market_env_judge: object | None = None) -> None:
         """初始化市场状态提供器
 
         Args:
@@ -217,7 +217,7 @@ class MarketStateProvider:
                 "error": str(e),
             }
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         """清除缓存"""
         self._cache.clear()
 

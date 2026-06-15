@@ -357,14 +357,14 @@ class MockTradingEnv:
         self.logger = logging.getLogger(f"{__name__}.MockTradingEnv")
         self.logger.info("模拟交易环境初始化完成")
 
-    def reset(self):
+    def reset(self) -> tuple[np.ndarray, dict[str, Any]]:
         """重置环境"""
         self.current_step = 0
         state = np.zeros(self.config.lookback_window * 5, dtype=np.float32)
         info = {}
         return state, info
 
-    def step(self, action):
+    def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         """执行动作"""
         self.current_step += 1
 
@@ -386,10 +386,10 @@ class MockTradingEnv:
 
         return next_state, reward, terminated, truncated, info
 
-    def render(self, mode="human"):
+    def render(self, mode: str = "human") -> None:
         """渲染环境"""
         if self.config.render:
             self.logger.info("Step: %s/%s", self.current_step, self.max_steps)
 
-    def close(self):
+    def close(self) -> None:
         """关闭环境"""

@@ -58,7 +58,7 @@ def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     """将输入稳健收敛为 float，异常值回退到默认值。"""
     try:
         parsed = float(value)
@@ -267,7 +267,7 @@ class EvolutionMonitorService:
             drop=True
         )
 
-    def get_evolution_summary(self, time_range: Any | None = None) -> dict[str, Any]:
+    def get_evolution_summary(self, time_range: object | None = None) -> dict[str, Any]:
         """返回概览摘要（供 Web 页面展示；字段兼容 EvolutionSummaryStats）。"""
         _ = time_range  # 当前实现仅提供"全量事实"的轻量汇总
         df = self.get_fitness_history()

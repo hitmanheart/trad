@@ -415,7 +415,7 @@ class RLModelManager:
         self.logger.info("创建了%s个模型用于比较", len(models))
         return models
 
-    def get_model_info(self, model):
+    def get_model_info(self, model: object) -> dict[str, Any]:
         """获取模型信息
 
         Args:
@@ -455,7 +455,7 @@ class ModelWrapper:
         self.config = config
         self.logger = logging.getLogger(f"{__name__}.ModelWrapper")
 
-    def predict(self, observation, deterministic: bool = True):
+    def predict(self, observation: object, deterministic: bool = True) -> object:
         """预测动作"""
         if hasattr(self.model, "predict"):
             return self.model.predict(observation, deterministic=deterministic)
@@ -466,7 +466,7 @@ class ModelWrapper:
         # Hard constraint: do not fabricate actions. The caller must provide a real model.
         raise RuntimeError("模型缺少 predict/act/callable 接口：禁止随机动作兜底（fail-fast）")
 
-    def learn(self, total_timesteps: int):
+    def learn(self, total_timesteps: int) -> object:
         """训练模型"""
         if hasattr(self.model, "learn"):
             return self.model.learn(total_timesteps)

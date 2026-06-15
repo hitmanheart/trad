@@ -18,7 +18,7 @@ from typing import Any
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 
-def _safe_float(x: Any) -> float | None:
+def _safe_float(x: object) -> float | None:
     try:
         if x is None:
             return None

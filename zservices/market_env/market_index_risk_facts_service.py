@@ -46,11 +46,11 @@ _INDEX_DAILY_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, An
 _INDEX_MINUTE_30M_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
 
 
-def _date_key(value: Any) -> str:
+def _date_key(value: object) -> str:
     return str(value or "").strip().split(" ")[0]
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError):

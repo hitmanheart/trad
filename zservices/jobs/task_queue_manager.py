@@ -95,7 +95,7 @@ def _resolve_task_queue_mongo_settings(
 class TaskQueueManager:
     """MongoDB任务队列管理器"""
 
-    def __init__(self, mongo_uri: str | None = None, db_name: str | None = None):
+    def __init__(self, mongo_uri: str | None = None, db_name: str | None = None) -> None:
         """初始化任务队列管理器
 
         Args:
@@ -116,7 +116,7 @@ class TaskQueueManager:
         self.tasks.create_index("created_at")
         self.tasks.create_index([("status", 1), ("created_at", 1)])
 
-    def add_task(self, task_type: str, **metadata: Any) -> str:
+    def add_task(self, task_type: str, **metadata: object) -> str:
         """兼容入口：向任务队列新增任务。
 
         约束：薄别名，仅委托到 create_task()，不发明新业务规则。
@@ -319,7 +319,7 @@ class TaskQueueManager:
         logger.info("清理了 %s 个旧任务（%s天前）", result.deleted_count, days)
         return result.deleted_count
 
-    def close(self):
+    def close(self) -> None:
         """关闭数据库连接"""
         self.client.close()
 

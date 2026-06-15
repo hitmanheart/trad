@@ -15,7 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 # 向后兼容导入
 from share.types import ServiceLifecycleState
@@ -96,7 +96,7 @@ class ServiceInfo:
     restart_count: int = 0
     error_message: str = ""
     pid: int | None = None
-    _service_instance: Any | None = None
+    _service_instance: object | None = None
     _thread: threading.Thread | None = None
     _stop_event: threading.Event | None = None
 
@@ -117,7 +117,7 @@ class ServiceInfo:
         """Return whether the managed service thread is alive."""
         return self._thread is not None and self._thread.is_alive()
 
-    def set_service_instance(self, instance: Any | None) -> None:
+    def set_service_instance(self, instance: object | None) -> None:
         """Store the concrete service instance associated with this service."""
         self._service_instance = instance
 
@@ -130,7 +130,7 @@ class ServiceInfo:
         """Return the current stop event."""
         return self._stop_event
 
-    def start_thread(self, *, service_id: str, target: Any) -> None:
+    def start_thread(self, *, service_id: str, target: Callable[[str, "ServiceInfo"], object]) -> None:
         """Create and start the managed service thread."""
         self._thread = threading.Thread(
             target=target,
@@ -270,7 +270,7 @@ class BackgroundServiceManager:
         return normalized
 
     @staticmethod
-    def _coerce_restart_policy(raw_value: Any) -> RestartPolicy:
+    def _coerce_restart_policy(raw_value: object) -> RestartPolicy:
         value = str(raw_value or "").strip().lower()
         mapping = {
             "never": RestartPolicy.NEVER,
@@ -282,7 +282,7 @@ class BackgroundServiceManager:
         return mapping.get(value, RestartPolicy.ON_FAILURE)
 
     @staticmethod
-    def _coerce_service_type(service_id: Any, raw_value: Any) -> ServiceType:
+    def _coerce_service_type(service_id: object, raw_value: object) -> ServiceType:
         service_id_text = str(service_id or "").strip().lower()
         value = str(raw_value or "").strip().lower()
 
@@ -472,7 +472,7 @@ class BackgroundServiceManager:
             service_info.status = ServiceLifecycleState.ERROR
             service_info.error_message = str(e)
 
-    def _create_service_instance(self, service_info: ServiceInfo) -> Any:
+    def _create_service_instance(self, service_info: ServiceInfo) -> object | None:
         """Create underlying service instance（可被 patch/覆盖，默认占位返回 None）"""
         return None
 
@@ -586,7 +586,7 @@ class BackgroundServiceManager:
             logger.error("Error stopping all services: %s", e)
             return {}
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """Shutdown service manager"""
         try:
             logger.info("Shutting down background service manager")

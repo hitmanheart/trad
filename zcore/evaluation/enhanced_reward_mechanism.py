@@ -54,7 +54,7 @@ class EnhancedRewardMechanism:
 
     # ========== 传统接口兼容性 ==========
 
-    def add_reward_function(self, func: CallableABC, weight: float = 1.0):
+    def add_reward_function(self, func: CallableABC, weight: float = 1.0) -> None:
         """添加传统奖励函数（向后兼容）"""
         if weight < 0:
             raise ValueError("Weight must be non-negative")
@@ -64,7 +64,7 @@ class EnhancedRewardMechanism:
         self.base_weights.append(weight)
         logger.info("Added legacy reward function: %s with weight %s", func.__name__, weight)
 
-    def set_market_environment(self, environment: dict):
+    def set_market_environment(self, environment: dict) -> None:
         """设置市场环境并调整权重（向后兼容）"""
         self.market_environment = environment
         self._adjust_weights_based_on_environment()
@@ -152,7 +152,11 @@ class EnhancedRewardMechanism:
 
     # ========== 新系统接口 ==========
 
-    def enable_new_system(self, preset: str = "balanced", trader_type: TraderType | None = None):
+    def enable_new_system(
+        self,
+        preset: str = "balanced",
+        trader_type: TraderType | None = None,
+    ) -> None:
         """启用新的奖励函数系统"""
         if trader_type:
             self.trader_type = trader_type
@@ -172,7 +176,7 @@ class EnhancedRewardMechanism:
             self.trader_type,
         )
 
-    def set_custom_registry(self, registry: RewardFunctionRegistry):
+    def set_custom_registry(self, registry: RewardFunctionRegistry) -> None:
         """设置自定义奖励函数注册表"""
         self.registry = registry
         self._use_new_system = True
@@ -183,7 +187,7 @@ class EnhancedRewardMechanism:
         function: IRewardFunction,
         weight: float = 1.0,
         trader_types: list[TraderType] | None = None,
-    ):
+    ) -> None:
         """添加新的奖励函数"""
         if not self.registry:
             self.enable_new_system()
@@ -204,7 +208,7 @@ class EnhancedRewardMechanism:
         registry.register(config, function)
         logger.info("Added new reward function: %s with weight %s", function.get_name(), weight)
 
-    def register_reward_function(self, function: IRewardFunction):
+    def register_reward_function(self, function: IRewardFunction) -> None:
         """注册奖励函数（新接口，兼容测试代码）"""
         self.add_new_reward_function(function)
 
@@ -263,7 +267,11 @@ class EnhancedRewardMechanism:
 
     # ========== 混合模式 ==========
 
-    def enable_hybrid_mode(self, legacy_weight: float = 0.5, new_system_weight: float = 0.5):
+    def enable_hybrid_mode(
+        self,
+        legacy_weight: float = 0.5,
+        new_system_weight: float = 0.5,
+    ) -> None:
         """启用混合模式，同时使用传统和新系统"""
         if abs(legacy_weight + new_system_weight - 1.0) > 1e-6:
             raise ValueError("Legacy and new system weights must sum to 1.0")

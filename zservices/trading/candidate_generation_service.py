@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+    from share.contracts.candidate_generation_contracts import (
+        CandidateGenerationRequest,
+        CandidateGenerationResult,
+    )
 
 RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
     ImportError,
@@ -17,7 +25,7 @@ RECOVERABLE_CANDIDATE_GENERATION_EXCEPTIONS = (
 )
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -27,11 +35,11 @@ def _safe_float(value: Any) -> float | None:
 
 
 def generate_candidates_by_trader(
-    request,
+    request: "CandidateGenerationRequest",
     *,
-    stock_pool,
+    stock_pool: "pd.DataFrame",
     config: dict[str, Any] | None = None,
-):
+) -> "CandidateGenerationResult":
     from share.contracts.candidate_generation_contracts import (
         CandidateGenerationResult,
         CandidateScoreDict,
@@ -45,12 +53,7 @@ def generate_candidates_by_trader(
     cfg = dict(config) if isinstance(config, dict) else {}
     score_field = str(cfg.get("score_field") or "amount")
 
-    try:
-        import pandas as pd
-    except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
-        raise RuntimeError("pandas is required for candidate generation") from exc
-
-    df: pd.DataFrame = stock_pool
+    df = stock_pool
     if df.empty:
         return CandidateGenerationResult(request=request, base_trade_date=request.as_of_date)
 
@@ -211,7 +214,7 @@ def generate_candidates_by_trader(
     )
 
 
-def write_candidate_generation_snapshot(result, path: str) -> None:
+def write_candidate_generation_snapshot(result: "CandidateGenerationResult", path: str) -> None:
     if not path:
         raise ValueError("path is required")
     data = result.to_dict() if hasattr(result, "to_dict") else asdict(result)

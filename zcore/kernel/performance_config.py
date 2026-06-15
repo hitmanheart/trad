@@ -15,6 +15,7 @@ from typing import Any, Protocol, TypeVar
 from zinfra.web_performance.unified_performance_engine.unified_performance_engine import (
     get_unified_performance_engine,
 )
+from zinfra.web_performance.unified_performance_engine.performance_monitor import MetricType
 
 logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., object])
@@ -347,8 +348,13 @@ def monitor_performance(test_name: str | None = None) -> Callable[[F], F]:
                 duration = time.time() - start_time
                 # 使用统一性能引擎记录性能数据
                 engine = get_unified_performance_engine()
-                monitor = engine.get_monitor()
-                monitor.record_test_duration(name, duration)
+                monitor = getattr(engine, "monitor", None)
+                if monitor is not None:
+                    monitor.collect_metric(
+                        f"test_duration_{name}",
+                        duration,
+                        MetricType.TIMER,
+                    )
 
         return wrapper  # type: ignore[return-value]
 
