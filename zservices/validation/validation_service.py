@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # 文件: zservices/validation/validation_service.py
-# 功能: 统一数据验证服务实现(迁移期薄实现, 供 validation_service_factory/handlers 使用)
+# 功能: 统一数据验证服务实现(迁移期服务, 支持 Pandera 与已注册规则的显式执行)
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from share.interfaces.i_validation_framework import (
     ValidationReport,
 )
 from share.types import ValidationSeverity
+from share.types.validation_types import ValidationResult
 from share.validation import validate_dataframe_contract
 
 
@@ -31,7 +32,8 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
     - zservices 的各 data handlers 期望 ValidationReport 具备
       has_errors/has_warnings/is_valid/quality_score/summary 等属性
     - 这里以 share.types.business.data_types.ValidationReport 作为返回类型, 以保持契约一致
-    - 迁移期先提供基础的存在性/空文件检查, 避免因验证服务缺失导致端到端链路直接崩溃
+    - 迁移期先提供基础的存在性/空文件检查
+    - 已注册规则默认保持显式执行：调用方可通过 `apply_registered_rules=True` 打开
     """
 
     def __init__(self) -> None:
@@ -74,6 +76,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 )
                 return ValidationReport(1, 0, 0, 1, issues, 0.0)
 
+            report = ValidationReport(1, 1, 0, 0, issues, 0.0)
             if isinstance(data, pd.DataFrame):
                 pandera_report = validate_dataframe_contract(
                     data,
@@ -81,9 +84,23 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                     enabled=kwargs.get("pandera_enabled"),
                 )
                 if pandera_report is not None:
-                    return pandera_report
+                    report = pandera_report
 
-            return ValidationReport(1, 1, 0, 0, issues, 0.0)
+            if bool(kwargs.get("apply_registered_rules")):
+                rule_limit = kwargs.get("registered_rule_row_limit")
+                if isinstance(rule_limit, int) and rule_limit > 0:
+                    rule_row_limit = rule_limit
+                else:
+                    rule_row_limit = None
+                rule_issues = self._validate_registered_rules(
+                    data,
+                    data_type,
+                    row_limit=rule_row_limit,
+                )
+                if rule_issues:
+                    report = self._merge_rule_issues(report, rule_issues, data_type)
+
+            return report
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self._logger.error("validate_dataframe failed: %s", e)
             issues.append(
@@ -95,6 +112,159 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 )
             )
             return ValidationReport(1, 0, 0, 1, issues, 0.0)
+
+    def _validate_registered_rules(
+        self,
+        data: Any,
+        data_type: str,
+        *,
+        row_limit: int | None = None,
+    ) -> list[ValidationIssue]:
+        """执行工厂注册的规则（显式 opt-in）。"""
+        rules = list(self._rules.get(str(data_type), []))
+        if not rules:
+            return []
+
+        records = self._extract_validation_records(data, row_limit=row_limit)
+        if not records:
+            return []
+
+        issues: list[ValidationIssue] = []
+        for priority, rule in rules:
+            rule_name = self._get_rule_name(rule)
+            for record_index, record in enumerate(records):
+                try:
+                    result = rule.validate(record)
+                except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
+                    issues.append(
+                        ValidationIssue(
+                            severity=ValidationSeverity.ERROR,
+                            message=f"registered rule failed: {e!s}",
+                            file_path="",
+                            details={
+                                "data_type": data_type,
+                                "rule_name": rule_name,
+                                "priority": priority,
+                                "record_index": record_index,
+                                "exception": str(e),
+                            },
+                        )
+                    )
+                    continue
+                issues.extend(
+                    self._convert_validation_result_to_issues(
+                        result,
+                        data_type=data_type,
+                        rule_name=rule_name,
+                        priority=priority,
+                        record_index=record_index,
+                    )
+                )
+        return issues
+
+    def _extract_validation_records(
+        self,
+        data: Any,
+        *,
+        row_limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """把输入收敛成可供规则逐条执行的记录列表。"""
+        records: list[dict[str, Any]]
+        if isinstance(data, pd.DataFrame):
+            records = [dict(row) for row in data.to_dict(orient="records")]
+        elif isinstance(data, dict):
+            records = [dict(data)]
+        elif isinstance(data, list):
+            records = [dict(item) for item in data if isinstance(item, dict)]
+        else:
+            return []
+
+        if row_limit is not None and row_limit > 0:
+            return records[:row_limit]
+        return records
+
+    def _get_rule_name(self, rule: ValidationRule) -> str:
+        name = getattr(rule, "get_rule_name", None)
+        if callable(name):
+            try:
+                rule_name = name()
+                if isinstance(rule_name, str) and rule_name:
+                    return rule_name
+            except (RuntimeError, TypeError, ValueError, AttributeError):
+                pass
+        return rule.__class__.__name__
+
+    def _convert_validation_result_to_issues(
+        self,
+        result: ValidationResult | Any,
+        *,
+        data_type: str,
+        rule_name: str,
+        priority: int,
+        record_index: int,
+    ) -> list[ValidationIssue]:
+        issues: list[ValidationIssue] = []
+        if result is None:
+            return issues
+
+        errors = list(getattr(result, "errors", []) or [])
+        warnings = list(getattr(result, "warnings", []) or [])
+        context = {
+            "data_type": data_type,
+            "rule_name": rule_name,
+            "priority": priority,
+            "record_index": record_index,
+        }
+        for message in errors:
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.ERROR,
+                    message=str(message),
+                    file_path="",
+                    details=context.copy(),
+                )
+            )
+        for message in warnings:
+            issues.append(
+                ValidationIssue(
+                    severity=ValidationSeverity.WARNING,
+                    message=str(message),
+                    file_path="",
+                    details=context.copy(),
+                )
+            )
+        return issues
+
+    def _merge_rule_issues(
+        self,
+        base_report: ValidationReport,
+        rule_issues: list[ValidationIssue],
+        data_type: str,
+    ) -> ValidationReport:
+        combined_issues = list(getattr(base_report, "issues", []) or []) + list(rule_issues)
+        error_count = sum(
+            1 for issue in combined_issues if getattr(issue, "severity", None) == ValidationSeverity.ERROR
+        )
+        warning_count = sum(
+            1 for issue in combined_issues if getattr(issue, "severity", None) == ValidationSeverity.WARNING
+        )
+
+        summary = dict(getattr(base_report, "summary", {}) or {})
+        sources = list(summary.get("validation_sources", []) or [])
+        if "registered_rules" not in sources:
+            sources.append("registered_rules")
+        summary["validation_sources"] = sources
+        summary["registered_rule_count"] = len(self._rules.get(str(data_type), []))
+        summary["registered_rule_issues"] = len(rule_issues)
+
+        return ValidationReport(
+            total_files=max(1, int(getattr(base_report, "total_files", 1) or 1)),
+            passed_files=1 if error_count == 0 and warning_count == 0 else 0,
+            warning_files=1 if error_count == 0 and warning_count > 0 else 0,
+            error_files=1 if error_count > 0 else 0,
+            issues=combined_issues,
+            summary=summary,
+        )
 
     def validate_file(
         self,
@@ -218,13 +388,13 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             self._rules[str(dt)] = [
                 pair
                 for pair in self._rules.get(str(dt), [])
-                if pair[1].get_rule_name() != rule_name
+                if self._get_rule_name(pair[1]) != rule_name
             ]
 
     def get_registered_rules(self, data_type: str | None = None) -> dict[str, Any]:
         if data_type is None:
-            return {k: [r.get_rule_name() for _, r in v] for k, v in self._rules.items()}
-        return {str(data_type): [r.get_rule_name() for _, r in self._rules.get(str(data_type), [])]}
+            return {k: [self._get_rule_name(r) for _, r in v] for k, v in self._rules.items()}
+        return {str(data_type): [self._get_rule_name(r) for _, r in self._rules.get(str(data_type), [])]}
 
     def set_validation_level(self, level: ValidationLevel) -> None:
         self._default_level = level

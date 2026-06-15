@@ -456,7 +456,7 @@ def _mean_metric(sector_codes: list[str], metrics: dict[str, dict[str, float]], 
 class SectorFeatureProvider:
     """板块特征提供器（股票 -> 板块集合 -> 板块日行情聚合）。"""
 
-    def __init__(self, udm: IUnifiedDataManager, cache_root: Path | None = None):
+    def __init__(self, udm: IUnifiedDataManager, cache_root: Path | None = None) -> None:
         self._udm = udm
         self._cache_root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir("default")
         self._cache_root.mkdir(parents=True, exist_ok=True)

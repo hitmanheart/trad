@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class BaselineResultCache:
     """基线结果缓存"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._cache: dict[str, object] = {}
         logger.info("基线结果缓存已初始化")
 

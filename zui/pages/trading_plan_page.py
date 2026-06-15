@@ -45,6 +45,15 @@ logger = logging.getLogger(__name__)
 _EXPECTED_TRADER_TYPES: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 _RESET_CONFIRM_TEXT = "确认重置"
 _RESET_PASSWORD_ENV = "TRADING_ACCOUNT_RESET_PASSWORD"
+TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+)
 
 
 def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
@@ -1768,7 +1777,7 @@ class TradingPlanPage(ZBasePage):
     - 操作理由和风险提示
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化交易计划页面"""
         super().__init__(page_name="trading_plan", title="📋 交易计划")
 
@@ -2237,7 +2246,7 @@ class TradingPlanPage(ZBasePage):
                     st.success(f"✅ 已提交正式账户重置后台请求（request_id={rid}）")
                     st.info("请等待 scheduler receipt 和任务完成状态；完成后页面会刷新展示新的正式账户快照。")
                     st.rerun()
-                except Exception as exc:
+                except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"❌ 提交正式账户重置请求失败：{exc}")
 
             rid = str(st.session_state.get("trading_account_reset_request_id") or "").strip()
@@ -2248,7 +2257,7 @@ class TradingPlanPage(ZBasePage):
                     )
 
                     receipt = try_read_task_request_receipt(request_id=rid)
-                except Exception as exc:
+                except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
                     receipt = {"status": "error", "error": str(exc)}
                 with st.expander("最近一次正式账户重置请求回执", expanded=True):
                     st.write(
@@ -2330,7 +2339,7 @@ class TradingPlanPage(ZBasePage):
                             from config.unified_config_v2 import get_system_config
 
                             tz_name = str(get_system_config().timezone or tz_name)
-                        except Exception:
+                        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                             tz_name = "Asia/Shanghai"
 
                         # Apply on the selected trading date (00:00 local time).
@@ -2339,7 +2348,7 @@ class TradingPlanPage(ZBasePage):
                         )
                         try:
                             from zservices.accounting.account_ledger import AccountLedger
-                        except Exception as exc:
+                        except ImportError as exc:
                             raise RuntimeError(f"account_ledger_import_error:{exc}") from exc
 
                         ledger = AccountLedger()
@@ -2353,7 +2362,7 @@ class TradingPlanPage(ZBasePage):
                             }
                         )
                         st.success("✅ 已追加出入金事件（下次计划生成/模拟盘回放会纳入）")
-                except Exception as exc:
+                except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
                     st.error(f"❌ 记录失败：{exc}")
 
         # Return a display-only portfolio dict; production plan sizing uses scheduler/account_config.

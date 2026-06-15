@@ -23,30 +23,30 @@ MODE_NAME_MAP = {
 }
 
 
-def _text(value: Any, *, default: str = "N/A") -> str:
+def _text(value: object, *, default: str = "N/A") -> str:
     text = str(value or "").strip()
     return text or default
 
 
-def _float_text(value: Any, *, digits: int = 2) -> str:
+def _float_text(value: object, *, digits: int = 2) -> str:
     try:
         return f"{float(value):.{digits}f}"
     except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
-def _pct_text(value: Any) -> str:
+def _pct_text(value: object) -> str:
     try:
         return f"{float(value) * 100:.1f}%"
     except (TypeError, ValueError, OverflowError):
         return "N/A"
 
 
-def _yes_no_text(value: Any) -> str:
+def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _humanize_mode(value: Any) -> str:
+def _humanize_mode(value: object) -> str:
     text = _text(value)
     return str(MODE_NAME_MAP.get(text) or text)
 

@@ -87,7 +87,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 st.warning("未找到进化监控器数据")
                 return fig
 
-            # 从现有EvolutionMonitor获取数据
+            # 从现有策略监控正式服务获取数据
             trend_data = self._get_fitness_trend_data(trader_types, time_range)
 
             if trend_data.empty:
@@ -310,7 +310,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 kpi_dict = monitor.tribe_kpis.to_dict("records")
                 return {record["trader_type"]: record for record in kpi_dict}
 
-            # 否则从 performance_archive 计算 Trader KPI
+            # 否则从 performance_archive 计算 Trader KPI（兼容只读历史样本）
             kpi_data = {}
             for trader_type in TraderType:
                 type_key = trader_type.value
@@ -439,7 +439,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                     return pd.DataFrame(convergence_records)
 
             # 实现收敛数据获取逻辑
-            # 这里需要根据实际的EvolutionMonitor数据结构来实现
+            # 这里根据当前策略监控服务/历史兼容 archive 结构读取
             convergence_records = []
 
             # 示例实现 - 需要根据实际数据结构调整

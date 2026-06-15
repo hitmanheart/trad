@@ -14,7 +14,7 @@ from zinfra.di.container import LifecycleScope
 class ServiceBootstrap:
     """Centralized service registration and bootstrap."""
 
-    def __init__(self, container: Container):
+    def __init__(self, container: Container) -> None:
         """Initialize with DI container."""
         self.container = container
 
@@ -203,41 +203,8 @@ class ServiceBootstrap:
 
         # 业务服务通过延迟加载和字符串注册避免直接导入zservices
         # 这些服务将在实际需要时通过工厂函数动态加载
-        # 数据下载适配器（占位符注册，由zservices层提供实现）
-        def create_data_download_adapter():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IDataDownloadAdapter",
-            create_data_download_adapter,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 数据状态检查器（占位符注册，由zservices层提供实现）
-        def create_data_status_checker():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IDataStatusChecker",
-            create_data_status_checker,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 回测服务（占位符注册，由zservices层提供实现）
-        def create_backtest_service():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IBacktestService",
-            create_backtest_service,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        # 占位符注册统一在 _register_data_services 完成。
+        # 这里不再重复写同一批 IData* 占位，避免同文件双注册带来维护噪音和误判。
 
     def _register_migrated_services(self) -> None:
         """注册从app_config迁移的服务
@@ -257,11 +224,11 @@ class ServiceBootstrap:
             )
 
             # 审计服务：zinfra 可提供默认实现（不依赖 zservices/share.di）
-            from zinfra.adapters.audit_service_adapter import AuditServiceAdapter
+            from zinfra.base.audit import AuditService
 
             self.container.register(
                 IAuditService,
-                lambda: AuditServiceAdapter(),
+                lambda: AuditService(),
                 scope=LifecycleScope.SINGLETON,
                 allow_override=True,
             )

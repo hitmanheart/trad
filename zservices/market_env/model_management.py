@@ -47,7 +47,7 @@ class ModelVersion:
     tags: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.tags is None:
             self.tags = []
         if self.metadata is None:
@@ -90,7 +90,7 @@ class ModelEvaluation:
 class ModelRegistry:
     """模型注册器 - 管理模型版本和元数据"""
 
-    def __init__(self, registry_path: str = "models/registry"):
+    def __init__(self, registry_path: str = "models/registry") -> None:
         self.registry_path = Path(registry_path)
         self.registry_path.mkdir(parents=True, exist_ok=True)
 
@@ -384,7 +384,7 @@ class ModelRegistry:
 class ModelManager:
     """模型管理器 - 统一的模型管理接口"""
 
-    def __init__(self, registry_path: str = "models/registry"):
+    def __init__(self, registry_path: str = "models/registry") -> None:
         self.registry = ModelRegistry(registry_path)
         self.models_dir = Path(registry_path) / "models"
         self.models_dir.mkdir(parents=True, exist_ok=True)

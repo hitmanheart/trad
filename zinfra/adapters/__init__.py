@@ -1,11 +1,6 @@
-"""Adapters module for infrastructure layer."""
+"""Adapters package for infrastructure layer.
 
-from .audit_service_adapter import AuditServiceAdapter
-from .logger_adapter import LoggerAdapter
-from .service_factory_adapter import ServiceFactoryAdapter
+正式调用方应直接从具体模块导入实现，避免继续扩张包级聚合导出面。
+"""
 
-__all__ = [
-    "LoggerAdapter",
-    "AuditServiceAdapter",
-    "ServiceFactoryAdapter",
-]
+__all__: list[str] = []

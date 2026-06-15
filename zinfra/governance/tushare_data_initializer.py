@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 class TushareDataInitializer:
     """Tushare数据初始化器"""
 
-    def __init__(self, governance_manager: DataGovernanceManager):
+    def __init__(self, governance_manager: DataGovernanceManager) -> None:
         self._governance_manager = governance_manager
         self._registry_definitions = self._build_registry_definitions()
 

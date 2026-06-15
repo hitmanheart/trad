@@ -12,7 +12,7 @@ class TradingSession:
     operations are traceable and auditable.
     """
 
-    def __init__(self, session_id: str | None = None, **kwargs: Any):
+    def __init__(self, session_id: str | None = None, **kwargs: Any) -> None:
         """Initializes a new TradingSession.
 
         Args:

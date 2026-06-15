@@ -58,7 +58,7 @@ class DownloadValidationResult:
     can_proceed: bool
     errors: list[str] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.errors is None:
             self.errors = []
 
@@ -77,12 +77,12 @@ class DownloadMixin:
 
     使用方式：
         class MyPage(DownloadMixin):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__()
                 # ... 其他初始化
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化下载混入"""
         # BasePage defines a read-only `logger` property; avoid clobbering it.
         self._download_logger = logging.getLogger(__name__)

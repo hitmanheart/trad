@@ -9,7 +9,7 @@ class IReconciler(ABC):
     """对账接口定义"""
 
     @abstractmethod
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """初始化对账器
 
         Args:

@@ -20,6 +20,8 @@ from typing import Any
 
 import yaml
 
+from share.interfaces.i_logger import ILogger
+
 from ..exceptions import ConfigurationError
 
 LOGGER = logging.getLogger(__name__)
@@ -304,6 +306,57 @@ class LogConfig:
 _default_log_config = LogConfig()
 
 
+class LoggerService(ILogger):
+    """share.interfaces.ILogger 的正式默认运行时实现。"""
+
+    def __init__(self, name: str = "default", level: str = "INFO") -> None:
+        self._logger = get_logger(name, level)
+        self._context: dict[str, object] = {}
+
+    def debug(self, message: str, **kwargs: object) -> None:
+        extra = {**self._context, **kwargs}
+        self._logger.debug(message, extra=extra)
+
+    def info(self, message: str, **kwargs: object) -> None:
+        extra = {**self._context, **kwargs}
+        self._logger.info(message, extra=extra)
+
+    def warning(self, message: str, **kwargs: object) -> None:
+        extra = {**self._context, **kwargs}
+        self._logger.warning(message, extra=extra)
+
+    def error(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
+        extra = {**self._context, **kwargs}
+        if exception:
+            extra["exception"] = str(exception)
+            extra["exception_type"] = type(exception).__name__
+        self._logger.error(message, extra=extra, exc_info=exception)
+
+    def critical(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
+        extra = {**self._context, **kwargs}
+        if exception:
+            extra["exception"] = str(exception)
+            extra["exception_type"] = type(exception).__name__
+        self._logger.critical(message, extra=extra, exc_info=exception)
+
+    def log(self, level: str, message: str, **kwargs: object) -> None:
+        log_level = getattr(logging, level.upper(), logging.INFO)
+        extra = {**self._context, **kwargs}
+        self._logger.log(log_level, message, extra=extra)
+
+    def set_context(self, **kwargs: object) -> None:
+        self._context.update(kwargs)
+
+    def clear_context(self) -> None:
+        self._context.clear()
+
+    def set_level(self, level: str) -> None:
+        self._logger.setLevel(getattr(logging, _coerce_level_name(level)))
+
+    def get_level(self) -> str:
+        return logging.getLevelName(self._logger.level)
+
+
 def configure_logging(
     config_file: str | Path | None = None,
     config_dict: dict[str, Any] | None = None,
@@ -447,6 +500,7 @@ __all__ = [
     "AUDIT_LOG_PATH",
     "CleanupSpec",
     "LogConfig",
+    "LoggerService",
     "add_console_handler",
     "add_file_handler",
     "configure_logging",

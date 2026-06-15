@@ -7,7 +7,7 @@
 class MappingError(Exception):
     """映射过程中的基础异常类"""
 
-    def __init__(self, message: str, source: str | None = None, target: str | None = None):
+    def __init__(self, message: str, source: str | None = None, target: str | None = None) -> None:
         self.message = message
         self.source = source
         self.target = target
@@ -22,7 +22,7 @@ class MappingError(Exception):
 class ConfigurationError(MappingError):
     """配置相关异常"""
 
-    def __init__(self, message: str, config_path: str | None = None):
+    def __init__(self, message: str, config_path: str | None = None) -> None:
         self.config_path = config_path
         super().__init__(message)
 
@@ -35,7 +35,7 @@ class ConfigurationError(MappingError):
 class UnsupportedSourceError(MappingError):
     """不支持的数据异常"""
 
-    def __init__(self, source: str, supported_sources: list[str] | None = None):
+    def __init__(self, source: str, supported_sources: list[str] | None = None) -> None:
         self.supported_sources = supported_sources or []
         message = f"不支持的数据: {source}"
         if self.supported_sources:
@@ -46,6 +46,6 @@ class UnsupportedSourceError(MappingError):
 class MappingNotFoundError(MappingError):
     """映射规则未找到异常"""
 
-    def __init__(self, field: str, source: str | None = None):
+    def __init__(self, field: str, source: str | None = None) -> None:
         message = f"未找到字段 '{field}' 的映射规则"
         super().__init__(message, source=source, target=field)

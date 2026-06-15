@@ -51,7 +51,7 @@ class _FallbackOrderEvent:
         order_id: Any = None,
         metadata: Any = None,
         **kwargs: Any,
-    ):
+    ) -> None:
         self.strategy_tag = strategy_tag
         self.symbol = symbol
         self.order_type = order_type
@@ -71,7 +71,7 @@ class _FallbackSignalEvent:
         symbol: Any = None,
         signal_type: Any = None,
         **kwargs: Any,
-    ):
+    ) -> None:
         self.strategy_tag = strategy_tag
         self.symbol = symbol
         self.signal_type = signal_type
@@ -149,7 +149,7 @@ class AbstractPositionSizer:
 class FixedPositionSizer(AbstractPositionSizer):
     """固定数量下单."""
 
-    def __init__(self, fixed_quantity: int = 1):
+    def __init__(self, fixed_quantity: int = 1) -> None:
         if fixed_quantity < 0:
             raise ValueError("fixed_quantity 必须非负")
         self.fixed_quantity = int(fixed_quantity)
@@ -184,7 +184,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
         - 数量=floor(目标资金 / 当前价格).
     """
 
-    def __init__(self, lookback_days: int = 20, price_field: str = "close", round_lot: int = 1):
+    def __init__(self, lookback_days: int = 20, price_field: str = "close", round_lot: int = 1) -> None:
         if lookback_days <= 1:
             raise ValueError("lookback_days 必须 > 1")
         self.lookback_days = int(lookback_days)

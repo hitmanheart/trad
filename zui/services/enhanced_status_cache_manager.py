@@ -29,7 +29,7 @@ class CacheEntry:
         ttl: int = 300,
         priority: int = 1,
         tags: set[str] | None = None,
-    ):
+    ) -> None:
         """初始化缓存条目
 
         Args:
@@ -86,7 +86,7 @@ class EnhancedStatusCacheManager:
         disk_cache_dir: str | None = None,
         enable_disk_cache: bool = True,
         enable_async_update: bool = True,
-    ):
+    ) -> None:
         """初始化缓存管理器
 
         Args:

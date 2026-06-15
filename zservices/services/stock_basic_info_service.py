@@ -83,7 +83,7 @@ class DataLoader:
 class StockBasicInfoService(IStockBasicInfoService):
     """"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """"""
         self.logger = logger
 

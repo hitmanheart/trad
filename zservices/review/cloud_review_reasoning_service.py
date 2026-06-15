@@ -40,7 +40,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _slugify_code(raw: Any, *, fallback: str) -> str:
+def _slugify_code(raw: object, *, fallback: str) -> str:
     text = str(raw or "").strip().lower()
     text = re.sub(r"[^a-z0-9]+", "_", text)
     text = text.strip("_")
@@ -56,7 +56,7 @@ def _first_non_empty(raw: dict[str, Any], *keys: str) -> str:
     return ""
 
 
-def _coerce_breakdown_rows(raw: Any) -> list[dict[str, Any]]:
+def _coerce_breakdown_rows(raw: object) -> list[dict[str, Any]]:
     if isinstance(raw, list):
         rows = [item for item in raw if isinstance(item, dict)]
         if rows:
@@ -73,7 +73,7 @@ def _coerce_breakdown_rows(raw: Any) -> list[dict[str, Any]]:
     return []
 
 
-def _normalize_breakdown(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
+def _normalize_breakdown(raw: object) -> tuple[list[dict[str, Any]], list[str]]:
     issues: list[str] = []
     rows = _coerce_breakdown_rows(raw)
     normalized: list[dict[str, Any]] = []
@@ -106,7 +106,7 @@ def _normalize_breakdown(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
     return normalized, issues
 
 
-def _validate_primary_cause(raw: Any) -> tuple[dict[str, Any], list[str]]:
+def _validate_primary_cause(raw: object) -> tuple[dict[str, Any], list[str]]:
     issues: list[str] = []
     if not isinstance(raw, dict):
         return {}, ["primary_cause_missing"]
@@ -126,7 +126,7 @@ def _validate_primary_cause(raw: Any) -> tuple[dict[str, Any], list[str]]:
     return normalized, issues
 
 
-def _normalize_string_list(raw: Any) -> list[str]:
+def _normalize_string_list(raw: object) -> list[str]:
     if isinstance(raw, list):
         out: list[str] = []
         for item in raw:

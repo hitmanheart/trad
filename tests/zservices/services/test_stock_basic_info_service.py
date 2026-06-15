@@ -139,7 +139,7 @@ class TestStockBasicInfoService(unittest.TestCase):
         # Mock data manager to raise exception
         mock_manager = Mock()
         mock_get_manager.return_value = mock_manager
-        mock_manager.get_cached_data.side_effect = Exception("Database error")
+        mock_manager.get_cached_data.side_effect = RuntimeError("Database error")
 
         # Execute test
         result = self.service.get_stock_info("000001.SZ")

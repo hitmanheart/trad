@@ -207,19 +207,19 @@ def test_trade_gate_post_signal_paths_are_stable() -> None:
     )
 
 
-def test_startup_gap_plan_paths_keep_default_as_only_formal_entry() -> None:
+def test_startup_gap_plan_paths_include_formal_entry_and_business_plan_body() -> None:
     paths = DataUpdateSchedulerCoreMixin._startup_gap_plan_paths(as_of_date="2026-05-30")
     normalized = [str(path).replace("\\", "/") for path in paths]
 
     assert normalized[0].endswith("reports/trader_plans/2026-05-30/trading_plan_default.json")
     assert normalized[1:] == [
+        "reports/trader_plans/2026-05-30/trading_plan_final.json",
+        "reports/trader_plans/2026-05-30/trading_plan_baseline.json",
         "reports/trader_plans/2026-05-30/trading_plan_stable.json",
         "reports/trader_plans/2026-05-30/trading_plan_trend.json",
         "reports/trader_plans/2026-05-30/trading_plan_opportunistic.json",
         "reports/trader_plans/2026-05-30/trading_plan_explorer.json",
     ]
-    assert not any(path.endswith("trading_plan_baseline.json") for path in normalized)
-    assert not any(path.endswith("trading_plan_final.json") for path in normalized)
 
 
 def test_persist_stock_selection_snapshot_can_skip_latest(tmp_path) -> None:

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class PerformanceTimer:
     """性能计时器 - 使用上下文管理器"""
 
-    def __init__(self, operation: str, warn_threshold: float = 1.0, log_level: str = "INFO"):
+    def __init__(self, operation: str, warn_threshold: float = 1.0, log_level: str = "INFO") -> None:
         """初始化性能计时器
 
         Args:
@@ -92,7 +92,7 @@ def timer(operation: str, warn_threshold: float = 1.0, log_level: str = "INFO") 
 class PerformanceMonitor:
     """性能监控器 - 收集和分析性能数据"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化性能监控器"""
         self.metrics: dict[str, list[float]] = {}
         self.logger = logging.getLogger(__name__)

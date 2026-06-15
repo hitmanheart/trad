@@ -49,7 +49,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         cache_manager: ICacheManager | None = None,
         cache_ttl: int = 3600,  # 缓存1小时
         enable_cache: bool = True,
-    ):
+    ) -> None:
         """初始化带缓存的技术指标计算器
 
         Args:

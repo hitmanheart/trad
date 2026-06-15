@@ -23,12 +23,12 @@ _ALERT_LEVEL_LABELS: dict[str, str] = {
 }
 
 
-def _humanize_alert_level(level: Any) -> str:
+def _humanize_alert_level(level: object) -> str:
     text = str(level or "").strip().lower()
     return _ALERT_LEVEL_LABELS.get(text, text or "未知")
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 

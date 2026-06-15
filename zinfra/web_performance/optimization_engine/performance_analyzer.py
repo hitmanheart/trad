@@ -92,7 +92,7 @@ class PerformanceTrend:
 class PerformanceAnalyzer:
     """性能分析器"""
 
-    def __init__(self, history_size: int = 1000):
+    def __init__(self, history_size: int = 1000) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
 

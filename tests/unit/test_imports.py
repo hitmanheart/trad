@@ -25,6 +25,61 @@ def test_unified_mapper_import() -> None:
     assert UnifiedMapper is not None
 
 
+def test_data_field_mapper_import_without_threshold_side_effects() -> None:
+    """轻量字段映射导入不应因为阈值缩放可选依赖而失败。"""
+    from zcore.mapping import DataFieldMapper
+
+    assert DataFieldMapper is not None
+
+
+def test_tushare_unified_mapper_import() -> None:
+    """Tushare 最小字段映射器应有单一共享入口。"""
+    from trad_data.sources.tushare.unified_mapper import TushareUnifiedMapper
+
+    assert TushareUnifiedMapper is not None
+
+
+def test_retired_duplicate_mapping_and_di_surfaces_stay_deleted() -> None:
+    """零消费者残留文件删除后不得回流。"""
+    from pathlib import Path
+
+    assert not Path("trad_data/data_mapper.py").exists()
+    assert not Path("zinfra/di/service_container.py").exists()
+    assert not Path("zinfra/di/audit_container.py").exists()
+    assert not Path("zinfra/adapters/service_factory_adapter.py").exists()
+    assert not Path("zinfra/adapters/logger_adapter.py").exists()
+    assert not Path("zinfra/adapters/audit_service_adapter.py").exists()
+    assert not Path("share/governance/service_factory.py").exists()
+    assert not Path("zcore/rules/governance/service_factory.py").exists()
+    assert not Path("zcore/rules/governance/health_monitor.py").exists()
+    assert not Path("zcore/rules/governance/tribe_manager.py").exists()
+    assert not Path("zcore/rules/governance/evolution_monitor.py").exists()
+    assert not Path("zapi/adapters/evolution_data_adapter.py").exists()
+    assert not Path("zinfra/persistence/unified_data_validation_service_impl.py").exists()
+
+
+def test_zinfra_external_implementations_package_stays_flat() -> None:
+    import zinfra.external.implementations as external_impl
+
+    assert not hasattr(external_impl, "YamlConfigManager")
+    assert not hasattr(external_impl, "CsvDataManager")
+    assert not hasattr(external_impl, "ServiceGovernanceFactory")
+
+
+def test_share_and_zcore_governance_packages_stay_flat() -> None:
+    import share.governance as share_governance
+    import zcore.rules.governance as zcore_governance
+
+    assert not hasattr(share_governance, "ServiceGovernanceFactory")
+    assert not hasattr(share_governance, "ServiceGovernanceBase")
+    assert not hasattr(share_governance, "ServiceRegistry")
+    assert not hasattr(share_governance, "get_global_factory")
+    assert not hasattr(share_governance, "reset_global_factory")
+    assert not hasattr(zcore_governance, "ServiceGovernanceFactory")
+    assert not hasattr(zcore_governance, "ServiceGovernanceBase")
+    assert not hasattr(zcore_governance, "ServiceHealthStatus")
+
+
 def test_zinfra_base_import() -> None:
     """Test zinfra.base module import."""
     try:

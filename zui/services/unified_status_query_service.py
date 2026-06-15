@@ -68,7 +68,7 @@ class UnifiedStatusQueryService:
         default_cache_ttl: int = 30,
         max_cache_size: int = 1000,
         enable_metrics: bool = True,
-    ):
+    ) -> None:
         """初始化统一状态查询服务
 
         Args:

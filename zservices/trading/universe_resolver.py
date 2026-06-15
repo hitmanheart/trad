@@ -34,7 +34,7 @@ class AssetInfo:
     delist_date: str | None = None  # 退市日期 YYYY-MM-DD
     metadata: dict[str, Any] | None = None  # 额外元数据
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.metadata is None:
             self.metadata = {}
 
@@ -54,7 +54,7 @@ class UniverseResolver:
         "000016.SH": {"name": "SSE 50", "exchange": "SSE"},
     }
 
-    def __init__(self, config_manager=None):
+    def __init__(self, config_manager=None) -> None:
         """初始化 Universe Resolver
 
         Args:

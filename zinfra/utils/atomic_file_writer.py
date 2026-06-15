@@ -40,7 +40,7 @@ class AtomicFileWriter:
         target_path: str | Path | None = None,
         temp_dir: str | Path | None = None,
         backup: bool = False,
-    ):
+    ) -> None:
         """
         初始化原子文件写入器
 

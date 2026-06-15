@@ -1,25 +1,6 @@
-"""External implementations module for zinfra.
+"""zinfra external implementations package.
 
-This module provides external implementations for various services and components.
-
-Usage:
-    from zinfra.external.implementations.config import YamlConfigManager
-    # 注意：UnifiedDataAccessService和AuditServiceContainer已迁移到zinfra.di
-    # ServiceFactory已迁移到zservices.governance
+正式调用方应直接导入具体模块，不再使用包级聚合导出。
 """
 
-from share.governance import ServiceGovernanceFactory
-from zinfra.di import AuditServiceContainer
-
-from .config import YamlConfigManager
-from .data import CsvDataManager
-
-__all__ = [
-    # Config implementations
-    "YamlConfigManager",
-    # Data implementations
-    "CsvDataManager",
-    # DI implementations
-    "AuditServiceContainer",
-    "ServiceGovernanceFactory",
-]
+__all__: list[str] = []

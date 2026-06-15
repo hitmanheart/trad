@@ -44,7 +44,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
     内部委托给zinfra.persistence.ValidationCacheManager进行具体实现。
     """
 
-    def __init__(self, validation_cache_manager: _ValidationCacheBackend | None = None):
+    def __init__(self, validation_cache_manager: _ValidationCacheBackend | None = None) -> None:
         """初始化验证缓存管理器实现
 
         Args:

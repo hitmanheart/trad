@@ -2327,8 +2327,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 选股训练相关的"定时训练入口"必须位于 `zservices/training/*`，并写入可回放事实（history/manifest）。
   - 调度器只允许调用 canonical 入口；不得从 UI/脚本层发明训练规则绕开契约。
 11. TeamDecisionCoordinator (Phase B3, contract-first, strong constraint)
-12. Evolution monitor（UI-only，non-blocking）
-- 稳定口径：Evolution monitor 只提供 Web/UI 可回放监控事实，不影响 trading-plan 生产链。
+12. Strategy monitoring facts（UI-only，non-blocking）
+- 稳定口径：策略监控只提供 Web/UI 可回放监控事实，不影响 trading-plan 生产链。
 - 正式入口：`zservices/governance/evolution_monitor_service.py`，SSOT 为 `runtime_data/evolution_monitor_history.json`，UI 只能只读 SSOT，不得展示 demo data 或改写交易语义。
 目标: 把 "trader -> arbitration/fusion -> risk/position -> gate -> persist" 固化为唯一的 canonical 生产入口, 并与 SSOT/evidence 绑定, 避免 UI/脚本/调度器各自拼装交易语义导致脑裂。
 - canonical 入口(强约束)

@@ -66,7 +66,7 @@ class TushareApiInfo:
     rate_limit: int | None = None  # Call frequency limit (times/minute)
     points_cost: int | None = None  # Points cost
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate API information completeness"""
         if not self.api_name or not self.description:
             raise ValueError("API name and description cannot be empty")
@@ -90,7 +90,7 @@ class DataRegistryEntry:
     frequency: DataFrequency  # Update frequency
     quality_rules: dict[str, Any]  # Data quality rules
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate registry entry completeness"""
         if not self.standard_fields:
             raise ValueError(
@@ -123,7 +123,7 @@ class DataConsumerInfo:
     optional_fields: list[str] = field(default_factory=list)  # Optional data fields
     data_requirements: dict[str, Any] = field(default_factory=dict)  # Data requirements
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate consumer information completeness"""
         if not self.consumer_id or not self.consumer_name:
             raise ValueError("Consumer ID and name cannot be empty")
@@ -147,7 +147,7 @@ class DataConsumerMapping:
     # Performance requirements
     performance_requirements: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Validate consumer relationship mapping completeness"""
         if not self.usage_pattern:
             raise ValueError("Usage pattern description cannot be empty")
@@ -165,7 +165,7 @@ class DataGovernanceManager:
     - Audit and monitoring
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize data governance manager"""
         self._tushare_registry: dict[DataType, DataRegistryEntry] = {}
         self._consumer_mapping: dict[str, DataConsumerMapping] = {}

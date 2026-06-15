@@ -16,7 +16,7 @@ from zinfra.persistence.data_validation_framework import (
 class DuplicateRecordRule(ValidationRule):
     """重复记录验证规则"""
 
-    def __init__(self, key_fields: list[str]):
+    def __init__(self, key_fields: list[str]) -> None:
         self.key_fields = key_fields
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
@@ -38,7 +38,7 @@ class DuplicateRecordRule(ValidationRule):
 class OutlierDetectionRule(ValidationRule):
     """异常值检测规则"""
 
-    def __init__(self, field: str, threshold: float = 3.0):
+    def __init__(self, field: str, threshold: float = 3.0) -> None:
         self.field = field
         self.threshold = threshold
 

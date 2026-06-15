@@ -53,3 +53,12 @@ def test_market_state_provider_does_not_reference_zservices_implementation() -> 
 
     assert "zservices.market_env" not in source
     assert "MarketEnvJudgeService" not in source
+
+
+def test_zcore_market_state_package_only_exports_formal_provider_surface() -> None:
+    """zcore.market_state 聚合入口只保留正式 provider，不再回流旧映射重导出。"""
+    import zcore.market_state as market_state
+
+    assert hasattr(market_state, "MarketStateProvider")
+    assert not hasattr(market_state, "UnifiedMapper")
+    assert not hasattr(market_state, "UnifiedMarketState")

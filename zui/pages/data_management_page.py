@@ -34,7 +34,7 @@ DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
 class _ImmediateFuture:
     """Minimal Future-like object for synchronous execution (tests can patch submit_task)."""
 
-    def __init__(self, result: object = None):
+    def __init__(self, result: object = None) -> None:
         self._result = result
 
     def done(self) -> bool:
@@ -96,7 +96,7 @@ def get_data_adapter() -> _UIDataAdapter:
 class DataManagementPage(BasePage, DownloadMixin):
     """数据管理页面"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None):
+    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
         """初始化数据管理页面"""
         super().__init__(page_name="data_management", title="数据管理")
         DownloadMixin.__init__(self)

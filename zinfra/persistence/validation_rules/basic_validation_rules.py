@@ -3,9 +3,9 @@
 提供基础的数据验证规则实现。
 """
 
-from abc import ABC, abstractmethod
 from typing import Any
 
+from share.interfaces.i_unified_data_validation_service import ValidationRule
 from share.types.validation_types import ValidationResult
 from zinfra.persistence.data_validation_framework import (
     ValidationIssue,
@@ -13,18 +13,10 @@ from zinfra.persistence.data_validation_framework import (
 )
 
 
-class ValidationRule(ABC):
-    """验证规则基类"""
-
-    @abstractmethod
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
-        """验证数据"""
-
-
 class RequiredFieldsRule(ValidationRule):
     """必填字段验证规则"""
 
-    def __init__(self, required_fields: list[str]):
+    def __init__(self, required_fields: list[str]) -> None:
         self.required_fields = required_fields
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:
@@ -58,7 +50,7 @@ class RequiredFieldsRule(ValidationRule):
 class DataTypeValidationRule(ValidationRule):
     """数据类型验证规则"""
 
-    def __init__(self, field_types: dict[str, str]):
+    def __init__(self, field_types: dict[str, str]) -> None:
         self.field_types = field_types
 
     def validate(self, data: dict[str, Any]) -> ValidationResult:

@@ -25,7 +25,7 @@ class BaseDataLoader(ABC):
         name: str | None = None,
         logger: logging.Logger | None = None,
         **_kwargs: object,
-    ):
+    ) -> None:
         """初始化基础数据加载器（兼容不同历史签名）。
 
         兼容：

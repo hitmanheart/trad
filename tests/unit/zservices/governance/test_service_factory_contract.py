@@ -10,9 +10,9 @@ from typing import get_type_hints
 
 from zservices.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import (
-    _ConfigManagerLike,
     ServiceGovernanceFactory,
     ServiceRegistry,
+    _ConfigManagerLike,
     reset_service_factory,
 )
 

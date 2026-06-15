@@ -11,7 +11,7 @@ class SignalConverter:
 
     A_SHARE_LOT_SIZE = 100
 
-    def __init__(self, price_field: str = "last_price", min_trade_value: float = 200.0):
+    def __init__(self, price_field: str = "last_price", min_trade_value: float = 200.0) -> None:
         """初始化信号转换器.
 
         Args:

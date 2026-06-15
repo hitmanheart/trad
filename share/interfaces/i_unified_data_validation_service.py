@@ -9,30 +9,39 @@ from pathlib import Path
 from typing import Any
 
 from share.interfaces.i_validation_framework import (
-    ValidationIssue,
     ValidationLevel,
     ValidationReport,
 )
+from share.types.validation_types import ValidationResult
 
 
 class ValidationRule(ABC):
-    """验证规则抽象基类"""
+    """验证规则抽象基类。
+
+    统一验证服务会把 DataFrame / dict / list 输入收敛为逐条 record，再调用规则。
+    规则只负责校验单条记录并返回 ValidationResult；服务层负责把结果转换为
+    ValidationIssue 并补充 data_type / rule_name / priority / record_index 等上下文。
+    """
 
     @abstractmethod
-    def validate(self, data: Any, context: dict[str, Any]) -> list[ValidationIssue]:
+    def validate(self, data: dict[str, Any]) -> ValidationResult:
         """执行验证规则
 
         Args:
-            data: 待验证的数据
-            context: 验证上下文信息
+            data: 待验证的单条记录
+
         Returns:
-            list[ValidationIssue]: 验证问题列表
+            ValidationResult: 验证结果
 
         """
 
-    @abstractmethod
     def get_rule_name(self) -> str:
-        """获取规则名称"""
+        """获取规则名称。
+
+        未显式命名的规则默认使用类名，和 UnifiedDataValidationService 的
+        注册规则执行语义保持一致。
+        """
+        return self.__class__.__name__
 
 
 class ValidationContext:

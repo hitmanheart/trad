@@ -39,7 +39,7 @@ class TradingDaysResult:
 class TradingCalendarService:
     """交易日历服务 - 简化版，专注核心功能"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化交易日历服务"""
         # 内存缓存（简化实现，不使用数据库）
         self._memory_cache: dict[str, list[str]] = {}

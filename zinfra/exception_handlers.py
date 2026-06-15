@@ -153,7 +153,7 @@ class ExceptionHandler:
         logger: logging.Logger | None = None,
         default_error_code: str = "INTERNAL_ERROR",
         enable_traceback: bool = True,
-    ):
+    ) -> None:
         """初始化异常处理器
 
         Args:

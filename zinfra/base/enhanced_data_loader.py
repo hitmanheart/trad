@@ -29,7 +29,7 @@ class EnhancedDataLoader(ABC):
         name: str = "enhanced_data_loader",
         config: dict[str, Any] | None = None,
         logger: logging.Logger | None = None,
-    ):
+    ) -> None:
         """初始化增强数据加载器
 
         Args:

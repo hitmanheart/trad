@@ -78,10 +78,10 @@ def initialize_services() -> Container:
 
         # 注册核心服务
         from share.interfaces.i_logger import ILogger
-        from zinfra.adapters.logger_adapter import LoggerAdapter
+        from zinfra.logging.log_config import LoggerService
 
         # 注册日志服务
-        container.register(ILogger, LoggerAdapter, scope=LifecycleScope.SINGLETON)
+        container.register(ILogger, LoggerService, scope=LifecycleScope.SINGLETON)
 
         logger.info("服务容器注册完成")
 

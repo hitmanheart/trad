@@ -100,7 +100,7 @@ class PerformanceSnapshot:
 class MetricCollector:
     """指标收集器"""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str) -> None:
         self.name = name
         self.logger = get_logger(f"MetricCollector_{name}")
         self._metrics: dict[str, list[CacheMetric]] = defaultdict(list)
@@ -141,7 +141,7 @@ class MetricCollector:
 class CacheMonitor:
     """缓存监控器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
 

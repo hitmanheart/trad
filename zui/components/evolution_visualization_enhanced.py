@@ -30,14 +30,14 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
     """进化可视化增强组件
 
     基于666目录的进化监控设计，与现有架构完美融合
-    直接使用现有EvolutionMonitor作为数据源，避免适配器模式
+    直接使用现有 EvolutionMonitorService 作为数据源，避免再引入第二套适配主链
     """
 
-    def __init__(self, evolution_monitor=None):
+    def __init__(self, evolution_monitor=None) -> None:
         """初始化进化可视化组件
 
         Args:
-            evolution_monitor: 现有的EvolutionMonitor实例，如果为None则尝试自动获取
+            evolution_monitor: 现有的策略监控服务实例，如果为None则尝试自动获取
 
         """
         self.evolution_monitor = evolution_monitor
@@ -326,7 +326,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
     def _get_fitness_trend_data(
         self, trader_types: list[TraderType], time_range: EvolutionTimeRange
     ) -> pd.DataFrame:
-        """从EvolutionMonitor获取适应度趋势数据"""
+        """从策略监控正式服务获取适应度趋势数据。"""
         try:
             # 首选使用监控器暴露的接口（便于性能测试的 Mock）
             if hasattr(self.evolution_monitor, "get_fitness_history"):

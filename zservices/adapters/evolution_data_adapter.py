@@ -23,7 +23,7 @@ from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 
 
-class _EvolutionMonitor(Protocol):
+class _EvolutionMonitorServiceLike(Protocol):
     current_generation: int
     performance_archive: dict[object, object]
 
@@ -52,10 +52,10 @@ class EvolutionDataAdapter:
 
     def __init__(
         self,
-        evolution_monitor: _EvolutionMonitor,
+        evolution_monitor: _EvolutionMonitorServiceLike,
         refresh_manager: _RefreshManager | None = None,
         cache_ttl_seconds: int = 300,
-    ):
+    ) -> None:
         """Initialize the evolution data adapter.
 
         Args:
@@ -423,11 +423,12 @@ class EvolutionDataAdapter:
     def _get_generation_data(self, generation: int) -> dict[str, Any]:
         """兼容读取单代数据的辅助方法。
 
-        历史原因：不同 EvolutionMonitor 实现存在两种 archive 形态：
+        历史原因：策略监控数据在迁移期出现过两种 archive 形态：
         - vA（按 generation 聚合）：performance_archive[generation] -> {trader_id: record}
         - vB（按 trader_type 聚合）：performance_archive[trader_type][generation] -> [record, ...]
 
-        本适配器优先支持 vA；若检测到 vB，则按 generation 重新聚合为 vA 视图。
+        当前正式 owner 是 EvolutionMonitorService，archive canonical 形态是 vB。
+        本适配器继续兼容 vA，只用于读取历史测试/兼容样本。
         """
         try:
             archive = getattr(self.evolution_monitor, "performance_archive", None)

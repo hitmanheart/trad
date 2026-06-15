@@ -123,7 +123,7 @@ class RollbackResult:
 class RollbackManager:
     """回滚管理器"""
 
-    def __init__(self, project_root: str, config: RollbackConfig = None):
+    def __init__(self, project_root: str, config: RollbackConfig = None) -> None:
         self.project_root = Path(project_root)
         self.config = config or RollbackConfig()
 

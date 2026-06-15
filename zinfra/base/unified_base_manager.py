@@ -54,7 +54,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
 
     def __init__(
         self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
-    ):
+    ) -> None:
         """初始化基础管理器
 
         Args:
@@ -401,7 +401,7 @@ class UnifiedManager(BaseManager):
         logger_name: str | None = None,
         auto_initialize: bool = True,
         **init_kwargs: object,
-    ):
+    ) -> None:
         """初始化统一管理器
 
         Args:

@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class MarketStateMapper:
     """市场状态映射器"""
 
-    def __init__(self, config_manager: MappingConfigManager | None = None):
+    def __init__(self, config_manager: MappingConfigManager | None = None) -> None:
         """初始化市场状态映射器
 
         Args:

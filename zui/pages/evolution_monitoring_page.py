@@ -1,9 +1,13 @@
 """策略监控页面模块。
 
 正式职责：
-- 只读展示 evolution_monitor 的真实监控事实
+- 只读展示策略监控正式服务的真实监控事实
 - 汇总离线评估 / 纸面反馈 / 训练监控相关摘要
 - 不提供演示数据，不伪造增强能力
+
+说明：
+- 运行 key `evolution_monitoring` 与 DI key `evolution_monitor` 当前保留为历史兼容 key；
+- 它们在当前项目中的正式含义，都是 `EvolutionMonitorService` 对应的策略监控只读链。
 """
 
 from typing import Any
@@ -104,9 +108,9 @@ class EvolutionMonitoringPage(ZBasePage):
             ok = render_readiness_gate(
                 [
                     ReadinessCheck(
-                        name="evolution_monitor 已接入",
+                        name="历史 DI key `evolution_monitor` 已接入",
                         ok=self.evolution_monitor is not None,
-                        hint="请先启动/注册 evolution_monitor",
+                        hint="请先启动/注册策略监控正式服务（历史 DI key：evolution_monitor）",
                     ),
                 ],
                 title="监控就绪检查",
@@ -216,7 +220,10 @@ class EvolutionMonitoringPage(ZBasePage):
         st.subheader("📊 策略监控概览")
 
         if not self.evolution_monitor:
-            st.error("⚠️ 进化监控器未初始化，无法展示进化数据。请先启动/接入 evolution_monitor。")
+            st.error(
+                "⚠️ 策略监控正式服务未初始化，无法展示监控事实。"
+                "请先启动/接入历史 DI key `evolution_monitor` 对应的正式服务。"
+            )
             return
 
         try:

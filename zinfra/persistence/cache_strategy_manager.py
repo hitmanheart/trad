@@ -60,7 +60,7 @@ class CacheStrategy:
     tags: list[str] = field(default_factory=list)
     description: str = ""
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """验证配置参数"""
         if self.ttl_seconds <= 0:
             raise ValueError(f"TTL必须大于0: {self.ttl_seconds}")
@@ -98,7 +98,7 @@ class UnifiedCacheManager(ICacheManager):
     实现ICacheManager接口, 提供统一的缓存操作
     """
 
-    def __init__(self, strategy: CacheStrategy):
+    def __init__(self, strategy: CacheStrategy) -> None:
         self.strategy = strategy
         self.logger = get_logger(f"UnifiedCacheManager_{strategy.name}")
         self._lock = threading.RLock()
@@ -449,7 +449,7 @@ class CacheStrategyManager:
     负责管理多个缓存策略和缓存管理器实例
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger("CacheStrategyManager")
         self._strategies: dict[str, CacheStrategy] = {}
         self._managers: dict[str, UnifiedCacheManager] = {}

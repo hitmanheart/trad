@@ -12,7 +12,7 @@ class PerformanceAnalyzer:
         daily_history: pd.DataFrame,
         trade_history: list[dict[str, Any]],
         initial_capital: float,
-    ):
+    ) -> None:
         """Initializes the PerformanceAnalyzer.
 
         Args:

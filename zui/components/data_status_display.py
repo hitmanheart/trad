@@ -23,7 +23,7 @@ class DataStatusDisplay:
     提供统一的数据状态展示界面，包括状态指示器、详细信息和操作建议
     """
 
-    def __init__(self, status_service: UnifiedDataStatusService | None = None):
+    def __init__(self, status_service: UnifiedDataStatusService | None = None) -> None:
         if status_service is None:
             self.status_service = UnifiedDataStatusService()
         else:

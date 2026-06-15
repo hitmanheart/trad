@@ -1,7 +1,8 @@
-"""进化监控页面契约定义
+"""策略监控页面契约定义。
 
-定义进化监控系统的数据模型、接口规范和I/O对齐矩阵
-确保Web展示层与EvolutionMonitor的数据契约一致性
+定义策略监控只读链的数据模型、接口规范和 I/O 对齐矩阵。
+正式实现已收口到 `zservices.governance.evolution_monitor_service.EvolutionMonitorService`；
+本文件中的历史 `EvolutionMonitor` 命名仅表示兼容字段语义，不代表仍存在第二套正式实现。
 """
 
 from dataclasses import dataclass, field
@@ -279,7 +280,7 @@ class EvolutionMonitoringPageProtocol(Protocol):
 
 # I/O 对齐矩阵
 EVOLUTION_MONITOR_IO_MATRIX = {
-    "EvolutionMonitor.performance_archive": {
+    "EvolutionMonitorService.performance_archive": {
         "input_fields": ["trader_type", "generation"],
         "output_fields": [
             "generation",
@@ -305,7 +306,7 @@ EVOLUTION_MONITOR_IO_MATRIX = {
             "win_rate": {"min": 0.0, "max": 1.0},
         },
     },
-    "EvolutionMonitor.tribe_kpis": {
+    "EvolutionMonitorService.tribe_kpis": {
         "input_fields": [],
         "output_fields": [
             "trader_type",
@@ -369,7 +370,7 @@ EVOLUTION_MONITOR_IO_MATRIX = {
 
 # 数据转换映射
 EVOLUTION_DATA_MAPPING = {
-    "EvolutionMonitor_to_WebDisplay": {
+    "EvolutionMonitorService_to_WebDisplay": {
         "performance_archive": "EvolutionGenerationRecord",
         "tribe_kpis": "EvolutionTribeKPI",
         "field_mappings": {
@@ -385,6 +386,17 @@ EVOLUTION_DATA_MAPPING = {
         },
     },
 }
+
+# 历史兼容别名：仅用于平滑测试/文档迁移，不代表仍保留旧正式实现。
+EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitor.performance_archive"] = (
+    EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitorService.performance_archive"]
+)
+EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitor.tribe_kpis"] = (
+    EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitorService.tribe_kpis"]
+)
+EVOLUTION_DATA_MAPPING["EvolutionMonitor_to_WebDisplay"] = (
+    EVOLUTION_DATA_MAPPING["EvolutionMonitorService_to_WebDisplay"]
+)
 
 # 可视化配置模板
 EVOLUTION_VISUALIZATION_CONFIGS = {

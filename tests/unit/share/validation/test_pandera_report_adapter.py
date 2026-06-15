@@ -17,10 +17,12 @@ import pandas as pd
 import pytest
 
 from share.types import ValidationIssue, ValidationReport, ValidationSeverity
+from share.types.validation_types import ValidationResult
 from share.validation.pandera_observability import append_pandera_readonly_alert, get_pandera_readonly_alerts_path
 from share.validation.pandera_report_adapter import validate_dataframe_contract, validate_feature_matrix_contract
 from share.validation.pandera_runtime import is_pandera_validation_enabled
 from zservices.validation.validation_service import UnifiedDataValidationService
+from zservices.validation.validation_service_factory import validation_service_factory
 
 _HAS_PANDERA = importlib.util.find_spec("pandera") is not None
 
@@ -64,6 +66,35 @@ def _invalid_report() -> ValidationReport:
         ],
         summary={"validator": "pandera"},
     )
+
+
+class _StubValidationRule:
+    def __init__(
+        self,
+        *,
+        name: str,
+        errors: list[str] | None = None,
+        warnings: list[str] | None = None,
+    ) -> None:
+        self._name = name
+        self._errors = errors or []
+        self._warnings = warnings or []
+
+    def validate(self, data: dict[str, object]) -> ValidationResult:
+        if self._errors or self._warnings:
+            return ValidationResult.create_invalid(
+                errors=self._errors,
+                warnings=self._warnings,
+            )
+        return ValidationResult.create_valid()
+
+    def get_rule_name(self) -> str:
+        return self._name
+
+
+class _LegacyUnnamedValidationRule:
+    def validate(self, data: dict[str, object]) -> ValidationResult:
+        return ValidationResult.create_valid()
 
 
 @pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")
@@ -205,6 +236,77 @@ def test_unified_validation_service_can_disable_pandera_per_call() -> None:
     assert report.is_valid is True
     assert report.error_files == 0
     assert report.summary == {}
+
+
+def test_unified_validation_service_does_not_apply_registered_rules_by_default() -> None:
+    service = UnifiedDataValidationService()
+    service.register_validation_rule(
+        _StubValidationRule(name="stub_warning_rule", warnings=["should stay disabled by default"]),
+        ["stock"],
+        priority=10,
+    )
+
+    report = service.validate_dataframe(_stock_ohlcv_df(), "stock")
+
+    assert report.is_valid is True
+    assert report.error_files == 0
+    assert report.warning_files == 0
+    assert report.summary == {}
+
+
+def test_unified_validation_service_can_merge_registered_rule_issues_when_opted_in() -> None:
+    service = UnifiedDataValidationService()
+    service.register_validation_rule(
+        _StubValidationRule(
+            name="stub_merge_rule",
+            errors=["rule error"],
+            warnings=["rule warning"],
+        ),
+        ["stock"],
+        priority=10,
+    )
+
+    report = service.validate_dataframe(
+        _stock_ohlcv_df(),
+        "stock",
+        apply_registered_rules=True,
+        registered_rule_row_limit=1,
+    )
+
+    assert report.is_valid is False
+    assert report.error_files == 1
+    assert any(issue.message == "rule error" for issue in report.issues)
+    assert any(issue.message == "rule warning" for issue in report.issues)
+    assert report.summary["validation_sources"] == ["registered_rules"]
+    assert report.summary["registered_rule_count"] == 1
+    assert report.summary["registered_rule_issues"] == 2
+
+
+def test_unified_validation_service_unregisters_unnamed_rule_by_class_name() -> None:
+    service = UnifiedDataValidationService()
+    service.register_validation_rule(_LegacyUnnamedValidationRule(), ["stock"], priority=10)
+
+    assert service.get_registered_rules("stock") == {"stock": ["_LegacyUnnamedValidationRule"]}
+
+    service.unregister_validation_rule("_LegacyUnnamedValidationRule", ["stock"])
+
+    assert service.get_registered_rules("stock") == {"stock": []}
+
+
+def test_validation_service_factory_registered_rules_execute_only_when_explicitly_enabled() -> None:
+    service = validation_service_factory.create_default_service()
+    df = _stock_ohlcv_df()
+
+    report_without_rules = service.validate_dataframe(df, "stock")
+    report_with_rules = service.validate_dataframe(df, "stock", apply_registered_rules=True)
+
+    assert report_without_rules.is_valid is True
+    assert report_without_rules.summary == {}
+    assert report_with_rules.is_valid is False
+    assert report_with_rules.error_files == 1
+    assert any("缺少必填字段: date" in issue.message for issue in report_with_rules.issues)
+    assert "registered_rules" in report_with_rules.summary["validation_sources"]
+    assert report_with_rules.summary["registered_rule_count"] >= 1
 
 
 @pytest.mark.skipif(not _HAS_PANDERA, reason="pandera not installed")

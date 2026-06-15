@@ -1,13 +1,6 @@
-"""治理规则模块
+"""治理规则模块。
 
-提供服务治理、健康检查、版本控制等功能
+正式调用方请直接导入具体模块，不再使用包级聚合导出。
 """
 
-from .service_base import ServiceGovernanceBase, ServiceHealthStatus
-from .service_factory import ServiceGovernanceFactory
-
-__all__ = [
-    "ServiceGovernanceBase",
-    "ServiceGovernanceFactory",
-    "ServiceHealthStatus",
-]
+__all__: list[str] = []

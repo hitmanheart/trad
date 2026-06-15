@@ -57,7 +57,7 @@ class ValidationServiceFactory:
     4. 支持多种数据类型的验证规则配置
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self.optional_rule_classes_missing: dict[str, list[str]] = {}
         self._load_rule_classes()

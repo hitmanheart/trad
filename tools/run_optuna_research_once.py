@@ -1646,6 +1646,7 @@ def run_optuna_research_once(
                 "data_root": str(data_root),
                 "schedule_mode": str(schedule_mode),
                 "registry_write_enabled": False,
+                "disable_incumbent_resolution": True,
                 "disable_incumbent_continue": True,
                 "training_release_lane": "research_only",
                 "optimization_lane": "algo_tune",

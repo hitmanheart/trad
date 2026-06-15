@@ -17,7 +17,7 @@ class EventQueue:
     Used to coordinate communication among components in an event-driven backtest framework.
     """
 
-    def __init__(self, maxsize: int = 0):
+    def __init__(self, maxsize: int = 0) -> None:
         """
         Initialize the event queue.
         Args:

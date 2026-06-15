@@ -15,7 +15,7 @@ class BaseException(Exception):
         error_code: str | None = None,
         details: object | None = None,
         log_level: str | None = None,
-    ):
+    ) -> None:
         """初始化基础异常
 
         Args:
@@ -64,7 +64,7 @@ class ValidationError(BaseException):
         field: str | None = None,
         value: object | None = None,
         validation_rules: dict[str, object] | None = None,
-    ):
+    ) -> None:
         """初始化验证错误异常
 
         Args:
@@ -87,7 +87,7 @@ class DataValidationError(ValidationError):
 class DecisionLogicError(BaseException):
     """决策逻辑错误异常，用于交易决策逻辑错误"""
 
-    def __init__(self, message: str, trader_name: str | None = None):
+    def __init__(self, message: str, trader_name: str | None = None) -> None:
         details = {"trader_name": trader_name}
         super().__init__(message, "DECISION_LOGIC_ERROR", details, "ERROR")
 
@@ -95,7 +95,7 @@ class DecisionLogicError(BaseException):
 class TraderConfigError(BaseException):
     """交易员配置错误异常"""
 
-    def __init__(self, message: str, config_key: str | None = None):
+    def __init__(self, message: str, config_key: str | None = None) -> None:
         details = {"config_key": config_key}
         super().__init__(message, "TRADER_CONFIG_ERROR", details, "ERROR")
 
@@ -103,7 +103,7 @@ class TraderConfigError(BaseException):
 class TraderInitializationError(BaseException):
     """交易员初始化错误异常"""
 
-    def __init__(self, message: str, trader_name: str | None = None):
+    def __init__(self, message: str, trader_name: str | None = None) -> None:
         details = {"trader_name": trader_name}
         super().__init__(message, "TRADER_INITIALIZATION_ERROR", details, "ERROR")
 
@@ -113,7 +113,7 @@ class TraderStatusError(BaseException):
 
     def __init__(
         self, message: str, current_status: str | None = None, expected_status: str | None = None
-    ):
+    ) -> None:
         details = {"current_status": current_status, "expected_status": expected_status}
         super().__init__(message, "TRADER_STATUS_ERROR", details, "ERROR")
 
@@ -124,7 +124,7 @@ class AuthenticationError(BaseException):
     当用户认证失败时抛出。
     """
 
-    def __init__(self, message: str, user_id: str | None = None, auth_method: str | None = None):
+    def __init__(self, message: str, user_id: str | None = None, auth_method: str | None = None) -> None:
         """初始化认证错误异常
 
         Args:
@@ -148,7 +148,7 @@ class AuthorizationError(BaseException):
         user_id: str | None = None,
         required_permissions: list | None = None,
         resource: str | None = None,
-    ):
+    ) -> None:
         """初始化授权错误异常
 
         Args:
@@ -173,7 +173,7 @@ class ResourceNotFoundError(BaseException):
 
     def __init__(
         self, message: str, resource_type: str | None = None, resource_id: str | None = None
-    ):
+    ) -> None:
         """初始化资源未找到异常
 
         Args:
@@ -197,7 +197,7 @@ class ServiceUnavailableError(BaseException):
         service_name: str | None = None,
         endpoint: str | None = None,
         retry_after: int | None = None,
-    ):
+    ) -> None:
         """初始化服务不可用异常
 
         Args:
@@ -221,7 +221,7 @@ class ServiceRegistrationError(BaseException):
         message: str,
         service_name: str | None = None,
         details: object | None = None,
-    ):
+    ) -> None:
         merged_details = {"service_name": service_name, "details": details}
         super().__init__(message, "SERVICE_REGISTRATION_ERROR", merged_details, "ERROR")
 
@@ -234,7 +234,7 @@ class TimeoutError(BaseException):
 
     def __init__(
         self, message: str, operation: str | None = None, timeout_duration: float | None = None
-    ):
+    ) -> None:
         """初始化超时异常
 
         Args:
@@ -258,7 +258,7 @@ class RateLimitError(BaseException):
         limit: int | None = None,
         remaining: int | None = None,
         reset_time: int | None = None,
-    ):
+    ) -> None:
         """初始化速率限制异常
 
         Args:
@@ -279,7 +279,7 @@ class ConfigurationError(BaseException):
 
     def __init__(
         self, message: str, config_key: str | None = None, config_value: object | None = None
-    ):
+    ) -> None:
         """初始化配置错误异常
 
         Args:
@@ -297,7 +297,7 @@ class DataIntegrityError(BaseException):
     当数据完整性被破坏时抛出。
     """
 
-    def __init__(self, message: str, data_source: str | None = None, constraint: str | None = None):
+    def __init__(self, message: str, data_source: str | None = None, constraint: str | None = None) -> None:
         """初始化数据完整性异常
 
         Args:
@@ -321,7 +321,7 @@ class NetworkError(BaseException):
         host: str | None = None,
         port: int | None = None,
         protocol: str | None = None,
-    ):
+    ) -> None:
         """初始化网络错误异常
 
         Args:
@@ -346,7 +346,7 @@ class CacheError(BaseException):
         cache_type: str | None = None,
         operation: str | None = None,
         key: str | None = None,
-    ):
+    ) -> None:
         """初始化缓存错误异常
 
         Args:
@@ -367,7 +367,7 @@ class BusinessLogicError(BaseException):
 
     def __init__(
         self, message: str, business_rule: str | None = None, context: dict[str, object] | None = None
-    ):
+    ) -> None:
         """初始化业务逻辑异常
 
         Args:
@@ -391,7 +391,7 @@ class ExternalServiceError(BaseException):
         service_name: str | None = None,
         status_code: int | None = None,
         response_body: str | None = None,
-    ):
+    ) -> None:
         """初始化外部服务异常
 
         Args:
@@ -414,7 +414,7 @@ class FileSystemError(BaseException):
     当文件系统操作失败时抛出。
     """
 
-    def __init__(self, message: str, file_path: str | None = None, operation: str | None = None):
+    def __init__(self, message: str, file_path: str | None = None, operation: str | None = None) -> None:
         """初始化文件系统异常
 
         Args:
@@ -438,7 +438,7 @@ class DatabaseError(BaseException):
         database_name: str | None = None,
         query: str | None = None,
         parameters: dict[str, object] | None = None,
-    ):
+    ) -> None:
         """初始化数据库异常
 
         Args:
@@ -457,7 +457,7 @@ class SerializationError(BaseException):
     当数据序列化或反序列化失败时抛出。
     """
 
-    def __init__(self, message: str, data_type: str | None = None, format_type: str | None = None):
+    def __init__(self, message: str, data_type: str | None = None, format_type: str | None = None) -> None:
         """初始化序列化异常
 
         Args:
@@ -475,7 +475,7 @@ class SecurityError(BaseException):
     当安全相关操作失败时抛出。
     """
 
-    def __init__(self, message: str, security_context: dict[str, object] | None = None):
+    def __init__(self, message: str, security_context: dict[str, object] | None = None) -> None:
         """初始化安全异常
 
         Args:
@@ -497,7 +497,7 @@ class AuditError(BaseException):
         message: str,
         audit_action: str | None = None,
         audit_context: dict[str, object] | None = None,
-    ):
+    ) -> None:
         """初始化审计异常
 
         Args:
@@ -517,7 +517,7 @@ class DataLoaderError(BaseException):
 
     def __init__(
         self, message: str, loader_name: str | None = None, data_source: str | None = None
-    ):
+    ) -> None:
         """初始化数据加载器异常
 
         Args:
@@ -540,7 +540,7 @@ class FactoryError(BaseException):
         message: str = "Factory operation failed",
         error_code: str = "FACTORY_ERROR",
         details: object | None = None,
-    ):
+    ) -> None:
         super().__init__(message, error_code, details, "ERROR")
 
 
@@ -555,7 +555,7 @@ class ServiceCreationError(FactoryError):
         message: str = "Service creation failed",
         error_code: str = "SERVICE_CREATION_ERROR",
         details: object | None = None,
-    ):
+    ) -> None:
         super().__init__(message, error_code, details)
 
 
@@ -565,7 +565,7 @@ class ConcurrencyError(BaseException):
     当并发操作冲突时抛出。
     """
 
-    def __init__(self, message: str, resource: str | None = None, conflict_type: str | None = None):
+    def __init__(self, message: str, resource: str | None = None, conflict_type: str | None = None) -> None:
         """初始化并发异常
 
         Args:
@@ -589,7 +589,7 @@ class ResourceExhaustedError(BaseException):
         resource_type: str | None = None,
         current_usage: float | None = None,
         limit: float | None = None,
-    ):
+    ) -> None:
         """初始化资源耗尽异常
 
         Args:
@@ -610,7 +610,7 @@ class CompatibilityError(BaseException):
 
     def __init__(
         self, message: str, expected_version: str | None = None, actual_version: str | None = None
-    ):
+    ) -> None:
         """初始化兼容性异常
 
         Args:
@@ -630,7 +630,7 @@ class DeprecationError(BaseException):
 
     def __init__(
         self, message: str, deprecated_feature: str | None = None, alternative: str | None = None
-    ):
+    ) -> None:
         """初始化弃用异常
 
         Args:
@@ -648,7 +648,7 @@ class ManagerError(BaseException):
     当管理器操作失败时抛出。
     """
 
-    def __init__(self, message: str, manager_name: str | None = None, operation: str | None = None):
+    def __init__(self, message: str, manager_name: str | None = None, operation: str | None = None) -> None:
         """初始化管理器异常
 
         Args:

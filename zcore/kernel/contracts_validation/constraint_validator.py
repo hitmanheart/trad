@@ -12,7 +12,7 @@ from .field_validators import FieldValidator
 class ConstraintValidator:
     """约束验证器主控制器，协调各种验证逻辑"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化约束验证器"""
         self.field_validator = FieldValidator()
         self.business_rule_validator = BusinessRuleValidator()

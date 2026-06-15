@@ -27,7 +27,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
     内部委托给zinfra.persistence.MarketDataProvider进行具体实现。
     """
 
-    def __init__(self, market_data_provider: MarketDataProvider | None = None):
+    def __init__(self, market_data_provider: MarketDataProvider | None = None) -> None:
         """初始化市场数据提供者实现
 
         Args:

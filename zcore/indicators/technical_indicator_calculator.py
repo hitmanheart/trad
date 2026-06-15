@@ -37,7 +37,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         data_manager: IDataManager | None = None,
         cache_dir: str = "cache/indicators",
         enable_cache: bool = True,
-    ):
+    ) -> None:
         """初始化技术指标计算器
 
         Args:

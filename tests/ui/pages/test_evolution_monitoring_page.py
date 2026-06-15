@@ -33,7 +33,7 @@ class _StubEvolutionMonitor:
 
 
 class TestEvolutionMonitoringPageMetrics:
-    """Evolution monitoring overview dashboard metrics tests."""
+    """策略监控概览面板指标测试。"""
 
     def setup_method(self):
         # Avoid importing/initializing the full Streamlit runtime in unit tests.

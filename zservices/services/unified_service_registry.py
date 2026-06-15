@@ -39,7 +39,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
     使用读写锁机制保证并发访问的安全性.
     """
 
-    def __init__(self, registry_name: str = "default"):
+    def __init__(self, registry_name: str = "default") -> None:
         """初始化服务注册表
 
         Args:

@@ -38,7 +38,7 @@ class OptimizationResult:
     reason: str  # 优化原因
     timestamp: float | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timestamp is None:
             self.timestamp = time.time()
 
@@ -58,7 +58,7 @@ class OptimizationRule:
 class CacheOptimizer:
     """缓存优化器"""
 
-    def __init__(self, monitor: CacheMonitor | None = None):
+    def __init__(self, monitor: CacheMonitor | None = None) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
 

@@ -32,7 +32,7 @@ class IndicatorProvider:
         self,
         calculator: IIndicatorCalculator | None = None,
         config_dir: str = "config/indicators",
-    ):
+    ) -> None:
         """初始化指标提供器
 
         Args:

@@ -9,7 +9,7 @@ class IPortfolio(ABC):
     """持仓接口定义"""
 
     @abstractmethod
-    def __init__(self, initial_cash: float = 0.0):
+    def __init__(self, initial_cash: float = 0.0) -> None:
         """初始化持仓
 
         Args:

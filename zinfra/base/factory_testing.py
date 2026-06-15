@@ -24,7 +24,7 @@ class MockFactory(BaseFactory[T]):
         name: str = "mock_factory",
         config: dict[str, Any] | None = None,
         logger: logging.Logger | None = None,
-    ):
+    ) -> None:
         """初始化模拟工厂
 
         Args:
@@ -164,7 +164,7 @@ class TestFactoryHelper:
     提供工厂测试的辅助功能，包括上下文管理和断言。
     """
 
-    def __init__(self, factory: BaseFactory):
+    def __init__(self, factory: BaseFactory) -> None:
         """初始化测试助手
 
         Args:
@@ -174,7 +174,7 @@ class TestFactoryHelper:
         self._original_registry: dict[str, type] = {}
         self._original_instances: dict[str, Any] = {}
 
-    def __enter__(self):
+    def __enter__(self) -> "TestFactoryHelper":
         """进入上下文
 
         Returns:

@@ -133,7 +133,7 @@ class PerformanceReport:
 class UnifiedPerformanceEngine:
     """统一性能管理引擎"""
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None) -> None:
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # 引擎状态

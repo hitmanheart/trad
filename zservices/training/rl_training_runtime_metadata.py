@@ -1391,6 +1391,30 @@ def _resolve_optimization_context(
     return out
 
 
+def _remove_optimization_context_compare_baseline(
+    optimization_context: dict[str, Any],
+    *,
+    reason: str,
+) -> dict[str, Any]:
+    out = dict(optimization_context or {})
+    out["compare_baseline_run_id"] = None
+    out["compare_baseline_artifact_id"] = None
+    out["compare_baseline_manifest_path"] = None
+    out["compare_baseline_source"] = "none"
+    out["compare_baseline_excluded_reason"] = str(reason)
+    out["optimization_summary_line"] = _build_optimization_summary_line(
+        lane=str(out.get("optimization_lane") or "baseline"),
+        pack_id=str(out.get("optimization_pack_id") or ""),
+        compare_baseline_run_id=None,
+        compare_baseline_artifact_id=None,
+    )
+    training_release_lane = _safe_str(out.get("training_release_lane")).lower()
+    if training_release_lane:
+        out["scratch_challenger_parent_incumbent_artifact_id"] = ""
+        out["scratch_challenger_parent_incumbent_run_id"] = ""
+    return out
+
+
 def _apply_optimization_context_metadata(
     target: dict[str, Any],
     optimization_context: dict[str, Any],

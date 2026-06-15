@@ -32,7 +32,7 @@ class DataReadinessIssue:
 
 
 class DataReadinessError(RuntimeError):
-    def __init__(self, issue: DataReadinessIssue):
+    def __init__(self, issue: DataReadinessIssue) -> None:
         super().__init__(f"{issue.code}: {issue.message}")
         self.issue = issue
 

@@ -4,7 +4,7 @@
 class EventAwareUnifiedCacheManager:
     """事件感知统一缓存管理器类"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化缓存管理器"""
         self._cache: dict[str, object] = {}
 

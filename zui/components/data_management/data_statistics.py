@@ -15,7 +15,7 @@ from zui.services.catalog_cache import get_catalog_ui_model
 class DataStatisticsComponent(BaseUIComponent):
     """数据统计组件 - 显示详细的数据统计信息"""
 
-    def __init__(self, metadata: ComponentMetadata | None = None):
+    def __init__(self, metadata: ComponentMetadata | None = None) -> None:
         # 创建默认元数据
         if metadata is None:
             metadata = ComponentMetadata(

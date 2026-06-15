@@ -60,7 +60,7 @@ class ErrorCode:
     - SPECIFIC: 具体错误（001/002等）
     """
 
-    def __init__(self, category: ErrorCategory, code: str, message: str):
+    def __init__(self, category: ErrorCategory, code: str, message: str) -> None:
         self.category = category
         self.code = code
         self.message = message
@@ -129,7 +129,7 @@ class ErrorResponse:
         details: dict[str, Any] | None = None,
         trace_id: str | None = None,
         timestamp: str | None = None,
-    ):
+    ) -> None:
         self.success = False  # 错误响应总是失败的
         self.error_code = error_code
         self.message = message

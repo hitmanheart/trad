@@ -39,7 +39,7 @@ class StockCyqFeatures:
 class CyqFeatureProvider:
     """筹码特征提供器（股票 -> cyq_perf 历史 -> 只读特征聚合）。"""
 
-    def __init__(self, udm: IUnifiedDataManager):
+    def __init__(self, udm: IUnifiedDataManager) -> None:
         self._udm = udm
         self._cached_symbol: str | None = None
         self._cached_start: str | None = None

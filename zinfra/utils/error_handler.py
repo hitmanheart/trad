@@ -37,7 +37,7 @@ class ErrorHandler:
     - 错误统计和监控
     """
 
-    def __init__(self, logger_name: str | None = None):
+    def __init__(self, logger_name: str | None = None) -> None:
         self.logger = logging.getLogger(logger_name or __name__)
 
         # 错误统计

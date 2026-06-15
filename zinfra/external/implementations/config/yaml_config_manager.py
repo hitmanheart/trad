@@ -8,7 +8,7 @@ import yaml
 class YamlConfigManager:
     """YAML配置管理器"""
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None) -> None:
         self.config_path = config_path
         self._config_data: dict[str, object] = {}
 

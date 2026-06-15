@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class MetricsCalculator:
     """Calculates performance metrics from backtest results"""
 
-    def __init__(self, logger_instance: logging.Logger | None = None):
+    def __init__(self, logger_instance: logging.Logger | None = None) -> None:
         self.logger = logger_instance or logger
 
     def calculate_real_metrics(

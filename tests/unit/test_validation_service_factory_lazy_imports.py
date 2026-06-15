@@ -26,7 +26,7 @@ def test_validation_factory_partially_loads_available_optional_rule_classes() ->
     ]
 
 
-def test_validation_factory_skips_abstract_optional_rule_residues() -> None:
+def test_validation_factory_loads_concrete_optional_rules_and_records_missing_rules() -> None:
     factory = cast(Any, factory_mod.ValidationServiceFactory)()
 
     business_missing = factory.optional_rule_classes_missing[
@@ -36,8 +36,11 @@ def test_validation_factory_skips_abstract_optional_rule_residues() -> None:
         "zinfra.persistence.validation_rules.quality_validation_rules"
     ]
 
-    assert any(item.startswith("PriceConsistencyRule(abstract:") for item in business_missing)
-    assert any(item.startswith("OutlierDetectionRule(abstract:") for item in quality_missing)
+    assert factory_mod.PriceConsistencyRule is not None
+    assert factory_mod.OutlierDetectionRule is not None
+    assert "StockDataBusinessRule" in business_missing
+    assert "FundDataBusinessRule" in business_missing
+    assert "DataQualityRule" in quality_missing
 
 
 def test_validation_factory_create_service_keeps_basic_rules_registered() -> None:

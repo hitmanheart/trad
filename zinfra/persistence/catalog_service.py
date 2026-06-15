@@ -18,7 +18,7 @@ class CatalogEntry:
         file_size: int,
         mtime: datetime,
         metadata: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         self.file_path = file_path
         self.file_size = file_size
         self.mtime = mtime
@@ -47,7 +47,7 @@ class CatalogEntry:
 class CatalogSnapshot:
     """目录快照类"""
 
-    def __init__(self, entries: list[CatalogEntry] | None = None):
+    def __init__(self, entries: list[CatalogEntry] | None = None) -> None:
         self.entries = entries or []
         self.created_at = datetime.now()
 
@@ -71,7 +71,7 @@ class CatalogSnapshot:
 class CatalogService:
     """目录服务类"""
 
-    def __init__(self, cache_dir: Path | None = None):
+    def __init__(self, cache_dir: Path | None = None) -> None:
         """初始化目录服务
 
         Args:

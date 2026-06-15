@@ -20,7 +20,7 @@ class BaseFactory(ABC, Generic[T]):
 
     def __init__(
         self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
-    ):
+    ) -> None:
         """初始化基础工厂
 
         Args:
@@ -293,7 +293,7 @@ class FactoryRegistry:
     _instance: "FactoryRegistry | None" = None
     _factories: dict[str, BaseFactory[Any]] = {}
 
-    def __new__(cls):
+    def __new__(cls) -> "FactoryRegistry":
         """单例模式"""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
@@ -359,7 +359,7 @@ class SingletonFactory(BaseFactory[T]):
 
     def __init__(
         self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
-    ):
+    ) -> None:
         """初始化单例工厂
 
         Args:

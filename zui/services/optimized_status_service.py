@@ -52,7 +52,7 @@ class StatusInfo:
     timestamp: float | None = None
     tags: set[str] | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.timestamp is None:
             self.timestamp = time.time()
         if self.tags is None:
@@ -67,7 +67,7 @@ class OptimizedStatusService:
         cache_ttl: int = 30,  # 30秒缓存
         max_status_history: int = 1000,
         enable_async_updates: bool = True,
-    ):
+    ) -> None:
         """初始化优化状态服务
 
         Args:

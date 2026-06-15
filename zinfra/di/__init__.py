@@ -26,13 +26,11 @@ data_manager = container.resolve(IDataManager)
 # 使用 zinfra.interfaces，避免对 zcore 的依赖违规
 from zinfra.interfaces import IDataManager
 
-from .audit_container import AuditServiceContainer
 from .bootstrap import get_container
 from .container import Container
 from .service_bootstrap import ServiceBootstrap
 
 __all__ = [
-    "AuditServiceContainer",
     "Container",
     "IDataManager",
     "ServiceBootstrap",

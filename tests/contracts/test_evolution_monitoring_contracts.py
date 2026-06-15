@@ -22,6 +22,24 @@ from share.types.business_types import TraderType
 class TestEvolutionMonitoringContracts:
     """进化监控契约测试"""
 
+    def test_contract_matrix_prefers_evolution_monitor_service_keys(self) -> None:
+        from share.contracts.evolution_monitoring_contracts import (
+            EVOLUTION_DATA_MAPPING,
+            EVOLUTION_MONITOR_IO_MATRIX,
+        )
+
+        assert "EvolutionMonitorService.performance_archive" in EVOLUTION_MONITOR_IO_MATRIX
+        assert "EvolutionMonitorService.tribe_kpis" in EVOLUTION_MONITOR_IO_MATRIX
+        assert "EvolutionMonitorService_to_WebDisplay" in EVOLUTION_DATA_MAPPING
+        assert (
+            EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitor.performance_archive"]
+            is EVOLUTION_MONITOR_IO_MATRIX["EvolutionMonitorService.performance_archive"]
+        )
+        assert (
+            EVOLUTION_DATA_MAPPING["EvolutionMonitor_to_WebDisplay"]
+            is EVOLUTION_DATA_MAPPING["EvolutionMonitorService_to_WebDisplay"]
+        )
+
     def test_evolution_visualization_type_enum(self) -> None:
         """测试进化可视化类型枚举"""
         # 验证枚举值存在        assert hasattr(EvolutionVisualizationType, 'FITNESS_TREND')

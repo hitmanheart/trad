@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.schedulers.base import SchedulerAlreadyRunningError
 from apscheduler.triggers.cron import CronTrigger
 
 from share.tasks.task_scheduler import BaseTaskScheduler
@@ -377,7 +378,7 @@ class DataUpdateSchedulerCoreMixin:
         )
         return result
 
-    def __init__(self, config: DataUpdateSchedulerConfig | None = None):
+    def __init__(self, config: DataUpdateSchedulerConfig | None = None) -> None:
         self.logger = logger
         from share.types import TaskStatus  # 延迟导入以保持原契约
 
@@ -492,7 +493,7 @@ class DataUpdateSchedulerCoreMixin:
         snapshot_reconcile: dict[str, Any] = {}
         try:
             snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
-        except Exception as e:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
             logger.error("trad_data 快照启动对账失败: %s", e)
         try:
             repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
@@ -504,7 +505,7 @@ class DataUpdateSchedulerCoreMixin:
                 ",".join(str(x) for x in (repair_result.get("repaired_days") or [])) or "-",
                 ",".join(str((item or {}).get("as_of_date") or "") for item in (repair_result.get("failed_days") or []) if isinstance(item, dict)) or "-",
             )
-        except Exception as e:
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
             logger.error("scheduler 启动补洞失败: %s", e, exc_info=True)
         try:
             # 通过治理工厂获取服务编排器实例，而不是直接构造，避免脑裂。
@@ -521,7 +522,7 @@ class DataUpdateSchedulerCoreMixin:
             #   避免在此处重复维护配置管理逻辑。
             self.service_orchestrator = ServiceOrchestrator(service_factory=service_factory)
             logger.info("服务编排器初始化成功")
-        except Exception as e:  # pragma: no cover - 启动路径兜底
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:  # pragma: no cover - 启动路径兜底
             logger.error("服务编排器初始化失败: %s", e)
             self.service_orchestrator = None
         schedule_config = self.config.schedule_config
@@ -540,12 +541,12 @@ class DataUpdateSchedulerCoreMixin:
                     max_instances=1,
                 )
                 logger.info("调度任务添加成功: %s -> %s", job_id, cron_expr)
-            except Exception as e:
+            except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
                 logger.error("添加调度任务失败: %s -> %s, 错误: %s", job_id, cron_expr, e)
         try:
             self.scheduler.start()
             logger.info("调度器启动成功")
-        except Exception as e:
+        except (_RECOVERABLE_READONLY_STARTUP_EXCEPTIONS, SchedulerAlreadyRunningError) as e:
             logger.error("调度器启动失败: %s", e)
         threading.Thread(target=self._monitor_queues, daemon=True).start()
 
@@ -557,12 +558,12 @@ class DataUpdateSchedulerCoreMixin:
                 from .task_request_inbox import process_task_request_inbox
 
                 _ = process_task_request_inbox(scheduler=self)
-            except Exception as e:
+            except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
                 logger.warning("处理 task_request inbox 失败（将忽略，不影响主队列）：%s", e)
 
             try:
                 self._process_task_queues()
-            except Exception as e:
+            except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
                 logger.error("监控队列时发生错误: %s", e)
             threading.Event().wait(self.config.queue_check_interval)
 

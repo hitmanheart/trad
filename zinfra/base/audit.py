@@ -10,10 +10,18 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from share.interfaces.i_audit_service import (
+    AuditAction as ShareAuditAction,
+    AuditLevel as ShareAuditLevel,
+    IAuditService,
+)
 from share.types import AuditLevel
-from zinfra.logging.log_config import get_audit_logger as get_formal_audit_logger, get_logger as get_formal_logger
 
 from ..exceptions import AuditError
+from ..logging.log_config import (
+    get_audit_logger as get_formal_audit_logger,
+    get_logger as get_formal_logger,
+)
 
 
 def generate_trace_id() -> str:
@@ -53,7 +61,7 @@ class AuditRecord:
         level: AuditLevel = AuditLevel.INFO,
         details: dict[str, Any] | None = None,
         timestamp: datetime | None = None,
-    ):
+    ) -> None:
         """初始化审计记录
 
         Args:
@@ -107,7 +115,7 @@ class AuditLogger:
 
     def __init__(
         self, logger_name: str = "audit", log_file: str | None = None, max_records: int = 10000
-    ):
+    ) -> None:
         """初始化审计日志记录器
 
         Args:
@@ -492,6 +500,229 @@ class AuditLogger:
         file_handler.setLevel(logging.INFO)
         file_handler.setFormatter(formatter)
         self._logger.addHandler(file_handler)
+
+
+class AuditService(IAuditService):
+    """share.interfaces.IAuditService 的正式默认运行时实现。"""
+
+    def __init__(self, logger_name: str = "audit", log_file: str | None = None) -> None:
+        self._audit_logger = AuditLogger(logger_name=logger_name, log_file=log_file)
+        self._audit_context: dict[str, object] = {}
+        self._active_sessions: dict[str, dict[str, object]] = {}
+
+    def generate_trace_id(self) -> str:
+        return str(uuid.uuid4())
+
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, object],
+        trace_id: str | None = None,
+        level: object = None,
+    ) -> str:
+        trace = trace_id or self.generate_trace_id()
+        payload: dict[str, object] = {**(data or {}), "trace_id": trace}
+
+        level_name = getattr(level, "name", None)
+        if level_name in {"ERROR", "HIGH", "CRITICAL"}:
+            self._audit_logger.error(stage=stage, event=event, data=payload, trace_id=trace)
+        elif level_name in {"WARNING", "MEDIUM"}:
+            self._audit_logger.warning(stage=stage, event=event, data=payload, trace_id=trace)
+        elif level_name in {"INFO", "LOW"}:
+            self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+        elif isinstance(level, str):
+            if level.lower() in {"error", "critical"}:
+                self._audit_logger.error(stage=stage, event=event, data=payload, trace_id=trace)
+            elif level.lower() in {"warning"}:
+                self._audit_logger.warning(stage=stage, event=event, data=payload, trace_id=trace)
+            else:
+                self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+        else:
+            self._audit_logger.info(stage=stage, event=event, data=payload, trace_id=trace)
+
+        return trace
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: dict[str, object] | None = None,
+    ) -> str:
+        trace = trace_id or self.generate_trace_id()
+        context: dict[str, object] = {
+            "operation": operation,
+            "module": module,
+            **(additional_data or {}),
+        }
+        return self._audit_logger.audit_exception(exception, context=context, trace_id=trace, stage=stage)
+
+    def log_audit(
+        self,
+        action: ShareAuditAction,
+        resource: str,
+        user_id: str | None = None,
+        level: ShareAuditLevel = ShareAuditLevel.MEDIUM,
+        details: dict[str, object] | None = None,
+        trace_id: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        level_mapping = {
+            ShareAuditLevel.LOW: AuditLevel.INFO,
+            ShareAuditLevel.MEDIUM: AuditLevel.WARNING,
+            ShareAuditLevel.HIGH: AuditLevel.ERROR,
+            ShareAuditLevel.CRITICAL: AuditLevel.CRITICAL,
+        }
+        action_mapping = {
+            ShareAuditAction.CREATE: AuditAction.CREATE,
+            ShareAuditAction.READ: AuditAction.READ,
+            ShareAuditAction.UPDATE: AuditAction.UPDATE,
+            ShareAuditAction.DELETE: AuditAction.DELETE,
+            ShareAuditAction.EXECUTE: AuditAction.EXECUTE,
+            ShareAuditAction.ACCESS: AuditAction.ACCESS,
+        }
+
+        audit_details = {**self._audit_context}
+        if details:
+            audit_details.update(details)
+        if kwargs:
+            audit_details.update(kwargs)
+        if trace_id:
+            audit_details["trace_id"] = trace_id
+
+        self._audit_logger.log(
+            action=action_mapping.get(action, AuditAction.ACCESS),
+            resource=resource,
+            user_id=user_id,
+            level=level_mapping.get(level, AuditLevel.INFO),
+            details=audit_details,
+        )
+
+    def start_audit_session(self, session_id: str, user_id: str | None = None) -> str:
+        trace_id = self.generate_trace_id()
+        session_info = {
+            "session_id": session_id,
+            "user_id": user_id,
+            "start_time": datetime.now().isoformat(),
+            "trace_id": trace_id,
+        }
+        self._active_sessions[trace_id] = session_info
+        self.log_audit(
+            action=ShareAuditAction.ACCESS,
+            resource=f"session:{session_id}",
+            user_id=user_id,
+            level=ShareAuditLevel.LOW,
+            trace_id=trace_id,
+            event="session_start",
+        )
+        return trace_id
+
+    def end_audit_session(self, trace_id: str, status: str = "success") -> None:
+        if trace_id in self._active_sessions:
+            session_info = self._active_sessions[trace_id]
+            session_info["end_time"] = datetime.now().isoformat()
+            session_info["status"] = status
+            self.log_audit(
+                action=ShareAuditAction.ACCESS,
+                resource=f"session:{session_info['session_id']}",
+                user_id=session_info.get("user_id"),
+                level=ShareAuditLevel.LOW,
+                trace_id=trace_id,
+                event="session_end",
+                status=status,
+            )
+            del self._active_sessions[trace_id]
+
+    def log_performance_audit(
+        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: object
+    ) -> None:
+        self.log_audit(
+            action=ShareAuditAction.EXECUTE,
+            resource=f"performance:{operation}",
+            level=ShareAuditLevel.LOW,
+            trace_id=trace_id,
+            duration_ms=duration_ms,
+            event_type="performance",
+            **kwargs,
+        )
+
+    def log_security_audit(
+        self,
+        event: str,
+        level: ShareAuditLevel,
+        user_id: str | None = None,
+        ip_address: str | None = None,
+        trace_id: str | None = None,
+        **kwargs: object,
+    ) -> None:
+        audit_details = {"event_type": "security", "security_event": event}
+        if ip_address:
+            audit_details["ip_address"] = ip_address
+        audit_details.update(kwargs)
+        self.log_audit(
+            action=ShareAuditAction.ACCESS,
+            resource=f"security:{event}",
+            user_id=user_id,
+            level=level,
+            trace_id=trace_id,
+            details=audit_details,
+        )
+
+    def get_audit_context(self) -> dict[str, object]:
+        return self._audit_context.copy()
+
+    def set_audit_context(self, **kwargs: object) -> None:
+        self._audit_context.update(kwargs)
+
+    def clear_audit_context(self) -> None:
+        self._audit_context.clear()
+
+    def get_audit_records(
+        self,
+        start_time: str | None = None,
+        end_time: str | None = None,
+        user_id: str | None = None,
+        resource: str | None = None,
+        action: ShareAuditAction | None = None,
+        level: ShareAuditLevel | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, object]]:
+        records = self._audit_logger.get_records()
+        filtered_records: list[dict[str, object]] = []
+        for record in records:
+            if user_id and record.user_id != user_id:
+                continue
+            if resource and record.resource != resource:
+                continue
+            record_dict = {
+                "timestamp": record.timestamp,
+                "action": record.action.value if hasattr(record.action, "value") else str(record.action),
+                "resource": record.resource,
+                "user_id": record.user_id,
+                "level": record.level.value if hasattr(record.level, "value") else str(record.level),
+                "details": record.details or {},
+            }
+            filtered_records.append(record_dict)
+            if len(filtered_records) >= limit:
+                break
+        return filtered_records
+
+    def clear_audit_records(self) -> None:
+        self._audit_logger.clear_records()
+
+    def export_audit_records(self, file_path: str, format: str = "json") -> bool:
+        try:
+            records = self.get_audit_records(limit=10000)
+            import json
+
+            with open(file_path, "w", encoding="utf-8") as f:
+                json.dump(records, f, indent=2, ensure_ascii=False)
+            return True
+        except (OSError, TypeError, ValueError):
+            return False
 
 
 # 全局审计日志记录器实例

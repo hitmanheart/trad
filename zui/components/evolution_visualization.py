@@ -20,7 +20,7 @@ logger = get_logger(__name__)
 class EvolutionVisualization:
     """进化可视化组件"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化进化可视化组件"""
         self.color_palette = [
             "#1f77b4",

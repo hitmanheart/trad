@@ -14,7 +14,7 @@ from zui.base.ui_base import BaseUIComponent
 class DataOperationsComponent(BaseUIComponent):
     """数据操作组件 - 提供数据管理相关的操作功能"""
 
-    def __init__(self, metadata: ComponentMetadata | None = None):
+    def __init__(self, metadata: ComponentMetadata | None = None) -> None:
         # 创建默认元数据（如果未提供）
         if metadata is None:
             metadata = ComponentMetadata(

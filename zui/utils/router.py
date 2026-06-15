@@ -24,7 +24,7 @@ class PageRouter:
     负责管理页面之间的导航和状态传递
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.routes: dict[str, type] = {}
         self.history: list[str] = []
         self.current_route: str | None = None

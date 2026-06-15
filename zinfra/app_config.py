@@ -31,7 +31,7 @@ class AppConfig:
     负责初始化和配置依赖注入容器，注册所有核心组件
     """
 
-    def __init__(self, container: Container | None = None):
+    def __init__(self, container: Container | None = None) -> None:
         self._container = container or Container.get_instance()
         self._initialized = False
 

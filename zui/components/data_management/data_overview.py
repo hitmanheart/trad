@@ -14,7 +14,7 @@ from zui.services.catalog_cache import get_catalog_ui_model
 class DataOverviewComponent(BaseUIComponent):
     """数据概览组件 - 基于Catalog的数据状态总览"""
 
-    def __init__(self, metadata: ComponentMetadata | None = None):
+    def __init__(self, metadata: ComponentMetadata | None = None) -> None:
         # 创建默认元数据（如果未提供）
         if metadata is None:
             metadata = ComponentMetadata(

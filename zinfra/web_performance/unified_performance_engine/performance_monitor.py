@@ -148,7 +148,7 @@ class MonitoringConfig:
 class PerformanceMonitor:
     """性能监控器"""
 
-    def __init__(self, config: MonitoringConfig | None = None):
+    def __init__(self, config: MonitoringConfig | None = None) -> None:
         self.config = config or MonitoringConfig()
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 

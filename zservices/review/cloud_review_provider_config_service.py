@@ -49,7 +49,7 @@ def _read_deleted_profiles(payload: dict[str, Any] | None) -> set[str]:
     return {str(item).strip() for item in (payload.get("deleted_profiles") or []) if str(item).strip()}
 
 
-def sanitize_cloud_review_profile_id(raw: Any) -> str:
+def sanitize_cloud_review_profile_id(raw: object) -> str:
     text = str(raw or "").strip().lower()
     text = re.sub(r"[^a-z0-9]+", "_", text)
     return text.strip("_")
@@ -92,7 +92,7 @@ def _default_profiles() -> dict[str, dict[str, Any]]:
     }
 
 
-def _normalize_timeout(value: Any) -> int:
+def _normalize_timeout(value: object) -> int:
     try:
         timeout = int(value)
     except (TypeError, ValueError):
@@ -100,7 +100,7 @@ def _normalize_timeout(value: Any) -> int:
     return max(5, min(timeout, 300))
 
 
-def _normalize_history_keep_limit(value: Any) -> int:
+def _normalize_history_keep_limit(value: object) -> int:
     try:
         keep = int(value)
     except (TypeError, ValueError):

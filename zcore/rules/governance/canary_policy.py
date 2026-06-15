@@ -11,7 +11,7 @@ import pandas as pd
 class BaseCanaryPolicy:
     """金丝雀发布策略的基类。定义了评估挑战者策略和决策的接口。"""
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
 
     def evaluate(

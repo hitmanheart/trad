@@ -27,7 +27,7 @@ class BaseError(Exception):
         error_code: str | None = None,
         context: dict[str, Any] | None = None,
         cause: Exception | None = None,
-    ):
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.error_code = error_code or self.__class__.__name__
@@ -73,7 +73,7 @@ class ValidationError(BaseError):
         field_value: object | None = None,
         validation_rule: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if field_name:
             context["field_name"] = field_name
@@ -97,7 +97,7 @@ class ConfigurationError(BaseError):
         config_key: str | None = None,
         config_value: object | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if config_key:
             context["config_key"] = config_key
@@ -119,7 +119,7 @@ class DataError(BaseError):
         data_type: str | None = None,
         data_source: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if data_type:
             context["data_type"] = data_type
@@ -141,7 +141,7 @@ class ServiceError(BaseError):
         service_name: str | None = None,
         operation: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if service_name:
             context["service_name"] = service_name
@@ -163,7 +163,7 @@ class CacheError(BaseError):
         cache_key: str | None = None,
         cache_type: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if cache_key:
             context["cache_key"] = cache_key
@@ -185,7 +185,7 @@ class DatabaseError(BaseError):
         table_name: str | None = None,
         operation: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if table_name:
             context["table_name"] = table_name
@@ -207,7 +207,7 @@ class NetworkError(BaseError):
         url: str | None = None,
         status_code: int | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if url:
             context["url"] = url
@@ -229,7 +229,7 @@ class AuthenticationError(BaseError):
         user_id: str | None = None,
         auth_method: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if user_id:
             context["user_id"] = user_id
@@ -252,7 +252,7 @@ class AuthorizationError(BaseError):
         resource: str | None = None,
         action: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if user_id:
             context["user_id"] = user_id
@@ -276,7 +276,7 @@ class TimeoutError(BaseError):
         timeout_seconds: float | None = None,
         operation: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if timeout_seconds:
             context["timeout_seconds"] = timeout_seconds
@@ -298,7 +298,7 @@ class ResourceError(BaseError):
         resource_type: str | None = None,
         resource_id: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if resource_type:
             context["resource_type"] = resource_type
@@ -321,7 +321,7 @@ class BusinessLogicError(BaseError):
         entity_type: str | None = None,
         entity_id: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if business_rule:
             context["business_rule"] = business_rule
@@ -345,7 +345,7 @@ class StrategyError(BaseError):
         strategy_name: str | None = None,
         operation: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if strategy_name:
             context["strategy_name"] = strategy_name
@@ -367,7 +367,7 @@ class APIError(BaseError):
         api_endpoint: str | None = None,
         status_code: int | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if api_endpoint:
             context["api_endpoint"] = api_endpoint
@@ -389,7 +389,7 @@ class UIError(BaseError):
         component: str | None = None,
         operation: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if component:
             context["component"] = component
@@ -410,7 +410,7 @@ class StrategyExecutionError(StrategyError):
         message: str,
         execution_phase: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if execution_phase:
             context["execution_phase"] = execution_phase
@@ -426,7 +426,7 @@ class StrategyLoadError(StrategyError):
         message: str,
         strategy_path: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if strategy_path:
             context["strategy_path"] = strategy_path
@@ -442,7 +442,7 @@ class StrategyRegistrationError(StrategyError):
         message: str,
         registry_name: str | None = None,
         **kwargs,
-    ):
+    ) -> None:
         context = kwargs.pop("context", {})
         if registry_name:
             context["registry_name"] = registry_name

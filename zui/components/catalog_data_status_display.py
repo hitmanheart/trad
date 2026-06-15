@@ -31,7 +31,7 @@ def _format_bytes(num_bytes: int | float | None) -> str:
 class CatalogDataStatusDisplay(BaseUIComponent):
     """Catalog 数据状态显示组件（真实数据版）。"""
 
-    def __init__(self, metadata: ComponentMetadata | None = None):
+    def __init__(self, metadata: ComponentMetadata | None = None) -> None:
         if metadata is None:
             metadata = ComponentMetadata(
                 name="catalog_data_status_display",

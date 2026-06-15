@@ -30,7 +30,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     Inherits SingletonFactory to provide standard singleton pattern with thread-safe implementation.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize factory"""
         super().__init__(name="page_factory")
         self._pages: dict[str, Callable[[], Any]] = {}

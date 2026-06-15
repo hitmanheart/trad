@@ -30,7 +30,7 @@ class CatalogUIDataService:
         *,
         cache_ttl_seconds: int = 300,
         enable_cache: bool = True,
-    ):
+    ) -> None:
         self._catalog_service = catalog_service
         self._gap_analysis_service = gap_analysis_service
         self.cache_ttl_seconds = cache_ttl_seconds

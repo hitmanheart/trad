@@ -155,6 +155,7 @@ from zservices.training.rl_training_runtime_finalization import (
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
     _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
+    _should_exclude_fallback_incumbent_from_compare as _incumbent_should_exclude_fallback_incumbent_from_compare,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
     _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
@@ -210,6 +211,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _initialize_stock_behavior_feature_runtime as _metadata_initialize_stock_behavior_feature_runtime,
     _initialize_training_runtime_contract_metadata as _metadata_initialize_training_runtime_contract_metadata,
     _resolve_fine_selection_policy as _metadata_resolve_fine_selection_policy,
+    _remove_optimization_context_compare_baseline,
     _resolve_optimization_context,
     _resolve_trader_rl_training_basic_params as _metadata_resolve_trader_rl_training_basic_params,
     _resolve_trader_rl_training_runtime_paths as _metadata_resolve_trader_rl_training_runtime_paths,
@@ -5129,6 +5131,18 @@ def run_scheduled_trader_rl_training_job(
             incumbent_source=str(incumbent_source),
             disable_incumbent_continue=bool(disable_incumbent_continue),
         )
+        compare_incumbent_guard = _incumbent_should_exclude_fallback_incumbent_from_compare(
+            meta=meta,
+            incumbent_source=str(incumbent_source),
+        )
+        compare_incumbent_candidate = incumbent_candidate
+        if bool((compare_incumbent_guard or {}).get("excluded")):
+            compare_incumbent_candidate = None
+            optimization_context = _remove_optimization_context_compare_baseline(
+                optimization_context,
+                reason=str((compare_incumbent_guard or {}).get("reason") or "excluded"),
+            )
+            _apply_optimization_context_metadata(meta, optimization_context)
         stable_shadow_reset_guard = {
             "applicable": bool(str(tt) == "stable" and bool(incumbent_artifact_id_before_run)),
             "explicit_opt_in": bool(meta.get("allow_stable_shadow_reset", False)),
@@ -5137,6 +5151,7 @@ def run_scheduled_trader_rl_training_job(
             "shadow_reset_reasons": list(shadow_reset_policy.get("reasons") or []),
         }
         meta["fallback_incumbent_guard"] = dict(fallback_incumbent_guard)
+        meta["compare_incumbent_guard"] = dict(compare_incumbent_guard)
         algo_cfg_effective = dict(algo_cfg)
         if bool(smoke_mode):
             stage1_steps = int(stage1_steps_requested)
@@ -5824,7 +5839,7 @@ def run_scheduled_trader_rl_training_job(
         promotion_decision = _evaluate_promotion_decision(
             challenger_artifact_id=str(model_key),
             challenger_summary=challenger_compare_summary,
-            incumbent_candidate=incumbent_candidate,
+            incumbent_candidate=compare_incumbent_candidate,
             compare_cfg=compare_cfg,
             training_release_lane=str(meta.get("training_release_lane") or ""),
             release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
@@ -5979,7 +5994,9 @@ def run_scheduled_trader_rl_training_job(
             evidence_gate=dict(evidence_gate),
             challenger_compare_summary=dict(challenger_compare_summary),
             challenger_compare_score=float(challenger_compare_score),
-            incumbent_candidate=dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else None,
+            incumbent_candidate=(
+                dict(compare_incumbent_candidate or {}) if isinstance(compare_incumbent_candidate, dict) else None
+            ),
             optimization_context=dict(optimization_context),
             promotion_decision=dict(promotion_decision),
         )

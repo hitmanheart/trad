@@ -27,7 +27,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
     components with btp_ prefix naming convention.
     """
 
-    def __init__(self, config_manager: Any | None = None):
+    def __init__(self, config_manager: Any | None = None) -> None:
         """Initialize backtest training page
 
         Args:

@@ -64,14 +64,16 @@
      当前实例化的是 `zservices.validation.validation_service.UnifiedDataValidationService`
    - 不是 `zinfra.persistence.unified_data_validation_service_impl.UnifiedDataValidationServiceImpl`
 
-2. **规则注册与规则执行未完全闭合**
+2. **规则注册与规则执行曾经未完全闭合，现已进入显式执行阶段**
    - `validation_service_factory.py` 会注册 `RequiredFieldsRule / DataTypeValidationRule / PriceConsistencyRule` 等
-   - 但 `zservices.validation.validation_service.UnifiedDataValidationService.validate_dataframe(...)` 当前只做 `None / empty` 检查，没有真正执行 `_rules`
+   - 当前 `zservices.validation.validation_service.UnifiedDataValidationService.validate_dataframe(...)`
+     已支持在 Pandera 契约检查之后，通过 `apply_registered_rules=True` 显式执行已注册规则，并把结果统一并入 `ValidationReport`
+   - 默认行为仍保持保守：未显式打开时，不额外执行已注册规则，避免误伤既有消费者
 
 3. **底层完整实现未成为默认主链**
-   - `zinfra/persistence/unified_data_validation_service_impl.py` 具备缓存、基础结构检查、统一 report 生成
-   - 但它当前不是默认工厂返回值
-   - 且自身也没有完整接入工厂注册规则
+   - 历史上 `zinfra/persistence/unified_data_validation_service_impl.py` 曾具备缓存、基础结构检查、统一 report 生成
+   - 但它未成为默认工厂返回值，且后续已按“零正式消费者历史实现”退役删除
+   - 当前正式默认主链仍以 `zservices.validation.validation_service.UnifiedDataValidationService` 为准
 
 ### 2.3 结论：Pandera 不能怎么接
 

@@ -23,7 +23,7 @@ class _BacktestButtonConfig(TypedDict):
 class BacktestParamsRenderer:
     """Backtest parameters UI renderer"""
 
-    def __init__(self, logger_instance: logging.Logger | None = None):
+    def __init__(self, logger_instance: logging.Logger | None = None) -> None:
         self.logger = logger_instance or logger
 
     def render(

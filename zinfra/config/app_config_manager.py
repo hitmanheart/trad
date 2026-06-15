@@ -18,7 +18,7 @@ class AppConfigManager:
 
     def __init__(
         self, config_file: str | None = None, default_config: dict[str, Any] | None = None
-    ):
+    ) -> None:
         """初始化应用配置管理器
 
         Args:

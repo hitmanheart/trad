@@ -177,12 +177,12 @@ class TestEvaluationResultContractFields:
         assert isinstance(contextual_performance, dict)
         assert all(isinstance(v, float) for v in contextual_performance.values())
 
-    def test_evolution_monitor_data_access_pattern(self) -> None:
-        """测试EvolutionMonitor的数据访问模式 - 直接访问performance_metrics"""
+    def test_evolution_monitor_service_data_access_pattern(self) -> None:
+        """测试策略监控服务的数据访问模式 - 直接访问 performance_metrics。"""
         result = self.evaluation_result
         metrics = self.performance_metrics
 
-        # EvolutionMonitor期望的数据访问模式（重构后）
+        # 正式策略监控只读链期望的数据访问模式（重构后）
         evolution_data = {
             "fitness": result.overall_fitness,
             "total_return": metrics.total_return,

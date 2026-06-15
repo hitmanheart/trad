@@ -2,7 +2,7 @@ from typing import Any
 
 
 class TradingContext:
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any]) -> None:
         self.config = config
 
     def size_positions(self, positions: dict[str, float], cash: float) -> dict[str, float]:

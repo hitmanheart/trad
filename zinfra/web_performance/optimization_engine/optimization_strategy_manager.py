@@ -65,7 +65,7 @@ class PerformanceMetrics:
 class OptimizationStrategy(ABC):
     """优化策略基类"""
 
-    def __init__(self, config: OptimizationConfig):
+    def __init__(self, config: OptimizationConfig) -> None:
         self.config = config
         self.logger = get_logger(f"OptimizationStrategy_{config.name}")
 
@@ -445,7 +445,7 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
 class OptimizationStrategyManager:
     """优化策略管理器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
 

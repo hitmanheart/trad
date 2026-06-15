@@ -41,7 +41,7 @@ class DataSource(ABC):
 class NewsDataSource(DataSource):
     """新闻数据源"""
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None) -> None:
         """初始化新闻数据源
 
         Args:
@@ -118,7 +118,7 @@ class NewsDataSource(DataSource):
 class FinancialDataSource(DataSource):
     """金融数据源"""
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None) -> None:
         """初始化金融数据源
 
         Args:
@@ -192,7 +192,7 @@ class FinancialDataSource(DataSource):
 class UnifiedDataDownloader:
     """统一数据下载器"""
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None) -> None:
         """初始化统一数据下载器
 
         Args:

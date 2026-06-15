@@ -33,7 +33,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
     内部委托给zinfra.persistence.DataIntegrityService进行具体实现。
     """
 
-    def __init__(self, integrity_service: DataIntegrityService | None = None):
+    def __init__(self, integrity_service: DataIntegrityService | None = None) -> None:
         """初始化数据完整性服务实现
         Args:
             integrity_service: 数据完整性服务实例，None时自动创建

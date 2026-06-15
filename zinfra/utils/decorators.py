@@ -32,7 +32,7 @@ class DecoratorUtils:
     提供各种装饰器功能的实现。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._logger = logging.getLogger(__name__)
 
     def retry(

@@ -15,7 +15,7 @@ from share.types import ValidationIssue, ValidationLevel, ValidationReport, Vali
 class DataValidationFramework:
     """数据验证框架主类"""
 
-    def __init__(self, validation_level: ValidationLevel = ValidationLevel.NORMAL):
+    def __init__(self, validation_level: ValidationLevel = ValidationLevel.NORMAL) -> None:
         self.validation_level = validation_level
         self.logger = logging.getLogger(__name__)
 

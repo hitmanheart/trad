@@ -97,7 +97,7 @@ class ServiceConfig:
 class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
     """市场环境判断服务实现"""
 
-    def __init__(self, config: ServiceConfig | None = None):
+    def __init__(self, config: ServiceConfig | None = None) -> None:
         self.config = config or ServiceConfig()
 
         # 初始化特征工程组件

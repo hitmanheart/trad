@@ -36,7 +36,7 @@ class SectorAnalysisConfig:
 class SectorHeatAnalyzer:
     """板块热度分析器（SSOT：ths_daily）。"""
 
-    def __init__(self, config: SectorAnalysisConfig | None = None):
+    def __init__(self, config: SectorAnalysisConfig | None = None) -> None:
         self.config = config or SectorAnalysisConfig()
 
     def analyze_sector_heat(

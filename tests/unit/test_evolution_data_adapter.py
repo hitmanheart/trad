@@ -25,8 +25,8 @@ class TestEvolutionDataAdapter:
     """Evolution data adapter tests"""
 
     @pytest.fixture
-    def mock_evolution_monitor(self):
-        """Mock evolution monitor"""
+    def mock_evolution_monitor_service(self):
+        """Mock canonical evolution monitor service."""
         monitor = Mock()
 
         # Set current generation
@@ -154,13 +154,13 @@ class TestEvolutionDataAdapter:
         return manager
 
     @pytest.fixture
-    def adapter(self, mock_evolution_monitor, mock_refresh_manager):
+    def adapter(self, mock_evolution_monitor_service, mock_refresh_manager):
         """Create test data adapter"""
         with patch(
             "zservices.adapters.evolution_data_adapter.get_unified_refresh_manager",
             return_value=mock_refresh_manager,
         ):
-            return EvolutionDataAdapter(evolution_monitor=mock_evolution_monitor)
+            return EvolutionDataAdapter(evolution_monitor=mock_evolution_monitor_service)
 
     def test_adapter_initialization(self, adapter):
         """Test adapter initialization"""
@@ -170,7 +170,7 @@ class TestEvolutionDataAdapter:
         assert hasattr(adapter, "_cache")
         assert hasattr(adapter, "_cache_ttl")
 
-    def test_get_generation_records_success(self, adapter, mock_evolution_monitor):
+    def test_get_generation_records_success(self, adapter, mock_evolution_monitor_service):
         """Test successful generation records retrieval"""
         records = adapter.get_generation_records(
             time_range=EvolutionTimeRange.LAST_10_GENERATIONS,
@@ -188,26 +188,28 @@ class TestEvolutionDataAdapter:
             assert first_record.generation >= 1
             assert first_record.fitness >= 0.0  # Verify fitness value
 
-    def test_get_generation_records_with_defaults(self, adapter, mock_evolution_monitor):
+    def test_get_generation_records_with_defaults(self, adapter, mock_evolution_monitor_service):
         """Test get generation records with default parameters"""
         records = adapter.get_generation_records(time_range=EvolutionTimeRange.ALL_GENERATIONS)
 
         assert isinstance(records, list)
 
-    def test_get_generation_records_empty_result(self, adapter, mock_evolution_monitor):
+    def test_get_generation_records_empty_result(self, adapter, mock_evolution_monitor_service):
         """Test get empty generation records"""
         # Clear performance archive
-        mock_evolution_monitor.performance_archive = {}
+        mock_evolution_monitor_service.performance_archive = {}
 
         records = adapter.get_generation_records(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
 
         assert isinstance(records, list)
         assert len(records) == 0
 
-    def test_get_generation_records_exception_handling(self, adapter, mock_evolution_monitor):
+    def test_get_generation_records_exception_handling(
+        self, adapter, mock_evolution_monitor_service
+    ):
         """Test exception handling when getting generation records"""
         # Mock exception
-        mock_evolution_monitor.performance_archive = None
+        mock_evolution_monitor_service.performance_archive = None
 
         records = adapter.get_generation_records(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
 
@@ -215,7 +217,7 @@ class TestEvolutionDataAdapter:
         assert isinstance(records, list)
         assert len(records) == 0
 
-    def test_get_tribe_kpis_success(self, adapter, mock_evolution_monitor):
+    def test_get_tribe_kpis_success(self, adapter, mock_evolution_monitor_service):
         """Test successful tribe KPI retrieval"""
         kpis = adapter.get_tribe_kpis()
 
@@ -228,17 +230,17 @@ class TestEvolutionDataAdapter:
         assert stable_kpi is not None
         assert stable_kpi.avg_fitness == 0.82
 
-    def test_get_tribe_kpis_empty_result(self, adapter, mock_evolution_monitor):
+    def test_get_tribe_kpis_empty_result(self, adapter, mock_evolution_monitor_service):
         """Test get empty tribe KPIs"""
         # Mock empty KPI report
-        mock_evolution_monitor.get_kpi_report.return_value = pd.DataFrame()
+        mock_evolution_monitor_service.get_kpi_report.return_value = pd.DataFrame()
 
         kpis = adapter.get_tribe_kpis()
 
         assert isinstance(kpis, list)
         assert len(kpis) == 0
 
-    def test_get_summary_stats_success(self, adapter, mock_evolution_monitor):
+    def test_get_summary_stats_success(self, adapter, mock_evolution_monitor_service):
         """Test successful summary statistics retrieval"""
         stats = adapter.get_summary_stats(EvolutionTimeRange.LAST_10_GENERATIONS)
 
@@ -250,10 +252,14 @@ class TestEvolutionDataAdapter:
         assert isinstance(stats.metadata, dict)
         assert "paper_trading_feedback" in stats.metadata
 
-    def test_get_summary_stats_exception_handling(self, adapter, mock_evolution_monitor):
+    def test_get_summary_stats_exception_handling(
+        self, adapter, mock_evolution_monitor_service
+    ):
         """Test exception handling when getting summary statistics"""
         # Mock exception - make get_evolution_summary throw exception
-        mock_evolution_monitor.get_evolution_summary.side_effect = Exception("Mock exception")
+        mock_evolution_monitor_service.get_evolution_summary.side_effect = Exception(
+            "Mock exception"
+        )
 
         stats = adapter.get_summary_stats(EvolutionTimeRange.LAST_10_GENERATIONS)
 
@@ -261,7 +267,7 @@ class TestEvolutionDataAdapter:
         assert isinstance(stats, EvolutionSummaryStats)
         assert stats.total_generations == 0
 
-    def test_get_fitness_trend_data_success(self, adapter, mock_evolution_monitor):
+    def test_get_fitness_trend_data_success(self, adapter, mock_evolution_monitor_service):
         """Test successful fitness trend data retrieval"""
         df = adapter.get_fitness_trend_data(trader_types=[TraderType.STABLE], generations=5)
 
@@ -277,7 +283,7 @@ class TestEvolutionDataAdapter:
         assert result is True
         mock_refresh_manager.trigger_refresh.assert_called_once_with(RefreshTrigger.USER_ACTION)
 
-    def test_cache_functionality(self, adapter, mock_evolution_monitor):
+    def test_cache_functionality(self, adapter, mock_evolution_monitor_service):
         """Test cache functionality"""
         # First call
         records1 = adapter.get_generation_records(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
@@ -288,7 +294,7 @@ class TestEvolutionDataAdapter:
         # Verify results are consistent
         assert len(records1) == len(records2)
 
-    def test_cache_expiration(self, adapter, mock_evolution_monitor):
+    def test_cache_expiration(self, adapter, mock_evolution_monitor_service):
         """Test cache expiration"""
         # Set short cache TTL for testing
         adapter._cache_ttl = timedelta(seconds=0.1)
@@ -308,7 +314,7 @@ class TestEvolutionDataAdapter:
         assert isinstance(records1, list)
         assert isinstance(records2, list)
 
-    def test_clear_cache(self, adapter, mock_evolution_monitor):
+    def test_clear_cache(self, adapter, mock_evolution_monitor_service):
         """Test clear cache"""
         # First call to establish cache
         adapter.get_generation_records(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
@@ -321,7 +327,9 @@ class TestEvolutionDataAdapter:
         assert len(adapter._cache) == 0
         assert len(adapter._cache_timestamps) == 0
 
-    def test_data_transformation_fitness_trend(self, adapter, mock_evolution_monitor):
+    def test_data_transformation_fitness_trend(
+        self, adapter, mock_evolution_monitor_service
+    ):
         """Test fitness trend data transformation"""
         df = adapter.get_fitness_trend_data(trader_types=[TraderType.STABLE], generations=5)
 
@@ -363,10 +371,10 @@ class TestEvolutionDataAdapter:
         # Data quality assessment should be done internally
         assert isinstance(records, list)
 
-    def test_data_quality_assessment_empty(self, adapter, mock_evolution_monitor):
+    def test_data_quality_assessment_empty(self, adapter, mock_evolution_monitor_service):
         """Test data quality assessment for empty data"""
         # Clear performance archive
-        mock_evolution_monitor.performance_archive = {}
+        mock_evolution_monitor_service.performance_archive = {}
 
         records = adapter.get_generation_records(time_range=EvolutionTimeRange.LAST_10_GENERATIONS)
 
@@ -400,7 +408,7 @@ class TestEvolutionDataAdapter:
         assert len(results) == 3
         assert all(isinstance(result, int) for result in results)
 
-    def test_memory_usage_large_dataset(self, adapter, mock_evolution_monitor):
+    def test_memory_usage_large_dataset(self, adapter, mock_evolution_monitor_service):
         """Test memory usage with large dataset"""
         # Mock large amount of data
         large_archive = {}
@@ -413,7 +421,7 @@ class TestEvolutionDataAdapter:
                 }
             }
 
-        mock_evolution_monitor.performance_archive = large_archive
+        mock_evolution_monitor_service.performance_archive = large_archive
 
         # Getting data should handle normally
         records = adapter.get_generation_records(time_range=EvolutionTimeRange.ALL_GENERATIONS)

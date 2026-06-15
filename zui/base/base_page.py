@@ -40,7 +40,7 @@ class BasePage(UnifiedBaseManager, ABC):
         page_name: str | None = None,
         title: str | None = None,
         config_manager: object | None = None,
-    ):
+    ) -> None:
         """初始化页面
 
         Args:
@@ -327,7 +327,7 @@ class BasePage(UnifiedBaseManager, ABC):
 class PageManager:
     """页面管理器，管理所有页面的注册和导航"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.pages: dict[str, BasePage] = {}
         self.current_page: str | None = None
 

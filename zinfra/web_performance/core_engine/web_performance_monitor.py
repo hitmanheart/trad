@@ -75,7 +75,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
     4. 指标数据导出
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or {}
         self.logger = logging.getLogger(__name__)
 

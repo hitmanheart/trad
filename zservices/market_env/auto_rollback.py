@@ -152,7 +152,7 @@ class MarketEnvAutoRollback:
         model_registry: ModelRegistry,
         performance_monitor: IPerformanceMonitor,
         config: AutoRollbackConfig | None = None,
-    ):
+    ) -> None:
         """Initialize auto rollback manager
 
         Args:
@@ -672,11 +672,11 @@ class MarketEnvAutoRollback:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return f"rollback_{timestamp}"
 
-    def __enter__(self):
+    def __enter__(self) -> "MarketEnvAutoRollback":
         """Context manager entry"""
         self.start_monitoring()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
         """Context manager exit"""
         self.stop_monitoring()

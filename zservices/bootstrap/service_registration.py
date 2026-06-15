@@ -14,7 +14,7 @@ from zinfra.di.container import LifecycleScope
 class ZServicesRegistration:
     """zservices层服务注册器"""
 
-    def __init__(self, container: Container):
+    def __init__(self, container: Container) -> None:
         self.container = container
 
     def register_zservices_adapters(self) -> None:

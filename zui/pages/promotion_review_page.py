@@ -72,14 +72,14 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _status_text(value: Any) -> str:
+def _status_text(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return "暂缺"
     return _STATUS_LABELS.get(text.lower(), text)
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 
@@ -394,7 +394,7 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
     return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
 
 
-def _join_track_ids(raw: Any) -> str:
+def _join_track_ids(raw: object) -> str:
     if not isinstance(raw, list):
         return ""
     values = [str(item).strip() for item in raw if str(item).strip()]
@@ -816,7 +816,7 @@ def _load_team_seat_feedback_review() -> dict[str, Any] | None:
     return dict(out) if isinstance(out, dict) and out else None
 
 
-def _fmt_float(x: Any) -> str:
+def _fmt_float(x: object) -> str:
     try:
         if x is None:
             return "-"
@@ -825,7 +825,7 @@ def _fmt_float(x: Any) -> str:
         return "-"
 
 
-def _yes_no_text(value: Any) -> str:
+def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 

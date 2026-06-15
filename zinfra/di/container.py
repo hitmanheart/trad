@@ -39,7 +39,7 @@ class ComponentRegistration:
         name: str | None = None,
         instance: object = None,
         factory: Callable[["Container"], object] | None = None,
-    ):
+    ) -> None:
         self.interface = interface
         self.implementation = implementation
         self.scope = scope
@@ -86,7 +86,7 @@ class Container:
     _instance = None
     _instance_lock = threading.Lock()
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._registrations: dict[str, ComponentRegistration] = {}
         self._singletons: dict[str, Any] = {}
         self._resolution_stack: list[str] = []  # 用于检测循环依赖
@@ -523,7 +523,7 @@ class Container:
 class DependencyScope(IDependencyScope):
     """依赖作用域实现"""
 
-    def __init__(self, container: Container):
+    def __init__(self, container: Container) -> None:
         self._container = container
         self._scoped_instances: dict[str, Any] = {}
         self._disposed = False

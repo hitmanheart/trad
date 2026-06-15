@@ -16,7 +16,7 @@ class CircularDependencyError(Exception):
 class ServiceContract:
     """简化的服务契约"""
 
-    def __init__(self, name: str, dependencies: list[str] | None = None):
+    def __init__(self, name: str, dependencies: list[str] | None = None) -> None:
         self.name = name
         self.dependencies = dependencies or []
 
@@ -30,7 +30,7 @@ class ServiceRegistry:
     - 服务的生命周期管理
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._container: dict[str | type, object] = {}  # 简化的服务容器
         self._contracts: dict[str, ServiceContract] = {}

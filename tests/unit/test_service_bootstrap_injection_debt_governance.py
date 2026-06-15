@@ -53,3 +53,13 @@ def test_register_all_services_invokes_market_env_composition_root() -> None:
     register_adapters.assert_called_once_with(container)
     register_indicators.assert_called_once_with(container)
     register_market_env.assert_called_once_with(container)
+
+
+def test_business_services_no_longer_repeat_data_placeholder_registrations() -> None:
+    """数据相关 IData* 占位注册只允许在 _register_data_services 中出现一次。"""
+    container = Mock()
+    bootstrap = ServiceBootstrap(container)
+
+    bootstrap._register_business_services()
+
+    container.register.assert_not_called()

@@ -26,7 +26,7 @@ class DataTypeMapping:
         description: str = "",
         ui_icon: str = "📊",
         is_active: bool = True,
-    ):
+    ) -> None:
         self.enum_type = enum_type
         self.catalog_string = catalog_string
         self.display_name = display_name
@@ -45,7 +45,7 @@ class DataTypeConfigManager:
     - 配置验证和一致性检查
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._mappings: dict[DataType, DataTypeMapping] = {}
         self._catalog_string_to_enum: dict[str, DataType] = {}

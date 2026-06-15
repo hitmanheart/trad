@@ -40,12 +40,12 @@ def _read_json_list(path: Path) -> list[dict[str, Any]]:
         return []
 
 
-def _normalize_iso_text(value: Any) -> str:
+def _normalize_iso_text(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 
 
-def _format_pct(value: Any) -> str:
+def _format_pct(value: object) -> str:
     try:
         if value is None:
             return "-"
@@ -54,7 +54,7 @@ def _format_pct(value: Any) -> str:
         return "-"
 
 
-def _format_float(value: Any, digits: int = 4) -> str:
+def _format_float(value: object, digits: int = 4) -> str:
     try:
         if value is None:
             return "-"
@@ -63,7 +63,7 @@ def _format_float(value: Any, digits: int = 4) -> str:
         return "-"
 
 
-def _format_days(value: Any, digits: int = 2) -> str:
+def _format_days(value: object, digits: int = 2) -> str:
     try:
         if value is None:
             return "-"
@@ -72,7 +72,7 @@ def _format_days(value: Any, digits: int = 2) -> str:
         return "-"
 
 
-def _format_eta_compact(seconds: Any) -> str:
+def _format_eta_compact(seconds: object) -> str:
     try:
         if seconds is None:
             return "-"

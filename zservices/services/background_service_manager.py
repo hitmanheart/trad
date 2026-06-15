@@ -100,7 +100,7 @@ class ServiceInfo:
     _thread: threading.Thread | None = None
     _stop_event: threading.Event | None = None
 
-    def __init__(self, config: ServiceConfig):
+    def __init__(self, config: ServiceConfig) -> None:
         """Initialize ServiceInfo with config"""
         self.config = config
         self.status = ServiceLifecycleState.STOPPED
@@ -171,7 +171,7 @@ class BackgroundServiceManager:
                     cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize background service manager"""
         if hasattr(self, "_initialized"):
             return

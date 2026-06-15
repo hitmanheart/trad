@@ -25,7 +25,7 @@ class StrategyConfigRenderer:
     - Advanced parameters (risk factor, position size, stop loss/take profit)
     """
 
-    def __init__(self, logger_instance: logging.Logger | None = None):
+    def __init__(self, logger_instance: logging.Logger | None = None) -> None:
         """Initialize strategy config renderer
 
         Args:

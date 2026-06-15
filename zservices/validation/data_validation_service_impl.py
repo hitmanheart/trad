@@ -20,7 +20,7 @@ from zservices.validation.validation_service_factory import validation_service_f
 class DataValidationServiceImpl(IDataValidationService):
     """数据验证服务实现"""
 
-    def __init__(self, unified_service: IUnifiedDataValidationService | None = None):
+    def __init__(self, unified_service: IUnifiedDataValidationService | None = None) -> None:
         """初始化数据验证服务
         Args:
             unified_service: 统一验证服务实例,如果为None则使用默认服务

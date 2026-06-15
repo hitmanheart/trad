@@ -21,7 +21,7 @@ class FileUtils:
     提供文件操作相关的工具函数，支持多种文件格式和编码。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
 
         # 支持的编码格式

@@ -22,7 +22,7 @@ class ConfigValidator:
     提供配置数据的验证功能，支持多种验证规则。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化配置验证器"""
         self.validators: dict[str, ValidatorFunc] = {}
         self.errors: list[str] = []

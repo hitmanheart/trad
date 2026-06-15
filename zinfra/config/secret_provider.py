@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover - import-time optional dependency
 class SecretProvider:
     """统一密钥读取器。"""
 
-    def __init__(self, *, auto_load_dotenv: bool = True):
+    def __init__(self, *, auto_load_dotenv: bool = True) -> None:
         if auto_load_dotenv:
             load_dotenv()
 

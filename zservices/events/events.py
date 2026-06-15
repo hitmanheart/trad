@@ -31,7 +31,7 @@ class MarketEvent(Event):
     # 初始化后生成的字段
     timestamp: datetime = field(init=False)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.MARKET
         self.timestamp = self.data_date
 
@@ -53,7 +53,7 @@ class SignalEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.SIGNAL
 
 
@@ -76,7 +76,7 @@ class OrderEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.ORDER
 
 
@@ -100,7 +100,7 @@ class FillEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.FILL
 
 
@@ -120,7 +120,7 @@ class DataSaveEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.DATA_SAVE
 
 
@@ -139,7 +139,7 @@ class BatchOperationEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.BATCH_OPERATION
 
 
@@ -158,5 +158,5 @@ class MetadataUpdateEvent(Event):
     metadata: dict[str, Any] = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.now)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.type = EventType.METADATA_UPDATE

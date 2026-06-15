@@ -6,7 +6,7 @@ from indicators.base import BaseIndicator
 class ATRStopLoss(BaseIndicator):
     """ATR 止损策略"""
 
-    def __init__(self, atr_period: int = 14, multiplier: float = 2.0):
+    def __init__(self, atr_period: int = 14, multiplier: float = 2.0) -> None:
         self.atr_period = atr_period
         self.multiplier = multiplier
 
@@ -42,7 +42,7 @@ class ATRStopLoss(BaseIndicator):
 class TrailingStopLoss(BaseIndicator):
     """跟踪止损策略"""
 
-    def __init__(self, percentage: float = 0.05):
+    def __init__(self, percentage: float = 0.05) -> None:
         if not 0 < percentage < 1:
             raise ValueError("Percentage must be between 0 and 1.")
         self.percentage = percentage

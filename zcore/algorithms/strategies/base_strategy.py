@@ -6,7 +6,7 @@ from typing import Any
 class BaseStrategy(ABC):
     """所有策略的抽象基类."""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict) -> None:
         """初始化策略.
 
         Args:

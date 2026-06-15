@@ -37,7 +37,7 @@ UI_BASE_RECOVERABLE_EXCEPTIONS = (
 class _StatusProxy:
     """状态代理：按值比较，兼容 share.types 与 share.contracts 的 ComponentStatus。"""
 
-    def __init__(self, value: str):
+    def __init__(self, value: str) -> None:
         self.value = value
 
     def __eq__(self, other: object) -> bool:
@@ -71,7 +71,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         component_name: str = None,
         config_manager: object | None = None,
         metadata: ComponentMetadata | None = None,
-    ):
+    ) -> None:
         """初始化UI组件
 
         Args:

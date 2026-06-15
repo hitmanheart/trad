@@ -96,6 +96,45 @@ def _evaluate_fallback_incumbent_continue_guard(
     return out
 
 
+def _should_exclude_fallback_incumbent_from_compare(
+    *,
+    meta: dict[str, Any],
+    incumbent_source: str,
+) -> dict[str, Any]:
+    schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
+    training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
+    request_purpose = str(meta.get("request_purpose") or "").strip().lower()
+    schedule_meta = meta.get("__schedule_meta__") if isinstance(meta.get("__schedule_meta__"), dict) else {}
+    diagnostic_kind = str(
+        (schedule_meta or {}).get("diagnostic_kind") or meta.get("diagnostic_kind") or ""
+    ).strip().lower()
+    fallback_source = str(incumbent_source or "").strip()
+    fallback_detected = "fallback_best_eligible" in fallback_source.lower()
+    diagnostic_only = (
+        bool(meta.get("diagnostic_only"))
+        or bool((schedule_meta or {}).get("diagnostic_only"))
+        or request_purpose in _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES
+        or diagnostic_kind in _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES
+    )
+    excluded = bool(fallback_detected and not diagnostic_only)
+    reason = "no_fallback_incumbent_source"
+    if excluded:
+        reason = "historical_fallback_incumbent_excluded_from_compare"
+    elif fallback_detected:
+        reason = "diagnostic_only_lane_allows_historical_fallback_compare"
+    return {
+        "fallback_detected": bool(fallback_detected),
+        "diagnostic_only": bool(diagnostic_only),
+        "excluded": bool(excluded),
+        "allowed": bool(not excluded),
+        "schedule_mode": str(schedule_mode),
+        "training_release_lane": str(training_release_lane),
+        "request_purpose": str(request_purpose),
+        "incumbent_source": str(fallback_source),
+        "reason": str(reason),
+    }
+
+
 def _incumbent_candidate_is_formal_eligible(
     candidate: dict[str, Any] | None,
     *,

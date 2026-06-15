@@ -22,7 +22,7 @@
 - 第一批 tests-only 清理（2026-04-26，北京时间）：`zcore/domain/environment_data_partitioner.py` 与 `zservices/data/core/metadata_fallback_logger.py` 已按“无生产消费者 + 替代入口清楚 + Docker 子集验证通过”完成退役；后续扫描不应再把这两条作为待办。
 - Top10 清理第一至第三批（2026-04-26，北京时间）：日志旧导入面 `zservices/monitoring/logging/*`、无实际业务消费者的 `zinfra/persistence/services/base_data_download_service.py`、旧通用训练服务链 `zservices/training/training_service.py` + `zcore/training/model_selector.py` 已退役；正式日志入口为 `zinfra.logging.log_config`，正式下载入口为 `zservices.data.unified_download_service.UnifiedDataDownloadService`，正式训练入口以 RL/LGBM runtime 与 shadow training service 为准。
 
-## 正式冻结清单（命中关键词但当前不删）
+## 当前冻结对象（命中关键词但当前不删）
 
 - 我们想做什么
   - 把“会被 legacy / shim / deprecated / research-only 关键词扫到，但当前不能删”的对象列成冻结清单。
@@ -36,6 +36,35 @@
 | `strategies/ai_traders/ai_base_trader.py::BaseEnvTrader` | 历史兼容基类 / 边界护栏 | 仅允许作为 `legacy_compatibility_base` 与兼容预测结构留痕；不承担正式训练协调职责 | `strategies.__init__` 仍保留懒加载导出；非正式历史残留类/本地契约可引用 | README、`PROJECT_CONTRACTS.md`、RL 边界测试、trader runtime contract 测试 | 正式训练入口：`zservices/training/rl_training_runtime.py`；正式 trader 运行契约：`strategies/ai_traders/trader_runtime_contracts.py` 与 `trader_runtime_support.py` | 保留并冻结；不得恢复训练协调壳 | 若要删除，必须先移除公开导出与边界测试，并证明不会改变 4 trader 正式 runtime 口径 |
 | `strategies/ai_traders/trader_explorer.py::ExplorerTrader` | runtime contract 兼容壳 / 边界样本 | 保留 explorer 的确定性 `generate_signals(...)` 与学习字段最小读取器，用于历史兼容、局部诊断和 4 trader runtime contract 测试；不代表 explorer 今日正式生产主脑 | `strategies.__init__` 懒加载导出、`strategies/ai_role_registry.py` 角色登记仍指向该类；当前 `compat_surface_inventory` 只看到测试 import，但不能据此删除 | trader runtime contract、held position、buy-side seat、learning fields、deterministic 单测；README/PROJECT_CONTRACTS 约束 4 trader 不再共同继承 `BaseEnvTrader` | 正式今日主链为 `RL incumbent serving -> team fusion -> final plan`；runtime 契约入口为 `strategies/ai_traders/trader_runtime_base.py`、`trader_runtime_contracts.py` 与 `trader_runtime_support.py` | 保留并冻结；不得因 tests-only 统计直接删除 | 若要删除，必须先迁移 `strategies.__init__` / `ai_role_registry` / 全部 4 trader runtime contract 测试，并证明 explorer 正式回放、学习字段与持仓动作边界已有替代入口 |
 | `zservices/training/sector_moneyflow_feature_research_service.py` | research-only 正式研究入口 | 评估板块资金流候选字段和已退役旧弱字段，只生成 research-only 证据 | `tools/build_sector_moneyflow_feature_research.py` | README、`PROJECT_CONTRACTS.md`、`STOCK_SELECTION_QUALITY_ICIR_ARCHIVE.md`、工具/服务单测 | 正式 LGBM/RL 主链不消费该服务；字段是否进入正式主链仍看 LGBM 训练与正式证据链 | 保留为 research-only，不进入删除池 | 若字段研究入口退役，必须先改 README / tools 索引 / PROJECT_CONTRACTS，并迁移或删除对应测试 |
+| `zui.__init__` / `zui.components.__init__` | public UI export freeze | 仍承担公开 UI 组件导出与契约样本职责，当前无证据支持继续收口 | 当前数据管理类组件通过包级导出面暴露；README/技术债记录/组件契约测试仍引用这些公开入口 | `tests/contracts/test_ui_component_unified_architecture.py`、`tests/contracts/test_subpage_component_dependency_injection.py`、`tests/e2e/test_data_management_components.py`、`tests/unit/test_lazy_import_entrypoints_governance.py`、技术债记录 | `zui.base` / `zui.components.data_management.*` / `zui.utils` 具体模块 | 冻结保留；除非先迁移公开契约测试与文档口径，否则不删包级导出 | 若未来要收口，必须先确认 `zui` 顶层入口不再是公开契约，并同步迁移 UI 契约测试与技术债说明 |
+| `trad_data.__init__` | package export freeze | 当前未见外部聚合消费者，但包内职责与 README 仍把 `DataCache / StandardDataFormat / DataQuality*` 视作 trad_data 领域入口，不适合直接删导出 | `news/analyzers/news_policy_analyzer.py`、`trad_data.data_validator`、`trad_data.stock_pool_manager` 等仍直接消费具体模块；README 明确保留 `trad_data.data_cache.DataCache` 历史兼容语义 | `README.md`、trad_data 相关单测、历史 logging 测试 | `trad_data.data_cache` / `trad_data.data_interface` / `trad_data.quality_report` 等具体模块 | 冻结保留；若未来要收口，先做 `trad_data` 域入口梳理，不直接删 `__init__` 导出 | 若无法先澄清 trad_data 域正式入口和 DataCache 兼容边界，禁止只凭“外部导入少”收口 |
+| `share.__init__` | empty package freeze | 已是空导出面，仅保留共享层包说明，不构成继续治理收益 | 无聚合导出消费者；调用方都走 `share.interfaces` / `share.types` / `share.contracts` 等子模块 | `tests/contracts/test_share_exceptions.py` 等通过子模块消费 | `share.interfaces` / `share.types` / `share.contracts` / `share.exceptions` | 保留现状；不新增顶层导出 | 若未来有人想往 `share.__init__` 塞顶层导出，必须先证明不会放大跨层误导 |
+
+## 近期已完成收口（避免已删项继续占冻结清单）
+
+| 对象 | 收口类型 | 结论 | 正式 owner / 替代入口 | 当前护栏 |
+| --- | --- | --- | --- | --- |
+| `trad_data/data_mapper.py::DataSourceMapper` | compat shim 删除 | 已删除；零生产消费者、零仓内导入 | `zcore.mapping.data_field_mapper.DataFieldMapper` / `zcore.mapping.unified_mapper.UnifiedMapper` | `tests/unit/trad_data/test_data_mapper_logging.py` 直接验证正式 owner |
+| `zinfra/di/service_bootstrap.py::_register_business_services` 中 IData* 占位重复注册 | 文件内重复注册收口 | 已删除重复占位；保留 `_register_data_services` 单一 owner | `_register_data_services` | `tests/unit/test_service_bootstrap_injection_debt_governance.py` |
+| `zcore/mapping/__init__.py` 包级重导出耦合 | import-surface 收口 | 已改为惰性导出；轻量映射导入不再绑死 `sklearn` | `zcore.mapping` | `tests/unit/test_imports.py` |
+| `trad_data/sources/tushare/*` 复制版 `UnifiedMapper` | 重复实现收口 | 已抽到共享 `trad_data/sources/tushare/unified_mapper.py`，并将类名收窄为 `TushareUnifiedMapper` | `trad_data.sources.tushare.unified_mapper.TushareUnifiedMapper` | `tests/unit/test_imports.py` |
+| `zinfra/di/container.py` + `service_container.py` + `audit_container.py` 三套容器并存 | 多容器并存退役 | 已删除 `service_container.py`、`audit_container.py`；正式 DI 主链收口 | `zinfra.di.container.Container` / `zinfra.di.service_bootstrap.ServiceBootstrap` | `tests/unit/test_imports.py`、`tests/unit/test_zinfra_di_surface_governance.py` |
+| `trad_data/unified/field_mapper.py::FieldMapper` | 零消费者重复映射删除 | 已删除 | `zcore.mapping.data_field_mapper.DataFieldMapper` / `trad_data.sources.tushare.unified_mapper.TushareUnifiedMapper` | `tests/unit/test_imports.py` |
+| `AuditServiceContainer` 聚合导出面 | public export 退役 | 已从聚合导出与实现文件同步删除 | `Container/get_container + ServiceBootstrap` | `tests/unit/test_zinfra_di_surface_governance.py` |
+| `zcore.market_state.__init__` 对 `UnifiedMapper / UnifiedMarketState` 的重导出 | package export 收口 | 已删除零消费者重导出；只保留 `MarketStateProvider` | `zcore.market_state.MarketStateProvider`；映射 owner 仍在 `zcore.mapping.unified_mapper` | `tests/unit/test_market_state_provider_import_debt_governance.py` |
+| `zinfra.adapters.__init__` 对 `AuditServiceAdapter / LoggerAdapter / ServiceFactoryAdapter` 的重导出 | package export 收口 | 已删除零消费者聚合导出；3 个旧 adapter 实现本体均已退役 | `zinfra.base.audit.AuditService` / `zinfra.logging.log_config.LoggerService` | `tests/unit/test_zinfra_di_surface_governance.py`、`tests/unit/test_imports.py`、`tests/unit/zinfra/test_service_factory_adapter_retired_governance.py` |
+| `zinfra/adapters/logger_adapter.py::LoggerAdapter` | 默认 runtime owner 迁移 | 已删除旧 adapter；`ILogger` 默认实现迁到正式日志 owner | `zinfra.logging.log_config.LoggerService` | `tests/unit/test_zinfra_adapter_runtime_owners_governance.py`、`tests/unit/zinfra/test_logger_service_object_contract.py` |
+| `zinfra/adapters/audit_service_adapter.py::AuditServiceAdapter` | 默认 runtime owner 迁移 | 已删除旧 adapter；`IAuditService` 默认实现迁到正式审计 owner | `zinfra.base.audit.AuditService` | `tests/unit/test_zinfra_adapter_runtime_owners_governance.py`、`tests/unit/zinfra/test_audit_service_object_contract.py` |
+| `zinfra.external.implementations.__init__` / `zinfra.external.implementations.data::CsvDataManager` | package export 收口 / 零消费者类删除 | 已删除包级重导出与零消费者 `CsvDataManager`；正式调用方改走具体模块 | `zinfra.external.implementations.config.yaml_config_manager.YamlConfigManager` / `zinfra.external.implementations.data.DataImplementation` | `tests/unit/test_zinfra_di_surface_governance.py`、`tests/unit/test_imports.py`、`tests/unit/zinfra/test_data_implementation_logging.py`、`tests/unit/zinfra/test_yaml_config_manager_object_contract.py` |
+| `share.governance.__init__` / `zcore.rules.governance.__init__` | package export 收口 | 已删除零生产消费者的包级聚合导出；调用方不再使用包级治理入口 | `zservices.governance.service_factory` / `zcore.rules.governance.service_base` | `tests/unit/test_imports.py` |
+| `share/governance/service_factory.py` | tests-only 历史实现退役 | 已删除；无正式生产消费者、无 README / PROJECT_CONTRACTS 正式入口 | `zservices.governance.service_factory` | `tests/contracts/test_share_governance_retired_surface.py`、`tests/unit/test_imports.py` |
+| `zcore/rules/governance/service_factory.py` | tests-only 历史实现退役 | 已删除；仅剩防回流单测消费者 | `zservices.governance.service_factory`；`zcore.rules.governance.service_base` 继续保留给可视化等正式消费者 | `tests/unit/test_zcore_governance_no_data_downloader_adapter_backflow.py`、`tests/unit/test_imports.py` |
+| `zcore/rules/governance/health_monitor.py` | tests-only 历史实现退役 | 已删除；正式健康监控主链已在 `zservices.governance.health_monitor`，仓内无生产消费者 | `zservices.governance.health_monitor` | `tests/unit/test_zcore_governance_retired_surfaces.py`、`tests/unit/test_imports.py` |
+| `zcore/rules/governance/tribe_manager.py` | 零消费者历史治理模块退役 | 已删除；无 README / docs 正式入口、无生产消费者，仅剩历史契约测试自保 | 无独立正式 owner；当前进化读板正式链路以 `zservices.governance.evolution_monitor_service` 为准 | `tests/unit/test_zcore_governance_retired_surfaces.py`、`tests/unit/test_imports.py` |
+| `zcore/rules/governance/evolution_monitor.py` | tests-only 历史实现退役 | 已删除；正式策略监控/离线评估只读 SSOT 已收口到 `zservices.governance.evolution_monitor_service` | `zservices.governance.evolution_monitor_service` | `tests/unit/test_zcore_governance_retired_surfaces.py`、`tests/unit/test_imports.py` |
+| `share/contracts/evolution_monitoring_contracts.py` 中 `EvolutionMonitor.*` 主命名 | 契约命名收口 | 已将主命名切到 `EvolutionMonitorService.*`；旧名仅保留兼容别名，避免误读为仍有第二套正式实现 | `zservices.governance.evolution_monitor_service` | `tests/contracts/test_evolution_monitoring_contracts.py`、`tests/unit/test_evolution_data_adapter.py` |
+| `zapi/adapters/evolution_data_adapter.py` | 零消费者历史副本退役 | 已删除；仓内无生产/测试消费者，正式适配器已收口到 `zservices.adapters.evolution_data_adapter` | `zservices.adapters.evolution_data_adapter` | `tests/unit/zapi/test_evolution_data_adapter_retired_surface.py`、`tests/unit/test_imports.py` |
+| `zinfra/persistence/unified_data_validation_service_impl.py` | tests-only 历史验证实现退役 | 已删除；正式默认统一验证 owner 已是 `zservices.validation.validation_service.UnifiedDataValidationService`，仓内无生产消费者 | `zservices.validation.validation_service.UnifiedDataValidationService` / `zservices.validation.data_validation_service_impl.DataValidationServiceImpl` | `tests/unit/zinfra/persistence/test_unified_data_validation_service_retired_surface.py`、`tests/unit/test_imports.py` |
 
 ### `compat_surface_inventory` tests-only 复核（2026-05-18，北京时间）
 
@@ -43,6 +72,8 @@
 - 复核结论：三者均不进入删除池；`BaseEnvTrader` 是历史兼容边界护栏，`ExplorerTrader` 是 4 trader runtime contract 的 explorer 边界样本，板块资金流 research service 是 README / PROJECT_CONTRACTS 明确的 research-only 字段研究入口。
 - 验证口径：Docker/app 运行 `compat_surface_inventory` 仍为 `delete_candidate=0`、`tests_only=3`；本段用于把 `tests_only` 从“待删候选”改读为“需冻结复核对象”。
 - 后续规则：只要 `strategies.__init__`、`ai_role_registry`、README/PROJECT_CONTRACTS 或工具索引仍消费这些边界，禁止按 import 计数直接删除。
+
+## 已退役删除
 
 ### `docs/` 空入口复核（2026-05-18，北京时间）
 
@@ -73,7 +104,7 @@
 - 保留原因：`FIX_HUICE_1_ARCHIVE.md`、`fix-menv-1/2`、`AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md` 等仍被 README、PROJECT_CONTRACTS、tools/readme-tools 或测试引用；其余归档文件已经明确“不作为当前执行计划”或“归档/summary”边界。
 - 验证口径：只改文档头和治理记录，不影响代码、配置、schema、latest/history/manifest、模型训练或正式消费者。
 
-### 已退役删除：`zcore/interfaces/i_indicator_calculator.py`（2026-05-17，北京时间）
+### `zcore/interfaces/i_indicator_calculator.py`（2026-05-17，北京时间）
 
 - 对象：`zcore/interfaces/i_indicator_calculator.py`
 - 分类：`readonly_or_zero_behavior`
@@ -82,7 +113,7 @@
 - 处理结论：删除 shim，测试引用迁移到 canonical 入口；`zcore/interfaces` 只保留当前正式策略接口，不再保留指标 shim。
 - 验证命令：Docker/app 跑 indicator interface/surface/contract 子集；若失败，不得宣称删除完成。
 
-### 已退役删除：`strategies/strategy_manager.py`（2026-05-18，北京时间）
+### `strategies/strategy_manager.py`（2026-05-18，北京时间）
 
 - 对象：`strategies/strategy_manager.py`
 - 分类：`readonly_or_zero_behavior`
@@ -91,7 +122,7 @@
 - 处理结论：删除只有测试消费者的旧管理器本体；保留测试锁定模块不得回流，且不得重新生成 `config/strategy_registry.json`。
 - 验证命令：Docker/app 跑 retired StrategyManager guard 子集；若失败，不得宣称删除完成。
 
-### 已退役删除：`scripts/margin_feature_validation.py`（2026-05-18，北京时间）
+### `scripts/margin_feature_validation.py`（2026-05-18，北京时间）
 
 - 对象：`scripts/margin_feature_validation.py`
 - 分类：`readonly_or_zero_behavior`
@@ -101,7 +132,7 @@
 - 回滚方式：`git restore -- scripts/margin_feature_validation.py`。
 - 验证命令：Docker/app 跑 no-scripts import gate 与 margin feature 相关单测；若失败，不得宣称删除完成。
 
-### 已退役删除：`strategies/stock_selector_moe.py` 与 `stock_selector_moe_modules/`（2026-05-18，北京时间）
+### `strategies/stock_selector_moe.py` 与 `stock_selector_moe_modules/`（2026-05-18，北京时间）
 
 - 对象：`strategies/stock_selector_moe.py`、`strategies/stock_selector_moe_modules/`。
 - 分类：`readonly_or_zero_behavior`。
@@ -112,7 +143,7 @@
 - 回滚方式：`git restore -- strategies/stock_selector_moe.py strategies/stock_selector_moe_modules`；恢复后必须先补消费者迁移计划、契约说明和 Docker/app 子集验证，不得把 MoE 历史路径恢复为正式主链。
 - 验证命令：Docker/app 跑 stock selector import guard、RL mainline boundary guard、stock selector scoring 子集；若失败，不得宣称删除完成。
 
-### 已退役删除：`tools/experimental/monte_carlo_simulator.py`（2026-05-18，北京时间）
+### `tools/experimental/monte_carlo_simulator.py`（2026-05-18，北京时间）
 
 - 对象：`tools/experimental/monte_carlo_simulator.py`。
 - 分类：`readonly_or_zero_behavior`。
@@ -123,7 +154,7 @@
 - 回滚方式：`git restore -- tools/experimental/monte_carlo_simulator.py`。
 - 验证命令：Docker/app 跑 `ruff`、`py_compile` 评估包、reward / evaluation 相关契约测试；若失败，不得宣称删除完成。
 
-### 已退役删除：`zcore/evaluation` 旧策略评估旁支接口（2026-05-18，北京时间）
+### `zcore/evaluation` 旧策略评估旁支接口（2026-05-18，北京时间）
 
 - 对象：`zcore/evaluation/trader_evaluator.py`、`zcore/evaluation/trend_strategy.py`、`zcore/evaluation/volatility_strategy.py`。
 - 分类：`readonly_or_zero_behavior`。
@@ -134,7 +165,7 @@
 - 回滚方式：`git restore -- zcore/evaluation/trader_evaluator.py zcore/evaluation/trend_strategy.py zcore/evaluation/volatility_strategy.py`。
 - 验证命令：Docker/app 跑 `ruff`、`py_compile zcore/evaluation/*.py`、reward/evaluation 契约与 e2e 子集；若失败，不得宣称删除完成。
 
-### 已退役删除：`tools/analysis/` 一次性分析脚本与旧输出（2026-05-18，北京时间）
+### `tools/analysis/` 一次性分析脚本与旧输出（2026-05-18，北京时间）
 
 - 对象：`tools/analysis/*.py`、被 Git 忽略的 `tools/analysis/mypy_report.txt` 与 `tools/analysis/retry_failed_today_output.json`。
 - 分类：`readonly_or_zero_behavior`。
@@ -156,7 +187,9 @@
 - 回滚方式：跟踪脚本可用 `git restore -- tools/analysis` 恢复；被忽略的旧输出若需要，只能从本地备份或重新生成，不作为项目契约资产。
 - 验证命令：Docker/app 跑 `no_scripts_imports_gate`、`compat_surface_inventory`、相关 checks/diagnostics 静态检查与契约测试；若失败，不得宣称删除完成。
 
-### 已清理本地旧备份：`tools/backups/`（2026-05-18，北京时间）
+## 本地清理与目录降噪
+
+### `tools/backups/`（2026-05-18，北京时间）
 
 - 对象：`tools/backups/` 下的本地旧日志、zip、tar.gz、manifest/summary 与 fix8 trace 子目录。
 - 分类：`local_ignored_artifact_cleanup`。
@@ -166,7 +199,9 @@
 - 影响边界：不改代码、测试、配置、schema、latest/history/manifest、模型产物、交易计划、订单或仓位；只清理本地忽略文件。
 - 回滚方式：这些文件不受 Git 管理；如确需恢复，只能从外部备份或重新生成，不作为项目契约资产。
 
-### 已清理本地工具缓存（2026-05-18，北京时间）
+### 工具缓存目录（2026-05-18，北京时间）
+
+## 体积治理与结构拆分
 
 - 对象：`.import_linter_cache/`、`.pytest_cache/`、`.ruff_cache/`、`zservices/visualization/.mypy_cache/`、`zui/utils/.mypy_cache/`。
 - 分类：`local_ignored_artifact_cleanup`。
@@ -175,7 +210,9 @@
 - 不处理对象：`.env`、编辑器配置、根 `backups/` 正式备份、`logs/`、`cache/`、`data_cache/`、`temp/`、`runtime_data/`、`trad_data/` 等运行态或用户/环境状态目录，本轮不按废弃代码处理。
 - 回滚方式：无需 Git 回滚；相关工具下次运行会自动重建缓存。
 
-### 体积治理：`formal_evidence_summary_payload.py` compact builder 拆分（2026-05-18，北京时间）
+## 体积治理与结构拆分
+
+### `formal_evidence_summary_payload.py` compact builder 拆分（2026-05-18，北京时间）
 
 - 对象：`zservices/preflight/formal_evidence_summary_payload.py`。
 - 分类：`readonly_or_zero_behavior`。
@@ -186,7 +223,7 @@
 - 回滚方式：`git restore -- zservices/preflight/formal_evidence_summary_payload.py zservices/preflight/formal_evidence_summary_service.py`，并删除 `zservices/preflight/formal_evidence_summary_core_compacts.py`。
 - 验证口径：Docker/app 跑 py_compile 与 `tests/unit/test_formal_evidence_summary_service.py`；若失败，不得宣称拆分完成。
 
-### 体积治理：`validation_report_probability_confidence.py` 概率边界 helper 拆分（2026-05-18，北京时间）
+### `validation_report_probability_confidence.py` 概率边界 helper 拆分（2026-05-18，北京时间）
 
 - 对象：`zservices/market_env/validation_report_probability_confidence.py`。
 - 分类：`readonly_or_zero_behavior`。
@@ -197,7 +234,9 @@
 - 回滚方式：`git restore -- zservices/market_env/validation_report_probability_confidence.py zservices/market_env/validation_report_service.py`，并删除 `zservices/market_env/validation_report_probability_boundary_helpers.py`。
 - 验证口径：Docker/app 跑 py_compile、定向 ruff 与 MarketEnv validation 相关单测子集；若失败，不得宣称拆分完成。
 
-### 已退役删除：无消费者迁移监控旧入口（2026-05-18，北京时间）
+## 其他治理记录
+
+### 无消费者迁移监控旧入口（2026-05-18，北京时间）
 
 - 对象：`zinfra/monitoring/migration_monitor.py`、`zservices/monitoring/migration_monitor.py`。
 - 分类：`readonly_or_zero_behavior`。
@@ -208,7 +247,7 @@
 - 回滚方式：`git restore -- zinfra/monitoring/migration_monitor.py zservices/monitoring/migration_monitor.py`。
 - 验证命令：Docker/app 跑 py_compile、`no_scripts_imports_gate`、`compat_surface_inventory`，并用 `rg migration_monitor` 确认无孤立引用；若失败，不得宣称删除完成。
 
-### 命名降噪：`test_migration_monitor.py` 改为性能指标类型测试名（2026-05-18，北京时间）
+### `test_migration_monitor.py` 改为性能指标类型测试名（2026-05-18，北京时间）
 
 - 对象：`tests/core/monitoring/test_migration_monitor.py`。
 - 分类：`tests_only_rename`。
@@ -334,13 +373,13 @@ python tools/checks/track_debt_code.py --write-progress-json docs/legacy_code_pr
 - 为什么要做
   - 对炒股赚钱来说，新 AI 需要知道哪些入口是正式、哪些旧口径不得恢复；不需要在长期契约里记住某次收口时列出的所有旧类型、旧配额数字或实现下沉流水。
 - 做完如何判断有没有用
-  - `PROJECT_CONTRACTS.md` 仍保留 share types 顶层扩张纪律、选股配额语义、Evolution monitor 只读边界和交易计划 canonical 入口；阶段流水压缩为稳定规则。
+  - `PROJECT_CONTRACTS.md` 仍保留 share types 顶层扩张纪律、选股配额语义、策略监控只读边界和交易计划 canonical 入口；阶段流水压缩为稳定规则。
 
 | 对象 | 分类 | 证据 | 结论 | 下一步 |
 | --- | --- | --- | --- | --- |
 | `PROJECT_CONTRACTS.md::share/types 本轮已收口事实` | `docs_only_update` | 当前段落列举历史 contract 类型，规则价值是“不得重新扩张顶层入口” | 压缩为顶层只暴露正式常用类型，历史 contract 不得回流 | 后续不在契约里维护旧类型清单，除非它是禁止恢复入口 |
 | `PROJECT_CONTRACTS.md::选股配额当前默认数字` | `docs_only_update` | 配额数字应以运行配置/正式读板为准；契约价值是 `top_k` 语义和禁止恢复旧 explorer 超宽口径 | 压缩为运行配置为准 + 禁止恢复旧超宽探索口径 | 若需改默认数字，改配置/读板和对应测试，不在长期契约固化过期快照 |
-| `PROJECT_CONTRACTS.md::Evolution monitor / TeamDecisionCoordinator implementation` | `docs_only_update` | 原段含英文目标与实现位置流水；稳定价值是 UI-only、SSOT-only、canonical 入口不变 | 压缩为中文稳定口径和入口规则 | 继续压缩 implementation 流水，不改 canonical 入口 |
+| `PROJECT_CONTRACTS.md::Strategy monitoring facts / TeamDecisionCoordinator implementation` | `docs_only_update` | 原段含英文目标与实现位置流水；稳定价值是 UI-only、SSOT-only、canonical 入口不变 | 压缩为中文稳定口径和入口规则 | 继续压缩 implementation 流水，不改 canonical 入口 |
 
 ### `PROJECT_CONTRACTS.md` 第七批瘦身：历史版本与研究入口旧口径压缩（2026-05-01，北京时间）
 

@@ -96,7 +96,7 @@ class DataTypeConfig:
     validation_rules: dict[str, Any] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.validation_rules:
             self.validation_rules = {}
         if not self.metadata:
@@ -119,7 +119,7 @@ class CoreTypeInfo:
     # 新增：配置信息
     config: DataTypeConfig | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后处理: 自动推导category如果未设置"""
         if not hasattr(self, "_category_set"):
             # 延迟导入DataType以避免循环依赖
@@ -151,7 +151,7 @@ class UnifiedDataTypeManager:
     5. 提供审计日志功能
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         # 延迟初始化标志
         self._initialized = False
         self._logger = None

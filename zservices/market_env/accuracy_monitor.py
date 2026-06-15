@@ -131,7 +131,7 @@ class MarketEnvAccuracyMonitor:
         performance_monitor: IPerformanceMonitor,
         model_registry: ModelRegistry,
         config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         self.performance_monitor = performance_monitor
         self.model_registry = model_registry
         self.config = config or {}

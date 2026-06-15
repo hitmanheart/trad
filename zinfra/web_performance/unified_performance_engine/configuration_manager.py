@@ -179,7 +179,7 @@ class PerformanceConfig:
 class ConfigurationManager:
     """配置管理器"""
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None) -> None:
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # 配置文件路径

@@ -148,6 +148,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     )
 
     recorded_runtime_dirs: list[str] = []
+    recorded_metadata: list[dict[str, Any]] = []
     recorded_overrides: list[dict[str, Any]] = []
     recorded_seeded_registry_paths: list[str] = []
     recorded_action_space_families: list[str] = []
@@ -157,6 +158,7 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
         del window_days, trigger_source
         meta = dict(extra_metadata or {})
+        recorded_metadata.append(dict(meta))
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
         recorded_runtime_dirs.append(trial_runtime_root.as_posix())
         recorded_overrides.append(dict(meta.get("algo_overrides") or {}))
@@ -252,6 +254,12 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
         study_tag="rl_band",
         extra_metadata={"enable_sector_features": False, "enable_cyq_features": False},
     )
+
+    recorded_meta = recorded_metadata[0]
+    assert recorded_meta["registry_write_enabled"] is False
+    assert recorded_meta["disable_incumbent_resolution"] is True
+    assert recorded_meta["disable_incumbent_continue"] is True
+    assert recorded_meta["training_release_lane"] == "research_only"
 
     assert summary["status"] == "completed"
     assert summary["completed_trial_count"] == 2

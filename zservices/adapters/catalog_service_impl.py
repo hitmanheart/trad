@@ -14,7 +14,7 @@ class CatalogServiceImpl(ICatalogService):
     内部委托给zinfra.persistence.CatalogService进行具体实现。
     """
 
-    def __init__(self, catalog_service=None):
+    def __init__(self, catalog_service=None) -> None:
         """初始化目录服务实现
         Args:
             catalog_service: 目录服务实例，None时自动创建

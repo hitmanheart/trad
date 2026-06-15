@@ -63,7 +63,7 @@ _SOURCE_LABELS = {
 class StockPoolStatsPage(BasePage):
     """基础股票池（Universe）页面（真实数据）"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None):
+    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
         super().__init__(page_name="stock_pool_stats", title="基础股票池")
         self.metadata = metadata or {}
 
@@ -249,13 +249,13 @@ class StockPoolStatsPage(BasePage):
     def _label_for(self, key: str, mapping: dict[str, str]) -> str:
         return mapping.get(str(key), str(key))
 
-    def _format_percent(self, value: Any) -> str:
+    def _format_percent(self, value: object) -> str:
         try:
             return f"{float(value) * 100:.1f}%"
         except (TypeError, ValueError, OverflowError):
             return str(value)
 
-    def _format_skip_reason(self, reason: Any) -> str:
+    def _format_skip_reason(self, reason: object) -> str:
         text = str(reason or "")
         if "missing local SSOT for financial reports" in text:
             return "本地财务报表数据不可用；为避免页面或调度临时联网请求，本次跳过连续亏损过滤。"

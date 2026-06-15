@@ -61,7 +61,7 @@ class WebPerformanceManager(IWebPerformanceManager):
     4. 生成性能报告和优化建议
     """
 
-    def __init__(self, config: WebPerformanceConfig | None = None):
+    def __init__(self, config: WebPerformanceConfig | None = None) -> None:
         self.config = config or WebPerformanceConfig()
         self.logger = logging.getLogger(__name__)
 

@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 class SystemIntrospector:
     """系统内省服务"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.governance_manager = DataGovernanceManager()
         self.data_service = UnifiedDataAccessService()
 

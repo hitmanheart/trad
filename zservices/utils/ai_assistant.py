@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 class GPTAssistant:
     """GPT-5助手，用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
 
-    def __init__(self, config_path: str = "config/ai_assistant_config.json"):
+    def __init__(self, config_path: str = "config/ai_assistant_config.json") -> None:
         self.api_key = get_secret_provider().get_optional("OPENAI_API_KEY", default="")
         self.config = load_config(config_path)
         self.model = self.config.get("model", "gpt-4-turbo")  # Default model

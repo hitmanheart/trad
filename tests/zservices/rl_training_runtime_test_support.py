@@ -60,6 +60,7 @@ from zservices.training.rl_training_runtime import (
     _write_rl_training_prepared_cache_pickle,
     run_scheduled_trader_rl_training_job,
 )
+from zservices.training.rl_training_runtime_incumbent import _should_exclude_fallback_incumbent_from_compare
 
 RL_TRAINING_TEST_SUPPORT_CALLBACK_EXCEPTIONS = (
     AttributeError,

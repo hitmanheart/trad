@@ -44,7 +44,7 @@ class CatalogRefreshService:
     4. 自动协调修复机制
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._is_running = False
         self._stop_event = threading.Event()

@@ -331,6 +331,7 @@
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`
       - `registry_write_enabled=False`
+      - `disable_incumbent_resolution=True`
       - `disable_incumbent_continue=True`
       - `training_release_lane=research_only`
   - 当前产物路径：

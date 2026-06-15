@@ -33,7 +33,7 @@ def _get_streamlit_callable(name: str):
 class ProgressRenderer:
     """进度渲染器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化进度渲染器"""
         self.progress_bars = {}  # 存储进度条引用
         self.status_containers = {}  # 存储状态容器引用
@@ -467,7 +467,7 @@ class ProgressRenderer:
                 return cols
 
         class _DummyCol:
-            def __enter__(self):
+            def __enter__(self) -> "_DummyCol":
                 return self
 
             def __exit__(

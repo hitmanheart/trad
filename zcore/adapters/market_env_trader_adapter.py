@@ -22,7 +22,7 @@ class MarketEnvTrader(UnifiedBaseManager):
     内部使用统一的市场状态提供器和映射器
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         """初始化市场环境交易员"""
         super().__init__(name="market_env_trader", config=config)
 

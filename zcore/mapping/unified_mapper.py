@@ -56,7 +56,7 @@ class UnifiedMapper:
     - 阈值映射
     """
 
-    def __init__(self, config_manager: MappingConfigManager | None = None):
+    def __init__(self, config_manager: MappingConfigManager | None = None) -> None:
         """初始化统一映射管理器
 
         Args:

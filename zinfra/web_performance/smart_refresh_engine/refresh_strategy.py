@@ -57,7 +57,7 @@ class RefreshContext:
 class RefreshStrategy(ABC):
     """Abstract base class for refresh strategies."""
 
-    def __init__(self, strategy_type: RefreshStrategyType, config: dict[str, Any] | None = None):
+    def __init__(self, strategy_type: RefreshStrategyType, config: dict[str, Any] | None = None) -> None:
         self.strategy_type = strategy_type
         self.config = config or {}
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
@@ -94,7 +94,7 @@ class RefreshStrategy(ABC):
 class TimeBasedRefreshStrategy(RefreshStrategy):
     """Time-based refresh strategy."""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(RefreshStrategyType.TIME_BASED, config)
 
         # Defaults
@@ -147,7 +147,7 @@ class TimeBasedRefreshStrategy(RefreshStrategy):
 class StateBasedRefreshStrategy(RefreshStrategy):
     """State-based refresh strategy."""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(RefreshStrategyType.STATE_BASED, config)
 
         # Comparator for state changes
@@ -248,7 +248,7 @@ class StateBasedRefreshStrategy(RefreshStrategy):
 class EventBasedRefreshStrategy(RefreshStrategy):
     """Event-based refresh strategy (minimal implementation)."""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(RefreshStrategyType.EVENT_BASED, config)
 
     def should_refresh(self, context: RefreshContext) -> RefreshDecision:
@@ -264,7 +264,7 @@ class EventBasedRefreshStrategy(RefreshStrategy):
 class AdaptiveRefreshStrategy(RefreshStrategy):
     """Adaptive refresh strategy (minimal implementation)."""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(RefreshStrategyType.ADAPTIVE, config)
 
     def should_refresh(self, context: RefreshContext) -> RefreshDecision:
@@ -291,7 +291,7 @@ class AdaptiveRefreshStrategy(RefreshStrategy):
 class HybridRefreshStrategy(RefreshStrategy):
     """Hybrid refresh strategy combining time and state."""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         super().__init__(RefreshStrategyType.HYBRID, config)
         self.time_strategy = TimeBasedRefreshStrategy(config)
         self.state_strategy = StateBasedRefreshStrategy(config)

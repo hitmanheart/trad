@@ -95,7 +95,7 @@ class SchedulerStats:
 class OptimizationScheduler:
     """优化调度器"""
 
-    def __init__(self, max_workers: int = 4, max_queue_size: int = 100):
+    def __init__(self, max_workers: int = 4, max_queue_size: int = 100) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
 

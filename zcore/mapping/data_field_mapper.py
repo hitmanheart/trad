@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 class DataFieldMapper:
     """数据字段映射器"""
 
-    def __init__(self, config_manager: MappingConfigManager | None = None):
+    def __init__(self, config_manager: MappingConfigManager | None = None) -> None:
         """初始化数据字段映射器
 
         Args:

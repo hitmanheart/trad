@@ -10,7 +10,7 @@ from .i_trade import ITrade
 class SimpleReconciler(IReconciler):
     """简单对账器实现"""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         self.config = config or {}
         self.tolerance = self.config.get("tolerance", 0.001)  # 容差率
         self.reconciliation_history: list[dict[str, Any]] = []

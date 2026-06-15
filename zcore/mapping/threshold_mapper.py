@@ -5,23 +5,43 @@
 """
 
 import logging
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 import numpy as np
-from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
 from .config_manager import MappingConfigManager
 from .exceptions import MappingError, MappingNotFoundError
 
 logger = logging.getLogger(__name__)
 
-Scaler: TypeAlias = StandardScaler | MinMaxScaler | RobustScaler
+if TYPE_CHECKING:
+    from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+
+    Scaler: TypeAlias = StandardScaler | MinMaxScaler | RobustScaler
+else:
+    Scaler: TypeAlias = Any
+
+
+def _load_sklearn_preprocessors() -> tuple[type[Any], type[Any], type[Any]]:
+    """按需导入 sklearn 预处理器。
+
+    轻量字段映射、统一映射导入不应被阈值缩放依赖阻断；
+    真正执行 scaled 规则时，再显式要求 sklearn 可用。
+    """
+
+    try:
+        from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
+    except ModuleNotFoundError as e:
+        raise MappingError(
+            "ThresholdMapper 的 scaled 规则依赖 sklearn.preprocessing，请安装 sklearn 后重试。",
+        ) from e
+    return StandardScaler, MinMaxScaler, RobustScaler
 
 
 class ThresholdMapper:
     """阈值映射器"""
 
-    def __init__(self, config_manager: MappingConfigManager | None = None):
+    def __init__(self, config_manager: MappingConfigManager | None = None) -> None:
         """初始化阈值映射器
 
         Args:
@@ -240,6 +260,7 @@ class ThresholdMapper:
         scaler_key = f"{threshold_name}_{indicator}_{scaler_type}"
 
         if scaler_key not in self._scalers:
+            StandardScaler, MinMaxScaler, RobustScaler = _load_sklearn_preprocessors()
             if scaler_type == "standard":
                 self._scalers[scaler_key] = StandardScaler()
             elif scaler_type == "minmax":
@@ -391,6 +412,7 @@ class ThresholdMapper:
             raise MappingError(f"数据中不存在指标: {indicator}")
 
         scaler_key = f"{threshold_name}_{indicator}_{scaler_type}"
+        StandardScaler, MinMaxScaler, RobustScaler = _load_sklearn_preprocessors()
 
         if scaler_type == "standard":
             scaler = StandardScaler()

@@ -23,8 +23,12 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
     _build_warm_start_metadata,
+    _remove_optimization_context_compare_baseline,
 )
-from zservices.training.rl_training_runtime_incumbent import _evaluate_fallback_incumbent_continue_guard
+from zservices.training.rl_training_runtime_incumbent import (
+    _evaluate_fallback_incumbent_continue_guard,
+    _should_exclude_fallback_incumbent_from_compare,
+)
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
 
 RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
@@ -2900,6 +2904,160 @@ def test_evaluate_fallback_incumbent_continue_guard_allows_diagnostic_only_lane(
     assert bool(guard.get("applicable")) is True
     assert bool(guard.get("blocked")) is False
     assert str(guard.get("status") or "") == "allowed_diagnostic_only"
+
+
+def test_should_exclude_fallback_incumbent_from_compare_blocks_non_diagnostic_lane() -> None:
+    decision = _should_exclude_fallback_incumbent_from_compare(
+        meta={
+            "schedule_mode": "formal",
+            "training_release_lane": "research_only",
+            "request_purpose": "optuna_research",
+        },
+        incumbent_source="registry_signature_mismatch_fallback_best_eligible",
+    )
+
+    assert bool(decision.get("fallback_detected")) is True
+    assert bool(decision.get("diagnostic_only")) is False
+    assert bool(decision.get("excluded")) is True
+    assert str(decision.get("reason") or "") == "historical_fallback_incumbent_excluded_from_compare"
+
+
+def test_should_exclude_fallback_incumbent_from_compare_allows_diagnostic_only_lane() -> None:
+    decision = _should_exclude_fallback_incumbent_from_compare(
+        meta={
+            "schedule_mode": "smoke",
+            "request_purpose": "diagnostic_only",
+        },
+        incumbent_source="fallback_best_eligible",
+    )
+
+    assert bool(decision.get("fallback_detected")) is True
+    assert bool(decision.get("diagnostic_only")) is True
+    assert bool(decision.get("excluded")) is False
+    assert str(decision.get("reason") or "") == "diagnostic_only_lane_allows_historical_fallback_compare"
+
+
+def test_remove_optimization_context_compare_baseline_clears_parent_baseline() -> None:
+    out = _remove_optimization_context_compare_baseline(
+        {
+            "optimization_lane": "algo_tune",
+            "optimization_pack_id": "stable_algo_tune_v1",
+            "compare_baseline_run_id": "run_old",
+            "compare_baseline_artifact_id": "artifact_old",
+            "compare_baseline_manifest_path": "/tmp/manifest.json",
+            "compare_baseline_source": "fallback_best_eligible",
+            "optimization_summary_line": "优化类型=算法调优｜优化包=stable_algo_tune_v1｜对照基线=run_old",
+            "training_release_lane": "research_only",
+            "scratch_challenger_parent_incumbent_artifact_id": "artifact_old",
+            "scratch_challenger_parent_incumbent_run_id": "run_old",
+        },
+        reason="historical_fallback_incumbent_excluded_from_compare",
+    )
+
+    assert out["compare_baseline_run_id"] is None
+    assert out["compare_baseline_artifact_id"] is None
+    assert out["compare_baseline_manifest_path"] is None
+    assert str(out.get("compare_baseline_source") or "") == "none"
+    assert str(out.get("compare_baseline_excluded_reason") or "") == "historical_fallback_incumbent_excluded_from_compare"
+    assert str(out.get("scratch_challenger_parent_incumbent_artifact_id") or "") == ""
+    assert str(out.get("scratch_challenger_parent_incumbent_run_id") or "") == ""
+
+
+def test_rl_training_runtime_excludes_fallback_incumbent_from_compare_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
+    runtime_dir = tmp_path / "runtime_data"
+    symbols = ["000001.SZ", "000002.SZ"]
+    for sym in symbols:
+        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
+
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
+        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
+        encoding="utf-8",
+    )
+
+    first = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 21,
+        },
+    )
+    assert first.get("success") is True
+    first_manifest_path, first_manifest = _load_manifest_from_result(first)
+    fallback_candidate = _build_incumbent_registry_row(
+        trader_type="opportunistic",
+        run_result=first,
+        manifest=first_manifest,
+        manifest_path=first_manifest_path,
+        as_of_date="2026-03-24",
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime.find_best_incumbent_model",
+        lambda *args, **kwargs: dict(fallback_candidate),
+    )
+
+    second = run_scheduled_trader_rl_training_job(
+        trader_type="opportunistic",
+        window_days=90,
+        trigger_source="test",
+        extra_metadata={
+            "runtime_dir": str(runtime_dir),
+            "data_root": str(data_root),
+            "universe_symbols": symbols,
+            "enable_sector_features": False,
+            "enable_cyq_features": False,
+            "max_broad_symbols": 2,
+            "max_fine_symbols": 2,
+            "stage1_timesteps": 24,
+            "stage2_timesteps": 12,
+            "eval_episodes": 1,
+            "window_size": 20,
+            "initial_balance": 10_000.0,
+            "seed": 22,
+            "schedule_mode": "smoke",
+            "registry_write_enabled": False,
+            "training_release_lane": "research_only",
+            "request_purpose": "optuna_research",
+            "disable_incumbent_continue": True,
+            "optimization_lane": "algo_tune",
+            "optimization_pack_id": "opportunistic_algo_tune_fallback_compare_cut",
+        },
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    compare_guard = (second_meta or {}).get("compare_incumbent_guard") if isinstance(second_meta, dict) else {}
+    promotion_decision = (second_meta or {}).get("promotion_decision") if isinstance(second_meta, dict) else {}
+    compare_metrics = (
+        ((second_manifest.get("metrics") or {}).get("compare") or {}) if isinstance(second_manifest, dict) else {}
+    )
+
+    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "fallback_best_eligible"
+    assert str((second_meta or {}).get("compare_baseline_source") or "") == "none"
+    assert str((second_meta or {}).get("compare_baseline_artifact_id") or "") == ""
+    assert bool((compare_guard or {}).get("excluded")) is True
+    assert str((compare_guard or {}).get("reason") or "") == "historical_fallback_incumbent_excluded_from_compare"
+    assert str((promotion_decision or {}).get("incumbent_artifact_id") or "") == ""
+    assert str((promotion_decision or {}).get("challenger_artifact_id") or "") != ""
+    assert compare_metrics.get("incumbent_candidate") is None
 
 
 def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp_path: Path) -> None:

@@ -60,7 +60,7 @@ class CacheConfig:
     lfu_capacity: int | None = None
     adaptive_threshold: float = 0.8
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if isinstance(self.tags, list):
             self.tags = set(self.tags)
 
@@ -92,7 +92,7 @@ class CacheEntry:
 class CacheStrategyBase(ABC):
     """缓存策略基类"""
 
-    def __init__(self, config: CacheConfig):
+    def __init__(self, config: CacheConfig) -> None:
         self.config = config
         self.logger = get_logger(f"CacheStrategy_{config.name}")
         self._lock = threading.RLock()
@@ -113,7 +113,7 @@ class CacheStrategyBase(ABC):
 class LRUStrategy(CacheStrategyBase):
     """LRU（最近最少使用）策略"""
 
-    def __init__(self, config: CacheConfig):
+    def __init__(self, config: CacheConfig) -> None:
         super().__init__(config)
         self.access_order: OrderedDict[str, bool] = OrderedDict()
 
@@ -224,7 +224,7 @@ class TTLStrategy(CacheStrategyBase):
 class AdaptiveStrategy(CacheStrategyBase):
     """自适应策略 - 根据访问模式动态调整"""
 
-    def __init__(self, config: CacheConfig):
+    def __init__(self, config: CacheConfig) -> None:
         super().__init__(config)
         self.hit_rate_window: list[float] = []
         self.window_size: int = 100
@@ -276,7 +276,7 @@ class AdaptiveStrategy(CacheStrategyBase):
 class CacheStrategyManager:
     """缓存策略管理器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
         self._strategies: dict[str, CacheStrategyBase] = {}
