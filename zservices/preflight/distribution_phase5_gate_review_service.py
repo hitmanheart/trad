@@ -48,7 +48,7 @@ _READY_FOR_MANUAL_REVIEW_PROMOTION_VIEWS = {
 }
 
 
-def _coerce_float(value: Any) -> float | None:
+def _coerce_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
