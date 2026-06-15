@@ -37,6 +37,18 @@ def test_zui_refresh_manager_resolver_prefers_unified_getter() -> None:
     assert getter() == "unified"
 
 
+def test_web_performance_package_import_keeps_lazy_entrypoints() -> None:
+    import sys
+
+    sys.modules.pop("zinfra.web_performance", None)
+    sys.modules.pop("zinfra.web_performance.core_engine.web_performance_manager", None)
+
+    import zinfra.web_performance as web_performance
+
+    assert callable(web_performance.get_web_performance_manager)
+    assert "zinfra.web_performance.core_engine.web_performance_manager" not in sys.modules
+
+
 def test_zservices_data_lazy_loader_keeps_clear_known_entrypoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

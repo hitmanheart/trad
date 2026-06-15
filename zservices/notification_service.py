@@ -16,7 +16,7 @@ class NotificationService:
     提供统一的通知接口，支持多种通知渠道
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化通知服务"""
 
         # 通知历史记录
@@ -161,7 +161,7 @@ class NotificationService:
         """
         return self.notification_history[-limit:]
 
-    def clear_history(self):
+    def clear_history(self) -> None:
         """清空通知历史"""
         self.notification_history.clear()
         logger.info("通知历史已清空")
@@ -183,7 +183,7 @@ def get_notification_service() -> NotificationService:
     return _notification_service_instance
 
 
-def reset_notification_service():
+def reset_notification_service() -> None:
     """重置全局实例（测试用）"""
     global _notification_service_instance
     _notification_service_instance = None

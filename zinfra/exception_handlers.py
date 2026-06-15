@@ -431,7 +431,7 @@ class ExceptionHandler:
         self,
         error_code: str,
         message: str,
-        details: Any | None = None,
+        details: object | None = None,
         context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """创建标准错误响应
@@ -561,7 +561,7 @@ def wrap_class_methods(cls: type, method_names: list | None = None) -> type:
 
 
 def create_error_response(
-    error_code: str, message: str, details: Any | None = None, context: dict[str, Any] | None = None
+    error_code: str, message: str, details: object | None = None, context: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """使用全局处理器创建错误响应
 
@@ -630,7 +630,7 @@ def exception_handler(
     module: str = "default",
     handler_type: str = "generic",
     strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.LOG_AND_CONTINUE,
-    fallback_value: Any = None,
+    fallback_value: object = None,
     max_retries: int = 3,
     retry_delay: float = 1.0,
     silent_strict: bool | None = None,
@@ -661,7 +661,7 @@ def exception_handler(
 
     def decorator(func: Callable) -> Callable:
         @wraps(func)
-        def wrapper(*args, **kwargs) -> Any:
+        def wrapper(*args, **kwargs) -> object:
             context = {
                 "operation": operation,
                 "module": module,
@@ -723,7 +723,7 @@ def exception_handler(
 def data_exception_handler(
     operation: str,
     strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.FALLBACK,
-    fallback_value: Any = None,
+    fallback_value: object = None,
 ) -> Callable:
     """数据异常处理装饰器
 
@@ -749,7 +749,7 @@ def data_exception_handler(
 def strategy_exception_handler(
     operation: str,
     strategy: ExceptionHandlingStrategy = ExceptionHandlingStrategy.FALLBACK,
-    fallback_value: Any = None,
+    fallback_value: object = None,
 ) -> Callable:
     """策略异常处理装饰器
 

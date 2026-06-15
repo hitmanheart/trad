@@ -48,7 +48,7 @@ class UnifiedDataManagerIndicatorsMixin:
             source: str | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
-            **kwargs: Any,
+            **kwargs: object,
         ) -> pd.DataFrame | None: ...
 
         def load_index_data(
@@ -60,11 +60,11 @@ class UnifiedDataManagerIndicatorsMixin:
             source: str | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
-            **kwargs: Any,
+            **kwargs: object,
         ) -> pd.DataFrame | None: ...
 
-        def _ensure_series(self, value: Any) -> pd.Series: ...
-        def _get_indicator_calculator(self) -> Any: ...
+        def _ensure_series(self, value: object) -> pd.Series: ...
+        def _get_indicator_calculator(self) -> object: ...
 
     def get_stock_data(
         self,
@@ -244,7 +244,7 @@ class UnifiedDataManagerIndicatorsMixin:
         self,
         data: pd.DataFrame,
         indicator_configs: dict[str, Any] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """添加技术指标
 

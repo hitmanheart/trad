@@ -17,7 +17,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
 from functools import wraps
-from typing import Any
+from typing import Any, Protocol
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 
@@ -43,13 +43,21 @@ SERVICE_GOVERNANCE_OPERATION_EXCEPTIONS = (
 )
 
 
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> object: ...
+
+
 class ServiceGovernanceBase(ABC):
     """服务治理基类
 
     所有服务都应该继承此基类, 以获得统一的配置管理和审计功能.
     """
 
-    def __init__(self, service_name: str, config_manager: Any | None = None):
+    def __init__(
+        self,
+        service_name: str,
+        config_manager: _ConfigManagerLike | None = None,
+    ) -> None:
         """初始化服务治理基类
         Args:
             service_name: 服务名称, 用于日志和审计标识
@@ -70,7 +78,7 @@ class ServiceGovernanceBase(ABC):
             {"service_name": service_name, "start_time": self._service_start_time.isoformat()},
         )
 
-    def get_config_value(self, key_path: str, default: Any = None) -> Any:
+    def get_config_value(self, key_path: str, default: object | None = None) -> object:
         """统一配置获取接口
 
         Args:
@@ -185,7 +193,10 @@ class ServiceGovernanceBase(ABC):
         )
         return getattr(self, "_init_trace_id", generate_trace_id())
 
-    def with_monitoring(self, operation_name: str | None = None):
+    def with_monitoring(
+        self,
+        operation_name: str | None = None,
+    ) -> Callable[[Callable[..., object]], Callable[..., object]]:
         """装饰器，为方法添加监控和审计
 
         Args:
@@ -193,9 +204,9 @@ class ServiceGovernanceBase(ABC):
 
         """
 
-        def decorator(func: Callable):
+        def decorator(func: Callable[..., object]) -> Callable[..., object]:
             @wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: object, **kwargs: object) -> object:
                 op_name = operation_name or func.__name__
                 start_time = time.time()
 
@@ -333,7 +344,7 @@ class ServiceGovernanceBase(ABC):
         """
         return True
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """服务关闭处理"""
         try:
             # 执行具体的关闭逻辑
@@ -355,7 +366,7 @@ class ServiceGovernanceBase(ABC):
             raise
 
     @abstractmethod
-    def _perform_shutdown(self):
+    def _perform_shutdown(self) -> None:
         """执行具体的关闭逻辑
 
         子类必须实现此方法来实现特定的关闭处理

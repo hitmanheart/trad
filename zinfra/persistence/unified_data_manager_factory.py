@@ -93,7 +93,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         cls,
         instance_key: str = "default",
         force_new: bool = False,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> IUnifiedDataManager:
         """获取UnifiedDataManager实例（契约：支持单例 + 多实例 + force_new）。
 
@@ -122,7 +122,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
         self,
         base_path: str | None = None,
         cache_dir: str | None = None,
-        data_loader: Any = None,
+        data_loader: object = None,
         config: dict[str, Any] | None = None,
         **kwargs,
     ) -> IUnifiedDataManager:

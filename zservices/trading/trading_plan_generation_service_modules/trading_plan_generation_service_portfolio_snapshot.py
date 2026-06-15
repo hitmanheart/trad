@@ -60,8 +60,8 @@ def _build_portfolio_snapshot(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = svc._get_unified_data_manager
-    _try_get_last_close_price = svc._try_get_last_close_price
+    get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
+    try_get_last_close_price = getattr(svc, "_try_get_last_close_price")
 
     diag: dict[str, Any] = {
         "source": "default_empty",
@@ -181,7 +181,7 @@ def _build_portfolio_snapshot(
     positions: dict[str, float] = {}
     prices: dict[str, float] = {}
     try:
-        dm = _get_unified_data_manager()
+        dm = get_unified_data_manager()
         dm_reason = "ok"
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         dm = None
@@ -195,7 +195,7 @@ def _build_portfolio_snapshot(
             qty = 0.0
         if qty <= 0.0:
             continue
-        price = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        price = try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
         if price is None or price <= 0.0:
             price = float(cost_by_symbol.get(sym, 0.0) or 0.0)
         if price <= 0.0:

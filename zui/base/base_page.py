@@ -9,7 +9,7 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+from typing import Any, NoReturn
 
 import streamlit as st
 
@@ -19,7 +19,7 @@ from zui.utils.ui_style import apply_global_ui_style
 try:
     from zinfra.web_performance import get_web_performance_manager
 except ImportError:
-    def get_web_performance_manager():
+    def get_web_performance_manager() -> NoReturn:
         raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理")
 from zui.utils.router import get_router
 
@@ -39,7 +39,7 @@ class BasePage(UnifiedBaseManager, ABC):
         self,
         page_name: str | None = None,
         title: str | None = None,
-        config_manager: Any | None = None,
+        config_manager: object | None = None,
     ):
         """初始化页面
 
@@ -136,13 +136,13 @@ class BasePage(UnifiedBaseManager, ABC):
             return False
         return self.refresh_manager.should_refresh_component(self.page_name)
 
-    def force_refresh(self):
+    def force_refresh(self) -> None:
         """强制刷新页面"""
         if self.refresh_manager is not None:
             self.refresh_manager.force_refresh_component(self.page_name)
         self.invalidate_cache()
 
-    def invalidate_cache(self):
+    def invalidate_cache(self) -> None:
         """使页面缓存失效"""
         if f"{self.page_name}_page_state" in st.session_state:
             st.session_state[f"{self.page_name}_page_state"]["cache_valid"] = False
@@ -195,7 +195,7 @@ class BasePage(UnifiedBaseManager, ABC):
         """
         return st.session_state.get(f"{self.page_name}_page_state", {})
 
-    def update_page_state(self, updates: dict[str, Any]):
+    def update_page_state(self, updates: dict[str, Any]) -> None:
         """更新页面状态
 
         Args:
@@ -234,7 +234,7 @@ class BasePage(UnifiedBaseManager, ABC):
 
         self.update_page_state(page_state)
 
-    def go_back(self):
+    def go_back(self) -> None:
         """返回上一页"""
         self.router.go_back()
 
@@ -258,23 +258,23 @@ class BasePage(UnifiedBaseManager, ABC):
 
             return False
 
-    def show_loading(self, message: str = "加载中..."):
+    def show_loading(self, message: str = "加载中...") -> object:
         """显示加载状态"""
         return st.spinner(message)
 
-    def show_success(self, message: str):
+    def show_success(self, message: str) -> None:
         """显示成功消息"""
         st.success(message)
 
-    def show_error(self, message: str):
+    def show_error(self, message: str) -> None:
         """显示错误消息"""
         st.error(message)
 
-    def show_warning(self, message: str):
+    def show_warning(self, message: str) -> None:
         """显示警告消息"""
         st.warning(message)
 
-    def show_info(self, message: str):
+    def show_info(self, message: str) -> None:
         """显示信息消息"""
         st.info(message)
 
@@ -331,7 +331,7 @@ class PageManager:
         self.pages: dict[str, BasePage] = {}
         self.current_page: str | None = None
 
-    def register_page(self, page: BasePage):
+    def register_page(self, page: BasePage) -> None:
         """注册页面
 
         Args:

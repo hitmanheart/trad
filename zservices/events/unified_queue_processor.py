@@ -93,7 +93,7 @@ class UnifiedQueueProcessor:
         max_batch_size: int = 100,
         wal_file_path: str | None = None,
         enable_file_hash: bool = False,
-    ):
+    ) -> None:
         self.event_queue = event_queue
         self.debounce_seconds = debounce_seconds
         self.batch_window_seconds = batch_window_seconds
@@ -123,11 +123,11 @@ class UnifiedQueueProcessor:
         # Registered processors: event_type -> callable
         self._processors: dict[EventType, Callable] = {}
 
-    def register_processor(self, event_type: EventType, processor: Callable):
+    def register_processor(self, event_type: EventType, processor: Callable) -> None:
         """Register an event processor for a given event type."""
         self._processors[event_type] = processor
 
-    def start(self):
+    def start(self) -> None:
         """Start the processor."""
         with self._lock:
             if self._running:
@@ -141,7 +141,7 @@ class UnifiedQueueProcessor:
             self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
             self._worker_thread.start()
 
-    def stop(self):
+    def stop(self) -> None:
         """Stop the processor."""
         with self._lock:
             self._running = False
@@ -414,7 +414,7 @@ class UnifiedQueueProcessor:
         with self._lock:
             return dict(self._stats)
 
-    def clear_fingerprint_cache(self):
+    def clear_fingerprint_cache(self) -> None:
         """Clear fingerprint cache (for tests or reset)."""
         with self._lock:
             self._processed_fingerprints.clear()

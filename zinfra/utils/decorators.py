@@ -8,9 +8,13 @@ import logging
 import sys
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import ParamSpec, TypeVar, cast
 
 from ..exceptions import TimeoutError as RetryError
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+_T = TypeVar("_T")
 
 DECORATOR_WRAPPER_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -36,8 +40,8 @@ class DecoratorUtils:
         max_attempts: int = 3,
         delay: float = 1.0,
         backoff: float = 2.0,
-        exceptions: type[Exception] | tuple = Exception,
-    ):
+        exceptions: type[Exception] | tuple[type[Exception], ...] = Exception,
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """重试装饰器
 
         Args:
@@ -50,9 +54,9 @@ class DecoratorUtils:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 current_delay = delay
 
                 for attempt in range(1, max_attempts + 1):
@@ -89,8 +93,11 @@ class DecoratorUtils:
         return decorator
 
     def cache_result(
-        self, max_size: int = 1000, ttl: float | None = None, key_func: Callable | None = None
-    ):
+        self,
+        max_size: int = 1000,
+        ttl: float | None = None,
+        key_func: Callable[..., str] | None = None,
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """缓存结果装饰器
 
         Args:
@@ -104,9 +111,9 @@ class DecoratorUtils:
         cache: dict[str, tuple[object, float]] = {}
         cache_keys: list[str] = []
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 # 生成缓存键
                 if key_func:
                     cache_key = key_func(*args, **kwargs)
@@ -120,7 +127,7 @@ class DecoratorUtils:
                     # 检查TTL
                     if ttl is None or (time.time() - timestamp) < ttl:
                         self._logger.debug("缓存命中: %s -> %s", func.__name__, cache_key)
-                        return cached_value
+                        return cast(_R, cached_value)
                     else:
                         # 缓存过期，移除
                         del cache[cache_key]
@@ -147,7 +154,7 @@ class DecoratorUtils:
 
         return decorator
 
-    def timeit(self, log_level: str = "DEBUG"):
+    def timeit(self, log_level: str = "DEBUG") -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """性能计时装饰器
 
         Args:
@@ -157,9 +164,9 @@ class DecoratorUtils:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 start_time = time.time()
 
                 try:
@@ -176,7 +183,9 @@ class DecoratorUtils:
 
         return decorator
 
-    def log_call(self, log_args: bool = False, log_result: bool = False, log_level: str = "DEBUG"):
+    def log_call(
+        self, log_args: bool = False, log_result: bool = False, log_level: str = "DEBUG"
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """日志记录装饰器
 
         Args:
@@ -188,9 +197,9 @@ class DecoratorUtils:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 log_method = getattr(self._logger, log_level.lower())
 
                 # 记录函数调用
@@ -216,7 +225,9 @@ class DecoratorUtils:
 
         return decorator
 
-    def validate_input(self, validator_func: Callable, error_message: str = "输入验证失败"):
+    def validate_input(
+        self, validator_func: Callable[_P, bool], error_message: str = "输入验证失败"
+    ) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
         """输入验证装饰器
 
         Args:
@@ -227,9 +238,9 @@ class DecoratorUtils:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[_P, _R]) -> Callable[_P, _R]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
                 # 验证输入
                 if not validator_func(*args, **kwargs):
                     raise ValueError(error_message)
@@ -240,7 +251,7 @@ class DecoratorUtils:
 
         return decorator
 
-    def singleton(self, cls: type) -> Any:
+    def singleton(self, cls: type[_T]) -> Callable[..., _T]:
         """单例装饰器
 
         Args:
@@ -249,10 +260,10 @@ class DecoratorUtils:
         Returns:
             Type: 装饰后的类
         """
-        instances = {}
+        instances: dict[type[_T], _T] = {}
 
         @functools.wraps(cls)
-        def wrapper(*args, **kwargs):
+        def wrapper(*args: object, **kwargs: object) -> _T:
             if cls not in instances:
                 instances[cls] = cls(*args, **kwargs)
             return instances[cls]

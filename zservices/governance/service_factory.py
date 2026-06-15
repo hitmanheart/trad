@@ -14,7 +14,7 @@
 import logging
 from datetime import datetime
 from threading import Lock
-from typing import Any, TypedDict, TypeVar
+from typing import Any, Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -36,6 +36,11 @@ SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
 )
 
 
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> dict[str, Any]:
+        """Return config mapping for a service key."""
+
+
 class ServiceHealthSummary(TypedDict):
     total_services: int
     healthy_count: int
@@ -48,7 +53,7 @@ class ServiceHealthSummary(TypedDict):
 class ServiceRegistry:
     """服务注册器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._services: dict[str, ServiceGovernanceBase] = {}
         self._service_configs: dict[str, dict[str, Any]] = {}
         self._lock = Lock()
@@ -58,7 +63,7 @@ class ServiceRegistry:
         self,
         service: ServiceGovernanceBase,
         config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """注册服务实例
 
         Args:
@@ -172,7 +177,7 @@ class ServiceRegistry:
 
             return summary
 
-    def shutdown_all_services(self):
+    def shutdown_all_services(self) -> None:
         """关闭所有已注册的服务"""
         with self._lock:
             for name, service in self._services.items():
@@ -195,7 +200,7 @@ class ServiceGovernanceFactory:
     负责创建、配置和管理符合治理标准的服务实例
     """
 
-    def __init__(self, config_manager: Any | None = None):
+    def __init__(self, config_manager: _ConfigManagerLike | None = None) -> None:
         self.config_manager = config_manager or unified_config_manager
         self.registry = ServiceRegistry()
         self.logger = logging.getLogger("ServiceGovernanceFactory")
@@ -281,7 +286,7 @@ class ServiceGovernanceFactory:
         self,
         service: ServiceGovernanceBase,
         config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """注册服务实例到工厂注册表
 
         Args:
@@ -481,7 +486,7 @@ class ServiceGovernanceFactory:
             auto_register=auto_register,
         )
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """关闭工厂和所有服务"""
         try:
             self.logger.info("正在关闭服务治理工厂...")
@@ -529,7 +534,7 @@ def get_service_factory() -> ServiceGovernanceFactory:
     return _global_service_factory
 
 
-def reset_service_factory():
+def reset_service_factory() -> None:
     """重置全局服务工厂（主要用于测试）"""
     global _global_service_factory
 

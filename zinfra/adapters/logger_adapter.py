@@ -5,7 +5,6 @@ using the standard Python logging module.
 """
 
 import logging
-from typing import Any
 
 from share.interfaces.i_logger import ILogger
 
@@ -22,7 +21,7 @@ class LoggerAdapter(ILogger):
         """
         self._logger = logging.getLogger(name)
         self._logger.setLevel(getattr(logging, level.upper(), logging.INFO))
-        self._context: dict[str, Any] = {}
+        self._context: dict[str, object] = {}
 
         # Add console handler if no handlers exist
         if not self._logger.handlers:
@@ -31,22 +30,22 @@ class LoggerAdapter(ILogger):
             handler.setFormatter(formatter)
             self._logger.addHandler(handler)
 
-    def debug(self, message: str, **kwargs: Any) -> None:
+    def debug(self, message: str, **kwargs: object) -> None:
         """Log debug message."""
         extra = {**self._context, **kwargs}
         self._logger.debug(message, extra=extra)
 
-    def info(self, message: str, **kwargs: Any) -> None:
+    def info(self, message: str, **kwargs: object) -> None:
         """Log info message."""
         extra = {**self._context, **kwargs}
         self._logger.info(message, extra=extra)
 
-    def warning(self, message: str, **kwargs: Any) -> None:
+    def warning(self, message: str, **kwargs: object) -> None:
         """Log warning message."""
         extra = {**self._context, **kwargs}
         self._logger.warning(message, extra=extra)
 
-    def error(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+    def error(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
         """Log error message."""
         extra = {**self._context, **kwargs}
         if exception:
@@ -54,7 +53,7 @@ class LoggerAdapter(ILogger):
             extra["exception_type"] = type(exception).__name__
         self._logger.error(message, extra=extra, exc_info=exception)
 
-    def critical(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+    def critical(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
         """Log critical message."""
         extra = {**self._context, **kwargs}
         if exception:
@@ -62,13 +61,13 @@ class LoggerAdapter(ILogger):
             extra["exception_type"] = type(exception).__name__
         self._logger.critical(message, extra=extra, exc_info=exception)
 
-    def log(self, level: str, message: str, **kwargs: Any) -> None:
+    def log(self, level: str, message: str, **kwargs: object) -> None:
         """Log message at specified level."""
         log_level = getattr(logging, level.upper(), logging.INFO)
         extra = {**self._context, **kwargs}
         self._logger.log(log_level, message, extra=extra)
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, **kwargs: object) -> None:
         """Set logging context."""
         self._context.update(kwargs)
 

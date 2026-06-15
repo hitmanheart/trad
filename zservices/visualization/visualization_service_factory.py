@@ -5,12 +5,23 @@
 """
 
 import threading
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from zinfra.base.factory_base import SingletonFactory
 
 
-def get_config_manager():
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> object: ...
+
+
+class _VisualizationServiceLike(Protocol):
+    def initialize(self) -> None: ...
+
+    def shutdown(self) -> None: ...
+
+
+def get_config_manager() -> _ConfigManagerLike:
     """兼容性入口：获取全局配置管理器（供单测 patch）。"""
     from config.unified_config_v2 import config_manager as _config_manager
 
@@ -26,11 +37,15 @@ class _HybridGetInstance:
     说明：使用 descriptor 避免与 BaseFactory.get_instance(key, ...) 语义冲突。
     """
 
-    def __get__(self, obj, objtype=None):
+    def __get__(
+        self,
+        obj: object | None,
+        objtype: type[object] | None = None,
+    ) -> Callable[[], object] | Callable[..., _VisualizationServiceLike]:
         # class access: VisualizationServiceFactory.get_instance()
         if obj is None:
 
-            def _get_factory_singleton():
+            def _get_factory_singleton() -> object:
                 cls = objtype
                 if getattr(cls, "_instance", None) is None:
                     cls._instance = cls()
@@ -40,8 +55,14 @@ class _HybridGetInstance:
 
         # instance access: factory.get_instance()
         def _get_service_instance(
-            self=None, config: dict[str, Any] | None = None, config_manager=None, **kwargs
-        ):
+            self: object | None = None,
+            config: dict[str, Any] | None = None,
+            config_manager: _ConfigManagerLike | None = None,
+            **kwargs: object,
+        ) -> _VisualizationServiceLike:
+            factory = obj
+            if not isinstance(factory, VisualizationServiceFactory):
+                raise TypeError("get_instance descriptor bound to unexpected object")
             return obj.get_or_create_service(
                 config=config, config_manager=config_manager, **kwargs
             )
@@ -68,13 +89,13 @@ class VisualizationServiceFactory(SingletonFactory):
             return
         super().__init__(name="VisualizationServiceFactory")
         self.factory_name = "visualization_service_factory"
-        self._service_instance = None
+        self._service_instance: _VisualizationServiceLike | None = None
         # unit tests 兼容别名
-        self._service = None
+        self._service: _VisualizationServiceLike | None = None
         self._service_lock = threading.Lock()
         self._factory_initialized = True
 
-    def __new__(cls, *args: Any, **kwargs: Any):
+    def __new__(cls, *args: object, **kwargs: object) -> "VisualizationServiceFactory":
         # 工厂本身单例（测试契约期望 `VisualizationServiceFactory()` 返回同一实例）
         if getattr(cls, "_instance", None) is None:
             cls._instance = super().__new__(cls)
@@ -84,8 +105,11 @@ class VisualizationServiceFactory(SingletonFactory):
     get_instance = _HybridGetInstance()
 
     def get_or_create_service(
-        self, config: dict[str, Any] | None = None, config_manager=None, **kwargs
-    ):
+        self,
+        config: dict[str, Any] | None = None,
+        config_manager: _ConfigManagerLike | None = None,
+        **kwargs: object,
+    ) -> _VisualizationServiceLike:
         """获取或创建可视化服务实例。"""
         if self._service_instance is None:
             self._service_instance = self._create_instance(
@@ -96,8 +120,11 @@ class VisualizationServiceFactory(SingletonFactory):
         return self._service_instance
 
     def _get_or_create_service(
-        self, config: dict[str, Any] | None = None, config_manager=None, **kwargs
-    ):
+        self,
+        config: dict[str, Any] | None = None,
+        config_manager: _ConfigManagerLike | None = None,
+        **kwargs: object,
+    ) -> _VisualizationServiceLike:
         """Backward-compatible private alias for legacy callers."""
         return self.get_or_create_service(
             config=config, config_manager=config_manager, **kwargs
@@ -110,7 +137,7 @@ class VisualizationServiceFactory(SingletonFactory):
 
     # ========== unit tests / legacy API ==========
 
-    def create_service(self) -> Any:
+    def create_service(self) -> _VisualizationServiceLike:
         """创建/获取可视化服务（测试期兼容入口）。"""
         if self._service is not None:
             return self._service
@@ -183,9 +210,9 @@ class VisualizationServiceFactory(SingletonFactory):
     def _create_instance(
         self,
         config: dict[str, Any] | None = None,
-        config_manager: Any | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        config_manager: _ConfigManagerLike | None = None,
+        **kwargs: object,
+    ) -> _VisualizationServiceLike:
         """创建可视化服务实例
 
         Args:

@@ -6,9 +6,10 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 # 导入统一性能引擎组件
 from zinfra.web_performance.unified_performance_engine.unified_performance_engine import (
@@ -16,6 +17,37 @@ from zinfra.web_performance.unified_performance_engine.unified_performance_engin
 )
 
 logger = logging.getLogger(__name__)
+F = TypeVar("F", bound=Callable[..., object])
+
+
+class _ContainerManagerLike(Protocol):
+    def set_resource_limits(self, resource_limits: dict[str, str]) -> None: ...
+
+    def set_timeouts(
+        self,
+        *,
+        startup_timeout: int,
+        health_check_interval: int,
+        max_retries: int,
+    ) -> None: ...
+
+    def enable_container_reuse(self, enabled: bool) -> None: ...
+
+
+class _DatabaseManagerLike(Protocol):
+    def configure_connections(
+        self,
+        *,
+        timeout: int,
+        max_connections: int,
+        pool_size: int,
+        retry_attempts: int,
+        retry_delay: float,
+    ) -> None: ...
+
+    def enable_connection_pooling(self, enabled: bool) -> None: ...
+
+    def set_reset_strategy(self, reset_strategy: str) -> None: ...
 
 
 class OptimizationLevel(Enum):
@@ -143,7 +175,7 @@ class TestPerformanceConfig:
 class PerformanceMonitor:
     """性能监控器"""
 
-    def __init__(self, config: TestPerformanceConfig):
+    def __init__(self, config: TestPerformanceConfig) -> None:
         self.config = config
         self.metrics: dict[str, list[float]] = {}
         self.slow_tests: list[dict[str, Any]] = []
@@ -228,13 +260,13 @@ class PerformanceMonitor:
 class ContainerOptimizer:
     """容器优化器"""
 
-    def __init__(self, config: TestPerformanceConfig):
+    def __init__(self, config: TestPerformanceConfig) -> None:
         self.config = config
         self.monitor = PerformanceMonitor(config)
-        self._container_cache: dict[str, Any] = {}
+        self._container_cache: dict[str, object] = {}
         self._cache_lock = threading.Lock()
 
-    def optimize_container_startup(self, container_manager) -> None:
+    def optimize_container_startup(self, container_manager: _ContainerManagerLike) -> None:
         """优化容器启动"""
         # 应用资源限制
         if hasattr(container_manager, "set_resource_limits"):
@@ -255,7 +287,7 @@ class ContainerOptimizer:
         ):
             container_manager.enable_container_reuse(True)
 
-    def optimize_database_connections(self, db_manager) -> None:
+    def optimize_database_connections(self, db_manager: _DatabaseManagerLike) -> None:
         """优化数据库连接"""
         # 应用连接配置
         if hasattr(db_manager, "configure_connections"):
@@ -278,7 +310,7 @@ class ContainerOptimizer:
         if hasattr(db_manager, "set_reset_strategy"):
             db_manager.set_reset_strategy(self.config.database_config.reset_strategy)
 
-    def get_cached_container(self, container_key: str) -> Any | None:
+    def get_cached_container(self, container_key: str) -> object | None:
         """获取缓存的容器"""
         if not self.config.enable_container_reuse:
             return None
@@ -286,7 +318,7 @@ class ContainerOptimizer:
         with self._cache_lock:
             return self._container_cache.get(container_key)
 
-    def cache_container(self, container_key: str, container: Any) -> None:
+    def cache_container(self, container_key: str, container: object) -> None:
         """缓存容器"""
         if not self.config.enable_container_reuse:
             return
@@ -301,11 +333,11 @@ class ContainerOptimizer:
 
 
 # 装饰器：性能监控（更新为使用统一性能引擎）
-def monitor_performance(test_name: str | None = None):
+def monitor_performance(test_name: str | None = None) -> Callable[[F], F]:
     """性能监控装饰器（已更新为使用统一性能引擎）"""
 
-    def decorator(func):
-        def wrapper(*args, **kwargs):
+    def decorator(func: F) -> F:
+        def wrapper(*args: object, **kwargs: object) -> object:
             name = test_name or func.__name__
             start_time = time.time()
             try:
@@ -318,6 +350,6 @@ def monitor_performance(test_name: str | None = None):
                 monitor = engine.get_monitor()
                 monitor.record_test_duration(name, duration)
 
-        return wrapper
+        return wrapper  # type: ignore[return-value]
 
     return decorator

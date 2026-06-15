@@ -1,6 +1,9 @@
+from contextlib import AbstractContextManager
+from inspect import signature
+
 import pytest
 
-from zinfra.web_performance.contracts.i_performance_monitor import MetricType
+from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor, MetricType
 
 
 class TestMonitoringDataType:
@@ -23,3 +26,9 @@ class TestMonitoringDataType:
         """测试枚举完整性"""
         expected = ["counter", "gauge", "histogram", "timer"]
         assert [member.value for member in MetricType] == expected
+
+    def test_timer_context_contract_returns_context_manager_protocol(self) -> None:
+        """测试计时器上下文契约返回上下文管理器协议"""
+        return_annotation = signature(IPerformanceMonitor.create_timer_context).return_annotation
+
+        assert return_annotation == AbstractContextManager[object]

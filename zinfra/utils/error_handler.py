@@ -7,7 +7,7 @@ import logging
 import traceback
 from collections.abc import Callable
 from functools import wraps
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 # share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的"自救式"降级。
 from share.exceptions import DataError, ServiceError
@@ -21,6 +21,10 @@ ERROR_HANDLER_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+P = ParamSpec("P")
+R = TypeVar("R")
+RecoveryStrategy = Callable[[Exception, dict[str, Any] | None, str | None], object]
 
 
 class ErrorHandler:
@@ -48,7 +52,7 @@ class ErrorHandler:
         }
 
         # 错误恢复策略
-        self._recovery_strategies: dict[type[Exception], Callable] = {}
+        self._recovery_strategies: dict[type[Exception], RecoveryStrategy] = {}
 
         # 错误处理配置
         self._config = {
@@ -89,7 +93,11 @@ class ErrorHandler:
             self.logger.error("错误处理失败: %s", e)
             return False
 
-    def catch_errors(self, operation: str | None = None, context: dict[str, Any] | None = None):
+    def catch_errors(
+        self,
+        operation: str | None = None,
+        context: dict[str, Any] | None = None,
+    ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """错误捕获装饰器
 
         Args:
@@ -100,9 +108,9 @@ class ErrorHandler:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable):
+        def decorator(func: Callable[P, R]) -> Callable[P, R]:
             @wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
                 try:
                     return func(*args, **kwargs)
                 except ERROR_HANDLER_RECOVERABLE_EXCEPTIONS as e:
@@ -119,7 +127,7 @@ class ErrorHandler:
         max_attempts: int | None = None,
         operation: str | None = None,
         context: dict[str, Any] | None = None,
-    ):
+    ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """错误重试装饰器
 
         Args:
@@ -131,9 +139,9 @@ class ErrorHandler:
             Callable: 装饰器函数
         """
 
-        def decorator(func: Callable):
+        def decorator(func: Callable[P, R]) -> Callable[P, R]:
             @wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
                 attempts = max_attempts or self._config["max_retry_attempts"]
 
                 for attempt in range(attempts):
@@ -160,7 +168,11 @@ class ErrorHandler:
 
         return decorator
 
-    def register_recovery_strategy(self, error_type: type[Exception], recovery_func: Callable):
+    def register_recovery_strategy(
+        self,
+        error_type: type[Exception],
+        recovery_func: RecoveryStrategy,
+    ) -> None:
         """注册错误恢复策略
 
         Args:
@@ -201,7 +213,7 @@ class ErrorHandler:
         """
         return self._error_stats.copy()
 
-    def reset_error_stats(self):
+    def reset_error_stats(self) -> None:
         """重置错误统计"""
         for key in self._error_stats:
             self._error_stats[key] = 0
@@ -228,11 +240,11 @@ class ErrorHandler:
         else:
             self._error_stats["other_errors"] += 1
 
-    def _is_data_error(self, error):
+    def _is_data_error(self, error: Exception) -> bool:
         """检查是否为数据错误。"""
         return isinstance(error, DataError)
 
-    def _is_service_error(self, error):
+    def _is_service_error(self, error: Exception) -> bool:
         """检查是否为服务错误。"""
         return isinstance(error, ServiceError)
 
@@ -361,7 +373,10 @@ def handle_error(
     return _default_error_handler.handle_error(error, context, operation)
 
 
-def catch_errors(operation: str | None = None, context: dict[str, Any] | None = None):
+def catch_errors(
+    operation: str | None = None,
+    context: dict[str, Any] | None = None,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """全局错误捕获装饰器
 
     Args:
@@ -378,7 +393,7 @@ def retry_on_error(
     max_attempts: int | None = None,
     operation: str | None = None,
     context: dict[str, Any] | None = None,
-):
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """全局错误重试装饰器
 
     Args:
@@ -392,7 +407,10 @@ def retry_on_error(
     return _default_error_handler.retry_on_error(max_attempts, operation, context)
 
 
-def register_recovery_strategy(error_type: type[Exception], recovery_func: Callable):
+def register_recovery_strategy(
+    error_type: type[Exception],
+    recovery_func: RecoveryStrategy,
+) -> None:
     """全局注册错误恢复策略
 
     Args:
@@ -423,6 +441,6 @@ def get_error_stats() -> dict[str, int]:
     return _default_error_handler.get_error_stats()
 
 
-def reset_error_stats():
+def reset_error_stats() -> None:
     """重置全局错误统计"""
     _default_error_handler.reset_error_stats()

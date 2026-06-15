@@ -11,10 +11,15 @@
 """
 
 from datetime import datetime
-from typing import Any, TypedDict, cast
+from collections.abc import Callable
+from typing import Any, Protocol, TypedDict, cast
 
 from zinfra.base.audit import generate_trace_id
-from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from zservices.governance.service_base import (
+    _ConfigManagerLike,
+    ServiceGovernanceBase,
+    ServiceHealthStatus,
+)
 
 DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (
     RuntimeError,
@@ -36,7 +41,30 @@ class _OperationMetrics(TypedDict):
     operations_by_type: dict[str, int]
 
 
-def _load_data_operation_service_class() -> type[Any]:
+class _DataOperationServiceLike(Protocol):
+    is_initialized: bool
+
+    def check_data_status(self) -> dict[str, Any]: ...
+
+    def check_task_status(self) -> dict[str, Any]: ...
+
+    def stop_task_manager(self) -> None: ...
+
+    def trigger_full_load_async(self, years: int = 3) -> bool: ...
+
+    def trigger_incremental_update_async(
+        self,
+        data_status: dict[str, Any] | None = None,
+    ) -> bool: ...
+
+    def trigger_unified_download(
+        self,
+        dry_run: bool,
+        trace_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
+
+def _load_data_operation_service_class() -> type[_DataOperationServiceLike]:
     """Load the wrapped service at first use while keeping a patchable test seam."""
     from zservices.data.data_operation_service import DataOperationService
 
@@ -56,8 +84,8 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
     def __init__(
         self,
         service_name: str = "data_operation_service",
-        config_manager: Any | None = None,
-    ):
+        config_manager: _ConfigManagerLike | None = None,
+    ) -> None:
         """初始化适配器
         Args:
             service_name: 服务名称
@@ -66,7 +94,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         super().__init__(service_name, config_manager)
 
         # 延迟初始化原始服务，避免适配器构造时触发重依赖。
-        self._service: Any | None = None  # 使用Any类型避免导入依赖
+        self._service: _DataOperationServiceLike | None = None
         self._initialization_error: Exception | None = None
 
         # 服务特定配置
@@ -134,7 +162,11 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             additional_data=payload,
         )
 
-    def _execute_lightweight_service_call(self, operation_name: str, action):
+    def _execute_lightweight_service_call(
+        self,
+        operation_name: str,
+        action: Callable[[_DataOperationServiceLike], object],
+    ) -> object:
         service = self._get_service()
         try:
             return action(service)
@@ -147,9 +179,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         *,
         operation_name: str,
         operation_type: str,
-        action,
-        audit_success=None,
-    ):
+        action: Callable[[_DataOperationServiceLike], object],
+        audit_success: Callable[[object, float], None] | None = None,
+    ) -> object:
         start_time = datetime.now()
 
         try:
@@ -182,11 +214,11 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         start_audit_operation: str,
         start_audit_data: dict[str, Any],
         success_audit_operation: str,
-        success_audit_data_builder,
-        action,
+        success_audit_data_builder: Callable[[dict[str, Any] | bool, float], dict[str, Any]],
+        action: Callable[[_DataOperationServiceLike, str], dict[str, Any] | bool],
         trace_id: str | None = None,
         exception_data: dict[str, Any] | None = None,
-    ):
+    ) -> dict[str, Any] | bool:
         trace_id, start_time = self._start_governed_operation(trace_id)
 
         try:
@@ -265,13 +297,13 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             self.logger.error("DataOperationService适配器初始化失败: %s", e)
             return False
 
-    def get_config(self, key: str, default=None):
+    def get_config(self, key: str, default: object | None = None) -> object:
         """获取配置值"""
         if self.config_manager:
             return self.config_manager.get_config(key, default)
         return default
 
-    def _get_service(self) -> Any:
+    def _get_service(self) -> _DataOperationServiceLike:
         """获取DataOperationService实例（延迟初始化）
         Returns:
             DataOperationService实例
@@ -321,6 +353,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
         if self._initialization_error:
             raise RuntimeError(f"DataOperationService初始化失败: {self._initialization_error}")
+
+        if self._service is None:
+            raise RuntimeError("DataOperationService未初始化")
 
         return self._service
 
@@ -466,7 +501,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             数据状态信息
 
         """
-        def _action(service):
+        def _action(service: _DataOperationServiceLike) -> dict[str, Any]:
             return service.check_data_status()
 
         def _audit_success(status: dict[str, Any], operation_time: float) -> None:
@@ -494,7 +529,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             任务状态信息
 
         """
-        def _action(service):
+        def _action(service: _DataOperationServiceLike) -> dict[str, Any]:
             status = service.check_task_status()
 
             # 审计任务状态检查
@@ -510,9 +545,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
         return self._execute_lightweight_service_call("check_task_status", _action)
 
-    def stop_task_manager(self):
+    def stop_task_manager(self) -> None:
         """停止任务管理器（带治理增强）"""
-        def _action(service):
+        def _action(service: _DataOperationServiceLike) -> None:
             service.stop_task_manager()
 
             # 审计任务停止
@@ -559,7 +594,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         return cast(dict[str, Any], self._metrics.copy())
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """关闭服务"""
         try:
             if self._service:
@@ -581,7 +616,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             self.logger.error("关闭服务时出错 %s", e)
             self.audit_exception(exception=e, operation="service_shutdown")
 
-    def _perform_shutdown(self):
+    def _perform_shutdown(self) -> None:
         """执行具体的关闭逻辑（治理框架要求的抽象方法）。"""
         try:
             if self._service is not None:

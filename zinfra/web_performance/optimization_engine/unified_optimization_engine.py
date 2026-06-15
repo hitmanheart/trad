@@ -649,7 +649,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         """
 
         @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> R:
+        def wrapper(*args: object, **kwargs: object) -> R:
             start_time = time.time()
             result = func(*args, **kwargs)
             end_time = time.time()
@@ -682,7 +682,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         """
 
         @functools.wraps(func)
-        def wrapper(*args: Any, **kwargs: Any) -> T:
+        def wrapper(*args: object, **kwargs: object) -> T:
             # 生成缓存键
             cache_key = f"lazy_load_{func.__name__}"
             args_str = str(args) + str(kwargs)
@@ -712,7 +712,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
         def decorator(func: Callable[..., R]) -> Callable[..., R]:
             @functools.wraps(func)
-            def wrapper(*args: Any, **kwargs: Any) -> R:
+            def wrapper(*args: object, **kwargs: object) -> R:
                 # 生成缓存键
                 cache_key = f"debounce_{func.__name__}"
                 last_call_key = f"{cache_key}_last_call"
@@ -751,7 +751,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         """
 
         @functools.wraps(component_func)
-        def wrapper(*args: Any, **kwargs: Any) -> T:
+        def wrapper(*args: object, **kwargs: object) -> T:
             # 生成缓存键
             cache_key = f"component_{component_func.__name__}"
             args_str = str(args) + str(kwargs)
@@ -787,7 +787,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self.logger.info("性能缓存已清除")
 
     @st.cache_data(ttl=300)  # 缓存5分钟
-    def cached_data_loader(_self, data_source: str, **kwargs: Any) -> Any:
+    def cached_data_loader(_self, data_source: str, **kwargs: object) -> object:
         """缓存数据加载器
 
         Args:
@@ -805,7 +805,7 @@ class UnifiedOptimizationEngine(IOptimizer):
 
         return pd.DataFrame()
 
-    def optimize_dataframe_display(self, df: Any, max_rows: int = 1000) -> Any:
+    def optimize_dataframe_display(self, df: object, max_rows: int = 1000) -> object:
         """优化DataFrame显示性能
 
         Args:

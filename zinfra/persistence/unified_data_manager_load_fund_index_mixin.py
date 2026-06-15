@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from share.types import DataType
 
 # 全局实例变量（单例模式）
 
@@ -40,11 +41,11 @@ class UnifiedDataManagerLoadFundIndexMixin:
         logger: Any
         technical_indicators: Any
 
-        def _load_from_source(self, *args: Any, **kwargs: Any) -> Any: ...
-        def _get_cache(self, key: str) -> Any: ...
-        def _set_cache(self, key: str, data: Any) -> None: ...
-        def _create_tushare_loader(self) -> Any: ...
-        def _preprocess_data(self, data: Any) -> Any: ...
+        def _load_from_source(self, *args: object, **kwargs: object) -> object: ...
+        def _get_cache(self, key: str) -> object | None: ...
+        def _set_cache(self, key: str, data: object) -> None: ...
+        def _create_tushare_loader(self) -> object: ...
+        def _preprocess_data(self, data: object) -> object: ...
 
     def load_fund_data(
         self,
@@ -666,7 +667,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
     def _load_sector_date_based_snapshots(
         self,
         *,
-        data_type,
+        data_type: DataType,
         suffix: str,
         ts_code: str | None = None,
         start_date: str | None = None,

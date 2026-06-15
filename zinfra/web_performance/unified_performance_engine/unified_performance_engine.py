@@ -477,23 +477,25 @@ class UnifiedPerformanceEngine:
             self.logger.error("性能优化失败: %s", e)
             return False
 
-    def add_state_change_callback(self, callback: Callable[[EngineState, EngineState], None]):
+    def add_state_change_callback(self, callback: Callable[[EngineState, EngineState], None]) -> None:
         """添加状态变更回调"""
         with self.callback_lock:
             self.state_change_callbacks.append(callback)
 
-    def remove_state_change_callback(self, callback: Callable[[EngineState, EngineState], None]):
+    def remove_state_change_callback(
+        self, callback: Callable[[EngineState, EngineState], None]
+    ) -> None:
         """移除状态变更回调"""
         with self.callback_lock:
             if callback in self.state_change_callbacks:
                 self.state_change_callbacks.remove(callback)
 
-    def add_performance_callback(self, callback: Callable[[PerformanceReport], None]):
+    def add_performance_callback(self, callback: Callable[[PerformanceReport], None]) -> None:
         """添加性能报告回调"""
         with self.callback_lock:
             self.performance_callbacks.append(callback)
 
-    def remove_performance_callback(self, callback: Callable[[PerformanceReport], None]):
+    def remove_performance_callback(self, callback: Callable[[PerformanceReport], None]) -> None:
         """移除性能报告回调"""
         with self.callback_lock:
             if callback in self.performance_callbacks:

@@ -28,7 +28,7 @@ class FileFingerprint:
     hash_md5: str | None = None
     created_at: float = 0.0
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.created_at == 0.0:
             self.created_at = time.time()
 
@@ -65,7 +65,7 @@ class FingerprintManager:
         hash_size_limit: int = 10 * 1024 * 1024,  # 10MB
         cache_ttl: int = 3600,  # 1 hour
         max_cache_size: int = 10000,
-    ):
+    ) -> None:
         self.cache_file = cache_file or "data_cache/fingerprint_cache.json"
         self.enable_hash = enable_hash
         self.hash_size_limit = hash_size_limit
@@ -120,7 +120,7 @@ class FingerprintManager:
             key = fingerprint.to_key(include_hash=self.enable_hash)
             return key in self._processed
 
-    def mark_processed(self, fingerprint: FileFingerprint):
+    def mark_processed(self, fingerprint: FileFingerprint) -> None:
         """Mark a fingerprint as processed."""
         with self._lock:
             key = fingerprint.to_key(include_hash=self.enable_hash)
@@ -171,7 +171,7 @@ class FingerprintManager:
                 "cache_hit_rate": self._calculate_hit_rate(),
             }
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         """Clear the cache."""
         with self._lock:
             self._cache.clear()
@@ -180,7 +180,7 @@ class FingerprintManager:
             if os.path.exists(self.cache_file):
                 os.remove(self.cache_file)
 
-    def save_cache(self):
+    def save_cache(self) -> None:
         """Persist the cache to a file."""
         with self._lock:
             try:
@@ -304,7 +304,7 @@ class FingerprintManager:
         # Implement a more complex statistic if needed
         return 0
 
-    def __del__(self):
+    def __del__(self) -> None:
         """Destructor, save cache."""
         try:
             self.save_cache()

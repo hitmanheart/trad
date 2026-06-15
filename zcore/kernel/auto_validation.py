@@ -37,7 +37,7 @@ class ValidationMetrics:
     # 按契约分组的统计
     contract_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
 
-    def add_validation_result(self, result: ContractValidationResult):
+    def add_validation_result(self, result: ContractValidationResult) -> None:
         """添加验证结果到统计"""
         self.total_validations += 1
         self.total_validation_time += result.validation_time
@@ -97,7 +97,7 @@ class ValidationRegistry:
     管理所有已注册的契约和验证规则
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._data_contracts: dict[str, DataContract] = {}
         self._service_contracts: dict[str, ServiceContract] = {}
         self._validation_cache: dict[str, ValidationResult] = {}

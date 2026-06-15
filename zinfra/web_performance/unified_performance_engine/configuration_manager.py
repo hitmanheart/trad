@@ -416,12 +416,12 @@ class ConfigurationManager:
 
         return True
 
-    def add_change_callback(self, callback: Callable[[PerformanceConfig], None]):
+    def add_change_callback(self, callback: Callable[[PerformanceConfig], None]) -> None:
         """添加配置变更回调"""
         with self.callback_lock:
             self.change_callbacks.append(callback)
 
-    def remove_change_callback(self, callback: Callable[[PerformanceConfig], None]):
+    def remove_change_callback(self, callback: Callable[[PerformanceConfig], None]) -> None:
         """移除配置变更回调"""
         with self.callback_lock:
             if callback in self.change_callbacks:
@@ -614,7 +614,7 @@ class ConfigurationManager:
 
         return PerformanceConfig(**config_data)
 
-    def _prepare_for_json(self, data: Any) -> Any:
+    def _prepare_for_json(self, data: object) -> object:
         """准备JSON序列化"""
         if isinstance(data, dict):
             return {k: self._prepare_for_json(v) for k, v in data.items()}

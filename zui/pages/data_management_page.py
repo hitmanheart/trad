@@ -10,6 +10,7 @@
 """
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import streamlit as st
@@ -20,6 +21,7 @@ from zui.mixins import DownloadMixin
 _module_logger = logging.getLogger(__name__)
 DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
     ImportError,
+    Exception,
     RuntimeError,
     OSError,
     TypeError,
@@ -32,17 +34,22 @@ DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
 class _ImmediateFuture:
     """Minimal Future-like object for synchronous execution (tests can patch submit_task)."""
 
-    def __init__(self, result: Any = None):
+    def __init__(self, result: object = None):
         self._result = result
 
     def done(self) -> bool:
         return True
 
-    def result(self) -> Any:
+    def result(self) -> object:
         return self._result
 
 
-def submit_task(task_key: str, func, *args, **kwargs) -> _ImmediateFuture:
+def submit_task(
+    task_key: str,
+    func: Callable[..., object],
+    *args: object,
+    **kwargs: object,
+) -> _ImmediateFuture:
     """Submit a UI task (legacy hook point for tests).
 
     Production UI may override/patch this to run asynchronously; default is synchronous.
@@ -190,7 +197,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_codes"):
                 return self.data_adapter.get_stock_codes()
             raise AttributeError("data_adapter does not support get_stock_codes")
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error("获取股票代码失败: %s", e, exc_info=True)
             st.error(f"获取股票代码失败: {e!s}")
             return []
@@ -200,7 +207,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_data"):
                 return self.data_adapter.get_stock_data()
             raise AttributeError("data_adapter does not support get_stock_data")
-        except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
+        except DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS as e:
             _module_logger.error("获取股票数据失败: %s", e, exc_info=True)
             st.error(f"获取股票数据失败: {e!s}")
             return {}

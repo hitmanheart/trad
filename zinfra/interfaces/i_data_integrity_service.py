@@ -64,7 +64,7 @@ class IntegrityReport:
         return int(self.summary.get("quality_issues", len(self.issues)))
 
     @property
-    def validation_results(self) -> Any:
+    def validation_results(self) -> object:
         """验证规则执行结果（兼容契约）"""
         return self.summary.get("validation_results")
 

@@ -59,7 +59,7 @@ class CacheStats:
     created_at: float = field(default_factory=time.time)
     last_access: float = field(default_factory=time.time)
 
-    def update_hit_rate(self):
+    def update_hit_rate(self) -> None:
         """更新命中率"""
         self.total_requests = self.hit_count + self.miss_count
         if self.total_requests > 0:
@@ -361,9 +361,9 @@ class CacheMonitor:
         self,
         cache_name: str,
         metric_name: str,
-        value: Any,
+        value: object,
         response_time: float = 0.0,
-        tags: dict[str, Any] | None = None,
+        tags: dict[str, object] | None = None,
     ) -> None:
         """记录指标"""
         if not self._monitoring_enabled:

@@ -276,18 +276,22 @@ def build_live_seat_runtime_state(
 
 
 def apply_live_state_to_seat_env(*, env: Any, live_state: dict[str, Any]) -> None:
-    env._clear_runtime_observation_caches()
-    env._balance = float(max(0.0, _safe_float(live_state.get("balance_cash"), 0.0)))
-    env._positions = {
-        str(sym): float(max(0.0, _safe_float(shares, 0.0)))
-        for sym, shares in dict(live_state.get("positions") or {}).items()
-    }
-    env._avg_costs = {
-        str(sym): float(max(0.0, _safe_float(avg_cost, 0.0)))
-        for sym, avg_cost in dict(live_state.get("avg_costs") or {}).items()
-    }
-    env._purchase_dates = {
-        str(sym): list(lots if isinstance(lots, list) else [])
-        for sym, lots in dict(live_state.get("purchase_dates") or {}).items()
-    }
-    env._current_step = 0
+    apply_runtime_state = getattr(env, "apply_live_runtime_state", None)
+    if not callable(apply_runtime_state):
+        raise AttributeError("env must provide apply_live_runtime_state")
+    apply_runtime_state(
+        balance_cash=float(max(0.0, _safe_float(live_state.get("balance_cash"), 0.0))),
+        positions={
+            str(sym): float(max(0.0, _safe_float(shares, 0.0)))
+            for sym, shares in dict(live_state.get("positions") or {}).items()
+        },
+        avg_costs={
+            str(sym): float(max(0.0, _safe_float(avg_cost, 0.0)))
+            for sym, avg_cost in dict(live_state.get("avg_costs") or {}).items()
+        },
+        purchase_dates={
+            str(sym): list(lots if isinstance(lots, list) else [])
+            for sym, lots in dict(live_state.get("purchase_dates") or {}).items()
+        },
+        current_step=0,
+    )

@@ -2,7 +2,6 @@
 负责服务的注册、解析和管理。与 core.app_config 中的分离式服务注册职责对齐"""
 
 import logging
-from typing import Any
 
 from ..exceptions import ValidationError
 
@@ -33,11 +32,11 @@ class ServiceRegistry:
 
     def __init__(self):
         self.logger = logging.getLogger(__name__)
-        self._container: dict[str | type, Any] = {}  # 简化的服务容器
+        self._container: dict[str | type, object] = {}  # 简化的服务容器
         self._contracts: dict[str, ServiceContract] = {}
-        self._share: Any | None = None
+        self._share: object | None = None
 
-    def register(self, service_type: type, implementation: Any, name: str | None = None):
+    def register(self, service_type: type, implementation: object, name: str | None = None) -> None:
         """注册服务"""
         service_key = name or service_type.__name__
 
@@ -77,7 +76,7 @@ class ServiceRegistry:
 
         return errors
 
-    def initialize_services(self, service_types: list[type] | None = None):
+    def initialize_services(self, service_types: list[type] | None = None) -> None:
         """初始化服务
 
         Args:
@@ -109,7 +108,7 @@ class ServiceRegistry:
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 raise ValidationError(f"服务初始化失败: {service_label}: {e}") from e
 
-    def resolve(self, service_type: type | str, name: str | None = None) -> Any:
+    def resolve(self, service_type: type | str, name: str | None = None) -> object:
         """获取服务
 
         Args:

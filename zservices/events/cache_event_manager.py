@@ -5,10 +5,10 @@
 class CacheEventManager:
     """缓存事件管理器类"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化事件管理器"""
 
-    def handle_cache_event(self, event):
+    def handle_cache_event(self, event: object) -> None:
         """处理缓存事件"""
 
 

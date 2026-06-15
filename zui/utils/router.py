@@ -3,7 +3,6 @@
 """
 
 import logging
-from typing import Any
 
 import streamlit as st
 
@@ -30,7 +29,7 @@ class PageRouter:
         self.history: list[str] = []
         self.current_route: str | None = None
 
-    def register_route(self, route_name: str, page_class: type):
+    def register_route(self, route_name: str, page_class: type) -> None:
         """注册路由
 
         Args:
@@ -41,7 +40,7 @@ class PageRouter:
         self.routes[route_name] = page_class
         logger.debug("注册路由: %s", route_name)
 
-    def navigate_to(self, route_name: str, **kwargs: Any):
+    def navigate_to(self, route_name: str, **kwargs: object) -> None:
         """导航到指定路由
 
         Args:
@@ -71,7 +70,7 @@ class PageRouter:
             logger.error("导航到页面 %s 失败: %s", route_name, e)
             st.error(f"页面加载失败: {e}")
 
-    def go_back(self):
+    def go_back(self) -> None:
         """返回上一页"""
         if len(self.history) > 1:
             # 移除当前页面
@@ -94,11 +93,11 @@ class PageRouter:
         """获取导航历史"""
         return self.history.copy()
 
-    def clear_history(self):
+    def clear_history(self) -> None:
         """清空导航历史"""
         self.history.clear()
 
-    def _update_history(self, route_name: str):
+    def _update_history(self, route_name: str) -> None:
         """更新导航历史"""
         # 如果当前路由已经在历史记录的最后，不重复添加
         if self.history and self.history[-1] == route_name:
@@ -124,13 +123,13 @@ def get_router() -> PageRouter:
     return _global_router
 
 
-def register_route(route_name: str, page_class: type):
+def register_route(route_name: str, page_class: type) -> None:
     """注册路由的便捷函数"""
     router = get_router()
     router.register_route(route_name, page_class)
 
 
-def navigate_to(route_name: str, **kwargs: Any):
+def navigate_to(route_name: str, **kwargs: object) -> None:
     """导航的便捷函数"""
     router = get_router()
     router.navigate_to(route_name, **kwargs)

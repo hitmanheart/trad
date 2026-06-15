@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import ParamSpec, TypeVar
+
 import streamlit as st
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data", None)
 
 
-def _noop_cache_decorator(*_args, **_kwargs):
-    def decorator(func):
-        def wrapper(*args, **kwargs):
+def _noop_cache_decorator(
+    *_args: object,
+    **_kwargs: object,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             return func(*args, **kwargs)
 
-        def clear():
+        def clear() -> None:
             return None
 
         wrapper.clear = clear
@@ -25,7 +34,7 @@ cache_resource = _cache_resource or _noop_cache_decorator
 
 
 @cache_resource(show_spinner=False)
-def get_di_container():
+def get_di_container() -> object:
     """Return the shared DI container instance."""
     from zinfra.di import get_container
 
@@ -33,7 +42,7 @@ def get_di_container():
 
 
 @cache_resource(show_spinner=False)
-def get_unified_config_manager():
+def get_unified_config_manager() -> object:
     """Return a shared UnifiedConfigManagerV2 instance via DI container."""
     container = get_di_container()
     try:
@@ -47,7 +56,7 @@ def get_unified_config_manager():
 
 
 @cache_resource(show_spinner=False)
-def get_catalog_service():
+def get_catalog_service() -> object:
     """Return a shared CatalogService instance via DI container."""
     container = get_di_container()
     try:
@@ -61,7 +70,7 @@ def get_catalog_service():
 
 
 @cache_resource(show_spinner=False)
-def get_gap_analysis_service():
+def get_gap_analysis_service() -> object:
     """Return a shared GapAnalysisService instance via DI container."""
     container = get_di_container()
     try:
@@ -75,7 +84,7 @@ def get_gap_analysis_service():
 
 
 @cache_resource(show_spinner=False)
-def get_catalog_ui_service():
+def get_catalog_ui_service() -> object:
     """Return a shared CatalogUIDataService instance."""
     from zui.services.catalog_ui_data_service import CatalogUIDataService
 
@@ -84,7 +93,7 @@ def get_catalog_ui_service():
 
 
 @cache_resource(show_spinner=False)
-def get_catalog_display():
+def get_catalog_display() -> object:
     """Return a shared CatalogDataStatusDisplay instance."""
     from zui.components.catalog_data_status_display import CatalogDataStatusDisplay
 
@@ -92,7 +101,7 @@ def get_catalog_display():
 
 
 @cache_resource(show_spinner=False)
-def get_service_orchestrator():
+def get_service_orchestrator() -> object:
     """Return a shared ServiceOrchestrator instance via DI container."""
     container = get_di_container()
     try:
@@ -105,7 +114,7 @@ def get_service_orchestrator():
 
 
 @cache_resource(show_spinner=False)
-def get_data_status_checker_service():
+def get_data_status_checker_service() -> object:
     """Return a shared DataStatusChecker instance via DI container."""
     container = get_di_container()
     try:
@@ -119,7 +128,7 @@ def get_data_status_checker_service():
 
 
 @cache_resource(show_spinner=False)
-def get_unified_data_downloader():
+def get_unified_data_downloader() -> object:
     """Return a shared UnifiedDataDownloadService instance via DI container.
 
     Note: historical name kept for UI backward-compat; callers should treat the
@@ -135,7 +144,7 @@ def get_unified_data_downloader():
 
 
 @cache_resource(show_spinner=False)
-def get_refresh_manager():
+def get_refresh_manager() -> object:
     """Return the shared refresh manager from unified web performance architecture."""
     from zinfra.web_performance import get_web_performance_manager
 

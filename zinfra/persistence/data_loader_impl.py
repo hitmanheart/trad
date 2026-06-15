@@ -28,9 +28,9 @@ class DataLoaderImpl(IDataManager):
     def __init__(
         self,
         data_loader: DataLoader | None = None,
-        cache_manager=None,
-        validation_provider=None,
-        config_manager=None,
+        cache_manager: object | None = None,
+        validation_provider: object | None = None,
+        config_manager: object | None = None,
     ):
         """初始化数据加载器实现
 
@@ -71,8 +71,8 @@ class DataLoaderImpl(IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取指数数据
 
         Args:
@@ -104,8 +104,8 @@ class DataLoaderImpl(IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取股票数据
 
         Args:
@@ -178,8 +178,8 @@ class DataLoaderImpl(IDataManager):
         self,
         symbol: str,
         report_type: str = "annual",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取财务数据
 
         Args:
@@ -239,7 +239,7 @@ class DataLoaderImpl(IDataManager):
 
     # ---- IDataManager contract (validation / health) ----
 
-    def validate_data(self, data: Any, data_type: str = "stock") -> bool:
+    def validate_data(self, data: object, data_type: str = "stock") -> bool:
         """验证数据完整性和有效性（向后兼容方法）"""
         if self._validation_provider is not None:
             try:
@@ -257,7 +257,7 @@ class DataLoaderImpl(IDataManager):
             return required_cols.issubset(set(data.columns))
         return data is not None
 
-    def get_validation_service(self):
+    def get_validation_service(self) -> object | None:
         """获取验证服务实例（若未注入则返回 None）"""
         return self._validation_provider
 
@@ -277,8 +277,8 @@ class DataLoaderImpl(IDataManager):
         symbol: str,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
-        **_kwargs,
-    ):
+        **_kwargs: object,
+    ) -> object:
         """从注入的数据源获取数据（测试/集成用）"""
         data_source = getattr(self, "_data_source", None)
         if data_source is None:
@@ -297,8 +297,8 @@ class DataLoaderImpl(IDataManager):
         start_date: datetime,
         end_date: datetime,
         frequency: str = "daily",
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> object | None:
         """Load stock data (compatibility wrapper for tests)."""
         try:
             if getattr(self, "_data_source", None) is not None:

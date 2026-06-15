@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -83,3 +84,30 @@ def test_recover_from_wal_logs_recovery_completion(
     assert wal_path.read_text(encoding="utf-8") == ""
     assert "Recovered WAL entry: batch_1 (1 events)" in caplog.text
     assert "WAL recovery completed, recovered 1 batches" in caplog.text
+
+
+def test_queue_processor_lifecycle_methods_use_none_return_contract(
+    tmp_path: Path,
+) -> None:
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=(tmp_path / "metadata_update.wal").as_posix(),
+    )
+
+    def _processor(events: list[object], batch_id: str | None) -> None:
+        assert events == []
+        assert batch_id is None
+
+    assert inspect.signature(UnifiedQueueProcessor.__init__).return_annotation == "None"
+    assert inspect.signature(processor.register_processor).return_annotation == "None"
+    assert inspect.signature(processor.start).return_annotation == "None"
+    assert inspect.signature(processor.stop).return_annotation == "None"
+    assert inspect.signature(processor.clear_fingerprint_cache).return_annotation == "None"
+
+    processor.register_processor(EventType.DATA_SAVE, _processor)
+    processor._processed_fingerprints.add("fingerprint")  # noqa: SLF001
+
+    processor.clear_fingerprint_cache()
+
+    assert processor._processors[EventType.DATA_SAVE] is _processor  # noqa: SLF001
+    assert processor._processed_fingerprints == set()  # noqa: SLF001

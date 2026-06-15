@@ -11,13 +11,34 @@
 """
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Protocol
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
 from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
-from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from zservices.governance.service_base import (
+    _ConfigManagerLike,
+    ServiceGovernanceBase,
+    ServiceHealthStatus,
+)
+
+
+class _DataOrchestratorLike(Protocol):
+    registry: object
+
+    def orchestrate_data_download(
+        self,
+        data_types: list[DataType],
+        symbols: list[str] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        **kwargs: object,
+    ) -> dict[str, Any]: ...
+
+    def get_supported_data_types(self) -> list[str]: ...
+
+    def get_orchestrator_status(self) -> dict[str, Any]: ...
 
 
 class DataOrchestratorAdapter(ServiceGovernanceBase):
@@ -32,9 +53,9 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
     def __init__(
         self,
-        config_manager: Any | None = None,
+        config_manager: _ConfigManagerLike | None = None,
         service_config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """初始化数据编排器适配器
         Args:
             config_manager: 统一配置管理器
@@ -43,7 +64,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         super().__init__(service_name="data_orchestrator", config_manager=config_manager)
         self._service_config: dict[str, Any] = service_config or {}
 
-        self._orchestrator: Any | None = None
+        self._orchestrator: _DataOrchestratorLike | None = None
         self._initialization_error: str | None = None
 
         # 配置参数
@@ -173,7 +194,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             )
             return health_info
 
-    def get_orchestrator(self) -> Any | None:  # DataOrchestrator | None:
+    def get_orchestrator(self) -> _DataOrchestratorLike | None:
         """获取数据编排器实例
         Returns:
             Optional[DataOrchestrator]: 数据编排器实例, 如果未初始化则返回None

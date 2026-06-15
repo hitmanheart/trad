@@ -34,10 +34,15 @@ class StockDataLoader:
     约束：薄封装，仅做委托，禁止引入新业务规则。
     """
 
-    def __init__(self, data_loader):
+    def __init__(self, data_loader: object):
         self._data_loader = data_loader
 
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+    def load_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> object:
         return self._data_loader.load_stock_data(
             symbol=symbol, start_date=start_date, end_date=end_date
         )
@@ -46,10 +51,15 @@ class StockDataLoader:
 class IndexDataLoader:
     """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
 
-    def __init__(self, data_loader):
+    def __init__(self, data_loader: object):
         self._data_loader = data_loader
 
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+    def load_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> object:
         return self._data_loader.load_index_data(
             symbol=symbol, start_date=start_date, end_date=end_date
         )
@@ -65,7 +75,12 @@ class FundDataLoader:
     def __init__(self, manager: "UnifiedDataManager"):
         self._manager = manager
 
-    def load_data(self, symbol: str, start_date: str | None = None, end_date: str | None = None):
+    def load_data(
+        self,
+        symbol: str,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pd.DataFrame:
         fund_data = self._manager.get_fund_data(
             symbol=symbol, start_date=start_date, end_date=end_date
         )
@@ -112,7 +127,7 @@ class UnifiedDataManager(
 def get_unified_data_manager(
     base_path: str | None = None,
     cache_dir: str | None = None,
-    data_loader=None,
+    data_loader: object | None = None,
     **kwargs,
 ) -> IUnifiedDataManager:
     """获取统一数据管理器实例（单例模式）

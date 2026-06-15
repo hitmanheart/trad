@@ -1277,6 +1277,47 @@ class _SeatPortfolioEnv(gym.Env):
         sample_env = self._get_or_create_symbol_env(str(target_symbol))
         return obs, dict(_extract_runtime_risk_meta_from_env(sample_env)), list(self._active_symbols)
 
+    def apply_live_runtime_state(
+        self,
+        *,
+        balance_cash: float,
+        positions: dict[str, float],
+        avg_costs: dict[str, float],
+        purchase_dates: dict[str, list[Any]],
+        current_step: int,
+    ) -> None:
+        """Inject a serving live-state snapshot into the seat environment."""
+        self._clear_runtime_observation_caches()
+        self._balance = float(max(0.0, safe_float(balance_cash, 0.0)))
+        self._positions = {
+            str(sym): float(max(0.0, safe_float(shares, 0.0)))
+            for sym, shares in positions.items()
+        }
+        self._avg_costs = {
+            str(sym): float(max(0.0, safe_float(avg_cost, 0.0)))
+            for sym, avg_cost in avg_costs.items()
+        }
+        self._purchase_dates = {
+            str(sym): list(lots if isinstance(lots, list) else [])
+            for sym, lots in purchase_dates.items()
+        }
+        self._current_step = int(max(0, int(current_step or 0)))
+
+    def build_current_runtime_observation_sample(
+        self,
+        *,
+        risk_symbols: list[str],
+        risk_meta_resolver: Callable[[Any], dict[str, Any]] | None = None,
+    ) -> tuple[np.ndarray, dict[str, dict[str, float]]]:
+        """Build the current-step observation and per-symbol runtime risk metadata."""
+        obs = np.asarray(self._build_state(), dtype=np.float32)
+        resolve_risk_meta = risk_meta_resolver or _extract_runtime_risk_meta_from_env
+        risk_meta_by_symbol = {
+            str(sym): dict(resolve_risk_meta(self._get_or_create_symbol_env(str(sym))))
+            for sym in risk_symbols
+        }
+        return obs, risk_meta_by_symbol
+
     def _get_sellable_shares(self, *, symbol: str, current_date: pd.Timestamp | None) -> float:
         shares = float(self._positions.get(str(symbol), 0.0) or 0.0)
         if shares <= 0.0:

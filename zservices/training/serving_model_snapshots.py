@@ -104,8 +104,8 @@ def _extract_candidate_from_registries(
 
 def _resolve_artifact_paths(artifact_id: str) -> tuple[Path, Path]:
     persistence = ModelPersistenceFactory.get_filesystem_persistence()
-    model_path = persistence._get_model_path(str(artifact_id))
-    metadata_path = persistence._get_metadata_path(str(artifact_id))
+    model_path = persistence.get_model_path(str(artifact_id))
+    metadata_path = persistence.get_metadata_path(str(artifact_id))
     return model_path, metadata_path
 
 

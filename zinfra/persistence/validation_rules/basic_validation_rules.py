@@ -86,7 +86,7 @@ class DataTypeValidationRule(ValidationRule):
             else ValidationResult.create_valid()
         )
 
-    def _check_type(self, value: Any, expected_type: str) -> bool:
+    def _check_type(self, value: object, expected_type: str) -> bool:
         """检查值的类型"""
         type_mapping = {
             "str": str,

@@ -21,8 +21,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any
-
 from share.interfaces.i_cache_manager import ICacheManager
 
 from ..contracts.i_optimizer import IOptimizer
@@ -155,7 +153,7 @@ class PerformanceMonitor:
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # 组件注册
-        self.components: dict[str, Any] = {}
+        self.components: dict[str, object] = {}
         self.component_status: dict[str, ComponentStatus] = {}
         self.components_lock = threading.RLock()
 
@@ -182,7 +180,7 @@ class PerformanceMonitor:
 
         self.logger.info("性能监控器已初始化")
 
-    def register_component(self, name: str, component: Any) -> bool:
+    def register_component(self, name: str, component: object) -> bool:
         """注册组件"""
         try:
             with self.components_lock:
@@ -219,19 +217,20 @@ class PerformanceMonitor:
             self.logger.error("注销组件失败: %s, 错误: %s", name, e)
             return False
 
-    def start_monitoring(self):
+    def start_monitoring(self) -> bool:
         """启动监控"""
         if self.is_monitoring:
             self.logger.warning("监控已在运行")
-            return
+            return True
 
         self.is_monitoring = True
         self.monitor_thread = threading.Thread(target=self._monitoring_loop, daemon=True)
         self.monitor_thread.start()
 
         self.logger.info("性能监控已启动")
+        return True
 
-    def stop_monitoring(self):
+    def stop_monitoring(self) -> None:
         """停止监控"""
         if not self.is_monitoring:
             return
@@ -245,7 +244,7 @@ class PerformanceMonitor:
 
     def collect_metric(
         self, name: str, value: float, metric_type: MetricType, tags: dict[str, str] | None = None
-    ):
+    ) -> None:
         """收集指标"""
         metric = MetricValue(
             name=name,
@@ -334,16 +333,16 @@ class PerformanceMonitor:
         with self.alerts_lock:
             return list(self.alert_history)[-limit:]
 
-    def add_alert_callback(self, callback: Callable[[PerformanceAlert], None]):
+    def add_alert_callback(self, callback: Callable[[PerformanceAlert], None]) -> None:
         """添加告警回调"""
         self.alert_callbacks.append(callback)
 
-    def remove_alert_callback(self, callback: Callable[[PerformanceAlert], None]):
+    def remove_alert_callback(self, callback: Callable[[PerformanceAlert], None]) -> None:
         """移除告警回调"""
         if callback in self.alert_callbacks:
             self.alert_callbacks.remove(callback)
 
-    def set_alert_threshold(self, metric_name: str, threshold: float):
+    def set_alert_threshold(self, metric_name: str, threshold: float) -> None:
         """设置告警阈值"""
         self.config.alert_thresholds[metric_name] = threshold
         self.logger.info("告警阈值已设置: %s = %s", metric_name, threshold)
@@ -365,7 +364,7 @@ class PerformanceMonitor:
             self.logger.warning("告警不存在: %s", alert_id)
             return False
 
-    def get_monitoring_summary(self) -> dict[str, Any]:
+    def get_monitoring_summary(self) -> dict[str, object]:
         """获取监控摘要"""
         current_time = datetime.now()
         uptime = (current_time - self.start_time).total_seconds()
@@ -399,7 +398,7 @@ class PerformanceMonitor:
             "retention_period": self.config.retention_period,
         }
 
-    def _monitoring_loop(self):
+    def _monitoring_loop(self) -> None:
         """监控循环"""
         while self.is_monitoring:
             try:
@@ -412,7 +411,7 @@ class PerformanceMonitor:
                 self.logger.error("监控循环错误: %s", e)
                 time.sleep(1.0)
 
-    def _collect_component_metrics(self):
+    def _collect_component_metrics(self) -> None:
         """收集组件指标"""
         with self.components_lock:
             for name, component in self.components.items():
@@ -425,14 +424,14 @@ class PerformanceMonitor:
                     elif isinstance(component, IOptimizer):
                         self._collect_optimization_metrics(name, component)
 
-                    # 收集刷新管理器指标（使用Any类型避免未定义错误）
+                    # 收集刷新管理器指标
                     elif hasattr(component, "get_stats"):
                         self._collect_refresh_metrics(name, component)
 
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error("收集组件指标失败: %s, 错误: %s", name, e)
 
-    def _collect_cache_metrics(self, component_name: str, component: Any):
+    def _collect_cache_metrics(self, component_name: str, component: object) -> None:
         """收集缓存指标"""
         try:
             # 检查组件是否实现了缓存管理器接口
@@ -454,7 +453,7 @@ class PerformanceMonitor:
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning("收集缓存指标失败 %s: %s", component_name, e)
 
-    def _collect_optimization_metrics(self, component_name: str, component: Any):
+    def _collect_optimization_metrics(self, component_name: str, component: object) -> None:
         """收集优化指标"""
         try:
             # 检查组件是否实现了优化器接口
@@ -468,7 +467,7 @@ class PerformanceMonitor:
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning("收集优化指标失败 %s: %s", component_name, e)
 
-    def _collect_refresh_metrics(self, name: str, refresh_manager: Any):
+    def _collect_refresh_metrics(self, name: str, refresh_manager: object) -> None:
         """收集刷新管理器指标"""
         try:
             # 假设刷新管理器有获取统计信息的方法
@@ -497,7 +496,7 @@ class PerformanceMonitor:
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.debug("收集刷新管理器指标失败: %s, 错误: %s", name, e)
 
-    def _update_component_health(self):
+    def _update_component_health(self) -> None:
         """更新组件健康状态"""
         current_time = datetime.now()
 

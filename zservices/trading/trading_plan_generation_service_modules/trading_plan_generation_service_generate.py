@@ -113,11 +113,25 @@ def _plan_inputs() -> Any:
     )
 
 
+def _plan_inputs_helper(name: str) -> Any:
+    return getattr(_plan_inputs(), str(name))
+
+
 def _effective_limits() -> Any:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_effective_limits"
     )
+
+
+def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+    helper = getattr(_effective_limits(), "_risk_trade_permissions")
+    return helper(risk_hard_limits)
+
+
+def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+    helper = getattr(_effective_limits(), "_risk_blocks_all_order_building")
+    return bool(helper(risk_hard_limits))
 
 
 def _market_env() -> Any:
@@ -1425,7 +1439,7 @@ def _apply_reentry_governance_to_risk_hard_limits(
         "reason": str(reason),
         "base_status": str(status),
         "base_permission_mode": str(
-            (_effective_limits()._risk_trade_permissions(base_risk_hard_limits) or {}).get("permission_mode") or ""
+            (_risk_trade_permissions(base_risk_hard_limits) or {}).get("permission_mode") or ""
         ),
         "base_effective_position_limit": float(existing_cap),
         "adjusted_effective_position_limit": float(out.get("effective_position_limit") or 0.0),
@@ -1714,8 +1728,8 @@ def _attach_risk_context_to_plan_diagnostics(
     if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, dict):
         return plan_diagnostics
     plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
-    plan_diagnostics["risk_trade_permissions"] = _effective_limits()._risk_trade_permissions(risk_hard_limits)
-    if _effective_limits()._risk_blocks_all_order_building(risk_hard_limits):
+    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
+    if _risk_blocks_all_order_building(risk_hard_limits):
         plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
     return plan_diagnostics
 
@@ -1822,7 +1836,7 @@ def _resolve_per_name_cap_from_risk_hard_limits(
 ) -> float | None:
     if not isinstance(risk_hard_limits, dict):
         return None
-    if not bool(_effective_limits()._risk_trade_permissions(risk_hard_limits).get("allow_new_buy")):
+    if not bool(_risk_trade_permissions(risk_hard_limits).get("allow_new_buy")):
         return None
     try:
         per_name_cap = float(risk_hard_limits.get("effective_position_limit"))
@@ -2039,7 +2053,7 @@ def _build_canonical_order_builder_plan_inputs(
 ) -> dict[str, Any] | None:
     if not _is_canonical_default_team_plan(trader_type):
         return plan_inputs_payload
-    return _plan_inputs()._build_default_order_builder_plan_inputs_with_live_team_budget(
+    return _plan_inputs_helper("_build_default_order_builder_plan_inputs_with_live_team_budget")(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
         trader_types=list(trader_types) if isinstance(trader_types, list) else None,
@@ -2304,13 +2318,13 @@ def generate_trading_plan_for_date(
         # Facts-only: local SSOT preflight summary for UI/ops explainability.
         local_market_data_preflight_diag: dict[str, Any] | None = None
         if plan_inputs:
-            payload = _plan_inputs()._build_generation_payload_for_target(
+            payload = _plan_inputs_helper("_build_generation_payload_for_target")(
                 plan_inputs_payload=plan_inputs if isinstance(plan_inputs, dict) else None,
                 trader_type=str(tr_type) if tr_type else None,
             )
             if isinstance(payload, dict):
                 team_signals_plan_inputs = None
-                payload_context = _plan_inputs()._prepare_payload_snapshot_context(
+                payload_context = _plan_inputs_helper("_prepare_payload_snapshot_context")(
                     payload=payload,
                     snapshot_auto_exclusions_cache=snapshot_auto_exclusions_cache,
                     as_of_date=str(as_of_date),
@@ -2351,7 +2365,7 @@ def generate_trading_plan_for_date(
                     plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
                     trader_type=str(tr_type) if tr_type else None,
                 )
-                team_signals_plan_inputs = _plan_inputs()._maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+                team_signals_plan_inputs = _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
                     plan_inputs_payload=team_signals_plan_inputs,
                     as_of_date=str(as_of_date),
                     trader_type=str(tr_type) if tr_type else None,
@@ -2373,7 +2387,7 @@ def generate_trading_plan_for_date(
                             plan_inputs=team_signals_plan_inputs,
                             account_config=account_config,
                         )
-                        preflight_team_diag = _plan_inputs()._build_local_market_data_preflight_team_diagnostics(
+                        preflight_team_diag = _plan_inputs_helper("_build_local_market_data_preflight_team_diagnostics")(
                             local_market_data_preflight_diag
                         )
                         if isinstance(preflight_team_diag, dict) and isinstance(team_diagnostics, dict):
@@ -2414,7 +2428,7 @@ def generate_trading_plan_for_date(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
             trader_type=str(tr_type) if tr_type else None,
         )
-        canonical_plan_inputs = _plan_inputs()._maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
+        canonical_plan_inputs = _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
             plan_inputs_payload=canonical_plan_inputs,
             as_of_date=str(as_of_date),
             trader_type=str(tr_type) if tr_type else None,
@@ -2459,7 +2473,7 @@ def generate_trading_plan_for_date(
                     plan_diagnostics=plan_diagnostics,
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
-                if _effective_limits()._risk_blocks_all_order_building(risk_hard_limits):
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     result = _build_trading_plan_result(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
@@ -2506,7 +2520,7 @@ def generate_trading_plan_for_date(
                         risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                         load_json=_try_load_json,
                     )
-                    seat_state_snapshot = _plan_inputs()._build_order_builder_seat_state_snapshot(
+                    seat_state_snapshot = _plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                         plan_inputs_payload=order_builder_plan_inputs,
                         as_of_date=str(as_of_date),
                         trader_type=str(tr_type) if tr_type else "default",
@@ -2635,7 +2649,7 @@ def generate_trading_plan_for_date(
                     plan_diagnostics=plan_diagnostics,
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
-                if _effective_limits()._risk_blocks_all_order_building(risk_hard_limits):
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     result = _build_trading_plan_result(
                         cfg_effective=cfg_effective,
                         status="risk_blocked",
@@ -2683,7 +2697,7 @@ def generate_trading_plan_for_date(
                         risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                         load_json=_try_load_json,
                     )
-                    seat_state_snapshot = _plan_inputs()._build_order_builder_seat_state_snapshot(
+                    seat_state_snapshot = _plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                         plan_inputs_payload=order_builder_plan_inputs,
                         as_of_date=str(as_of_date),
                         trader_type=str(tr_type) if tr_type else "default",
@@ -3024,7 +3038,7 @@ def generate_trading_plan_for_date(
         )
         plan_generated_at = _utc_now_iso()
         trader_type_label = str(tr_type) if tr_type else "default"
-        market_env_metadata = _market_env()._load_market_env_plan_metadata(
+        market_env_metadata = getattr(_market_env(), "_load_market_env_plan_metadata")(
             market_env_evidence=market_env_evidence
         )
         stock_selection_metadata = _load_stock_selection_plan_metadata(
@@ -3145,7 +3159,7 @@ def generate_trading_plan_for_date(
                     portfolio=portfolio,
                     shares_by_symbol=dict(shares_by_symbol),
                     signals=dict(exp_signals or {}),
-                    seat_state_snapshot=_plan_inputs()._build_order_builder_seat_state_snapshot(
+                    seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                         plan_inputs_payload=exp_plan_inputs,
                         as_of_date=str(as_of_date),
                         trader_type=str(tr_type_label or "default"),
@@ -3338,7 +3352,7 @@ def generate_trading_plan_for_date(
                     plan_diagnostics=plan_diagnostics,
                     risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
                 )
-                if _effective_limits()._risk_blocks_all_order_building(risk_hard_limits):
+                if _risk_blocks_all_order_building(risk_hard_limits):
                     result = _build_trading_plan_result(
                         cfg_effective=cfg,
                         status="risk_blocked",
@@ -3354,7 +3368,7 @@ def generate_trading_plan_for_date(
                         portfolio=portfolio,
                         shares_by_symbol=dict(shares_by_symbol),
                         signals=dict(gov_signals or {}),
-                        seat_state_snapshot=_plan_inputs()._build_order_builder_seat_state_snapshot(
+                        seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                             plan_inputs_payload=plan_inputs_effective,
                             as_of_date=str(as_of_date),
                             trader_type=str(tr_type) if tr_type else "default",

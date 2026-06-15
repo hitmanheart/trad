@@ -27,8 +27,8 @@ def _build_trader_evidence_snapshot(
 
     import zservices.trading.trading_plan_generation_service as svc
 
-    _extract_stock_selection_snapshot_path = svc._extract_stock_selection_snapshot_path
-    _build_plan_summary = svc._build_plan_summary
+    extract_stock_selection_snapshot_path = getattr(svc, "_extract_stock_selection_snapshot_path")
+    build_plan_summary = getattr(svc, "_build_plan_summary")
 
 
     def _pick_keys(d: dict[str, Any], keys: list[str]) -> dict[str, Any]:
@@ -131,7 +131,7 @@ def _build_trader_evidence_snapshot(
 
     snapshot_path: str = ""
     try:
-        snapshot_path = _extract_stock_selection_snapshot_path(payload or {})
+        snapshot_path = extract_stock_selection_snapshot_path(payload or {})
     except (KeyError, TypeError, ValueError, AttributeError):
         snapshot_path = ""
 
@@ -151,7 +151,7 @@ def _build_trader_evidence_snapshot(
     dm_diag = diag.get("data_manager") if isinstance(diag.get("data_manager"), dict) else {}
 
     reason = str(trader_diag.get("reason") or diag.get("reason") or "")
-    plan_sum = _build_plan_summary(trading_plan)
+    plan_sum = build_plan_summary(trading_plan)
 
     gov: dict[str, Any] = {}
     if isinstance(governance, dict) and governance:

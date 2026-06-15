@@ -37,7 +37,7 @@ class UnifiedDataManagerLoadStockMixin:
         logger: Any
         technical_indicators: Any
 
-        def _preprocess_data(self, data: Any) -> Any: ...
+        def _preprocess_data(self, data: object) -> object: ...
 
     def _generate_cache_key(
         self,
@@ -431,7 +431,7 @@ class UnifiedDataManagerLoadStockMixin:
         *,
         as_of_date: str,
         universe: list[str],
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.DataFrame | None]:
         """批量加载权益类行情快照（面向选股/评估等上层场景）。"""
         # 以 as_of_date 作为单日快照：start_date=end_date=as_of_date

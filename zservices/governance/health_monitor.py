@@ -86,8 +86,8 @@ class ServiceHealthMonitor:
         self,
         service_factory: ServiceGovernanceFactory,
         config: HealthMonitorConfig | None = None,
-        config_manager: Any | None = None,
-    ):
+        config_manager: object | None = None,
+    ) -> None:
         """初始化健康监控器
 
         Args:
@@ -149,7 +149,7 @@ class ServiceHealthMonitor:
 
         self.logger.info("服务健康监控器初始化完成")
 
-    def start(self):
+    def start(self) -> None:
         """启动健康监控"""
         if self._running:
             self.logger.warning("健康监控器已在运行")
@@ -178,7 +178,7 @@ class ServiceHealthMonitor:
 
         self.logger.info("服务健康监控器已启动")
 
-    def stop(self):
+    def stop(self) -> None:
         """停止健康监控"""
         if not self._running:
             return
@@ -652,7 +652,7 @@ class ServiceHealthMonitor:
         self,
         service_name: str,
         recovery_func: Callable[[str], bool],
-    ):
+    ) -> None:
         """注册自定义恢复动作
         Args:
             service_name: 服务名称

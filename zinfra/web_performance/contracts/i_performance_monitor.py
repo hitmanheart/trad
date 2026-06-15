@@ -4,6 +4,7 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -99,7 +100,9 @@ class IPerformanceMonitor(ABC):
         """记录计时器"""
 
     @abstractmethod
-    def create_timer_context(self, name: str, tags: dict[str, str] | None = None) -> Any:
+    def create_timer_context(
+        self, name: str, tags: dict[str, str] | None = None
+    ) -> AbstractContextManager[object]:
         """创建计时器上下文管理器"""
 
     @abstractmethod

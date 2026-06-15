@@ -6,12 +6,20 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from unittest.mock import Mock
 
 import pytest
 
 from zinfra.persistence.data_integrity_service import DataIntegrityService
+
+
+def test_data_integrity_service_uses_object_dependency_contract() -> None:
+    init_signature = inspect.signature(DataIntegrityService)
+
+    assert init_signature.parameters["config_manager"].annotation == object | None
+    assert init_signature.parameters["gap_analysis_provider"].annotation == object | None
 
 
 def test_data_integrity_service_logs_gap_analysis_unavailable(

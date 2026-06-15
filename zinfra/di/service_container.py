@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ class ServiceContainer:
         if scope == LifecycleScope.SINGLETON:
             self._service_instances[service_name] = factory()
 
-    def get_service(self, service_name: str) -> Any:
+    def get_service(self, service_name: str) -> object:
         """Get service instance based on lifecycle scope."""
         if service_name not in self._service_factories:
             raise ValueError(f"Service '{service_name}' not registered")
@@ -107,7 +108,7 @@ class ServiceContainer:
         """Register a scoped service."""
         self.register_service(service_name, factory, LifecycleScope.SCOPED)
 
-    def register_instance(self, service_name: str, instance: Any) -> None:
+    def register_instance(self, service_name: str, instance: object) -> None:
         """Register a service instance directly."""
         self._service_instances[service_name] = instance
         self._service_factories[service_name] = lambda: instance
@@ -175,7 +176,12 @@ class ServiceContainer:
         """Context manager entry."""
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """Context manager exit - dispose all services."""
         self.dispose_all()
 

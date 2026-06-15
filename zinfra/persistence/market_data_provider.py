@@ -8,7 +8,7 @@ from zinfra.persistence.unified_data_manager import get_unified_data_manager
 class MarketDataProvider:
     """市场数据提供者，包括K线和市场环境数据"""
 
-    def __init__(self, data_manager=None, market_env_judge=None):
+    def __init__(self, data_manager: object | None = None, market_env_judge: object | None = None):
         self.logger = logging.getLogger(__name__)
 
         # 如果没有提供data_manager，使用统一数据管理器
@@ -20,7 +20,7 @@ class MarketDataProvider:
         # zinfra.persistence 只负责数据访问；市场环境判断能力必须由上层显式注入。
         self.market_env_judge = market_env_judge
 
-    def get_all_data(self, symbols, start_date, end_date):
+    def get_all_data(self, symbols: list[str], start_date: str, end_date: str) -> pd.DataFrame:
         """获取指定代码和时间范围内的K线数据
         这是一个代理方法，调用内部DataManager
         """

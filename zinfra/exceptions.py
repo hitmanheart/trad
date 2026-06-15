@@ -3,9 +3,6 @@
 提供统一的异常类定义，包括基础异常和特定领域异常。
 """
 
-from typing import Any
-
-
 class BaseException(Exception):
     """基础异常类
 
@@ -16,7 +13,7 @@ class BaseException(Exception):
         self,
         message: str,
         error_code: str | None = None,
-        details: Any | None = None,
+        details: object | None = None,
         log_level: str | None = None,
     ):
         """初始化基础异常
@@ -41,7 +38,7 @@ class BaseException(Exception):
         """
         return f"[{self.error_code}] {self.message}"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """转换为字典格式
 
         Returns:
@@ -65,8 +62,8 @@ class ValidationError(BaseException):
         self,
         message: str,
         field: str | None = None,
-        value: Any | None = None,
-        validation_rules: dict[str, Any] | None = None,
+        value: object | None = None,
+        validation_rules: dict[str, object] | None = None,
     ):
         """初始化验证错误异常
 
@@ -223,7 +220,7 @@ class ServiceRegistrationError(BaseException):
         self,
         message: str,
         service_name: str | None = None,
-        details: Any | None = None,
+        details: object | None = None,
     ):
         merged_details = {"service_name": service_name, "details": details}
         super().__init__(message, "SERVICE_REGISTRATION_ERROR", merged_details, "ERROR")
@@ -281,7 +278,7 @@ class ConfigurationError(BaseException):
     """
 
     def __init__(
-        self, message: str, config_key: str | None = None, config_value: Any | None = None
+        self, message: str, config_key: str | None = None, config_value: object | None = None
     ):
         """初始化配置错误异常
 
@@ -369,7 +366,7 @@ class BusinessLogicError(BaseException):
     """
 
     def __init__(
-        self, message: str, business_rule: str | None = None, context: dict[str, Any] | None = None
+        self, message: str, business_rule: str | None = None, context: dict[str, object] | None = None
     ):
         """初始化业务逻辑异常
 
@@ -440,7 +437,7 @@ class DatabaseError(BaseException):
         message: str,
         database_name: str | None = None,
         query: str | None = None,
-        parameters: dict[str, Any] | None = None,
+        parameters: dict[str, object] | None = None,
     ):
         """初始化数据库异常
 
@@ -478,7 +475,7 @@ class SecurityError(BaseException):
     当安全相关操作失败时抛出。
     """
 
-    def __init__(self, message: str, security_context: dict[str, Any] | None = None):
+    def __init__(self, message: str, security_context: dict[str, object] | None = None):
         """初始化安全异常
 
         Args:
@@ -499,7 +496,7 @@ class AuditError(BaseException):
         self,
         message: str,
         audit_action: str | None = None,
-        audit_context: dict[str, Any] | None = None,
+        audit_context: dict[str, object] | None = None,
     ):
         """初始化审计异常
 
@@ -542,7 +539,7 @@ class FactoryError(BaseException):
         self,
         message: str = "Factory operation failed",
         error_code: str = "FACTORY_ERROR",
-        details: Any | None = None,
+        details: object | None = None,
     ):
         super().__init__(message, error_code, details, "ERROR")
 
@@ -557,7 +554,7 @@ class ServiceCreationError(FactoryError):
         self,
         message: str = "Service creation failed",
         error_code: str = "SERVICE_CREATION_ERROR",
-        details: Any | None = None,
+        details: object | None = None,
     ):
         super().__init__(message, error_code, details)
 

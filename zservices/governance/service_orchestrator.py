@@ -55,9 +55,9 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         self,
         service_factory: ServiceGovernanceFactory,
         config: OrchestrationConfig | None = None,
-        config_manager: Any | None = None,
+        config_manager: object | None = None,
         enable_health_monitor: bool = True,
-    ):
+    ) -> None:
         """初始化服务编排器
 
         Args:
@@ -133,7 +133,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
 
         self.logger.info("服务编排器初始化完成")
 
-    def start(self):
+    def start(self) -> None:
         """启动服务编排器"""
         if self._running:
             self.logger.warning("服务编排器已在运行")
@@ -162,7 +162,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
 
         self.logger.info("服务编排器已启动")
 
-    def stop(self):
+    def stop(self) -> None:
         """停止服务编排器"""
         if not self._running:
             return
@@ -196,7 +196,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         depends_on: list[str],
         required: bool = True,
         timeout: int = 300,
-    ):
+    ) -> None:
         """注册服务依赖关系
 
         Args:

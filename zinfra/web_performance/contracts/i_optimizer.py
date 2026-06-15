@@ -60,8 +60,8 @@ class IOptimizer(ABC):
     def measure_performance(
         self,
         func: Callable[..., Any],
-        *args: Any,
-        **kwargs: Any,
+        *args: object,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """Measure performance metrics for the given callable."""
 

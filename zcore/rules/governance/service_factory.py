@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 from config.unified_config_v2 import _unified_config_manager
-from zcore.rules.governance.service_base import ServiceGovernanceBase
+from zcore.rules.governance.service_base import _ConfigManagerLike, ServiceGovernanceBase
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zinfra.base.factory_base import BaseFactory
 
@@ -37,15 +37,20 @@ class _LocalServiceRegistry:
     """
 
     def __init__(self) -> None:
-        self._services: dict[str, Any] = {}
+        self._services: dict[str, ServiceGovernanceBase] = {}
 
-    def register_service(self, service_name: str, service: Any, singleton: bool = True) -> None:  # noqa: ARG002
+    def register_service(
+        self,
+        service_name: str,
+        service: ServiceGovernanceBase,
+        singleton: bool = True,
+    ) -> None:  # noqa: ARG002
         self._services[service_name] = service
 
     def unregister_service(self, service_name: str) -> None:
         del self._services[service_name]
 
-    def get_service(self, service_name: str) -> Any:
+    def get_service(self, service_name: str) -> ServiceGovernanceBase:
         return self._services[service_name]
 
     def get_registered_services(self) -> list[str]:
@@ -77,7 +82,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
     继承BaseFactory提供标准的工厂模式。
     """
 
-    def __init__(self, config_manager=None):
+    def __init__(self, config_manager: _ConfigManagerLike | None = None) -> None:
         """初始化服务工厂
         Args:
             config_manager: 配置管理器
@@ -254,7 +259,7 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
         service_name: str,
         service: ServiceGovernanceBase,
         config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """注册服务实例到工厂注册表
 
         Args:
@@ -385,7 +390,9 @@ class ServiceGovernanceFactory(BaseFactory[ServiceGovernanceBase]):
 _service_factory: ServiceGovernanceFactory | None = None
 
 
-def get_service_factory(config_manager=None) -> ServiceGovernanceFactory:
+def get_service_factory(
+    config_manager: _ConfigManagerLike | None = None,
+) -> ServiceGovernanceFactory:
     """获取全局服务工厂实例
 
     Args:

@@ -17,7 +17,11 @@ from share.types import DataType
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zservices.data.download_facade import DataDownloadFacade
-from zservices.governance.service_base import ServiceGovernanceBase, ServiceHealthStatus
+from zservices.governance.service_base import (
+    _ConfigManagerLike,
+    ServiceGovernanceBase,
+    ServiceHealthStatus,
+)
 
 
 class _DownloadMetrics(TypedDict):
@@ -51,8 +55,8 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
     def __init__(
         self,
         service_name: str = "unified_data_downloader",
-        config_manager: Any | None = None,
-    ):
+        config_manager: _ConfigManagerLike | None = None,
+    ) -> None:
         """初始化适配器
         Args:
             service_name: 服务名称
@@ -97,7 +101,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
         self.logger.info("UnifiedDataDownloader适配器初始化完成: %s", service_name)
 
-    def get_config(self, key: str, default=None):
+    def get_config(self, key: str, default: object | None = None) -> object:
         """获取配置值"""
         if self.config_manager:
             return self.config_manager.get_config(key, default)
@@ -434,11 +438,11 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """
         return cast(dict[str, Any], self._metrics.copy())
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """关闭服务"""
         self._perform_shutdown()
 
-    def _perform_shutdown(self):
+    def _perform_shutdown(self) -> None:
         """执行具体的关闭逻辑"""
         try:
             if self._facade:

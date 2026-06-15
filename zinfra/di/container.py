@@ -8,6 +8,7 @@ import logging
 import threading
 from collections.abc import Callable
 from enum import Enum
+from types import TracebackType
 from typing import Any, TypeVar
 
 logger = logging.getLogger(__name__)
@@ -36,8 +37,8 @@ class ComponentRegistration:
         implementation: type | Callable | None = None,
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
-        instance: Any = None,
-        factory: Callable[["Container"], Any] | None = None,
+        instance: object = None,
+        factory: Callable[["Container"], object] | None = None,
     ):
         self.interface = interface
         self.implementation = implementation
@@ -70,7 +71,12 @@ class IDependencyScope:
     def __enter__(self) -> "IDependencyScope":
         raise NotImplementedError
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         raise NotImplementedError
 
 
@@ -125,8 +131,8 @@ class Container:
         implementation: type | Callable | None = None,
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
-        instance: Any = None,
-        factory: Callable[["Container"], Any] | None = None,
+        instance: object = None,
+        factory: Callable[["Container"], object] | None = None,
         allow_override: bool = False,
     ) -> None:
         """注册组件"""
@@ -175,7 +181,7 @@ class Container:
     def register_instance(
         self,
         interface: type | str,
-        instance: Any,
+        instance: object,
         name: str | None = None,
         allow_override: bool = False,
     ) -> None:
@@ -191,7 +197,7 @@ class Container:
     def register_factory(
         self,
         interface: type | str,
-        factory: Callable[["Container"], Any],
+        factory: Callable[["Container"], object],
         scope: LifecycleScope = LifecycleScope.TRANSIENT,
         name: str | None = None,
         allow_override: bool = False,
@@ -419,7 +425,7 @@ class Container:
             self._singletons.clear()
             self._resolution_stack.clear()
 
-    def _create_instance(self, registration: ComponentRegistration) -> Any:
+    def _create_instance(self, registration: ComponentRegistration) -> object:
         """创建组件实例"""
         if registration.factory:
             try:
@@ -560,5 +566,10 @@ class DependencyScope(IDependencyScope):
     def __enter__(self) -> "DependencyScope":
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.dispose()

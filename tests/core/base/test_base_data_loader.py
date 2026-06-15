@@ -10,6 +10,7 @@
 
 import tempfile
 import unittest
+from inspect import Parameter, signature
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -82,6 +83,26 @@ class TestBaseDataLoader(unittest.TestCase):
         loader = ConcreteDataLoader(name="test", config=self.config)
         self.assertIsInstance(loader, BaseDataLoader)
         self.assertTrue(hasattr(loader, "_load_data"))
+
+    def test_base_data_loader_keeps_object_payload_contract(self) -> None:
+        """测试开放加载值契约不会退回 Any"""
+        init_sig = signature(BaseDataLoader.__init__)
+        load_sig = signature(BaseDataLoader.load)
+        load_data_sig = signature(BaseDataLoader.load_data)
+        load_from_source_sig = signature(BaseDataLoader._load_from_source)
+        initialize_sig = signature(BaseDataLoader.initialize)
+
+        self.assertEqual(init_sig.parameters["args"].kind, Parameter.VAR_POSITIONAL)
+        self.assertIs(init_sig.parameters["args"].annotation, object)
+        self.assertEqual(init_sig.parameters["_kwargs"].kind, Parameter.VAR_KEYWORD)
+        self.assertIs(init_sig.parameters["_kwargs"].annotation, object)
+        self.assertIs(load_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_sig.return_annotation, object)
+        self.assertIs(load_data_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_data_sig.return_annotation, object)
+        self.assertIs(load_from_source_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_from_source_sig.return_annotation, object)
+        self.assertIs(initialize_sig.parameters["kwargs"].annotation, object)
 
     def test_initialization_with_config(self):
         """测试配置初始化"""

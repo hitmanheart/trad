@@ -24,7 +24,7 @@ class SymbolDataStatus:
         refreshed_files: int,
         total_files: int,
         error: str | None = None,
-    ):
+    ) -> None:
         self.success = success
         self.data_type = data_type
         self.refreshed_files = refreshed_files
@@ -53,7 +53,7 @@ class UnifiedDataEntry:
         records: int,
         file_path: str,
         file_size: int,
-    ):
+    ) -> None:
         self.symbol = symbol
         self.date_start = date_start
         self.date_end = date_end
@@ -76,7 +76,7 @@ class UnifiedDataEntry:
 class UnifiedDataAccessService:
     """统一数据访问服务"""
 
-    def __init__(self, cache_manager=None):
+    def __init__(self, cache_manager: object | None = None) -> None:
         """初始化统一数据访问服务"""
         self.cache_manager = cache_manager
         self.logger = logger  # 使用标准logger而不是audit_logger
@@ -454,7 +454,7 @@ class UnifiedDataAccessService:
         return 0.0
 
 
-def set_unified_data_service(service: UnifiedDataAccessService):
+def set_unified_data_service(service: UnifiedDataAccessService) -> None:
     """设置全局统一数据访问服务实例"""
     global _unified_data_service
     _unified_data_service = service

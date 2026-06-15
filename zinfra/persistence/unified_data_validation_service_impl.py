@@ -10,7 +10,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -32,6 +32,21 @@ class ValidationRuleRegistry:
     def get_rules_for_data_type(self, data_type: str) -> list[ValidationRule]:
         """获取指定数据类型的验证规则"""
         return []
+
+
+class ValidationPerformanceMonitor(Protocol):
+    """验证性能监控回调协议。"""
+
+    def record_validation_event(
+        self,
+        *,
+        data_type: str,
+        validation_time: float,
+        is_cached: bool,
+        success: bool,
+        error: str | None = None,
+    ) -> None:
+        """记录一次数据验证事件。"""
 
 
 class ValidationCache:
@@ -71,7 +86,7 @@ class ValidationCache:
 
         return None
 
-    def put(self, data_hash: str, context: ValidationContext, report: ValidationReport):
+    def put(self, data_hash: str, context: ValidationContext, report: ValidationReport) -> None:
         """缓存验证结果"""
         cache_key = self._generate_cache_key(data_hash, context)
 
@@ -98,8 +113,8 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
         enable_cache: bool = True,
         cache_max_size: int = 1000,
         cache_ttl_seconds: int = 3600,
-        cache_manager: Any | None = None,
-        performance_monitor: Any | None = None,
+        cache_manager: object | None = None,
+        performance_monitor: ValidationPerformanceMonitor | None = None,
     ):
         self.validation_framework = DataValidationFramework()
         self.validation_level = validation_level
@@ -311,7 +326,7 @@ class UnifiedDataValidationServiceImpl(IUnifiedDataValidationService):
                     }
             return stats
 
-    def clear_cache(self):
+    def clear_cache(self) -> None:
         """清空验证缓存"""
         if self.cache:
             with self.cache.lock:

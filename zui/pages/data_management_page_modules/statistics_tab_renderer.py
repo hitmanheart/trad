@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import streamlit as st
 
+StatScanRow = dict[str, object]
 
-def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> dict[str, Any]:
+
+def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> StatScanRow:
     """Fast, best-effort directory scan (read-only).
 
     Hard constraint: do not fabricate stats. If scan fails, return an explicit error note.
@@ -92,7 +92,7 @@ def _safe_scan_dir(dir_path: str, *, prefix: str | None = None) -> dict[str, Any
     }
 
 
-def render_statistics_tab(page: Any) -> None:
+def render_statistics_tab(page: object) -> None:
     """Render the statistics tab.
 
     约束：只展示“真实落盘事实”，不触发下载、不补缺、不提供任何模拟指标。
@@ -101,7 +101,7 @@ def render_statistics_tab(page: Any) -> None:
     st.subheader("统计分析")
     st.caption("只读事实展示：用于快速检查本地落盘是否齐全；不生成模拟数据。")
 
-    rows: list[dict[str, Any]] = []
+    rows: list[StatScanRow] = []
     rows.append(
         {"data": "stock_basic", **_safe_scan_dir("trad_data/unified/raw/stock/basic", prefix="stock_basic_")}
     )

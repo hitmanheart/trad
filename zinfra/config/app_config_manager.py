@@ -77,7 +77,7 @@ class AppConfigManager:
         except (OSError, TypeError, ValueError) as e:
             raise ConfigurationError(f"保存配置文件失败: {e}") from e
 
-    def get(self, key: str, default: Any | None = None, required: bool = False) -> Any:
+    def get(self, key: str, default: object = None, required: bool = False) -> object:
         """获取配置值
 
         Args:
@@ -101,7 +101,7 @@ class AppConfigManager:
 
         return config
 
-    def set(self, key: str, value: Any) -> None:
+    def set(self, key: str, value: object) -> None:
         """设置配置值
 
         Args:
@@ -264,7 +264,7 @@ def set_global_config_manager(manager: AppConfigManager) -> None:
     _global_config_manager = manager
 
 
-def get_config(key: str, default: Any | None = None) -> Any:
+def get_config(key: str, default: object = None) -> object:
     """获取全局配置值
 
     Args:
@@ -277,7 +277,7 @@ def get_config(key: str, default: Any | None = None) -> Any:
     return get_global_config_manager().get(key, default)
 
 
-def set_config(key: str, value: Any) -> None:
+def set_config(key: str, value: object) -> None:
     """设置全局配置值
 
     Args:

@@ -5,6 +5,7 @@ This module tests `zinfra.base.enhanced_data_loader.EnhancedDataLoader`.
 """
 
 import unittest
+from inspect import signature
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -83,6 +84,26 @@ class TestEnhancedDataLoader(unittest.TestCase):
         # Verify instantiation success
         self.assertIsInstance(loader, EnhancedDataLoader)
         self.assertTrue(hasattr(loader, "_load_data"))
+
+    def test_enhanced_data_loader_keeps_object_payload_contract(self) -> None:
+        """Test open loaded payload contract does not regress to Any."""
+        load_sig = signature(EnhancedDataLoader.load)
+        reload_sig = signature(EnhancedDataLoader.reload)
+        load_data_sig = signature(EnhancedDataLoader._load_data)
+        load_with_retry_sig = signature(EnhancedDataLoader._load_with_retry)
+        validate_sig = signature(EnhancedDataLoader._validate_data)
+        custom_validate_sig = signature(EnhancedDataLoader._custom_validate_data)
+
+        self.assertIs(load_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_sig.return_annotation, object)
+        self.assertIs(reload_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(reload_sig.return_annotation, object)
+        self.assertIs(load_data_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_data_sig.return_annotation, object)
+        self.assertIs(load_with_retry_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(load_with_retry_sig.return_annotation, object)
+        self.assertIs(validate_sig.parameters["data"].annotation, object)
+        self.assertIs(custom_validate_sig.parameters["data"].annotation, object)
 
     def test_abstract_class_cannot_be_instantiated(self):
         """Test abstract class cannot be instantiated directly"""

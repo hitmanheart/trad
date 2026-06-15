@@ -7,26 +7,26 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import get_type_hints
 
 import pytest
 
 from share.types import ServiceHealthStatus
-from zservices.governance.service_base import ServiceGovernanceBase
+from zservices.governance.service_base import _ConfigManagerLike, ServiceGovernanceBase
 
 
 class _BrokenConfigManager:
-    def get_config(self, key_path: str, default: Any = None) -> Any:
+    def get_config(self, key_path: str, default: object | None = None) -> object:
         _ = key_path, default
         raise RuntimeError("config boom")
 
 
 class _DummyGovernanceService(ServiceGovernanceBase):
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> dict[str, object]:
         return {"status": ServiceHealthStatus.HEALTHY}
 
     def _perform_shutdown(self) -> None:
-        return None
+        self.closed = True
 
 
 def test_service_base_config_failure_logging(caplog: pytest.LogCaptureFixture) -> None:
@@ -37,3 +37,40 @@ def test_service_base_config_failure_logging(caplog: pytest.LogCaptureFixture) -
 
     assert out == "fallback"
     assert "获取配置失败 demo.key: config boom, 使用默认值: fallback" in caplog.text
+
+
+def test_service_base_lifecycle_methods_use_typed_contracts() -> None:
+    init_hints = get_type_hints(ServiceGovernanceBase.__init__)
+    config_hints = get_type_hints(ServiceGovernanceBase.get_config_value)
+    shutdown_hints = get_type_hints(ServiceGovernanceBase.shutdown)
+    perform_shutdown_hints = get_type_hints(ServiceGovernanceBase._perform_shutdown)
+
+    assert init_hints["config_manager"] == _ConfigManagerLike | None
+    assert init_hints["return"] is type(None)
+    assert config_hints["default"] == object | None
+    assert config_hints["return"] is object
+    assert "Callable" in str(get_type_hints(ServiceGovernanceBase.with_monitoring)["return"])
+    assert shutdown_hints["return"] is type(None)
+    assert perform_shutdown_hints["return"] is type(None)
+
+
+def test_service_base_shutdown_preserves_lifecycle_behavior() -> None:
+    service = _DummyGovernanceService("dummy_service")
+    service.initialize()
+
+    service.shutdown()
+
+    assert service.closed is True
+    assert service.is_initialized() is False
+
+
+def test_service_base_with_monitoring_preserves_return_value() -> None:
+    service = _DummyGovernanceService("dummy_service")
+
+    @service.with_monitoring("demo_operation")
+    def _operation(value: object) -> object:
+        return value
+
+    marker = object()
+
+    assert _operation(marker) is marker

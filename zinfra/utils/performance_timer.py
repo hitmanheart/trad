@@ -9,6 +9,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from types import TracebackType
 from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,12 @@ class PerformanceTimer:
             logger.debug("⏱️ 开始: %s", self.operation)
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> Literal[False]:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> Literal[False]:
         """退出上下文"""
         self.end_time = time.time()
         if self.start_time is None:
@@ -91,7 +97,7 @@ class PerformanceMonitor:
         self.metrics: dict[str, list[float]] = {}
         self.logger = logging.getLogger(__name__)
 
-    def record(self, operation: str, elapsed: float):
+    def record(self, operation: str, elapsed: float) -> None:
         """记录操作耗时
 
         Args:

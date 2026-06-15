@@ -78,9 +78,17 @@ class FileSystemModelPersistence(IModelPersistence):
             return self.base_dir / "models" / f"{model_id}.zip"
         return self.base_dir / "models" / f"{model_id}.pkl"
 
+    def get_model_path(self, model_id: str) -> Path:
+        """获取模型文件路径，供外部只读消费者定位工件。"""
+        return self._get_model_path(model_id)
+
     def _get_metadata_path(self, model_id: str) -> Path:
         """获取元数据文件路径"""
         return self.base_dir / "metadata" / f"{model_id}.json"
+
+    def get_metadata_path(self, model_id: str) -> Path:
+        """获取模型元数据文件路径，供外部只读消费者定位工件。"""
+        return self._get_metadata_path(model_id)
 
     def _get_backup_path(self, model_id: str) -> Path:
         """获取备份路径"""

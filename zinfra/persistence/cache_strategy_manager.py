@@ -119,7 +119,7 @@ class UnifiedCacheManager(ICacheManager):
         # 确保磁盘缓存目录存在
         self._ensure_disk_cache_dir()
 
-    def get(self, key: str, default: Any = None) -> Any | None:
+    def get(self, key: str, default: object = None) -> object | None:
         """获取缓存数据"""
         with self._lock:
             # 检查内存缓存
@@ -144,7 +144,7 @@ class UnifiedCacheManager(ICacheManager):
             self.miss_count += 1
             return default
 
-    def set(self, key: str, value: Any, ttl: int | timedelta | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | timedelta | None = None) -> bool:
         """设置缓存数据"""
         try:
             # 处理ttl参数

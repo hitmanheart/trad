@@ -26,11 +26,11 @@ class UnifiedDataManagerConfigMixin:
         self,
         base_path: str | None = None,
         cache_dir: str | None = None,
-        data_loader=None,
+        data_loader: object | None = None,
         config: dict[str, Any] | None = None,
-        config_manager=None,
-        logger=None,
-        **kwargs,
+        config_manager: object | None = None,
+        logger: object | None = None,
+        **kwargs: object,
     ):
         """初始化统一数据管理器
 
@@ -62,7 +62,7 @@ class UnifiedDataManagerConfigMixin:
             **kwargs,
         )
 
-    def get_config_value(self, key: str, default: Any = None) -> Any:
+    def get_config_value(self, key: str, default: object = None) -> object:
         """获取配置值
 
         Args:
@@ -145,8 +145,8 @@ class UnifiedDataManagerConfigMixin:
         self,
         base_path: str | None = None,
         cache_dir: str | None = None,
-        data_loader=None,
-        **kwargs,
+        data_loader: object | None = None,
+        **kwargs: object,
     ) -> None:
         """初始化增强数据管理器
 
@@ -332,17 +332,23 @@ class UnifiedDataManagerConfigMixin:
                 indicators_service = None
 
             class _TechnicalIndicatorsAdapter:
-                def __init__(self, service):
+                def __init__(self, service: object | None) -> None:
                     self._service = service
 
-                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                def calculate_indicators(
+                    self,
+                    data: pd.DataFrame,
+                    configs: object,
+                    symbol: object | None = None,
+                    use_cache: bool = True,
+                ) -> pd.DataFrame:
                     _ = symbol
                     _ = use_cache
                     if not self._service or not hasattr(self._service, "get_technical_indicators"):
                         return data
                     return self._service.get_technical_indicators(data, configs)
 
-                def add_basic_indicators(self, data):
+                def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
                     default_configs = {
                         "ma": {"periods": [5, 10, 20, 60]},
                         "rsi": {"period": 14},
@@ -350,7 +356,7 @@ class UnifiedDataManagerConfigMixin:
                     }
                     return self.calculate_indicators(data, default_configs)
 
-                def calculate_batch_indicators(self, **kwargs):
+                def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
                     data = kwargs.get("data")
                     configs = kwargs.get("configs") or {}
                     if data is None:
@@ -367,22 +373,28 @@ class UnifiedDataManagerConfigMixin:
             self.logger.warning("技术指标初始化失败，使用 DummyIndicators: %s", e)
 
             class DummyIndicators:
-                def calculate_indicators(self, data, configs, symbol=None, use_cache=True):
+                def calculate_indicators(
+                    self,
+                    data: pd.DataFrame,
+                    configs: object,
+                    symbol: object | None = None,
+                    use_cache: bool = True,
+                ) -> pd.DataFrame:
                     _ = configs
                     _ = symbol
                     _ = use_cache
                     return data
 
-                def add_basic_indicators(self, data):
+                def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
                     return data
 
-                def calculate_batch_indicators(self, **kwargs):
+                def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
                     return {}
 
             self._technical_indicators = DummyIndicators()
 
     @property
-    def technical_indicators(self):
+    def technical_indicators(self) -> object:
         """技术指标管理器属性- 延迟加载"""
         if self._technical_indicators is None:
             self._init_technical_indicators()

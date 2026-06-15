@@ -69,7 +69,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
     def __init__(
         self,
         component_name: str = None,
-        config_manager=None,
+        config_manager: object | None = None,
         metadata: ComponentMetadata | None = None,
     ):
         """初始化UI组件
@@ -83,7 +83,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         # 兼容：部分测试/调用方会把 RenderContext 作为第一个参数传入（历史构造方式）
         injected_context: RenderContext | None = None
 
-        def _is_render_context(obj: Any) -> bool:
+        def _is_render_context(obj: object) -> bool:
             return obj is not None and hasattr(obj, "page_name") and hasattr(obj, "session_data")
 
         if _is_render_context(component_name):
@@ -93,7 +93,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             injected_context = metadata  # type: ignore[assignment]
             metadata = None
 
-        def _coerce_metadata(meta: Any) -> ComponentMetadata | None:
+        def _coerce_metadata(meta: object) -> ComponentMetadata | None:
             if isinstance(meta, ComponentMetadata):
                 return meta
             if isinstance(meta, ContractComponentMetadata):
@@ -135,7 +135,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         self._status_value = ComponentStatus.INACTIVE.value
         self._status = ComponentStatus.INACTIVE
         self._status_contract = ContractComponentStatus.INACTIVE
-        self._services: dict[str, Any] = {}
+        self._services: dict[str, object] = {}
 
         # 如果注入了 RenderContext，把 session_data 中的服务注入到组件（用于 e2e 测试与旧调用方）
         if injected_context is not None:
@@ -166,7 +166,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
             }
 
     @abstractmethod
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> object:
         """统一渲染接口
 
         Args:
@@ -179,7 +179,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         # 子类必须实现具体的渲染逻辑
         # 可以通过 _render_with_context 或 _render_legacy 实现
 
-    def _render_with_context(self, context: RenderContext) -> Any:
+    def _render_with_context(self, context: RenderContext) -> object:
         """使用上下文渲染（统一架构）
 
         子类可以重写此方法以支持上下文渲染
@@ -187,7 +187,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         # 默认实现：调用传统的render方法
         return self._render_legacy()
 
-    def _render_legacy(self) -> Any:
+    def _render_legacy(self) -> object | None:
         """传统渲染方法（向后兼容）
 
         子类可以重写此方法以保持向后兼容
@@ -213,7 +213,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
         return True
 
-    def inject_service(self, service_name: str, service_instance: Any) -> None:
+    def inject_service(self, service_name: str, service_instance: object) -> None:
         """注入服务依赖
 
         Args:
@@ -223,7 +223,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         """
         self._services[service_name] = service_instance
 
-    def get_service(self, service_name: str) -> Any:
+    def get_service(self, service_name: str) -> object:
         """获取已注入的服务
 
         Args:
@@ -285,7 +285,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         """
         return self.refresh_manager.should_refresh_component(self.component_name)
 
-    def mark_refreshed(self):
+    def mark_refreshed(self) -> None:
         """标记组件已刷新"""
         self.refresh_manager.mark_component_refreshed(self.component_name)
         self._last_render_time = datetime.now()
@@ -320,12 +320,12 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
 
         self._status_value = value_str
 
-    def force_refresh(self):
+    def force_refresh(self) -> None:
         """强制刷新组件"""
         self.refresh_manager.force_refresh_component(self.component_name)
         self.invalidate_cache()
 
-    def invalidate_cache(self):
+    def invalidate_cache(self) -> None:
         """使组件缓存失效"""
         if f"{self.component_name}_state" in st.session_state:
             st.session_state[f"{self.component_name}_state"]["cache_valid"] = False
@@ -339,7 +339,7 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         """
         return st.session_state.get(f"{self.component_name}_state", {})
 
-    def update_component_state(self, updates: dict[str, Any]):
+    def update_component_state(self, updates: dict[str, Any]) -> None:
         """更新组件状态
 
         Args:

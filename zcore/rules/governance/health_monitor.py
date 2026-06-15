@@ -29,8 +29,21 @@ RULE_HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> object: ...
+
+
+class _HealthCheckService(Protocol):
+    def check_health(self) -> dict[str, Any]: ...
+
+    def shutdown(self) -> None: ...
+
+
 class _ServiceFactory(Protocol):
-    def get_service(self, service_name: str) -> Any | None: ...
+    def list_services(self) -> list[str]: ...
+
+    def get_service(self, service_name: str) -> _HealthCheckService | None: ...
 
 
 class _MonitorMetrics(TypedDict):
@@ -84,8 +97,8 @@ class ServiceHealthMonitor:
         self,
         service_factory: _ServiceFactory,
         config: HealthMonitorConfig | None = None,
-        config_manager=None,
-    ):
+        config_manager: _ConfigManagerLike | None = None,
+    ) -> None:
         """初始化健康监控器
 
         Args:
@@ -143,7 +156,7 @@ class ServiceHealthMonitor:
         )
         self.logger.info("服务健康监控器初始化完成")
 
-    def start(self):
+    def start(self) -> None:
         """启动健康监控器"""
         if self._running:
             self.logger.warning("健康监控器已运行")
@@ -168,7 +181,7 @@ class ServiceHealthMonitor:
         )
         self.logger.info("服务健康监控器已启动")
 
-    def stop(self):
+    def stop(self) -> None:
         """停止健康监控器"""
         if not self._running:
             return
@@ -620,7 +633,7 @@ class ServiceHealthMonitor:
         self,
         service_name: str,
         recovery_func: Callable[[str], bool],
-    ):
+    ) -> None:
         """注册自定义恢复动作
 
         Args:

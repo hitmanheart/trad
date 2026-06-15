@@ -15,6 +15,7 @@
 """
 
 import threading
+import logging
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -205,7 +206,7 @@ class UnifiedDataTypeManager:
             pass
 
     @property
-    def logger(self):
+    def logger(self) -> logging.Logger:
         """延迟获取logger"""
         if self._logger is None:
             get_logger_func = _get_logger_func()
@@ -349,7 +350,7 @@ class UnifiedDataTypeManager:
     # 核心类型查询接口
     # ============================================================================
 
-    def get_core_type_info(self, data_type):
+    def get_core_type_info(self, data_type: object) -> CoreTypeInfo | None:
         """获取核心类型信息"""
         self._ensure_initialized()
         return self._core_types.get(data_type)
@@ -373,12 +374,12 @@ class UnifiedDataTypeManager:
     # 配置管理接口
     # ============================================================================
 
-    def get_config(self, data_type) -> DataTypeConfig | None:
+    def get_config(self, data_type: object) -> DataTypeConfig | None:
         """获取数据类型配置"""
         self._ensure_initialized()
         return self._configurations.get(data_type)
 
-    def register_config(self, config: DataTypeConfig, allow_override: bool = False):
+    def register_config(self, config: DataTypeConfig, allow_override: bool = False) -> None:
         """注册数据类型配置
 
         Args:
@@ -414,7 +415,7 @@ class UnifiedDataTypeManager:
             # 审计日志失败不影响核心功能
             pass
 
-    def update_config(self, data_type, **updates):
+    def update_config(self, data_type: object, **updates: object) -> None:
         """更新数据类型配置
 
         Args:
@@ -455,7 +456,7 @@ class UnifiedDataTypeManager:
         self._ensure_initialized()
         return self._configurations.copy()
 
-    def validate_config(self, data_type) -> list[str]:
+    def validate_config(self, data_type: object) -> list[str]:
         """验证数据类型配置
 
         Returns:
@@ -498,7 +499,7 @@ class UnifiedDataTypeManager:
 
         return export_data
 
-    def import_configs(self, config_data: dict[str, Any], allow_override: bool = False):
+    def import_configs(self, config_data: dict[str, Any], allow_override: bool = False) -> None:
         """从字典格式导入配置
 
         Args:
@@ -559,19 +560,19 @@ class UnifiedDataTypeManager:
     # 统一转换接口
     # ============================================================================
 
-    def get_storage_key(self, data_type) -> str:
+    def get_storage_key(self, data_type: object) -> str:
         """获取存储标识符（用于文件路径和数据库键）"""
         self._ensure_initialized()
         info = self._core_types.get(data_type)
         return info.storage_key if info else data_type.value
 
-    def get_display_name(self, data_type) -> str:
+    def get_display_name(self, data_type: object) -> str:
         """获取显示名称（用于UI展示）"""
         self._ensure_initialized()
         info = self._core_types.get(data_type)
         return info.display_name if info else data_type.value
 
-    def _normalize_to_datatype(self, input_type):
+    def _normalize_to_datatype(self, input_type: object) -> object | None:
         """将不同输入规范化为 DataType（兼容层）。
 
         返回:
@@ -625,7 +626,7 @@ class UnifiedDataTypeManager:
 
         return None
 
-    def normalize_type(self, input_type, trace_id: str | None = None):
+    def normalize_type(self, input_type: object, trace_id: str | None = None) -> object | None:
         """标准化数据类型输入（兼容旧接口：返回 DataType 或 None）。"""
         self._ensure_initialized()
 
@@ -678,7 +679,7 @@ class UnifiedDataTypeManager:
     # 统一字符串转换接口
     # ============================================================================
 
-    def get_catalog_string(self, data_type) -> str:
+    def get_catalog_string(self, data_type: object) -> str:
         """获取catalog字符串（统一后直接使用DataType.value）
 
         Args:
@@ -690,7 +691,7 @@ class UnifiedDataTypeManager:
         self._ensure_initialized()
         return data_type.value
 
-    def from_catalog_string(self, catalog_string: str):
+    def from_catalog_string(self, catalog_string: str) -> object:
         """从catalog字符串转换为DataType
 
         Args:
@@ -710,7 +711,7 @@ class UnifiedDataTypeManager:
     # 路径管理接口
     # ============================================================================
 
-    def get_path_manager(self):
+    def get_path_manager(self) -> object:
         """获取路径管理器实例（延迟初始化）"""
         if self._path_manager is None:
             from config.path_manager import get_path_manager
@@ -718,7 +719,7 @@ class UnifiedDataTypeManager:
             self._path_manager = get_path_manager()
         return self._path_manager
 
-    def get_data_path(self, data_type, sub_path: str | None = None) -> Path:
+    def get_data_path(self, data_type: object, sub_path: str | None = None) -> Path:
         """获取数据类型的存储路径
 
         Args:
@@ -770,7 +771,7 @@ class UnifiedDataTypeManager:
 
         return base_path
 
-    def get_processed_data_path(self, data_type, sub_path: str | None = None) -> Path:
+    def get_processed_data_path(self, data_type: object, sub_path: str | None = None) -> Path:
         """获取数据类型的处理后数据路径
 
         Args:
@@ -952,7 +953,7 @@ def get_unified_data_type_manager() -> UnifiedDataTypeManager:
 
 # 保持向后兼容性 - 使用属性访问实现真正的懒加载
 class _LazyManager:
-    def __getattr__(self, name):
+    def __getattr__(self, name: str) -> object:
         manager = get_unified_data_type_manager()
         return getattr(manager, name)
 

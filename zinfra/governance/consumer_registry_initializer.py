@@ -20,6 +20,7 @@ from .data_governance_registry import (
     DataConsumerInfo,
     DataConsumerMapping,
     DataFrequency,
+    DataGovernanceManager,
     DataPriority,
 )
 
@@ -34,7 +35,7 @@ def _dt_requirements(requirements: dict[DataType, DataPriority]) -> dict[str, An
 class ConsumerRegistryInitializer:
     """Consumer registry initializer"""
 
-    def __init__(self, governance_manager):
+    def __init__(self, governance_manager: DataGovernanceManager) -> None:
         self._governance_manager = governance_manager
         self._consumer_definitions: dict[str, DataConsumerMapping] = {}
         self._build_predefined_definitions()

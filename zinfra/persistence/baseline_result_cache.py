@@ -8,7 +8,6 @@
 """
 
 import logging
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -17,27 +16,27 @@ class BaselineResultCache:
     """基线结果缓存"""
 
     def __init__(self):
-        self._cache: dict[str, Any] = {}
+        self._cache: dict[str, object] = {}
         logger.info("基线结果缓存已初始化")
 
     def _make_key(self, test_name: str, config_hash: str) -> str:
         return f"{test_name}:{config_hash}"
 
-    def get_baseline_result(self, key: str) -> Any | None:
+    def get_baseline_result(self, key: str) -> object | None:
         """获取基线结果"""
         return self._cache.get(key)
 
-    def set_baseline_result(self, key: str, result: Any) -> None:
+    def set_baseline_result(self, key: str, result: object) -> None:
         """设置基线结果"""
         self._cache[key] = result
 
     # --- API used by zservices.data.data_baseline_service ---
 
-    def get_result(self, test_name: str, config_hash: str) -> Any | None:
+    def get_result(self, test_name: str, config_hash: str) -> object | None:
         """接口：按 (test_name, config_hash) 获取缓存结果。"""
         return self.get_baseline_result(self._make_key(test_name, config_hash))
 
-    def set_result(self, test_name: str, config_hash: str, result: Any) -> bool:
+    def set_result(self, test_name: str, config_hash: str, result: object) -> bool:
         """接口：按 (test_name, config_hash) 设置缓存结果。"""
         self.set_baseline_result(self._make_key(test_name, config_hash), result)
         return True

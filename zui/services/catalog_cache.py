@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Protocol, cast
 
 import streamlit as st
 
@@ -15,6 +15,19 @@ from zservices.preflight.redis_readout_cache_service import (
 )
 from zui.services.shared_resources import get_catalog_ui_service
 
+CatalogUIModel = dict[str, object]
+
+
+class _CatalogUIDataProvider(Protocol):
+    def get_ui_data_model(
+        self,
+        *,
+        include_detailed_coverage: bool,
+        force_refresh: bool,
+        cache_key_suffix: str | None,
+    ) -> CatalogUIModel:
+        """Return the catalog UI model consumed by data-management views."""
+
 
 def _catalog_ui_redis_key(include_detailed: bool, cache_key_suffix: str | None) -> str:
     suffix = str(cache_key_suffix or "default")
@@ -24,14 +37,16 @@ def _catalog_ui_redis_key(include_detailed: bool, cache_key_suffix: str | None) 
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def _load_catalog_ui_model(include_detailed: bool, cache_key_suffix: str | None) -> Any:
+def _load_catalog_ui_model(
+    include_detailed: bool, cache_key_suffix: str | None
+) -> CatalogUIModel:
     """Load catalog UI model with shared service and cache the result."""
     redis_key = _catalog_ui_redis_key(include_detailed, cache_key_suffix)
     cached = readout_cache_get_json(redis_key)
     if cached is not None:
         return cached
 
-    service = get_catalog_ui_service()
+    service = cast(_CatalogUIDataProvider, get_catalog_ui_service())
     model = service.get_ui_data_model(
         include_detailed_coverage=include_detailed,
         force_refresh=False,
@@ -47,13 +62,13 @@ def get_catalog_ui_model(
     *,
     force_refresh: bool = False,
     cache_key_suffix: str | None = None,
-) -> Any:
+) -> CatalogUIModel:
     """Return catalog UI model leveraging shared cache."""
     redis_key = _catalog_ui_redis_key(include_detailed, cache_key_suffix)
     if force_refresh:
         _load_catalog_ui_model.clear()
         try:
-            service = get_catalog_ui_service()
+            service = cast(_CatalogUIDataProvider, get_catalog_ui_service())
             model = service.get_ui_data_model(
                 include_detailed_coverage=include_detailed,
                 force_refresh=True,

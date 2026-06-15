@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 
 
-def render_config_tab(page_instance) -> None:  # noqa: ARG001
+def render_config_tab(page_instance: object) -> None:  # noqa: ARG001
     """渲染数据配置标签页（只读，真实信息优先）。
 
     说明：

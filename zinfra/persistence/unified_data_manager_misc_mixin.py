@@ -14,8 +14,9 @@
 """
 
 from collections.abc import Callable
+from collections.abc import MutableMapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     pass
@@ -31,11 +32,11 @@ import pandas as pd
 
 class UnifiedDataManagerMiscMixin:
     # Type-only contract for mixin composition (avoid mypy attr-defined noise).
-    logger: Any
-    _config: Any
-    _custom_indicators: dict[str, Callable[..., Any]]
+    logger: object
+    _config: MutableMapping[str, object]
+    _custom_indicators: dict[str, Callable[..., pd.Series]]
 
-    def get_loader(self) -> Any:
+    def get_loader(self) -> object:
         """Compatibility helper: return the underlying loader when available."""
         return getattr(self, "data_loader", self)
 
@@ -49,11 +50,11 @@ class UnifiedDataManagerMiscMixin:
             source: str | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
-            **kwargs: Any,
+            **kwargs: object,
         ) -> pd.DataFrame | None: ...
 
-        def get_config_value(self, key: str, default: Any | None = ...) -> Any: ...
-        def _ensure_series(self, value: Any) -> pd.Series: ...
+        def get_config_value(self, key: str, default: object = ...) -> object: ...
+        def _ensure_series(self, value: object) -> pd.Series: ...
 
     def validate_data(self, data: pd.DataFrame, data_type: str = "stock") -> bool:
         """验证数据质量
@@ -92,7 +93,7 @@ class UnifiedDataManagerMiscMixin:
             self.logger.error("数据验证失败: %s", e)
             return False
 
-    def check_data_quality(self, data: pd.DataFrame) -> dict[str, Any]:
+    def check_data_quality(self, data: pd.DataFrame) -> dict[str, object]:
         """返回数据质量报告（缺失值/重复值等）"""
         try:
             if data is None or data.empty:
@@ -115,7 +116,7 @@ class UnifiedDataManagerMiscMixin:
         self._custom_indicators[name] = func
 
     def calculate_custom_indicator(
-        self, name: str, data: pd.DataFrame | pd.Series, **kwargs
+        self, name: str, data: pd.DataFrame | pd.Series, **kwargs: object
     ) -> pd.Series:
         """计算自定义指标"""
         if name not in self._custom_indicators:
@@ -129,7 +130,7 @@ class UnifiedDataManagerMiscMixin:
         """返回当前时间戳（秒）"""
         return datetime.now().timestamp()
 
-    def get_config(self, key: str, default: Any = None) -> Any:
+    def get_config(self, key: str, default: object = None) -> object:
         """获取配置值
 
         Args:
@@ -189,7 +190,7 @@ class UnifiedDataManagerMiscMixin:
             else:
                 return {}
 
-    def set_config(self, key: str, value: Any) -> None:
+    def set_config(self, key: str, value: object) -> None:
         """设置配置值
 
         Args:

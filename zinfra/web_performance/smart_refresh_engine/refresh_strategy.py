@@ -84,7 +84,7 @@ class RefreshStrategy(ABC):
             "config": self.config,
         }
 
-    def reset_stats(self):
+    def reset_stats(self) -> None:
         """Reset internal stats."""
         self.decision_count = 0
         self.refresh_count = 0
@@ -151,7 +151,7 @@ class StateBasedRefreshStrategy(RefreshStrategy):
         super().__init__(RefreshStrategyType.STATE_BASED, config)
 
         # Comparator for state changes
-        self.state_comparator: Callable[[Any, Any], bool] = self.config.get(
+        self.state_comparator: Callable[[object, object], bool] = self.config.get(
             "state_comparator", self._default_state_comparator
         )
 
@@ -162,9 +162,9 @@ class StateBasedRefreshStrategy(RefreshStrategy):
         self.min_interval: float = float(self.config.get("min_interval", 0.5))
 
         # State history per component
-        self.state_history: dict[str, list[Any]] = {}
+        self.state_history: dict[str, list[object]] = {}
 
-    def _default_state_comparator(self, old_state: Any, new_state: Any) -> bool:
+    def _default_state_comparator(self, old_state: object, new_state: object) -> bool:
         """Default comparator: True if change exceeds threshold or values differ."""
         if old_state is None or new_state is None:
             return old_state != new_state

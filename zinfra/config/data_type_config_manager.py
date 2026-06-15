@@ -147,7 +147,7 @@ class DataTypeConfigManager:
 
         self.logger.info("初始化完成，注册了%s个数据类型映射", len(self._mappings))
 
-    def register_mapping(self, mapping: DataTypeMapping):
+    def register_mapping(self, mapping: DataTypeMapping) -> None:
         """注册数据类型映射"""
         if mapping.enum_type in self._mappings:
             self.logger.warning("数据类型%s已存在，将覆盖现有配置", mapping.enum_type)

@@ -6,16 +6,29 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import Any, cast
 
 import pandas as pd
 import pytest
+from share.types import DataType
+from zinfra.persistence.unified_data_manager_load_fund_index_mixin import (
+    UnifiedDataManagerLoadFundIndexMixin,
+)
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, encoding="utf-8")
+
+
+def test_sector_date_based_snapshots_use_data_type_contract() -> None:
+    signature = inspect.signature(
+        UnifiedDataManagerLoadFundIndexMixin._load_sector_date_based_snapshots
+    )
+
+    assert signature.parameters["data_type"].annotation is DataType
 
 
 def test_unified_data_manager_loads_ths_sector_snapshots(

@@ -101,7 +101,7 @@ class RefreshScheduler:
         self.stats_lock = threading.Lock()
         self.queue_lock = threading.Lock()
 
-    def start(self):
+    def start(self) -> None:
         if self.is_running:
             return
         self.is_running = True
@@ -110,7 +110,7 @@ class RefreshScheduler:
         self.scheduler_thread.start()
         self.logger.info("RefreshScheduler started")
 
-    def stop(self):
+    def stop(self) -> None:
         if not self.is_running:
             return
         self.is_running = False

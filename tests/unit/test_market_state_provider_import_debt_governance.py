@@ -31,6 +31,20 @@ def test_market_data_provider_does_not_resolve_market_env_judge_from_global_di()
     assert not hasattr(provider, "_create_market_env_judge")
 
 
+def test_market_data_provider_exposes_typed_boundary() -> None:
+    """MarketDataProvider 只暴露注入对象和字符串日期契约。"""
+    from zinfra.persistence.market_data_provider import MarketDataProvider
+
+    init_sig = inspect.signature(MarketDataProvider)
+    get_all_data_sig = inspect.signature(MarketDataProvider.get_all_data)
+
+    assert init_sig.parameters["data_manager"].annotation == object | None
+    assert init_sig.parameters["market_env_judge"].annotation == object | None
+    assert get_all_data_sig.parameters["symbols"].annotation == list[str]
+    assert get_all_data_sig.parameters["start_date"].annotation is str
+    assert get_all_data_sig.parameters["end_date"].annotation is str
+
+
 def test_market_state_provider_does_not_reference_zservices_implementation() -> None:
     """zcore 市场状态 provider 只能依赖接口/DI，不应直接引用 zservices 实现。"""
     import zcore.market_state.state_provider as state_provider

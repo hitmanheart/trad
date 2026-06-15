@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from share.interfaces.i_cache_manager import ICacheManager
@@ -23,7 +23,15 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(
+    name: str,
+) -> (
+    type[ICacheManager]
+    | type[IOptimizer]
+    | type[IPerformanceMonitor]
+    | type[IRefreshManager]
+    | type[IWebPerformanceManager]
+):
     if name == "ICacheManager":
         from share.interfaces.i_cache_manager import ICacheManager as _t
         return _t

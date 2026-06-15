@@ -25,8 +25,8 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取股票数据
 
         Args:
@@ -48,8 +48,8 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取指数数据
 
         Args:
@@ -69,8 +69,8 @@ class IDataManager(ABC):
         self,
         symbol: str,
         report_type: str = "annual",
-        **kwargs,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """获取财务数据
 
         Args:
@@ -90,7 +90,7 @@ class IDataManager(ABC):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, Any]:
         """批量获取多只股票数据
 
@@ -107,7 +107,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def validate_data(self, data: Any, data_type: str = "stock") -> bool:
+    def validate_data(self, data: object, data_type: str = "stock") -> bool:
         """验证数据完整性和有效性（向后兼容方法）
         Args:
             data: 待验证的数据
@@ -125,7 +125,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def get_validation_service(self):
+    def get_validation_service(self) -> object | None:
         """获取验证服务实例
 
         Returns:

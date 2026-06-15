@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
@@ -15,6 +15,11 @@ from share.interfaces.i_cache_manager import ICacheManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
+
+
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> dict[str, Any] | None:
+        """Return config mapping for the requested key."""
 
 
 class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
@@ -29,10 +34,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         self,
         enhanced_manager: UnifiedDataManager | None = None,
         cache_manager: ICacheManager | None = None,
-        validation_provider: Any = None,
-        config_manager=None,
-        **kwargs,
-    ):
+        validation_provider: object | None = None,
+        config_manager: object | None = None,
+        **kwargs: object,
+    ) -> None:
         """初始化数据管理器实现
 
         Args:
@@ -43,7 +48,11 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             **kwargs: 其他初始化参数
 
         """
-        config = config_manager.get_config("enhanced_data_manager", {}) if config_manager else None
+        config = (
+            cast(_ConfigManagerLike, config_manager).get_config("enhanced_data_manager", {})
+            if config_manager
+            else None
+        )
         super().__init__("enhanced_data_manager", config=config)
 
         # 迁移期兼容：保留 config_manager 引用，但不向基类透传未知参数
@@ -181,8 +190,8 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> object | None:
         """获取股票数据
 
         Args:
@@ -230,7 +239,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取指数数据
 
@@ -278,7 +287,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         self,
         symbol: str,
         report_type: str = "annual",
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取财务数据
 
@@ -482,7 +491,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         except (TypeError, ValueError, AttributeError):
             return False
 
-    def get_validation_service(self) -> Any:
+    def get_validation_service(self) -> object | None:
         """获取验证服务实例"""
         try:
             return self._validation_service
@@ -680,7 +689,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         data: pd.DataFrame,
         frequency: str = "daily",
         data_type: str = "stock",
-        **kwargs: Any,
+        **kwargs: object,
     ) -> bool:
         """数据落盘保存（迁移期兼容）"""
 
@@ -712,7 +721,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         data: pd.DataFrame,
         data_type: str = "stock",
         frequency: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> bool:
         """统一的落盘入口，便于测试/兼容 patch。"""
         if not hasattr(self._enhanced_manager, "save_data"):

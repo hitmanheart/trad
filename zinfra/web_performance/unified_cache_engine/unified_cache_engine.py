@@ -16,7 +16,7 @@ from typing import Any
 from zinfra.logging import get_logger
 
 from .cache_monitor import CacheMonitor, get_cache_monitor
-from .cache_optimizer import CacheOptimizer, get_cache_optimizer
+from .cache_optimizer import CacheOptimizer, OptimizationResult, get_cache_optimizer
 from .cache_strategy_manager import (
     CacheConfig,
     CacheEntry,
@@ -31,14 +31,14 @@ from .cache_strategy_manager import (
 class CacheBackend:
     """缓存后端基类"""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str) -> None:
         self.name = name
         self.logger = get_logger(f"CacheBackend_{name}")
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str) -> object:
         raise NotImplementedError
 
-    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
         raise NotImplementedError
 
     def delete(self, key: str) -> bool:
@@ -65,7 +65,7 @@ class CacheBackend:
 class PersistentCacheBackend(CacheBackend):
     """持久化缓存后端"""
 
-    def __init__(self, name: str, cache_dir: str | None = None):
+    def __init__(self, name: str, cache_dir: str | None = None) -> None:
         super().__init__(name)
         self.cache_dir = Path(cache_dir or "cache") / name
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -75,10 +75,10 @@ class PersistentCacheBackend(CacheBackend):
         self._index: dict[str, dict[str, Any]] = {}
         self._load_index()
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str) -> object:
         raise NotImplementedError
 
-    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
         raise NotImplementedError
 
     def delete(self, key: str) -> bool:
@@ -123,12 +123,12 @@ class PersistentCacheBackend(CacheBackend):
 class MemoryCacheBackend(CacheBackend):
     """内存缓存后端"""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str) -> None:
         super().__init__(name)
         self._cache: dict[str, CacheEntry] = {}
         self._lock = threading.RLock()
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str) -> object:
         with self._lock:
             entry = self._cache.get(key)
             if entry and not entry.is_expired():
@@ -139,7 +139,7 @@ class MemoryCacheBackend(CacheBackend):
                 del self._cache[key]
             return None
 
-    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
         with self._lock:
             try:
                 entry = CacheEntry(
@@ -187,7 +187,7 @@ class MemoryCacheBackend(CacheBackend):
                     removed += 1
             return removed
 
-    def _estimate_size(self, value: Any) -> int:
+    def _estimate_size(self, value: object) -> int:
         """估算值的大小"""
         try:
             return len(pickle.dumps(value))
@@ -203,7 +203,7 @@ class UnifiedCacheEngine:
         strategy_manager: CacheStrategyManager | None = None,
         monitor: CacheMonitor | None = None,
         optimizer: CacheOptimizer | None = None,
-    ):
+    ) -> None:
         self.logger = get_logger(__name__)
         self.strategy_manager = strategy_manager or get_cache_strategy_manager()
         self.monitor = monitor or get_cache_monitor()
@@ -390,7 +390,7 @@ class UnifiedCacheEngine:
             CacheLevel.DISTRIBUTED,
         ]
 
-    def _promote_to_higher_level(self, key: str, value: Any, cache_name: str) -> None:
+    def _promote_to_higher_level(self, key: str, value: object, cache_name: str) -> None:
         """将缓存提升到更高级别"""
         try:
             # 提升到内存缓存
@@ -422,7 +422,7 @@ class UnifiedCacheEngine:
             removed = backend.remove_entries(keys_to_evict)
             self.monitor.record_eviction(cache_name, removed)
 
-    def _apply_optimization(self, cache_name: str, optimization) -> bool:
+    def _apply_optimization(self, cache_name: str, optimization: OptimizationResult) -> bool:
         """应用优化结果"""
         try:
             # 这里应该更新配置并重新创建后端
@@ -454,7 +454,7 @@ class UnifiedCacheEngine:
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.warning("清理过期缓存失败: %s", e)
 
-    def _estimate_size(self, value: Any) -> int:
+    def _estimate_size(self, value: object) -> int:
         """估算值的大小"""
         try:
             import pickle
@@ -465,7 +465,7 @@ class UnifiedCacheEngine:
 
     # 缓存管理方法
     def set(
-        self, key: str, value: Any, ttl: int | None = None, level: CacheLevel = CacheLevel.MEMORY
+        self, key: str, value: object, ttl: int | None = None, level: CacheLevel = CacheLevel.MEMORY
     ) -> bool:
         """设置缓存"""
         try:
@@ -483,7 +483,7 @@ class UnifiedCacheEngine:
             self.logger.warning("设置缓存失败 %s: %s", key, e)
             return False
 
-    def get(self, key: str, default: Any = None, level: CacheLevel | None = None) -> Any:
+    def get(self, key: str, default: object = None, level: CacheLevel | None = None) -> object:
         """获取缓存"""
         cache_name = self._extract_cache_name(key)  # 将变量定义移到try外面
         try:
@@ -577,10 +577,10 @@ class UnifiedCacheEngine:
     def get_or_set(
         self,
         key: str,
-        factory: Callable[[], Any],
+        factory: Callable[[], object],
         ttl: int | None = None,
         level: CacheLevel = CacheLevel.MEMORY,
-    ) -> Any:
+    ) -> object:
         """获取缓存，不存在则通过工厂函数创建"""
         value = self.get(key, level=level)
         if value is None:
@@ -719,7 +719,7 @@ def reset_unified_cache_engine() -> None:
 class PersistentCacheBackendImpl(PersistentCacheBackend):
     """持久化缓存后端实现"""
 
-    def get(self, key: str) -> Any:
+    def get(self, key: str) -> object:
         with self._lock:
             if key not in self._index:
                 return None
@@ -756,7 +756,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
 
             return None
 
-    def set(self, key: str, value: Any, ttl: int | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
         with self._lock:
             try:
                 # 序列化数据

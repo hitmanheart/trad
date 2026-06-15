@@ -4,6 +4,7 @@
 """
 
 import logging
+from types import TracebackType
 from typing import Any, TypeVar
 from unittest.mock import MagicMock, Mock, patch
 
@@ -60,7 +61,11 @@ class MockFactory(BaseFactory[T]):
         return mock_instance
 
     def set_mock_behavior(
-        self, key: str, method_name: str, return_value: Any = None, side_effect: Any | None = None
+        self,
+        key: str,
+        method_name: str,
+        return_value: object = None,
+        side_effect: object | None = None,
     ) -> None:
         """设置模拟行为
 
@@ -180,7 +185,12 @@ class TestFactoryHelper:
         self._original_instances = self.factory._instances.copy()  # noqa: SLF001
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """退出上下文
 
         Args:
@@ -291,9 +301,9 @@ class FactoryTestMixin:
         self,
         factory: BaseFactory,
         method_name: str,
-        return_value: Any = None,
-        side_effect: Any | None = None,
-    ):
+        return_value: object = None,
+        side_effect: object | None = None,
+    ) -> object:
         """修补工厂方法
 
         Args:

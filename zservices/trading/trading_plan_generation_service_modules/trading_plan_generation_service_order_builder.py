@@ -257,10 +257,10 @@ def _build_executable_orders_from_signals(
     # NOTE: runtime-bind helpers from the canonical module so tests can monkeypatch without drift.
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = svc._get_unified_data_manager
-    _try_get_last_close_price = svc._try_get_last_close_price
-    _dedup_keep_order = svc._dedup_keep_order
-    _build_executable_orders_summary = svc._build_executable_orders_summary
+    get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
+    try_get_last_close_price = getattr(svc, "_try_get_last_close_price")
+    dedup_keep_order = getattr(svc, "_dedup_keep_order")
+    build_executable_orders_summary = getattr(svc, "_build_executable_orders_summary")
 
     diag: dict[str, Any] = {
         "status": "skipped",
@@ -284,7 +284,7 @@ def _build_executable_orders_from_signals(
         return [], diag
 
     try:
-        dm = _get_unified_data_manager()
+        dm = get_unified_data_manager()
         dm_reason = "ok"
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         dm = None
@@ -295,13 +295,13 @@ def _build_executable_orders_from_signals(
         return [], diag
 
     # Build latest market snapshot for symbols we may trade (signals + current holdings).
-    syms: list[str] = _dedup_keep_order(
+    syms: list[str] = dedup_keep_order(
         [str(s) for s in list((signals or {}).keys()) + list((shares_by_symbol or {}).keys()) if str(s)]
     )
     latest_market_data: dict[str, dict[str, Any]] = {}
     missing_price: list[str] = []
     for sym in syms:
-        p = _try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
+        p = try_get_last_close_price(data_manager=dm, symbol=str(sym), as_of_date=str(as_of_date))
         if p is None or p <= 0.0:
             missing_price.append(str(sym))
             continue
@@ -968,7 +968,7 @@ def _build_executable_orders_from_signals(
     diag["order_count"] = int(len(orders))
     # Final, stable summary bucket for UI/debugging (facts-only).
     try:
-        diag["summary"] = _build_executable_orders_summary(diag)
+        diag["summary"] = build_executable_orders_summary(diag)
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         pass
     return orders, diag

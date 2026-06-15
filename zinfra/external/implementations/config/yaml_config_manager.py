@@ -1,7 +1,6 @@
 """YAML配置管理器实现"""
 
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -11,9 +10,9 @@ class YamlConfigManager:
 
     def __init__(self, config_path: str | None = None):
         self.config_path = config_path
-        self._config_data: dict[str, Any] = {}
+        self._config_data: dict[str, object] = {}
 
-    def load_config(self, path: str) -> dict[str, Any]:
+    def load_config(self, path: str) -> dict[str, object]:
         """加载YAML配置文件"""
         config_file = Path(path)
         if config_file.exists():
@@ -21,11 +20,11 @@ class YamlConfigManager:
                 self._config_data = yaml.safe_load(f) or {}
         return self._config_data
 
-    def get_config(self, key: str, default: Any = None) -> Any:
+    def get_config(self, key: str, default: object = None) -> object:
         """获取配置值"""
         return self._config_data.get(key, default)
 
-    def set_config(self, key: str, value: Any) -> None:
+    def set_config(self, key: str, value: object) -> None:
         """设置配置值"""
         self._config_data[key] = value
 

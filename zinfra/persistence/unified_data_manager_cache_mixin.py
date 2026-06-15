@@ -15,7 +15,7 @@
 
 import os
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -34,13 +34,13 @@ class UnifiedDataManagerCacheMixin:
         from share.interfaces.i_cache_manager import ICacheManager
 
         cache: ICacheManager
-        cache_metadata: dict[str, dict[str, Any]]
+        cache_metadata: dict[str, dict[str, object]]
         cache_dir: str
-        logger: Any
+        logger: object
 
-        def get_config_value(self, key: str, default: Any = None) -> Any: ...
+        def get_config_value(self, key: str, default: object = None) -> object: ...
 
-    def _get_cache(self, key: str) -> Any:
+    def _get_cache(self, key: str) -> object | None:
         """获取缓存数据"""
         cache_enabled = self.get_config_value(
             "enable_cache", self.get_config_value("cache_enabled", True)
@@ -60,7 +60,7 @@ class UnifiedDataManagerCacheMixin:
 
         return None
 
-    def _set_cache(self, key: str, data: Any) -> None:
+    def _set_cache(self, key: str, data: object) -> None:
         """设置缓存数据"""
         cache_enabled = self.get_config_value(
             "enable_cache", self.get_config_value("cache_enabled", True)
@@ -147,7 +147,7 @@ class UnifiedDataManagerCacheMixin:
 
             self.logger.info("清理缓存: 删除 %s 个缓存项", len(keys_to_remove))
 
-    def _estimate_size(self, data: Any) -> int:
+    def _estimate_size(self, data: object) -> int:
         """估算数据大小(字节)"""
         try:
             if isinstance(data, pd.DataFrame):

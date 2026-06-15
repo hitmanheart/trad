@@ -20,11 +20,11 @@ class BaseDataLoader(ABC):
 
     def __init__(
         self,
-        *args: Any,
+        *args: object,
         config: dict[str, Any] | None = None,
         name: str | None = None,
         logger: logging.Logger | None = None,
-        **_kwargs: Any,
+        **_kwargs: object,
     ):
         """初始化基础数据加载器（兼容不同历史签名）。
 
@@ -61,7 +61,7 @@ class BaseDataLoader(ABC):
             dict(resolved_config) if isinstance(resolved_config, dict) else {}
         )
         self._logger = logger or logging.getLogger(self._name)
-        self._data: Any = None
+        self._data: object = None
         self._loaded = False
         self._source: str | None = None
         self.is_initialized = False
@@ -85,7 +85,7 @@ class BaseDataLoader(ABC):
         return self._config.copy()
 
     @property
-    def data(self) -> Any:
+    def data(self) -> object:
         """获取加载的数据
 
         Returns:
@@ -116,7 +116,7 @@ class BaseDataLoader(ABC):
         """
         return self._source
 
-    def load(self, source: str | Path, **kwargs) -> Any:
+    def load(self, source: str | Path, **kwargs: object) -> object:
         """加载数据
 
         Args:
@@ -147,7 +147,7 @@ class BaseDataLoader(ABC):
             self._logger.error("数据加载失败: %s", e)
             raise DataLoaderError(f"数据加载失败: {e}") from e
 
-    def reload(self, **kwargs) -> Any:
+    def reload(self, **kwargs: object) -> object:
         """重新加载数据
 
         Args:
@@ -204,7 +204,7 @@ class BaseDataLoader(ABC):
             pass
         self._logger.info("更新数据加载器 %s 的配置", self._name)
 
-    def _load_data(self, source: str | Path, **kwargs) -> Any:
+    def _load_data(self, source: str | Path, **kwargs: object) -> object:
         """旧接口：从 source 加载数据（子类可覆盖）。
 
         默认实现会尝试映射到 `_load_from_source(...)`，以便新/旧实现都可被工厂创建。
@@ -217,8 +217,8 @@ class BaseDataLoader(ABC):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """新接口：按 symbol/日期范围加载数据（单测/工厂期望）。
 
         语义：
@@ -262,12 +262,12 @@ class BaseDataLoader(ABC):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """新接口实现点（子类必须实现）。"""
         raise NotImplementedError("BaseDataLoader._load_from_source is not implemented")
 
-    def initialize(self, **kwargs: Any) -> None:
+    def initialize(self, **kwargs: object) -> None:
         """初始化加载器（可多次调用，幂等）。"""
         if self.is_initialized:
             return
@@ -290,7 +290,7 @@ class BaseDataLoader(ABC):
     def _get_default_config(self) -> dict[str, Any]:
         return {}
 
-    def _initialize(self, **_kwargs: Any) -> None:
+    def _initialize(self, **_kwargs: object) -> None:
         return None
 
     def _validate_config_impl(self) -> None:

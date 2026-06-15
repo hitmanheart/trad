@@ -40,7 +40,7 @@ class EnhancedDataLoader(ABC):
         self._name = name
         self._config = config or {}
         self._logger = logger or logging.getLogger(name)
-        self._data = None
+        self._data: object = None
         self._loaded = False
         self._source = None
 
@@ -86,7 +86,7 @@ class EnhancedDataLoader(ABC):
         return self._config.copy()
 
     @property
-    def data(self) -> Any:
+    def data(self) -> object:
         """获取加载的数据
 
         Returns:
@@ -126,7 +126,7 @@ class EnhancedDataLoader(ABC):
         """
         return self._stats.copy()
 
-    def load(self, source: str | Path, **kwargs) -> Any:
+    def load(self, source: str | Path, **kwargs: object) -> object:
         """加载数据（带缓存和重试）
 
         Args:
@@ -178,7 +178,7 @@ class EnhancedDataLoader(ABC):
             self._logger.error("数据加载失败: %s", e)
             raise DataLoaderError(f"数据加载失败: {e}") from e
 
-    def reload(self, **kwargs) -> Any:
+    def reload(self, **kwargs: object) -> object:
         """重新加载数据
 
         Args:
@@ -260,7 +260,7 @@ class EnhancedDataLoader(ABC):
         self._logger.info("更新数据加载器 %s 的配置", self._name)
 
     @abstractmethod
-    def _load_data(self, source: str | Path, **kwargs) -> Any:
+    def _load_data(self, source: str | Path, **kwargs: object) -> object:
         """加载数据的抽象方法
 
         子类应该重写此方法来实现具体的数据加载逻辑。
@@ -274,7 +274,7 @@ class EnhancedDataLoader(ABC):
         """
         pass
 
-    def _load_with_retry(self, source: str | Path, **kwargs) -> Any:
+    def _load_with_retry(self, source: str | Path, **kwargs: object) -> object:
         """带重试的数据加载
 
         Args:
@@ -307,7 +307,7 @@ class EnhancedDataLoader(ABC):
             f"数据加载失败，经过 {self._retry_attempts} 次重试: {last_exception}"
         ) from last_exception
 
-    def _validate_data(self, data: Any) -> None:
+    def _validate_data(self, data: object) -> None:
         """验证数据
 
         Args:
@@ -327,7 +327,7 @@ class EnhancedDataLoader(ABC):
         self._custom_validate_data(data)
 
     @abstractmethod
-    def _custom_validate_data(self, data: Any) -> None:
+    def _custom_validate_data(self, data: object) -> None:
         """自定义数据验证
 
         子类可以重写此方法来实现特定的数据验证逻辑。

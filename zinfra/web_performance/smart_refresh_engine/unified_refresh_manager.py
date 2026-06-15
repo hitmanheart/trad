@@ -32,7 +32,7 @@ class ComponentInfo:
     """Component registration information."""
 
     component_id: str
-    refresh_callback: Callable[[], Any]
+    refresh_callback: Callable[[], object]
     refresh_condition: RefreshCondition
     strategy: RefreshStrategy
     conditions: list[RefreshCondition] = field(default_factory=list)
@@ -130,7 +130,7 @@ class UnifiedRefreshManager(IRefreshManager):
     def register_component(
         self,
         component_id: str,
-        refresh_func: Callable,
+        refresh_func: Callable[..., object],
         conditions: list[RefreshCondition],
     ) -> None:
         """Register a component for refresh management."""
@@ -149,7 +149,7 @@ class UnifiedRefreshManager(IRefreshManager):
             primary = max(conditions, key=lambda c: c.priority)
 
             # The scheduler expects a zero-arg callback.
-            def refresh_callback() -> Any:
+            def refresh_callback() -> object:
                 return refresh_func()
 
             strategy = self._create_refresh_strategy(None)

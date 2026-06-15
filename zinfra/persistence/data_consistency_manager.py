@@ -140,7 +140,7 @@ class DataConsistencyManager:
         self,
         data: dict[str, Any],
         rule_name: str,
-        rule_config: Any,
+        rule_config: object,
     ) -> bool:
         """应用验证规则"""
         # 这里可以实现具体的验证规则逻辑
@@ -151,7 +151,7 @@ class DataConsistencyManager:
         """获取数据标准"""
         return self._data_standards.get(data_type)
 
-    def register_data_standard(self, standard: DataStandard):
+    def register_data_standard(self, standard: DataStandard) -> None:
         """注册数据标准"""
         self._data_standards[standard.data_type] = standard
         self.logger.info("注册数据标准: %s", standard.data_type.value)

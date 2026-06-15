@@ -1,0 +1,37 @@
+"""Exception object contract tests."""
+
+# 文件路径：tests/unit/zinfra/test_exception_object_contract.py
+# 文件名：test_exception_object_contract.py
+# 文件职责：验证 zinfra 异常基础设施开放载荷类型收窄为 object 后仍保持详情透传。
+
+import inspect
+
+from zinfra.exception_handlers import ExceptionHandler, exception_handler
+from zinfra.exceptions import BaseException, ConfigurationError, ValidationError
+
+
+def test_exception_details_use_object_contract() -> None:
+    assert inspect.signature(BaseException).parameters["details"].annotation == object | None
+    assert inspect.signature(ValidationError).parameters["value"].annotation == object | None
+    assert inspect.signature(ConfigurationError).parameters["config_value"].annotation == object | None
+
+
+def test_exception_handler_fallback_and_details_use_object_contract() -> None:
+    assert inspect.signature(ExceptionHandler.create_error_response).parameters["details"].annotation == (
+        object | None
+    )
+    assert inspect.signature(exception_handler).parameters["fallback_value"].annotation is object
+
+
+def test_exception_details_still_pass_through_response() -> None:
+    details = {"symbols": ["SPY"], "threshold": 0.7}
+    error = BaseException("bad input", details=details)
+    response = ExceptionHandler(enable_traceback=False).create_error_response(
+        error.error_code,
+        str(error),
+        error.details,
+        {"stage": "unit"},
+    )
+
+    assert response["error"]["details"] is details
+    assert response["error"]["context"] == {"stage": "unit"}

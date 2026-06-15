@@ -6,11 +6,14 @@
 import json
 import logging
 import os
-from typing import Any
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 REQUIRED_SECTIONS = ["cache", "data", "services"]
 VALID_CACHE_TYPES = {"memory", "redis", "file"}
+ConfigValue = object
+ValidationRule = dict[str, ConfigValue]
+ValidatorFunc = Callable[[str, ConfigValue, ConfigValue], str]
 
 
 class ConfigValidator:
@@ -21,7 +24,7 @@ class ConfigValidator:
 
     def __init__(self):
         """初始化配置验证器"""
-        self.validators = {}
+        self.validators: dict[str, ValidatorFunc] = {}
         self.errors: list[str] = []
         self._setup_default_validators()
 
@@ -35,7 +38,9 @@ class ConfigValidator:
             "pattern": self._validate_pattern,
         }
 
-    def validate(self, config: dict[str, Any], rules: dict[str, Any] | None = None) -> bool:
+    def validate(
+        self, config: dict[str, ConfigValue], rules: dict[str, ValidationRule] | None = None
+    ) -> bool:
         """验证配置
 
         Args:
@@ -75,14 +80,17 @@ class ConfigValidator:
 
         return len(self.errors) == 0
 
-    def _validate_required(self, key: str, value: Any, config: Any) -> str:
+    def _validate_required(self, key: str, value: ConfigValue, config: ConfigValue) -> str:
         """验证必需字段"""
         if value is None or value == "":
             return f"配置项 {key} 不能为空"
         return ""
 
-    def _validate_type(self, key: str, value: Any, config: str) -> str:
+    def _validate_type(self, key: str, value: ConfigValue, config: ConfigValue) -> str:
         """验证类型"""
+        if not isinstance(config, str):
+            return f"配置项 {key} 类型规则必须为字符串"
+
         expected_type = config.lower()
         actual_type = type(value).__name__.lower()
 
@@ -101,33 +109,36 @@ class ConfigValidator:
 
         return ""
 
-    def _validate_range(self, key: str, value: Any, config: dict[str, Any]) -> str:
+    def _validate_range(self, key: str, value: ConfigValue, config: ConfigValue) -> str:
         """验证数值范围"""
-        if not isinstance(value, (int, float)):
+        if not isinstance(value, (int, float)) or not isinstance(config, dict):
             return ""
 
         min_val = config.get("min")
         max_val = config.get("max")
 
-        if min_val is not None and value < min_val:
+        if isinstance(min_val, (int, float)) and value < min_val:
             return f"配置项 {key} 值 {value} 小于最小值 {min_val}"
 
-        if max_val is not None and value > max_val:
+        if isinstance(max_val, (int, float)) and value > max_val:
             return f"配置项 {key} 值 {value} 大于最大值 {max_val}"
 
         return ""
 
-    def _validate_enum(self, key: str, value: Any, config: list[Any]) -> str:
+    def _validate_enum(self, key: str, value: ConfigValue, config: ConfigValue) -> str:
         """验证枚举值"""
+        if not isinstance(config, list):
+            return f"配置项 {key} 枚举规则必须为列表"
+
         if value not in config:
             return f"配置项 {key} 值 {value} 不在允许的枚举值中: {config}"
         return ""
 
-    def _validate_pattern(self, key: str, value: Any, config: str) -> str:
+    def _validate_pattern(self, key: str, value: ConfigValue, config: ConfigValue) -> str:
         """验证正则表达式模式"""
         import re
 
-        if not isinstance(value, str):
+        if not isinstance(value, str) or not isinstance(config, str):
             return ""
 
         if not re.match(config, value):
@@ -135,7 +146,7 @@ class ConfigValidator:
 
         return ""
 
-    def add_validator(self, name: str, validator_func) -> None:
+    def add_validator(self, name: str, validator_func: ValidatorFunc) -> None:
         """添加自定义验证器
 
         Args:
@@ -199,7 +210,7 @@ def reset_global_config_validator() -> None:
     _global_config_validator = None
 
 
-def _collect_basic_structure_errors(config: Any) -> list[str]:
+def _collect_basic_structure_errors(config: object) -> list[str]:
     """基础结构校验（无规则时使用）"""
     errors: list[str] = []
     if not isinstance(config, dict):
@@ -212,13 +223,13 @@ def _collect_basic_structure_errors(config: Any) -> list[str]:
     return errors
 
 
-def validate_config_structure(config: Any) -> bool:
+def validate_config_structure(config: object) -> bool:
     """验证配置顶层结构"""
     errors = _collect_basic_structure_errors(config)
     return len(errors) == 0
 
 
-def validate_cache_config(config: Any) -> bool:
+def validate_cache_config(config: object) -> bool:
     """验证缓存配置"""
     if not isinstance(config, dict):
         raise AssertionError("Cache config must be a dictionary")
@@ -231,7 +242,7 @@ def validate_cache_config(config: Any) -> bool:
     return True
 
 
-def validate_data_config(config: Any) -> bool:
+def validate_data_config(config: object) -> bool:
     """验证数据配置"""
     if not isinstance(config, dict):
         raise AssertionError("Data config must be a dictionary")
@@ -244,7 +255,7 @@ def validate_data_config(config: Any) -> bool:
     return True
 
 
-def validate_services_config(config: Any) -> bool:
+def validate_services_config(config: object) -> bool:
     """验证服务配置"""
     if not isinstance(config, dict):
         raise AssertionError("Services config must be a dictionary")
@@ -257,7 +268,7 @@ def validate_services_config(config: Any) -> bool:
     return True
 
 
-def load_and_validate_config(file_path: str) -> dict[str, Any]:
+def load_and_validate_config(file_path: str) -> dict[str, object]:
     """从文件加载并验证配置"""
     if not os.path.exists(file_path):
         raise FileNotFoundError(file_path)
@@ -274,7 +285,7 @@ def load_and_validate_config(file_path: str) -> dict[str, Any]:
     return config
 
 
-def validate_config_with_schema(config: Any, schema: dict[str, Any]) -> bool:
+def validate_config_with_schema(config: object, schema: dict[str, object]) -> bool:
     """使用 schema 验证配置"""
     if not isinstance(config, dict):
         raise AssertionError("Config must be a dictionary")
@@ -287,7 +298,7 @@ def validate_config_with_schema(config: Any, schema: dict[str, Any]) -> bool:
     return True
 
 
-def get_validation_errors(config: Any) -> list[str]:
+def get_validation_errors(config: object) -> list[str]:
     """收集配置错误详情（不抛异常）"""
     errors = _collect_basic_structure_errors(config)
     if errors:

@@ -9,8 +9,9 @@ import os
 import shutil
 import tempfile
 from contextlib import contextmanager
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO, Protocol, TextIO
 
 from ..exceptions import ValidationError
 
@@ -21,6 +22,11 @@ ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
+
+
+class _SupportsToCsv(Protocol):
+    def to_csv(self, path_or_buf: object, **kwargs: object) -> object:
+        """Write CSV data to a file-like object."""
 
 
 class AtomicFileWriter:
@@ -61,7 +67,12 @@ class AtomicFileWriter:
         self.backup_file: Path | None = None
 
     @contextmanager
-    def open(self, mode="w", encoding="utf-8", **kwargs):
+    def open(
+        self,
+        mode: str = "w",
+        encoding: str | None = "utf-8",
+        **kwargs: object,
+    ) -> Iterator[TextIO | BinaryIO]:
         """
         打开临时文件进行写入
 
@@ -89,7 +100,12 @@ class AtomicFileWriter:
             # 关闭文件描述符, 使用Python的open
             os.close(temp_fd)
 
-            with open(self.temp_file, mode, encoding=encoding, **kwargs) as f:
+            if "b" in mode:
+                file_obj = open(self.temp_file, mode, **kwargs)
+            else:
+                file_obj = open(self.temp_file, mode, encoding=encoding, **kwargs)
+
+            with file_obj as f:
                 yield f
 
             # 写入成功, 执行原子重命名
@@ -140,7 +156,12 @@ class AtomicFileWriter:
                 pass  # 忽略恢复错误
 
     @staticmethod
-    def write_text(file_path: str | Path, content: str, encoding="utf-8", backup: bool = False):
+    def write_text(
+        file_path: str | Path,
+        content: str,
+        encoding: str = "utf-8",
+        backup: bool = False,
+    ) -> None:
         """
         原子性写入文本内容
         Args:
@@ -154,7 +175,7 @@ class AtomicFileWriter:
             f.write(content)
 
     @staticmethod
-    def write_bytes(file_path: str | Path, content: bytes, backup: bool = False):
+    def write_bytes(file_path: str | Path, content: bytes, backup: bool = False) -> None:
         """
         原子性写入二进制文件
 
@@ -168,7 +189,12 @@ class AtomicFileWriter:
             f.write(content)
 
     @staticmethod
-    def write_csv(df, file_path: str | Path, backup: bool = False, **kwargs):
+    def write_csv(
+        df: _SupportsToCsv,
+        file_path: str | Path,
+        backup: bool = False,
+        **kwargs: object,
+    ) -> None:
         """原子性写入CSV文件
 
         Args:

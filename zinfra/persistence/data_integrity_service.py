@@ -36,7 +36,11 @@ class DataIntegrityService:
     提供统一的数据完整性验证功能
     """
 
-    def __init__(self, config_manager=None, gap_analysis_provider=None):
+    def __init__(
+        self,
+        config_manager: object | None = None,
+        gap_analysis_provider: object | None = None,
+    ) -> None:
         self.config_manager = config_manager
         self.gap_analysis_service = None
         self._gap_analysis_provider = gap_analysis_provider

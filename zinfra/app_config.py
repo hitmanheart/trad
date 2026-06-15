@@ -275,7 +275,7 @@ class AppConfig:
         """获取DI容器实例"""
         return self._container
 
-    def get_service(self, service_name: str):
+    def get_service(self, service_name: str) -> object:
         """获取服务实例
 
         Args:
@@ -341,7 +341,7 @@ def initialize_app(config: dict | None = None) -> AppConfig:
     return app_config
 
 
-def get_service(service_name: str):
+def get_service(service_name: str) -> object:
     """获取服务实例的便捷函数
     Args:
         service_name: 服务名称

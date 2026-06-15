@@ -6,7 +6,12 @@ from typing import Any
 
 
 class ValidationCacheManager:
-    def __init__(self, cache_manager=None, performance_monitor=None, default_ttl=3600):
+    def __init__(
+        self,
+        cache_manager: object | None = None,
+        performance_monitor: object | None = None,
+        default_ttl: int = 3600,
+    ) -> None:
         if cache_manager is None:
             from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
@@ -54,7 +59,7 @@ class ValidationCacheManager:
         file_path: str,
         data_type: str,
         rules: list[Any],
-    ) -> Any | None:
+    ) -> object | None:
         """获取缓存的验证结果
 
         Args:
@@ -73,7 +78,7 @@ class ValidationCacheManager:
         file_path: str,
         data_type: str,
         rules: list[Any],
-    ) -> Any | None:
+    ) -> object | None:
         """获取缓存的文件验证结果
         Args:
             file_path: 文件路径
@@ -115,7 +120,7 @@ class ValidationCacheManager:
         file_path: str,
         data_type: str,
         rules: list[Any],
-        result: Any,
+        result: object,
         ttl: int | None = None,
     ) -> bool:
         """缓存文件验证结果"""

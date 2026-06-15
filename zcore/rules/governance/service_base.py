@@ -17,9 +17,9 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from datetime import datetime
 from functools import wraps
-from typing import Any
+from typing import Any, Protocol
 
-from config.unified_config_v2 import UnifiedConfigManagerV2, _unified_config_manager
+from config.unified_config_v2 import _unified_config_manager
 from share.interfaces import AuditLevel, IAuditService
 from share.types import ServiceHealthStatus
 from zinfra.di.container import Container
@@ -46,7 +46,7 @@ class _NullAuditService:
         event: str,
         data: dict[str, Any],
         trace_id: str | None = None,
-        level: Any = None,
+        level: AuditLevel | str | None = None,
     ) -> str:
         return trace_id or self.generate_trace_id()
 
@@ -62,7 +62,34 @@ class _NullAuditService:
         return trace_id or self.generate_trace_id()
 
 
-def _resolve_audit_service() -> Any:
+class _ConfigManagerLike(Protocol):
+    def get_config(self, key: str, default: object | None = None) -> object: ...
+
+
+class _AuditServiceLike(Protocol):
+    def generate_trace_id(self) -> str: ...
+
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: dict[str, Any],
+        trace_id: str | None = None,
+        level: AuditLevel | str | None = None,
+    ) -> str: ...
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: dict[str, Any] | None = None,
+    ) -> str: ...
+
+
+def _resolve_audit_service() -> _AuditServiceLike:
     """运行时解析审计服务。
 
     - 主路径：从 DI 容器解析 IAuditService（SSOT: zinfra.di.container.Container）
@@ -88,7 +115,11 @@ class ServiceGovernanceBase(ABC):
     每个服务都应继承此基类,以获得统一的配置和审计能力。
     """
 
-    def __init__(self, service_name: str, config_manager: UnifiedConfigManagerV2 | None = None):
+    def __init__(
+        self,
+        service_name: str,
+        config_manager: _ConfigManagerLike | None = None,
+    ) -> None:
         """初始化服务基类
 
         Args:
@@ -111,7 +142,7 @@ class ServiceGovernanceBase(ABC):
             {"service_name": service_name, "start_time": self._service_start_time.isoformat()},
         )
 
-    def get_config_value(self, key_path: str, default: Any = None) -> Any:
+    def get_config_value(self, key_path: str, default: object | None = None) -> object:
         """统一配置获取接口
 
         Args:
@@ -134,7 +165,7 @@ class ServiceGovernanceBase(ABC):
             self.logger.warning("获取配置失败 %s: %s, 使用默认值 %s", key_path, e, default)
             return default
 
-    def get_config(self, key_path: str, default: Any = None) -> Any:
+    def get_config(self, key_path: str, default: object | None = None) -> object:
         """兼容入口：历史代码使用 get_config，统一委托到 get_config_value。"""
         return self.get_config_value(key_path, default)
 
@@ -223,7 +254,10 @@ class ServiceGovernanceBase(ABC):
             level=AuditLevel.INFO,
         )
 
-    def with_monitoring(self, operation_name: str | None = None):
+    def with_monitoring(
+        self,
+        operation_name: str | None = None,
+    ) -> Callable[[Callable[..., object]], Callable[..., object]]:
         """装饰器:为方法添加监控和审计
 
         Args:
@@ -231,9 +265,9 @@ class ServiceGovernanceBase(ABC):
 
         """
 
-        def decorator(func: Callable):
+        def decorator(func: Callable[..., object]) -> Callable[..., object]:
             @wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: object, **kwargs: object) -> object:
                 op_name = operation_name or func.__name__
                 trace_id = self._audit_service.generate_trace_id()
                 start_time = time.time()
@@ -367,7 +401,7 @@ class ServiceGovernanceBase(ABC):
         """
         return True
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         """服务关闭处理"""
         try:
             # 执行具体关闭逻辑
@@ -387,7 +421,7 @@ class ServiceGovernanceBase(ABC):
             raise
 
     @abstractmethod
-    def _perform_shutdown(self):
+    def _perform_shutdown(self) -> None:
         """具体关闭逻辑
 
         子类必须实现此方法来实现特定关闭逻辑

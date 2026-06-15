@@ -3,7 +3,7 @@
 提供服务工厂的适配功能，支持不同服务实现的动态创建和管理。
 """
 
-from typing import Any
+from typing import cast
 
 from share.interfaces.i_cache_manager import ICacheManager
 from share.interfaces.i_config_manager import IConfigManager
@@ -19,12 +19,12 @@ class ServiceFactoryAdapter:
     """
 
     def __init__(self):
-        self._service_registry = {}
-        self._service_configs = {}
-        self._service_instances = {}
+        self._service_registry: dict[str, type[object]] = {}
+        self._service_configs: dict[str, dict[str, object]] = {}
+        self._service_instances: dict[str, object] = {}
 
     def register_service(
-        self, service_type: str, service_class: type, config: dict[str, Any] | None = None
+        self, service_type: str, service_class: type[object], config: dict[str, object] | None = None
     ) -> None:
         """注册服务类型
 
@@ -44,7 +44,7 @@ class ServiceFactoryAdapter:
         if config:
             self._service_configs[service_type] = config
 
-    def create_service(self, service_type: str, config: dict[str, Any] | None = None) -> Any:
+    def create_service(self, service_type: str, config: dict[str, object] | None = None) -> object:
         """创建服务实例
 
         Args:
@@ -79,7 +79,7 @@ class ServiceFactoryAdapter:
         except (ConfigurationError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ServiceCreationError(f"创建服务失败: {service_type} -> {e}") from e
 
-    def get_service(self, service_type: str, config: dict[str, Any] | None = None) -> Any:
+    def get_service(self, service_type: str, config: dict[str, object] | None = None) -> object:
         """获取服务实例（单例模式）
 
         Args:
@@ -139,7 +139,7 @@ class ServiceFactoryAdapter:
         self._service_configs.clear()
         self._service_instances.clear()
 
-    def create_data_manager(self, config: dict[str, Any] | None = None) -> IDataManager:
+    def create_data_manager(self, config: dict[str, object] | None = None) -> IDataManager:
         """创建数据管理器服务
 
         Args:
@@ -148,9 +148,9 @@ class ServiceFactoryAdapter:
         Returns:
             IDataManager: 数据管理器实例
         """
-        return self.create_service("data_manager", config)
+        return cast(IDataManager, self.create_service("data_manager", config))
 
-    def create_cache_manager(self, config: dict[str, Any] | None = None) -> ICacheManager:
+    def create_cache_manager(self, config: dict[str, object] | None = None) -> ICacheManager:
         """创建缓存管理器服务
 
         Args:
@@ -159,9 +159,9 @@ class ServiceFactoryAdapter:
         Returns:
             ICacheManager: 缓存管理器实例
         """
-        return self.create_service("cache_manager", config)
+        return cast(ICacheManager, self.create_service("cache_manager", config))
 
-    def create_config_manager(self, config: dict[str, Any] | None = None) -> IConfigManager:
+    def create_config_manager(self, config: dict[str, object] | None = None) -> IConfigManager:
         """创建配置管理器服务
 
         Args:
@@ -170,7 +170,7 @@ class ServiceFactoryAdapter:
         Returns:
             IConfigManager: 配置管理器实例
         """
-        return self.create_service("config_manager", config)
+        return cast(IConfigManager, self.create_service("config_manager", config))
 
 
 # 全局服务工厂适配器实例
@@ -178,7 +178,7 @@ _default_service_factory_adapter = ServiceFactoryAdapter()
 
 
 def register_service(
-    service_type: str, service_class: type, config: dict[str, Any] | None = None
+    service_type: str, service_class: type[object], config: dict[str, object] | None = None
 ) -> None:
     """全局注册服务类型
 
@@ -190,7 +190,7 @@ def register_service(
     _default_service_factory_adapter.register_service(service_type, service_class, config)
 
 
-def create_service(service_type: str, config: dict[str, Any] | None = None) -> Any:
+def create_service(service_type: str, config: dict[str, object] | None = None) -> object:
     """全局创建服务实例
 
     Args:
@@ -203,7 +203,7 @@ def create_service(service_type: str, config: dict[str, Any] | None = None) -> A
     return _default_service_factory_adapter.create_service(service_type, config)
 
 
-def get_service(service_type: str, config: dict[str, Any] | None = None) -> Any:
+def get_service(service_type: str, config: dict[str, object] | None = None) -> object:
     """全局获取服务实例（单例模式）
 
     Args:
@@ -251,7 +251,7 @@ def clear_services() -> None:
     _default_service_factory_adapter.clear_services()
 
 
-def create_data_manager(config: dict[str, Any] | None = None) -> IDataManager:
+def create_data_manager(config: dict[str, object] | None = None) -> IDataManager:
     """全局创建数据管理器服务
 
     Args:
@@ -263,7 +263,7 @@ def create_data_manager(config: dict[str, Any] | None = None) -> IDataManager:
     return _default_service_factory_adapter.create_data_manager(config)
 
 
-def create_cache_manager(config: dict[str, Any] | None = None) -> ICacheManager:
+def create_cache_manager(config: dict[str, object] | None = None) -> ICacheManager:
     """全局创建缓存管理器服务
 
     Args:
@@ -275,7 +275,7 @@ def create_cache_manager(config: dict[str, Any] | None = None) -> ICacheManager:
     return _default_service_factory_adapter.create_cache_manager(config)
 
 
-def create_config_manager(config: dict[str, Any] | None = None) -> IConfigManager:
+def create_config_manager(config: dict[str, object] | None = None) -> IConfigManager:
     """全局创建配置管理器服务
 
     Args:

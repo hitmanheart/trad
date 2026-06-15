@@ -12,6 +12,7 @@ import json
 import os
 import tempfile
 import unittest
+from inspect import Parameter, signature
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -77,6 +78,38 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager")
         self.assertIsInstance(manager, UnifiedBaseManager)
         self.assertTrue(manager.initialize_called)
+
+    def test_unified_base_manager_keeps_object_extension_contract(self) -> None:
+        """Test extension/plugin/config value contract does not regress to Any."""
+        from zinfra.base.unified_base_manager import BaseManager
+
+        register_plugin_sig = signature(BaseManager.register_plugin)
+        get_plugin_sig = signature(BaseManager.get_plugin)
+        init_sig = signature(UnifiedBaseManager.__init__)
+        get_config_manager_sig = signature(UnifiedBaseManager._get_config_from_config_manager)
+        get_config_value_sig = signature(UnifiedBaseManager.get_config_value)
+        initialize_sig = signature(UnifiedBaseManager.initialize)
+        legacy_initialize_sig = signature(UnifiedBaseManager._initialize)
+
+        self.assertIs(register_plugin_sig.parameters["plugin"].annotation, object)
+        self.assertEqual(get_plugin_sig.return_annotation, object | None)
+        self.assertEqual(init_sig.parameters["config_manager"].annotation, object | None)
+        self.assertEqual(init_sig.parameters["init_kwargs"].kind, Parameter.VAR_KEYWORD)
+        self.assertIs(init_sig.parameters["init_kwargs"].annotation, object)
+        self.assertEqual(
+            get_config_manager_sig.parameters["config_manager"].annotation,
+            object | None,
+        )
+        self.assertIs(get_config_value_sig.parameters["default"].annotation, object)
+        self.assertIs(get_config_value_sig.return_annotation, object)
+        self.assertEqual(initialize_sig.parameters["kwargs"].kind, Parameter.VAR_KEYWORD)
+        self.assertIs(initialize_sig.parameters["kwargs"].annotation, object)
+        self.assertIs(legacy_initialize_sig.parameters["kwargs"].annotation, object)
+
+        manager = ConcreteManager("test_manager")
+        plugin = {"kind": "demo"}
+        manager.register_plugin("demo", plugin)
+        self.assertIs(manager.get_plugin("demo"), plugin)
 
     def test_initialization_with_dict_config(self):
         """Test initialization with dictionary configuration"""

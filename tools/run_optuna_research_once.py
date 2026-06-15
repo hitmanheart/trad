@@ -1528,6 +1528,7 @@ def run_optuna_research_once(
     base_seed: int,
     symbols: list[str],
     candidate_file: Path | None = None,
+    selection_artifact_path: Path | None = None,
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
     abort_reason: str = "",
@@ -1558,8 +1559,15 @@ def run_optuna_research_once(
         or _DEFAULT_SECONDARY_ACCEPTANCE_MODE
     )
     normalized_candidate_file = candidate_file.resolve() if candidate_file is not None else None
+    normalized_selection_artifact_path = (
+        selection_artifact_path.resolve() if selection_artifact_path is not None else None
+    )
     if normalized_candidate_file is not None and not normalized_candidate_file.exists():
         raise FileNotFoundError(f"candidate_file_not_found:{normalized_candidate_file.as_posix()}")
+    if normalized_selection_artifact_path is not None and not normalized_selection_artifact_path.exists():
+        raise FileNotFoundError(
+            f"selection_artifact_path_not_found:{normalized_selection_artifact_path.as_posix()}"
+        )
 
     study_ts = datetime.now(tz=timezone.utc).strftime("%Y%m%d_%H%M%S")
     normalized_study_tag = _normalize_study_tag(study_tag)
@@ -1658,6 +1666,11 @@ def run_optuna_research_once(
                 "optuna_allowed_keys": list(param_specs.keys()),
                 "optuna_schedule_overrides_requested": dict(schedule_overrides),
                 "candidate_symbols_file_copied": str(copied_candidate_path or ""),
+                "selection_artifact_path": (
+                    str(normalized_selection_artifact_path.as_posix())
+                    if normalized_selection_artifact_path is not None
+                    else ""
+                ),
                 "seeded_incumbent_registry_path": str(
                     seeded_registry_paths.get("trader_rl_incumbent_registry.json") or ""
                 ),
@@ -1845,6 +1858,11 @@ def run_optuna_research_once(
         "data_root": _normalize_path(data_root),
         "symbols": list(symbols),
         "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
+        "selection_artifact_path": (
+            _normalize_path(normalized_selection_artifact_path)
+            if normalized_selection_artifact_path is not None
+            else ""
+        ),
         "completed_trial_count": int(len(completed_trials)),
         "failed_trial_count": int(len(failed_trials)),
         "pruned_trial_count": int(len(pruned_trials)),
@@ -1893,6 +1911,11 @@ def run_optuna_research_once(
         "study_tag": str(normalized_study_tag),
         "write_last_pointer": bool(write_last_pointer),
         "candidate_file": _normalize_path(normalized_candidate_file) if normalized_candidate_file is not None else "",
+        "selection_artifact_path": (
+            _normalize_path(normalized_selection_artifact_path)
+            if normalized_selection_artifact_path is not None
+            else ""
+        ),
         "best_trial": dict(best_trial_record or {}),
         "best_objective_trial": dict(best_objective_trial_record or {}),
         "best_trial_selection_reason": str(best_trial_selection_reason),
@@ -1992,6 +2015,7 @@ def main() -> int:
     parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 experiments/optuna/optuna_research_last.json")
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols；会写入隔离 candidate_symbols_by_trader.json")
     parser.add_argument("--candidate-file", default="", help="可选：显式指定 candidate_symbols_by_trader.json；用于复用 candidate_history / candidate_shadow 快照")
+    parser.add_argument("--selection-artifact-path", default="", help="可选：显式指定 selection_symbols.json；用于复用完整 broad/holdout/fine 选择结果")
     parser.add_argument("--extra-metadata-json", default="", help="可选：额外 metadata JSON 文件，会 merge 到 trial metadata")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
@@ -2018,6 +2042,11 @@ def main() -> int:
         base_seed=int(args.seed),
         symbols=symbols,
         candidate_file=(Path(str(args.candidate_file)).resolve() if str(args.candidate_file or "").strip() else None),
+        selection_artifact_path=(
+            Path(str(args.selection_artifact_path)).resolve()
+            if str(args.selection_artifact_path or "").strip()
+            else None
+        ),
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=(
             str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE

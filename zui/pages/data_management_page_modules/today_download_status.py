@@ -90,7 +90,7 @@ def _get_today_download_status() -> dict:
         return {"status": "error", "error": str(e)}
 
 
-def render_today_download_status():
+def render_today_download_status() -> None:
     """渲染今日下载状态显示"""
     st.subheader("📅 今日数据下载状态")
 

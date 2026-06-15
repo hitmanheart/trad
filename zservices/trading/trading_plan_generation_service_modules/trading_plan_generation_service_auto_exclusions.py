@@ -23,9 +23,9 @@ def _compute_auto_exclusions_for_snapshot(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _normalize_iso_ymd = svc._normalize_iso_ymd
-    _dedup_keep_order = svc._dedup_keep_order
-    _extract_scores_from_stock_selection_snapshot = svc._extract_scores_from_stock_selection_snapshot
+    _normalize_iso_ymd = getattr(svc, "_normalize_iso_ymd")
+    _dedup_keep_order = getattr(svc, "_dedup_keep_order")
+    _extract_scores_from_stock_selection_snapshot = getattr(svc, "_extract_scores_from_stock_selection_snapshot")
 
     diag: dict[str, Any] = {
         "status": "skipped",
@@ -178,7 +178,7 @@ def _select_eval_candidates(
     """Select a bounded candidate list for local OHLCV evaluation (NOT orders)."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _dedup_keep_order = svc._dedup_keep_order
+    _dedup_keep_order = getattr(svc, "_dedup_keep_order")
 
     syms = _dedup_keep_order([str(s) for s in symbols if str(s)])
     limit = int(max(0, cap))
@@ -215,8 +215,8 @@ def _compute_auto_exclusions_for_symbol_list(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    _normalize_iso_ymd = svc._normalize_iso_ymd
-    _dedup_keep_order = svc._dedup_keep_order
+    _normalize_iso_ymd = getattr(svc, "_normalize_iso_ymd")
+    _dedup_keep_order = getattr(svc, "_dedup_keep_order")
 
     diag: dict[str, Any] = {
         "status": "skipped",

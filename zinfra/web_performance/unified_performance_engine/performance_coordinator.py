@@ -58,7 +58,7 @@ class ComponentInfo:
     """组件信息"""
 
     component_type: ComponentType
-    instance: Any
+    instance: object
     priority: ComponentPriority
     is_active: bool = True
     last_activity: datetime = field(default_factory=datetime.now)
@@ -150,7 +150,7 @@ class PerformanceCoordinator:
     def register_component(
         self,
         component_type: ComponentType,
-        instance: Any,
+        instance: object,
         priority: ComponentPriority = ComponentPriority.NORMAL,
     ) -> bool:
         """注册组件"""
@@ -215,19 +215,20 @@ class PerformanceCoordinator:
         self.logger.debug("任务已调度: %s", task_id)
         return task_id
 
-    def start_coordination(self):
+    def start_coordination(self) -> bool:
         """启动协调器"""
         if self.is_running:
             self.logger.warning("协调器已在运行")
-            return
+            return True
 
         self.is_running = True
         self.coordinator_thread = threading.Thread(target=self._coordination_loop, daemon=True)
         self.coordinator_thread.start()
 
         self.logger.info("性能协调器已启动")
+        return True
 
-    def stop_coordination(self):
+    def stop_coordination(self) -> None:
         """停止协调器"""
         if not self.is_running:
             return

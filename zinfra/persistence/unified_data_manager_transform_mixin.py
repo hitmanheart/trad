@@ -25,7 +25,11 @@ import pandas as pd
 
 
 class UnifiedDataManagerTransformMixin:
-    def preprocess_data(self, data, operations=None):
+    def preprocess_data(
+        self,
+        data: pd.DataFrame | None,
+        operations: list[str] | None = None,
+    ) -> pd.DataFrame | None:
         """数据预处理
         Args:
             data: 原始数据DataFrame
@@ -56,18 +60,18 @@ class UnifiedDataManagerTransformMixin:
             self.logger.error("数据预处理失败 %s", e)
             return data
 
-    def _fill_missing_values(self, data):
+    def _fill_missing_values(self, data: pd.DataFrame) -> pd.DataFrame:
         """填充缺失值"""
         numeric_columns = data.select_dtypes(include=[float, int]).columns
-        data[numeric_columns] = data[numeric_columns].fillna(method="ffill")
+        data[numeric_columns] = data[numeric_columns].ffill()
         return data
 
-    def _remove_outliers(self, data):
+    def _remove_outliers(self, data: pd.DataFrame) -> pd.DataFrame:
         """移除异常值"""
         # 简单的异常值处理逻辑
         return data
 
-    def _normalize_columns(self, data):
+    def _normalize_columns(self, data: pd.DataFrame) -> pd.DataFrame:
         """标准化列"""
         # 确保日期索引
         if "trade_date" in data.columns and data.index.name != "trade_date":

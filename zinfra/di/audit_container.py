@@ -191,7 +191,7 @@ class AuditServiceContainer:
         self.logger.warning("服务未找到 %s", service_name)
         raise ValueError(f"Service not registered: {service_name}")
 
-    def has(self, interface, name: str | None = None) -> bool:
+    def has(self, interface: type[T] | str, name: str | None = None) -> bool:
         """检查是否存在服务
         Args:
             interface: 服务接口类型或字符串名称

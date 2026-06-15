@@ -6,7 +6,6 @@ using the existing AuditLogger from zinfra.base.audit.
 
 import uuid
 from datetime import datetime
-from typing import Any
 
 from share.interfaces.i_audit_service import AuditAction, AuditLevel, IAuditService
 from zinfra.base.audit import AuditLogger
@@ -23,8 +22,8 @@ class AuditServiceAdapter(IAuditService):
             log_file: Log file path
         """
         self._audit_logger = AuditLogger(logger_name=logger_name, log_file=log_file)
-        self._audit_context: dict[str, Any] = {}
-        self._active_sessions: dict[str, dict[str, Any]] = {}
+        self._audit_context: dict[str, object] = {}
+        self._active_sessions: dict[str, dict[str, object]] = {}
 
     def generate_trace_id(self) -> str:
         """Generate unique trace ID."""
@@ -35,15 +34,15 @@ class AuditServiceAdapter(IAuditService):
         self,
         stage: str,
         event: str,
-        data: dict[str, Any],
+        data: dict[str, object],
         trace_id: str | None = None,
-        level: Any = None,
+        level: object = None,
     ) -> str:
         """兼容接口：以 (stage, event, data, trace_id, level) 记录审计事件，并返回 trace_id。"""
         from zinfra.base.audit import AuditLevel as InfraAuditLevel
 
         trace = trace_id or self.generate_trace_id()
-        payload: dict[str, Any] = {**(data or {}), "trace_id": trace}
+        payload: dict[str, object] = {**(data or {}), "trace_id": trace}
 
         # share.types.AuditLevel 既包含 LOW/MEDIUM/HIGH，也包含 INFO/WARNING/ERROR；统一映射为 infra 日志级别。
         level_name = getattr(level, "name", None)
@@ -74,11 +73,11 @@ class AuditServiceAdapter(IAuditService):
         operation: str,
         module: str,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: dict[str, object] | None = None,
     ) -> str:
         """兼容接口：记录异常事件并返回 trace_id。"""
         trace = trace_id or self.generate_trace_id()
-        context: dict[str, Any] = {
+        context: dict[str, object] = {
             "operation": operation,
             "module": module,
             **(additional_data or {}),
@@ -92,9 +91,9 @@ class AuditServiceAdapter(IAuditService):
         resource: str,
         user_id: str | None = None,
         level: AuditLevel = AuditLevel.MEDIUM,
-        details: dict[str, Any] | None = None,
+        details: dict[str, object] | None = None,
         trace_id: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """Log audit event."""
         # Convert share.interfaces AuditLevel to zinfra.base AuditLevel if needed
@@ -183,7 +182,7 @@ class AuditServiceAdapter(IAuditService):
             del self._active_sessions[trace_id]
 
     def log_performance_audit(
-        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: Any
+        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: object
     ) -> None:
         """Log performance audit."""
         self.log_audit(
@@ -203,7 +202,7 @@ class AuditServiceAdapter(IAuditService):
         user_id: str | None = None,
         ip_address: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """Log security audit."""
         audit_details = {"event_type": "security", "security_event": event}
@@ -220,11 +219,11 @@ class AuditServiceAdapter(IAuditService):
             details=audit_details,
         )
 
-    def get_audit_context(self) -> dict[str, Any]:
+    def get_audit_context(self) -> dict[str, object]:
         """Get current audit context."""
         return self._audit_context.copy()
 
-    def set_audit_context(self, **kwargs: Any) -> None:
+    def set_audit_context(self, **kwargs: object) -> None:
         """Set audit context."""
         self._audit_context.update(kwargs)
 
@@ -241,7 +240,7 @@ class AuditServiceAdapter(IAuditService):
         action: AuditAction | None = None,
         level: AuditLevel | None = None,
         limit: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> list[dict[str, object]]:
         """Get audit records with filters."""
         # Get records from audit logger
         records = self._audit_logger.get_records()

@@ -76,7 +76,7 @@ class ComponentRegistry(UnifiedBaseManager):
         else:
             self.logger.warning("尝试注销不存在的组件: %s", name)
 
-    def get_component(self, name: str, **kwargs: Any) -> Any | None:
+    def get_component(self, name: str, **kwargs: object) -> object | None:
         """获取组件实例
 
         Args:
@@ -256,7 +256,7 @@ def register_component(name: str, component_class: type[Any], dependencies: list
     registry.register_component(name, component_class, dependencies)
 
 
-def get_component(name: str, **kwargs: Any) -> Any | None:
+def get_component(name: str, **kwargs: object) -> object | None:
     """获取组件实例的便捷函数
 
     Args:

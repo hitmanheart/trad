@@ -83,7 +83,7 @@ class CacheEntry:
             return False
         return time.time() - self.timestamp > self.ttl
 
-    def touch(self):
+    def touch(self) -> None:
         """更新访问时间和次数"""
         self.last_access = time.time()
         self.access_count += 1

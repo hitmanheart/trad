@@ -1125,11 +1125,14 @@ def _build_trader_signals_from_stock_selection_snapshot(
     """Phase B3-2: derive per-trader signals from local OHLCV (with observable fallback)."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _extract_candidate_symbols_from_stock_selection_snapshot = svc._extract_candidate_symbols_from_stock_selection_snapshot
-    _extract_scores_from_stock_selection_snapshot = svc._extract_scores_from_stock_selection_snapshot
-    _select_eval_candidates = svc._select_eval_candidates
-    _try_load_local_ohlcv = svc._try_load_local_ohlcv
-    _date_minus_days = svc._date_minus_days
+    _extract_candidate_symbols_from_stock_selection_snapshot = getattr(
+        svc,
+        "_extract_candidate_symbols_from_stock_selection_snapshot",
+    )
+    _extract_scores_from_stock_selection_snapshot = getattr(svc, "_extract_scores_from_stock_selection_snapshot")
+    _select_eval_candidates = getattr(svc, "_select_eval_candidates")
+    _try_load_local_ohlcv = getattr(svc, "_try_load_local_ohlcv")
+    _date_minus_days = getattr(svc, "_date_minus_days")
 
     def _load_owned_symbol_positions() -> dict[str, dict[str, Any]]:
         if not isinstance(account_config, dict):

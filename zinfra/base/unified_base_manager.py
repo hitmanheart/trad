@@ -65,7 +65,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
         self._name = name
         self._config = config or {}
         self._logger = logger or logging.getLogger(name)
-        self._plugins: dict[str, Any] = {}
+        self._plugins: dict[str, object] = {}
         self._initialized = False
         self._started = False
         self._stopped = False
@@ -252,7 +252,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
         self._config.update(config)
         self._logger.info("更新管理器 %s 的配置", self._name)
 
-    def register_plugin(self, name: str, plugin: Any) -> None:
+    def register_plugin(self, name: str, plugin: object) -> None:
         """注册插件
 
         Args:
@@ -292,7 +292,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
         except (KeyError, TypeError, AttributeError) as e:
             raise ManagerError(f"注销插件失败: {e}") from e
 
-    def get_plugin(self, name: str) -> Any | None:
+    def get_plugin(self, name: str) -> object | None:
         """获取插件
 
         Args:
@@ -396,11 +396,11 @@ class UnifiedManager(BaseManager):
         name: str | None = None,
         manager_name: str | None = None,
         config: dict[str, Any] | str | None = None,
-        config_manager: Any | None = None,
+        config_manager: object | None = None,
         logger: logging.Logger | None = None,
         logger_name: str | None = None,
         auto_initialize: bool = True,
-        **init_kwargs: Any,
+        **init_kwargs: object,
     ):
         """初始化统一管理器
 
@@ -451,7 +451,7 @@ class UnifiedManager(BaseManager):
         return {}
 
     def _resolve_effective_config(
-        self, *, config: dict[str, Any] | str | None, config_manager: Any | None
+        self, *, config: dict[str, Any] | str | None, config_manager: object | None
     ) -> dict[str, Any]:
         """Resolve final config from default + config_manager + explicit config/file."""
         merged: dict[str, Any] = {}
@@ -486,7 +486,7 @@ class UnifiedManager(BaseManager):
             return None
 
     @staticmethod
-    def _get_config_from_config_manager(config_manager: Any | None) -> dict[str, Any] | None:
+    def _get_config_from_config_manager(config_manager: object | None) -> dict[str, Any] | None:
         if config_manager is None:
             return None
 
@@ -517,19 +517,19 @@ class UnifiedManager(BaseManager):
         """Merged configuration (alias for current config)."""
         return self._config
 
-    def get_config_value(self, key: str, default: Any = None) -> Any:
+    def get_config_value(self, key: str, default: object = None) -> object:
         """Get config value by key, support dotted path (e.g. 'a.b.c')."""
         if not key:
             return default
 
-        current: Any = self._config
+        current: object = self._config
         for part in key.split("."):
             if not isinstance(current, dict) or part not in current:
                 return default
             current = current[part]
         return current
 
-    def initialize(self, **kwargs: Any) -> None:
+    def initialize(self, **kwargs: object) -> None:
         """Initialize manager (compat layer for `_initialize` hook).
 
         This overrides BaseManager.initialize() to support legacy managers that
@@ -558,7 +558,7 @@ class UnifiedManager(BaseManager):
             self._logger.error("初始化管理器 %s 失败: %s", self._name, e)
             raise
 
-    def _initialize(self, **kwargs: Any) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """Legacy initialization hook (subclasses may override)."""
         return None
 

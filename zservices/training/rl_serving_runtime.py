@@ -734,7 +734,11 @@ def _predict_live_target_position_ratios(
         initial_balance=float(live_state.get("total_capital_estimate") or 1.0),
     )
     apply_live_state_to_seat_env(env=env, live_state=dict(live_state))
-    obs = env._build_state()
+    risk_symbols = list(active_symbols)[: int(bundle.get("seat_symbol_count") or 0)]
+    obs, risk_meta_by_symbol = env.build_current_runtime_observation_sample(
+        risk_symbols=list(risk_symbols),
+        risk_meta_resolver=_extract_runtime_risk_meta_from_env,
+    )
     _assert_observation_vector_matches_contract(
         stage=f"rl_serving:{str(bundle.get('entry', {}).get('trader_type') or 'unknown')}",
         observation_contract=dict(bundle.get("observation_contract") or {}),
@@ -758,9 +762,8 @@ def _predict_live_target_position_ratios(
             for bucket_id in bucket_ids
         ]
     slot_rows: list[dict[str, Any]] = []
-    for slot_idx, sym in enumerate(list(active_symbols)[: int(bundle.get("seat_symbol_count") or 0)]):
-        symbol_env = env._get_or_create_symbol_env(str(sym))
-        risk_meta = _extract_runtime_risk_meta_from_env(symbol_env)
+    for slot_idx, sym in enumerate(risk_symbols):
+        risk_meta = dict(risk_meta_by_symbol.get(str(sym)) or {})
         runtime_max_position_size = float(max(0.0, risk_meta.get("max_position_size") or 0.0))
         target_position_ratio_raw = float(ratios_raw[slot_idx] if slot_idx < len(ratios_raw) else 0.0)
         target_position = float(max(0.0, min(1.0, runtime_max_position_size * target_position_ratio_raw)))

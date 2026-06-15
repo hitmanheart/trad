@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class MappingConfigManager:
     """映射配置管理器"""
 
-    def __init__(self, config_dir: Path | None = None):
+    def __init__(self, config_dir: Path | None = None) -> None:
         """初始化配置管理器
 
         Args:
@@ -178,7 +178,7 @@ class MappingConfigManager:
         """获取支持的数据列表"""
         return list(self.get_config("data_sources").keys())
 
-    def reload_configs(self):
+    def reload_configs(self) -> None:
         """重新加载所有配置"""
         self._configs.clear()
         self._load_all_configs()

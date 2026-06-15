@@ -5,19 +5,25 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import streamlit as st
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 _cache_resource = getattr(st, "cache_resource", None) or getattr(st, "cache_data", None)
 
 
-def _noop_cache_decorator(*_args, **_kwargs):
-    def decorator(func):
-        def wrapper(*args, **kwargs):
+def _noop_cache_decorator(
+    *_args: object,
+    **_kwargs: object,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    def decorator(func: Callable[P, R]) -> Callable[P, R]:
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
             return func(*args, **kwargs)
 
-        def clear():
+        def clear() -> None:
             return None
 
         wrapper.clear = clear
@@ -46,7 +52,12 @@ def get_task_executor(max_workers: int = 4) -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ui-task")
 
 
-def submit_background_task(task_key: str, func: Callable[..., Any], *args, **kwargs) -> Future:
+def submit_background_task(
+    task_key: str,
+    func: Callable[..., Any],
+    *args: object,
+    **kwargs: object,
+) -> Future:
     """Submit a background task and keep track of it in session state."""
     executor = get_task_executor()
     future = executor.submit(func, *args, **kwargs)

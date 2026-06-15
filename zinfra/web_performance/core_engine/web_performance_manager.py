@@ -693,7 +693,7 @@ def get_web_performance_manager(
         return _global_performance_manager
 
 
-def reset_web_performance_manager():
+def reset_web_performance_manager() -> None:
     """重置全局性能管理器（主要用于测试）"""
     global _global_performance_manager
 

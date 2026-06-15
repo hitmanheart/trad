@@ -7,6 +7,7 @@
 import time
 from datetime import datetime, timedelta
 from importlib import import_module
+from types import TracebackType
 from typing import Any
 
 import streamlit as st
@@ -469,7 +470,12 @@ class ProgressRenderer:
             def __enter__(self):
                 return self
 
-            def __exit__(self, exc_type, exc_val, exc_tb):
+            def __exit__(
+                self,
+                exc_type: type[BaseException] | None,
+                exc_val: BaseException | None,
+                exc_tb: TracebackType | None,
+            ) -> bool:
                 return False
 
         return [_DummyCol() for _ in range(max(0, count))]

@@ -60,7 +60,7 @@ class CatalogRefreshService:
             "full_scan_interval_hours": 6,
         }
 
-    def start(self):
+    def start(self) -> None:
         """启动刷新服务"""
         if self._is_running:
             return

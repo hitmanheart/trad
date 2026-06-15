@@ -305,6 +305,8 @@ def _build_running_batch_payload(
     symbols: list[str],
     candidate_file: str,
     candidate_file_by_trader: dict[str, str],
+    selection_artifact_path: str,
+    selection_artifact_path_by_trader: dict[str, str],
     write_last_pointer: bool,
     base_runtime_root: Path,
     data_root: Path,
@@ -349,6 +351,8 @@ def _build_running_batch_payload(
         "symbols": list(symbols),
         "candidate_file": str(candidate_file or ""),
         "candidate_file_by_trader": dict(candidate_file_by_trader),
+        "selection_artifact_path": str(selection_artifact_path or ""),
+        "selection_artifact_path_by_trader": dict(selection_artifact_path_by_trader),
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
@@ -410,6 +414,7 @@ def run_optuna_research_batch(
     base_seed: int,
     symbols: list[str],
     candidate_file: str = "",
+    selection_artifact_path: str = "",
     objective_mode: str = _DEFAULT_OBJECTIVE_MODE,
     secondary_acceptance_mode: str = _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
     abort_reason: str = "",
@@ -418,6 +423,7 @@ def run_optuna_research_batch(
     extra_metadata_json: str = "",
     param_section_by_trader: dict[str, str] | None = None,
     candidate_file_by_trader: dict[str, str] | None = None,
+    selection_artifact_path_by_trader: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     config_payload = _read_json_dict(config_path)
     normalized_traders = _normalize_trader_types(",".join(trader_types))
@@ -430,6 +436,12 @@ def run_optuna_research_batch(
     normalized_candidate_file_by_trader = {
         str(trader): str(path_text)
         for trader, path_text in dict(candidate_file_by_trader or {}).items()
+        if str(trader) and str(path_text)
+    }
+    normalized_selection_artifact_path = str(selection_artifact_path or "").strip()
+    normalized_selection_artifact_path_by_trader = {
+        str(trader): str(path_text)
+        for trader, path_text in dict(selection_artifact_path_by_trader or {}).items()
         if str(trader) and str(path_text)
     }
     trader_section_by_trader: dict[str, str] = {}
@@ -492,6 +504,8 @@ def run_optuna_research_batch(
         symbols=list(symbols),
         candidate_file=str(normalized_candidate_file),
         candidate_file_by_trader=dict(normalized_candidate_file_by_trader),
+        selection_artifact_path=str(normalized_selection_artifact_path),
+        selection_artifact_path_by_trader=dict(normalized_selection_artifact_path_by_trader),
         write_last_pointer=bool(write_last_pointer),
         base_runtime_root=base_runtime_root,
         data_root=data_root,
@@ -522,6 +536,8 @@ def run_optuna_research_batch(
         "allowed_keys_by_trader": dict(trader_allowed_keys_by_trader),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
+        "selection_artifact_path": str(normalized_selection_artifact_path),
+        "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
         "n_trials_requested": int(n_trials),
         "completed_trader_count": 0,
         "failed_trader_count": 0,
@@ -578,6 +594,8 @@ def run_optuna_research_batch(
         str(int(base_seed)),
         "--candidate-file",
         str(normalized_candidate_file),
+        "--selection-artifact-path",
+        str(normalized_selection_artifact_path),
         "--schedule-mode",
         str(schedule_mode),
         "--objective-mode",
@@ -619,6 +637,14 @@ def run_optuna_research_batch(
             base_command=trader_command,
             flag_name="--candidate-file",
             value=str(normalized_candidate_file_by_trader.get(trader_key) or normalized_candidate_file),
+        )
+        trader_command = _replace_arg_value(
+            base_command=trader_command,
+            flag_name="--selection-artifact-path",
+            value=str(
+                normalized_selection_artifact_path_by_trader.get(trader_key)
+                or normalized_selection_artifact_path
+            ),
         )
         return trader_command
 
@@ -754,6 +780,8 @@ def run_optuna_research_batch(
         "symbols": list(symbols),
         "candidate_file": str(normalized_candidate_file),
         "candidate_file_by_trader": dict(normalized_candidate_file_by_trader),
+        "selection_artifact_path": str(normalized_selection_artifact_path),
+        "selection_artifact_path_by_trader": dict(normalized_selection_artifact_path_by_trader),
         "write_last_pointer": bool(write_last_pointer),
         "base_runtime_root": _normalize_path(base_runtime_root),
         "data_root": _normalize_path(data_root),
@@ -891,6 +919,8 @@ def main() -> int:
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols，透传给 child runner")
     parser.add_argument("--candidate-file", default="", help="可选：所有 child 共用的 candidate_symbols_by_trader.json")
     parser.add_argument("--candidate-file-by-trader", default="", help="可选：stable:/abs/a.json,trend:/abs/b.json 形式；优先级高于 --candidate-file")
+    parser.add_argument("--selection-artifact-path", default="", help="可选：所有 child 共用的 selection_symbols.json；用于复用完整 broad/holdout/fine 选择结果")
+    parser.add_argument("--selection-artifact-path-by-trader", default="", help="可选：stable:/abs/a.json,trend:/abs/b.json 形式；优先级高于 --selection-artifact-path")
     parser.add_argument("--extra-metadata-json", default="", help="可选额外 metadata JSON，透传给 child runner")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args()
@@ -917,6 +947,7 @@ def main() -> int:
         base_seed=int(args.seed),
         symbols=[str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()],
         candidate_file=str(args.candidate_file or "").strip(),
+        selection_artifact_path=str(args.selection_artifact_path or "").strip(),
         objective_mode=str(args.objective_mode).strip() or _DEFAULT_OBJECTIVE_MODE,
         secondary_acceptance_mode=str(args.secondary_acceptance_mode).strip() or _DEFAULT_SECONDARY_ACCEPTANCE_MODE,
         abort_reason=str(args.abort_reason or ""),
@@ -925,6 +956,7 @@ def main() -> int:
         extra_metadata_json=str(args.extra_metadata_json or ""),
         param_section_by_trader=_normalize_section_by_trader(str(args.param_section_by_trader or "")),
         candidate_file_by_trader=_normalize_path_by_trader(str(args.candidate_file_by_trader or "")),
+        selection_artifact_path_by_trader=_normalize_path_by_trader(str(args.selection_artifact_path_by_trader or "")),
     )
     if bool(args.json):
         print(json.dumps(summary, ensure_ascii=False, indent=2))
