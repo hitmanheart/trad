@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - pymongo is available in docker/app
 
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
+    DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_OPTIONAL_TYPES,
     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
     MONTHLY_UPDATE_DATA_TYPES,
@@ -73,6 +74,11 @@ def _display_day_token(day: str) -> str:
     if len(token) != 8:
         return "-"
     return f"{token[:4]}-{token[4:6]}-{token[6:]}"
+
+
+def _is_empty_provider_failure(row: dict[str, Any]) -> bool:
+    error = str(row.get("error") or "").strip().lower()
+    return "empty provider result" in error or "returned empty" in error
 
 
 def _read_recent_open_days(*, end_day: str | None = None, limit: int = 5) -> list[str]:
@@ -1251,6 +1257,7 @@ class DataDownloadWebService:
         Returns:
             下载结果
         """
+        requested_data_types = data_types
         if data_types is None:
             data_types = DAILY_UPDATE_DATA_TYPES
 
@@ -1439,10 +1446,29 @@ class DataDownloadWebService:
                     results.append(fail_row)
                     current_data_type = None
 
+            failed_rows = [
+                row
+                for row in results
+                if isinstance(row, dict) and row.get("status") == "failed"
+            ]
+            non_blocking_values = {dt.value for dt in DAILY_UPDATE_NON_BLOCKING_DATA_TYPES}
+            default_daily_values = {dt.value for dt in DAILY_UPDATE_DATA_TYPES}
+            selected_values = {dt.value for dt in data_types}
+            default_daily_request = requested_data_types is None or selected_values == default_daily_values
+            non_blocking_failed_rows = [
+                row
+                for row in failed_rows
+                if str(row.get("data_type") or "").strip().lower() in non_blocking_values
+                and _is_empty_provider_failure(row)
+            ]
+            blocking_failed_rows = [
+                row for row in failed_rows if row not in non_blocking_failed_rows
+            ]
             final_status = (
-                "failed"
-                if any(isinstance(row, dict) and row.get("status") == "failed" for row in results)
-                else "completed"
+                "completed"
+                if not blocking_failed_rows
+                and (not failed_rows or default_daily_request)
+                else "failed"
             )
             self.status_manager.complete_daily_update(task_id, status=final_status)
             daily_update_completed = True
@@ -1505,6 +1531,12 @@ class DataDownloadWebService:
             'date': date,
             'status': final_status,
             'results': results,
+            "non_blocking_failed_types": [
+                str(row.get("data_type") or "") for row in non_blocking_failed_rows
+            ],
+            "blocking_failed_types": [
+                str(row.get("data_type") or "") for row in blocking_failed_rows
+            ],
             "raw_snapshot_coverage_audit": raw_cov,
             "unified_metadata_recent_consistency": metadata_consistency,
             "trad_data_asset_index_refresh": asset_index_refresh,

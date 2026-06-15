@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from share.tasks.task_scheduler import TaskContext
+
 from .state_store import DataUpdateTask
 
 logger = logging.getLogger(__name__)
@@ -140,7 +142,7 @@ class DataUpdateSchedulerHandlersMixin:
             )
         return sync_meta
 
-    def _handle_stock_price_update(self, task: DataUpdateTask, context):
+    def _handle_stock_price_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理股票价格更新任务: %s", task.task_id)
         # Align scheduler download behavior with UI button flow:
         # - daily_workflow.data_collection: download today (incremental)
@@ -948,7 +950,7 @@ class DataUpdateSchedulerHandlersMixin:
             task.error_message = str(e)
             raise
 
-    def _handle_stock_basic_refresh(self, task: DataUpdateTask, context):
+    def _handle_stock_basic_refresh(self, task: DataUpdateTask, context: TaskContext) -> None:
         """股票基本信息刷新任务（weekly）。"""
         logger.info("处理股票基本信息刷新任务: %s", task.task_id)
         try:
@@ -984,7 +986,7 @@ class DataUpdateSchedulerHandlersMixin:
             task.error_message = str(e)
             raise
 
-    def _handle_share_capital_update(self, task: DataUpdateTask, context):
+    def _handle_share_capital_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         """股本更新任务占位实现。
 
         说明：
@@ -997,7 +999,7 @@ class DataUpdateSchedulerHandlersMixin:
         logger.info("接收到股本更新任务: %s（当前仅记录日志，不执行独立下载）", task.task_id)
         threading.Event().wait(1)
 
-    def _handle_news_data_update(self, task: DataUpdateTask, context):
+    def _handle_news_data_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理新闻数据更新任务: %s", task.task_id)
         # NEWS/POLICY is out of scope for the current downloader contract.
         # Disable by default to avoid accidental production writes or confusion.
@@ -1011,15 +1013,15 @@ class DataUpdateSchedulerHandlersMixin:
         )
         return
 
-    def _handle_index_update(self, task: DataUpdateTask, context):
+    def _handle_index_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理指数数据更新任务: %s", task.task_id)
         threading.Event().wait(2)
 
-    def _handle_financial_data_update(self, task: DataUpdateTask, context):
+    def _handle_financial_data_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理财务数据更新任务: %s", task.task_id)
         threading.Event().wait(3)
 
-    def _handle_trading_calendar_update(self, task: DataUpdateTask, context):
+    def _handle_trading_calendar_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         """交易日历更新任务：调用 DataDownloadWebService 刷新稳定交易日历。
 
         语义：
@@ -1078,7 +1080,7 @@ class DataUpdateSchedulerHandlersMixin:
                 task.error_message = str(e)
             raise
 
-    def _handle_daily_basic_update(self, task: DataUpdateTask, context):
+    def _handle_daily_basic_update(self, task: DataUpdateTask, context: TaskContext) -> None:
         logger.info("处理基本面数据更新任务: %s", task.task_id)
         # 每日工作流的具体执行由 daily_workflow 任务链承担，
         # 此处暂不再通过 ServiceOrchestrator 触发“隐式工作流”。

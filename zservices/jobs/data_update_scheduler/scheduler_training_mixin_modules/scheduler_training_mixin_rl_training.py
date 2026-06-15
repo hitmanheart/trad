@@ -139,7 +139,7 @@ def _maybe_run_training_post_eval_cloud_review(
 
 
 def _execute_periodic_scratch_challenger_schedule_task(
-    self,
+    self: object,
     task: DataUpdateTask,
     trace_id: str,
 ) -> bool:
@@ -317,7 +317,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
     )
     return True
 
-def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_rl_training_task(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 级 RL 训练任务。
 
     当前版本:
@@ -503,7 +503,9 @@ def _execute_rl_training_task(self, task: DataUpdateTask, trace_id: str) -> bool
         return False
 
 
-def _execute_training_schedule_runner_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_training_schedule_runner_task(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """执行 training_schedule.json 周训练任务编排。"""
     try:
         from zservices.sector.sector_feature_provider import load_sector_env_calibration_snapshot

@@ -29,7 +29,7 @@ class MarketData:
     - price_field: 用于价格测算字段，默认 'close'。
     """
 
-    def __init__(self, data: pd.DataFrame, price_field: str = "close"):
+    def __init__(self, data: pd.DataFrame, price_field: str = "close") -> None:
         self.data: pd.DataFrame = data
         self.price_field = price_field
         self.assets: list[str] = self._infer_assets(data)
@@ -105,7 +105,7 @@ class Portfolio:
         commission: float,
         slippage: float,
         strategy_tag: str,
-    ):
+    ) -> None:
         """初始化投资组合
         Args:
             market_data (MarketData): 市场数据接口。
@@ -130,7 +130,7 @@ class Portfolio:
         self.current_total_value = initial_capital  # 当前总价值
 
     # ---------- 交易与事件处理 ----------
-    def process_signal(self, signal_event) -> None:
+    def process_signal(self, signal_event: object) -> None:
         """处理交易信号, 交由 position_sizer 计算订单规模载入。
         保持事件/字段契约, 仅最小实现。
         """

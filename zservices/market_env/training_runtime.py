@@ -55,6 +55,12 @@ from zservices.market_env.model_management import ModelRegistry, ModelVersion
 
 logger = logging.getLogger(__name__)
 
+_RECOVERABLE_TORCH_SEED_EXCEPTIONS = (
+    ImportError,
+    RuntimeError,
+    AttributeError,
+)
+
 
 @dataclass
 class MarketEnvTrainingRunManifest:
@@ -643,7 +649,7 @@ def run_scheduled_market_env_training_job(
             torch.manual_seed(seed)
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(seed)
-        except Exception:  # pragma: no cover
+        except _RECOVERABLE_TORCH_SEED_EXCEPTIONS:  # pragma: no cover
             pass
 
         df_raw = _load_index_daily_csv(primary_index)
@@ -933,7 +939,7 @@ def run_market_env_shadow_training_dry_run(
             torch.manual_seed(seed)
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(seed)
-        except Exception:  # pragma: no cover
+        except _RECOVERABLE_TORCH_SEED_EXCEPTIONS:  # pragma: no cover
             pass
 
         df_raw = _load_index_daily_csv(primary_index)

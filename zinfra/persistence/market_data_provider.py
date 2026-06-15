@@ -8,7 +8,7 @@ from zinfra.persistence.unified_data_manager import get_unified_data_manager
 class MarketDataProvider:
     """市场数据提供者，包括K线和市场环境数据"""
 
-    def __init__(self, data_manager: object | None = None, market_env_judge: object | None = None):
+    def __init__(self, data_manager: object | None = None, market_env_judge: object | None = None) -> None:
         self.logger = logging.getLogger(__name__)
 
         # 如果没有提供data_manager，使用统一数据管理器

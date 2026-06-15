@@ -23,7 +23,9 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_trade_gate_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_trade_gate_offline_compare(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """TradeGate 离线对照证据任务（周末定时跑；不改变交易行为）。
 
     目标：

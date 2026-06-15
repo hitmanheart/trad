@@ -12,9 +12,12 @@ import json
 import os
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from zservices.trading.candidate_generation_config_registry import CandidateGenerationConfigRegistry
 
 
 @dataclass
@@ -257,7 +260,7 @@ def evaluate_and_maybe_promote_candidate_generation(
     min_avg_jaccard_to_promote: float | None = None,
     enable_return_eval: bool = False,
     eval_top_k: int = 50,
-    registry=None,
+    registry: CandidateGenerationConfigRegistry | None = None,
     registry_base_dir: str | None = None,
 ) -> CandidateGenerationGovernanceDecision:
     """评估 CandidateGeneration current vs challenger（shadow）并按规则决定是否晋升。

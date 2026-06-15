@@ -32,12 +32,12 @@ class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space,
+        observation_space: object,
         features_dim: int = 128,
         conv_channels: int = 32,
         lstm_hidden_size: int = 64,
         lstm_num_layers: int = 2,
-    ):
+    ) -> None:
         super().__init__(observation_space, features_dim)
         self.observation_space = observation_space
         self.conv_channels = conv_channels
@@ -144,11 +144,11 @@ class MultiScaleFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space,
+        observation_space: object,
         features_dim: int = 128,
         kernel_sizes: list[int] | None = None,
         channels_per_scale: int = 16,
-    ):
+    ) -> None:
         super().__init__(observation_space, features_dim)
 
         if kernel_sizes is None:
@@ -229,11 +229,11 @@ class AttentionFeatureExtractor(BaseFeaturesExtractor):
 
     def __init__(
         self,
-        observation_space,
+        observation_space: object,
         features_dim: int = 128,
         attention_heads: int = 4,
         hidden_dim: int = 64,
-    ):
+    ) -> None:
         super().__init__(observation_space, features_dim)
 
         # 处理输入维度
@@ -320,7 +320,7 @@ def get_feature_extractor_class(name: str) -> type[BaseFeaturesExtractor]:
 
 def create_feature_extractor(
     name: str,
-    observation_space,
+    observation_space: object,
     features_dim: int = 128,
     **kwargs,
 ) -> BaseFeaturesExtractor:

@@ -37,7 +37,7 @@ class FileSystemModelPersistence(IModelPersistence):
         base_dir: str | Path | None = None,
         compress_models: bool = True,
         auto_backup: bool = True,
-    ):
+    ) -> None:
         """初始化文件系统持久化器
         Args:
             base_dir: 基础目录（可选） 默认使用PathManager配置

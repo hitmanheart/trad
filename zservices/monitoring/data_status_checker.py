@@ -26,7 +26,7 @@ audit_logger = get_audit_logger()
 class DataStatusChecker:
     """数据状态检查器"""
 
-    def __init__(self, data_dir: str | None = None, config_manager=None) -> None:
+    def __init__(self, data_dir: str | None = None, config_manager: object | None = None) -> None:
         """初始化状态检查器"""
         # data_dir 的 SSOT 在 zinfra.config.path_settings；这里不再硬编码 "data"
         self.data_dir = data_dir or resolve_data_dir(default=DEFAULT_DATA_DIR)

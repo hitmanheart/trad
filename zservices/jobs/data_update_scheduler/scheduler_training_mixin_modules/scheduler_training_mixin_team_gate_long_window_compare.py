@@ -23,7 +23,9 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_team_gate_long_window_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_team_gate_long_window_compare(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """Team Gate 长窗 apply/off 对照证据任务（研究/重大决策；sandbox-only）。"""
     try:
         from zservices.trading.team_gate_long_window_compare_service import (

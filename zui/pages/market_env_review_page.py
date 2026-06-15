@@ -50,7 +50,7 @@ def _humanize_status(value: object) -> str:
     return _STATUS_LABELS.get(key, str(value))
 
 
-def _text_or_dash(value: Any) -> str:
+def _text_or_dash(value: object) -> str:
     text = str(value or "").strip()
     return text or "-"
 

@@ -54,7 +54,7 @@ class UniverseResolver:
         "000016.SH": {"name": "SSE 50", "exchange": "SSE"},
     }
 
-    def __init__(self, config_manager=None) -> None:
+    def __init__(self, config_manager: object | None = None) -> None:
         """初始化 Universe Resolver
 
         Args:
@@ -257,7 +257,7 @@ class UniverseResolver:
 _universe_resolver_instance: UniverseResolver | None = None
 
 
-def get_universe_resolver(config_manager=None) -> UniverseResolver:
+def get_universe_resolver(config_manager: object | None = None) -> UniverseResolver:
     """获取Universe Resolver单例"""
     global _universe_resolver_instance
     if _universe_resolver_instance is None:

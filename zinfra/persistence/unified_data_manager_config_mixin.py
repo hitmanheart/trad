@@ -31,7 +31,7 @@ class UnifiedDataManagerConfigMixin:
         config_manager: object | None = None,
         logger: object | None = None,
         **kwargs: object,
-    ):
+    ) -> None:
         """初始化统一数据管理器
 
         Args:

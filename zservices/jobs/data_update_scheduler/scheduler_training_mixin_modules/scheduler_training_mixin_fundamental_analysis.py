@@ -24,7 +24,7 @@ FUNDAMENTAL_ANALYSIS_TASK_EXCEPTIONS = (
 if TYPE_CHECKING:
     pass
 
-def _execute_fundamental_analysis(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_fundamental_analysis(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行基本面分析任务。
 
     当前版本：

@@ -3,7 +3,7 @@
 """
 
 from contextlib import nullcontext
-from typing import Any
+from datetime import date
 
 import streamlit as st
 
@@ -32,10 +32,10 @@ class DataOperationsComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
-    def _safe_columns(self, count: int) -> list[Any]:
+    def _safe_columns(self, count: int) -> list[object]:
         """在非 Streamlit 环境下提供可迭代的列占位，避免打桩时解包异常。"""
         cols_raw = st.columns(count)
-        cols_list: list[Any] = (
+        cols_list: list[object] = (
             list(cols_raw)
             if isinstance(cols_raw, (list, tuple))
             else list(cols_raw)
@@ -77,13 +77,13 @@ class DataOperationsComponent(BaseUIComponent):
             self.logger.error("依赖验证失败: %s", e)
             return False
 
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> dict[str, str]:
         """统一渲染接口"""
         if context is not None:
             return self._render_with_context(context)
         return self._render_legacy()
 
-    def _render_with_context(self, context: RenderContext) -> Any:
+    def _render_with_context(self, context: RenderContext) -> dict[str, str]:
         """使用上下文渲染（统一架构）"""
         try:
             # 可以根据上下文信息调整渲染行为
@@ -102,7 +102,7 @@ class DataOperationsComponent(BaseUIComponent):
             st.error(f"数据操作组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_legacy(self) -> Any:
+    def _render_legacy(self) -> dict[str, str]:
         """传统渲染方法（向后兼容）"""
         try:
             self._render_data_operations()
@@ -179,13 +179,13 @@ class DataOperationsComponent(BaseUIComponent):
                 )
     def _execute_data_import(
             self,
-            file,
+            file: object,
             import_type: str,
             overwrite: bool,
             validate: bool,
             batch_size: int,
             skip_errors: bool,
-        ):
+        ) -> None:
             """执行数据导入（已移除演示/模拟实现）"""
             _ = (file, overwrite, validate, batch_size, skip_errors)
             st.error(
@@ -240,12 +240,12 @@ class DataOperationsComponent(BaseUIComponent):
     def _execute_data_export(
             self,
             export_type: str,
-            start_date,
-            end_date,
+            start_date: date,
+            end_date: date,
             format_type: str,
             include_metadata: bool,
             compress: bool,
-        ):
+        ) -> None:
             """执行数据导出（已移除演示/模拟实现）"""
             _ = (start_date, end_date, format_type, include_metadata, compress)
             st.error(

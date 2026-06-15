@@ -14,7 +14,7 @@ class CatalogServiceImpl(ICatalogService):
     内部委托给zinfra.persistence.CatalogService进行具体实现。
     """
 
-    def __init__(self, catalog_service=None) -> None:
+    def __init__(self, catalog_service: ICatalogService | None = None) -> None:
         """初始化目录服务实现
         Args:
             catalog_service: 目录服务实例，None时自动创建
@@ -194,7 +194,7 @@ class CatalogServiceImpl(ICatalogService):
             self.logger.error("清理旧快照失败: %s", e)
             return 0
 
-    def _convert_entry(self, entry) -> CatalogEntry:
+    def _convert_entry(self, entry: CatalogEntry) -> CatalogEntry:
         """转换目录条目格式
 
         Args:

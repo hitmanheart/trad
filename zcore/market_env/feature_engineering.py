@@ -72,7 +72,7 @@ class IFeatureExtractor(ABC):
 class TechnicalIndicatorExtractor(IFeatureExtractor):
     """Technical indicator feature extractor"""
 
-    def __init__(self, config: FeatureConfig):
+    def __init__(self, config: FeatureConfig) -> None:
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
@@ -291,7 +291,7 @@ class TechnicalIndicatorExtractor(IFeatureExtractor):
 class VolatilityExtractor(IFeatureExtractor):
     """Volatility feature extractor"""
 
-    def __init__(self, config: FeatureConfig):
+    def __init__(self, config: FeatureConfig) -> None:
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
@@ -421,7 +421,7 @@ class VolatilityExtractor(IFeatureExtractor):
 class VolumeExtractor(IFeatureExtractor):
     """Volume feature extractor"""
 
-    def __init__(self, config: FeatureConfig):
+    def __init__(self, config: FeatureConfig) -> None:
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
@@ -507,7 +507,7 @@ class VolumeExtractor(IFeatureExtractor):
 class SectorHeatExtractor(IFeatureExtractor):
     """板块热度特征提取器（输入口径：ths_daily）。"""
 
-    def __init__(self, config: FeatureConfig):
+    def __init__(self, config: FeatureConfig) -> None:
         self.config = config
 
     def extract_features(self, data: pd.DataFrame) -> dict[str, float]:
@@ -614,7 +614,7 @@ class UnifiedMarketFeatureEngineer:
 
     def __init__(
         self, config: FeatureConfig | None = None, cache_config: FeatureCacheConfig | None = None
-    ):
+    ) -> None:
         self.config = config or FeatureConfig()
         self.cache_config = cache_config or FeatureCacheConfig()
 
@@ -781,7 +781,7 @@ class UnifiedMarketFeatureEngineer:
 class MarketFeatureEngineer:
     """Market feature engineer"""
 
-    def __init__(self, config: FeatureConfig | None = None):
+    def __init__(self, config: FeatureConfig | None = None) -> None:
         self.config = config or FeatureConfig()
 
         # Initialize feature extractor

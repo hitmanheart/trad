@@ -31,6 +31,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
+from types import TracebackType
 from typing import Any
 
 from zinfra.web_performance.contracts.i_performance_monitor import IPerformanceMonitor
@@ -359,7 +360,7 @@ class MarketEnvAutoRollback:
                 # Wait for next check
                 time.sleep(self.config.monitoring_interval_seconds)
 
-            except Exception as e:
+            except _RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS as e:
                 logger.error("Monitor loop exception: %s", e)
                 time.sleep(self.config.monitoring_interval_seconds)
 
@@ -509,7 +510,7 @@ class MarketEnvAutoRollback:
                     },
                 )
 
-        except Exception as e:
+        except _RECOVERABLE_AUTO_ROLLBACK_READONLY_EXCEPTIONS as e:
             event.status = AutoRollbackStatus.FAILED
             event.error_message = str(e)
 
@@ -677,6 +678,11 @@ class MarketEnvAutoRollback:
         self.start_monitoring()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         """Context manager exit"""
         self.stop_monitoring()

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 class FeedbackAnalyzer:
     """分析审计日志, 为策略的自我优化提供反馈."""
 
-    def __init__(self, log_dir: str = "logs/audit"):
+    def __init__(self, log_dir: str = "logs/audit") -> None:
         """初始化 FeedbackAnalyzer.
 
         Args:

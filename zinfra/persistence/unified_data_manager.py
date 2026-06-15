@@ -34,7 +34,7 @@ class StockDataLoader:
     约束：薄封装，仅做委托，禁止引入新业务规则。
     """
 
-    def __init__(self, data_loader: object):
+    def __init__(self, data_loader: object) -> None:
         self._data_loader = data_loader
 
     def load_data(
@@ -51,7 +51,7 @@ class StockDataLoader:
 class IndexDataLoader:
     """兼容性加载器（测试 patch 点）：统一指数数据加载入口。"""
 
-    def __init__(self, data_loader: object):
+    def __init__(self, data_loader: object) -> None:
         self._data_loader = data_loader
 
     def load_data(
@@ -72,7 +72,7 @@ class FundDataLoader:
     支撑 legacy 测试/调用方期望的 "load_data -> DataFrame" 模式。
     """
 
-    def __init__(self, manager: "UnifiedDataManager"):
+    def __init__(self, manager: "UnifiedDataManager") -> None:
         self._manager = manager
 
     def load_data(

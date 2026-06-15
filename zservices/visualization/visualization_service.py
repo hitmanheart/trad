@@ -36,7 +36,7 @@ class VisualizationService(ServiceGovernanceBase):
         self,
         config: dict[str, Any] | None = None,
         config_manager: Optional["UnifiedConfigManagerV2"] = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """初始化可视化服务
 
@@ -63,12 +63,12 @@ class VisualizationService(ServiceGovernanceBase):
         self._config = merged or self._get_default_config()
 
         # 初始化可视化组件与状态
-        self._visualization_components: dict[str, Any] = {}
-        self._evolution_visualization_factory: Any | None = kwargs.get(
+        self._visualization_components: dict[str, object] = {}
+        self._evolution_visualization_factory: object | None = kwargs.get(
             "evolution_visualization_factory"
         )
-        self._evolution_visualization: Any | None = kwargs.get("evolution_visualization")
-        self._cache: dict[str, tuple[Any, float]] = {}
+        self._evolution_visualization: object | None = kwargs.get("evolution_visualization")
+        self._cache: dict[str, tuple[object, float]] = {}
         self._cache_hits = 0
         self._cache_misses = 0
         self._render_count = 0
@@ -169,7 +169,7 @@ class VisualizationService(ServiceGovernanceBase):
         if not isinstance(theme, dict):
             return False, ["theme must be a dict"]
 
-        def _is_hex_color(value: Any) -> bool:
+        def _is_hex_color(value: object) -> bool:
             if not isinstance(value, str):
                 return False
             if len(value) != 7 or not value.startswith("#"):
@@ -233,7 +233,7 @@ class VisualizationService(ServiceGovernanceBase):
 
         return f"{prefix}_{uuid.uuid4().hex}"
 
-    def _cache_get(self, key: str) -> Any | None:
+    def _cache_get(self, key: str) -> object | None:
         if not self._config.get("cache", {}).get("enabled", True):
             self._cache_misses += 1
             return None
@@ -250,7 +250,7 @@ class VisualizationService(ServiceGovernanceBase):
         self._cache_hits += 1
         return value
 
-    def _cache_set(self, key: str, value: Any) -> bool:
+    def _cache_set(self, key: str, value: object) -> bool:
         if not self._config.get("cache", {}).get("enabled", True):
             return False
         self._cache[key] = (value, time.time())
@@ -258,10 +258,10 @@ class VisualizationService(ServiceGovernanceBase):
 
     def render_evolution_chart(
         self,
-        evolution_data: Any | None = None,
+        evolution_data: object | None = None,
         chart_type: str = "timeline",
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object | None:
         """渲染进化图表（契约要求 evolution_data 命名，兼容旧 data 参数）。"""
         if chart_type not in {"timeline"}:
             raise ValueError("invalid chart_type")
@@ -289,7 +289,9 @@ class VisualizationService(ServiceGovernanceBase):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             return None
 
-    def render_system_dashboard(self, system_metrics: Any = None, metrics: Any = None) -> Any:
+    def render_system_dashboard(
+        self, system_metrics: object = None, metrics: object = None
+    ) -> None:
         """渲染系统仪表板（当前最小实现返回 None）。"""
         _ = system_metrics
         _ = metrics
@@ -377,7 +379,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.error("可视化组件初始化失败: %s", e)
             raise
 
-    def _create_chart_renderer(self) -> Any:
+    def _create_chart_renderer(self) -> dict[str, str]:
         """创建图表渲染器
 
         Returns:
@@ -387,7 +389,7 @@ class VisualizationService(ServiceGovernanceBase):
         # 暂时返回一个简单的字典作为占位符
         return {"type": "chart_renderer", "version": "1.0"}
 
-    def _create_data_processor(self) -> Any:
+    def _create_data_processor(self) -> dict[str, str]:
         """创建数据处理器
 
         Returns:
@@ -397,7 +399,7 @@ class VisualizationService(ServiceGovernanceBase):
         # 暂时返回一个简单的字典作为占位符
         return {"type": "data_processor", "version": "1.0"}
 
-    def _create_style_manager(self) -> Any:
+    def _create_style_manager(self) -> dict[str, str]:
         """创建样式管理器
 
         Returns:
@@ -418,7 +420,7 @@ class VisualizationService(ServiceGovernanceBase):
         else:
             logger.info("性能缓存已禁用")
 
-    def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any:
+    def render_chart(self, chart_type: str, data: object, **kwargs: object) -> dict[str, object]:
         """渲染图表
 
         Args:
@@ -448,7 +450,7 @@ class VisualizationService(ServiceGovernanceBase):
             logger.error("图表渲染失败: %s", e)
             raise
 
-    def _get_style_config(self, chart_type: str, **kwargs: Any) -> dict[str, Any]:
+    def _get_style_config(self, chart_type: str, **kwargs: object) -> dict[str, object]:
         """获取样式配置
 
         Args:
@@ -479,8 +481,12 @@ class VisualizationService(ServiceGovernanceBase):
         return style_config
 
     def _render_chart_impl(
-        self, chart_type: str, data: Any, style_config: dict[str, Any], kwargs: dict[str, Any]
-    ) -> Any:
+        self,
+        chart_type: str,
+        data: object,
+        style_config: dict[str, object],
+        kwargs: dict[str, object],
+    ) -> dict[str, object]:
         """图表渲染实现
 
         Args:
@@ -501,7 +507,9 @@ class VisualizationService(ServiceGovernanceBase):
             "rendered_at": "2024-01-01T00:00:00Z",  # 占位符时间
         }
 
-    def generate_dashboard(self, dashboard_config: dict[str, Any], data: Any) -> Any:
+    def generate_dashboard(
+        self, dashboard_config: dict[str, Any], data: object
+    ) -> dict[str, object]:
         """生成仪表板
 
         Args:
@@ -526,7 +534,9 @@ class VisualizationService(ServiceGovernanceBase):
             logger.error("仪表板生成失败: %s", e)
             raise
 
-    def _generate_dashboard_impl(self, dashboard_config: dict[str, Any], data: Any) -> Any:
+    def _generate_dashboard_impl(
+        self, dashboard_config: dict[str, Any], data: object
+    ) -> dict[str, object]:
         """仪表板生成实现
 
         Args:
@@ -546,7 +556,7 @@ class VisualizationService(ServiceGovernanceBase):
 
     def export_chart(
         self,
-        chart_data: Any,
+        chart_data: object,
         export_format: str = "png",
         file_path: str | None = None,
         output_path: str | None = None,
@@ -651,8 +661,8 @@ class VisualizationService(ServiceGovernanceBase):
 # 便捷函数
 def get_visualization_service(
     config: dict[str, Any] | None = None,
-    config_manager: Any = None,
-    **kwargs: Any,
+    config_manager: object = None,
+    **kwargs: object,
 ) -> "VisualizationService":
     """获取可视化服务实例
 

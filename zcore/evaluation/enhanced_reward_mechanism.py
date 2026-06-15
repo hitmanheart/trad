@@ -36,7 +36,7 @@ class EnhancedRewardMechanism:
     支持传统的函数式奖励和新的面向对象奖励函数。
     """
 
-    def __init__(self, trader_type: TraderType | None = None):
+    def __init__(self, trader_type: TraderType | None = None) -> None:
         # 传统奖励函数支持（向后兼容）
         self.reward_functions: list[CallableABC] = []
         self.weights: list[float] = []

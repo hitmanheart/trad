@@ -46,7 +46,7 @@ class AlertCenterPageV2(BasePage):
             "version": "2.0.0",
         }
 
-    def _initialize(self, **kwargs: Any) -> None:  # noqa: ARG002
+    def _initialize(self, **kwargs: object) -> None:  # noqa: ARG002
         return
 
     def _validate_config_impl(self) -> None:

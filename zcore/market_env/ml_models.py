@@ -112,7 +112,7 @@ class MarketDataset(Dataset):
         features: np.ndarray,
         labels: np.ndarray | None = None,
         sequence_length: int = 20,
-    ):
+    ) -> None:
         self.features = features
         self.labels = labels
         self.sequence_length = sequence_length
@@ -129,10 +129,10 @@ class MarketDataset(Dataset):
                 # 使用序列最后一个标签作为目标
                 self.sequence_labels.append(labels[i + sequence_length - 1])
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.sequences)
 
-    def __getitem__(self, idx):
+    def __getitem__(self, idx: int) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         sequence = torch.FloatTensor(self.sequences[idx])
 
         if self.labels is not None:
@@ -149,7 +149,7 @@ class TransformerClassifier(nn.Module):
         input_dim: int,
         num_classes: int,
         config: ModelConfig,
-    ):
+    ) -> None:
         super().__init__()
 
         self.input_dim = input_dim
@@ -265,7 +265,7 @@ class IMarketEnvModel(ABC):
 class KMeansTransformerModel(IMarketEnvModel):
     """KMeans+Transformer组合模型"""
 
-    def __init__(self, config: ModelConfig | None = None):
+    def __init__(self, config: ModelConfig | None = None) -> None:
         self.config = config or ModelConfig()
 
         # 模型组件

@@ -2,8 +2,6 @@
 支持统一架构（qianyi-2迁移）
 """
 
-from typing import Any
-
 import streamlit as st
 
 from share.types.ui_types import ComponentMetadata, RenderContext
@@ -32,10 +30,10 @@ class DataOverviewComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
-    def _safe_columns(self, count: int) -> list[Any]:
+    def _safe_columns(self, count: int) -> list[object]:
         """在无真实 Streamlit 上下文时提供列占位，避免解包错误。"""
         cols_raw = st.columns(count)
-        cols_list: list[Any] = (
+        cols_list: list[object] = (
             list(cols_raw)
             if isinstance(cols_raw, (list, tuple))
             else list(cols_raw)
@@ -79,13 +77,13 @@ class DataOverviewComponent(BaseUIComponent):
             self.logger.error("依赖验证失败: %s", e)
             return False
 
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> dict[str, str]:
         """统一渲染接口"""
         if context is not None:
             return self._render_with_context(context)
         return self._render_legacy()
 
-    def _render_with_context(self, context: RenderContext) -> Any:
+    def _render_with_context(self, context: RenderContext) -> dict[str, str]:
         """使用上下文渲染（统一架构）"""
         try:
             # 可以根据上下文信息调整渲染行为
@@ -98,7 +96,7 @@ class DataOverviewComponent(BaseUIComponent):
             st.error(f"数据概览组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_legacy(self) -> Any:
+    def _render_legacy(self) -> dict[str, str]:
         """传统渲染方法（向后兼容）"""
         try:
             self._render_catalog_data_overview()

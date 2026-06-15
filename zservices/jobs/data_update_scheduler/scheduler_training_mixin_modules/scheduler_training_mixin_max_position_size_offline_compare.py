@@ -23,7 +23,9 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_max_position_size_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_max_position_size_offline_compare(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """单票仓位上限多档离线对照证据任务（手工/治理入口；不改变交易行为）。"""
     try:
         from zservices.trading.max_position_size_offline_compare_service import (

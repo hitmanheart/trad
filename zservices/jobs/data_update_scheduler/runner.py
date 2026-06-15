@@ -5,11 +5,17 @@ from __future__ import annotations
 import datetime
 import os
 import threading
+from collections.abc import Callable
 
 from share.tasks.task_scheduler import TaskContext
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.preflight.data_update_scheduler_preflight import run_data_update_task_preflight
+
+from .state_store import DataUpdateTask
+from .task_defs import DataUpdateTaskType
+
+TaskHandler = Callable[[DataUpdateTask, TaskContext], None]
 
 SCHEDULER_RUNNER_TASK_EXECUTION_EXCEPTIONS = (
     ImportError,
@@ -30,7 +36,7 @@ SCHEDULER_RUNNER_CALLBACK_EXCEPTIONS = (
 )
 
 
-def _task_marked_timeout(task) -> bool:
+def _task_marked_timeout(task: DataUpdateTask) -> bool:
     metadata = getattr(task, "metadata", None)
     if not isinstance(metadata, dict):
         return False
@@ -38,7 +44,7 @@ def _task_marked_timeout(task) -> bool:
     return isinstance(timeout_meta, dict) and bool(timeout_meta.get("timed_out"))
 
 
-def _persist_task_history(scheduler, task) -> None:
+def _persist_task_history(scheduler: object, task: DataUpdateTask) -> None:
     persist = getattr(scheduler, "persist_task_history", None)
     if callable(persist):
         persist(task)
@@ -46,7 +52,7 @@ def _persist_task_history(scheduler, task) -> None:
     scheduler._persist_task_history(task)  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
-def _get_task_handler(scheduler, task_type):
+def _get_task_handler(scheduler: object, task_type: DataUpdateTaskType) -> TaskHandler | None:
     get_handler = getattr(scheduler, "get_task_handler", None)
     if callable(get_handler):
         return get_handler(task_type)
@@ -57,7 +63,7 @@ def _get_task_handler(scheduler, task_type):
     return None
 
 
-def _resolve_task_timeout_seconds(scheduler, task) -> int:
+def _resolve_task_timeout_seconds(scheduler: object, task: DataUpdateTask) -> int:
     default_timeout = int(getattr(getattr(scheduler, "config", None), "task_timeout", 0) or 0)
     metadata = getattr(task, "metadata", None)
     if not isinstance(metadata, dict):
@@ -70,7 +76,7 @@ def _resolve_task_timeout_seconds(scheduler, task) -> int:
     return override if override > 0 else default_timeout
 
 
-def expire_timed_out_running_tasks(scheduler) -> list:
+def expire_timed_out_running_tasks(scheduler: object) -> list[DataUpdateTask]:
     now = datetime.datetime.now()
     expired = []
     running = getattr(scheduler, "running_tasks", {})
@@ -129,7 +135,7 @@ def expire_timed_out_running_tasks(scheduler) -> list:
     return expired
 
 
-def get_runnable_tasks(scheduler) -> list:
+def get_runnable_tasks(scheduler: object) -> list[DataUpdateTask]:
     expire_timed_out_running_tasks(scheduler)
     runnable_tasks = []
     for priority in scheduler.task_queues:
@@ -151,7 +157,7 @@ def _current_execution_lane() -> str:
     return str(os.environ.get("SCHEDULER_EXECUTION_LANE") or "formal").strip() or "formal"
 
 
-def _should_skip_task_for_execution_lane(scheduler, task) -> bool:
+def _should_skip_task_for_execution_lane(scheduler: object, task: DataUpdateTask) -> bool:
     metadata = getattr(task, "metadata", None) or {}
     if not isinstance(metadata, dict):
         return False
@@ -189,7 +195,7 @@ def _should_skip_task_for_execution_lane(scheduler, task) -> bool:
     return True
 
 
-def start_task_execution(scheduler, task) -> None:
+def start_task_execution(scheduler: object, task: DataUpdateTask) -> None:
     task.status = scheduler.TaskStatus.RUNNING
     task.started_at = datetime.datetime.now()
     scheduler.running_tasks[task.task_id] = task
@@ -197,7 +203,7 @@ def start_task_execution(scheduler, task) -> None:
     scheduler.executor.submit(execute_task, scheduler, task)
 
 
-def execute_task(scheduler, task) -> None:
+def execute_task(scheduler: object, task: DataUpdateTask) -> None:
     logger = scheduler.logger
     logger.info("开始执行任务: %s (%s)", task.task_id, task.task_type)
     # 使用 TaskContext 作为通用上下文载体，将 trace_id 放入 metadata 中
@@ -282,7 +288,9 @@ def execute_task(scheduler, task) -> None:
                 logger.debug("emit_alert_task_failed_final", exc_info=True)
 
 
-def _trigger_callbacks(scheduler, event: str, task, context: TaskContext) -> None:
+def _trigger_callbacks(
+    scheduler: object, event: str, task: DataUpdateTask, context: TaskContext
+) -> None:
     callbacks = scheduler.task_callbacks.get(event, [])
     for callback in callbacks:
         try:
@@ -291,7 +299,7 @@ def _trigger_callbacks(scheduler, event: str, task, context: TaskContext) -> Non
             scheduler.logger.warning("回调执行失败: %s, 错误: %s", event, e)
 
 
-def _handle_task_retry(scheduler, task) -> bool:
+def _handle_task_retry(scheduler: object, task: DataUpdateTask) -> bool:
     """Return True if a retry was scheduled, False otherwise."""
     if scheduler.config.enable_retry and task.retry_count < task.max_retries:
         task.retry_count += 1
@@ -311,7 +319,7 @@ def _handle_task_retry(scheduler, task) -> bool:
     return False
 
 
-def _retry_task(scheduler, task) -> None:
+def _retry_task(scheduler: object, task: DataUpdateTask) -> None:
     with scheduler.lock:
         task.status = scheduler.TaskStatus.PENDING
         task.error_message = None
@@ -320,7 +328,7 @@ def _retry_task(scheduler, task) -> None:
     _persist_task_history(scheduler, task)
 
 
-def _process_dependent_tasks(scheduler, task) -> None:
+def _process_dependent_tasks(scheduler: object, task: DataUpdateTask) -> None:
     # Allow upstream tasks to explicitly abort downstream execution (e.g. daily_workflow
     # data_collection on non-trading days). This prevents noisy failures and SSOT pollution.
     try:
@@ -336,7 +344,7 @@ def _process_dependent_tasks(scheduler, task) -> None:
             scheduler.pending_workflow_tasks.pop(dependent_task_id, None)
 
 
-def _are_dependencies_met(scheduler, task) -> bool:
+def _are_dependencies_met(scheduler: object, task: DataUpdateTask) -> bool:
     if not task.depends_on:
         return True
     for dep_id in task.depends_on:
@@ -346,7 +354,7 @@ def _are_dependencies_met(scheduler, task) -> bool:
     return True
 
 
-def enqueue_task(scheduler, task) -> None:
+def enqueue_task(scheduler: object, task: DataUpdateTask) -> None:
     queue = scheduler.task_queues.get(task.priority)
     if queue is not None:
         queue.append(task)

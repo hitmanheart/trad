@@ -344,11 +344,11 @@ def _prepare_payload_snapshot_context(
     as_of_date: str,
     cfg: Any,
     data_manager: Any,
-    extract_excluded_symbols_from_plan_inputs_payload,
-    extract_stock_selection_snapshot_path,
-    try_load_json,
-    filter_stock_selection_snapshot_excluding_symbols,
-    compute_auto_exclusions_for_snapshot,
+    extract_excluded_symbols_from_plan_inputs_payload: Callable[..., Any],
+    extract_stock_selection_snapshot_path: Callable[..., Any],
+    try_load_json: Callable[..., Any],
+    filter_stock_selection_snapshot_excluding_symbols: Callable[..., Any],
+    compute_auto_exclusions_for_snapshot: Callable[..., Any],
 ) -> dict[str, Any]:
     payload_dict = payload if isinstance(payload, dict) else {}
     excluded_symbols = extract_excluded_symbols_from_plan_inputs_payload(payload_dict)
@@ -526,7 +526,7 @@ def _build_order_builder_seat_state_snapshot(
     trader_type: str,
     account_config: dict[str, Any] | None,
     diagnostics: dict[str, Any] | None,
-    load_json,
+    load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
     enriched = with_plan_input_seat_state_snapshot(
         plan_inputs=plan_inputs_payload,
@@ -548,7 +548,7 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
     account_config: dict[str, Any] | None,
     cfg: Any,
     risk_hard_limits: dict[str, Any] | None,
-    load_json,
+    load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
     if not isinstance(account_config, dict):
         return plan_inputs_payload
@@ -609,7 +609,7 @@ def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
     account_config: dict[str, Any] | None,
     cfg: Any,
     risk_hard_limits: dict[str, Any] | None,
-    load_json,
+    load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
     target_label = str(trader_type or "default")
     if not isinstance(account_config, dict):

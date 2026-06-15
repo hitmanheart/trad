@@ -266,7 +266,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             logger.error("MarketEnv 训练触发失败: %s", result.get("error") or result)
             return False
 
-        except Exception as e:
+        except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
             logger.error("模型训练失败: %s", e)
             return False
 
@@ -433,7 +433,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             logger.info("识别市场环境: %s, 特征: %s", environment.value, features)
             return environment
 
-        except Exception as e:
+        except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
             logger.error("市场环境识别失败: %s", e)
             # 返回默认环境类型
             return ShareMarketEnvironment.NEUTRAL
@@ -491,14 +491,14 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                             current.get("source"),
                         )
                         return
-            except Exception as e:  # pragma: no cover - 防御性兜底
+            except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:  # pragma: no cover - 防御性兜底
                 logger.debug("registry model load skipped: %s", e)
 
             model_path = self._get_model_path()
             if model_path.exists():
                 self.load_model(str(model_path))
                 logger.info("MarketEnvJudgeService 初始化完成")
-        except Exception as e:
+        except _RECOVERABLE_DISPLAY_ONLY_EXCEPTIONS as e:
             logger.warning("加载已有模型失败: %s", e)
 
     def _get_model_path(self) -> Path:

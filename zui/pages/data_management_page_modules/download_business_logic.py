@@ -186,7 +186,7 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
             st.code(traceback.format_exc())
 
 
-def execute_unified_data_download(data_adapter=None) -> None:
+def execute_unified_data_download(data_adapter: object | None = None) -> None:
     """执行统一数据下载（近3年，9种数据类型）
 
     Args:

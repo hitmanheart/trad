@@ -1170,7 +1170,7 @@ def _persist_trader_plan_summary_snapshot(
         )
 
 
-def execute_trader_plan_export(scheduler, task: DataUpdateTask, trace_id: str) -> bool:
+def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行 Trader 计划导出任务。
 
     当前版本实现:

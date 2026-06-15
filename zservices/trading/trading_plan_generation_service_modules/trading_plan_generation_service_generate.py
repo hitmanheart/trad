@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
@@ -1797,8 +1798,8 @@ def _try_build_policy_closes_by_symbol(
     *,
     as_of_date: str,
     shares_by_symbol: dict[str, float] | None,
-    try_load_local_ohlcv,
-    get_unified_data_manager,
+    try_load_local_ohlcv: Callable[..., Any],
+    get_unified_data_manager: Callable[..., Any],
 ) -> dict[str, list[float]]:
     closes_by_symbol: dict[str, list[float]] = {}
     try:
@@ -1865,8 +1866,8 @@ def _apply_trading_policy_to_canonical_default_team_signals(
     plan_diagnostics: dict[str, Any] | None,
     policy_override: dict[str, Any] | None,
     policy_override_source: str | None,
-    try_load_local_ohlcv,
-    get_unified_data_manager,
+    try_load_local_ohlcv: Callable[..., Any],
+    get_unified_data_manager: Callable[..., Any],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     try:
         from zservices.trading.trading_policy_service import apply_trading_policy
@@ -1897,7 +1898,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
             degradation_prefix="trading_policy",
             active_source_path=str(policy_override_source) if policy_override_source else None,
         )
-    except Exception as exc:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         out = _ensure_plan_diagnostics_dict(plan_diagnostics)
         out["trading_policy"] = {
             "status": "error",
@@ -1913,9 +1914,9 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
     cfg_effective: Any,
     signals: dict[str, dict[str, Any]],
     plan_diagnostics: dict[str, Any] | None,
-    get_unified_data_manager,
-    compute_local_volatility_evidence,
-    apply_position_sizing_to_signals,
+    get_unified_data_manager: Callable[..., Any],
+    compute_local_volatility_evidence: Callable[..., Any],
+    apply_position_sizing_to_signals: Callable[..., Any],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     out_signals = dict(signals or {})
     out_diag = plan_diagnostics
@@ -1965,7 +1966,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 mode_requested=str(ps_mode_req),
                 apply_mode_requested=str(ps_apply_req),
             )
-        except Exception as exc:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             ps_diag = {
                 "status": "error",
                 "reason": f"position_sizing_error:{exc}",
@@ -1999,7 +2000,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 "exit_policy.calibration_path", None, cfg_effective
             )
             ep_calib_path = str(ep_calib_path).strip() if ep_calib_path is not None else ""
-        except Exception:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
             ep_apply_req = "shadow"
             ep_horizon = 5
             ep_require_ack = True
@@ -2026,7 +2027,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
         )
         if str((ep_diag or {}).get("apply_mode_effective") or "") == "enforce":
             out_signals = dict(signals2 or {})
-    except Exception as exc:
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         out_diag = _ensure_plan_diagnostics_dict(out_diag)
         out_diag["exit_policy"] = {
             "facts_only": True,
@@ -2049,7 +2050,7 @@ def _build_canonical_order_builder_plan_inputs(
     account_config: dict[str, Any] | None,
     cfg_effective: Any,
     risk_hard_limits: dict[str, Any] | None,
-    load_json,
+    load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
     if not _is_canonical_default_team_plan(trader_type):
         return plan_inputs_payload
@@ -2929,7 +2930,7 @@ def generate_trading_plan_for_date(
                 },
                 "note": "facts_only; canonical orders unchanged",
             }
-        except Exception as exc:
+        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             plan_diagnostics["market_env"] = {
                 "status": "skipped",
                 "reason": f"market_env_evidence_error: {exc}",

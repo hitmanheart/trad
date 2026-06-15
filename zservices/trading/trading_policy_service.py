@@ -1588,7 +1588,7 @@ def apply_trading_policy(
                         "trend_evidence": dict(trend),
                         "lookback_days": int(lookback_days),
                     }
-    except Exception as exc:
+    except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         stop_loss_diag = {"status": "error", "reason": f"stop_loss_error:{exc}"}
     out_diag["stop_loss"] = dict(stop_loss_diag)
     stop_loss_applied_symbols = {
@@ -2048,7 +2048,7 @@ def apply_trading_policy(
                 "effective_max_daily_turnover_buy": float(max_buy),
             }
         )
-    except Exception as exc:
+    except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         max_buy = float(max_buy_base)
         cash_deployment_diag = {
             "status": "error",

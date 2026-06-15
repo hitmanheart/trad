@@ -51,7 +51,7 @@ class ConsistencyCheckResult:
 class DataConsistencyManager:
     """数据一致性管理器"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._data_standards: dict[DataType, DataStandard] = {}
         self._service_type_mappings: dict[str, dict[str, Any]] = {}

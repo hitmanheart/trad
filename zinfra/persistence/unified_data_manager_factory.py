@@ -34,7 +34,7 @@ class UnifiedDataManagerFactory(SingletonFactory[IUnifiedDataManager], IDataMana
     _creating = False
     _creation_lock = RLock()
 
-    def __init__(self, config: dict[str, Any] | None = None, logger: logging.Logger | None = None):
+    def __init__(self, config: dict[str, Any] | None = None, logger: logging.Logger | None = None) -> None:
         """初始化工厂
 
         Args:

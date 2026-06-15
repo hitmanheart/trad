@@ -74,7 +74,7 @@ class RLModelManager:
     提供统一的模型接口和生命周期管理。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化模型管理器"""
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self._model_cache = {}
@@ -449,7 +449,7 @@ class ModelWrapper:
     为非标准模型提供统一接口
     """
 
-    def __init__(self, model: Any, config: RLModelConfig | None = None):
+    def __init__(self, model: Any, config: RLModelConfig | None = None) -> None:
         """初始化包装器"""
         self.model = model
         self.config = config

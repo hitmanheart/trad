@@ -43,12 +43,12 @@ class CatalogDataStatusDisplay(BaseUIComponent):
 
         super().__init__(metadata=metadata)
 
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> dict[str, Any]:
         if context is not None:
             return self._render_with_context(context)
         return self._render_legacy()
 
-    def _render_with_context(self, context: RenderContext) -> Any:
+    def _render_with_context(self, context: RenderContext) -> dict[str, Any]:
         try:
             page_name = getattr(context, "page_name", None) or "unknown"
             self.logger.info("渲染数据目录状态组件: %s", page_name)
@@ -58,7 +58,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_legacy(self) -> Any:
+    def _render_legacy(self) -> dict[str, Any]:
         """传统渲染方法（向后兼容）。"""
         try:
             return self._render_catalog_status()
@@ -73,7 +73,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
 
         force_refresh = st.button("🔄 刷新", key=f"{self.component_name}_refresh")
 
-        catalog_ui_service: Any | None = None
+        catalog_ui_service: object | None = None
         try:
             catalog_ui_service = self.get_service("catalog_ui_service")
         except KeyError:

@@ -23,7 +23,9 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_position_sizing_mode_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_position_sizing_mode_offline_compare(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """PositionSizing 模式离线对照证据任务（手工/治理入口；不改变交易行为）。"""
     try:
         from zservices.trading.position_sizing_mode_offline_compare_service import (

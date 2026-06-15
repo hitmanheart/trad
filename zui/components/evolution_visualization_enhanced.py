@@ -33,7 +33,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
     直接使用现有 EvolutionMonitorService 作为数据源，避免再引入第二套适配主链
     """
 
-    def __init__(self, evolution_monitor=None) -> None:
+    def __init__(self, evolution_monitor: object | None = None) -> None:
         """初始化进化可视化组件
 
         Args:
@@ -447,7 +447,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染性能表格失败: %s", e)
 
-    def _add_convergence_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+    def _add_convergence_curve(self, fig: go.Figure, data: pd.DataFrame, row: int, col: int) -> None:
         try:
             fig.add_trace(
                 go.Scatter(
@@ -463,7 +463,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("添加收敛曲线失败: %s", e)
 
-    def _add_variance_curve(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+    def _add_variance_curve(self, fig: go.Figure, data: pd.DataFrame, row: int, col: int) -> None:
         try:
             fig.add_trace(
                 go.Scatter(
@@ -479,7 +479,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("添加方差曲线失败: %s", e)
 
-    def _add_improvement_rate(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+    def _add_improvement_rate(self, fig: go.Figure, data: pd.DataFrame, row: int, col: int) -> None:
         try:
             fig.add_trace(
                 go.Scatter(
@@ -495,7 +495,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("添加改进率曲线失败: %s", e)
 
-    def _add_convergence_indicator(self, fig: Any, data: pd.DataFrame, row: int, col: int) -> None:
+    def _add_convergence_indicator(self, fig: go.Figure, data: pd.DataFrame, row: int, col: int) -> None:
         try:
             raw = data.get("convergence_score")
             if raw is None:

@@ -5,6 +5,7 @@
 
 import pickle
 from datetime import datetime
+from types import TracebackType
 from typing import Any, cast
 
 import gridfs
@@ -40,7 +41,7 @@ class MongoDBModelPersistence(IModelPersistence):
         collection_name: str = "model_metadata",
         gridfs_bucket: str = "model_files",
         use_gridfs_threshold: int = 16 * 1024 * 1024,
-    ):  # 16MB
+    ) -> None:  # 16MB
         """初始化MongoDB持久化器
 
         Args:
@@ -500,8 +501,13 @@ class MongoDBModelPersistence(IModelPersistence):
             self._client.close()
             logger.info("MongoDB连接已关闭")
 
-    def __enter__(self):
+    def __enter__(self) -> "MongoDBModelPersistence":
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.close()

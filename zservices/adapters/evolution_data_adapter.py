@@ -22,6 +22,14 @@ from share.types.business_types import TraderType
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zinfra.web_performance.smart_refresh_engine import get_unified_refresh_manager
 
+EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    AttributeError,
+    KeyError,
+)
+
 
 class _EvolutionMonitorServiceLike(Protocol):
     current_generation: int
@@ -115,7 +123,7 @@ class EvolutionDataAdapter:
             self._update_cache(cache_key, records)
             return records
 
-        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
+        except EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error("Failed to get generation records: %s", e)
             return []
 
@@ -152,7 +160,7 @@ class EvolutionDataAdapter:
                 last_update=summary.get("last_update", datetime.now()),
                 metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
             )
-        except Exception as e:
+        except EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error("Failed to get summary stats: %s", e)
             return EvolutionSummaryStats(
                 total_generations=0,
@@ -225,7 +233,7 @@ class EvolutionDataAdapter:
             self.logger.debug("Retrieved performance data: %s records", len(df))
             return df
 
-        except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
+        except EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error("Failed to retrieve performance data: %s", e)
             return pd.DataFrame()
 

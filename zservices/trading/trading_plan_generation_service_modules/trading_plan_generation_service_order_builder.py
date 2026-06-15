@@ -347,7 +347,7 @@ def _build_executable_orders_from_signals(
         # purchase_date 设为 as_of-1，确保“可卖”，避免 T+1 规则在计划阶段误伤。
         try:
             pt.add_position_lot(str(sym), float(qty), float(price), as_of - _timedelta(days=1))
-        except Exception:
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue
 
     # Default/team plan rebalance must not invent sell intent.
@@ -569,7 +569,7 @@ def _build_executable_orders_from_signals(
                     and scheduled_signals
                 ):
                     signals_for_orders = dict(scheduled_signals)
-            except Exception:
+            except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
     sig_objs: list[Signal] = []
@@ -654,7 +654,7 @@ def _build_executable_orders_from_signals(
             target_qty = 0
         try:
             cur = int(converter._get_current_position(pt, sym))  # noqa: SLF001
-        except Exception:
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             cur = int(getattr(pt, "get_total_position", lambda _s: 0.0)(sym) or 0.0)
         return int(target_qty) < int(cur)
 
@@ -665,7 +665,7 @@ def _build_executable_orders_from_signals(
     diag["transaction_cost_rate"] = float(cost_rate)
     try:
         from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingTrade
-    except Exception as exc:
+    except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS as exc:
         diag["reason"] = f"import_error: {exc}"
         return [], diag
 
@@ -856,7 +856,7 @@ def _build_executable_orders_from_signals(
                 seat_budget_remaining[signal_seat_id] = float(
                     max(0.0, float(seat_budget_remaining.get(signal_seat_id) or 0.0) - net_cash_flow)
                 )
-        except Exception:
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue
 
     try:
@@ -936,7 +936,7 @@ def _build_executable_orders_from_signals(
                     h3_held_main_decision.get("mode") or ""
                 )
             orders.append(order_row)
-        except Exception:
+        except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
             continue
 
     # Facts-only summary for UI/debugging: helps explain cash usage and churn.

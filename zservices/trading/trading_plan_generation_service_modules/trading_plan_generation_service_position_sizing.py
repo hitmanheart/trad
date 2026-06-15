@@ -52,6 +52,15 @@ EDGE_HORIZON_PREFERENCE = (20, 5, 60)
 DEFAULT_TARGET_EDGE = 0.02  # 人话：把 `保守超额收益>=2%/60日` 当作不缩放的参考线（可后续用数据再校准）
 LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA = 0.05
 LEARNING_INTENT_SCOPED_NEW_BUY_MIN_POLICY_RATIO = 0.50
+_RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS = (
+    AttributeError,
+    ImportError,
+    KeyError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def _median(vals: list[float]) -> float | None:
@@ -143,7 +152,7 @@ def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str
                             "amount": float(_try_float(row.get("amount")) or 0.0),
                         }
                     )
-        except Exception:
+        except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             continue
 
     out: dict[str, dict[str, Any]] = {}
@@ -491,7 +500,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
         return obj if isinstance(obj, dict) else None
-    except Exception:
+    except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
         return None
 
 
@@ -507,7 +516,7 @@ def _load_index_close_rows(symbol: str) -> list[tuple[str, float]]:
                 if not date_raw or close is None or close <= 0.0:
                     continue
                 rows.append((date_raw, float(close)))
-    except Exception:
+    except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
         return []
     rows.sort(key=lambda x: x[0])
     return rows
@@ -903,7 +912,7 @@ def _apply_position_sizing_to_signals(
                             auto_res["status"] = "degraded"
                             auto_res["selected_mode_applied"] = "kelly_cap_only"
                             auto_res["reason"] = str(diag["reason"])
-            except Exception:
+            except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
                 pass
             # Guard 3: policy not ready -> do not use it.
             if str(diag.get("status") or "") != "degraded" and not bool(diag["inputs"]["mode_policy_ready_for_governed_enforce"]):
@@ -1363,7 +1372,7 @@ def _apply_position_sizing_to_signals(
         )
         try:
             post_gate["window_end_latest"] = str(((post or {}).get("governed") or {}).get("window_end_latest") or "") or None
-        except Exception:
+        except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             post_gate["window_end_latest"] = None
 
         calib_ready = bool(calib_diag.get("ready_for_governed_enforce")) if isinstance(calib_diag, dict) else False
@@ -1512,7 +1521,7 @@ def _apply_position_sizing_to_signals(
                 bid = str(b.get("bucket_id") or "").strip()
                 if bid:
                     calib_buckets_by_id[str(bid)] = dict(b)
-        except Exception:
+        except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             calib_buckets_by_id = {}
 
     # Posterior lookup (governed posteriors; selected mature horizon).
@@ -1528,7 +1537,7 @@ def _apply_position_sizing_to_signals(
                 edge = h_out.get("edge") if isinstance(h_out.get("edge"), dict) else {}
                 if edge:
                     post_by_trader[str(t)] = dict(edge)
-        except Exception:
+        except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             post_by_trader = {}
 
     overlay_breadth_fact: dict[str, Any] | None = None

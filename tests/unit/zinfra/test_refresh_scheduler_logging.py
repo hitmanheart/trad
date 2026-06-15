@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import logging
+from types import TracebackType
+from unittest.mock import Mock
 
 import pytest
 
+from share.types import TaskStatus
 from zinfra.web_performance.smart_refresh_engine.refresh_scheduler import RefreshScheduler
 
 
@@ -17,7 +20,12 @@ class _BrokenLock:
     def __enter__(self) -> None:
         raise AttributeError("lock boom")
 
-    def __exit__(self, exc_type, exc, tb) -> bool:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool:
         _ = exc_type, exc, tb
         return False
 
@@ -42,3 +50,29 @@ def test_refresh_scheduler_logs_recoverable_loop_error(
     scheduler._scheduler_loop()
 
     assert "Scheduler loop error: lock boom" in caplog.text
+
+
+def test_refresh_scheduler_marks_recoverable_task_error_as_failed() -> None:
+    scheduler = RefreshScheduler({"check_interval": 0.0})
+    task_id = scheduler.schedule_task("component", lambda: (_ for _ in ()).throw(ValueError("task boom")))
+    task = scheduler.task_queue.pop()
+    scheduler.executor.submit = Mock(side_effect=lambda callback: callback())  # type: ignore[method-assign]
+
+    scheduler._execute_task(task)
+
+    assert task.task_id == task_id
+    assert task.status == TaskStatus.FAILED
+    assert isinstance(task.error, ValueError)
+
+
+def test_refresh_scheduler_reraises_non_recoverable_task_error() -> None:
+    scheduler = RefreshScheduler({"check_interval": 0.0})
+    scheduler.schedule_task("component", lambda: (_ for _ in ()).throw(SystemExit("stop")))
+    task = scheduler.task_queue.pop()
+    scheduler.executor.submit = Mock(side_effect=lambda callback: callback())  # type: ignore[method-assign]
+
+    with pytest.raises(SystemExit):
+        scheduler._execute_task(task)
+
+    assert task.status == TaskStatus.FAILED
+    assert isinstance(task.error, SystemExit)

@@ -30,7 +30,7 @@ class SSOTEvaluator:
         reward_mechanism: EnhancedRewardMechanism,
         feedback_analyzer: FeedbackAnalyzer | None = None,
         performance_analyzer: _PerformanceAnalyzerLike | Any | None = None,
-    ):
+    ) -> None:
         self.reward_mechanism = reward_mechanism
         self.feedback_analyzer = feedback_analyzer
         self.performance_analyzer = performance_analyzer

@@ -47,7 +47,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         def _instance_get_instance(
             key: str = "default",
             create_if_not_exists: bool = True,
-            **kwargs: Any,
+            **kwargs: object,
         ):
             return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
@@ -58,7 +58,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         cls,
         key: str | None = None,
         create_if_not_exists: bool = True,
-        **kwargs: Any,
+        **kwargs: object,
     ):
         """类级入口：无 self 调用。
 
@@ -77,7 +77,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         self,
         key: str,
         create_if_not_exists: bool = True,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> "VisualizationManager | None":
         """获取或创建指定 key 的可视化管理器实例。"""
         if key in self._instances:
@@ -89,7 +89,9 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         self._instances[key] = instance
         return instance
 
-    def _get_or_create_instance(self, key: str, create_if_not_exists: bool = True, **kwargs: Any):
+    def _get_or_create_instance(
+        self, key: str, create_if_not_exists: bool = True, **kwargs: object
+    ):
         """Backward-compatible private alias for legacy callers."""
         return self.get_or_create_instance(key, create_if_not_exists, **kwargs)
 
@@ -113,7 +115,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
         return self._create_instance(**kwargs)
 
-    def get_config(self, key: str, default: Any = None) -> Any:
+    def get_config(self, key: str, default: object = None) -> object:
         """获取配置值
         Args:
             key: 配置键
@@ -125,7 +127,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             return default
         return self._config.get(key, default)
 
-    def _create_instance(self, **kwargs: Any) -> "VisualizationManager":
+    def _create_instance(self, **kwargs: object) -> "VisualizationManager":
         """创建可视化管理器实例
 
         Args:
@@ -327,8 +329,8 @@ def get_visualization_manager_factory() -> "VisualizationManagerFactory":
 
 def get_visualization_manager(
     config: dict[str, Any] | None = None,
-    config_manager: Any | None = None,
-    **kwargs: Any,
+    config_manager: object | None = None,
+    **kwargs: object,
 ) -> "VisualizationManager":
     """获取可视化管理器实例
 

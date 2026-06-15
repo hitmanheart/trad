@@ -98,7 +98,9 @@ def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, An
         }
 
 
-def _execute_market_env_training_task(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_market_env_training_task(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """执行 MarketEnv 环境模型训练任务。
 
     当前版本：

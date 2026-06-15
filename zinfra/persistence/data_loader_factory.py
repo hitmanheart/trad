@@ -21,7 +21,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
     - 线程安全的实例创建
     """
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None) -> None:
         """初始化工厂"""
         super().__init__(config)
         self.logger = logging.getLogger(self.__class__.__name__)

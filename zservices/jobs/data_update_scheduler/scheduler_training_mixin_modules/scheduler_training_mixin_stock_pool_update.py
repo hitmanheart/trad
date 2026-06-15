@@ -24,7 +24,7 @@ STOCK_POOL_UPDATE_TASK_EXCEPTIONS = (
 if TYPE_CHECKING:
     pass
 
-def _execute_stock_pool_update(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_stock_pool_update(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行股票池更新任务。
 
     Args:

@@ -102,14 +102,14 @@ class AbstractPositionSizer:
     def size_order(
         self,
         portfolio: Portfolio,
-        order_like,
+        order_like: OrderEventLike | SignalEventLike,
         market_data: MarketData | None,
     ) -> OrderEventLike | None:
         raise NotImplementedError
 
     # 工具: 将 SignalEvent 统一转为 OrderEvent（市价单, 数量为0, 方向由信号推断）
     @staticmethod
-    def _coerce_to_order(order_like) -> OrderEventLike:
+    def _coerce_to_order(order_like: OrderEventLike | SignalEventLike) -> OrderEventLike:
         if _is_order_event(order_like):
             return order_like
         if _is_signal_event(order_like) or isinstance(order_like, _FallbackSignalEvent):
@@ -157,7 +157,7 @@ class FixedPositionSizer(AbstractPositionSizer):
     def size_order(
         self,
         portfolio: Portfolio,
-        order_like,
+        order_like: OrderEventLike | SignalEventLike,
         market_data: MarketData | None,
     ) -> OrderEventLike | None:
         order = self._coerce_to_order(order_like)
@@ -305,7 +305,7 @@ class RiskParityPositionSizer(AbstractPositionSizer):
     def size_order(
         self,
         portfolio: Portfolio,
-        order_like,
+        order_like: OrderEventLike | SignalEventLike,
         market_data: MarketData | None,
     ) -> OrderEventLike | None:
         order = self._coerce_to_order(order_like)

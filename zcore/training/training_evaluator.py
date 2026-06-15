@@ -69,7 +69,7 @@ class EvaluationResult:
         metrics: dict[str, float],
         metadata: dict[str, Any] | None = None,
         timestamp: datetime | None = None,
-    ):
+    ) -> None:
         self.model_id = model_id
         self.metrics = metrics
         self.metadata = metadata or {}
@@ -105,10 +105,10 @@ class TrainingEvaluator(UnifiedBaseManager):
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        config_manager=None,
+        config_manager: object | None = None,
         logger: logging.Logger | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         """初始化训练评估器
 
         Args:

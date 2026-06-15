@@ -221,7 +221,9 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
     return summary
 
 
-def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_trading_plan_offline_eval(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 
     目标：
@@ -826,7 +828,9 @@ def _execute_trading_plan_offline_eval(self, task: DataUpdateTask, trace_id: str
         return True
 
 
-def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_weekly_governance_review(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """周评审一键治理产物（facts-only, monitoring-only；不改变交易行为）。
 
     说明：
@@ -884,7 +888,7 @@ def _execute_weekly_governance_review(self, task: DataUpdateTask, trace_id: str)
 
 
 def _try_record_offline_eval_to_evolution_monitor(
-    self,
+    self: object,
     *,
     trace_id: str,
     offline_eval_last_path: object,

@@ -10,8 +10,6 @@
 - 它们在当前项目中的正式含义，都是 `EvolutionMonitorService` 对应的策略监控只读链。
 """
 
-from typing import Any
-
 import streamlit as st
 
 from share.contracts.evolution_monitoring_contracts import (
@@ -54,7 +52,7 @@ _MONITOR_STATUS_LABELS: dict[str, str] = {
 }
 
 
-def _humanize_monitor_status(value: Any) -> str:
+def _humanize_monitor_status(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
         return "未知"

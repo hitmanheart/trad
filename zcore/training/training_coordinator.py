@@ -68,10 +68,10 @@ class TrainingCoordinator(UnifiedBaseManager):
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        config_manager=None,
+        config_manager: object | None = None,
         logger: logging.Logger | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         """初始化训练协调器
 
         Args:

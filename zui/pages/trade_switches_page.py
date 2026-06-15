@@ -49,7 +49,7 @@ def _get_raw_config() -> dict[str, Any]:
         return {}
 
 
-def _get_config_value(key_path: str, default: Any = None) -> Any:
+def _get_config_value(key_path: str, default: object = None) -> object:
     try:
         from config.unified_config_v2 import get_config_value
 
@@ -59,7 +59,7 @@ def _get_config_value(key_path: str, default: Any = None) -> Any:
 
 
 def _has_key(raw: dict[str, Any], key_path: str) -> bool:
-    cur: Any = raw
+    cur: object = raw
     for part in str(key_path).split("."):
         if not isinstance(cur, dict) or part not in cur:
             return False
@@ -77,7 +77,7 @@ class SwitchRow:
 
 
 def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
-    def _v(key: str, default: Any) -> Any:
+    def _v(key: str, default: object) -> object:
         return _get_config_value(key, default)
 
     rows: list[SwitchRow] = []

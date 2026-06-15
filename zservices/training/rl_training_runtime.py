@@ -155,10 +155,10 @@ from zservices.training.rl_training_runtime_finalization import (
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
     _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
-    _should_exclude_fallback_incumbent_from_compare as _incumbent_should_exclude_fallback_incumbent_from_compare,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
     _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
+    _should_exclude_fallback_incumbent_from_compare as _incumbent_should_exclude_fallback_incumbent_from_compare,
     _should_replace_bootstrap_incumbent as _incumbent_should_replace_bootstrap_incumbent,
 )
 from zservices.training.rl_training_runtime_market_env import (
@@ -210,8 +210,8 @@ from zservices.training.rl_training_runtime_metadata import (
     _initialize_reward_and_state_effective_metadata as _metadata_initialize_reward_and_state_effective_metadata,
     _initialize_stock_behavior_feature_runtime as _metadata_initialize_stock_behavior_feature_runtime,
     _initialize_training_runtime_contract_metadata as _metadata_initialize_training_runtime_contract_metadata,
-    _resolve_fine_selection_policy as _metadata_resolve_fine_selection_policy,
     _remove_optimization_context_compare_baseline,
+    _resolve_fine_selection_policy as _metadata_resolve_fine_selection_policy,
     _resolve_optimization_context,
     _resolve_trader_rl_training_basic_params as _metadata_resolve_trader_rl_training_basic_params,
     _resolve_trader_rl_training_runtime_paths as _metadata_resolve_trader_rl_training_runtime_paths,
@@ -1602,7 +1602,7 @@ class _SeatPortfolioEnv(gym.Env):
             }
         try:
             latest_risk_params = getter(self._trader_id)
-        except Exception as exc:
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
             return {}, {
                 "status": "error",
                 "error": str(exc),
@@ -2698,7 +2698,7 @@ class _SeatPortfolioEnv(gym.Env):
             "buy_scale_cap_hint": float(max(0.0, 1.0 - cash_reserve_ratio)),
         }
 
-    def step(self, action):
+    def step(self, action: Any):
         bucket_actions: list[int] = []
         continuous_target_position_ratios_raw: list[float] = []
         if self._uses_bucket_action_space():
@@ -5602,7 +5602,7 @@ def run_scheduled_trader_rl_training_job(
 
         try:
             from stable_baselines3.common.callbacks import BaseCallback
-        except Exception:  # pragma: no cover - SB3 already required; keep defensive
+        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:  # pragma: no cover - SB3 already required; keep defensive
             BaseCallback = object  # type: ignore
 
         _ProgressCallback = _build_progress_callback_factory(
@@ -6090,7 +6090,7 @@ def run_scheduled_trader_rl_training_job(
             quality_passed=bool(quality_passed),
         )
 
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - top-level finalizer must persist failed training manifests.
         return _finalize_failed_training_run(
             exc=exc,
             manifest=manifest,

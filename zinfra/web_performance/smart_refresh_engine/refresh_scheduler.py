@@ -27,6 +27,12 @@ REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+REFRESH_SCHEDULER_NON_RECOVERABLE_EXCEPTIONS = (
+    KeyboardInterrupt,
+    SystemExit,
+    GeneratorExit,
+)
+
 
 class TaskType(Enum):
     IMMEDIATE = "immediate"
@@ -197,9 +203,13 @@ class RefreshScheduler:
                 result = task.callback()
                 task.result = result
                 task.status = TaskStatus.COMPLETED
-            except BaseException as e:
+            except REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS as e:
                 task.error = e
                 task.status = TaskStatus.FAILED
+            except REFRESH_SCHEDULER_NON_RECOVERABLE_EXCEPTIONS as e:
+                task.error = e
+                task.status = TaskStatus.FAILED
+                raise
             finally:
                 task.end_time = datetime.now()
                 self.completed_tasks[task.task_id] = task

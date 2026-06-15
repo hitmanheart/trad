@@ -3,6 +3,7 @@
 协调各种验证逻辑，提供统一的验证入口。
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from .business_rule_validator import BusinessRuleValidator
@@ -121,7 +122,9 @@ class ConstraintValidator:
         """
         return self.business_rule_validator.validate_business_rules(data, business_rules)
 
-    def register_custom_validator(self, name: str, validator) -> None:
+    def register_custom_validator(
+        self, name: str, validator: Callable[[dict[str, Any], dict[str, Any]], bool]
+    ) -> None:
         """注册自定义验证器
 
         Args:

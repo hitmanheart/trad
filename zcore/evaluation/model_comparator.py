@@ -28,7 +28,7 @@ class ModelComparator:
     提供多模型比较、排名和评估摘要功能
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化模型比较器"""
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self.logger.info("ModelComparator初始化完成")

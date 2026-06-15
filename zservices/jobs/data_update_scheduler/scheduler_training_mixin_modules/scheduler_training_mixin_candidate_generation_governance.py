@@ -32,7 +32,9 @@ CANDIDATE_GENERATION_GOVERNANCE_EXCEPTIONS = (
 )
 
 
-def _execute_candidate_generation_governance(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_candidate_generation_governance(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     """每周 CandidateGeneration shadow 治理评估任务。
 
     目标：

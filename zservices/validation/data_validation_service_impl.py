@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from share.interfaces import IUnifiedDataValidationService
+from share.interfaces.i_unified_data_validation_service import ValidationRule
 from share.interfaces.i_validation_framework import ValidationReport
 from share.types import DataType
 from share.types.validation_types import ValidationResult
@@ -232,7 +233,9 @@ class DataValidationServiceImpl(IDataValidationService):
         self._unified_service = service
         self.logger.info("统一验证服务实例已更新")
 
-    def register_validation_rule(self, rule, data_types: list[str], priority: int = 100) -> None:
+    def register_validation_rule(
+        self, rule: ValidationRule, data_types: list[str], priority: int = 100
+    ) -> None:
         """注册验证规则
         Args:
             rule: 验证规则实例

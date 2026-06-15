@@ -108,7 +108,9 @@ def _reconcile_trad_data_asset_index_best_effort() -> dict[str, Any]:
         }
 
 
-def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_stock_behavior_weekly_prepare(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     try:
         from zservices.data.stock_behavior_runtime import ensure_stock_behavior_range_ready
 
@@ -158,7 +160,7 @@ def _execute_stock_behavior_weekly_prepare(self, task: DataUpdateTask, trace_id:
         return False
 
 
-def _execute_lgbm_weekly_training(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     try:
         from zservices.trading.stock_selector_auto_promotion_service import (
             REQUIRED_TRADERS,

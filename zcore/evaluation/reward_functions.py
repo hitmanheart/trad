@@ -30,7 +30,7 @@ class BaseRewardFunction(IRewardFunction):
         default_name: str,
         function_type: RewardFunctionType,
         default_parameters: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         canonical_name = default_name or function_type.value
         default_parameters = default_parameters or {}
 
@@ -101,7 +101,7 @@ class SharpeRatioReward(BaseRewardFunction):
         self,
         config: RewardFunctionConfig | None = None,
         risk_free_rate: float | None = None,
-    ):
+    ) -> None:
         params = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
         if isinstance(config, RewardFunctionConfig) and risk_free_rate is not None:
             config.parameters = config.parameters or {}
@@ -158,7 +158,7 @@ class MaxDrawdownPenalty(BaseRewardFunction):
         self,
         config: RewardFunctionConfig | None = None,
         max_acceptable_drawdown: float | None = None,
-    ):
+    ) -> None:
         params = {"max_acceptable_drawdown": 0.2}
         if max_acceptable_drawdown is not None:
             params["max_acceptable_drawdown"] = max_acceptable_drawdown
@@ -197,7 +197,7 @@ class RiskAdjustedReturnReward(BaseRewardFunction):
         self,
         config: RewardFunctionConfig | None = None,
         risk_penalty_factor: float | None = None,
-    ):
+    ) -> None:
         params = {"risk_penalty_factor": 0.5}
         if risk_penalty_factor is not None:
             params["risk_penalty_factor"] = risk_penalty_factor
@@ -226,7 +226,7 @@ class RiskAdjustedReturnReward(BaseRewardFunction):
 
 
 class ProfitFactorReward(BaseRewardFunction):
-    def __init__(self, config: RewardFunctionConfig | None = None):
+    def __init__(self, config: RewardFunctionConfig | None = None) -> None:
         super().__init__(
             config,
             default_name="profit_factor",
@@ -253,7 +253,7 @@ class ProfitFactorReward(BaseRewardFunction):
 
 
 class WinRateReward(BaseRewardFunction):
-    def __init__(self, config: RewardFunctionConfig | None = None):
+    def __init__(self, config: RewardFunctionConfig | None = None) -> None:
         super().__init__(
             config,
             default_name="win_rate",
@@ -282,7 +282,7 @@ class VolatilityPenaltyReward(BaseRewardFunction):
         self,
         config: RewardFunctionConfig | None = None,
         target_volatility: float | None = None,
-    ):
+    ) -> None:
         params = {"target_volatility": 0.15}
         if target_volatility is not None:
             params["target_volatility"] = target_volatility
@@ -316,7 +316,7 @@ class VolatilityPenaltyReward(BaseRewardFunction):
 
 
 class TotalReturnReward(BaseRewardFunction):
-    def __init__(self, config: RewardFunctionConfig | None = None):
+    def __init__(self, config: RewardFunctionConfig | None = None) -> None:
         super().__init__(
             config,
             default_name="total_return",
@@ -343,7 +343,7 @@ class SortinoRatioReward(BaseRewardFunction):
         self,
         config: RewardFunctionConfig | None = None,
         risk_free_rate: float | None = None,
-    ):
+    ) -> None:
         params = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
         if isinstance(config, RewardFunctionConfig) and risk_free_rate is not None:
             config.parameters = config.parameters or {}
@@ -392,7 +392,7 @@ class TraderTypeSpecificReward(BaseRewardFunction):
         trader_type: TraderType,
         weights: dict[str, float] | None = None,
         config: RewardFunctionConfig | None = None,
-    ):
+    ) -> None:
         self.trader_type = trader_type
         default_weights = weights or {
             "returns": 0.4,

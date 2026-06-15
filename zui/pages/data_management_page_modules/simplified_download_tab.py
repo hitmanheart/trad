@@ -15,7 +15,7 @@ from typing import Any
 
 import streamlit as st
 
-from zservices.data.data_download_web_service import get_web_service
+from zservices.data.data_download_web_service import DataDownloadWebService, get_web_service
 
 logger = logging.getLogger(__name__)
 _INITIAL_DOWNLOAD_PENDING_KEY = "initial_download_submit_pending"
@@ -343,7 +343,7 @@ def _render_global_versioned_ssot_status() -> None:
     except (OSError, UnicodeDecodeError, ValueError) as e:
         st.caption(f"⚠️ Global SSOT 状态展示失败（不影响下载功能本身）：{e}")
 
-def _render_initial_download_progress_and_completion(web_service) -> None:
+def _render_initial_download_progress_and_completion(web_service: DataDownloadWebService) -> None:
     """在「数据下载」页展示初始下载的进度/完成态（刷新后也可见）。
 
     Plan B（单调度器）约束：
@@ -393,7 +393,7 @@ def _render_initial_download_progress_and_completion(web_service) -> None:
 @st.fragment(run_every=15)
 def _render_initial_download_submit_controls(
     *,
-    web_service,
+    web_service: DataDownloadWebService,
     years: float,
     selected_type_values: list[str] | None,
 ) -> None:

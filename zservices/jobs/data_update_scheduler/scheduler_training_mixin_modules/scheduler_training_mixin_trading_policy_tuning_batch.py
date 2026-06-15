@@ -27,7 +27,9 @@ TRADING_POLICY_TUNING_BATCH_EXCEPTIONS = (
 )
 
 
-def _execute_trading_policy_tuning_batch(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_trading_policy_tuning_batch(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     try:
         from zservices.trading.trading_policy_tuning_batch_service import OUT_LAST, generate_trading_policy_tuning_batch_report
 

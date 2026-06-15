@@ -1650,7 +1650,7 @@ def _persist_stock_selection_snapshots(
         }
 
 
-def execute_stock_selection(scheduler, task: DataUpdateTask, trace_id: str) -> bool:
+def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行智能选股任务（每日工作流中唯一的生产选股调度入口）。
 
     当前版本：

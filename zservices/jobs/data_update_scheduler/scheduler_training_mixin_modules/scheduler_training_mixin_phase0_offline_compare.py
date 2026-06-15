@@ -23,7 +23,7 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_phase0_offline_compare(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_phase0_offline_compare(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """Phase0 离线对照证据任务（手工/治理入口；不改变交易行为）。"""
     try:
         from zservices.trading.phase0_offline_compare_service import OUT_LAST, generate_phase0_offline_compare_report

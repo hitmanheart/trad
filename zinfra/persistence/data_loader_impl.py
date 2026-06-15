@@ -31,7 +31,7 @@ class DataLoaderImpl(IDataManager):
         cache_manager: object | None = None,
         validation_provider: object | None = None,
         config_manager: object | None = None,
-    ):
+    ) -> None:
         """初始化数据加载器实现
 
         Args:

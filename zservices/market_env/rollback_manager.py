@@ -250,7 +250,7 @@ class RollbackManager:
                 logger.error("回滚失败: %s", point_id)
                 self.rollback_status = RollbackStatus.FAILED
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error("回滚过程中出现异常: %s", e)
             result.error_message = str(e)
             self.rollback_status = RollbackStatus.FAILED
@@ -416,7 +416,7 @@ class RollbackManager:
 
             return success
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error("立即回滚失败: %s", e)
             return False
 
@@ -448,7 +448,7 @@ class RollbackManager:
 
             return True
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error("优雅回滚失败: %s", e)
             return False
 
@@ -534,14 +534,14 @@ class RollbackManager:
 
                 return True
 
-            except Exception as e:
+            except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
                 # 恢复失败，还原原始文件
                 if self.project_root.exists():
                     shutil.rmtree(self.project_root)
                 shutil.move(str(temp_backup), str(self.project_root))
                 raise e
 
-        except Exception as e:
+        except _RECOVERABLE_ROLLBACK_IO_EXCEPTIONS as e:
             logger.error("优雅文件替换失败: %s", e)
             return False
 

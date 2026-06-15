@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 class StockPoolCache:
     """股票池缓存"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._cache: dict[str, Any] = {}
         logger.info("股票池缓存已初始化")
 

@@ -38,7 +38,9 @@ COGNITIVE_CLOUD_REVIEW_EXCEPTIONS = (
 )
 
 
-def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_market_env_regime_similarity(
+    self: object, task: DataUpdateTask, trace_id: str
+) -> bool:
     try:
         from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
 
@@ -60,7 +62,7 @@ def _execute_market_env_regime_similarity(self, task: DataUpdateTask, trace_id: 
         return True
 
 
-def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_trading_plan_briefing(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     try:
         from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
@@ -81,7 +83,7 @@ def _execute_trading_plan_briefing(self, task: DataUpdateTask, trace_id: str) ->
         return True
 
 
-def _execute_review_case_pack(self, task: DataUpdateTask, trace_id: str) -> bool:
+def _execute_review_case_pack(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     try:
         from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
         from zservices.preflight.review_memory_service import generate_review_memory_report

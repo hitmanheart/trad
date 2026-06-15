@@ -2,8 +2,6 @@
 已迁移到统一UI组件架构，支持依赖注入和上下文渲染
 """
 
-from typing import Any
-
 import pandas as pd
 import streamlit as st
 
@@ -30,7 +28,7 @@ class DataStatisticsComponent(BaseUIComponent):
 
         # 使用父类的logger属性，不需要重新赋值
 
-    def _safe_tabs(self, count: int) -> list[Any]:
+    def _safe_tabs(self, count: int) -> list[object]:
         """在打桩环境下提供可迭代的标签占位，避免解包错误。"""
         tabs_raw = st.tabs(
             [
@@ -40,7 +38,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 "📅 时间范围分析",
             ]
         )
-        tabs_list: list[Any] = (
+        tabs_list: list[object] = (
             list(tabs_raw)
             if isinstance(tabs_raw, (list, tuple))
             else list(tabs_raw)
@@ -94,13 +92,13 @@ class DataStatisticsComponent(BaseUIComponent):
             self.logger.error("依赖验证失败: %s", e)
             return False
 
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> dict[str, str]:
         """统一渲染接口"""
         if context is not None:
             return self._render_with_context(context)
         return self._render_legacy()
 
-    def _render_with_context(self, context: RenderContext) -> Any:
+    def _render_with_context(self, context: RenderContext) -> dict[str, str]:
         """使用上下文渲染（统一架构）"""
         try:
             # 可以根据上下文信息调整渲染行为
@@ -113,7 +111,7 @@ class DataStatisticsComponent(BaseUIComponent):
             st.error(f"数据统计组件渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_legacy(self) -> Any:
+    def _render_legacy(self) -> dict[str, str]:
         """传统渲染方法（向后兼容）"""
         try:
             self._render_data_statistics()
@@ -160,7 +158,7 @@ class DataStatisticsComponent(BaseUIComponent):
         with tab4:
             self._render_time_range_analysis(data_model)
 
-    def _render_data_coverage_stats(self, data_model: dict[str, Any]):
+    def _render_data_coverage_stats(self, data_model: dict[str, object]):
         """渲染数据覆盖统计"""
         st.subheader("数据覆盖情况")
 
@@ -199,7 +197,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染数据覆盖统计失败: {e}")
 
-    def _render_data_type_distribution(self, data_model: dict[str, Any]):
+    def _render_data_type_distribution(self, data_model: dict[str, object]):
         """渲染数据类型分布"""
         st.subheader("数据类型分布")
 
@@ -239,7 +237,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
             st.error(f"渲染数据类型分布失败: {e}")
 
-    def _render_fund_type_statistics(self, data_model: dict[str, Any]):
+    def _render_fund_type_statistics(self, data_model: dict[str, object]):
         """渲染基金类型统计"""
         st.subheader("基金类型统计")
 
@@ -275,7 +273,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染基金类型统计失败: {e}")
 
-    def _render_time_range_analysis(self, data_model: dict[str, Any]):
+    def _render_time_range_analysis(self, data_model: dict[str, object]):
         """渲染时间范围分析"""
         st.subheader("时间范围分析")
 

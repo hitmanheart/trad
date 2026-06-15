@@ -7,23 +7,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
+TaskHandler = Callable[[DataUpdateTask, object], None]
+
 
 class SchedulerTaskRegistry:
     """Task registry owner for DataUpdateScheduler."""
 
-    def __init__(self, *, host: Any) -> None:
+    def __init__(self, *, host: object) -> None:
         self._host = host
 
-    def _host_method(self, name: str) -> Any:
+    def _host_method(self, name: str) -> TaskHandler:
         return getattr(self._host, name)
 
-    def _make_business_handler(self, exec_fn):
-        def _handler(task: DataUpdateTask, context: Any) -> None:
+    def _make_business_handler(
+        self, exec_fn: Callable[[DataUpdateTask, str], bool]
+    ) -> TaskHandler:
+        def _handler(task: DataUpdateTask, context: object) -> None:
             trace_id = (
                 getattr(context, "metadata", {}).get("trace_id")
                 if hasattr(context, "metadata")
@@ -39,8 +44,8 @@ class SchedulerTaskRegistry:
 
         return _handler
 
-    def build_task_handlers(self) -> dict[DataUpdateTaskType, Any]:
-        handlers: dict[DataUpdateTaskType, Any] = {}
+    def build_task_handlers(self) -> dict[DataUpdateTaskType, TaskHandler]:
+        handlers: dict[DataUpdateTaskType, TaskHandler] = {}
 
         handlers[DataUpdateTaskType.STOCK_PRICE] = self._host_method("_handle_stock_price_update")
         handlers[DataUpdateTaskType.STOCK_BASIC] = self._host_method("_handle_stock_basic_refresh")

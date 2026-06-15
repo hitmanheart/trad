@@ -38,7 +38,7 @@ class VisualizationManager(UnifiedManager):
         config: dict[str, Any] | None = None,
         config_manager: ConfigManagerProtocol | None = None,
         logger: logging.Logger | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """初始化可视化管理器
 
@@ -68,14 +68,14 @@ class VisualizationManager(UnifiedManager):
         # 兼容：部分旧测试/调用方使用 _manager_name 字段
         self._manager_name = self.manager_name
         self._config_manager = config_manager
-        self._service_components: dict[str, Any] = {}
+        self._service_components: dict[str, object] = {}
 
         self._visualization_service = None
         self._evolution_visualization_factory = kwargs.pop(
             "evolution_visualization_factory", None
         )
         self._component_status: dict[str, str] = {"visualization_service": "unknown"}
-        self._performance_metrics: dict[str, Any] = {
+        self._performance_metrics: dict[str, object] = {
             "last_update": time.time(),
             "requests_count": 0,
             "errors_count": 0,
@@ -243,11 +243,13 @@ class VisualizationManager(UnifiedManager):
             self._visualization_service = None
             self._logger.error("初始化可视化服务失败: %s", e)
 
-    def get_visualization_service(self) -> Any | None:
+    def get_visualization_service(self) -> object | None:
         """获取可视化服务实例（契约：服务不可用时返回 None）"""
         return self._visualization_service
 
-    def render_evolution_chart(self, evolution_data: Any, chart_type: str = "line") -> Any | None:
+    def render_evolution_chart(
+        self, evolution_data: object, chart_type: str = "line"
+    ) -> object | None:
         """委托渲染进化图表"""
         service = self.get_visualization_service()
         if service is None:
@@ -260,7 +262,7 @@ class VisualizationManager(UnifiedManager):
             # 兼容：部分实现使用 data 作为参数名
             return service.render_evolution_chart(evolution_data, chart_type=chart_type)
 
-    def render_system_dashboard(self, system_metrics: Any) -> Any | None:
+    def render_system_dashboard(self, system_metrics: object) -> object | None:
         """委托渲染系统仪表盘"""
         service = self.get_visualization_service()
         if service is None:
@@ -272,7 +274,7 @@ class VisualizationManager(UnifiedManager):
 
     def export_chart(
         self,
-        chart_data: Any,
+        chart_data: object,
         file_path: str,
         format: str = "png",
     ) -> bool:
@@ -342,7 +344,7 @@ class VisualizationManager(UnifiedManager):
             "running" if initialized else "not_available"
         )
 
-    def render_chart(self, chart_type: str, data: Any, **kwargs: Any) -> Any | None:
+    def render_chart(self, chart_type: str, data: object, **kwargs: object) -> object | None:
         """渲染图表
 
         Args:
@@ -408,8 +410,8 @@ class VisualizationManager(UnifiedManager):
 # 便捷函数
 def get_visualization_manager(
     config: dict[str, Any] | None = None,
-    config_manager: Any | None = None,
-    **kwargs: Any,
+    config_manager: object | None = None,
+    **kwargs: object,
 ) -> VisualizationManager:
     """获取可视化管理器实例
 

@@ -18,6 +18,15 @@ import numpy as np
 from share.types.training_types import RewardType
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
+REWARD_MECHANISM_RECOVERABLE_EXCEPTIONS = (
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    FloatingPointError,
+)
+
 
 def _generate_trace_id() -> str:
     # Local trace id generator to avoid hard dependency on share.di (being retired).
@@ -34,7 +43,7 @@ class RewardSignal:
         timestamp: datetime | None = None,
         metadata: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         self.reward_value = reward_value
         self.reward_type = reward_type
         self.timestamp = timestamp or datetime.now()
@@ -75,7 +84,7 @@ class RewardFunction(Protocol):
 class BaseRewardFunction:
     """基础奖励函数"""
 
-    def __init__(self, name: str, weight: float = 1.0):
+    def __init__(self, name: str, weight: float = 1.0) -> None:
         self.name = name
         self.weight = weight
 
@@ -91,7 +100,7 @@ class BaseRewardFunction:
 class ProfitRewardFunction(BaseRewardFunction):
     """基于利润的奖励函数"""
 
-    def __init__(self, weight: float = 1.0, scale_factor: float = 1.0):
+    def __init__(self, weight: float = 1.0, scale_factor: float = 1.0) -> None:
         super().__init__("profit_reward", weight)
         self.scale_factor = scale_factor
 
@@ -117,7 +126,7 @@ class ProfitRewardFunction(BaseRewardFunction):
 class RiskAdjustedRewardFunction(BaseRewardFunction):
     """风险调整奖励函数"""
 
-    def __init__(self, weight: float = 1.0, risk_free_rate: float = 0.02):
+    def __init__(self, weight: float = 1.0, risk_free_rate: float = 0.02) -> None:
         super().__init__("risk_adjusted_reward", weight)
         self.risk_free_rate = risk_free_rate
 
@@ -146,7 +155,7 @@ class RiskAdjustedRewardFunction(BaseRewardFunction):
 class DrawdownPenaltyFunction(BaseRewardFunction):
     """回撤惩罚函数"""
 
-    def __init__(self, weight: float = -1.0, penalty_threshold: float = 0.05):
+    def __init__(self, weight: float = -1.0, penalty_threshold: float = 0.05) -> None:
         super().__init__("drawdown_penalty", weight)
         self.penalty_threshold = penalty_threshold
 
@@ -186,10 +195,10 @@ class RewardMechanism(UnifiedBaseManager):
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        config_manager=None,
+        config_manager: object | None = None,
         logger: logging.Logger | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> None:
         """初始化奖励机制
 
         Args:
@@ -277,7 +286,7 @@ class RewardMechanism(UnifiedBaseManager):
     def register_reward_function(
         self,
         name: str,
-        reward_function,
+        reward_function: object,
         weight: float | None = None,
     ) -> None:
         """注册奖励函数
@@ -292,11 +301,17 @@ class RewardMechanism(UnifiedBaseManager):
         if callable(reward_function) and not hasattr(reward_function, "calculate"):
             # 创建一个简单的包装器
             class CallableRewardFunction(BaseRewardFunction):
-                def __init__(self, func, name, weight=1.0):
+                def __init__(self, func: object, name: str, weight: float = 1.0) -> None:
                     super().__init__(name, weight)
                     self.func = func
 
-                def calculate(self, state, action, next_state, context=None):
+                def calculate(
+                    self,
+                    state: Any,
+                    action: Any,
+                    next_state: Any,
+                    context: dict[str, Any] | None = None,
+                ) -> float:
                     # 对于简单的可调用对象，只传递 returns 参数
                     if context and "returns" in context:
                         return self.func(context["returns"])
@@ -368,7 +383,7 @@ class RewardMechanism(UnifiedBaseManager):
 
                     total_reward += weighted_reward
 
-                except Exception as e:
+                except REWARD_MECHANISM_RECOVERABLE_EXCEPTIONS as e:
                     self._logger.warning("计算奖励组件 %s 失败: %s", reward_type, e)
                     reward_components[reward_type] = {
                         "raw_reward": 0.0,

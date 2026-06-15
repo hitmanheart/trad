@@ -51,7 +51,7 @@ class RLEnvironmentFactory:
     提供标准化的环境接口和配置管理。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化环境工厂"""
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         self._env_cache = {}
@@ -325,7 +325,7 @@ class MockTradingEnv:
     主要用于测试和开发阶段。
     """
 
-    def __init__(self, config: RLEnvironmentConfig):
+    def __init__(self, config: RLEnvironmentConfig) -> None:
         """初始化模拟环境"""
         self.config = config
         self.current_step = 0

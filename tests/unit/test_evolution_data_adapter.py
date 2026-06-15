@@ -257,7 +257,7 @@ class TestEvolutionDataAdapter:
     ):
         """Test exception handling when getting summary statistics"""
         # Mock exception - make get_evolution_summary throw exception
-        mock_evolution_monitor_service.get_evolution_summary.side_effect = Exception(
+        mock_evolution_monitor_service.get_evolution_summary.side_effect = RuntimeError(
             "Mock exception"
         )
 
