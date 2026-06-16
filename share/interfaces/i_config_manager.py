@@ -22,7 +22,7 @@ class IConfigManager(ABC):
     """
 
     @abstractmethod
-    def get_config(self, key: str | None = None, default: Any = None) -> Any:
+    def get_config(self, key: str | None = None, default: object = None) -> object:
         """获取配置值
 
         Args:
@@ -38,7 +38,7 @@ class IConfigManager(ABC):
         """
 
     @abstractmethod
-    def set_config(self, key: str, value: Any) -> None:
+    def set_config(self, key: str, value: object) -> None:
         """设置配置值
 
         Args:

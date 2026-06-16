@@ -152,8 +152,8 @@ class IMarketEnvJudgeFactory(Protocol):
     def create_market_env_judge(
         self,
         config: dict[str, Any] | None = None,
-        news_loader: Any | None = None,
-        entity_extractor: Any | None = None,
+        news_loader: object | None = None,
+        entity_extractor: object | None = None,
     ) -> IMarketEnvJudge:
         """创建市场环境判断器实例
 

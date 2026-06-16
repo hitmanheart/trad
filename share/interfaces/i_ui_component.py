@@ -5,7 +5,6 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 
@@ -27,7 +26,7 @@ class IUIComponent(ABC):
         """
 
     @abstractmethod
-    def render(self, context: RenderContext | None = None) -> Any:
+    def render(self, context: RenderContext | None = None) -> object:
         """统一渲染接口
 
         Args:
@@ -49,7 +48,7 @@ class IUIComponent(ABC):
         """
 
     @abstractmethod
-    def inject_service(self, service_name: str, service_instance: Any) -> None:
+    def inject_service(self, service_name: str, service_instance: object) -> None:
         """注入服务依赖
 
         Args:
@@ -59,7 +58,7 @@ class IUIComponent(ABC):
         """
 
     @abstractmethod
-    def get_service(self, service_name: str) -> Any:
+    def get_service(self, service_name: str) -> object:
         """获取已注入的服务
 
         Args:

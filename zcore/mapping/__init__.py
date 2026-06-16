@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from .config_manager import MappingConfigManager
 from .data_field_mapper import DataFieldMapper
 from .exceptions import (
@@ -33,7 +31,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     if name == "ThresholdMapper":
         from .threshold_mapper import ThresholdMapper
 

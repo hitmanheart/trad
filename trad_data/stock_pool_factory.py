@@ -52,7 +52,7 @@ class StockPoolManagerFactory:
             self.logger.info("StockPoolManagerFactory 初始化完成")
 
     def create(
-        self, config_manager: Any | None = None, force_recreate: bool = False
+        self, config_manager: object | None = None, force_recreate: bool = False
     ) -> StockPoolManager:
         """Legacy alias: create a configured StockPoolManager instance."""
         return self.get_stock_pool_manager(
@@ -61,7 +61,7 @@ class StockPoolManagerFactory:
 
     def get_stock_pool_manager(
         self,
-        config_manager: Any | None = None,
+        config_manager: object | None = None,
         force_recreate: bool = False,
     ) -> StockPoolManager:
         """获取StockPoolManager实例
@@ -101,7 +101,7 @@ class StockPoolManagerFactory:
                 raise RuntimeError("StockPoolManagerFactory failed to create StockPoolManager")
             return spm
 
-    def _create_stock_pool_manager(self, config_manager: Any | None = None) -> None:
+    def _create_stock_pool_manager(self, config_manager: object | None = None) -> None:
         """创建StockPoolManager实例
 
         Args:
@@ -254,7 +254,7 @@ def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
     return _factory_instance
 
 
-def get_configured_stock_pool_manager(config_manager: Any | None = None) -> StockPoolManager:
+def get_configured_stock_pool_manager(config_manager: object | None = None) -> StockPoolManager:
     """获取配置好的StockPoolManager实例（便捷函数）
 
     Args:

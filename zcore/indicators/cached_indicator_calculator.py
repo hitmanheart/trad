@@ -97,7 +97,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         return self._base_calculator.calculate_sma(data, period, **kwargs)
 
@@ -106,7 +106,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         data: pd.Series | np.ndarray | list[float],
         period: int,
         alpha: float | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         return self._base_calculator.calculate_ema(
             data,
@@ -119,7 +119,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         return self._base_calculator.calculate_rsi(data, period=period, **kwargs)
 
@@ -129,7 +129,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         fast_period: int = 12,
         slow_period: int = 26,
         signal_period: int = 9,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         return self._base_calculator.calculate_macd(
             data,
@@ -144,7 +144,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         data: pd.Series | np.ndarray | list[float],
         period: int = 20,
         std_dev: float = 2.0,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         return self._base_calculator.calculate_bollinger_bands(
             data,
@@ -159,7 +159,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         low: pd.Series | np.ndarray | list[float],
         close: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         return self._base_calculator.calculate_atr(
             high,
@@ -177,7 +177,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         k_period: int = 9,
         d_period: int = 3,
         j_period: int = 3,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         return self._base_calculator.calculate_kdj(
             high,
@@ -192,10 +192,10 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def calculate_custom_indicator(
         self,
         indicator_name: str,
-        data: dict[str, Any],
-        params: dict[str, Any],
-        **kwargs: Any,
-    ) -> Any:
+        data: dict[str, object],
+        params: dict[str, object],
+        **kwargs: object,
+    ) -> object:
         return self._base_calculator.calculate_custom_indicator(
             indicator_name,
             data=data,
@@ -206,10 +206,10 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def batch_calculate(
         self,
         indicators: list[str],
-        data: dict[str, Any],
-        params: dict[str, dict[str, Any]],
-        **kwargs: Any,
-    ) -> dict[str, Any]:
+        data: dict[str, object],
+        params: dict[str, dict[str, object]],
+        **kwargs: object,
+    ) -> dict[str, object]:
         return self._base_calculator.batch_calculate(
             indicators,
             data=data,
@@ -220,7 +220,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def get_supported_indicators(self) -> list[str]:
         return self._base_calculator.get_supported_indicators()
 
-    def validate_data(self, data: Any, indicator_type: str = "stock") -> bool:
+    def validate_data(self, data: object, indicator_type: str = "stock") -> bool:
         return self._base_calculator.validate_data(data, indicator_type=indicator_type)
 
     def calculate_single_indicator(

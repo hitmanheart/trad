@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -114,7 +115,7 @@ _SAMPLE_WEIGHT_POLICY_BY_TRADER = {
 _SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError):
@@ -122,14 +123,14 @@ def _safe_float(value: Any) -> float | None:
     return float(out) if np.isfinite(out) else None
 
 
-def _clip01(value: Any) -> float | None:
+def _clip01(value: object) -> float | None:
     out = _safe_float(value)
     if out is None:
         return None
     return float(np.clip(out, 0.0, 1.0))
 
 
-def _log1p_nonneg(value: Any) -> float:
+def _log1p_nonneg(value: object) -> float:
     out = _safe_float(value)
     if out is None:
         return 0.0
@@ -210,7 +211,7 @@ def prune_successful_shadow_artifacts_with_protection(
             continue
 
 
-def build_score_calibration(raw_scores: Any) -> dict[str, Any]:
+def build_score_calibration(raw_scores: Iterable[object]) -> dict[str, Any]:
     arr = np.asarray(list(raw_scores), dtype=float)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:

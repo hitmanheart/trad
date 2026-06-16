@@ -1,6 +1,4 @@
 from abc import ABC, abstractmethod
-from typing import Any
-
 import pandas as pd
 
 
@@ -9,7 +7,7 @@ class DataInterface(ABC):
     统一使用symbol参数，支持股票和指数代码格式（如：000001.SZ, 000001.SH）
     """
 
-    def __init__(self, cfg: Any = None) -> None:
+    def __init__(self, cfg: object | None = None) -> None:
         self.cfg = cfg
 
     @abstractmethod
@@ -18,7 +16,7 @@ class DataInterface(ABC):
         symbol: str,
         start_date: str,
         end_date: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """加载股票日线数据。
 
@@ -35,7 +33,7 @@ class DataInterface(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def load_stock_minute(self, symbol: str, **kwargs: Any) -> pd.DataFrame | None:
+    def load_stock_minute(self, symbol: str, **kwargs: object) -> pd.DataFrame | None:
         """加载股票分钟线数据。
 
         Args:
@@ -54,7 +52,7 @@ class DataInterface(ABC):
         symbol: str,
         start_date: str,
         end_date: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """加载指数日线数据。
 

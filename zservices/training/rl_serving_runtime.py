@@ -118,7 +118,7 @@ _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
 )
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
             return float(default)
@@ -127,11 +127,11 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
-def _clamp01(value: Any) -> float:
+def _clamp01(value: object) -> float:
     return float(max(0.0, min(1.0, _safe_float(value, 0.0))))
 
 
-def _round_shadow_value(value: Any) -> Any:
+def _round_shadow_value(value: object) -> object:
     if isinstance(value, float):
         return round(float(value), 8)
     return value
@@ -532,7 +532,7 @@ def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_c
     }
 
 
-def _normalize_signature_value(key: str, value: Any) -> Any:
+def _normalize_signature_value(key: str, value: object) -> int | str | None:
     if key == "seat_symbol_count":
         try:
             return int(value)

@@ -51,7 +51,7 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 class ModelProtocol(Protocol):
     """模型协议"""
 
-    def predict(self, X: Any) -> Any:
+    def predict(self, X: object) -> object:
         """模型预测"""
         ...
 
@@ -150,8 +150,8 @@ class TrainingEvaluator(UnifiedBaseManager):
     def evaluate_model(
         self,
         model: ModelProtocol,
-        test_data: Any,
-        test_labels: Any,
+        test_data: object,
+        test_labels: object,
         model_id: str | None = None,
         metrics: list[str | EvaluationMetric] | None = None,
         metadata: dict[str, Any] | None = None,
@@ -246,7 +246,7 @@ class TrainingEvaluator(UnifiedBaseManager):
             self._logger.error("模型评估失败 %s: %s", model_id, e)
             raise
 
-    def _calculate_metric(self, metric_name: str, y_true: Any, y_pred: Any) -> float:
+    def _calculate_metric(self, metric_name: str, y_true: object, y_pred: object) -> float:
         """计算单个评估指标
 
         Args:

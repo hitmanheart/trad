@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -32,6 +32,20 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "score_return_calibration_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "score_return_calibration_history"
 GOVERNED_SAFE_EVIDENCE_MODES = {"real_weekly", "replay_weekly"}
+
+
+class TradingCalendarLike(Protocol):
+    def get_trading_dates(self, start_date: str, end_date: str) -> list[str]: ...
+
+
+class StockDataManagerLike(Protocol):
+    def load_stock_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+    ) -> pd.DataFrame | None: ...
 
 
 def _utc_now_iso() -> str:
@@ -162,7 +176,7 @@ def _is_policy_hold_carry_forward_without_score(
     return abs(float(original_target)) <= 1e-12
 
 
-def _resolve_next_trading_day(*, cal: Any, day: str) -> str | None:
+def _resolve_next_trading_day(*, cal: TradingCalendarLike, day: str) -> str | None:
     """Return the next trading day after `day` (T+1)."""
     try:
         d0 = date.fromisoformat(str(day))
@@ -183,7 +197,7 @@ def _resolve_next_trading_day(*, cal: Any, day: str) -> str | None:
     return ds[0]
 
 
-def _add_trading_days(*, cal: Any, day: str, n: int) -> str | None:
+def _add_trading_days(*, cal: TradingCalendarLike, day: str, n: int) -> str | None:
     """Return the trading day that is `n` trading days after `day` (day itself is n=0)."""
     n2 = int(n)
     if n2 <= 0:
@@ -334,8 +348,8 @@ def generate_score_return_calibration_report(
     *,
     inputs: ScoreReturnCalibrationInputs | None = None,
     write: bool = True,
-    data_manager: Any | None = None,
-    calendar: Any | None = None,
+    data_manager: StockDataManagerLike | None = None,
+    calendar: TradingCalendarLike | None = None,
 ) -> dict[str, Any]:
     """Generate score->return calibration report (facts-only).
 

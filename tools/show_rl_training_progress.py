@@ -20,14 +20,14 @@ import argparse
 import json
 import time
 from pathlib import Path
-from typing import Any
 
 from zservices.training.training_activity_runtime import list_active_training_tasks
+JsonDict = dict[str, object]
 
 _TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 
 
-def _fmt_eta(sec: Any) -> str:
+def _fmt_eta(sec: object) -> str:
     try:
         s = int(sec)
     except (TypeError, ValueError, OverflowError):
@@ -43,14 +43,14 @@ def _fmt_eta(sec: Any) -> str:
     return f"{m}m{r}s"
 
 
-def _safe_int(v: Any, default: int) -> int:
+def _safe_int(v: object, default: int) -> int:
     try:
         return int(v)
     except (TypeError, ValueError, OverflowError):
         return int(default)
 
 
-def _dict_or_empty(value: Any) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
@@ -67,12 +67,12 @@ def _auto_pick_path(run_id_contains: str) -> Path | None:
     return cands[0]
 
 
-def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
+def _list_active_rl_training_tasks() -> list[JsonDict]:
     try:
         rows = list_active_training_tasks()
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         return []
-    out: list[dict[str, Any]] = []
+    out: list[JsonDict] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -86,7 +86,7 @@ def _list_active_rl_training_tasks() -> list[dict[str, Any]]:
     return out
 
 
-def _render_active_jobs(active_rows: list[dict[str, Any]]) -> str:
+def _render_active_jobs(active_rows: list[JsonDict]) -> str:
     parts: list[str] = []
     for row in active_rows:
         job_key = str(row.get("job_key") or "").strip()
@@ -101,7 +101,7 @@ def _render_active_jobs(active_rows: list[dict[str, Any]]) -> str:
     return "; ".join(parts) if parts else "-"
 
 
-def _render_runtime_fact_prefix(*, obj: dict[str, Any], path: Path) -> str:
+def _render_runtime_fact_prefix(*, obj: JsonDict, path: Path) -> str:
     active_rows = _list_active_rl_training_tasks()
     progress_path = str(path.as_posix())
     status = str(obj.get("status") or "").strip().lower()
@@ -118,7 +118,7 @@ def _render_runtime_fact_prefix(*, obj: dict[str, Any], path: Path) -> str:
     return f"事实判断=当前无活跃RL训练 progress_path={progress_path}"
 
 
-def _render_one(obj: dict[str, Any]) -> str:
+def _render_one(obj: JsonDict) -> str:
     status = obj.get("status")
     run_id = obj.get("run_id")
     tt = obj.get("trader_type")
@@ -151,7 +151,7 @@ def _render_one(obj: dict[str, Any]) -> str:
     )
 
 
-def _render_with_runtime_context(*, obj: dict[str, Any], path: Path) -> str:
+def _render_with_runtime_context(*, obj: JsonDict, path: Path) -> str:
     return f"{_render_runtime_fact_prefix(obj=obj, path=path)} {_render_one(obj)}"
 
 

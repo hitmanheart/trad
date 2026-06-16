@@ -27,7 +27,7 @@ class BaseError(Exception):
         error_code: str | None = None,
         context: dict[str, Any] | None = None,
         cause: Exception | None = None,
-        **metadata: Any,
+        **metadata: object,
     ):
         super().__init__(message)
         self.message = message
@@ -75,7 +75,7 @@ class ValidationError(BaseError):
         self,
         message: str,
         field_name: str | None = None,
-        field_value: Any = None,
+        field_value: object = None,
         validation_rule: str | None = None,
         **kwargs,
     ):
@@ -100,7 +100,7 @@ class ConfigurationError(BaseError):
         self,
         message: str,
         config_key: str | None = None,
-        config_value: Any = None,
+        config_value: object = None,
         **kwargs,
     ):
         context = kwargs.pop("context", {})
@@ -599,7 +599,7 @@ class GapAnalysisException(DataError):
 def create_validation_error(
     message: str,
     field_name: str,
-    field_value: Any = None,
+    field_value: object = None,
 ) -> ValidationError:
     """创建验证错误"""
     return ValidationError(message=message, field_name=field_name, field_value=field_value)
@@ -630,7 +630,7 @@ def create_service_error(message: str, service_name: str, operation: str | None 
 def create_configuration_error(
     message: str,
     config_key: str,
-    config_value: Any = None,
+    config_value: object = None,
 ) -> ConfigurationError:
     """创建配置错误"""
     return ConfigurationError(message=message, config_key=config_key, config_value=config_value)

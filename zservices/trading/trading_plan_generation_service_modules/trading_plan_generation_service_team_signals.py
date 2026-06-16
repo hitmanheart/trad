@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -26,64 +27,64 @@ _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
-def _verify_module() -> Any:
+def _verify_module() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_team_signals_verify"
     )
 
 
-def _load_team_learned_fields_verify_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_load_team_learned_fields_verify_summary")
     return helper(*args, **kwargs)
 
 
-def _attach_phase25_observation_context(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _attach_phase25_observation_context(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_attach_phase25_observation_context")
     return helper(*args, **kwargs)
 
 
-def _extract_phase25_observation_note(*args: Any, **kwargs: Any) -> str:
+def _extract_phase25_observation_note(*args: object, **kwargs: object) -> str:
     helper = getattr(_verify_module(), "_extract_phase25_observation_note")
     return helper(*args, **kwargs)
 
 
-def _append_business_note(*args: Any, **kwargs: Any) -> str:
+def _append_business_note(*args: object, **kwargs: object) -> str:
     helper = getattr(_verify_module(), "_append_business_note")
     return helper(*args, **kwargs)
 
 
-def _build_phase25_verify_business_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_build_phase25_verify_business_readout")
     return helper(*args, **kwargs)
 
 
-def _load_team_promotion_verify_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_load_team_promotion_verify_summary")
     return helper(*args, **kwargs)
 
 
-def _build_promotion_verify_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _build_promotion_verify_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_build_promotion_verify_readout")
     return helper(*args, **kwargs)
 
 
-def _load_team_training_sufficiency_summary(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_load_team_training_sufficiency_summary")
     return helper(*args, **kwargs)
 
 
-def _build_training_sufficiency_readout(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_build_training_sufficiency_readout")
     return helper(*args, **kwargs)
 
 
-def _build_verify_business_readout_from_counts(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> dict[str, Any]:
     helper = getattr(_verify_module(), "_build_verify_business_readout_from_counts")
     return helper(*args, **kwargs)
 
 
-def _read_json_dict(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+def _read_json_dict(*args: object, **kwargs: object) -> dict[str, Any] | None:
     helper = getattr(_verify_module(), "_read_json_dict")
     return helper(*args, **kwargs)
 
@@ -682,7 +683,7 @@ def _build_offline_eval_trader_verify_readout(
     delta_total_return: float | None,
     candidate_reason: str,
     window_end: str | None,
-    plan_coverage_ratio: Any,
+    plan_coverage_ratio: object,
     candidate_max_drawdown: float | None = None,
     candidate_turnover: float | None = None,
     candidate_sharpe_ratio: float | None = None,

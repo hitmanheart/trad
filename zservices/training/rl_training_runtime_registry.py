@@ -12,11 +12,31 @@ import json
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import read_json_dict
 from zinfra.base.audit import AuditAction
+
+
+class _SupportsRelease(Protocol):
+    def release(self) -> None: ...
+
+
+class _AuditLogger(Protocol):
+    def log(
+        self,
+        *,
+        action: AuditAction,
+        resource: str,
+        level: AuditLevel,
+        details: dict[str, object],
+    ) -> None: ...
+
+
+class _CompletedManifest(Protocol):
+    metadata: dict[str, Any]
+    finished_at_utc: str | None
 
 
 def _build_incumbent_registry_path(runtime_dir: Path) -> Path:
@@ -76,11 +96,11 @@ def _acquire_runtime_process_lock_with_retry(
     path: Path,
     timeout_seconds: float = 30.0,
     poll_seconds: float = 0.1,
-    try_acquire_process_lock_fn: Callable[..., Any],
+    try_acquire_process_lock_fn: Callable[..., _SupportsRelease | None],
     process_lock_busy_exc: type[Exception],
     sleep_fn: Callable[[float], None] = time.sleep,
     monotonic_fn: Callable[[], float] = time.monotonic,
-) -> Any:
+) -> _SupportsRelease:
     deadline = monotonic_fn() + max(float(timeout_seconds), 0.0)
     last_path = str(path.as_posix())
     while True:
@@ -99,7 +119,7 @@ def _emit_registry_write_gate_audit(
     promotion_decision: dict[str, Any] | None,
     challenger_summary: dict[str, Any] | None,
     registry_write_gate: dict[str, Any] | None,
-    audit_logger_obj: Any,
+    audit_logger_obj: _AuditLogger,
     generate_trace_id_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> None:
@@ -131,7 +151,11 @@ def _emit_registry_write_gate_audit(
         return
 
 
-def _release_lock_best_effort(lock: Any, *, diagnostic_exceptions: tuple[type[BaseException], ...]) -> None:
+def _release_lock_best_effort(
+    lock: _SupportsRelease,
+    *,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> None:
     try:
         lock.release()
     except diagnostic_exceptions:
@@ -142,7 +166,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
     *,
     runtime_dir: Path,
     run_dir: Path,
-    manifest: Any,
+    manifest: _CompletedManifest,
     runtime_metadata: dict[str, Any],
     trader_type: str,
     as_of_date: str,
@@ -152,22 +176,22 @@ def _publish_completed_incumbent_and_serving_snapshots(
     challenger_compare_summary: dict[str, Any],
     challenger_compare_score: float,
     promotion_decision: dict[str, Any],
-    evaluate_registry_write_gate_fn: Any,
-    build_incumbent_registry_path_fn: Any,
-    build_bootstrap_incumbent_registry_path_fn: Any,
-    build_incumbent_registry_lock_path_fn: Any,
-    build_bootstrap_incumbent_registry_lock_path_fn: Any,
-    acquire_runtime_process_lock_with_retry_fn: Any,
-    load_incumbent_registry_fn: Any,
-    load_bootstrap_incumbent_registry_fn: Any,
-    write_incumbent_registry_fn: Any,
-    write_bootstrap_incumbent_registry_fn: Any,
-    build_incumbent_registry_entry_payload_fn: Any,
-    emit_registry_write_gate_audit_fn: Any,
-    sync_rl_serving_model_snapshots_for_trader_fn: Any,
-    build_serving_model_snapshots_metadata_fn: Any,
-    apply_serving_model_snapshots_metadata_fn: Any,
-    utc_now_iso_fn: Any,
+    evaluate_registry_write_gate_fn: Callable[..., dict[str, Any]],
+    build_incumbent_registry_path_fn: Callable[[Path], Path],
+    build_bootstrap_incumbent_registry_path_fn: Callable[[Path], Path],
+    build_incumbent_registry_lock_path_fn: Callable[[Path], Path],
+    build_bootstrap_incumbent_registry_lock_path_fn: Callable[[Path], Path],
+    acquire_runtime_process_lock_with_retry_fn: Callable[..., _SupportsRelease],
+    load_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
+    load_bootstrap_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
+    write_incumbent_registry_fn: Callable[[Path, dict[str, Any]], None],
+    write_bootstrap_incumbent_registry_fn: Callable[[Path, dict[str, Any]], None],
+    build_incumbent_registry_entry_payload_fn: Callable[..., dict[str, Any]],
+    emit_registry_write_gate_audit_fn: Callable[..., None],
+    sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., dict[str, Any]],
+    build_serving_model_snapshots_metadata_fn: Callable[..., dict[str, Any]],
+    apply_serving_model_snapshots_metadata_fn: Callable[..., None],
+    utc_now_iso_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     registry_write_gate = evaluate_registry_write_gate_fn(

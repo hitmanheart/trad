@@ -134,7 +134,7 @@ class MongoDBModelPersistence(IModelPersistence):
         except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.warning("创建MongoDB索引失败: %s", e)
 
-    def _serialize_model(self, model: Any) -> bytes:
+    def _serialize_model(self, model: object) -> bytes:
         """序列化模型"""
         try:
             if hasattr(model, "save"):
@@ -157,7 +157,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning("模型原生序列化失败，使用pickle: %s", e)
             return pickle.dumps(model)
 
-    def _deserialize_model(self, data: bytes, model_class: type | None = None) -> Any:
+    def _deserialize_model(self, data: bytes, model_class: type | None = None) -> object:
         """反序列化模型"""
         try:
             if model_class and hasattr(model_class, "load"):
@@ -179,7 +179,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning("模型原生反序列化失败，使用pickle: %s", e)
             return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
-    def _store_model_data(self, model: Any, model_id: str) -> dict[str, Any]:
+    def _store_model_data(self, model: object, model_id: str) -> dict[str, Any]:
         """存储模型数据"""
         model_data = self._serialize_model(model)
         model_size = len(model_data)
@@ -215,7 +215,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
     def save_model(
         self,
-        model: Any,
+        model: object,
         model_id: str,
         metadata: dict[str, Any] | None = None,
         **kwargs,
@@ -272,7 +272,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error("模型 %s 保存失败: %s", model_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
         """加载模型"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")

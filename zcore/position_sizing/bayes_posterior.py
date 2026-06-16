@@ -18,7 +18,7 @@ from math import erf, sqrt
 from typing import Any
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None

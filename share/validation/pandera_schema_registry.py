@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from .pandera_contracts import get_pandera_contract_names, get_pandera_schema, has_pandera_support
 
 _DATA_TYPE_TO_CONTRACT: dict[str, str] = {
@@ -35,7 +33,7 @@ def resolve_pandera_contract_name(data_type: str) -> str | None:
     return _DATA_TYPE_TO_CONTRACT.get(key)
 
 
-def get_pandera_schema_for_data_type(data_type: str) -> Any | None:
+def get_pandera_schema_for_data_type(data_type: str) -> object | None:
     if not has_pandera_support():
         return None
     contract_name = resolve_pandera_contract_name(data_type)

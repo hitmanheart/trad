@@ -4,7 +4,6 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Any
 
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 
@@ -17,7 +16,7 @@ class SubPageComponent(ABC):
     def __init__(self, metadata: ComponentMetadata):
         self.metadata = metadata
         self.status = ComponentStatus.INACTIVE
-        self._services: dict[str, Any] = {}
+        self._services: dict[str, object] = {}
 
     @abstractmethod
     def render(self, context: RenderContext) -> None:
@@ -37,7 +36,7 @@ class SubPageComponent(ABC):
 
         """
 
-    def inject_service(self, service_name: str, service_instance: Any) -> None:
+    def inject_service(self, service_name: str, service_instance: object) -> None:
         """注入服务依赖
 
         Args:
@@ -47,7 +46,7 @@ class SubPageComponent(ABC):
         """
         self._services[service_name] = service_instance
 
-    def get_service(self, service_name: str) -> Any:
+    def get_service(self, service_name: str) -> object:
         """获取注入的服务
 
         Args:
@@ -137,5 +136,5 @@ class ExtendedPageFactory:
 
 # I/O 对齐矩阵类型定义
 ComponentRegistry = dict[str, list[SubPageComponent]]
-ServiceRegistry = dict[str, Any]
+ServiceRegistry = dict[str, object]
 RenderFunction = Callable[[RenderContext], None]

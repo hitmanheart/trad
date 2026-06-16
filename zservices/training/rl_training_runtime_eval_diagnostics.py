@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -21,9 +21,25 @@ from zservices.training.rl_training_runtime_eval import (
 )
 
 
+class _WarningLogger(Protocol):
+    def warning(self, msg: str, *args: object) -> None: ...
+
+
+class _ManifestWithMetadata(Protocol):
+    metadata: dict[str, Any]
+
+
+class _PredictModel(Protocol):
+    def predict(self, observation: object, deterministic: bool = True) -> tuple[object, object]: ...
+
+
+class _FundamentalAnalyzer(Protocol):
+    pass
+
+
 def _compute_equivalent_return_for_trading_days(
     *,
-    total_return: Any,
+    total_return: object,
     full_window_trading_days: int,
     target_trading_days: int,
 ) -> float | None:
@@ -274,7 +290,7 @@ def _build_post_eval_gate_and_compare_payloads(
 
 def _log_post_eval_gate_warnings(
     *,
-    logger: Any,
+    logger: _WarningLogger,
     member_snapshot_fallback_used: bool,
     member_snapshot_earliest_anchor_used: bool,
     quality_passed: bool,
@@ -349,7 +365,7 @@ def _build_learning_fields_shadow_error_summary(
 def _raise_if_learning_fields_shadow_failed(
     *,
     meta: dict[str, Any],
-    manifest: Any,
+    manifest: _ManifestWithMetadata,
     learning_fields_shadow_summary: dict[str, Any],
 ) -> None:
     if str((learning_fields_shadow_summary or {}).get("status") or "") != "error":
@@ -466,7 +482,7 @@ def _build_learning_fields_shadow_symbol_payload(
 
 def _build_learning_fields_shadow_artifact(
     *,
-    model: Any,
+    model: _PredictModel,
     symbol_to_df: dict[str, Any],
     trader_type: str,
     run_id: str,
@@ -489,7 +505,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
-    fundamental_analyzer: Any | None,
+    fundamental_analyzer: _FundamentalAnalyzer | None,
     fundamental_config: dict[str, Any] | None,
     state_standardization_mode: str,
     ready_for_learned_fields: bool,
@@ -498,9 +514,9 @@ def _build_learning_fields_shadow_artifact(
     seat_symbol_count: int,
     action_space_family: str | None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None,
-    normalize_seat_target_position_buckets_fn: Callable[[Any], tuple[float, ...]],
+    normalize_seat_target_position_buckets_fn: Callable[[object], tuple[float, ...]],
     build_runtime_observation_contract_fn: Callable[..., dict[str, Any]],
-    normalize_env_family_id_fn: Callable[[Any], str],
+    normalize_env_family_id_fn: Callable[[object], str],
     normalize_action_space_family_id_fn: Callable[..., str],
     build_latest_seat_shadow_observation_fn: Callable[..., tuple[Any | None, dict[str, float], list[str]]],
     assert_observation_vector_matches_contract_fn: Callable[..., None],

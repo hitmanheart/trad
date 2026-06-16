@@ -35,7 +35,7 @@ TRADER_RUNTIME_READONLY_EXCEPTIONS = (
 )
 
 
-def _seat_safe_float(value: Any, default: float = 0.0) -> float:
+def _seat_safe_float(value: object, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
             return float(default)
@@ -44,7 +44,7 @@ def _seat_safe_float(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
-def _seat_parse_probability_distribution(value: Any) -> dict[str, float]:
+def _seat_parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
         try:
@@ -105,7 +105,7 @@ def extract_named_seat_feature_snapshot(portfolio_context: dict[str, Any] | None
 
 
 def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[str, Any] | None, seat_state: dict[str, Any] | None, last_price: float) -> float:
-    def _safe_float(value: Any, default: float = 0.0) -> float:
+    def _safe_float(value: object, default: float = 0.0) -> float:
         try:
             if value in {None, ""}:
                 return float(default)
@@ -488,7 +488,7 @@ def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | 
 
 
 def resolve_learning_fields_candidate_cached(
-    owner: Any,
+    owner: object,
     *,
     trader_type: str,
     required_algo: str | None = None,

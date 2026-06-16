@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import pytest
 
@@ -22,24 +21,24 @@ from strategies.ai_traders.expert_contracts import PerformanceFeedback
 
 
 class _DummyTrader(BaseEnvTrader):
-    def __init__(self, evaluations: dict[Any, EvaluationMetrics] | None = None) -> None:
+    def __init__(self, evaluations: dict[object, EvaluationMetrics] | None = None) -> None:
         super().__init__({"trader_id": "dummy", "version": "1.0.0"})
         self._evaluations = evaluations or {}
 
-    def create_environment(self) -> Any:
+    def create_environment(self) -> object:
         return None
 
-    def train_model(self, data: Any | None = None) -> Any:
+    def train_model(self, data: object | None = None) -> object:
         _ = data
         raise NotImplementedError
 
-    def prepare_data(self) -> Any:
+    def prepare_data(self) -> object:
         return None
 
     def evaluate_training_result(
         self,
-        model: Any,
-        validation_data: Any | None = None,
+        model: object,
+        validation_data: object | None = None,
     ) -> EvaluationMetrics:
         _ = validation_data
         if model in self._evaluations:
@@ -52,26 +51,32 @@ class _DummyTrader(BaseEnvTrader):
 
 class _StoreStub:
     def __init__(self) -> None:
-        self.saved: list[dict[str, Any]] = []
-        self.load_result: Any = None
-        self.list_result: list[dict[str, Any]] = []
+        self.saved: list[dict[str, object]] = []
+        self.load_result: object = None
+        self.list_result: list[dict[str, object]] = []
         self.save_error: Exception | None = None
         self.load_error: Exception | None = None
         self.list_error: Exception | None = None
 
-    def save_model(self, *, model_key: str, model_obj: Any, metadata: dict[str, Any]) -> str:
+    def save_model(
+        self,
+        *,
+        model_key: str,
+        model_obj: object,
+        metadata: dict[str, object],
+    ) -> str:
         if self.save_error is not None:
             raise self.save_error
         self.saved.append({"model_key": model_key, "model_obj": model_obj, "metadata": metadata})
         return f"saved:{model_key}"
 
-    def load_model(self, *, artifact_id: str) -> Any:
+    def load_model(self, *, artifact_id: str) -> object:
         _ = artifact_id
         if self.load_error is not None:
             raise self.load_error
         return self.load_result
 
-    def list_models(self, *, prefix: str) -> list[dict[str, Any]]:
+    def list_models(self, *, prefix: str) -> list[dict[str, object]]:
         _ = prefix
         if self.list_error is not None:
             raise self.list_error
@@ -106,7 +111,7 @@ def test_ai_base_trader_predict_and_weight_logging(
 
     caplog.clear()
     class _BrokenPerformanceHistory:
-        def append(self, item: Any) -> None:
+        def append(self, item: object) -> None:
             _ = item
             raise RuntimeError("history boom")
 
@@ -163,8 +168,8 @@ def test_ai_base_trader_evaluation_and_selection_logging(
     assert "历史残留模型选择完成: dummy, 选择模型 0, method=fitness_score" in caplog.text
 
     caplog.clear()
-    class _BrokenModelList(list[Any]):
-        def __iter__(self) -> Any:
+    class _BrokenModelList(list[object]):
+        def __iter__(self) -> object:
             raise RuntimeError("iterate boom")
 
     best_model, details = trader.select_best_model(_BrokenModelList([m1, m2]))
@@ -255,7 +260,7 @@ def test_ai_base_trader_artifact_logging(
     caplog.clear()
     original_warning = trader_module.logger.warning
 
-    def _boom_warning(message: str, *args: Any, **kwargs: Any) -> None:
+    def _boom_warning(message: str, *args: object, **kwargs: object) -> None:
         _ = message, args, kwargs
         raise RuntimeError("delete boom")
 

@@ -8,7 +8,6 @@ import json
 import logging
 import pickle
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -45,7 +44,7 @@ RL_MODEL_MANAGER_ALGORITHM_LOAD_EXCEPTIONS = (
 )
 
 # 检查stable_baselines3依赖
-SB3BaseAlgorithm: type[Any]
+SB3BaseAlgorithm: type[object]
 try:
     from stable_baselines3 import A2C, DQN, PPO, TD3
     from stable_baselines3.common.base_class import BaseAlgorithm as SB3BaseAlgorithm
@@ -53,7 +52,7 @@ try:
     HAS_SB3_SUPPORT = True
 
     # 算法映射
-    ALGORITHM_MAP: dict[RLAlgorithmType, type[Any]] = {
+    ALGORITHM_MAP: dict[RLAlgorithmType, type[object]] = {
         RLAlgorithmType.PPO: PPO,
         RLAlgorithmType.A2C: A2C,
         RLAlgorithmType.TD3: TD3,
@@ -83,7 +82,7 @@ class RLModelManager:
         if not HAS_SB3_SUPPORT:
             self.logger.warning("缺少stable_baselines3依赖，模型功能将受限")
 
-    def adapt_model(self, model: Any, config: RLModelConfig | None = None) -> Any:
+    def adapt_model(self, model: object, config: RLModelConfig | None = None) -> object:
         """适配模型到统一接口
 
         Args:
@@ -122,7 +121,7 @@ class RLModelManager:
         self,
         model_path: str | Path,
         config: RLModelConfig | None = None,
-    ) -> Any:
+    ) -> object:
         """加载模型
 
         Args:
@@ -158,7 +157,7 @@ class RLModelManager:
 
     def save_model(
         self,
-        model: Any,
+        model: object,
         save_path: str | Path,
         config: RLModelConfig | None = None,
     ) -> bool:
@@ -206,7 +205,7 @@ class RLModelManager:
             self.logger.error("模型保存失败: %s", e)
             return False
 
-    def create_model(self, config: RLModelConfig, env: Any = None) -> Any:
+    def create_model(self, config: RLModelConfig, env: object | None = None) -> object:
         """创建新模型
 
         Args:
@@ -229,7 +228,7 @@ class RLModelManager:
                 raise ValueError(f"不支持的算法类型: {algorithm_type}")
 
             # 准备模型参数
-            model_kwargs: dict[str, Any] = {}
+            model_kwargs: dict[str, object] = {}
             model_params = getattr(config, "model_params", None)
             if isinstance(model_params, dict):
                 model_kwargs.update(model_params)
@@ -252,7 +251,7 @@ class RLModelManager:
             self.logger.error("模型创建失败（fail-fast）: %s", e)
             raise
 
-    def _load_sb3_model(self, model_path: Path, config: RLModelConfig | None) -> Any:
+    def _load_sb3_model(self, model_path: Path, config: RLModelConfig | None) -> object:
         """加载SB3模型"""
         # 尝试从配置或元数据推断算法类型
         algorithm_type = None
@@ -282,13 +281,13 @@ class RLModelManager:
 
         raise ValueError("无法确定模型算法类型")
 
-    def _load_pickle_model(self, model_path: Path, config: RLModelConfig | None) -> Any:
+    def _load_pickle_model(self, model_path: Path, config: RLModelConfig | None) -> object:
         """加载Pickle模型"""
         with open(model_path, "rb") as f:
             model = pickle.load(f)
         return model
 
-    def _load_json_model(self, model_path: Path, config: RLModelConfig | None) -> Any:
+    def _load_json_model(self, model_path: Path, config: RLModelConfig | None) -> object:
         """加载JSON模型（主要是配置信息）"""
         with open(model_path) as f:
             json.load(f)  # 读取但不存储，仅验证格式
@@ -296,20 +295,24 @@ class RLModelManager:
         # JSON 仅用于元数据/配置验证；重建模型需要明确实现与依赖（禁止返回模拟模型）。
         raise NotImplementedError("JSON模型重建未实现（禁止返回模拟模型）")
 
-    def _adapt_dict_model(self, model_dict: dict, config: RLModelConfig | None) -> Any:
+    def _adapt_dict_model(
+        self,
+        model_dict: dict[object, object],
+        config: RLModelConfig | None,
+    ) -> object:
         """适配字典格式模型"""
         # 字典模型适配需要明确实现（禁止返回模拟模型）。
         raise NotImplementedError("dict模型适配未实现（禁止返回模拟模型）")
 
-    def _create_model_wrapper(self, model: Any, config: RLModelConfig | None) -> Any:
+    def _create_model_wrapper(self, model: object, config: RLModelConfig | None) -> object:
         """为自定义模型创建包装器"""
         return ModelWrapper(model, config)
 
     def create_enhanced_model(
         self,
         config: EnhancedRLModelConfig,
-        env: Any = None,
-    ) -> Any:
+        env: object | None = None,
+    ) -> object:
         """创建增强RL模型（支持111目录标准）
 
         Args:
@@ -380,8 +383,8 @@ class RLModelManager:
     def create_model_comparison(
         self,
         config: EnhancedRLModelConfig,
-        env: Any = None,
-    ) -> dict[str, Any]:
+        env: object | None = None,
+    ) -> dict[str, object]:
         """创建多模型比较（111目录标准）
 
         Args:
@@ -415,7 +418,7 @@ class RLModelManager:
         self.logger.info("创建了%s个模型用于比较", len(models))
         return models
 
-    def get_model_info(self, model: object) -> dict[str, Any]:
+    def get_model_info(self, model: object) -> dict[str, object]:
         """获取模型信息
 
         Args:
@@ -449,7 +452,7 @@ class ModelWrapper:
     为非标准模型提供统一接口
     """
 
-    def __init__(self, model: Any, config: RLModelConfig | None = None) -> None:
+    def __init__(self, model: object, config: RLModelConfig | None = None) -> None:
         """初始化包装器"""
         self.model = model
         self.config = config

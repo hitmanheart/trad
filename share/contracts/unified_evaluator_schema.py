@@ -377,8 +377,8 @@ class IEvaluator(ABC):
     @abstractmethod
     def evaluate(
         self,
-        model_or_engine: Any,
-        test_data: Any,
+        model_or_engine: object,
+        test_data: object,
         config: EvaluationConfig | None = None,
         model_type: str = "auto",
     ) -> EvaluationResult:

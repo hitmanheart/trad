@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -55,22 +56,22 @@ _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS = (
 
 class MarketEnvJudgeServiceHeavyMixin:
     # Type-only contract for the composed service (avoid mypy attr-defined noise).
-    config: Any
-    unified_feature_engineer: Any
-    feature_engineer: Any
+    config: object
+    unified_feature_engineer: object
+    feature_engineer: object
     _is_model_loaded: bool
 
     if TYPE_CHECKING:
         def is_model_trained(self) -> bool: ...
-        def _convert_features_for_model(self, features: Any) -> Any: ...
-        def _predict_with_model(self, features: Any) -> dict[str, Any]: ...
+        def _convert_features_for_model(self, features: object) -> object: ...
+        def _predict_with_model(self, features: object) -> dict[str, object]: ...
         def _normalize_probability_distribution(
             self,
-            distribution: Any,
+            distribution: Mapping[object, object] | None,
             *,
-            preferred_env: Any | None = None,
+            preferred_env: object | None = None,
         ) -> dict[ShareMarketEnvironment, float]: ...
-        def _get_default_output(self, timestamp: datetime) -> dict[str, Any]: ...
+        def _get_default_output(self, timestamp: datetime) -> dict[str, object]: ...
         def _calculate_performance_expectation(
             self,
             trader_type: MarketEnvTraderStyle,
@@ -84,7 +85,7 @@ class MarketEnvJudgeServiceHeavyMixin:
               market_state: MarketEnvJudgeOutputContract,
               adaptation_score: float,
           ) -> float: ...
-        def _features_to_dict(self, features: Any) -> dict[str, Any]: ...
+        def _features_to_dict(self, features: object) -> dict[str, object]: ...
 
     def judge_market_state(
         self,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 from zcore.evaluation.enhanced_reward_mechanism import EnhancedRewardMechanism
 from zcore.evaluation.feedback_analyzer import FeedbackAnalyzer
@@ -14,7 +14,7 @@ class _PerformanceAnalyzerLike(Protocol):
     must stay within zcore and must not string-import zservices modules.
     """
 
-    def run_analysis(self) -> dict[str, Any]: ...
+    def run_analysis(self) -> dict[str, object]: ...
 
 
 class SSOTEvaluator:
@@ -29,14 +29,14 @@ class SSOTEvaluator:
         self,
         reward_mechanism: EnhancedRewardMechanism,
         feedback_analyzer: FeedbackAnalyzer | None = None,
-        performance_analyzer: _PerformanceAnalyzerLike | Any | None = None,
+        performance_analyzer: object | None = None,
     ) -> None:
         self.reward_mechanism = reward_mechanism
         self.feedback_analyzer = feedback_analyzer
         self.performance_analyzer = performance_analyzer
-        self.correlation_results: dict[str, Any] = {}
+        self.correlation_results: dict[str, object] = {}
 
-    def _get_performance_metrics(self) -> dict[str, Any]:
+    def _get_performance_metrics(self) -> dict[str, object]:
         """Fetch performance metrics from the injected analyzer.
 
         Compatibility:
@@ -63,7 +63,7 @@ class SSOTEvaluator:
 
         return {}
 
-    def correlate_decision_to_performance(self, trace_id: str) -> dict[str, Any]:
+    def correlate_decision_to_performance(self, trace_id: str) -> dict[str, object]:
         if not self.feedback_analyzer or not self.performance_analyzer:
             return {"error": "FeedbackAnalyzer or PerformanceAnalyzer not initialized."}
 
@@ -80,7 +80,7 @@ class SSOTEvaluator:
         self.correlation_results[trace_id] = correlation
         return correlation
 
-    def generate_full_report(self) -> dict[str, Any]:
+    def generate_full_report(self) -> dict[str, object]:
         if not self.feedback_analyzer:
             return {"error": "FeedbackAnalyzer not initialized."}
 
@@ -97,7 +97,7 @@ class SSOTEvaluator:
 
         return self.correlation_results
 
-    def get_latest_performance_summary(self) -> dict[str, Any]:
+    def get_latest_performance_summary(self) -> dict[str, object]:
         if not self.performance_analyzer:
             return {"error": "PerformanceAnalyzer not initialized."}
 

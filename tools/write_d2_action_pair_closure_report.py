@@ -28,7 +28,7 @@ def _read_json(path: Path) -> dict[str, Any]:
     return obj
 
 
-def _safe_get(d: Any, *keys: str) -> Any:
+def _safe_get(d: object, *keys: str) -> object:
     cur = d
     for k in keys:
         if not isinstance(cur, dict):
@@ -37,15 +37,15 @@ def _safe_get(d: Any, *keys: str) -> Any:
     return cur
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _fmt_float(v: Any, nd: int = 6) -> str:
+def _fmt_float(v: object, nd: int = 6) -> str:
     try:
         if v is None:
             return "-"
@@ -54,7 +54,7 @@ def _fmt_float(v: Any, nd: int = 6) -> str:
         return "-"
 
 
-def _fmt_pct(v: Any, nd: int = 1) -> str:
+def _fmt_pct(v: object, nd: int = 1) -> str:
     try:
         if v is None:
             return "-"
@@ -63,7 +63,7 @@ def _fmt_pct(v: Any, nd: int = 1) -> str:
         return "-"
 
 
-def _fmt_bool(v: Any) -> str:
+def _fmt_bool(v: object) -> str:
     if v is True:
         return "True"
     if v is False:

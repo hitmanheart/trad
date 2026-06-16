@@ -64,7 +64,7 @@ def _encode_rank_labels_0_4(values: list[float]) -> list[int]:
     return [int(max(0, min(4, x))) for x in buckets.tolist()]
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         x = float(value)
     except (TypeError, ValueError):

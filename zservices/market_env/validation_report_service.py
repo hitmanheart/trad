@@ -1501,7 +1501,7 @@ def _current_run_length(values: pd.Series) -> int:
     return int(count)
 
 
-def _latest_value(frame: pd.DataFrame, column: str) -> Any:
+def _latest_value(frame: pd.DataFrame, column: str) -> object:
     if frame.empty or column not in frame.columns:
         return None
     value = frame[column].iloc[-1]

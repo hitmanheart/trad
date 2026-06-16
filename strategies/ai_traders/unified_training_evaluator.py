@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, cast
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -61,6 +61,23 @@ TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS = (
 )
 
 HAS_RL_SUPPORT = True
+ConfigDict = dict[str, object]
+JsonDict = dict[str, object]
+TradeHistory = list[JsonDict]
+
+
+class _EvaluateProtocol(Protocol):
+    def evaluate(self, request: EvaluationRequest, **kwargs: object) -> object: ...
+
+
+class _BacktestProtocol(Protocol):
+    def run_backtest(
+        self,
+        request_or_config: object,
+        *,
+        strategy_instance: object = None,
+        market_data: object = None,
+    ) -> JsonDict: ...
 
 
 class UnifiedTrainingEvaluator:
@@ -68,15 +85,15 @@ class UnifiedTrainingEvaluator:
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: ConfigDict | None = None,
         evaluator: IModelEvaluator | None = None,
-        reward_config: dict[str, Any] | None = None,
-        **kwargs: Any,
+        reward_config: ConfigDict | None = None,
+        **kwargs: object,
     ) -> None:
         self.config = dict(config) if isinstance(config, dict) else {}
         self.reward_config = dict(reward_config) if isinstance(reward_config, dict) else {}
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        self.evaluation_cache: dict[str, Any] = {}
+        self.evaluation_cache: JsonDict = {}
 
         if reward_config:
             self.config.update({"reward_config": reward_config})
@@ -86,23 +103,23 @@ class UnifiedTrainingEvaluator:
         self._evaluator = evaluator
 
         # 迁移期 patch 点（E2E/契约测试会 patch 这些字段）
-        self._ssot_evaluator: Any | None = None
-        self._backtest_evaluator: Any | None = None
+        self._ssot_evaluator: _EvaluateProtocol | None = None
+        self._backtest_evaluator: _BacktestProtocol | None = None
         # 兼容旧命名：部分 E2E 测试会 patch `_backtest_engine`
-        self._backtest_engine: Any | None = None
+        self._backtest_engine: _BacktestProtocol | None = None
         # 增强评估占位（兼容增强契约）
-        self.rl_evaluator: Any | None = _EnhancedRLEvaluatorStub()
-        self.supervised_evaluator: Any | None = _EnhancedSupervisedEvaluatorStub()
-        self.model_comparator: Any | None = _ModelComparatorStub(self)
+        self.rl_evaluator: _EnhancedRLEvaluatorStub | None = _EnhancedRLEvaluatorStub()
+        self.supervised_evaluator: _EnhancedSupervisedEvaluatorStub | None = _EnhancedSupervisedEvaluatorStub()
+        self.model_comparator: _ModelComparatorStub | None = _ModelComparatorStub(self)
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查：对外暴露组件可用性状态（facts-only）。
 
         说明：
         - 这里的 ssot/backtest 仅反映"是否已 wiring/可用"，不代表评估结果质量。
         - 统一评估器禁止"假装可用"：缺依赖/缺 wiring 的组件必须显示为 False。
         """
-        diag: dict[str, Any] = {}
+        diag: JsonDict = {}
 
         ssot_ok = bool(
             self._ssot_evaluator is not None and callable(getattr(self._ssot_evaluator, "evaluate", None))
@@ -127,23 +144,23 @@ class UnifiedTrainingEvaluator:
             "ssot": bool(ssot_ok),
             "backtest": bool(backtest_ok),
         }
-        out: dict[str, Any] = {"status": "healthy", "components": components}
+        out: JsonDict = {"status": "healthy", "components": components}
         if diag:
             out["diagnostics"] = diag
         return out
 
-    def _performance_metrics_from_dict(self, payload: dict[str, Any]) -> PerformanceMetrics:
+    def _performance_metrics_from_dict(self, payload: ConfigDict) -> PerformanceMetrics:
         """从 dict 构造 PerformanceMetrics（忽略未知字段）。"""
         if not isinstance(payload, dict):
             return PerformanceMetrics()
         allowed = set(PerformanceMetrics.__dataclass_fields__.keys())
-        filtered: dict[str, Any] = {k: v for k, v in payload.items() if k in allowed}
+        filtered: ConfigDict = {k: v for k, v in payload.items() if k in allowed}
         try:
             return PerformanceMetrics(**filtered)
         except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
             return PerformanceMetrics()
 
-    def _calculate_real_metrics(self, payload: dict[str, Any]) -> PerformanceMetrics:
+    def _calculate_real_metrics(self, payload: ConfigDict) -> PerformanceMetrics:
         """Backtest 路径的真实指标计算入口（facts-only）。
 
         Contract:
@@ -203,7 +220,7 @@ class UnifiedTrainingEvaluator:
     def _result_from_evaluator_payload(
         self,
         request: EvaluationRequest,
-        payload: Any,
+        payload: object,
         evaluator_mode: str,
     ) -> EvaluationResult:
         """把外部 evaluator 的 payload 转换为统一 EvaluationResult。"""
@@ -266,7 +283,7 @@ class UnifiedTrainingEvaluator:
         self._initialize_evaluators()
 
     @staticmethod
-    def _legacy_overall_fitness_from_metrics(metrics_dict: dict[str, Any]) -> float:
+    def _legacy_overall_fitness_from_metrics(metrics_dict: ConfigDict) -> float:
         """Legacy adapter fitness (facts-only).
 
         约束：
@@ -284,7 +301,7 @@ class UnifiedTrainingEvaluator:
             return float(v2)
         return 0.0
 
-    def calculate_performance_metrics(self, performance_data: Any) -> dict[str, float]:
+    def calculate_performance_metrics(self, performance_data: object) -> dict[str, float]:
         """兼容旧调用链/测试：从收益序列或 dict 生成指标字典。"""
         # 支持 pandas Series/DataFrame 的 pct_change 或直接 dict
         returns: pd.Series | None = None
@@ -445,7 +462,7 @@ class UnifiedTrainingEvaluator:
             "kurtosis": kurtosis,
         }
 
-    def evaluate_rl_model(self, model: Any, env: Any, episodes: int = 10) -> dict[str, Any]:
+    def evaluate_rl_model(self, model: object, env: object, episodes: int = 10) -> JsonDict:
         """兼容旧接口：直接调用内部 RL 评估函数。"""
         if not HAS_RL_SUPPORT:
             return {"model_type": "rl", "episodes": episodes, "performance_metrics": {}}
@@ -459,7 +476,7 @@ class UnifiedTrainingEvaluator:
         """返回评估器支持的 EvaluationMode.value 列表（契约方法）。"""
         return [mode.value for mode in self.get_supported_modes()]
 
-    def validate_config(self, config: EvaluationConfig | dict[str, Any]) -> dict[str, Any]:
+    def validate_config(self, config: EvaluationConfig | ConfigDict) -> JsonDict:
         """验证评估配置（包含模式验证逻辑，契约方法）。"""
         errors: list[str] = []
         is_valid = False
@@ -474,7 +491,7 @@ class UnifiedTrainingEvaluator:
     def get_evaluator_type(self) -> EvaluatorType:
         return EvaluatorType.SSOT
 
-    def evaluate_rl_enhanced(self, model: Any, env: Any, episodes: int = 5) -> EvaluationResult:
+    def evaluate_rl_enhanced(self, model: object, env: object, episodes: int = 5) -> EvaluationResult:
         """薄封装到 rl_enhanced 评估，缺依赖时返回失败结果。"""
         try:
             cfg = (
@@ -511,7 +528,7 @@ class UnifiedTrainingEvaluator:
             )
 
     def evaluate_supervised_enhanced(
-        self, model: Any, test_data: dict[str, Any]
+        self, model: object, test_data: ConfigDict
     ) -> EvaluationResult:
         """薄封装到 supervised_enhanced 评估。"""
         try:
@@ -549,11 +566,11 @@ class UnifiedTrainingEvaluator:
                 metadata={"evaluation_type": "supervised_enhanced"},
             )
 
-    def get_cached_results(self) -> dict[str, Any]:
+    def get_cached_results(self) -> JsonDict:
         return self.evaluation_cache
 
     def compare_models(
-        self, models: list[Any], test_data: dict[str, Any]
+        self, models: list[object], test_data: ConfigDict
     ) -> dict[str, EvaluationResult]:
         results: dict[str, EvaluationResult] = {}
         base_config = (
@@ -589,7 +606,7 @@ class UnifiedTrainingEvaluator:
         return pd.DataFrame(rows)
 
     def _normalize_request(
-        self, request: EvaluationRequest | dict[str, Any] | EvaluationConfig
+        self, request: EvaluationRequest | ConfigDict | EvaluationConfig
     ) -> EvaluationRequest:
         """将输入标准化为 EvaluationRequest（用于单测契约）。"""
         if isinstance(request, EvaluationRequest):
@@ -599,7 +616,7 @@ class UnifiedTrainingEvaluator:
 
     def _normalize_request_to_config(
         self,
-        request: EvaluationRequest | dict[str, Any] | EvaluationConfig,
+        request: EvaluationRequest | ConfigDict | EvaluationConfig,
     ) -> EvaluationConfig:
         if isinstance(request, dict):
             return self._dict_to_config(request)
@@ -607,7 +624,7 @@ class UnifiedTrainingEvaluator:
             return request.config
         return request
 
-    def _dict_to_config(self, payload: dict[str, Any]) -> EvaluationConfig:
+    def _dict_to_config(self, payload: ConfigDict) -> EvaluationConfig:
         evaluator_type = payload.get("evaluator_type", EvaluatorType.SSOT)
         if isinstance(evaluator_type, str):
             evaluator_type = EvaluatorType(evaluator_type)
@@ -628,7 +645,7 @@ class UnifiedTrainingEvaluator:
             metadata=dict(payload.get("metadata") or {}),
         )
 
-    def _evaluate_with_ssot(self, request: EvaluationRequest, **kwargs: Any) -> EvaluationResult:
+    def _evaluate_with_ssot(self, request: EvaluationRequest, **kwargs: object) -> EvaluationResult:
         evaluator = getattr(self, "_ssot_evaluator", None)
         if evaluator is not None and callable(getattr(evaluator, "evaluate", None)):
             payload = evaluator.evaluate(request, **kwargs)
@@ -640,7 +657,7 @@ class UnifiedTrainingEvaluator:
         )
 
     def _evaluate_with_backtest(
-        self, request: EvaluationRequest, **kwargs: Any
+        self, request: EvaluationRequest, **kwargs: object
     ) -> EvaluationResult:
         # 路由优先级（最小入侵 + 可验证闭环）：
         # 1) 调用方显式传入的 model_or_engine（若提供 run_backtest）
@@ -716,7 +733,7 @@ class UnifiedTrainingEvaluator:
             ef_order_history = ef_order_history if isinstance(ef_order_history, list) else []
 
             # Best-effort: merge extra engine facts emitted by the underlying engine (e.g., perf diagnostics).
-            ef_extra: dict[str, Any] = {}
+            ef_extra: JsonDict = {}
             try:
                 raw_ef = raw.get("engine_facts")
                 if isinstance(raw_ef, dict) and raw_ef:
@@ -777,10 +794,10 @@ class UnifiedTrainingEvaluator:
 
     def evaluate(
         self,
-        request: EvaluationRequest | dict[str, Any] | EvaluationConfig,
-        model_or_engine: Any = None,
-        test_data: Any = None,
-        **kwargs: Any,
+        request: EvaluationRequest | ConfigDict | EvaluationConfig,
+        model_or_engine: object = None,
+        test_data: object = None,
+        **kwargs: object,
     ) -> EvaluationResponse | EvaluationResult:
         # 兼容：旧 SSOT adapter 调用方式：
         # evaluate(performance_dict, EvaluationConfig) -> EvaluationResult
@@ -940,7 +957,7 @@ class UnifiedTrainingEvaluator:
             return response.result if return_result_only else response
 
     def _format_ssot_result(
-        self, raw_result: dict[str, Any], config: EvaluationConfig
+        self, raw_result: ConfigDict, config: EvaluationConfig
     ) -> EvaluationResult:
         payload = dict(raw_result or {})
         payload.setdefault("success", True)
@@ -950,7 +967,7 @@ class UnifiedTrainingEvaluator:
         )
 
     def _format_backtest_result(
-        self, raw_result: dict[str, Any], config: EvaluationConfig
+        self, raw_result: ConfigDict, config: EvaluationConfig
     ) -> EvaluationResult:
         payload = dict(raw_result or {})
         payload.setdefault("success", True)
@@ -959,7 +976,7 @@ class UnifiedTrainingEvaluator:
             EvaluationRequest(config=config), payload, evaluator_mode="backtest"
         )
 
-    def _evaluate_rl_model(self, model: Any, env: Any, config: dict[str, Any]) -> dict[str, Any]:
+    def _evaluate_rl_model(self, model: object, env: object, config: ConfigDict) -> JsonDict:
         """最小 RL 评估入口（供单测 patch/调用）。"""
         _ = model
         _ = env
@@ -974,7 +991,7 @@ class UnifiedTrainingEvaluator:
             "episodes": episodes,
         }
 
-    def evaluate_rl_model_enhanced(self, model: Any, env: Any, config: Any) -> dict[str, Any]:
+    def evaluate_rl_model_enhanced(self, model: object, env: object, config: object) -> JsonDict:
         """Enhanced RL evaluation API (contract alias, flattened dict).
 
         Hard constraints (long-term):
@@ -1067,7 +1084,7 @@ class _EnhancedRLEvaluatorStub:
     """轻量 RL 评估占位，满足契约/测试接口。"""
 
     def calculate_rl_metrics(
-        self, portfolio_history: pd.DataFrame, trade_history: list[dict[str, Any]]
+        self, portfolio_history: pd.DataFrame, trade_history: TradeHistory
     ) -> PerformanceMetrics:
         try:
             if (
@@ -1104,7 +1121,7 @@ class _EnhancedRLEvaluatorStub:
 class _EnhancedSupervisedEvaluatorStub:
     """轻量监督评估占位，提供基本接口。"""
 
-    def evaluate_supervised(self, model: Any, test_data: dict[str, Any]) -> PerformanceMetrics:
+    def evaluate_supervised(self, model: object, test_data: ConfigDict) -> PerformanceMetrics:
         return PerformanceMetrics()
 
 
@@ -1114,7 +1131,7 @@ class _ModelComparatorStub:
     def __init__(self, evaluator: UnifiedTrainingEvaluator):
         self._evaluator = evaluator
 
-    def compare(self, models: list[Any], test_data: dict[str, Any]) -> dict[str, EvaluationResult]:
+    def compare(self, models: list[object], test_data: ConfigDict) -> dict[str, EvaluationResult]:
         return self._evaluator.compare_models(models, test_data)
 
 

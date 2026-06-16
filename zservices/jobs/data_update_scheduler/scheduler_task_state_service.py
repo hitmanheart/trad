@@ -28,7 +28,7 @@ class SchedulerTaskStateService:
     - 这样 runner、helper、测试可以继续按旧入口消费，不要求本轮一起大改。
     """
 
-    def __init__(self, *, host: Any) -> None:
+    def __init__(self, *, host: object) -> None:
         self._host = host
 
     def build_initial_state(self) -> dict[str, Any]:
@@ -67,7 +67,7 @@ class SchedulerTaskStateService:
         priority: TaskPriority = TaskPriority.NORMAL,
         depends_on: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> str:
         host = self._host
         task_field_names = {field.name for field in fields(DataUpdateTask)}

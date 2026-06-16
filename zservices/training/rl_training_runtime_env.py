@@ -41,14 +41,14 @@ READONLY_RUNTIME_ENV_EXCEPTIONS = (
 )
 
 
-def _safe_int(v: Any, default: int) -> int:
+def _safe_int(v: object, default: int) -> int:
     try:
         return int(v)
     except (TypeError, ValueError, OverflowError):
         return int(default)
 
 
-def _normalize_predicted_action_id(action: Any) -> int:
+def _normalize_predicted_action_id(action: object) -> int:
     try:
         if isinstance(action, (list, tuple)) and action:
             a0 = action[0]
@@ -63,7 +63,7 @@ def _normalize_predicted_action_id(action: Any) -> int:
 
 
 def _normalize_predicted_action_id_for_slot(
-    action: Any,
+    action: object,
     *,
     slot_index: int = 0,
     max_action_id: int = 2,
@@ -79,7 +79,7 @@ def _normalize_predicted_action_id_for_slot(
 
 
 def _normalize_action_ids(
-    action: Any,
+    action: object,
     *,
     expected_len: int | None = None,
     max_action_id: int = 2,
@@ -97,7 +97,7 @@ def _normalize_action_ids(
 
 
 def _normalize_target_position_ratios(
-    action: Any,
+    action: object,
     *,
     expected_len: int | None = None,
 ) -> list[float]:
@@ -114,7 +114,7 @@ def _normalize_target_position_ratios(
 
 
 def _normalize_predicted_target_position_ratio_for_slot(
-    action: Any,
+    action: object,
     *,
     slot_index: int = 0,
 ) -> float:
@@ -145,7 +145,7 @@ def _build_training_env_common_kwargs(
     enable_market_env_raw_breadth: bool,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
-    fundamental_analyzer: Any | None,
+    fundamental_analyzer: object | None,
     fundamental_config: dict[str, Any] | None,
     reward_mode: str,
     turnover_penalty_coef: float,
@@ -246,14 +246,14 @@ def _try_predict_action_probs_for_slot(
     return _try_predict_action_probs(model=model, obs=obs)
 
 
-def _normalize_vector_env_backend(value: Any) -> str:
+def _normalize_vector_env_backend(value: object) -> str:
     raw = str(value or "").strip().lower()
     if raw in _VECTOR_ENV_ALLOWED_BACKENDS:
         return raw
     return ""
 
 
-def _normalize_vector_env_mode(value: Any, *, enabled_requested: bool) -> str:
+def _normalize_vector_env_mode(value: object, *, enabled_requested: bool) -> str:
     raw = str(value or "").strip().lower()
     if raw in _VECTOR_ENV_ALLOWED_MODES:
         return raw
@@ -267,7 +267,7 @@ def _resolve_vector_env_runtime_config(
     meta: dict[str, Any],
     env_family: str,
     enable_fundamental: bool,
-    fundamental_analyzer: Any | None,
+    fundamental_analyzer: object | None,
 ) -> dict[str, Any]:
     enabled_requested = bool(meta.get("vector_env_enabled", False))
     backend_requested_raw = str(meta.get("vector_env_backend") or "dummy").strip().lower() or "dummy"
@@ -316,7 +316,7 @@ def _resolve_vector_env_runtime_config(
     return cfg
 
 
-def _fallback_normalize_reward_mode(value: Any) -> str:
+def _fallback_normalize_reward_mode(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
         return RL_REWARD_MODE_FORMAL
@@ -342,7 +342,7 @@ def _build_training_env_kwargs(
     seed: int,
     risk_params_override: dict[str, Any] | None = None,
     disable_dynamic_risk_scaling: bool = False,
-    risk_manager: Any | None = None,
+    risk_manager: object | None = None,
     enable_fundamental: bool = False,
     enable_sector_features: bool = False,
     enable_sector_weak_moneyflow_features: bool = False,
@@ -354,7 +354,7 @@ def _build_training_env_kwargs(
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
-    fundamental_analyzer: Any | None = None,
+    fundamental_analyzer: object | None = None,
     fundamental_config: dict[str, Any] | None = None,
     reward_mode: str = RL_REWARD_MODE_FORMAL,
     turnover_penalty_coef: float = 0.0,
@@ -366,8 +366,8 @@ def _build_training_env_kwargs(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: dict[str, Any] | None = None,
-    normalize_env_family_id_fn: Callable[[Any], str] | None = None,
-    normalize_reward_mode_fn: Callable[[Any], str] | None = None,
+    normalize_env_family_id_fn: Callable[[object], str] | None = None,
+    normalize_reward_mode_fn: Callable[[object], str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     normalize_env_family_id_fn = normalize_env_family_id_fn or _normalize_env_family_id
     normalize_reward_mode_fn = normalize_reward_mode_fn or _fallback_normalize_reward_mode
@@ -416,7 +416,7 @@ def _build_training_env_factory_config(
     seed: int,
     env_family: str,
     kwargs: dict[str, Any],
-    normalize_env_family_id_fn: Callable[[Any], str] | None = None,
+    normalize_env_family_id_fn: Callable[[object], str] | None = None,
 ) -> dict[str, Any]:
     normalize_env_family_id_fn = normalize_env_family_id_fn or _normalize_env_family_id
     payload = dict(kwargs or {})
@@ -429,11 +429,11 @@ def _build_training_env_factory_config(
 
 def _build_training_env(
     *,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], Any],
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], object],
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
-    **kwargs: Any,
-) -> Any:
+    **kwargs: object,
+) -> object:
     build_training_env_kwargs_fn = build_training_env_kwargs_fn or _build_training_env_kwargs
     build_training_env_factory_config_fn = build_training_env_factory_config_fn or _build_training_env_factory_config
     family, env_kwargs = build_training_env_kwargs_fn(**kwargs)
@@ -449,12 +449,12 @@ def _build_training_env(
 def _build_learning_env(
     *,
     vector_env_config: dict[str, Any] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], Any],
-    build_training_env_fn: Callable[..., Any],
+    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], object],
+    build_training_env_fn: Callable[..., object],
     build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
     build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
-    **kwargs: Any,
-) -> Any:
+    **kwargs: object,
+) -> object:
     cfg = dict(vector_env_config or {})
     enabled = bool(cfg.get("enabled_effective"))
     if not enabled:

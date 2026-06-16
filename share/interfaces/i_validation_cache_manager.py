@@ -72,7 +72,7 @@ class IValidationCacheManager(ABC):
     def cache_validation_result(
         self,
         validation_id: str,
-        result: Any,
+        result: object,
         ttl: int | None = None,
         scope: CacheScope = CacheScope.SESSION,
         tags: list[str] | None = None,

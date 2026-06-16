@@ -7,8 +7,6 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -67,7 +65,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def calculate_single_indicator(
         self,
         data: pd.DataFrame,
-        config: dict[str, Any],
+        config: dict[str, object],
     ) -> pd.DataFrame:
         """计算单个技术指标
 
@@ -110,7 +108,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def calculate_multiple_indicators(
         self,
         data: pd.DataFrame,
-        configs: list[dict[str, Any]],
+        configs: list[dict[str, object]],
     ) -> dict[str, pd.DataFrame]:
         """计算多个技术指标
 
@@ -137,7 +135,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def calculate_batch_indicators(
         self,
         symbols: list[str],
-        configs: list[dict[str, Any]],
+        configs: list[dict[str, object]],
         start_date: str | None = None,
         end_date: str | None = None,
         max_workers: int = 4,
@@ -223,7 +221,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def calculate_indicators(
         self,
         data: pd.DataFrame,
-        indicators: dict[str, dict[str, Any]],
+        indicators: dict[str, dict[str, object]],
     ) -> pd.DataFrame:
         """批量计算多个技术指标
 
@@ -263,7 +261,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         series = self._to_series(data)
         window = int(period) if period and period > 0 else 1
@@ -274,7 +272,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         data: pd.Series | np.ndarray | list[float],
         period: int,
         alpha: float | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         series = self._to_series(data)
         span = int(period) if period and period > 0 else 1
@@ -286,7 +284,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         self,
         data: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         series = self._to_series(data)
         p = int(period) if period and period > 0 else 1
@@ -305,7 +303,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         fast_period: int = 12,
         slow_period: int = 26,
         signal_period: int = 9,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         series = self._to_series(data)
         fast = int(fast_period) if fast_period and fast_period > 0 else 1
@@ -323,7 +321,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         data: pd.Series | np.ndarray | list[float],
         period: int = 20,
         std_dev: float = 2.0,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         series = self._to_series(data)
         p = int(period) if period and period > 0 else 1
@@ -340,7 +338,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         low: pd.Series | np.ndarray | list[float],
         close: pd.Series | np.ndarray | list[float],
         period: int = 14,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.Series | np.ndarray:
         high_s = self._to_series(high)
         low_s = self._to_series(low)
@@ -361,7 +359,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         k_period: int = 9,
         d_period: int = 3,
         j_period: int = 3,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.Series | np.ndarray]:
         high_s = self._to_series(high)
         low_s = self._to_series(low)
@@ -381,10 +379,10 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def calculate_custom_indicator(
         self,
         indicator_name: str,
-        data: dict[str, Any],
-        params: dict[str, Any],
-        **kwargs: Any,
-    ) -> Any:
+        data: dict[str, object],
+        params: dict[str, object],
+        **kwargs: object,
+    ) -> object:
         if not isinstance(data, dict):
             raise ValueError("custom indicator data must be a dict[str, Any]")
         df = pd.DataFrame(data)
@@ -394,11 +392,11 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def batch_calculate(
         self,
         indicators: list[str],
-        data: dict[str, Any],
-        params: dict[str, dict[str, Any]],
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        results: dict[str, Any] = {}
+        data: dict[str, object],
+        params: dict[str, dict[str, object]],
+        **kwargs: object,
+    ) -> dict[str, object]:
+        results: dict[str, object] = {}
         for name in indicators:
             results[name] = self.calculate_custom_indicator(
                 name,
@@ -416,7 +414,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def _calculate_single_symbol(
         self,
         symbol: str,
-        configs: list[dict[str, Any]],
+        configs: list[dict[str, object]],
         start_date: str | None,
         end_date: str | None,
     ) -> dict[str, pd.DataFrame]:
@@ -459,7 +457,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         """
         return list(self.indicator_manager.indicators.keys())
 
-    def get_indicator_info(self, indicator_name: str) -> dict[str, Any]:
+    def get_indicator_info(self, indicator_name: str) -> dict[str, object]:
         """获取指标详细信息
 
         Args:
@@ -483,7 +481,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
             "output_columns": getattr(indicator, "output_columns", []),
         }
 
-    def validate_data(self, data: Any, indicator_type: str = "stock") -> bool:
+    def validate_data(self, data: object, indicator_type: str = "stock") -> bool:
         """验证数据是否适用于指定指标计算（share.interfaces.IIndicatorCalculator 契约）"""
         if data is None:
             return False

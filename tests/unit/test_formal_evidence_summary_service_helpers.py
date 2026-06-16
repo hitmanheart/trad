@@ -1,0 +1,529 @@
+"""
+文件路径：tests/unit/test_formal_evidence_summary_service_helpers.py
+文件名：test_formal_evidence_summary_service_helpers.py
+文件职责：承接 formal_evidence_summary 大型测试输入 payload，减少主测试文件的重复脚手架。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def write_h3_independent_override_runtime_prerequisites(runtime: Path) -> None:
+    write_json(
+        runtime / "tmp" / "style_fit_shadow_report_last.json",
+        {
+            "evidence_mode": "supervised",
+            "summary": {"available_trader_count": 4},
+        },
+    )
+    write_json(
+        runtime / "tmp" / "held_action_score_report_last.json",
+        {
+            "evidence_mode": "supervised_shadow",
+            "formal_use_allowed": False,
+            "summary": {"available_trader_count": 4, "held_action_count": 2},
+        },
+    )
+    write_json(
+        runtime / "tmp" / "held_action_formal_candidate_evidence_last.json",
+        {
+            "evidence_mode": "formal_candidate",
+            "formal_use_allowed": False,
+            "same_direction_assist_stage": "h1_formal_candidate",
+            "h2_readiness_summary": {
+                "current_stage": "h1_formal_candidate",
+                "next_stage": "h2_same_direction_assist",
+                "uniform_contract_required": True,
+                "apply_mode": "auto_when_compare_passed",
+                "eligible_trader_count": 1,
+                "eligible_traders": ["stable"],
+                "blocked_traders": ["trend", "opportunistic", "explorer"],
+            },
+            "h2_candidate_by_trader": {"stable": True},
+            "by_trader": {"stable": {"h2_candidate": True}},
+        },
+    )
+    write_json(
+        runtime / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json",
+        {
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": True,
+        },
+    )
+    write_json(runtime / "trading_plan_offline_eval_last.json", {"results": {}, "by_trader": {"stable": {}}})
+    write_json(runtime / "promotion_evidence_last.json", {"recommendation": {"decision": "no_action"}})
+    write_json(
+        runtime / "profit_path_diagnostics_last.json",
+        {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}},
+    )
+
+
+def write_h3_independent_override_readiness_sources(runtime: Path) -> None:
+    write_json(
+        runtime / "tmp" / "held_action_h3_independent_override_readiness_last.json",
+        {
+            "schema_version": "held_action_h3_independent_override_readiness_v0",
+            "status": "blocked_h3_frozen",
+            "current_stage": "h3_research_readiness",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "global_h3_enable_allowed": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "all_trader_enable_policy": "all_or_none",
+            "summary": {"headline": "H3 frozen", "ready_trader_count": 0, "blocked_trader_count": 4},
+            "global_blockers": ["h3_compare_not_ready"],
+            "forbidden_rl_feedback_surfaces": ["reward", "observation", "training_label", "serving"],
+            "forbidden_override_scope": [
+                "formal_holding_decision",
+                "order_generation",
+                "target_position",
+                "accounting_ledger",
+                "team_gate_formal_weight",
+                "rl_training_label",
+                "rl_reward",
+                "rl_observation",
+                "rl_serving",
+            ],
+            "evidence_refs": {
+                "held_action_shadow_manifest": "runtime_data/held_action_shadow_supervised/demo_manifest.json",
+            },
+            "consumer_boundaries": {
+                "allowed": ["formal_evidence_summary", "trading_plan_brief", "review_case_pack"],
+                "forbidden": ["formal holding decision", "order generation"],
+            },
+            "artifacts": {
+                "last_path": "runtime_data/tmp/held_action_h3_independent_override_readiness_last.json",
+                "history_dir": "runtime_data/tmp/held_action_h3_independent_override_readiness_history",
+            },
+            "rollback_plan": "ignore_h3_readiness_keep_h0_h2_outputs",
+            "shared_feature_cols": ["confidence_0_1", "return_5d"],
+            "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
+            "by_trader": {
+                "stable": {
+                    "h3_candidate": False,
+                    "readiness_status": "blocked",
+                    "sample_count": 10,
+                    "feature_count": 2,
+                    "readiness_block_reasons": ["h3_compare_not_ready"],
+                }
+            },
+        },
+    )
+    write_json(
+        runtime / "tmp" / "held_quality_for_team_gate_shadow_last.json",
+        {
+            "status": "shadow_ready",
+            "current_stage": "h3_team_gate_held_shadow",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "team_gate_shadow_allowed": True,
+            "team_gate_formal_weight_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "summary": {"headline": "shadow only", "usable_trader_count": 1, "blocked_trader_count": 3},
+            "global_blockers": ["team_gate_formal_weight_change_forbidden"],
+            "by_trader": {
+                "stable": {
+                    "held_action_count": 2,
+                    "same_direction_count": 1,
+                    "conflict_count": 1,
+                }
+            },
+        },
+    )
+
+
+def layer1_handoff_common_kwargs(
+    *,
+    style_fit_per_trader: dict[str, Any],
+    priority_rows: list[dict[str, Any]],
+    stock_selection_quality: dict[str, Any] | None = None,
+    stock_selector_factor_matrix: dict[str, Any] | None = None,
+    rl_step_c_effective_scores_system_review: dict[str, Any] | None = None,
+    manual_review_ack: dict[str, Any] | None = None,
+    summary_line: str = "",
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "stock_selection_quality": stock_selection_quality
+        if isinstance(stock_selection_quality, dict)
+        else {
+            "quality_run_id": "selector_quality_demo",
+            "feature_set_version": "stock_selection_features_v6_sector_top3",
+            "label_family_version": "label_v7",
+            "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        },
+        "style_fit_shadow_report": {
+            "style_fit_source_mode": "supervised",
+            "style_fit_shadow_loaded_trader_count": 4,
+            "per_trader": copy.deepcopy(style_fit_per_trader),
+        },
+        "upstream_selection_repair_priority": {
+            "status": "ready",
+            "summary_line": summary_line,
+            "priority_rows": copy.deepcopy(priority_rows),
+        },
+        "responsibility_layer_1_completion": {
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+        },
+    }
+    if isinstance(stock_selector_factor_matrix, dict):
+        payload["stock_selector_factor_matrix"] = copy.deepcopy(stock_selector_factor_matrix)
+    if isinstance(rl_step_c_effective_scores_system_review, dict):
+        payload["rl_step_c_effective_scores_system_review"] = copy.deepcopy(
+            rl_step_c_effective_scores_system_review
+        )
+    if isinstance(manual_review_ack, dict):
+        payload["manual_review_ack"] = copy.deepcopy(manual_review_ack)
+    return payload
+
+
+def responsibility_layers_completion_overview_kwargs() -> dict[str, Any]:
+    return {
+        "responsibility_layer_1_completion": {
+            "status": "complete_readonly_selector_responsibility_strict_money_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "rl_io_migration_audit": {
+                "status": "field_level_review_ready_no_additional_deletion",
+                "field_closure_review": {
+                    "status": "layer_1_no_additional_runtime_input_removal_now",
+                    "candidate_inputs_for_removal": [],
+                },
+            },
+            "blockers": [],
+        },
+        "responsibility_layer_2_completion": {
+            "status": "complete_h0_to_h2_readonly_assist_h3_frozen",
+            "apply_path": "bounded_responsibility_transfer",
+            "rl_io_migration_audit": {
+                "status": "field_level_review_ready_h2_assist_only_h3_frozen",
+                "held_mainline_io_boundary_review": {
+                    "status": "h2_assist_only_rl_held_mainline_outputs_retained",
+                },
+            },
+            "blockers": [],
+        },
+        "responsibility_layer_3_completion": {
+            "status": "complete_readonly_posterior_confidence_strict_enforce_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "posterior_step_c_review_ready": True,
+            "formal_position_sizing_enforce_allowed": False,
+            "ready_for_governed_enforce": False,
+            "rl_io_migration_audit": {
+                "status": "field_level_review_required_after_responsibility_handoff",
+                "rule": "responsibility_handoff_does_not_imply_immediate_field_deletion",
+                "posterior_feedback_guard_review": {
+                    "status": "posterior_outputs_downstream_only_no_rl_runtime_input_reduction",
+                    "candidate_inputs_for_removal": [],
+                },
+            },
+            "blockers": [],
+        },
+        "responsibility_layer_4_completion": {
+            "status": "complete_readonly_team_coordination_strict_apply_split",
+            "apply_path": "bounded_responsibility_transfer",
+            "rl_io_migration_audit": {
+                "status": "field_level_review_ready_team_gate_downstream_only",
+            },
+            "blockers": [],
+        },
+        "responsibility_layer_5_completion": {
+            "status": "complete_rl_retention_boundary_readonly",
+            "apply_path": "bounded_responsibility_transfer",
+            "blockers": [],
+            "rl_output_default_responsibility_contract": {
+                "status": "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion",
+                "retained_rl_outputs": ["trader_intended_target_position", "urgency"],
+                "retained_rl_output_boundary_review": {
+                    "status": "current_phase_all_retained_no_mainline_downgrade",
+                    "current_degradable_outputs": [],
+                    "held_mainline_io_boundary_review": {
+                        "status": "rl_retains_held_mainline_until_h3_or_current_behavior_source_formal_handoff",
+                        "consumer_audit": {
+                            "status": "completed_minimal_static_audit_keep_fields",
+                            "field_rename_or_deletion_allowed_now": False,
+                        },
+                        "current_rl_owned_held_action_family": [
+                            "held_keep",
+                            "held_reduce",
+                            "held_exit",
+                            "held_add",
+                        ],
+                        "compat_signal_fields_not_final_decision": [
+                            "target_position",
+                            "action_hint",
+                            "seat_action_mode",
+                        ],
+                        "current_output_stop_or_rename_allowed": False,
+                    },
+                },
+                "future_degradable_outputs": [],
+                "downgraded_outputs_fields_retained": [
+                    {
+                        "field": "confidence",
+                        "current_status": "default_strength_explanation_responsibility_downgraded_keep_field",
+                    },
+                ],
+                "stable_signal_outputs_keep_for_now": ["target_position", "action_hint"],
+                "downstream_owned_outputs_not_rl_default": ["orders", "positions"],
+                "remaining_rl_burden_gap_summary": {
+                    "status": "partial_reduction_landed_mainline_burden_reduction_not_complete",
+                    "landed_reductions": [
+                        "selection_scores_raw_runtime_input_removed_signal_trace_preserved",
+                        "effective_scores_rank_based_strength_wiring_landed_not_deletion",
+                    ],
+                    "future_degradable_candidates": [],
+                    "downgraded_responsibilities_fields_retained": ["confidence"],
+                    "long_term_retained_responsibilities": ["trader_intended_target_position"],
+                    "frozen_or_not_degradable_now": ["effective_scores", "ranked_symbols"],
+                    "rl_mainline_burden_reduction_complete": False,
+                },
+                "strength_explanation_downgrade_review": {
+                    "status": "default_strength_explanation_responsibility_downgraded_fields_retained",
+                    "allowed_changes": ["confidence"],
+                    "forbidden_changes": ["target_position"],
+                },
+                "serving_default_inputs_review": {
+                    "status": "current_phase_input_slimming_audited_no_serving_default_change",
+                    "already_slimmed_runtime_inputs": [
+                        {"field": "selection_scores_raw"},
+                        {"field": "portfolio_context", "allowed_runtime_keys": ["seat_state_snapshot"]},
+                    ],
+                    "still_retained_or_frozen_inputs": [
+                        {"field": "effective_scores", "deletion_allowed": False},
+                        {"field": "ranked_symbols", "deletion_allowed": False},
+                    ],
+                    "not_candidates_for_this_review": [
+                        "reward",
+                        "observation",
+                        "action_space",
+                        "training_label",
+                    ],
+                    "candidate_inputs_for_removal": [],
+                    "formal_serving_default_change_allowed": False,
+                    "orders_positions_or_target_position_change_allowed": False,
+                    "must_not_read_as": ["effective_scores_can_be_deleted"],
+                },
+                "current_allowed_reduction": "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring",
+                "output_reduction_allowed": False,
+                "default_responsibility_expansion_allowed": False,
+                "must_not_read_as": [
+                    "rl_output_reduction_done",
+                    "target_position_or_action_hint_can_change",
+                ],
+            },
+        },
+        "held_action_h3_stage_completion": {
+            "status": "complete_h3_responsibility_handoff_checklist_formal_apply_still_frozen",
+            "formal_apply_allowed": False,
+            "global_h3_enable_allowed": False,
+            "team_gate_formal_weight_allowed": False,
+            "rl_mainline_feedback_allowed": False,
+            "h3_formal_owner_handoff": {
+                "status": "applied_no_behavior_delta",
+                "held_main_decision_owner": "h3_independent_override",
+                "formal_behavior_delta_allowed": False,
+                "behavior_changed": False,
+                "manual_recovery_policy": "user_manual_project_backup_restore",
+            },
+        },
+        "rl_step_c_system_reviews": {
+            "selection_scores_raw": {
+                "field": "selection_scores_raw",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "ready_for_zero_behavior_cleanup",
+                "system_review_status": "passed_zero_behavior",
+                "ready_for_formal_deletion": True,
+                "formal_behavior_apply_allowed": False,
+            },
+            "effective_scores": {
+                "field": "effective_scores",
+                "apply_path": "bounded_responsibility_transfer",
+                "apply_path_status": "ready_for_bounded_transfer_review",
+                "system_review_status": "blocked",
+                "ready_for_formal_deletion": False,
+                "formal_behavior_apply_allowed": False,
+            },
+            "ranked_symbols": {
+                "field": "ranked_symbols",
+                "apply_path": "readonly_or_zero_behavior",
+                "apply_path_status": "blocked_by_contract_sequence",
+                "system_review_status": "blocked",
+                "ready_for_formal_deletion": False,
+                "formal_behavior_apply_allowed": False,
+                "ranked_symbols_blocking_review": {
+                    "status": "formal_owner_handoff_applied_keep_field_for_trace",
+                    "deletion_allowed": False,
+                    "readonly_precondition_recheck": {
+                        "status": "checked",
+                        "effective_scores_closure_visible": True,
+                        "precondition_recheck_result": "closed_not_deletion_owner_handoff_applied_keep_field",
+                        "ranked_symbols_status_after_recheck": (
+                            "formal_owner_handoff_applied_keep_field_for_trace"
+                        ),
+                        "effective_scores_review_closure": {
+                            "status": "closed_not_deletion",
+                            "manual_review_acknowledged": True,
+                            "required_ack_meaning": (
+                                "effective_scores_bounded_transfer_review_closed_not_deletion"
+                            ),
+                        },
+                    },
+                    "deletion_allowed_after_precondition_recheck": False,
+                    "bounded_transfer_review_allowed_after_precondition_recheck": True,
+                    "formal_behavior_apply_allowed_after_precondition_recheck": False,
+                },
+            },
+        },
+    }
+
+
+def h3_stage_completion_kwargs(*, checklist_closed: bool) -> dict[str, Any]:
+    checklist: dict[str, Any]
+    blockers: list[str]
+    if checklist_closed:
+        checklist = {
+            "status": "complete_h3_responsibility_handoff_checklist_formal_apply_still_frozen",
+            "all_required_items_closed": True,
+            "closed_item_count": 5,
+            "open_items": [],
+            "formal_apply_allowed_after_checklist": False,
+        }
+        blockers = ["formal_h3_disabled_by_contract"]
+    else:
+        checklist = {
+            "formal_apply_allowed_after_checklist": False,
+        }
+        blockers = ["formal_h3_disabled_by_contract", "h3_compare_not_ready"]
+
+    return {
+        "responsibility_layer_2_completion": {
+            "status": "complete_h0_to_h2_readonly_assist_h3_frozen",
+        },
+        "held_action_h3_independent_override_readiness": {
+            "status": "blocked_h3_frozen",
+            "current_stage": "h3_research_readiness",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "global_h3_enable_allowed": False,
+            "formal_apply_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "all_trader_enable_policy": "all_or_none",
+            "ready_trader_count": 0,
+            "blocked_trader_count": 4,
+            "shared_feature_count": 3,
+            "feature_scope_mode": "shared_held_factors_plus_trader_specific_features",
+            "global_blockers": blockers,
+            "responsibility_handoff_admission_review": {
+                "status": "ready_for_responsibility_handoff_contract_review_not_formal_apply",
+                "formal_apply_allowed": False,
+                "formal_apply_precheck_minimal_checklist": checklist,
+            },
+        },
+        "held_quality_for_team_gate_shadow": {
+            "status": "shadow_ready",
+            "current_stage": "h3_team_gate_held_shadow",
+            "apply_path": "capital_behavior_change",
+            "rl_feedback_policy": "forbid_direct_feedback_except_auxiliary_context_experiment",
+            "default_rl_feedback_allowed": False,
+            "team_gate_shadow_allowed": True,
+            "team_gate_formal_weight_allowed": False,
+            "behavior_changed": False,
+            "formal_holding_decision_override": False,
+            "usable_trader_count": 2,
+            "blocked_trader_count": 2,
+        },
+    }
+
+
+def h2_gate_summary_kwargs(
+    *,
+    eligible_traders: list[str],
+    blocked_traders: list[str],
+    promotion_evidence: dict[str, Any] | None = None,
+    profit_path: dict[str, Any] | None = None,
+    compare: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "held_action_formal_candidate_evidence": {
+            "current_stage": "h1_formal_candidate",
+            "eligible_traders": copy.deepcopy(eligible_traders),
+            "blocked_traders": copy.deepcopy(blocked_traders),
+            "uniform_contract_required": True,
+            "apply_mode": "auto_when_compare_passed",
+            "by_trader": {
+                trader: {"h2_candidate": True} for trader in eligible_traders
+            }
+            | {trader: {"h2_candidate": False} for trader in blocked_traders},
+        },
+        "offline_eval": {"by_trader": {"stable": {"status": "ready"}}},
+        "promotion_evidence": (
+            copy.deepcopy(promotion_evidence)
+            if isinstance(promotion_evidence, dict)
+            else {"recommendation": {"decision": "no_action", "reason": ""}}
+        ),
+        "profit_path": (
+            copy.deepcopy(profit_path)
+            if isinstance(profit_path, dict)
+            else {"results": {"loss_layer_summary": {"dominant_loss_layers": []}}}
+        ),
+        "held_action_same_direction_assist_apply_candidate_compare": (
+            copy.deepcopy(compare)
+            if isinstance(compare, dict)
+            else {
+                "system_review_status": "passed",
+                "formal_apply_candidate_allowed": True,
+            }
+        ),
+    }
+    return payload
+
+
+def h2_apply_request_kwargs(
+    *,
+    assist_current_stage: str,
+    eligible_traders: list[str],
+    blocked_traders: list[str],
+    gate_status: str,
+    gate_reason: str,
+    gate_formal_apply_candidate_allowed: bool,
+    compare_formal_apply_candidate_allowed: bool,
+    compare_blocking_reason: str,
+    compare_soft_warnings: list[str],
+) -> dict[str, Any]:
+    return {
+        "held_action_same_direction_assist": {
+            "current_stage": assist_current_stage,
+            "eligible_traders": copy.deepcopy(eligible_traders),
+            "blocked_traders": copy.deepcopy(blocked_traders),
+        },
+        "held_action_same_direction_assist_gate": {
+            "status": gate_status,
+            "current_stage": "h1_formal_candidate",
+            "next_stage": "h2_same_direction_assist",
+            "reason": gate_reason,
+            "formal_apply_candidate_allowed": gate_formal_apply_candidate_allowed,
+            "eligible_traders": copy.deepcopy(eligible_traders),
+            "blocked_traders": copy.deepcopy(blocked_traders),
+        },
+        "held_action_same_direction_assist_apply_candidate_compare": {
+            "system_review_status": "passed",
+            "formal_apply_candidate_allowed": compare_formal_apply_candidate_allowed,
+            "blocking_reason": compare_blocking_reason,
+            "soft_warnings": copy.deepcopy(compare_soft_warnings),
+        },
+    }

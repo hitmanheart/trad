@@ -24,7 +24,8 @@ import json
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+JsonDict = dict[str, object]
+JsonDictMap = dict[str, JsonDict]
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "tmp/rl_learning_fields_shadow_report_last.json"
@@ -38,7 +39,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -51,7 +52,7 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -63,13 +64,13 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
-def _manifest_sort_key(manifest: dict[str, Any]) -> str:
+def _manifest_sort_key(manifest: JsonDict) -> str:
     as_of = str(manifest.get("as_of_date") or "").strip()
     finished = str(manifest.get("finished_at_utc") or "").strip()
     return f"{as_of}|{finished}"
 
 
-def _manifest_run_mode(manifest: dict[str, Any]) -> str:
+def _manifest_run_mode(manifest: JsonDict) -> str:
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     homo = meta.get("homogeneity_report") if isinstance(meta.get("homogeneity_report"), dict) else {}
     for value in (
@@ -83,7 +84,7 @@ def _manifest_run_mode(manifest: dict[str, Any]) -> str:
     return ""
 
 
-def _shadow_artifact_path(manifest_path: Path, manifest: dict[str, Any]) -> Path | None:
+def _shadow_artifact_path(manifest_path: Path, manifest: JsonDict) -> Path | None:
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     hint = str(meta.get("learned_fields_artifact_path") or "").strip() if isinstance(meta, dict) else ""
     p = Path(hint) if hint else (manifest_path.parent / "learning_fields_shadow.json")
@@ -102,7 +103,7 @@ def _shadow_artifact_path(manifest_path: Path, manifest: dict[str, Any]) -> Path
     return p if p.exists() else None
 
 
-def _selection_signature(selection: dict[str, Any]) -> dict[str, Any]:
+def _selection_signature(selection: JsonDict) -> JsonDict:
     sel = selection if isinstance(selection, dict) else {}
     candidate_path = str(sel.get("candidate_snapshot_path") or "").strip()
     return {
@@ -117,7 +118,7 @@ def _selection_signature(selection: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _design_signature(manifest: dict[str, Any]) -> dict[str, Any]:
+def _design_signature(manifest: JsonDict) -> JsonDict:
     meta = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
     sector_features = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
     coverage = sector_features.get("coverage") if isinstance(sector_features.get("coverage"), dict) else {}
@@ -139,7 +140,7 @@ def _design_signature(manifest: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_fundamental_runtime_summary(run: dict[str, Any]) -> str:
+def _build_fundamental_runtime_summary(run: JsonDict) -> str:
     design = run.get("design_signature") if isinstance(run.get("design_signature"), dict) else {}
     req = bool(design.get("fundamental_enabled_requested"))
     eff = bool(design.get("fundamental_enabled_effective"))
@@ -155,11 +156,11 @@ def _build_fundamental_runtime_summary(run: dict[str, Any]) -> str:
     )
 
 
-def _same_keys(a: dict[str, Any], b: dict[str, Any], keys: list[str]) -> bool:
+def _same_keys(a: JsonDict, b: JsonDict, keys: list[str]) -> bool:
     return all(a.get(k) == b.get(k) for k in keys)
 
 
-def _zero_diff_context_flags(compare: dict[str, Any]) -> list[str]:
+def _zero_diff_context_flags(compare: JsonDict) -> list[str]:
     if int(compare.get("action_changed_count") or 0) != 0:
         return []
     flags: list[str] = []
@@ -174,7 +175,7 @@ def _zero_diff_context_flags(compare: dict[str, Any]) -> list[str]:
     return flags
 
 
-def _eval_action_profile(manifest: dict[str, Any]) -> dict[str, Any]:
+def _eval_action_profile(manifest: JsonDict) -> JsonDict:
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     evalm = metrics.get("eval") if isinstance(metrics.get("eval"), dict) else {}
     ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
@@ -223,7 +224,7 @@ def _eval_action_profile(manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 
-def _warm_start_profile(manifest: dict[str, Any]) -> dict[str, Any]:
+def _warm_start_profile(manifest: JsonDict) -> JsonDict:
     warm = manifest.get("warm_start") if isinstance(manifest.get("warm_start"), dict) else {}
     imitation = warm.get("imitation_metrics") if isinstance(warm.get("imitation_metrics"), dict) else {}
     return {
@@ -245,8 +246,8 @@ def _warm_start_profile(manifest: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _symbol_rows(shadow_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _symbol_rows(shadow_obj: JsonDict) -> JsonDictMap:
+    out: JsonDictMap = {}
     syms = shadow_obj.get("symbols") if isinstance(shadow_obj.get("symbols"), dict) else {}
     for sym, row in syms.items():
         if not isinstance(row, dict):
@@ -262,7 +263,7 @@ def _symbol_rows(shadow_obj: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _summarize_shadow_run(run: dict[str, Any]) -> dict[str, Any]:
+def _summarize_shadow_run(run: JsonDict) -> JsonDict:
     rows = run.get("rows") if isinstance(run.get("rows"), dict) else {}
     items = list(rows.items())
     action_mix = Counter(str(v.get("action_name") or "") for _, v in items)
@@ -314,7 +315,7 @@ def _summarize_shadow_run(run: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _try_float(v: Any) -> float | None:
+def _try_float(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -323,7 +324,7 @@ def _try_float(v: Any) -> float | None:
         return None
 
 
-def _humanize_feature_set_id(feature_set_id: Any) -> str:
+def _humanize_feature_set_id(feature_set_id: object) -> str:
     raw = str(feature_set_id or "").strip()
     if not raw:
         return ""
@@ -351,13 +352,13 @@ def _humanize_feature_set_id(feature_set_id: Any) -> str:
 
 def _build_observation_summary(
     *,
-    observation_schema_version: Any,
-    feature_set_id: Any,
-    latest_complete_trade_date: Any,
-    latest_date_based_complete_trade_date: Any = None,
-    observation_latest_complete_trade_date_resolution_status: Any = None,
-    observation_cyq_suspend_exempt_symbol_count: Any = None,
-    observation_cyq_suspend_exempt_symbols_sample: Any = None,
+    observation_schema_version: object,
+    feature_set_id: object,
+    latest_complete_trade_date: object,
+    latest_date_based_complete_trade_date: object = None,
+    observation_latest_complete_trade_date_resolution_status: object = None,
+    observation_cyq_suspend_exempt_symbol_count: object = None,
+    observation_cyq_suspend_exempt_symbols_sample: object = None,
 ) -> str:
     schema = str(observation_schema_version or "").strip()
     feature_set = str(feature_set_id or "").strip()
@@ -395,12 +396,12 @@ def _build_observation_summary(
     return summary
 
 
-def _append_note(base_note: Any, extra_note: Any) -> str:
+def _append_note(base_note: object, extra_note: object) -> str:
     parts = [str(x).strip() for x in [base_note, extra_note] if str(x).strip()]
     return "；".join(parts)
 
 
-def _build_bucket_action_usage_note(bucket_usage: dict[str, Any] | None) -> str:
+def _build_bucket_action_usage_note(bucket_usage: JsonDict | None) -> str:
     raw = bucket_usage if isinstance(bucket_usage, dict) else {}
     configured_bucket_count = int(raw.get("configured_bucket_count") or 0)
     distinct_bucket_count = int(raw.get("distinct_bucket_count") or 0)
@@ -431,7 +432,7 @@ def _build_bucket_action_usage_note(bucket_usage: dict[str, Any] | None) -> str:
     )
 
 
-def _build_action_space_note(action_space_summary: dict[str, Any] | None) -> str:
+def _build_action_space_note(action_space_summary: JsonDict | None) -> str:
     raw = action_space_summary if isinstance(action_space_summary, dict) else {}
     summary_line = str(raw.get("summary_line") or "").strip()
     if summary_line:
@@ -444,7 +445,7 @@ def _build_action_space_note(action_space_summary: dict[str, Any] | None) -> str
     return ""
 
 
-def _build_risk_response_note(risk_response: dict[str, Any] | None) -> str:
+def _build_risk_response_note(risk_response: JsonDict | None) -> str:
     raw = risk_response if isinstance(risk_response, dict) else {}
     by_signal = raw.get("by_signal") if isinstance(raw.get("by_signal"), dict) else {}
     rows: list[str] = []
@@ -467,7 +468,7 @@ def _build_risk_response_note(risk_response: dict[str, Any] | None) -> str:
     return "；".join(rows)
 
 
-def _build_buy_execution_note(buy_execution: dict[str, Any] | None) -> str:
+def _build_buy_execution_note(buy_execution: JsonDict | None) -> str:
     raw = buy_execution if isinstance(buy_execution, dict) else {}
     request_count = _try_float(raw.get("buy_request_count_mean"))
     trade_count = _try_float(raw.get("buy_trade_count_mean"))
@@ -490,7 +491,7 @@ def _build_buy_execution_note(buy_execution: dict[str, Any] | None) -> str:
     return "｜".join(bits)
 
 
-def _build_cash_reserve_note(cash_reserve: dict[str, Any] | None) -> str:
+def _build_cash_reserve_note(cash_reserve: JsonDict | None) -> str:
     raw = cash_reserve if isinstance(cash_reserve, dict) else {}
     cash_reserve_ratio = _try_float(raw.get("cash_reserve_ratio_mean"))
     reserved_cash_target = _try_float(raw.get("reserved_cash_target_mean"))
@@ -510,7 +511,7 @@ def _build_cash_reserve_note(cash_reserve: dict[str, Any] | None) -> str:
     return "｜".join(bits)
 
 
-def _build_sell_execution_note(sell_execution: dict[str, Any] | None) -> str:
+def _build_sell_execution_note(sell_execution: JsonDict | None) -> str:
     raw = sell_execution if isinstance(sell_execution, dict) else {}
     trade_count = _try_float(raw.get("sell_trade_count_mean"))
     stop_loss_count = _try_float(raw.get("sell_stop_loss_count_mean"))
@@ -534,7 +535,7 @@ def _build_sell_execution_note(sell_execution: dict[str, Any] | None) -> str:
     return "｜".join(bits)
 
 
-def _build_overall_observation_note(summary_by_trader: dict[str, Any]) -> str:
+def _build_overall_observation_note(summary_by_trader: JsonDict) -> str:
     observations: list[str] = []
     for node in (summary_by_trader or {}).values():
         if not isinstance(node, dict):
@@ -552,7 +553,7 @@ def _build_overall_observation_note(summary_by_trader: dict[str, Any]) -> str:
 
 
 
-def _cross_seed_check_status(compare: dict[str, Any]) -> str:
+def _cross_seed_check_status(compare: JsonDict) -> str:
     if not isinstance(compare, dict):
         return "insufficient_history"
     if str(compare.get("status") or "") != "ok":
@@ -563,7 +564,7 @@ def _cross_seed_check_status(compare: dict[str, Any]) -> str:
 
 
 
-def _build_trader_business_readout(stage: str, claim_boundary: str) -> dict[str, Any]:
+def _build_trader_business_readout(stage: str, claim_boundary: str) -> JsonDict:
     if stage == "no_ready_shadow_run":
         return {
             "facts_only": True,
@@ -601,7 +602,7 @@ def _build_trader_business_readout(stage: str, claim_boundary: str) -> dict[str,
 
 
 
-def _build_overall_business_readout(*, traders_total: int, ready_count: int, sell_path_count: int) -> dict[str, Any]:
+def _build_overall_business_readout(*, traders_total: int, ready_count: int, sell_path_count: int) -> JsonDict:
     if traders_total <= 0:
         return {
             "facts_only": True,
@@ -639,7 +640,7 @@ def _build_overall_business_readout(*, traders_total: int, ready_count: int, sel
 
 
 
-def _business_acceptance_summary_for_trader(node: dict[str, Any]) -> dict[str, Any]:
+def _business_acceptance_summary_for_trader(node: JsonDict) -> JsonDict:
     latest = node.get("latest") if isinstance(node.get("latest"), dict) else {}
     cross_seed = node.get("stability_vs_previous_distinct_seed") if isinstance(node.get("stability_vs_previous_distinct_seed"), dict) else {}
     reasons: list[str] = []
@@ -799,8 +800,8 @@ def _business_acceptance_summary_for_trader(node: dict[str, Any]) -> dict[str, A
 
 
 
-def _business_acceptance_summary_report(summary_by_trader: dict[str, Any]) -> dict[str, Any]:
-    by_trader: dict[str, Any] = {}
+def _business_acceptance_summary_report(summary_by_trader: JsonDict) -> JsonDict:
+    by_trader: JsonDict = {}
     traders_total = 0
     ready_count = 0
     sell_path_count = 0
@@ -909,7 +910,7 @@ def _business_acceptance_summary_report(summary_by_trader: dict[str, Any]) -> di
     return out
 
 
-def _previous_distinct_as_of(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _previous_distinct_as_of(runs: list[JsonDict]) -> JsonDict | None:
     if not runs:
         return None
     latest_as_of = str((runs[0] or {}).get("as_of_date") or "").strip()
@@ -919,7 +920,7 @@ def _previous_distinct_as_of(runs: list[dict[str, Any]]) -> dict[str, Any] | Non
     return None
 
 
-def _previous_distinct_seed(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _previous_distinct_seed(runs: list[JsonDict]) -> JsonDict | None:
     if not runs:
         return None
     latest_seed = (runs[0] or {}).get("seed")
@@ -929,7 +930,7 @@ def _previous_distinct_seed(runs: list[dict[str, Any]]) -> dict[str, Any] | None
     return None
 
 
-def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str, Any]:
+def _compare_runs(latest: JsonDict, previous: JsonDict) -> JsonDict:
     rows_a = latest.get("rows") if isinstance(latest.get("rows"), dict) else {}
     rows_b = previous.get("rows") if isinstance(previous.get("rows"), dict) else {}
     syms_a = set(rows_a.keys())
@@ -997,8 +998,8 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
     abs_urgency = []
     action_changed = 0
     transition_mix = Counter()
-    top_target_candidates: list[dict[str, Any]] = []
-    top_urgency_candidates: list[dict[str, Any]] = []
+    top_target_candidates: list[JsonDict] = []
+    top_urgency_candidates: list[JsonDict] = []
     for sym in overlap:
         a = rows_a[sym]
         b = rows_b[sym]
@@ -1048,7 +1049,7 @@ def _compare_runs(latest: dict[str, Any], previous: dict[str, Any]) -> dict[str,
     return out
 
 
-def _compare_traders(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+def _compare_traders(a: JsonDict, b: JsonDict) -> JsonDict:
     rows_a = a.get("rows") if isinstance(a.get("rows"), dict) else {}
     rows_b = b.get("rows") if isinstance(b.get("rows"), dict) else {}
     overlap = sorted(set(rows_a.keys()) & set(rows_b.keys()))
@@ -1084,7 +1085,7 @@ def _compare_traders(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _blocked_run_summary(manifest_path: Path, manifest: dict[str, Any], run_mode: str) -> dict[str, Any]:
+def _blocked_run_summary(manifest_path: Path, manifest: JsonDict, run_mode: str) -> JsonDict:
     metrics = manifest.get("metrics") if isinstance(manifest.get("metrics"), dict) else {}
     quality_gate = metrics.get("quality_gate") if isinstance(metrics.get("quality_gate"), dict) else {}
     evidence_gate = metrics.get("evidence_gate") if isinstance(metrics.get("evidence_gate"), dict) else {}
@@ -1118,8 +1119,8 @@ def _collect_blocked_runs(
     trader_type: str,
     max_runs: int,
     allowed_run_modes: set[str] | None,
-) -> list[dict[str, Any]]:
-    runs: list[dict[str, Any]] = []
+) -> list[JsonDict]:
+    runs: list[JsonDict] = []
     for manifest_path in training_runs_root.glob('*/manifest.json'):
         manifest = _read_json(manifest_path)
         if not isinstance(manifest, dict):
@@ -1146,8 +1147,8 @@ def _collect_ready_runs(
     trader_type: str,
     max_runs: int,
     allowed_run_modes: set[str] | None,
-) -> list[dict[str, Any]]:
-    runs: list[dict[str, Any]] = []
+) -> list[JsonDict]:
+    runs: list[JsonDict] = []
     for manifest_path in training_runs_root.glob('*/manifest.json'):
         manifest = _read_json(manifest_path)
         if not isinstance(manifest, dict):
@@ -1215,9 +1216,9 @@ def build_shadow_report(
     trader_types: list[str],
     max_runs_per_trader: int,
     allowed_run_modes: list[str] | None = None,
-) -> dict[str, Any]:
-    summary_by_trader: dict[str, Any] = {}
-    latest_runs: list[dict[str, Any]] = []
+) -> JsonDict:
+    summary_by_trader: JsonDict = {}
+    latest_runs: list[JsonDict] = []
     effective_allowed_run_modes = allowed_run_modes if allowed_run_modes is not None else ["formal"]
     allowed_mode_set = {str(x).strip().lower() for x in effective_allowed_run_modes if str(x).strip()} or None
     for tt in trader_types:
@@ -1270,7 +1271,7 @@ def build_shadow_report(
         if isinstance(latest, dict):
             latest_runs.append(latest)
 
-    cross_trader: dict[str, Any] = {}
+    cross_trader: JsonDict = {}
     for i in range(len(latest_runs)):
         for j in range(i + 1, len(latest_runs)):
             a = latest_runs[i]
@@ -1294,7 +1295,7 @@ def build_shadow_report(
     }
 
 
-def _print_summary(report: dict[str, Any]) -> None:
+def _print_summary(report: JsonDict) -> None:
     sbt = report.get('summary_by_trader') if isinstance(report.get('summary_by_trader'), dict) else {}
     print(f"generated_at={report.get('generated_at_utc')}")
     for tt, node in sbt.items():

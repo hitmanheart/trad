@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from typing import Any
 
 try:
     import pandera.pandas as pa
@@ -19,18 +18,18 @@ except ModuleNotFoundError:  # pragma: no cover - 依赖接入前允许模块存
     pa = None
 
 
-def _is_yyyymmdd_series(series: Any) -> Any:
+def _is_yyyymmdd_series(series: object) -> object:
     as_str = series.astype(str)
     return as_str.str.fullmatch(r"\d{8}")
 
 
-def _is_iso_date_series(series: Any) -> Any:
+def _is_iso_date_series(series: object) -> object:
     as_str = series.astype(str)
     return as_str.str.fullmatch(r"\d{4}-\d{2}-\d{2}")
 
 
-def _is_probability_distribution_json_series(series: Any) -> Any:
-    def _check(value: Any) -> bool:
+def _is_probability_distribution_json_series(series: object) -> object:
+    def _check(value: object) -> bool:
         if value is None:
             return False
         raw = str(value).strip()
@@ -56,7 +55,7 @@ def _is_probability_distribution_json_series(series: Any) -> Any:
     return series.apply(_check)
 
 
-def _build_stock_ohlcv_schema() -> Any:
+def _build_stock_ohlcv_schema() -> object:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -77,7 +76,7 @@ def _build_stock_ohlcv_schema() -> Any:
     )
 
 
-def _build_fina_indicator_pit_schema() -> Any:
+def _build_fina_indicator_pit_schema() -> object:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -96,7 +95,7 @@ def _build_fina_indicator_pit_schema() -> Any:
     )
 
 
-def _build_market_env_daily_facts_schema() -> Any:
+def _build_market_env_daily_facts_schema() -> object:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -134,10 +133,10 @@ def _build_market_env_daily_facts_schema() -> Any:
     )
 
 
-def build_stock_selection_feature_matrix_schema(feature_columns: Iterable[str]) -> Any | None:
+def build_stock_selection_feature_matrix_schema(feature_columns: Iterable[str]) -> object | None:
     if pa is None:
         return None
-    columns: dict[str, Any] = {}
+    columns: dict[str, object] = {}
     for name in feature_columns:
         key = str(name).strip()
         if not key:
@@ -152,7 +151,7 @@ def build_stock_selection_feature_matrix_schema(feature_columns: Iterable[str]) 
     )
 
 
-def _build_stock_selection_quality_regime_slice_rows_schema() -> Any | None:
+def _build_stock_selection_quality_regime_slice_rows_schema() -> object | None:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -180,7 +179,7 @@ def _build_stock_selection_quality_regime_slice_rows_schema() -> Any | None:
     )
 
 
-def _build_stock_selection_quality_weekly_rollup_rows_schema() -> Any | None:
+def _build_stock_selection_quality_weekly_rollup_rows_schema() -> object | None:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -217,7 +216,7 @@ def _build_stock_selection_quality_weekly_rollup_rows_schema() -> Any | None:
     )
 
 
-def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> Any | None:
+def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> object | None:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -245,7 +244,7 @@ def _build_stock_selection_quality_weekly_rollup_window_summaries_schema() -> An
     )
 
 
-def _build_trading_plan_offline_eval_result_rows_schema() -> Any | None:
+def _build_trading_plan_offline_eval_result_rows_schema() -> object | None:
     if pa is None:
         return None
     return pa.DataFrameSchema(
@@ -276,7 +275,7 @@ def _build_trading_plan_offline_eval_result_rows_schema() -> Any | None:
     )
 
 
-_CONTRACT_BUILDERS: dict[str, Any] = {
+_CONTRACT_BUILDERS: dict[str, object] = {
     "stock_ohlcv": _build_stock_ohlcv_schema,
     "fina_indicator_pit": _build_fina_indicator_pit_schema,
     "market_env_daily_facts": _build_market_env_daily_facts_schema,
@@ -295,7 +294,7 @@ def get_pandera_contract_names() -> tuple[str, ...]:
     return tuple(sorted(_CONTRACT_BUILDERS.keys()))
 
 
-def get_pandera_schema(contract_name: str) -> Any | None:
+def get_pandera_schema(contract_name: str) -> object | None:
     builder = _CONTRACT_BUILDERS.get(str(contract_name).strip())
     if builder is None:
         return None

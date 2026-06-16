@@ -6,7 +6,6 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
 
 
 class IDataManager(ABC):
@@ -27,7 +26,7 @@ class IDataManager(ABC):
         end_date: str | datetime,
         frequency: str = "daily",
         **kwargs,
-    ) -> Any | None:
+    ) -> object | None:
         """获取股票数据
 
         Args:
@@ -48,8 +47,8 @@ class IDataManager(ABC):
         symbol: str | None = None,
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
-        **kwargs: Any,
-    ) -> Any | None:
+        **kwargs: object,
+    ) -> object | None:
         """通用数据获取接口（迁移期兼容）
 
         说明：
@@ -72,8 +71,8 @@ class IDataManager(ABC):
         self,
         data_type: str,
         symbol: str,
-        data: Any,
-        **kwargs: Any,
+        data: object,
+        **kwargs: object,
     ) -> bool:
         """通用数据保存接口（迁移期兼容）
 
@@ -98,7 +97,7 @@ class IDataManager(ABC):
         symbol: str,
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> bool:
         """通用数据删除接口（迁移期兼容）
 
@@ -122,8 +121,8 @@ class IDataManager(ABC):
         self,
         data_type: str,
         symbol: str,
-        data: Any | None = None,
-        **kwargs: Any,
+        data: object | None = None,
+        **kwargs: object,
     ) -> bool:
         """通用数据更新接口（迁移期兼容）
 
@@ -133,24 +132,29 @@ class IDataManager(ABC):
         """
         raise NotImplementedError
 
-    def get_metadata(self, data_type: str, symbol: str, **kwargs: Any) -> dict[str, Any]:
+    def get_metadata(self, data_type: str, symbol: str, **kwargs: object) -> dict[str, object]:
         """获取数据元数据（迁移期兼容）。"""
         # 默认行为与 get_data_info 语义一致（实现方可覆盖）
         return self.get_data_info(data_type=data_type, symbol=symbol, **kwargs)
 
-    def update_metadata(self, data_type: str, symbol: str, **kwargs: Any) -> bool:
+    def update_metadata(self, data_type: str, symbol: str, **kwargs: object) -> bool:
         """更新数据元数据（迁移期兼容）。"""
         raise NotImplementedError
 
-    def list_available_data(self, data_type: str, symbol: str | None = None, **kwargs: Any) -> Any:
+    def list_available_data(
+        self,
+        data_type: str,
+        symbol: str | None = None,
+        **kwargs: object,
+    ) -> object:
         """列出可用数据范围/摘要（迁移期兼容别名）。"""
         raise NotImplementedError
 
-    def get_available_data(self, data_type: str, symbol: str, **kwargs: Any) -> Any:
+    def get_available_data(self, data_type: str, symbol: str, **kwargs: object) -> object:
         """查询可用数据范围/摘要（迁移期兼容）"""
         raise NotImplementedError
 
-    def get_data_info(self, data_type: str, symbol: str, **kwargs: Any) -> dict[str, Any]:
+    def get_data_info(self, data_type: str, symbol: str, **kwargs: object) -> dict[str, object]:
         """查询数据元信息（迁移期兼容）"""
         raise NotImplementedError
 
@@ -162,7 +166,7 @@ class IDataManager(ABC):
         end_date: str | datetime,
         frequency: str = "daily",
         **kwargs,
-    ) -> Any | None:
+    ) -> object | None:
         """获取指数数据
 
         Args:
@@ -183,7 +187,7 @@ class IDataManager(ABC):
         symbol: str,
         report_type: str = "annual",
         **kwargs,
-    ) -> Any | None:
+    ) -> object | None:
         """获取财务数据
 
         Args:
@@ -204,7 +208,7 @@ class IDataManager(ABC):
         end_date: str | datetime,
         frequency: str = "daily",
         **kwargs,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """批量获取多只股票数据
 
         Args:
@@ -220,7 +224,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def validate_data(self, data: Any, **kwargs) -> bool:
+    def validate_data(self, data: object, **kwargs: object) -> bool:
         """验证数据有效性
 
         Args:
@@ -245,7 +249,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> dict[str, object]:
         """获取缓存统计信息
 
         Returns:
@@ -254,7 +258,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> dict[str, object]:
         """健康检查
 
         Returns:

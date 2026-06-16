@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import pytest
 from _pytest.capture import CaptureFixture
@@ -37,8 +36,8 @@ def test_build_cloud_review_payload_cli_defaults_and_output(
         output_root: str | Path,
         prompt_path: str | Path,
         write: bool = False,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
+        **_kwargs: object,
+    ) -> dict[str, object]:
         calls.append((Path(input_root).as_posix(), Path(output_root).as_posix(), Path(prompt_path).as_posix(), bool(write)))
         return {"status": "ok", "as_of_date": "2026-03-28"}
 
@@ -64,7 +63,7 @@ def test_build_cloud_review_payload_cli_returns_nonzero_when_required_inputs_mis
 ) -> None:
     module = _load_module()
 
-    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**_kwargs: object) -> dict[str, object]:
         return {
             "status": "missing_required_inputs",
             "as_of_date": "",
@@ -87,7 +86,7 @@ def test_build_cloud_review_payload_cli_marks_non_formal_input_root_as_temp(
 ) -> None:
     module = _load_module()
 
-    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**_kwargs: object) -> dict[str, object]:
         return {"status": "ok", "as_of_date": "2026-03-28"}
 
     monkeypatch.setattr(module, "generate_cloud_review_payload", _fake_generate)
@@ -115,8 +114,8 @@ def test_build_cloud_review_payload_cli_accepts_scene_arguments(
         write: bool = False,
         review_scene: str | None = None,
         producer_task_type: str | None = None,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
+        **_kwargs: object,
+    ) -> dict[str, object]:
         calls.append(
             {
                 "input_root": Path(input_root).as_posix(),

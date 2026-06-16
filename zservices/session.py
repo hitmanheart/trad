@@ -12,7 +12,7 @@ class TradingSession:
     operations are traceable and auditable.
     """
 
-    def __init__(self, session_id: str | None = None, **kwargs: Any) -> None:
+    def __init__(self, session_id: str | None = None, **kwargs: object) -> None:
         """Initializes a new TradingSession.
 
         Args:
@@ -25,7 +25,7 @@ class TradingSession:
         self.start_time: datetime = datetime.now()
         self.end_time: datetime | None = None
         self.status: str = "running"
-        self.parameters: dict[str, Any] = kwargs
+        self.parameters: dict[str, object] = kwargs
         self.results: dict[str, Any] = {}
         self._log_entries: list[str] = []
 

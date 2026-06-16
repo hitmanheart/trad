@@ -77,7 +77,7 @@ class IUnifiedDataValidationService(ABC):
     @abstractmethod
     def validate_dataframe(
         self,
-        data: Any,
+        data: object,
         data_type: str,
         validation_level: ValidationLevel = ValidationLevel.NORMAL,
         **kwargs,

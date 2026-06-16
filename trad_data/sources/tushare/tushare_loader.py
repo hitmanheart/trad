@@ -89,7 +89,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             self.max_retry_delay,
         )
 
-    def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
+    def _load_data(self, source: str | Path, **kwargs: object) -> pd.DataFrame:
         """加载数据的抽象方法实现（BaseDataLoader要求）
 
         Args:
@@ -116,7 +116,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """从Tushare数据源加载数据的抽象方法实现
 
@@ -228,7 +228,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         return symbol
 
     @staticmethod
-    def _normalize_yyyymmdd(value: Any) -> str | None:
+    def _normalize_yyyymmdd(value: object) -> str | None:
         if value is None:
             return None
         if isinstance(value, datetime):
@@ -773,7 +773,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         return df[sym.isin(allowed_full) | base.isin(allowed_base)]
 
     @staticmethod
-    def _safe_float(value: Any) -> float | None:
+    def _safe_float(value: object) -> float | None:
         try:
             if value is None:
                 return None
@@ -781,7 +781,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         except (OverflowError, TypeError, ValueError):
             return None
 
-    def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+    def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: object) -> object:
         """用于 StockPoolManager 的最小接口：返回包含 symbol + circ_mv(万元) 的 DataFrame。
 
         说明：优先读取本地落盘的 share_capital（日频）数据；仅在本地不可用时才尝试走 API 路径。
@@ -836,7 +836,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             logger.warning("get_market_cap fallback failed: %s", exc)
             return pd.DataFrame(columns=["symbol", "circ_mv"])
 
-    def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+    def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: object) -> object:
         """用于 StockPoolManager 的最小接口：返回包含 symbol + close 的 DataFrame。
 
         说明：优先读取本地落盘的 stock_daily（日频）数据；仅在本地不可用时才尝试走 API 路径。
@@ -883,7 +883,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """用于 StockPoolManager 的最小接口：返回包含 amount 等列的日线数据 DataFrame。
 

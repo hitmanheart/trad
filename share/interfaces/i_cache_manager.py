@@ -40,11 +40,11 @@ class ICacheManager(ABC):
     """
 
     @abstractmethod
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: object = None) -> object:
         """获取缓存值。"""
 
     @abstractmethod
-    def set(self, key: str, value: Any, ttl: int | timedelta | None = None) -> bool:
+    def set(self, key: str, value: object, ttl: int | timedelta | None = None) -> bool:
         """设置缓存值。"""
 
     @abstractmethod

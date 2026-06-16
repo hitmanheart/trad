@@ -56,7 +56,7 @@ def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
             pass
 
 
-def _parse_utc_timestamp(raw: Any) -> datetime | None:
+def _parse_utc_timestamp(raw: object) -> datetime | None:
     text = str(raw or "").strip()
     if not text:
         return None

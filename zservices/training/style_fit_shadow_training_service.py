@@ -98,7 +98,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _normalize_trader_types(items: Any) -> list[str]:
+def _normalize_trader_types(items: object) -> list[str]:
     allowed = {str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES}
     seen: set[str] = set()
     out: list[str] = []
@@ -111,7 +111,7 @@ def _normalize_trader_types(items: Any) -> list[str]:
     return out
 
 
-def _infer_horizon_days_from_label_version(*, label_version: Any, trader_type: str) -> int:
+def _infer_horizon_days_from_label_version(*, label_version: object, trader_type: str) -> int:
     text = str(label_version or "").strip()
     match = _HORIZON_DAYS_PATTERN.search(text)
     if match:
@@ -213,7 +213,7 @@ def _resolve_style_fit_training_context(
     }
 
 
-def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
+def _build_score_calibration(raw_scores: object) -> dict[str, Any]:
     arr = np.asarray(list(raw_scores), dtype=float)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
@@ -238,7 +238,7 @@ def _build_score_calibration(raw_scores: Any) -> dict[str, Any]:
     }
 
 
-def _clip01(value: Any) -> float | None:
+def _clip01(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -248,7 +248,7 @@ def _clip01(value: Any) -> float | None:
     return float(np.clip(out, 0.0, 1.0))
 
 
-def _finite_float(value: Any) -> float | None:
+def _finite_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):

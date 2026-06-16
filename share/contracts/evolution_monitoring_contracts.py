@@ -34,7 +34,7 @@ class EvolutionCustomTimeRange:
 class EvolutionTimeRangeMeta(EnumMeta):
     """扩展枚举元类，允许通过关键字参数创建自定义时间范围对象。"""
 
-    def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+    def __call__(cls, *args: object, **kwargs: object) -> object:
         if kwargs:
             return EvolutionCustomTimeRange(
                 start_generation=kwargs.get("start_generation"),
@@ -228,32 +228,32 @@ class EvolutionVisualizationComponentProtocol(Protocol):
     def render_fitness_trend_chart(
         self,
         data: pd.DataFrame,
-        config: dict[str, Any],
-    ) -> Any:
+        config: dict[str, object],
+    ) -> object:
         """渲染适应度趋势图"""
         ...
 
     def render_generation_comparison(
         self,
         records: list[EvolutionGenerationRecord],
-        config: dict[str, Any],
-    ) -> Any:
+        config: dict[str, object],
+    ) -> object:
         """渲染代际对比图"""
         ...
 
     def render_tribe_performance_radar(
         self,
         kpis: list[EvolutionTribeKPI],
-        config: dict[str, Any],
-    ) -> Any:
+        config: dict[str, object],
+    ) -> object:
         """渲染 Trader 性能雷达图"""
         ...
 
     def render_convergence_analysis(
         self,
         data: pd.DataFrame,
-        config: dict[str, Any],
-    ) -> Any:
+        config: dict[str, object],
+    ) -> object:
         """渲染收敛分析图"""
         ...
 

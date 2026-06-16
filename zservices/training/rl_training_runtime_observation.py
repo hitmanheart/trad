@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 from gymnasium import spaces
@@ -241,7 +241,19 @@ _ACTION_SPACE_FAMILY_ALIASES = {
 }
 
 
-def _normalize_seat_target_position_buckets(raw: Any) -> tuple[float, ...]:
+class _HasShape(Protocol):
+    shape: tuple[int, ...] | list[int] | None
+
+
+class _ObservationEnvLike(Protocol):
+    observation_space: object
+
+
+class _ActionSpaceEnvLike(Protocol):
+    action_space: object
+
+
+def _normalize_seat_target_position_buckets(raw: object) -> tuple[float, ...]:
     default_buckets = tuple(float(x) for x in _SEAT_TARGET_POSITION_BUCKETS)
     if not isinstance(raw, (list, tuple)):
         return default_buckets
@@ -261,7 +273,7 @@ def _normalize_seat_target_position_buckets(raw: Any) -> tuple[float, ...]:
     return tuple(float(v) for v in deduped)
 
 
-def _normalize_observation_profile_id(raw: Any) -> str:
+def _normalize_observation_profile_id(raw: object) -> str:
     s = str(raw or "").strip().lower()
     if not s:
         return ""
@@ -270,7 +282,7 @@ def _normalize_observation_profile_id(raw: Any) -> str:
     return str(_OBSERVATION_PROFILE_ALIASES.get(s) or "")
 
 
-def _normalize_env_family_id(raw: Any) -> str:
+def _normalize_env_family_id(raw: object) -> str:
     s = str(raw or "").strip().lower()
     if not s:
         return _SEAT_ENV_FAMILY_ID
@@ -283,7 +295,7 @@ def _normalize_env_family_id(raw: Any) -> str:
 
 
 def _normalize_action_space_family_id(
-    raw: Any,
+    raw: object,
     *,
     env_family: str | None,
 ) -> str:
@@ -423,7 +435,7 @@ def _build_observation_runtime_consistency_entry(
     *,
     stage: str,
     observation_contract: dict[str, Any],
-    observation_shape: Any,
+    observation_shape: _HasShape | tuple[int, ...] | list[int] | None,
     source: str,
 ) -> dict[str, Any]:
     expected_feature_count = int(observation_contract.get("feature_count") or 0)
@@ -444,7 +456,7 @@ def _assert_env_matches_observation_contract(
     *,
     stage: str,
     observation_contract: dict[str, Any],
-    env: Any,
+    env: _ObservationEnvLike,
 ) -> dict[str, Any]:
     observation_space = getattr(env, "observation_space", None)
     observation_shape = tuple(getattr(observation_space, "shape", ()) or ())
@@ -468,7 +480,7 @@ def _assert_observation_vector_matches_contract(
     *,
     stage: str,
     observation_contract: dict[str, Any],
-    observation: Any,
+    observation: object,
     source: str,
 ) -> dict[str, Any]:
     arr = np.asarray(observation)
@@ -498,7 +510,7 @@ def _build_action_space_runtime_consistency_entry(
     *,
     stage: str,
     action_space_identity: dict[str, Any],
-    action_space: Any,
+    action_space: object,
     env_family: str,
     seat_symbol_count: int,
     seat_target_position_buckets: list[float] | tuple[float, ...],
@@ -556,7 +568,7 @@ def _assert_env_matches_action_space_identity(
     *,
     stage: str,
     action_space_identity: dict[str, Any],
-    env: Any,
+    env: _ActionSpaceEnvLike,
     env_family: str,
     seat_symbol_count: int,
     seat_target_position_buckets: list[float] | tuple[float, ...],

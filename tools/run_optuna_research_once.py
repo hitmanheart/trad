@@ -18,9 +18,11 @@ import shutil
 import signal
 import sqlite3
 import sys
+from collections.abc import Sequence
 from datetime import datetime, timezone
+from types import ModuleType
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
@@ -121,6 +123,24 @@ class _OptunaResearchAbort(RuntimeError):
     """内部用：把 SIGTERM/SIGINT 转成可收口的 research-only 中止。"""
 
 
+class _OptunaTrialLike(Protocol):
+    number: int
+
+    def suggest_int(self, name: str, low: int, high: int, *, step: int = 1) -> int: ...
+
+    def suggest_float(
+        self,
+        name: str,
+        low: float,
+        high: float,
+        *,
+        step: float | None = None,
+        log: bool = False,
+    ) -> float: ...
+
+    def suggest_categorical(self, name: str, choices: Sequence[object]) -> object: ...
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
@@ -151,7 +171,7 @@ def _derive_abort_status(abort_reason: str | None) -> str:
 def _install_abort_signal_handlers(*, abort_reason: str) -> tuple[Any, Any]:
     status = _derive_abort_status(abort_reason)
 
-    def _handler(signum: int, _frame: Any) -> None:
+    def _handler(signum: int, _frame: object) -> None:
         signame = signal.Signals(signum).name if signum in signal.Signals._value2member_map_ else str(signum)
         raise _OptunaResearchAbort(f"{status}:{signame}")
 
@@ -210,7 +230,7 @@ def _mark_latest_runtime_artifacts_aborted(
             _write_json(latest_manifest, payload)
 
 
-def _load_optuna_module() -> Any:
+def _load_optuna_module() -> ModuleType:
     try:
         return importlib.import_module("optuna")
     except ModuleNotFoundError as exc:
@@ -313,7 +333,7 @@ def _resolve_param_target(config_payload: dict[str, Any], *, section: str) -> st
     return raw_target
 
 
-def _suggest_value(trial: Any, name: str, spec: dict[str, Any]) -> Any:
+def _suggest_value(trial: _OptunaTrialLike, name: str, spec: dict[str, Any]) -> object:
     kind = str(spec.get("type") or "").strip().lower()
     if kind == "int":
         low = int(spec["low"])
@@ -675,11 +695,11 @@ def _extract_schedule_overrides_effective(meta: dict[str, Any]) -> dict[str, Any
     return out
 
 
-def _safe_float_or_none(value: Any) -> float | None:
+def _safe_float_or_none(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
-def _safe_ratio(numerator: Any, denominator: Any) -> float | None:
+def _safe_ratio(numerator: object, denominator: object) -> float | None:
     num = _safe_float_or_none(numerator)
     den = _safe_float_or_none(denominator)
     if num is None or den is None or den <= 0.0:
@@ -1602,7 +1622,7 @@ def run_optuna_research_once(
 
     trial_records: list[dict[str, Any]] = []
 
-    def _objective(trial: Any) -> float:
+    def _objective(trial: _OptunaTrialLike) -> float:
         sampled_params = {
             key: _suggest_value(trial, key, spec)
             for key, spec in param_specs.items()

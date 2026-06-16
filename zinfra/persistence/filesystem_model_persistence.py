@@ -123,7 +123,7 @@ class FileSystemModelPersistence(IModelPersistence):
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             logger.warning("模型 %s 备份失败: %s", model_id, e)
 
-    def _save_compressed_model(self, model: Any, model_path: Path) -> None:
+    def _save_compressed_model(self, model: object, model_path: Path) -> None:
         """保存压缩模型"""
         # stable-baselines3 的模型序列化是"原生 .zip"，强行 pickle 会导致加载失败。
         # 因此对 SB3 模型：直接保存其原生 zip 到目标路径（不再二次压缩）。
@@ -181,7 +181,7 @@ class FileSystemModelPersistence(IModelPersistence):
                 temp_pkl_path.unlink()
             raise ModelPersistenceError(f"压缩模型保存失败: {e}") from e
 
-    def _load_compressed_model(self, model_path: Path, model_class: type | None = None) -> Any:
+    def _load_compressed_model(self, model_path: Path, model_class: type | None = None) -> object:
         """加载压缩模型"""
         temp_dir = model_path.parent / f"temp_{model_path.stem}"
 
@@ -237,7 +237,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
     def save_model(
         self,
-        model: Any,
+        model: object,
         model_id: str,
         metadata: dict[str, Any] | None = None,
         **kwargs,
@@ -285,7 +285,7 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.error("模型 %s 保存失败: %s", model_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
         """加载模型"""
         try:
             model_path = self._get_model_path(model_id)
@@ -495,14 +495,14 @@ def _resolve_sb3_algo_class(algo_name: str):
     return mapping[name]
 
 
-def _load_sb3_model_from_path(model_zip_path: Path, algo_name: str) -> Any:
+def _load_sb3_model_from_path(model_zip_path: Path, algo_name: str) -> object:
     """从磁盘上的 SB3 zip 直接加载模型。"""
     algo_cls = _resolve_sb3_algo_class(algo_name)
     # 固定 device=cpu，避免本地 GPU/驱动差异导致加载失败
     return algo_cls.load(model_zip_path, device="cpu")
 
 
-def _load_sb3_model_from_bytes(zip_bytes: bytes, algo_name: str) -> Any:
+def _load_sb3_model_from_bytes(zip_bytes: bytes, algo_name: str) -> object:
     """从内存中的 SB3 zip bytes 加载模型（兼容历史的二次压缩格式）。"""
     algo_cls = _resolve_sb3_algo_class(algo_name)
     with tempfile.TemporaryDirectory() as td:

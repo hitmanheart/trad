@@ -56,7 +56,7 @@ class IDataIntegrityService(ABC):
     @abstractmethod
     def check_integrity(
         self,
-        data: Any,
+        data: object,
         config: dict[str, Any] | None = None,
         level: IntegrityLevel = IntegrityLevel.STANDARD,
     ) -> IntegrityReport:
@@ -103,7 +103,7 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def validate_data_schema(self, data: Any, schema: dict[str, Any]) -> IntegrityReport:
+    def validate_data_schema(self, data: object, schema: dict[str, Any]) -> IntegrityReport:
         """验证数据模式
 
         Args:

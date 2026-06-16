@@ -320,7 +320,7 @@ def _summarise_learning_intent_independent_producer_shadow_readiness(rows: list[
     }
 
 
-def _safe_value(value: Any) -> float:
+def _safe_value(value: object) -> float:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):

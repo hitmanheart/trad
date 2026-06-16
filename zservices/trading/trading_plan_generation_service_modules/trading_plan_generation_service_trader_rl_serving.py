@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from zservices.training.rl_serving_runtime import (
@@ -48,7 +49,7 @@ READONLY_RL_SERVING_PLAN_EXCEPTIONS = (TypeError, ValueError, OverflowError)
 _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE = "learning_intent_independent_producer_shadow_v1"
 
 
-def _rebalance_scheduler() -> Any:
+def _rebalance_scheduler() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_rebalance_scheduler"
@@ -86,7 +87,7 @@ def _compute_policy_entry_score(row: dict[str, Any]) -> float:
     return float(_clamp01(0.50 * confidence + 0.30 * selection_component + 0.20 * urgency))
 
 
-def _resolve_readonly_candidate_shadow_field(cfg: Any) -> str:
+def _resolve_readonly_candidate_shadow_field(cfg: object) -> str:
     raw = getattr(cfg, "rl_serving_readonly_candidate_shadow_field", None)
     if raw in {None, ""}:
         raw = getattr(cfg, "rl_serving_selection_scores_raw_shadow_mode", "off")
@@ -182,7 +183,7 @@ def _apply_effective_scores_rank_based_formal_wiring(
     }
 
 
-def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+def predict_trader_rl_target_rows(**kwargs: object) -> dict[str, Any]:
     import zservices.trading.trading_plan_generation_service as svc
 
     predict_rows = getattr(svc, "_predict_trader_rl_target_rows")
@@ -193,7 +194,7 @@ def build_trader_signals_from_rl_serving(
     *,
     trader_type: str,
     as_of_date: str,
-    cfg: Any,
+    cfg: object,
     ranked_symbols: list[str],
     selection_scores_raw: dict[str, float],
     effective_scores: dict[str, float],
@@ -630,7 +631,7 @@ def build_trader_signals_from_rl_serving(
 
 
 def try_build_trader_signals_from_rl_serving(
-    **kwargs: Any,
+    **kwargs: object,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     try:
         return build_trader_signals_from_rl_serving(**kwargs)

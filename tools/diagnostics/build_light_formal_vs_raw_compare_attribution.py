@@ -28,14 +28,14 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
 
 
-def _try_float(value: Any) -> float | None:
+def _try_float(value: object) -> float | None:
     try:
         if value is None:
             return None
@@ -250,14 +250,14 @@ def _classify_source_formal_alignment(
     return "raw_differs_from_source_formal_other"
 
 
-def _bucket_turnover_current_position(value: Any) -> str:
+def _bucket_turnover_current_position(value: object) -> str:
     current_position = _try_float(value)
     if current_position is None:
         return "missing"
     return "eq0" if abs(float(current_position)) <= EPSILON else "gt0"
 
 
-def _bucket_turnover_policy_original(value: Any) -> str:
+def _bucket_turnover_policy_original(value: object) -> str:
     policy_original = _try_float(value)
     if policy_original is None:
         return "missing"
@@ -268,7 +268,7 @@ def _bucket_turnover_policy_original(value: Any) -> str:
     return "gt0_other"
 
 
-def _bucket_turnover_local_intended(value: Any) -> str:
+def _bucket_turnover_local_intended(value: object) -> str:
     local_intended = _try_float(value)
     if local_intended is None:
         return "missing"
@@ -279,7 +279,7 @@ def _bucket_turnover_local_intended(value: Any) -> str:
     return "gt0_other"
 
 
-def _load_segment_metrics_by_plan_day(compare_report: Any) -> dict[str, dict[str, float]]:
+def _load_segment_metrics_by_plan_day(compare_report: object) -> dict[str, dict[str, float]]:
     segments = compare_report.get("segments") if isinstance(compare_report, dict) and isinstance(compare_report.get("segments"), list) else []
     out: dict[str, dict[str, float]] = {}
     for row in segments:

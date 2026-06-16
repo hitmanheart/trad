@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -82,7 +81,7 @@ class LocalDailyBasicFundamentalService:
         self,
         *,
         symbol: str,
-        trade_date: Any,
+        trade_date: object,
     ) -> dict[str, Any] | None:
         yyyymmdd = self._normalize_trade_date(trade_date)
         if not yyyymmdd:
@@ -90,7 +89,7 @@ class LocalDailyBasicFundamentalService:
         return self.get_analysis(symbol=str(symbol), as_of_yyyymmdd=yyyymmdd)
 
     @staticmethod
-    def _normalize_trade_date(trade_date: Any) -> str:
+    def _normalize_trade_date(trade_date: object) -> str:
         try:
             ts = pd.Timestamp(trade_date)
         except (TypeError, ValueError):

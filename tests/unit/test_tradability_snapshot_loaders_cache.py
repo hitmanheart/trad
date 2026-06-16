@@ -11,13 +11,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pytest
 
 
 class _PandasHandle(Protocol):
-    def read_csv(self, *args: Any, **kwargs: Any) -> Any: ...
+    def read_csv(self, *args: object, **kwargs: object) -> object: ...
 
 
 def _loader_pandas(module: ModuleType) -> _PandasHandle:
@@ -52,7 +52,7 @@ def test_tradability_snapshot_loaders_cached(monkeypatch: pytest.MonkeyPatch, tm
     loader_pd = _loader_pandas(l)
     orig_read_csv = loader_pd.read_csv
 
-    def _counting_read_csv(*args: Any, **kwargs: Any) -> Any:
+    def _counting_read_csv(*args: object, **kwargs: object) -> object:
         calls["n"] += 1
         return orig_read_csv(*args, **kwargs)
 
@@ -87,7 +87,7 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
     loader_pd = _loader_pandas(l)
     orig_read_csv = loader_pd.read_csv
 
-    def _counting_read_csv(*args: Any, **kwargs: Any) -> Any:
+    def _counting_read_csv(*args: object, **kwargs: object) -> object:
         calls["n"] += 1
         return orig_read_csv(*args, **kwargs)
 

@@ -35,7 +35,7 @@ class TeamSeatBudgetPaths:
         return self.history_dir / f"{as_of_date}_team_seat_budget.json"
 
 
-def _resolve_paths_from_account_config(account_config: Any | None) -> TeamSeatBudgetPaths:
+def _resolve_paths_from_account_config(account_config: object | None) -> TeamSeatBudgetPaths:
     if not isinstance(account_config, dict):
         return TeamSeatBudgetPaths.default()
     seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
@@ -57,7 +57,7 @@ def _resolve_paths_from_account_config(account_config: Any | None) -> TeamSeatBu
     return TeamSeatBudgetPaths(base_dir=parent)
 
 
-def _write_json_atomic(path: Path, payload: Any) -> None:
+def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as f:
@@ -89,7 +89,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _load_seat_ledger(account_config: Any) -> tuple[dict[str, Any], str | None]:
+def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
     if not isinstance(account_config, dict):
         return {}, None
     seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
@@ -244,8 +244,8 @@ def build_team_seat_budget_snapshot(
     as_of_date: str,
     trader_types: list[str] | None,
     signals_list: list[dict[str, Any]] | None,
-    account_config: Any | None,
-    cfg: Any,
+    account_config: object | None,
+    cfg: object,
     risk_hard_limits: dict[str, Any] | None = None,
     account_exposure: dict[str, Any] | None = None,
     offline_eval_report_path: str | None = None,
@@ -500,8 +500,8 @@ def build_and_persist_team_seat_budget_snapshot(
     as_of_date: str,
     trader_types: list[str] | None,
     signals_list: list[dict[str, Any]] | None,
-    account_config: Any | None,
-    cfg: Any,
+    account_config: object | None,
+    cfg: object,
     risk_hard_limits: dict[str, Any] | None = None,
     account_exposure: dict[str, Any] | None = None,
     paths: TeamSeatBudgetPaths | None = None,

@@ -73,7 +73,7 @@ def _validate_with_schema(
     *,
     data_type: str,
     contract_name: str,
-    schema: Any,
+    schema: object,
     enabled: bool | None = None,
     extra_summary: dict[str, Any] | None = None,
 ) -> ValidationReport | None:

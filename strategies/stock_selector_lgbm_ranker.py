@@ -12,7 +12,7 @@ import importlib
 import pickle
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -214,6 +214,10 @@ LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS = (
 LGBM_RANKER_MODEL_PREDICT_EXCEPTIONS = (AttributeError, RuntimeError, TypeError, ValueError)
 
 
+class _StockDataManagerProtocol(Protocol):
+    def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame: ...
+
+
 class _ZServicesStyleFitShadowAdapter:
     def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
         service_module = importlib.import_module("zservices.preflight.style_fit_shadow_report_service")
@@ -295,22 +299,22 @@ class _ZServicesStyleFitShadowAdapter:
         }
 
 
-def _get_style_fit_shadow_adapter() -> Any:
+def _get_style_fit_shadow_adapter() -> _ZServicesStyleFitShadowAdapter:
     return _ZServicesStyleFitShadowAdapter()
 
 
 class _ZServicesSectorFeatureAdapter:
-    def create_provider(self) -> Any | None:
+    def create_provider(self) -> object | None:
         udm_module = importlib.import_module("zinfra.persistence.unified_data_manager")
         sector_module = importlib.import_module("zservices.sector.sector_feature_provider")
         get_local_unified_data_manager = udm_module.get_local_unified_data_manager
         provider_cls = sector_module.SectorFeatureProvider
         return provider_cls(get_local_unified_data_manager())
 
-    def warmup_day(self, *, provider: Any, as_of_date: str) -> None:
+    def warmup_day(self, *, provider: object, as_of_date: str) -> None:
         provider.warmup_day(as_of_date)
 
-    def build_summary_row(self, *, provider: Any, as_of_yyyymmdd: str) -> dict[str, Any]:
+    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
         summary = provider.build_global_sector_summary_feature_frame(
             start_date=as_of_yyyymmdd,
             end_date=as_of_yyyymmdd,
@@ -320,11 +324,11 @@ class _ZServicesSectorFeatureAdapter:
             return summary.tail(1).iloc[0].to_dict()
         return {}
 
-    def get_stock_sector_features(self, *, provider: Any, symbol: str, as_of_date: str) -> Any | None:
+    def get_stock_sector_features(self, *, provider: object, symbol: str, as_of_date: str) -> object | None:
         return provider.get_stock_sector_features(con_code=str(symbol), trade_date=as_of_date)
 
 
-def _get_sector_feature_adapter() -> Any:
+def _get_sector_feature_adapter() -> _ZServicesSectorFeatureAdapter:
     return _ZServicesSectorFeatureAdapter()
 
 
@@ -345,7 +349,7 @@ class _ZServicesMarketEnvDailyFactsAdapter:
         )
 
 
-def _get_market_env_daily_facts_adapter() -> Any:
+def _get_market_env_daily_facts_adapter() -> _ZServicesMarketEnvDailyFactsAdapter:
     return _ZServicesMarketEnvDailyFactsAdapter()
 
 
@@ -356,17 +360,17 @@ class _ZServicesMarketIndexRiskFactsAdapter:
         return build_market_index_risk_facts(as_of_date=str(as_of_date))
 
 
-def _get_market_index_risk_facts_adapter() -> Any:
+def _get_market_index_risk_facts_adapter() -> _ZServicesMarketIndexRiskFactsAdapter:
     return _ZServicesMarketIndexRiskFactsAdapter()
 
 
 class _ZServicesStockBehaviorAdapter:
-    def create_provider(self) -> Any | None:
+    def create_provider(self) -> object | None:
         provider_module = importlib.import_module("zservices.providers.stock_behavior_provider")
         provider_cls = provider_module.StockBehaviorProvider
         return provider_cls()
 
-    def get_stock_behavior_row(self, *, provider: Any, symbol: str, as_of_date: str) -> dict[str, Any]:
+    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
         features = provider.get_stock_behavior_features(
             symbol=str(symbol),
             trade_date=as_of_date,
@@ -374,7 +378,7 @@ class _ZServicesStockBehaviorAdapter:
         return dict(features.__dict__)
 
 
-def _get_stock_behavior_adapter() -> Any:
+def _get_stock_behavior_adapter() -> _ZServicesStockBehaviorAdapter:
     return _ZServicesStockBehaviorAdapter()
 
 
@@ -485,7 +489,7 @@ def _clip01(value: float | int | None) -> float | None:
     return float(np.clip(v, 0.0, 1.0))
 
 
-def _safe_float_or_none(value: Any) -> float | None:
+def _safe_float_or_none(value: object) -> float | None:
     try:
         v = float(value)
     except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
@@ -583,7 +587,7 @@ def load_lgbm_ranker_payload(*, config: dict[str, Any], trader_type: str) -> dic
 
 def score_candidates_with_lgbm_ranker(
     *,
-    data_manager: Any,
+    data_manager: _StockDataManagerProtocol | object,
     candidates: list[str],
     as_of_date: str,
     payload: dict[str, Any],

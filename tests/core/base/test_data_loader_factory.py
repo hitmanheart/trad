@@ -10,7 +10,6 @@ Test core functionality of data loader factory pattern:
 
 import threading
 import unittest
-from typing import Any
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -26,7 +25,7 @@ from zinfra.persistence.data_loader_factory import (
 class MockDataLoader(BaseDataLoader):
     """Mock data loader for testing"""
 
-    def __init__(self, config: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, config: dict[str, object] | None = None, **kwargs: object) -> None:
         super().__init__(config=config, **kwargs)
         self.init_config = config
         self.init_kwargs = kwargs
@@ -36,12 +35,12 @@ class MockDataLoader(BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """Mock data loading"""
         return pd.DataFrame({"symbol": [symbol], "price": [100.0]})
 
-    def _initialize(self, **kwargs: Any) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """Initialize method implementation"""
         pass
 
@@ -49,11 +48,11 @@ class MockDataLoader(BaseDataLoader):
         """Config validation implementation"""
         pass
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: dict[str, object]) -> None:
         """Config update handler implementation"""
         pass
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> dict[str, object]:
         """Health check implementation"""
         return {"status": "ok"}
 
@@ -61,7 +60,7 @@ class MockDataLoader(BaseDataLoader):
 class AnotherMockDataLoader(BaseDataLoader):
     """Another mock data loader for testing multi-type registration"""
 
-    def __init__(self, config: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, config: dict[str, object] | None = None, **kwargs: object) -> None:
         super().__init__(config=config, **kwargs)
         self.init_config = config
         self.init_kwargs = kwargs
@@ -71,12 +70,12 @@ class AnotherMockDataLoader(BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """Mock data loading"""
         return pd.DataFrame({"symbol": [symbol], "price": [200.0]})
 
-    def _initialize(self, **kwargs: Any) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """Initialize method implementation"""
         pass
 
@@ -84,11 +83,11 @@ class AnotherMockDataLoader(BaseDataLoader):
         """Config validation implementation"""
         pass
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: dict[str, object]) -> None:
         """Config update handler implementation"""
         pass
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> dict[str, object]:
         """Health check implementation"""
         return {"status": "ok"}
 
@@ -411,19 +410,25 @@ class TestDataLoaderFactory(unittest.TestCase):
         class FailingLoader(BaseDataLoader):
             """Loader that fails during creation"""
 
-            def __init__(self, config: dict[str, Any] | None = None) -> None:
+            def __init__(self, config: dict[str, object] | None = None) -> None:
                 super().__init__(config or {})
                 raise ValueError("Creation failed")
 
-            def _load_from_source(self, symbol: str, start_date: str | None = None, end_date: str | None = None, **kwargs: Any) -> pd.DataFrame:
-                 """Mock data loading"""
-                 return pd.DataFrame()
+            def _load_from_source(
+                self,
+                symbol: str,
+                start_date: str | None = None,
+                end_date: str | None = None,
+                **kwargs: object,
+            ) -> pd.DataFrame:
+                """Mock data loading"""
+                return pd.DataFrame()
 
-            def _get_default_config(self) -> dict[str, Any]:
+            def _get_default_config(self) -> dict[str, object]:
                 """Get default config"""
                 return {}
 
-            def _initialize(self, **kwargs: Any) -> None:
+            def _initialize(self, **kwargs: object) -> None:
                 """Execute subclass-specific initialization"""
                 pass
 
@@ -431,11 +436,11 @@ class TestDataLoaderFactory(unittest.TestCase):
                 """Specific implementation of config validation"""
                 pass
 
-            def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+            def _on_config_updated(self, config_updates: dict[str, object]) -> None:
                 """Config update callback"""
                 pass
 
-            def _perform_health_check(self) -> dict[str, Any]:
+            def _perform_health_check(self) -> dict[str, object]:
                 """Execute subclass-specific health check"""
                 return {"status": "ok"}
 

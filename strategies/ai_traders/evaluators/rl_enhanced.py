@@ -4,7 +4,6 @@
 
 import datetime
 import logging
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -54,9 +53,9 @@ RL_ENHANCED_DF_TO_DICT_EXCEPTIONS = (TypeError, ValueError, AttributeError)
 
 def _extract_metric_overrides(
     config: EvaluationConfig,
-    enhanced_config: dict[str, Any] | None,
+    enhanced_config: dict[str, object] | None,
 ) -> dict[str, float]:
-    merged: dict[str, Any] = {}
+    merged: dict[str, object] = {}
     if isinstance(config.metadata, dict):
         meta_node = config.metadata.get("metric_overrides")
         if isinstance(meta_node, dict):
@@ -77,7 +76,7 @@ def _extract_metric_overrides(
             out[str(key)] = float(value)
     return out
 
-def _is_gym_env(env: Any) -> bool:
+def _is_gym_env(env: object) -> bool:
     """Best-effort check for Gymnasium env type.
 
     Tests may pass a lightweight Mock that only implements reset/step. In that case we
@@ -91,14 +90,17 @@ def _is_gym_env(env: Any) -> bool:
         return False
 
 
-def _reset_env_safe(env: Any) -> Any:
+def _reset_env_safe(env: object) -> object:
     r = env.reset()
     if isinstance(r, tuple) and len(r) == 2:
         return r[0]
     return r
 
 
-def _step_env_safe(env: Any, action: Any) -> tuple[Any, float, bool, bool, dict[str, Any]]:
+def _step_env_safe(
+    env: object,
+    action: object,
+) -> tuple[object, float, bool, bool, dict[str, object]]:
     r = env.step(action)
     if isinstance(r, tuple) and len(r) == 5:
         obs, reward, done, truncated, info = r
@@ -112,8 +114,8 @@ def _step_env_safe(env: Any, action: Any) -> tuple[Any, float, bool, bool, dict[
 
 
 def _evaluate_policy_fallback_loop(
-    model: Any,
-    env: Any,
+    model: object,
+    env: object,
     *,
     n_episodes: int,
     max_steps_per_episode: int,
@@ -138,10 +140,10 @@ def _evaluate_policy_fallback_loop(
 
 
 def evaluate_rl_enhanced(
-    model_or_engine: Any,
-    test_env: Any,
+    model_or_engine: object,
+    test_env: object,
     config: EvaluationConfig,
-    enhanced_config: dict[str, Any] | None = None,
+    enhanced_config: dict[str, object] | None = None,
 ) -> EvaluationResult:
     """强化学习模型增强评估
 
@@ -248,7 +250,7 @@ def evaluate_rl_enhanced(
         return _create_fallback_result(config, model_or_engine, str(e))
 
 
-def _extract_model(model_or_engine: Any) -> Any:
+def _extract_model(model_or_engine: object) -> object:
     """提取模型对象"""
     # Prefer treating inputs as a *model* when it already has predict().
     # This avoids unittest.mock.Mock (tests) being mis-detected as an "engine"
@@ -264,7 +266,7 @@ def _extract_model(model_or_engine: Any) -> Any:
     return model_or_engine
 
 
-def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[float, float]:
+def _evaluate_policy_safe(model: object, test_env: object, n_episodes: int) -> tuple[float, float]:
     """安全的策略评估"""
     # Hard constraint: do not fabricate "0.0,0.0" as a valid evaluation result.
     # If SB3 evaluation is unavailable, fail-fast so upstream can surface a clear
@@ -295,11 +297,11 @@ def _evaluate_policy_safe(model: Any, test_env: Any, n_episodes: int) -> tuple[f
 
 
 def _collect_episode_data_enhanced(
-    model: Any,
-    env: Any,
+    model: object,
+    env: object,
     n_episodes: int,
-    enhanced_config: dict[str, Any],
-) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    enhanced_config: dict[str, object],
+) -> tuple[pd.DataFrame, list[dict[str, object]]]:
     """收集增强的回合数据"""
     portfolio_values = []
     trades = []
@@ -387,10 +389,10 @@ def _collect_episode_data_enhanced(
 
 def _calculate_rl_enhanced_metrics(
     portfolio_history: pd.DataFrame,
-    trade_history: list[dict[str, Any]],
+    trade_history: list[dict[str, object]],
     mean_reward: float,
     std_reward: float,
-    enhanced_config: dict[str, Any],
+    enhanced_config: dict[str, object],
     metric_overrides: dict[str, float] | None = None,
 ) -> PerformanceMetrics:
     """计算增强的RL性能指标
@@ -603,7 +605,7 @@ def _calculate_rl_enhanced_metrics(
     )
 
 
-def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
+def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, object]]:
     """安全地将DataFrame转换为字典列表"""
     if df is None or df.empty:
         return []
@@ -618,7 +620,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 def _create_fallback_result(
     config: EvaluationConfig,
-    model_or_engine: Any,
+    model_or_engine: object,
     error_message: str,
 ) -> EvaluationResult:
     """创建后备评估结果"""

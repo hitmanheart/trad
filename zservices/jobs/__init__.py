@@ -7,14 +7,12 @@
 """
 
 from importlib import import_module
-from typing import Any
-
 __all__ = [
     "DataUpdateScheduler",
 ]
 
 
-def _load_data_update_scheduler_class() -> Any:
+def _load_data_update_scheduler_class() -> object:
     module_name = f"{__name__}.data_update_scheduler"
     try:
         module = import_module(".data_update_scheduler", __name__)
@@ -29,7 +27,7 @@ def _load_data_update_scheduler_class() -> Any:
         raise ImportError(f"Scheduler class is unavailable: {module_name}.DataUpdateScheduler") from exc
 
 
-def __getattr__(name: str):
+def __getattr__(name: str) -> object:
     if name == "DataUpdateScheduler":
         return _load_data_update_scheduler_class()
     raise AttributeError(name)

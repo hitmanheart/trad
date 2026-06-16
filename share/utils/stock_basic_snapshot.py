@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -20,7 +19,7 @@ from config.path_manager import PathManager
 _EMPTY_INDUSTRY_TOKENS = {"", "nan", "none", "null", "nat"}
 
 
-def normalize_industry_name(v: Any) -> str:
+def normalize_industry_name(v: object) -> str:
     if pd.isna(v):
         return "unknown"
     s = str(v or "").strip()

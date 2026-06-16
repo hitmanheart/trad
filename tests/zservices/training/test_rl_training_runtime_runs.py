@@ -191,22 +191,12 @@ def _run_training_fixture(
         symbols=symbols_eff,
         candidate_symbols_by_trader=candidate_map,
     )
-    metadata = {
-        "runtime_dir": str(runtime_dir),
-        "data_root": str(data_root),
-        "universe_symbols": symbols_eff,
-        "enable_sector_features": False,
-        "enable_cyq_features": False,
-        "max_broad_symbols": len(symbols_eff),
-        "max_fine_symbols": len(symbols_eff),
-        "stage1_timesteps": 24,
-        "stage2_timesteps": 12,
-        "eval_episodes": 1,
-        "window_size": 20,
-        "initial_balance": 10_000.0,
-        "seed": 123,
-    }
-    metadata.update(extra_metadata or {})
+    metadata = _build_training_runtime_metadata(
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols_eff,
+        extra_metadata=extra_metadata,
+    )
     res = run_scheduled_trader_rl_training_job(
         trader_type=trader_type,
         window_days=90,
@@ -215,26 +205,6 @@ def _run_training_fixture(
     )
     assert res.get("success") is True
     return data_root, runtime_dir, symbols_eff, res
-
-
-def _load_manifest_from_result(res: dict) -> tuple[Path, dict]:
-    manifest_path = Path(str(res.get("manifest_path")))
-    assert manifest_path.exists()
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert isinstance(manifest, dict)
-    return manifest_path, manifest
-
-
-def _manifest_metadata(manifest: dict) -> dict:
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    assert isinstance(meta, dict)
-    return meta
-
-
-def _manifest_compare(manifest: dict) -> dict:
-    compare = (manifest.get("metrics") or {}).get("compare") if isinstance(manifest, dict) else {}
-    assert isinstance(compare, dict)
-    return compare
 
 
 def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_path: Path) -> None:
@@ -261,80 +231,6 @@ def test_rl_training_runtime_persists_distribution_risk_candidate_contract(tmp_p
     assert "distribution_risk_score" in list((contract.get("feature_groups") or {}).get("distribution_risk_candidate") or [])
 
 
-def _build_incumbent_registry_row(
-    *,
-    trader_type: str,
-    run_result: dict,
-    manifest: dict,
-    manifest_path: Path | None = None,
-    as_of_date: str = "2026-03-17",
-    promotion_decision: dict | None = None,
-) -> dict:
-    meta = _manifest_metadata(manifest)
-    compare = _manifest_compare(manifest)
-    return {
-        "artifact_id": str(run_result.get("artifact_id") or ""),
-        "trader_type": trader_type,
-        "as_of_date": str(run_result.get("as_of_date") or as_of_date),
-        "manifest_path": str((manifest_path.as_posix() if manifest_path is not None else run_result.get("manifest_path")) or ""),
-        "signature": dict((meta or {}).get("model_compatibility_signature") or {}),
-        "summary": dict((compare or {}).get("challenger_summary") or {}),
-        "compare_score": float((compare or {}).get("challenger_score") or 0.0),
-        "promotion_decision": dict(
-            promotion_decision
-            or {
-                "decision": "promote_initial_incumbent",
-                "promoted": True,
-            }
-        ),
-        "updated_at_utc": f"{as_of_date}T00:00:00Z",
-    }
-
-
-def _write_incumbent_registry(
-    runtime_dir: Path,
-    *,
-    trader_type: str,
-    run_result: dict,
-    manifest: dict,
-    manifest_path: Path | None = None,
-    as_of_date: str = "2026-03-17",
-    promotion_decision: dict | None = None,
-) -> Path:
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": f"{as_of_date}T00:00:00Z",
-                "incumbents": {
-                    trader_type: _build_incumbent_registry_row(
-                        trader_type=trader_type,
-                        run_result=run_result,
-                        manifest=manifest,
-                        manifest_path=manifest_path,
-                        as_of_date=as_of_date,
-                        promotion_decision=promotion_decision,
-                    )
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    return registry_path
-
-
-def _load_incumbent_registry_row(registry_path: Path, trader_type: str) -> dict:
-    registry = json.loads(registry_path.read_text(encoding="utf-8"))
-    incumbents = registry.get("incumbents") if isinstance(registry, dict) else {}
-    row = incumbents.get(trader_type) if isinstance(incumbents, dict) else {}
-    assert isinstance(row, dict)
-    return row
-
-
 def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
     meta = _manifest_metadata(manifest)
     shadow_path = Path(str((meta or {}).get("learned_fields_artifact_path") or ""))
@@ -347,28 +243,22 @@ def _load_shadow_artifact_from_manifest(manifest: dict) -> dict:
 def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None:
     data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
-        candidate_symbols_by_trader={"opportunistic": ["000001.SZ", "000002.SZ"]},
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
     )
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
         window_days=90,
         trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 64,
-            "stage2_timesteps": 32,
-            "eval_episodes": 2,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
-        },
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            stage1_timesteps=64,
+            stage2_timesteps=32,
+            eval_episodes=2,
+            seed=123,
+        ),
     )
 
     assert res.get("success") is True
@@ -417,7 +307,10 @@ def test_rl_training_runtime_writes_manifest_and_history(tmp_path: Path) -> None
 
 
 def test_rl_training_runtime_records_retired_early_stop_metadata(tmp_path: Path, monkeypatch) -> None:
-    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(tmp_path)
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
 
     class _StepwiseEarlyStopAlgo(_FastFakeAlgo):
         def learn(self, total_timesteps: int, callback=None, reset_num_timesteps: bool = True):
@@ -456,23 +349,19 @@ def test_rl_training_runtime_records_retired_early_stop_metadata(tmp_path: Path,
         trader_type="stable",
         window_days=90,
         trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 4096,
-            "stage2_timesteps": 2048,
-            "eval_episodes": 2,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 456,
-            "disable_incumbent_continue": True,
-            "registry_write_enabled": False,
-        },
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            stage1_timesteps=4096,
+            stage2_timesteps=2048,
+            eval_episodes=2,
+            seed=456,
+            extra_metadata={
+                "disable_incumbent_continue": True,
+                "registry_write_enabled": False,
+            },
+        ),
     )
 
     assert res.get("success") is True
@@ -1324,11 +1213,7 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     class _FakeSectorProvider:
         def __init__(self, udm) -> None:  # noqa: ANN001
@@ -1429,11 +1314,7 @@ def test_rl_training_runtime_clamps_risk_pressure_reward_scale_in_formal_mode(tm
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -1481,11 +1362,7 @@ def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mo
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -1526,11 +1403,7 @@ def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path
     symbols = [f"{i:06d}.SZ" for i in range(1, 4)]
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        json.dumps({"candidate_symbols_by_trader": {"stable": symbols}}) + "\n",
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -1585,11 +1458,7 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_promotion_decision",
@@ -1742,24 +1611,17 @@ def test_rl_training_runtime_reuses_incumbent_with_continue_settings(tmp_path: P
         trader_type="stable",
         window_days=90,
         trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "continue_stage1_scale": 0.5,
-            "continue_stage2_scale": 0.5,
-            "continue_lr_scale": 0.25,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 12,
-        },
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            seed=12,
+            extra_metadata={
+                "continue_stage1_scale": 0.5,
+                "continue_stage2_scale": 0.5,
+                "continue_lr_scale": 0.25,
+            },
+        ),
     )
 
     assert second.get("success") is True
@@ -1809,7 +1671,7 @@ def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_sc
 
     monkeypatch.setattr("zservices.training.rl_training_runtime._pick_symbols_with_data", _fake_pick_symbols_with_data)
 
-    data_root, runtime_dir, symbols, first = _run_training_fixture(
+    data_root, runtime_dir, symbols, _seeded_first = _run_training_fixture(
         tmp_path,
         extra_metadata={
             "stage1_timesteps": 24,
@@ -1817,45 +1679,34 @@ def test_rl_training_runtime_self_bootstrap_load_failure_does_not_fallback_to_sc
             "seed": 21,
         },
     )
-    first_manifest_path, first_manifest = _load_manifest_from_result(first)
-    _write_incumbent_registry(
-        runtime_dir,
+    first, _first_manifest_path, _first_manifest, _registry_path = _run_training_and_seed_incumbent_registry(
         trader_type="stable",
-        run_result=first,
-        manifest=first_manifest,
-        manifest_path=first_manifest_path,
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=21,
         promotion_decision={
             "decision": "promote_initial_incumbent",
             "promoted": True,
             "reason": "test_seed_registry_bootstrap",
         },
+        include_manifest_path=True,
     )
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime.ModelArtifactStore.load_model",
         lambda self, *, artifact_id: (_ for _ in ()).throw(RuntimeError("fixture_load_failed")),
     )
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=22,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
             "continue_stage1_scale": 0.5,
             "continue_stage2_scale": 0.5,
             "continue_lr_scale": 0.25,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 22,
         },
     )
 
@@ -1879,60 +1730,24 @@ def test_rl_training_runtime_disable_incumbent_resolution_ignores_existing_regis
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
+    _write_candidate_symbols_by_trader(runtime_dir, {"opportunistic": symbols})
+
+    first, _first_manifest_path, _first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
+        trader_type="opportunistic",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=21,
+        registry_as_of_date="2026-03-24",
     )
 
-    first = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="opportunistic",
-        window_days=90,
-        trigger_source="test",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=22,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 21,
-        },
-    )
-    assert first.get("success") is True
-    _, first_manifest = _load_manifest_from_result(first)
-    registry_path = _write_incumbent_registry(
-        runtime_dir,
-        trader_type="opportunistic",
-        run_result=first,
-        manifest=first_manifest,
-        as_of_date="2026-03-24",
-    )
-
-    second = run_scheduled_trader_rl_training_job(
-        trader_type="opportunistic",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 22,
             "disable_incumbent_resolution": True,
             "registry_write_enabled": False,
             "optimization_lane": "algo_tune",
@@ -1960,30 +1775,17 @@ def test_rl_training_runtime_records_explicit_optimization_context(tmp_path: Pat
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
-    res = run_scheduled_trader_rl_training_job(
+    res = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        stage1_timesteps=16,
+        stage2_timesteps=8,
+        seed=123,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
             "optimization_lane": "algo_tune",
             "optimization_pack_id": "stable_algo_tune_v1",
             "compare_baseline_run_id": "rl_stable_baseline_manual",
@@ -2014,11 +1816,7 @@ def test_rl_training_runtime_applies_opportunistic_reward_candidate_pack(tmp_pat
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"opportunistic": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="opportunistic",
@@ -2068,11 +1866,7 @@ def test_rl_training_runtime_baseline_run_keeps_reward_candidate_shaping_disable
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"opportunistic": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="opportunistic",
@@ -2216,11 +2010,7 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
     first = run_scheduled_trader_rl_training_job(
@@ -2252,34 +2042,15 @@ def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_reg
         manifest=first_manifest,
     )
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "shadow_reset_enabled": True,
-            "shadow_reset_min_spacing_runs": 1,
-            "shadow_reset_trigger_no_promotion_streak": 1,
-            "shadow_reset_trigger_regression_streak": 1,
-            "shadow_reset_trigger_quality_fail_streak": 1,
-            "shadow_reset_stage1_timesteps": 30,
-            "shadow_reset_stage2_timesteps": 14,
-            "shadow_reset_trigger_fine_symbol_overlap_min": 1.0,
-            "allow_stable_shadow_reset": True,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 22,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=22,
+        extra_metadata=_build_stable_shadow_reset_metadata(
+            allow_stable_shadow_reset=True,
+        ),
     )
 
     assert second.get("success") is True
@@ -2309,69 +2080,24 @@ def test_rl_training_runtime_blocks_stable_shadow_reset_without_explicit_opt_in(
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
-    first = run_scheduled_trader_rl_training_job(
+    first, _first_manifest_path, _first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 31,
-        },
-    )
-    assert first.get("success") is True
-    _, first_manifest = _load_manifest_from_result(first)
-    registry_path = _write_incumbent_registry(
-        runtime_dir,
-        trader_type="stable",
-        run_result=first,
-        manifest=first_manifest,
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=31,
     )
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "shadow_reset_enabled": True,
-            "shadow_reset_min_spacing_runs": 1,
-            "shadow_reset_trigger_no_promotion_streak": 1,
-            "shadow_reset_trigger_regression_streak": 1,
-            "shadow_reset_trigger_quality_fail_streak": 1,
-            "shadow_reset_stage1_timesteps": 30,
-            "shadow_reset_stage2_timesteps": 14,
-            "shadow_reset_trigger_fine_symbol_overlap_min": 1.0,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 32,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=32,
+        extra_metadata=_build_stable_shadow_reset_metadata(),
     )
 
     assert second.get("success") is False
@@ -2395,25 +2121,12 @@ def test_rl_training_runtime_blocks_formal_fallback_incumbent_continue(
     )
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
-    first = run_scheduled_trader_rl_training_job(
+    first = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 41,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=41,
     )
     assert first.get("success") is True
     first_manifest_path, first_manifest = _load_manifest_from_result(first)
@@ -2423,38 +2136,22 @@ def test_rl_training_runtime_blocks_formal_fallback_incumbent_continue(
         + "\n",
         encoding="utf-8",
     )
-    fallback_candidate = _build_incumbent_registry_row(
+    fallback_candidate = _build_fallback_incumbent_candidate(
         trader_type="stable",
         run_result=first,
         manifest=first_manifest,
         manifest_path=first_manifest_path,
         as_of_date="2026-03-18",
     )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime.find_best_incumbent_model",
-        lambda *args, **kwargs: dict(fallback_candidate),
-    )
+    _install_fallback_incumbent_candidate(monkeypatch, candidate=fallback_candidate)
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 42,
-            "schedule_mode": "formal",
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=42,
+        extra_metadata=_build_formal_fallback_continue_blocked_metadata(),
     )
 
     assert second.get("success") is False
@@ -2480,11 +2177,7 @@ def test_rl_training_runtime_keeps_risk_pressure_reward_scale_for_non_formal_mod
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -2534,11 +2227,7 @@ def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
 
@@ -2553,11 +2242,7 @@ def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continu
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
@@ -2565,48 +2250,24 @@ def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continu
         trader_type="stable",
         window_days=90,
         trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 11,
-        },
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            seed=11,
+        ),
     )
     assert first.get("success") is True
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "cold_start_stage1_timesteps": 1000,
-            "cold_start_stage2_timesteps": 500,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 12,
-            "disable_incumbent_continue": True,
-            "registry_write_enabled": False,
-            "schedule_mode": "smoke",
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=12,
+        stage1_timesteps=16,
+        stage2_timesteps=8,
+        extra_metadata=_build_smoke_continue_disabled_metadata(),
     )
     assert second.get("success") is True
     second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
@@ -2617,84 +2278,36 @@ def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continu
     assert int((second_meta or {}).get("stage1_timesteps_effective") or 0) == 16
     assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 8
 
-    first = run_scheduled_trader_rl_training_job(
+    first = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 31,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=31,
     )
 
     assert first.get("success") is True
-    first_manifest = json.loads(Path(str(first.get("manifest_path"))).read_text(encoding="utf-8"))
-    first_meta = first_manifest.get("metadata") if isinstance(first_manifest, dict) else {}
-    first_compare = (first_manifest.get("metrics") or {}).get("compare") if isinstance(first_manifest, dict) else {}
+    _, first_manifest = _load_manifest_from_result(first)
     registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
     if registry_path.exists():
         registry_path.write_text('{"schema_version":1,"updated_at_utc":"2026-03-18T00:00:00Z","incumbents":{}}\n', encoding="utf-8")
-    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
-    bootstrap_registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-18T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": str(first.get("artifact_id") or ""),
-                        "trader_type": "stable",
-                        "as_of_date": "2026-03-18",
-                        "manifest_path": str(first.get("manifest_path") or ""),
-                        "signature": dict((first_meta or {}).get("model_compatibility_signature") or {}),
-                        "summary": dict((first_compare or {}).get("challenger_summary") or {}),
-                        "compare_score": float((first_compare or {}).get("challenger_score") or 0.0),
-                        "bootstrap_decision": {
-                            "decision": "skip_bootstrap_incumbent",
-                            "recorded": False,
-                            "reason": "bootstrap_registry_retired_from_mainline",
-                        },
-                        "updated_at_utc": "2026-03-18T00:00:00Z",
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_bootstrap_incumbent_registry(
+        runtime_dir,
+        incumbents={
+            "stable": _build_bootstrap_incumbent_registry_row(
+                trader_type="stable",
+                run_result=first,
+                manifest=first_manifest,
+            )
+        },
     )
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="stable",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 32,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=32,
     )
 
     assert second.get("success") is True
@@ -2711,35 +2324,20 @@ def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    bootstrap_registry_path = _build_bootstrap_incumbent_registry_path(runtime_dir)
-    bootstrap_registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-20T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": "bootstrap_artifact",
-                        "trader_type": "stable",
-                        "manifest_path": "/tmp/bootstrap_manifest.json",
-                        "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-                        "compare_score": 0.12,
-                    }
-                },
-            },
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_bootstrap_registry_candidate(
+        runtime_dir,
+        trader_type="stable",
+        artifact_id="bootstrap_artifact",
+        manifest_path="/tmp/bootstrap_manifest.json",
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_score=0.12,
     )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime.find_best_incumbent_model",
-        lambda *args, **kwargs: {
-            "artifact_id": "fallback_artifact",
-            "manifest_path": "/tmp/fallback_manifest.json",
-            "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-            "compare_score": 0.42,
-        },
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path="/tmp/fallback_manifest.json",
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_score=0.42,
     )
 
     candidate, source = _resolve_incumbent_candidate(
@@ -2785,17 +2383,15 @@ def test_resolve_incumbent_candidate_marks_registry_signature_mismatch_before_fa
         + "\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime.find_best_incumbent_model",
-        lambda *args, **kwargs: {
-            "artifact_id": "fallback_artifact",
-            "manifest_path": "/tmp/fallback_manifest.json",
-            "signature": {
-                "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
-                "action_space_family": "bucketed_target_position",
-            },
-            "compare_score": 0.42,
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path="/tmp/fallback_manifest.json",
+        signature={
+            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+            "action_space_family": "bucketed_target_position",
         },
+        compare_score=0.42,
     )
 
     candidate, source = _resolve_incumbent_candidate(
@@ -2822,28 +2418,13 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     run_dir = runtime_dir / "training_runs" / "fallback_no_write"
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = run_dir / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(
-            {
-                "metadata": {
-                    "registry_write_enabled": False,
-                    "observation_schema_lifecycle": "formal",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime.find_best_incumbent_model",
-        lambda *args, **kwargs: {
-            "artifact_id": "fallback_artifact",
-            "manifest_path": str(manifest_path.as_posix()),
-            "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-            "compare_score": 0.42,
-        },
+    _write_formal_no_write_manifest(manifest_path)
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path=str(manifest_path.as_posix()),
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_score=0.42,
     )
 
     candidate, source = _resolve_incumbent_candidate(
@@ -2973,72 +2554,33 @@ def test_rl_training_runtime_excludes_fallback_incumbent_from_compare_metadata(
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"opportunistic":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"opportunistic": symbols})
 
-    first = run_scheduled_trader_rl_training_job(
+    first = _run_training_runtime_job(
         trader_type="opportunistic",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 21,
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=21,
     )
     assert first.get("success") is True
     first_manifest_path, first_manifest = _load_manifest_from_result(first)
-    fallback_candidate = _build_incumbent_registry_row(
+    fallback_candidate = _build_fallback_incumbent_candidate(
         trader_type="opportunistic",
         run_result=first,
         manifest=first_manifest,
         manifest_path=first_manifest_path,
         as_of_date="2026-03-24",
     )
-    monkeypatch.setattr(
-        "zservices.training.rl_training_runtime.find_best_incumbent_model",
-        lambda *args, **kwargs: dict(fallback_candidate),
-    )
+    _install_fallback_incumbent_candidate(monkeypatch, candidate=fallback_candidate)
 
-    second = run_scheduled_trader_rl_training_job(
+    second = _run_training_runtime_job(
         trader_type="opportunistic",
-        window_days=90,
-        trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 22,
-            "schedule_mode": "smoke",
-            "registry_write_enabled": False,
-            "training_release_lane": "research_only",
-            "request_purpose": "optuna_research",
-            "disable_incumbent_continue": True,
-            "optimization_lane": "algo_tune",
-            "optimization_pack_id": "opportunistic_algo_tune_fallback_compare_cut",
-        },
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=22,
+        extra_metadata=_build_research_only_fallback_compare_metadata(),
     )
 
     assert second.get("success") is True
@@ -3107,27 +2649,14 @@ def test_resolve_incumbent_candidate_hydrates_registry_summary_from_manifest(tmp
         + "\n",
         encoding="utf-8",
     )
-    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
-    registry_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "updated_at_utc": "2026-03-20T00:00:00Z",
-                "incumbents": {
-                    "stable": {
-                        "artifact_id": "incumbent_artifact",
-                        "manifest_path": str(manifest_path.as_posix()),
-                        "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
-                        "summary": {"profitability_after_fee": 0.46},
-                        "compare_score": 0.42,
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_registry_incumbent_row(
+        runtime_dir,
+        trader_type="stable",
+        artifact_id="incumbent_artifact",
+        manifest_path=str(manifest_path.as_posix()),
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        summary={"profitability_after_fee": 0.46},
+        compare_score=0.42,
     )
 
     candidate, source = _resolve_incumbent_candidate(
@@ -3401,11 +2930,7 @@ def test_rl_training_runtime_defaults_universe_to_stock_pool_and_restricts_candi
     for sym in all_symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000002.SZ","000003.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": ["000002.SZ", "000003.SZ"]})
 
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._load_universe_symbols_from_stock_pool",
@@ -3571,11 +3096,7 @@ def test_rl_training_runtime_can_reuse_selection_artifact_for_pure_seed_compare(
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        "{\"candidate_symbols_by_trader\":{\"stable\":[\"000001.SZ\",\"000002.SZ\",\"000003.SZ\"]}}\n",
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     common_meta = {
         "runtime_dir": str(runtime_dir),
@@ -3650,18 +3171,9 @@ def test_rl_training_runtime_prioritizes_trader_candidate_order_for_stage2(tmp_p
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        json.dumps(
-            {
-                "candidate_symbols_by_trader": {
-                    "stable": ["000004.SZ", "000003.SZ", "000002.SZ", "000001.SZ"]
-                }
-            },
-            ensure_ascii=False,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_candidate_symbols_by_trader(
+        runtime_dir,
+        {"stable": ["000004.SZ", "000003.SZ", "000002.SZ", "000001.SZ"]},
     )
 
     monkeypatch.setattr(
@@ -3806,11 +3318,7 @@ def test_rl_training_runtime_records_seat_env_manifest_and_shadow(tmp_path: Path
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -3923,11 +3431,7 @@ def test_rl_training_runtime_records_continuous_action_space_identity(tmp_path: 
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     res = run_scheduled_trader_rl_training_job(
         trader_type="stable",
@@ -4000,11 +3504,7 @@ def test_rl_training_runtime_marks_action_diagnostics_degraded_when_action_space
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ","000003.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
 
     original = _build_action_space_identity
     call_counter = {"count": 0}
@@ -4165,11 +3665,7 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     for sym in symbols:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
 
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-    (runtime_dir / "candidate_symbols_by_trader.json").write_text(
-        '{"candidate_symbols_by_trader":{"stable":["000001.SZ","000002.SZ"]}}\n',
-        encoding="utf-8",
-    )
+    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
 
     first = run_scheduled_trader_rl_training_job(
@@ -4206,23 +3702,16 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
         trader_type="stable",
         window_days=90,
         trigger_source="test",
-        extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 24,
-            "stage2_timesteps": 12,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 12,
-            "disable_incumbent_continue": True,
-            "registry_write_enabled": False,
-        },
+        extra_metadata=_build_training_runtime_metadata(
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+            seed=12,
+            extra_metadata={
+                "disable_incumbent_continue": True,
+                "registry_write_enabled": False,
+            },
+        ),
     )
     assert second.get("success") is True
     second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
@@ -4236,7 +3725,7 @@ def test_rl_training_runtime_can_disable_continue_and_registry_writes(tmp_path: 
     assert str((second_meta or {}).get("incumbent_artifact_id_before_run") or "") == str(first.get("artifact_id") or "")
     second_compare = (second_manifest.get("metrics") or {}).get("compare") if isinstance(second_manifest, dict) else {}
     second_decision = (second_compare or {}).get("promotion_decision") if isinstance(second_compare, dict) else {}
-    assert str((second_decision or {}).get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
+    assert str((second_decision or {}).get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
     assert "release_gate_passed" in dict(second_decision or {})
     second_summary = (second_decision or {}).get("challenger_compare_summary") if isinstance(second_decision, dict) else {}
     assert isinstance(second_summary, dict)

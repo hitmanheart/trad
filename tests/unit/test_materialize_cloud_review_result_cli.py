@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -27,17 +27,17 @@ def test_materialize_cloud_review_result_cli_success(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
+    module = cast(object, _load_module())
     calls: list[tuple[str, str, str, bool]] = []
 
     def _fake_materialize(
         *,
-        response_json_path: Any = None,
-        payload_json_path: Any = None,
-        output_root: Any = None,
+        response_json_path: object = None,
+        payload_json_path: object = None,
+        output_root: object = None,
         write: bool = False,
-        **_kwargs: Any,
-    ) -> dict[str, Any]:
+        **_kwargs: object,
+    ) -> dict[str, object]:
         calls.append(
             (
                 Path(response_json_path).as_posix(),
@@ -67,9 +67,9 @@ def test_materialize_cloud_review_result_cli_returns_nonzero_when_invalid(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
+    module = cast(object, _load_module())
 
-    def _fake_materialize(**_kwargs: Any) -> dict[str, Any]:
+    def _fake_materialize(**_kwargs: object) -> dict[str, object]:
         return {"status": "invalid_cloud_review_response", "as_of_date": "", "validation": {"issues": ["read_only_must_be_true"]}}
 
     monkeypatch.setattr(module, "materialize_cloud_review_reasoning", _fake_materialize)

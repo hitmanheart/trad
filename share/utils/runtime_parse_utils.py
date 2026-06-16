@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 _TRADER_CANONICAL = ("stable", "trend", "opportunistic", "explorer")
 
 
-def read_json_dict(path: str | Path | None) -> dict[str, Any] | None:
+def read_json_dict(path: str | Path | None) -> JsonDict | None:
     try:
         p = Path(path) if path is not None else None
         if p is None or not p.exists():
@@ -30,7 +31,7 @@ def read_json_dict(path: str | Path | None) -> dict[str, Any] | None:
         return None
 
 
-def safe_float(value: Any, default: float | None = None) -> float | None:
+def safe_float(value: object, default: float | None = None) -> float | None:
     try:
         return float(value)
     except (TypeError, ValueError, OverflowError):
@@ -39,7 +40,7 @@ def safe_float(value: Any, default: float | None = None) -> float | None:
         return float(default)
 
 
-def safe_int(value: Any, default: int | None = None) -> int | None:
+def safe_int(value: object, default: int | None = None) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -48,14 +49,14 @@ def safe_int(value: Any, default: int | None = None) -> int | None:
         return int(default)
 
 
-def safe_str(value: Any, default: str = "") -> str:
+def safe_str(value: object, default: str = "") -> str:
     try:
         return str(value or "").strip()
     except (TypeError, ValueError):
         return str(default)
 
 
-def normalize_trader_type(raw: Any, *, default: str = "stable") -> str:
+def normalize_trader_type(raw: object, *, default: str = "stable") -> str:
     if hasattr(raw, "value") and isinstance(raw.value, str):
         base = str(raw.value or "").strip()
     else:

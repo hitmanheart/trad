@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -10,23 +10,23 @@ from zinfra.persistence.structures import MarketData, Portfolio
 
 
 class OrderEventLike(Protocol):
-    strategy_tag: Any
-    symbol: Any
-    order_type: Any
-    quantity: Any
-    direction: Any
-    price: Any
-    order_id: Any
-    metadata: Any
+    strategy_tag: object
+    symbol: object
+    order_type: object
+    quantity: object
+    direction: object
+    price: object
+    order_id: object
+    metadata: object
 
 
 class SignalEventLike(Protocol):
-    strategy_tag: Any
-    symbol: Any
-    signal_type: Any
+    strategy_tag: object
+    symbol: object
+    signal_type: object
 
 
-def _load_event_class(module_name: str, attr: str) -> type[Any] | None:
+def _load_event_class(module_name: str, attr: str) -> type[object] | None:
     try:
         mod = importlib.import_module(module_name)
     except ImportError:
@@ -35,22 +35,22 @@ def _load_event_class(module_name: str, attr: str) -> type[Any] | None:
     return obj if isinstance(obj, type) else None
 
 
-_ORDER_EVENT_CLS: type[Any] | None = _load_event_class("zservices.events", "OrderEvent")
-_SIGNAL_EVENT_CLS: type[Any] | None = _load_event_class("zservices.events", "SignalEvent")
+_ORDER_EVENT_CLS: type[object] | None = _load_event_class("zservices.events", "OrderEvent")
+_SIGNAL_EVENT_CLS: type[object] | None = _load_event_class("zservices.events", "SignalEvent")
 
 
 class _FallbackOrderEvent:
     def __init__(
         self,
-        strategy_tag: Any = None,
-        symbol: Any = None,
-        order_type: Any = None,
-        quantity: Any = None,
-        direction: Any = None,
-        price: Any = None,
-        order_id: Any = None,
-        metadata: Any = None,
-        **kwargs: Any,
+        strategy_tag: object = None,
+        symbol: object = None,
+        order_type: object = None,
+        quantity: object = None,
+        direction: object = None,
+        price: object = None,
+        order_id: object = None,
+        metadata: object = None,
+        **kwargs: object,
     ) -> None:
         self.strategy_tag = strategy_tag
         self.symbol = symbol
@@ -67,10 +67,10 @@ class _FallbackOrderEvent:
 class _FallbackSignalEvent:
     def __init__(
         self,
-        strategy_tag: Any = None,
-        symbol: Any = None,
-        signal_type: Any = None,
-        **kwargs: Any,
+        strategy_tag: object = None,
+        symbol: object = None,
+        signal_type: object = None,
+        **kwargs: object,
     ) -> None:
         self.strategy_tag = strategy_tag
         self.symbol = symbol
@@ -79,17 +79,17 @@ class _FallbackSignalEvent:
             setattr(self, k, v)
 
 
-def _new_order_event(**kwargs: Any) -> OrderEventLike:
+def _new_order_event(**kwargs: object) -> OrderEventLike:
     if _ORDER_EVENT_CLS is not None:
         return _ORDER_EVENT_CLS(**kwargs)
     return _FallbackOrderEvent(**kwargs)
 
 
-def _is_order_event(obj: Any) -> bool:
+def _is_order_event(obj: object) -> bool:
     return _ORDER_EVENT_CLS is not None and isinstance(obj, _ORDER_EVENT_CLS)
 
 
-def _is_signal_event(obj: Any) -> bool:
+def _is_signal_event(obj: object) -> bool:
     return _SIGNAL_EVENT_CLS is not None and isinstance(obj, _SIGNAL_EVENT_CLS)
 
 

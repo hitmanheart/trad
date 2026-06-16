@@ -13,7 +13,8 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -23,7 +24,7 @@ def _parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def _fmt_pct(x: Any) -> str:
+def _fmt_pct(x: object) -> str:
     try:
         if x is None:
             return "-"
@@ -32,11 +33,11 @@ def _fmt_pct(x: Any) -> str:
         return "-"
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -51,7 +52,7 @@ def main() -> int:
     if not isinstance(raw_obj, dict):
         print(f"invalid_json_object: {p}")
         return 2
-    obj: dict[str, Any] = raw_obj
+    obj: JsonDict = raw_obj
     diag = _as_dict(obj.get("diagnostics"))
     inp = _as_dict(obj.get("inputs"))
     window_start = inp.get("window_start")

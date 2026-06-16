@@ -9,8 +9,6 @@ Date: 2025-01-25
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any
-
 from share.types import AuditLevel
 
 
@@ -53,7 +51,7 @@ class IAuditService(ABC):
         level: AuditLevel = AuditLevel.MEDIUM,
         user_id: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """记录审计日志
 
@@ -89,7 +87,7 @@ class IAuditService(ABC):
 
     @abstractmethod
     def log_performance_audit(
-        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: Any
+        self, operation: str, duration_ms: float, trace_id: str | None = None, **kwargs: object
     ) -> None:
         """记录性能审计日志
 
@@ -108,7 +106,7 @@ class IAuditService(ABC):
         user_id: str | None = None,
         ip_address: str | None = None,
         trace_id: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> None:
         """记录安全审计日志
 
@@ -122,7 +120,7 @@ class IAuditService(ABC):
         """
 
     @abstractmethod
-    def get_audit_context(self) -> dict[str, Any]:
+    def get_audit_context(self) -> dict[str, object]:
         """获取当前审计上下文
 
         Returns:
@@ -130,7 +128,7 @@ class IAuditService(ABC):
         """
 
     @abstractmethod
-    def set_audit_context(self, **kwargs: Any) -> None:
+    def set_audit_context(self, **kwargs: object) -> None:
         """设置审计上下文
 
         Args:

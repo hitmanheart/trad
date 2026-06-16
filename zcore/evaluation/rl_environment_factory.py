@@ -73,7 +73,7 @@ class RLEnvironmentFactory:
             pass
         return False
 
-    def create_trading_env(self, config: RLEnvironmentConfig) -> Any:
+    def create_trading_env(self, config: RLEnvironmentConfig) -> object:
         """创建标准化交易环境
 
         Args:
@@ -131,7 +131,7 @@ class RLEnvironmentFactory:
                 return self._create_mock_trading_env(config)
             raise
 
-    def _create_basic_trading_env(self, config: RLEnvironmentConfig) -> Any | None:
+    def _create_basic_trading_env(self, config: RLEnvironmentConfig) -> object | None:
         """创建基础交易环境
 
         Args:
@@ -234,22 +234,22 @@ class RLEnvironmentFactory:
 
         return result_data
 
-    def _create_portfolio_env(self, config: RLEnvironmentConfig) -> Any | None:
+    def _create_portfolio_env(self, config: RLEnvironmentConfig) -> object | None:
         """创建投资组合环境"""
         self.logger.info("创建投资组合环境（待实现）")
         return self._create_mock_env(config)
 
-    def _create_market_making_env(self, config: RLEnvironmentConfig) -> Any | None:
+    def _create_market_making_env(self, config: RLEnvironmentConfig) -> object | None:
         """创建做市商环境"""
         self.logger.info("创建做市商环境（待实现）")
         return self._create_mock_env(config)
 
-    def _create_arbitrage_env(self, config: RLEnvironmentConfig) -> Any | None:
+    def _create_arbitrage_env(self, config: RLEnvironmentConfig) -> object | None:
         """创建套利环境"""
         self.logger.info("创建套利环境（待实现）")
         return self._create_mock_env(config)
 
-    def _create_mock_trading_env(self, config: RLEnvironmentConfig) -> Any:
+    def _create_mock_trading_env(self, config: RLEnvironmentConfig) -> object:
         """创建模拟交易环境
 
         Args:
@@ -261,7 +261,7 @@ class RLEnvironmentFactory:
         """
         return MockTradingEnv(config)
 
-    def _create_mock_env(self, config: RLEnvironmentConfig) -> Any:
+    def _create_mock_env(self, config: RLEnvironmentConfig) -> object:
         """创建通用模拟环境"""
         return MockTradingEnv(config)
 

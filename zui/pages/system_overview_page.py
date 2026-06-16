@@ -19,6 +19,9 @@ from zinfra.logging import get_logger
 from zservices.preflight.cloud_review_payload_service import describe_cloud_review_scene
 from zservices.trading.promotion_evidence_service import describe_execution_sanity_scope_caption, humanize_rejection_reason_category
 from zui.base import ZBasePage
+from zui.pages.system_overview_team_seat_readout_helpers import (
+    extract_team_seat_readout_from_offline_eval,
+)
 from zui.services.manual_review_data_service import (
     TRADE_GATE_OFFLINE_COMPARE_LAST,
     is_acknowledged,
@@ -1652,103 +1655,7 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
 
 
 def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) -> dict[str, Any] | None:
-    """从 offline-eval 报告中提取团队席位管理的人话摘要（只读）。"""
-    payload = tp_eval if isinstance(tp_eval, dict) else {}
-    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
-    plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
-    by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
-    default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
-    diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
-    if not diagnostics:
-        return None
-
-    try:
-        from zui.pages.trading_plan_page import (
-            _build_learned_fields_verify_readout,
-            _build_phase25_verify_readout,
-            _build_seat_state_snapshot_readout,
-            _build_team_seat_risk_readout,
-            _build_team_trader_held_add_summary_line,
-            _build_team_trader_held_reasoning_alert_summary_line,
-            _build_team_trader_held_reasoning_comparison_rows,
-            _build_team_trader_held_reasoning_comparison_summary_line,
-            _build_team_trader_seat_state_action_evidence_rows,
-            _build_team_trader_seat_state_action_rows,
-            _build_trader_team_seat_feedback_rows,
-            _humanize_explicit_sell_execution_reason,
-            _humanize_override_reason_counts,
-            _humanize_reduce_execution_reason,
-        )
-    except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-        return None
-
-    out = _build_team_seat_risk_readout(diagnostics)
-    if not isinstance(out, dict) or not out:
-        return None
-    out = dict(out)
-    explicit_sell_summary = diagnostics.get("explicit_sell_summary") if isinstance(diagnostics.get("explicit_sell_summary"), dict) else {}
-    if explicit_sell_summary:
-        explicit_sell_summary = dict(explicit_sell_summary)
-        if not str(explicit_sell_summary.get("execution_reason_human") or "").strip():
-            explicit_sell_summary["execution_reason_human"] = _humanize_explicit_sell_execution_reason(
-                reason_code=str(explicit_sell_summary.get("execution_reason_code") or ""),
-                missing_sell_order_count=int(explicit_sell_summary.get("missing_sell_order_count") or 0),
-                explicit_sell_bypass_count=int(explicit_sell_summary.get("explicit_sell_bypass_count") or 0),
-            )
-        out["explicit_sell_summary"] = dict(explicit_sell_summary)
-    reduce_summary = diagnostics.get("reduce_summary") if isinstance(diagnostics.get("reduce_summary"), dict) else {}
-    if reduce_summary:
-        reduce_summary = dict(reduce_summary)
-        if not str(reduce_summary.get("execution_reason_human") or "").strip():
-            reduce_summary["execution_reason_human"] = _humanize_reduce_execution_reason(
-                reason_code=str(reduce_summary.get("execution_reason_code") or ""),
-                missing_reduce_order_count=int(reduce_summary.get("missing_reduce_order_count") or 0),
-            )
-        out["reduce_summary"] = dict(reduce_summary)
-    out["window_end"] = payload.get("window_end")
-    out["generated_at"] = payload.get("generated_at")
-    out["trader_feedback_rows"] = _build_trader_team_seat_feedback_rows(diagnostics)
-    order_policy_scope_summary = diagnostics.get("order_policy_scope_summary") if isinstance(diagnostics.get("order_policy_scope_summary"), dict) else {}
-    if order_policy_scope_summary:
-        order_policy_scope_summary = dict(order_policy_scope_summary)
-        if not isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) or not str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip():
-            human_counts, summary_line = _humanize_override_reason_counts(order_policy_scope_summary.get("override_reason_counts"))
-            if human_counts:
-                order_policy_scope_summary["override_reason_counts_human"] = dict(human_counts)
-            if summary_line:
-                order_policy_scope_summary["override_reason_summary_line"] = summary_line
-        out["order_policy_scope_summary"] = dict(order_policy_scope_summary)
-    trader_evidence_window_end = inputs.get("trader_evidence_window_end") if isinstance(inputs.get("trader_evidence_window_end"), dict) else {}
-    default_evidence = trader_evidence_window_end.get("default") if isinstance(trader_evidence_window_end.get("default"), dict) else {}
-    seat_state_readout = _build_seat_state_snapshot_readout(default_evidence)
-    if isinstance(seat_state_readout, dict) and seat_state_readout:
-        out["seat_state_snapshot_rows"] = list(seat_state_readout.get("rows") or [])
-        out["seat_state_snapshot_summary_line"] = str(seat_state_readout.get("summary_line") or "")
-    seat_state_action_rows = _build_team_trader_seat_state_action_rows(by_trader)
-    if seat_state_action_rows:
-        out["seat_state_action_rows"] = list(seat_state_action_rows)
-        action_evidence_rows = _build_team_trader_seat_state_action_evidence_rows(seat_state_action_rows)
-        if action_evidence_rows:
-            out["seat_state_action_evidence_rows"] = list(action_evidence_rows)
-        comparison_rows = _build_team_trader_held_reasoning_comparison_rows(seat_state_action_rows)
-        if comparison_rows:
-            out["seat_state_action_comparison_rows"] = list(comparison_rows)
-            comparison_summary_line = _build_team_trader_held_reasoning_comparison_summary_line(comparison_rows)
-            if comparison_summary_line:
-                out["seat_state_action_comparison_summary_line"] = comparison_summary_line
-            alert_summary_line = _build_team_trader_held_reasoning_alert_summary_line(comparison_rows)
-            if alert_summary_line:
-                out["seat_state_action_alert_summary_line"] = alert_summary_line
-        held_add_summary_line = _build_team_trader_held_add_summary_line(seat_state_action_rows)
-        if held_add_summary_line:
-            out["held_add_summary_line"] = held_add_summary_line
-    learned_fields_verify_readout = _build_learned_fields_verify_readout(diagnostics)
-    if isinstance(learned_fields_verify_readout, dict) and learned_fields_verify_readout:
-        out["learned_fields_verify_readout"] = dict(learned_fields_verify_readout)
-    phase25_verify_readout = _build_phase25_verify_readout(diagnostics)
-    if isinstance(phase25_verify_readout, dict) and phase25_verify_readout:
-        out["phase25_verify_readout"] = dict(phase25_verify_readout)
-    return out
+    return extract_team_seat_readout_from_offline_eval(tp_eval)
 
 
 def _load_stock_selector_base_config() -> dict[str, Any]:

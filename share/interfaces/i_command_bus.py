@@ -7,7 +7,7 @@
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import TypeVar
 
 T = TypeVar("T")
 TCommand = TypeVar("TCommand", bound="Command")
@@ -44,7 +44,7 @@ class CommandHandler(ABC):
     """命令处理器基类"""
 
     @abstractmethod
-    def handle(self, command: Command) -> Any:
+    def handle(self, command: Command) -> object:
         """处理命令
 
         Args:
@@ -76,7 +76,7 @@ class ICommandBus(ABC):
         """
 
     @abstractmethod
-    def dispatch(self, command: Command) -> Any:
+    def dispatch(self, command: Command) -> object:
         """分发命令
 
         Args:
@@ -121,7 +121,7 @@ class SyncInMemoryCommandBus(ICommandBus):
             handler.__class__.__name__,
         )
 
-    def dispatch(self, command: Command) -> Any:
+    def dispatch(self, command: Command) -> object:
         """分发命令"""
         command_type = command.command_type
         if command_type not in self._handlers:
@@ -184,7 +184,7 @@ class SyncInMemoryCommandBus(ICommandBus):
         """
         return len(self._handlers)
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> dict[str, object]:
         """健康检查
 
         Returns:
@@ -213,7 +213,7 @@ class AsyncCommandBus(ICommandBus):
     """
 
     @abstractmethod
-    async def dispatch_async(self, command: Command) -> Any:
+    async def dispatch_async(self, command: Command) -> object:
         """异步分发命令
 
         Args:
@@ -241,7 +241,7 @@ class CommandMiddleware(ABC):
         """
 
     @abstractmethod
-    def after_handle(self, command: Command, result: Any) -> Any:
+    def after_handle(self, command: Command, result: object) -> object:
         """处理命令后的中间件逻辑
 
         Args:

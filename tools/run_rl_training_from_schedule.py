@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
@@ -336,6 +336,10 @@ _REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+
+class _RunOneBatchFn(Protocol):
+    def __call__(self, *, mode: str, bid: str) -> dict[str, Any]: ...
+
 _CLOUD_REVIEW_ACCEPTED_STATUSES = {
     "ok",
     "invalid_cloud_review_response",
@@ -534,7 +538,7 @@ def _build_execution_friction_summary(*, result_node: dict[str, Any]) -> dict[st
     }
 
 
-def _normalize_compare_score_weights(weights: Any) -> dict[str, float]:
+def _normalize_compare_score_weights(weights: object) -> dict[str, float]:
     out: dict[str, float] = {}
     if not isinstance(weights, dict):
         return out
@@ -797,7 +801,7 @@ def _active_traders_for_parallel_event(
     return list(wave_traders)
 
 
-def _normalize_optimization_lane(raw: Any) -> str:
+def _normalize_optimization_lane(raw: object) -> str:
     lane = str(raw or "").strip().lower()
     if lane in _OPTIMIZATION_LANES:
         return lane
@@ -1007,7 +1011,7 @@ def _ymd_to_iso(ymd: str) -> str | None:
     return f"{s[:4]}-{s[4:6]}-{s[6:]}"
 
 
-def _safe_float(v: Any) -> float | None:
+def _safe_float(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -1016,7 +1020,7 @@ def _safe_float(v: Any) -> float | None:
         return None
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
@@ -1303,7 +1307,7 @@ def _topn_jaccard(symbols_a: list[str], symbols_b: list[str], topn: int) -> floa
     return _jaccard(sa, sb)
 
 
-def _abs_diff(a: Any, b: Any) -> float | None:
+def _abs_diff(a: object, b: object) -> float | None:
     fa = _safe_float(a)
     fb = _safe_float(b)
     if fa is None or fb is None:
@@ -2859,7 +2863,7 @@ def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, An
     }
 
 
-def _build_plan_input_consistency_summary_fields(payload: Any) -> dict[str, Any]:
+def _build_plan_input_consistency_summary_fields(payload: object) -> dict[str, Any]:
     plan_input_consistency = payload if isinstance(payload, dict) else {}
     return {
         "plan_input_consistency_status": str(plan_input_consistency.get("status") or ""),
@@ -2872,7 +2876,7 @@ def _build_plan_input_consistency_summary_fields(payload: Any) -> dict[str, Any]
     }
 
 
-def _build_selector_quality_quickcheck_summary_fields(payload: Any) -> dict[str, Any]:
+def _build_selector_quality_quickcheck_summary_fields(payload: object) -> dict[str, Any]:
     selector_quality_quickcheck = payload if isinstance(payload, dict) else {}
     return {
         "selector_quality_quickcheck_status": str(selector_quality_quickcheck.get("status") or ""),
@@ -2892,7 +2896,7 @@ def _build_selector_quality_quickcheck_summary_fields(payload: Any) -> dict[str,
     }
 
 
-def _build_ohlcv_prewarm_summary_fields(payload: Any) -> dict[str, Any]:
+def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
     ohlcv_prewarm = payload if isinstance(payload, dict) else {}
     return {
         "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
@@ -3815,7 +3819,7 @@ def _run_regression_mode(
     args: argparse.Namespace,
     traders: list[str],
     as_of_date: str,
-    run_one_batch: Any,
+    run_one_batch: _RunOneBatchFn,
 ) -> int:
     reg_id = uuid.uuid4().hex[:12]
     reg_dir = Path("runtime_data/tmp/rl_reward_regression")

@@ -19,7 +19,7 @@ RECOVERABLE_TECHNICAL_INDICATOR_EXCEPTIONS = (
 )
 
 
-def register_zoned_evolution_runner(container: Any) -> None:
+def register_zoned_evolution_runner(container: object) -> None:
     """Register the zoned evolution runner into the zinfra DI container.
 
     This must NOT live in zinfra because it needs to import zservices.
@@ -44,7 +44,7 @@ def register_zoned_evolution_runner(container: Any) -> None:
     )
 
 
-def register_technical_indicators(container: Any) -> None:
+def register_technical_indicators(container: object) -> None:
     """Register `technical_indicators_service` into the primary DI container (SSOT).
 
     NOTE:
@@ -73,7 +73,7 @@ def register_technical_indicators(container: Any) -> None:
     container.register_instance("technical_indicators_service", svc, allow_override=True)
 
 
-def register_market_env_judge(container: Any) -> None:
+def register_market_env_judge(container: object) -> None:
     """Register MarketEnvJudge into the primary DI container (zinfra.di.container).
 
     约束：主 DI（SSOT）= zinfra.di.container.Container。
@@ -91,7 +91,7 @@ def register_market_env_judge(container: Any) -> None:
 
         return MarketEnvJudgeService(config=ServiceConfig())
 
-    def _factory(_c: Any):  # noqa: ANN001,ARG001
+    def _factory(_c: object):  # noqa: ARG001
         return _create_service()
 
     # Interface registration (preferred).
@@ -103,7 +103,7 @@ def register_market_env_judge(container: Any) -> None:
     )
 
 
-def register_indicator_calculator(container: Any, config: dict[str, Any] | None = None) -> None:
+def register_indicator_calculator(container: object, config: dict[str, Any] | None = None) -> None:
     """Register `IIndicatorCalculator` factory into zinfra DI container.
 
     This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
@@ -118,7 +118,7 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
     cache_ttl = int(indicator_config.get("cache_ttl", 3600))
     cache_dir = str(indicator_config.get("cache_dir", "cache/indicators"))
 
-    def _factory(c: Any):
+    def _factory(c: object):
         base_calc = TechnicalIndicatorCalculator(
             data_manager=c.resolve("IDataManager"),
             cache_dir=cache_dir,
@@ -151,7 +151,7 @@ def register_indicator_calculator(container: Any, config: dict[str, Any] | None 
     )
 
 
-def register_zservices_adapters(container: Any) -> None:
+def register_zservices_adapters(container: object) -> None:
     """Register zservices adapter implementations into zinfra DI container."""
 
     from zservices.bootstrap.service_registration import ZServicesRegistration
@@ -159,7 +159,7 @@ def register_zservices_adapters(container: Any) -> None:
     ZServicesRegistration(container).register_zservices_adapters()
 
 
-def register_all_cross_layer_services(container: Any, *, indicator_config: dict[str, Any] | None = None) -> None:
+def register_all_cross_layer_services(container: object, *, indicator_config: dict[str, Any] | None = None) -> None:
     """One-shot helper used by bootstraps/tests."""
 
     register_zservices_adapters(container)

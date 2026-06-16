@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -27,14 +27,14 @@ def test_mirror_context_hub_to_mongo_cli_defaults_to_dry_run(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
-    calls: dict[str, Any] = {}
+    module = cast(object, _load_module())
+    calls: dict[str, object] = {}
 
-    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
         calls["generate"] = kwargs
         return {"assets": [{"key": "review_case_pack"}], "topic_indexes": []}
 
-    def _fake_mirror(**kwargs: Any) -> dict[str, Any]:
+    def _fake_mirror(**kwargs: object) -> dict[str, object]:
         calls["mirror"] = kwargs
         return {
             "collection": "context_hub_asset_index",
@@ -62,8 +62,8 @@ def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
-    calls: dict[str, Any] = {}
+    module = cast(object, _load_module())
+    calls: dict[str, object] = {}
 
     class _FakeClient:
         def __init__(self) -> None:
@@ -75,15 +75,15 @@ def test_mirror_context_hub_to_mongo_cli_write_mongo_uses_collection(
     collection = object()
     client = _FakeClient()
 
-    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
         calls["generate"] = kwargs
         return {"assets": [], "topic_indexes": []}
 
-    def _fake_get_collection(**kwargs: Any) -> tuple[_FakeClient, object]:
+    def _fake_get_collection(**kwargs: object) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return client, collection
 
-    def _fake_mirror(**kwargs: Any) -> dict[str, Any]:
+    def _fake_mirror(**kwargs: object) -> dict[str, object]:
         calls["mirror"] = kwargs
         return {
             "collection": kwargs["collection_name"],

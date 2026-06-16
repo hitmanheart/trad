@@ -94,7 +94,7 @@ class IServiceRegistry(ABC):
     def register_service(
         self,
         service_name: str,
-        service_instance: Any,
+        service_instance: object,
         config: dict[str, Any] | None = None,
     ) -> bool:
         """注册服务实例
@@ -110,7 +110,7 @@ class IServiceRegistry(ABC):
         """
 
     @abstractmethod
-    def get_service(self, service_name: str) -> Any | None:
+    def get_service(self, service_name: str) -> object | None:
         """获取服务实例
 
         Args:
@@ -157,7 +157,7 @@ class IServiceRegistry(ABC):
         """Best-effort stop for a named service."""
         raise NotImplementedError
 
-    def health_check(self, service_name: str) -> dict[str, Any]:
+    def health_check(self, service_name: str) -> dict[str, object]:
         """Best-effort health check for a named service."""
         raise NotImplementedError
 
@@ -169,7 +169,7 @@ class IServiceCreator(ABC):
     """
 
     @abstractmethod
-    def create(self, service_type: str, **kwargs) -> Any | None:
+    def create(self, service_type: str, **kwargs: object) -> object | None:
         """创建服务实例
 
         Args:
@@ -249,7 +249,7 @@ class IUnifiedServiceFactory(Protocol):
         """
         ...
 
-    def get_service(self, service_name: str) -> Any | None:
+    def get_service(self, service_name: str) -> object | None:
         """获取已注册的服务实例
 
         Args:
@@ -263,7 +263,7 @@ class IUnifiedServiceFactory(Protocol):
 
     def register_service(
         self,
-        service: Any,
+        service: object,
         config: dict[str, Any] | None = None,
     ) -> None:
         """注册服务实例

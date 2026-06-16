@@ -6,8 +6,6 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
-
 
 class ComponentStatus(Enum):
     """组件状态枚举"""
@@ -61,7 +59,7 @@ class RenderContext:
     user_id: str | None = None
     tab_name: str | None = None
     user_permissions: list[str] = field(default_factory=list)
-    session_data: dict[str, Any] = field(default_factory=dict)
+    session_data: dict[str, object] = field(default_factory=dict)
     theme: str = "default"
     locale: str = "zh_CN"
 
@@ -76,10 +74,10 @@ class RenderContext:
         """检查是否具有指定权限"""
         return permission in self.user_permissions
 
-    def get_session_service(self, service_name: str) -> Any:
+    def get_session_service(self, service_name: str) -> object | None:
         """从会话数据中获取服务"""
         return self.session_data.get(service_name)
 
-    def set_session_service(self, service_name: str, service_instance: Any) -> None:
+    def set_session_service(self, service_name: str, service_instance: object) -> None:
         """向会话数据中设置服务"""
         self.session_data[service_name] = service_instance

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from tools import run_optuna_lgbm_research_once as m
 
@@ -39,13 +38,13 @@ class _FakeTrial:
             return float(min(high, low + float(step)))
         return float(high)
 
-    def suggest_categorical(self, name: str, values: list[Any]) -> Any:
+    def suggest_categorical(self, name: str, values: list[object]) -> object:
         return values[min(self.number, len(values) - 1)]
 
 
 class _FakeStudy:
     def __init__(self) -> None:
-        self.trials: list[dict[str, Any]] = []
+        self.trials: list[dict[str, object]] = []
 
     def optimize(self, objective, n_trials: int, timeout: int | None = None) -> None:
         del timeout
@@ -56,7 +55,7 @@ class _FakeStudy:
 
 
 class _FakeOptunaModule:
-    def create_study(self, **kwargs: Any) -> _FakeStudy:
+    def create_study(self, **kwargs: object) -> _FakeStudy:
         return _FakeStudy()
 
 
@@ -88,10 +87,10 @@ def test_run_optuna_lgbm_research_once_writes_isolated_artifacts(tmp_path: Path,
         encoding="utf-8",
     )
 
-    recorded_overrides: list[dict[str, Any]] = []
+    recorded_overrides: list[dict[str, object]] = []
     recorded_runtime_dirs: list[str] = []
 
-    def _fake_training_runner(**kwargs: Any) -> dict[str, Any]:
+    def _fake_training_runner(**kwargs: object) -> dict[str, object]:
         runtime_dir = Path(str(kwargs.get("runtime_dir")))
         recorded_runtime_dirs.append(runtime_dir.as_posix())
         recorded_overrides.append(dict(kwargs.get("lgbm_ranker_overrides") or {}))
@@ -222,9 +221,9 @@ def test_run_optuna_lgbm_research_once_readonly_minimal_smoke_excludes_stock_beh
         encoding="utf-8",
     )
 
-    captured: dict[str, Any] = {}
+    captured: dict[str, object] = {}
 
-    def _fake_training_runner(**kwargs: Any) -> dict[str, Any]:
+    def _fake_training_runner(**kwargs: object) -> dict[str, object]:
         captured["excluded_feature_groups"] = list(kwargs.get("excluded_feature_groups") or [])
         captured["excluded_features"] = list(kwargs.get("excluded_features") or [])
         captured["train_window_months"] = int(kwargs.get("train_window_months") or 0)

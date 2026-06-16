@@ -13,7 +13,8 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 def _resolve_tmp_root(explicit_path: str | None) -> Path:
@@ -40,7 +41,7 @@ def _walk_size_and_files(path: Path) -> tuple[int, int]:
     return int(total_bytes), int(total_files)
 
 
-def _format_bytes(size_bytes: Any) -> str:
+def _format_bytes(size_bytes: object) -> str:
     try:
         value = float(size_bytes or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -53,12 +54,12 @@ def _format_bytes(size_bytes: Any) -> str:
     return f"{value:.2f}{units[unit_index]}"
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _collect_rows(tmp_root: Path, *, max_depth: int) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _collect_rows(tmp_root: Path, *, max_depth: int) -> list[JsonDict]:
+    rows: list[JsonDict] = []
     if not tmp_root.exists() or not tmp_root.is_dir():
         return rows
     try:
@@ -97,7 +98,7 @@ def _collect_rows(tmp_root: Path, *, max_depth: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _build_payload(tmp_root: Path, *, max_depth: int) -> dict[str, Any]:
+def _build_payload(tmp_root: Path, *, max_depth: int) -> JsonDict:
     rows = _collect_rows(tmp_root, max_depth=max_depth)
     total_bytes = sum(int(row.get("size_bytes") or 0) for row in rows if int(row.get("depth") or 0) == 1)
     total_files = sum(int(row.get("file_count") or 0) for row in rows if int(row.get("depth") or 0) == 1)
@@ -113,7 +114,7 @@ def _build_payload(tmp_root: Path, *, max_depth: int) -> dict[str, Any]:
     }
 
 
-def _print_text(payload: dict[str, Any]) -> None:
+def _print_text(payload: JsonDict) -> None:
     print(f"tmp_root: {str(payload.get('tmp_root') or '')}")
     summary = _as_dict(payload.get("summary"))
     print(

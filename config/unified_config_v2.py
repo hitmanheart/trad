@@ -457,7 +457,7 @@ class UnifiedConfigManagerV2:
                     raise ValueError(f"{env_key} must not be empty")
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 
-    def _set_nested_value(self, data: dict[str, Any], path: str, value: Any) -> None:
+    def _set_nested_value(self, data: dict[str, Any], path: str, value: object) -> None:
         """设置嵌套字典值"""
         keys = path.split(".")
         current = data
@@ -732,7 +732,7 @@ class UnifiedConfigManagerV2:
     #
     # - key is None: returns a deepcopy of the raw config dict (SSOT)
     # - key is not None: returns value by dot-path, fallback to default
-    def get_config(self, key: str | None = None, default: Any = None) -> Any:
+    def get_config(self, key: str | None = None, default: object = None) -> object:
         if key is None:
             if self._config_data is None:
                 self._load_config()
@@ -740,7 +740,7 @@ class UnifiedConfigManagerV2:
             return copy.deepcopy(self._config_data)
         return self.get_value(key, default)
 
-    def set_config(self, key: str, value: Any) -> None:
+    def set_config(self, key: str, value: object) -> None:
         # IConfigManager contract: set_config updates the effective config view.
         # Persistence is opt-in via save_config(), and only supported for main-SSOT keys.
         self.set_value(key, value)
@@ -957,7 +957,7 @@ class UnifiedConfigManagerV2:
 
         return True
 
-    def get_value(self, key_path: str, default: Any = None) -> Any:
+    def get_value(self, key_path: str, default: object = None) -> object:
         """通过点分隔路径获取配置值"""
         if self._config_data is None:
             self._load_config()
@@ -1081,7 +1081,7 @@ class UnifiedConfigManagerV2:
         self._load_config()
 
     @staticmethod
-    def _set_path_value(target: dict[str, Any], key_path: str, value: Any) -> None:
+    def _set_path_value(target: dict[str, Any], key_path: str, value: object) -> None:
         keys = key_path.split(".")
         current: dict[str, Any] = target
         for key in keys[:-1]:
@@ -1092,7 +1092,7 @@ class UnifiedConfigManagerV2:
             current = child
         current[keys[-1]] = value
 
-    def set_value(self, key_path: str, value: Any) -> None:
+    def set_value(self, key_path: str, value: object) -> None:
         """Set a value on the effective config (in-memory only, no persistence)."""
         if self._config_data is None or self._config is None:
             self._load_config()
@@ -1167,7 +1167,7 @@ def get_evolution_enhancement_config(section: str | None = None) -> dict[str, An
     return _unified_config_manager.get_evolution_enhancement_config(section)
 
 
-def get_config_value(key_path: str, default: Any = None) -> Any:
+def get_config_value(key_path: str, default: object = None) -> object:
     """通过点分隔路径获取配置值"""
     return _unified_config_manager.get_value(key_path, default)
 

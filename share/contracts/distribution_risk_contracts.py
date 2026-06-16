@@ -81,7 +81,7 @@ class DistributionPlanAdjustmentDict(TypedDict, total=False):
     metadata: dict[str, Any]
 
 
-def _coerce_optional_float(value: Any) -> float | None:
+def _coerce_optional_float(value: object) -> float | None:
     try:
         if value is None or value == "":
             return None
@@ -90,12 +90,12 @@ def _coerce_optional_float(value: Any) -> float | None:
         return None
 
 
-def _coerce_float(value: Any, *, default: float = 0.0) -> float:
+def _coerce_float(value: object, *, default: float = 0.0) -> float:
     parsed = _coerce_optional_float(value)
     return float(parsed if parsed is not None else default)
 
 
-def _coerce_int(value: Any) -> int | None:
+def _coerce_int(value: object) -> int | None:
     try:
         if value is None or value == "":
             return None

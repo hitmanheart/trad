@@ -39,7 +39,7 @@ class TeamAccountExposurePaths:
         return self.history_dir / f"{as_of_date}_team_account_exposure.json"
 
 
-def _resolve_paths_from_account_config(account_config: Any | None) -> TeamAccountExposurePaths:
+def _resolve_paths_from_account_config(account_config: object | None) -> TeamAccountExposurePaths:
     if not isinstance(account_config, dict):
         return TeamAccountExposurePaths.default()
     seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
@@ -61,7 +61,7 @@ def _resolve_paths_from_account_config(account_config: Any | None) -> TeamAccoun
     return TeamAccountExposurePaths(base_dir=parent)
 
 
-def _write_json_atomic(path: Path, payload: Any) -> None:
+def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with tmp.open("w", encoding="utf-8") as f:
@@ -95,7 +95,7 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
     return None
 
 
-def _load_seat_ledger(account_config: Any) -> tuple[dict[str, Any], str | None]:
+def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
     if not isinstance(account_config, dict):
         return {}, None
     seat_ledger_meta = account_config.get("seat_ledger") if isinstance(account_config.get("seat_ledger"), dict) else {}
@@ -106,7 +106,7 @@ def _load_seat_ledger(account_config: Any) -> tuple[dict[str, Any], str | None]:
     return (dict(payload) if isinstance(payload, dict) else {}), raw_path
 
 
-def _collect_used_symbols(account_config: Any, signals_list: list[dict[str, Any]] | None) -> tuple[list[str], list[str], list[str]]:
+def _collect_used_symbols(account_config: object, signals_list: list[dict[str, Any]] | None) -> tuple[list[str], list[str], list[str]]:
     current_symbols = []
     if isinstance(account_config, dict):
         positions = account_config.get("positions") if isinstance(account_config.get("positions"), dict) else {}
@@ -281,7 +281,7 @@ def _aggregate_category_exposure(
 def build_team_account_exposure_snapshot(
     *,
     as_of_date: str,
-    account_config: Any | None,
+    account_config: object | None,
     signals_list: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     as_of_yyyymmdd = _normalize_yyyymmdd(str(as_of_date)) or str(as_of_date).replace("-", "")
@@ -361,7 +361,7 @@ def build_team_account_exposure_snapshot(
 def build_and_persist_team_account_exposure_snapshot(
     *,
     as_of_date: str,
-    account_config: Any | None,
+    account_config: object | None,
     signals_list: list[dict[str, Any]] | None,
     paths: TeamAccountExposurePaths | None = None,
 ) -> dict[str, Any]:

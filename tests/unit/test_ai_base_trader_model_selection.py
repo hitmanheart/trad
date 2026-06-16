@@ -6,7 +6,7 @@ Purpose: Ensure BaseEnvTrader.select_best_model prefers unified fitness_score (B
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterator
 
 from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics
 
@@ -14,23 +14,23 @@ from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetric
 class _DummyTrader(BaseEnvTrader):
     """A minimal BaseEnvTrader implementation for deterministic unit testing."""
 
-    def __init__(self, evaluations: dict[Any, EvaluationMetrics]) -> None:
+    def __init__(self, evaluations: dict[object, EvaluationMetrics]) -> None:
         super().__init__({"trader_id": "dummy"})
         self._evaluations = evaluations
 
-    def create_environment(self) -> Any:
+    def create_environment(self) -> object:
         return None
 
-    def train_model(self, data: Any | None = None) -> Any:
+    def train_model(self, data: object | None = None) -> object:
         raise NotImplementedError
 
-    def prepare_data(self) -> Any:
+    def prepare_data(self) -> object:
         return None
 
     def evaluate_training_result(
         self,
-        model: Any,
-        validation_data: Any | None = None,
+        model: object,
+        validation_data: object | None = None,
     ) -> EvaluationMetrics:
         _ = validation_data
         return self._evaluations[model]
@@ -89,8 +89,8 @@ def test_select_best_model_fails_without_first_candidate_when_selection_errors(
     m1 = object()
     m2 = object()
 
-    class _BrokenModelList(list[Any]):
-        def __iter__(self) -> Any:
+    class _BrokenModelList(list[object]):
+        def __iter__(self) -> Iterator[object]:
             raise RuntimeError("model iteration boom")
 
     trader = _DummyTrader({})
@@ -100,14 +100,13 @@ def test_select_best_model_fails_without_first_candidate_when_selection_errors(
     assert details["selection_method"] == "failed_selection_error"
     assert details["selected_index"] is None
 
-
 def test_base_env_trader_predict_prefers_generate_signals_over_legacy_alias() -> None:
     class _PriorityTrader(_DummyTrader):
-        def generate_signals(self, ohlcv: Any, **kwargs: Any) -> dict[str, Any]:
+        def generate_signals(self, ohlcv: object, **kwargs: object) -> dict[str, object]:
             _ = (ohlcv, kwargs)
             return {"action": "buy", "confidence": 0.8, "reasoning": "formal"}
 
-        def generate_trading_signals(self, data: Any) -> dict[str, Any]:
+        def generate_trading_signals(self, data: object) -> dict[str, object]:
             _ = data
             return {"action": "sell", "confidence": 0.2, "reasoning": "legacy"}
 

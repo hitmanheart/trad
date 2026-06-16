@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -40,6 +41,28 @@ MARKET_ENV_DAILY_FACTS_PROVENANCE_COLUMNS = (
 logger = logging.getLogger(__name__)
 
 
+class _MarketEnvDailyFactsServiceProtocol(Protocol):
+    config: object
+    _is_model_loaded: bool
+
+    def extract_market_features(
+        self,
+        *,
+        index_data: pd.DataFrame,
+        timestamp: datetime,
+    ) -> object: ...
+
+    def is_model_trained(self) -> bool: ...
+
+    def _predict_with_model(self, features: object) -> dict[str, object]: ...
+
+    def _normalize_probability_distribution(
+        self,
+        probability_distribution: Mapping[object, object] | None,
+        preferred_env: object | None = None,
+    ) -> dict[object, float]: ...
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -52,7 +75,7 @@ def _resolve_pointer_path(pointer_path: str | Path | None = None) -> Path:
     return Path(pointer_path) if pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
 
 
-def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, Any]:
+def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, object]:
     resolved = _resolve_pointer_path(pointer_path)
     if not resolved.exists():
         return {}
@@ -63,7 +86,7 @@ def _load_pointer_payload(pointer_path: str | Path | None = None) -> dict[str, A
     return payload if isinstance(payload, dict) else {}
 
 
-def _build_active_context_from_pointer_payload(pointer_payload: dict[str, Any]) -> dict[str, Any]:
+def _build_active_context_from_pointer_payload(pointer_payload: dict[str, object]) -> dict[str, object]:
     from zservices.market_env.model_management import ModelRegistry
 
     payload = pointer_payload if isinstance(pointer_payload, dict) else {}
@@ -253,7 +276,7 @@ def _build_market_env_default_model_feature_row() -> dict[str, float]:
     }
 
 
-def _build_market_env_default_semantic_row() -> dict[str, Any]:
+def _build_market_env_default_semantic_row() -> dict[str, object]:
     return {
         "market_env_confidence": 0.0,
         "market_env_confidence_semantics": "direction_volatility_axis_combined",
@@ -292,10 +315,10 @@ def _serialize_market_env_probability_distribution(probability_distribution: obj
 
 def _predict_market_env_daily_fact_row(
     *,
-    market_env_service: Any,
+    market_env_service: _MarketEnvDailyFactsServiceProtocol,
     index_window: pd.DataFrame,
     timestamp: datetime,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         MarketEnvJudgeOutputContract,
@@ -381,7 +404,7 @@ def _predict_market_env_daily_fact_row(
 def build_market_env_daily_facts_frame(
     *,
     index_df: pd.DataFrame,
-    market_env_service: Any,
+    market_env_service: _MarketEnvDailyFactsServiceProtocol,
     lookback_days: int,
     model_version_id: str,
 ) -> pd.DataFrame:
@@ -396,7 +419,7 @@ def build_market_env_daily_facts_frame(
     if work.empty:
         return pd.DataFrame()
 
-    rows: list[dict[str, Any]] = []
+    rows: list[dict[str, object]] = []
     lookback = max(20, int(lookback_days))
     default_row = _build_market_env_default_feature_row()
     for idx in range(len(work)):
@@ -426,7 +449,7 @@ def build_market_env_daily_facts_frame(
     return pd.DataFrame(rows)
 
 
-def resolve_active_market_env_model_context() -> dict[str, Any]:
+def resolve_active_market_env_model_context() -> dict[str, object]:
     from zservices.market_env.model_management import ModelRegistry
 
     pointer_ctx = _build_active_context_from_pointer_payload(_load_pointer_payload())

@@ -14,7 +14,8 @@ import math
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+JsonDict = dict[str, object]
+JsonDictMap = dict[str, JsonDict]
 
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
 SCHEMA_VERSION = "selection_score_saturation_diagnostics_v5"
@@ -43,7 +44,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -53,7 +54,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -61,16 +62,16 @@ def _safe_float(value: Any) -> float | None:
     return out if math.isfinite(out) else None
 
 
-def _safe_int(value: Any) -> int | None:
+def _safe_int(value: object) -> int | None:
     parsed = _safe_float(value)
     return int(parsed) if parsed is not None else None
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -1253,7 +1254,7 @@ def _reject_protected_candidate_output_root(output_root: Path) -> None:
             )
 
 
-def _write_json(path: Path, payload: Any) -> None:
+def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -1641,7 +1642,7 @@ def _rows_by_symbol(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _value_changed(left: Any, right: Any) -> bool:
+def _value_changed(left: object, right: object) -> bool:
     left_f = _safe_float(left)
     right_f = _safe_float(right)
     if left_f is not None or right_f is not None:
@@ -1751,7 +1752,7 @@ def _run_isolated_candidate_plan_diff(
     raw_score_blend_weight: float = RAW_SCORE_BLEND_WEIGHT,
     accounting_root: Path = DEFAULT_ACCOUNTING_ROOT,
     as_of_date: str | None = None,
-    plan_generator: Any | None = None,
+    plan_generator: object | None = None,
 ) -> dict[str, Any]:
     _reject_protected_candidate_output_root(output_root)
     calibration = report.get("selector_score_return_calibration")
@@ -2011,7 +2012,7 @@ def _run_isolated_candidate_plan_diff_samples(
     score_policy: str = "expected_score",
     raw_score_blend_weight: float = RAW_SCORE_BLEND_WEIGHT,
     accounting_root: Path = DEFAULT_ACCOUNTING_ROOT,
-    plan_generator: Any | None = None,
+    plan_generator: object | None = None,
 ) -> dict[str, Any]:
     calibration = report.get("selector_score_return_calibration")
     sample_pool = calibration.get("candidate_lane_sample_pool") if isinstance(calibration, dict) else None

@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 
@@ -23,6 +24,66 @@ RL_RUNTIME_PROGRESS_EXCEPTIONS = (
     AttributeError,
     IndexError,
 )
+
+
+class _SupportsNumEnvs(Protocol):
+    num_envs: int
+
+
+class _ProgressWriter(Protocol):
+    def __call__(self, payload: dict[str, object]) -> None: ...
+
+
+class _TimingRecorder(Protocol):
+    def __call__(self, name: str, started_perf: float, **extra: object) -> None: ...
+
+
+class _TimingSegmentSetter(Protocol):
+    def __call__(self, name: str, seconds: float, **extra: object) -> None: ...
+
+
+class _VectorEnvStageRecorder(Protocol):
+    def __call__(
+        self,
+        stage_name: str,
+        *,
+        build_sec: float | None = None,
+        learn_sec: float | None = None,
+        timesteps: int | None = None,
+        env_obj: _SupportsNumEnvs | None = None,
+    ) -> None: ...
+
+
+class _TrainingProgressCallback(Protocol):
+    num_timesteps: int
+
+    def done_stage(self) -> int: ...
+
+    def timing_summary(self) -> dict[str, object]: ...
+
+
+class _ProgressCallbackFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        stage: str,
+        stage_total: int,
+        overall_total: int,
+        base_offset: int = 0,
+    ) -> _TrainingProgressCallback: ...
+
+
+class _TrainableModel(Protocol):
+    def learn(
+        self,
+        total_timesteps: int,
+        callback: object | None = None,
+        reset_num_timesteps: bool = True,
+    ) -> object: ...
+
+
+class _UtcNowIsoFn(Protocol):
+    def __call__(self) -> str: ...
 
 
 def _utc_now_iso() -> str:
@@ -60,7 +121,7 @@ def _build_training_runtime_progress_helpers(
         except RL_RUNTIME_PROGRESS_EXCEPTIONS:
             pass
 
-    def _record_timing(name: str, started_perf: float, **extra: Any) -> None:
+    def _record_timing(name: str, started_perf: float, **extra: object) -> None:
         try:
             seg = {"seconds": float(max(0.0, time.perf_counter() - float(started_perf)))}
             if extra:
@@ -70,7 +131,7 @@ def _build_training_runtime_progress_helpers(
         except RL_RUNTIME_PROGRESS_EXCEPTIONS:
             pass
 
-    def _set_timing_segment(name: str, seconds: float, **extra: Any) -> None:
+    def _set_timing_segment(name: str, seconds: float, **extra: object) -> None:
         try:
             seg = {"seconds": float(max(0.0, float(seconds or 0.0)))}
             if extra:
@@ -104,7 +165,7 @@ def _build_training_runtime_progress_helpers(
         build_sec: float | None = None,
         learn_sec: float | None = None,
         timesteps: int | None = None,
-        env_obj: Any | None = None,
+        env_obj: _SupportsNumEnvs | None = None,
     ) -> None:
         try:
             node = runtime_timing.setdefault("vector_env", {})
@@ -136,18 +197,18 @@ def _build_training_runtime_progress_helpers(
 
 def _run_training_stage_with_progress(
     *,
-    model: Any,
+    model: _TrainableModel,
     stage_name: str,
     stage_total: int,
     overall_total: int,
     base_offset: int,
     selection_mode: str,
-    env_obj: Any,
-    write_progress: Any,
-    record_timing: Any,
-    set_timing_segment: Any,
-    record_vector_env_stage: Any,
-    progress_callback_factory: Any,
+    env_obj: _SupportsNumEnvs,
+    write_progress: _ProgressWriter,
+    record_timing: _TimingRecorder,
+    set_timing_segment: _TimingSegmentSetter,
+    record_vector_env_stage: _VectorEnvStageRecorder,
+    progress_callback_factory: _ProgressCallbackFactory,
     reset_num_timesteps: bool = True,
 ) -> tuple[int, float]:
     write_progress({"status": "running", "stage": str(stage_name), "updated_at_utc": _utc_now_iso()})
@@ -200,12 +261,12 @@ def _run_training_stage_with_progress(
 
 def _build_progress_callback_factory(
     *,
-    base_callback_cls: Any,
-    write_progress: Any,
-    utc_now_iso_fn: Any,
+    base_callback_cls: type[object],
+    write_progress: _ProgressWriter,
+    utc_now_iso_fn: _UtcNowIsoFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
     write_every_steps: int = 256,
-) -> Any:
+) -> _ProgressCallbackFactory:
     class _ProgressCallback(base_callback_cls):  # type: ignore[misc, valid-type]
         def __init__(self, *, stage: str, stage_total: int, overall_total: int, base_offset: int = 0) -> None:
             super().__init__()

@@ -18,7 +18,7 @@ from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, saf
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
 
 
-def normalize_training_schedule_mode(raw: Any) -> str:
+def normalize_training_schedule_mode(raw: object) -> str:
     mode = str(safe_str(raw)).lower()
     if mode == "regression":
         return "formal"
@@ -42,7 +42,7 @@ def resolve_training_repeat_seed_stride(metadata: dict[str, Any] | None) -> int:
     return max(1, min(100_000, int(value)))
 
 
-def normalize_repeat_selection_mode(raw: Any) -> str:
+def normalize_repeat_selection_mode(raw: object) -> str:
     mode = str(safe_str(raw)).strip().lower()
     if mode in {"same_pool", "new_pool"}:
         return mode
@@ -179,7 +179,7 @@ def build_training_repeat_plan(
     return plan
 
 
-def _coerce_float(v: Any) -> float | None:
+def _coerce_float(v: object) -> float | None:
     try:
         if v is None:
             return None

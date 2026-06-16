@@ -8,8 +8,67 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+
+
+class _ReadJsonDictFn(Protocol):
+    def __call__(self, path: str | Path) -> dict[str, Any] | None: ...
+
+
+class _FindBestIncumbentModelFn(Protocol):
+    def __call__(
+        self,
+        store: object,
+        trader_type: str,
+        *,
+        required_signature: dict[str, Any] | None = None,
+        require_quality_gate: bool = True,
+        require_evidence_gate: bool = True,
+        compare_score_weights: dict[str, float] | None = None,
+    ) -> dict[str, Any] | None: ...
+
+
+class _SafeStrFn(Protocol):
+    def __call__(self, value: object, default: str = "") -> str: ...
+
+
+class _SafeFloatFn(Protocol):
+    def __call__(self, value: object, default: float | None = None) -> float | None: ...
+
+
+class _SafeIntFn(Protocol):
+    def __call__(self, value: object, default: int | None = None) -> int | None: ...
+
+
+class _ClampUnitFloatFn(Protocol):
+    def __call__(self, value: object, default: float = 0.0) -> float: ...
+
+
+class _FilterHistoryByTraderFn(Protocol):
+    def __call__(self, history: list[dict[str, Any]], trader_type: str) -> list[dict[str, Any]]: ...
+
+
+class _LoadHistoryEntriesFn(Protocol):
+    def __call__(self, history_path: Path) -> list[dict[str, Any]]: ...
+
+
+class _CountRecentStreakFn(Protocol):
+    def __call__(
+        self,
+        history: list[dict[str, Any]],
+        *,
+        predicate: Callable[[dict[str, Any]], bool],
+    ) -> int: ...
+
+
+class _LoadSelectionSymbolsFromArtifactFn(Protocol):
+    def __call__(self, artifact_path: str, *, key: str) -> list[str]: ...
+
+
+class _ComputeSymbolSetOverlapRatioFn(Protocol):
+    def __call__(self, current_symbols: list[str], incumbent_symbols: list[str]) -> float | None: ...
 
 _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES = {
     "same_pool_paired_control",
@@ -138,7 +197,7 @@ def _should_exclude_fallback_incumbent_from_compare(
 def _incumbent_candidate_is_formal_eligible(
     candidate: dict[str, Any] | None,
     *,
-    read_json_dict_fn: Any,
+    read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> bool:
     if not isinstance(candidate, dict):
@@ -391,7 +450,7 @@ def _backfill_window_profitability_fields_from_manifest(
 def _hydrate_incumbent_candidate(
     candidate: dict[str, Any] | None,
     *,
-    read_json_dict_fn: Any,
+    read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> dict[str, Any] | None:
     if not isinstance(candidate, dict):
@@ -423,15 +482,15 @@ def _hydrate_incumbent_candidate(
 
 def _resolve_incumbent_candidate(
     *,
-    store: Any,
+    store: object,
     runtime_dir: Path,
     trader_type: str,
     required_signature: dict[str, Any],
     compare_cfg: dict[str, Any],
-    build_incumbent_registry_path_fn: Any,
-    load_incumbent_registry_fn: Any,
-    find_best_incumbent_model_fn: Any,
-    read_json_dict_fn: Any,
+    build_incumbent_registry_path_fn: Callable[[Path], Path],
+    load_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
+    find_best_incumbent_model_fn: _FindBestIncumbentModelFn,
+    read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> tuple[dict[str, Any] | None, str]:
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
@@ -492,8 +551,8 @@ def _resolve_forced_continue_candidate(
     *,
     meta: dict[str, Any],
     required_signature: dict[str, Any],
-    safe_str_fn: Any,
-    read_json_dict_fn: Any,
+    safe_str_fn: _SafeStrFn,
+    read_json_dict_fn: _ReadJsonDictFn,
 ) -> tuple[dict[str, Any] | None, str]:
     artifact_id = safe_str_fn(meta.get("force_continue_artifact_id"))
     if not artifact_id:
@@ -537,7 +596,7 @@ def _evaluate_bootstrap_incumbent_decision(
     evidence_gate: dict[str, Any],
     training_mode: str,
     meta: dict[str, Any],
-    safe_float_fn: Any,
+    safe_float_fn: _SafeFloatFn,
 ) -> dict[str, Any]:
     _ = training_mode
     floor_profitability = safe_float_fn(meta.get("bootstrap_min_profitability"), -0.20)
@@ -614,15 +673,15 @@ def _resolve_shadow_reset_policy(
     incumbent_candidate: dict[str, Any] | None,
     current_fine_symbols: list[str],
     meta: dict[str, Any],
-    safe_int_fn: Any,
-    safe_float_fn: Any,
-    clamp_unit_float_fn: Any,
-    filter_history_by_trader_fn: Any,
-    load_history_entries_fn: Any,
-    count_recent_streak_fn: Any,
-    read_json_dict_fn: Any,
-    load_selection_symbols_from_artifact_fn: Any,
-    compute_symbol_set_overlap_ratio_fn: Any,
+    safe_int_fn: _SafeIntFn,
+    safe_float_fn: _SafeFloatFn,
+    clamp_unit_float_fn: _ClampUnitFloatFn,
+    filter_history_by_trader_fn: _FilterHistoryByTraderFn,
+    load_history_entries_fn: _LoadHistoryEntriesFn,
+    count_recent_streak_fn: _CountRecentStreakFn,
+    read_json_dict_fn: _ReadJsonDictFn,
+    load_selection_symbols_from_artifact_fn: _LoadSelectionSymbolsFromArtifactFn,
+    compute_symbol_set_overlap_ratio_fn: _ComputeSymbolSetOverlapRatioFn,
 ) -> dict[str, Any]:
     enabled = bool(meta.get("shadow_reset_enabled", False))
     forced = bool(meta.get("force_shadow_reset_candidate", False))

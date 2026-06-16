@@ -61,7 +61,7 @@ class IValidationFramework(ABC):
     @abstractmethod
     def validate_data(
         self,
-        data: Any,
+        data: object,
         data_type: str,
         level: ValidationLevel = ValidationLevel.NORMAL,
     ) -> ValidationReport:

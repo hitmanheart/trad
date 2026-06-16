@@ -4,7 +4,7 @@
 
 import datetime
 import logging
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -69,8 +69,20 @@ SUPERVISED_ENHANCED_TO_DICT_EXCEPTIONS = (
 )
 
 
+class _PredictModel(Protocol):
+    model_name: str
+
+    def predict(self, X: object) -> object: ...
+
+
+class _TrainingEngineLike(Protocol):
+    model_name: str
+
+    def get_trained_model(self) -> _PredictModel | None: ...
+
+
 def evaluate_supervised_enhanced(
-    model_or_engine: Any,
+    model_or_engine: _PredictModel | _TrainingEngineLike | object,
     test_data: dict[str, Any],
     config: EvaluationConfig,
     enhanced_config: dict[str, Any] | None = None,
@@ -158,7 +170,7 @@ def evaluate_supervised_enhanced(
         return _create_fallback_result(config, model_or_engine, str(e))
 
 
-def _extract_model(model_or_engine: Any) -> Any:
+def _extract_model(model_or_engine: _PredictModel | _TrainingEngineLike | object) -> object:
     """提取模型对象"""
     if hasattr(model_or_engine, "get_trained_model"):
         model = model_or_engine.get_trained_model()
@@ -168,7 +180,7 @@ def _extract_model(model_or_engine: Any) -> Any:
     return model_or_engine
 
 
-def _safe_predict(model: Any, X_test: Any, expected_len: int | None = None) -> NDArray[np.float64]:
+def _safe_predict(model: object, X_test: object, expected_len: int | None = None) -> NDArray[np.float64]:
     """安全的预测执行"""
     try:
         # 检查模型是否为Mock对象
@@ -556,7 +568,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 def _create_fallback_result(
     config: EvaluationConfig,
-    model_or_engine: Any,
+    model_or_engine: object,
     error_message: str,
 ) -> EvaluationResult:
     """创建后备评估结果"""

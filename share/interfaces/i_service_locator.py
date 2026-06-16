@@ -77,7 +77,7 @@ class IServiceProvider(ABC):
     """
 
     @abstractmethod
-    def provide_service(self, service_type: type | str, **kwargs) -> Any | None:
+    def provide_service(self, service_type: type | str, **kwargs: object) -> object | None:
         """提供服务实例
 
         Args:
@@ -109,7 +109,7 @@ class IServiceCache(ABC):
     """
 
     @abstractmethod
-    def get_cached_service(self, key: str) -> Any | None:
+    def get_cached_service(self, key: str) -> object | None:
         """获取缓存的服务实例
 
         Args:
@@ -121,7 +121,7 @@ class IServiceCache(ABC):
         """
 
     @abstractmethod
-    def cache_service(self, key: str, service: Any, ttl: int | None = None) -> None:
+    def cache_service(self, key: str, service: object, ttl: int | None = None) -> None:
         """缓存服务实例
 
         Args:
@@ -155,7 +155,7 @@ class IServiceDiscovery(ABC):
     """
 
     @abstractmethod
-    def discover_services(self, service_type: type | str) -> list[dict[str, Any]]:
+    def discover_services(self, service_type: type | str) -> list[dict[str, object]]:
         """发现指定类型的服务
 
         Args:
@@ -198,7 +198,7 @@ class IServiceHealthChecker(ABC):
     """
 
     @abstractmethod
-    def check_service_health(self, service: Any) -> bool:
+    def check_service_health(self, service: object) -> bool:
         """检查服务健康状态
 
         Args:

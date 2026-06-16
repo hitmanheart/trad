@@ -3,7 +3,6 @@ from __future__ import annotations
 import pickle
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -12,7 +11,7 @@ from strategies.stock_selector import create_stock_selector
 
 
 class _DummyRanker:
-    def predict(self, X: Any) -> np.ndarray:  # noqa: ANN401
+    def predict(self, X: object) -> np.ndarray:
         # Higher score for earlier rows
         n = int(getattr(X, "shape", [0])[0])
         return np.asarray(list(reversed(range(n))), dtype=float)
@@ -22,7 +21,7 @@ class _FixedScoreRanker:
     def __init__(self, scores: list[float]) -> None:
         self._scores = list(scores)
 
-    def predict(self, X: Any) -> np.ndarray:  # noqa: ANN401
+    def predict(self, X: object) -> np.ndarray:
         n = int(getattr(X, "shape", [0])[0])
         return np.asarray(self._scores[:n], dtype=float)
 
@@ -682,7 +681,7 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
     )
     style_scores = {"AAA": 0.0, "BBB": 0.0, "CCC": 1.0}
 
-    def _predict_style_fit(**kwargs: Any) -> dict[str, Any]:
+    def _predict_style_fit(**kwargs: object) -> dict[str, object]:
         symbol = str(kwargs.get("symbol") or "")
         return {
             "score": float(style_scores.get(symbol, 0.0)),

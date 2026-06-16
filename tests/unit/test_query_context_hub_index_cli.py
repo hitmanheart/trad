@@ -9,7 +9,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import ModuleType
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -27,8 +27,8 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
-    calls: dict[str, Any] = {}
+    module = cast(object, _load_module())
+    calls: dict[str, object] = {}
 
     class _FakeClient:
         def __init__(self) -> None:
@@ -40,11 +40,11 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
     client = _FakeClient()
     collection = object()
 
-    def _fake_get_collection(**kwargs: Any) -> tuple[_FakeClient, object]:
+    def _fake_get_collection(**kwargs: object) -> tuple[_FakeClient, object]:
         calls["get_collection"] = kwargs
         return client, collection
 
-    def _fake_query(**kwargs: Any) -> list[dict[str, Any]]:
+    def _fake_query(**kwargs: object) -> list[dict[str, object]]:
         calls["query"] = kwargs
         return [
             {
@@ -57,7 +57,7 @@ def test_query_context_hub_index_cli_uses_mongo_when_rows_exist(
             }
         ]
 
-    def _fake_generate(**_kwargs: Any) -> None:
+    def _fake_generate(**_kwargs: object) -> None:
         raise AssertionError("file fallback should not run when Mongo returns rows")
 
     monkeypatch.setattr(module, "get_context_hub_mongo_collection", _fake_get_collection)
@@ -80,20 +80,20 @@ def test_query_context_hub_index_cli_falls_back_to_file_when_mongo_empty(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
-    calls: dict[str, Any] = {}
+    module = cast(object, _load_module())
+    calls: dict[str, object] = {}
 
     class _FakeClient:
         def close(self) -> None:
             calls["closed"] = True
 
-    def _fake_get_collection(**_kwargs: Any) -> tuple[_FakeClient, object]:
+    def _fake_get_collection(**_kwargs: object) -> tuple[_FakeClient, object]:
         return _FakeClient(), object()
 
-    def _fake_query(**_kwargs: Any) -> list[dict[str, Any]]:
+    def _fake_query(**_kwargs: object) -> list[dict[str, object]]:
         return []
 
-    def _fake_generate(**kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
         calls["generate"] = kwargs
         return {
             "assets": [
@@ -127,12 +127,12 @@ def test_query_context_hub_index_cli_file_only_skips_mongo(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = cast(Any, _load_module())
+    module = cast(object, _load_module())
 
-    def _fake_get_collection(**_kwargs: Any) -> None:
+    def _fake_get_collection(**_kwargs: object) -> None:
         raise AssertionError("Mongo should be skipped in file-only mode")
 
-    def _fake_generate(**_kwargs: Any) -> dict[str, Any]:
+    def _fake_generate(**_kwargs: object) -> dict[str, object]:
         return {
             "assets": [
                 {

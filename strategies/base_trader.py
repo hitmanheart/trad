@@ -10,7 +10,6 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from enum import Enum, auto
-from typing import Any
 
 from zinfra.exceptions import (
     DataValidationError,
@@ -61,7 +60,7 @@ class BaseTrader(ABC):
         _decision_stats (Dict[str, int]): 内部决策统计
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, object] | None = None):
         """初始化交易员实例
         Args:
             config: 包含交易员配置的字典
@@ -73,14 +72,14 @@ class BaseTrader(ABC):
             if config is not None and not isinstance(config, dict):
                 raise TraderConfigError("Config must be a dictionary or None.")
 
-            self.config: dict[str, Any] = config or {}
+            self.config: dict[str, object] = config or {}
             self.name: str = self.config.get("name", self.__class__.__name__)
             self.version: str = self.config.get("version", "1.0.0")
-            self.parameters: dict[str, Any] = self.config.get("parameters", {})
+            self.parameters: dict[str, object] = self.config.get("parameters", {})
             self.logger = logging.getLogger(self.name)
 
             self.status: TraderStatus = TraderStatus.CREATED
-            self.risk_manager: Any | None = None  # 待具体实现
+            self.risk_manager: object | None = None  # 待具体实现
             self._decision_stats: dict[str, int] = {
                 "total_decisions": 0,
                 "buy_decisions": 0,
@@ -131,12 +130,12 @@ class BaseTrader(ABC):
 
     def make_decision(
         self,
-        data: Any,
-        market_data: Any = None,
-        portfolio: Any = None,
-        custom_params: dict[str, Any] | None = None,
-        context: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        data: object,
+        market_data: object = None,
+        portfolio: object = None,
+        custom_params: dict[str, object] | None = None,
+        context: dict[str, object] | None = None,
+    ) -> dict[str, object]:
         """执行交易决策的核心模板方法
         Args:
             data: 当前市场快照或相关数据
@@ -218,7 +217,7 @@ class BaseTrader(ABC):
             self._transition_to(TraderStatus.ERROR)
             return self.generate_empty_decision(f"Unhandled exception: {e}")
 
-    def prepare_data(self, data: Any) -> Any:
+    def prepare_data(self, data: object) -> object:
         """数据预处理钩子方法，子类可以重写以实现自定义数据预处理
 
         Args:
@@ -230,7 +229,7 @@ class BaseTrader(ABC):
         """
         return data
 
-    def generate_signals(self, data: Any) -> dict[str, Any]:
+    def generate_signals(self, data: object) -> dict[str, object]:
         """生成交易信号钩子方法，子类可以重写以实现自定义信号生成
 
         Args:
@@ -242,7 +241,7 @@ class BaseTrader(ABC):
         """
         return {"default_signal": "hold"}
 
-    def _validate_data(self, data: Any) -> None:
+    def _validate_data(self, data: object) -> None:
         """钩子方法：验证输入数据。子类可以重写以实现自定义验证"""
         if data is None:
             raise DataValidationError("Input data cannot be None")
@@ -252,27 +251,27 @@ class BaseTrader(ABC):
     @abstractmethod
     def _core_decision_logic(
         self,
-        data: Any,
-        market_data: Any = None,
-        portfolio: Any = None,
-        custom_params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        data: object,
+        market_data: object = None,
+        portfolio: object = None,
+        custom_params: dict[str, object] | None = None,
+    ) -> dict[str, object]:
         """核心决策逻辑，必须由子类实现"""
         raise NotImplementedError("Subclasses must implement the _core_decision_logic method")
 
-    def _pre_decision_hooks(self, data: Any) -> None:
+    def _pre_decision_hooks(self, data: object) -> None:
         """钩子方法：在核心决策之前执行（默认空实现，子类可选重写）"""
         return None
 
-    def _post_decision_hooks(self, data: Any, decision: dict[str, Any]) -> None:
+    def _post_decision_hooks(self, data: object, decision: dict[str, object]) -> None:
         """钩子方法：在核心决策之后执行（默认空实现，子类可选重写）"""
         return None
 
-    def _update_state(self, trade_decision: dict[str, Any]) -> None:
+    def _update_state(self, trade_decision: dict[str, object]) -> None:
         """钩子方法：更新内部状态（默认空实现，子类可选重写）"""
         return None
 
-    def _log_metrics(self, trade_decision: dict[str, Any]) -> None:
+    def _log_metrics(self, trade_decision: dict[str, object]) -> None:
         """钩子方法：记录性能指标"""
         action = trade_decision.get("action", "hold")
         confidence = trade_decision.get("confidence", 0.0)
@@ -283,7 +282,7 @@ class BaseTrader(ABC):
         """钩子方法：统一处理异常"""
         self.logger.error("An error occurred during decision making: %s", error, exc_info=True)
 
-    def _update_decision_stats(self, decision: dict[str, Any]) -> None:
+    def _update_decision_stats(self, decision: dict[str, object]) -> None:
         """更新决策统计"""
         action = decision.get("action", "hold").lower()
         if action == "buy":
@@ -297,7 +296,7 @@ class BaseTrader(ABC):
         """获取决策统计信息"""
         return self._decision_stats.copy()
 
-    def generate_empty_decision(self, reason: str = "No action taken") -> dict[str, Any]:
+    def generate_empty_decision(self, reason: str = "No action taken") -> dict[str, object]:
         """生成一个空的或默认的决策"""
         return {
             "action": "hold",

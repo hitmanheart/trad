@@ -87,7 +87,7 @@ MARKET_ENV_PROBE_FEATURE_NAMES: tuple[str, ...] = (
     "volume_trend",
 )
 
-def _safe_probability_float(value: Any) -> float | None:
+def _safe_probability_float(value: object) -> float | None:
     try:
         out = float(value)
     except (TypeError, ValueError, OverflowError):

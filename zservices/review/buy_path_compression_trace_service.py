@@ -34,7 +34,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _f(value: Any) -> float | None:
+def _f(value: object) -> float | None:
     try:
         if value is None:
             return None

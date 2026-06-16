@@ -9,20 +9,76 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 
-def _write_training_run_manifest(*, manifest: Any, manifest_path: Path) -> None:
+class _TrainingManifest(Protocol):
+    finished_at_utc: str | None
+    status: str
+    error: str | None
+    metadata: dict[str, Any]
+
+
+class _UtcNowFn(Protocol):
+    def __call__(self) -> datetime: ...
+
+
+class _CompletedHistoryEntryBuilder(Protocol):
+    def __call__(
+        self,
+        *,
+        finished_at_utc: str | None,
+        trader_type: str,
+        window_days: int,
+        as_of_date: str,
+        run_id: str,
+        run_dir: Path,
+        manifest_path: Path,
+        artifact_id: str,
+        eval_metrics: dict[str, Any],
+        promotion_decision: dict[str, Any],
+        selection_fact: dict[str, Any] | None,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+
+class _FailedHistoryEntryBuilder(Protocol):
+    def __call__(
+        self,
+        *,
+        finished_at_utc: str | None,
+        trader_type: str,
+        window_days: int,
+        as_of_date: str,
+        run_id: str,
+        run_dir: Path,
+        manifest_path: Path,
+        error: str,
+        selection_fact: dict[str, Any] | None,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+
+class _RecordTimingFn(Protocol):
+    def __call__(self, name: str, started_perf: float, **extra: object) -> None: ...
+
+
+class _ElapsedSecondsSinceFn(Protocol):
+    def __call__(self, started_at_dt: datetime) -> int | None: ...
+
+
+def _write_training_run_manifest(*, manifest: _TrainingManifest, manifest_path: Path) -> None:
     manifest_path.write_text(
         json.dumps(asdict(manifest), ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
 
-def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: Any = datetime.utcnow) -> int | None:
+def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: _UtcNowFn = datetime.utcnow) -> int | None:
     try:
         return int(max(0.0, (utcnow_fn() - started_at_dt).total_seconds()))
     except (TypeError, ValueError, OverflowError):
@@ -31,7 +87,7 @@ def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: Any = datetime
 
 def _build_completed_history_entry_from_finalize_context(
     *,
-    manifest: Any,
+    manifest: _TrainingManifest,
     runtime_metadata: dict[str, Any],
     run_id: str,
     trader_type: str,
@@ -43,7 +99,7 @@ def _build_completed_history_entry_from_finalize_context(
     eval_metrics: dict[str, Any],
     promotion_decision: dict[str, Any],
     selection_fact: dict[str, Any] | None,
-    build_completed_training_history_entry_fn: Any,
+    build_completed_training_history_entry_fn: _CompletedHistoryEntryBuilder,
 ) -> dict[str, Any]:
     return build_completed_training_history_entry_fn(
         finished_at_utc=manifest.finished_at_utc,
@@ -64,7 +120,7 @@ def _build_completed_history_entry_from_finalize_context(
 def _build_failed_history_entry_from_finalize_context(
     *,
     exc: Exception,
-    manifest: Any,
+    manifest: _TrainingManifest,
     runtime_metadata: dict[str, Any],
     run_id: str,
     trader_type: str,
@@ -73,7 +129,7 @@ def _build_failed_history_entry_from_finalize_context(
     run_dir: Path,
     manifest_path: Path,
     selection_fact: dict[str, Any] | None,
-    build_failed_training_history_entry_fn: Any,
+    build_failed_training_history_entry_fn: _FailedHistoryEntryBuilder,
 ) -> dict[str, Any]:
     return build_failed_training_history_entry_fn(
         finished_at_utc=manifest.finished_at_utc,
@@ -92,12 +148,12 @@ def _build_failed_history_entry_from_finalize_context(
 def _apply_failed_manifest_state(
     *,
     exc: Exception,
-    manifest: Any,
+    manifest: _TrainingManifest,
     runtime_metadata: dict[str, Any],
     runtime_timing: dict[str, Any],
-    record_timing_fn: Any,
+    record_timing_fn: _RecordTimingFn,
     run_total_started: float,
-    utc_now_iso_fn: Any,
+    utc_now_iso_fn: Callable[[], str],
     run_dir: Path,
 ) -> Path:
     observation_runtime_consistency = runtime_metadata.setdefault(
@@ -118,8 +174,8 @@ def _apply_failed_manifest_state(
 
 def _resolve_training_finish_timing(
     *,
-    manifest: Any,
+    manifest: _TrainingManifest,
     started_at_dt: datetime,
-    elapsed_seconds_since_fn: Any,
+    elapsed_seconds_since_fn: _ElapsedSecondsSinceFn,
 ) -> tuple[str, float]:
     return str(manifest.finished_at_utc), elapsed_seconds_since_fn(started_at_dt)

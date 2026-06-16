@@ -24,7 +24,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -156,6 +156,18 @@ _PAIRED_CONTROL_ALL_TRADERS_DELTA_ROLES = {
 _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
 _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
+
+
+class _SharedDatasetRequestLike(Protocol):
+    trader_type: str
+    cfg: object
+    include_splits: tuple[str, ...] | list[str] | None
+
+    def encode_relevance(self, values: list[float]) -> np.ndarray: ...
+
+
+class _EnsureStockBehaviorRangeReady(Protocol):
+    def __call__(self, *, start_date: str, end_date: str) -> dict[str, Any]: ...
 
 
 def _default_lgbm_trader_horizon_days() -> dict[str, int]:
@@ -490,7 +502,7 @@ def _load_paired_control_baseline_bundle(
 def _merge_quality_snapshot_by_trader(
     *,
     baseline_quality_payload: dict[str, Any] | None,
-    fresh_quality_snapshot: Any,
+    fresh_quality_snapshot: object,
     trader_types: list[str],
     job_id: str,
     as_of_date: str,
@@ -540,9 +552,10 @@ def _merge_quality_snapshot_by_trader(
     }
 
 
-def _quality_snapshot_payload_dict(snapshot: Any) -> dict[str, Any]:
-    if hasattr(snapshot, "to_dict"):
-        return dict(snapshot.to_dict())
+def _quality_snapshot_payload_dict(snapshot: object) -> dict[str, Any]:
+    to_dict = getattr(snapshot, "to_dict", None)
+    if callable(to_dict):
+        return dict(to_dict())
     return dict(snapshot or {})
 
 
@@ -575,7 +588,7 @@ def _compact_numeric_array_for_cache(arr: np.ndarray) -> np.ndarray:
     return arr
 
 
-def _compact_cache_value(value: Any) -> Any:
+def _compact_cache_value(value: object) -> object:
     if isinstance(value, np.ndarray):
         return _compact_numeric_array_for_cache(value)
     if isinstance(value, dict):
@@ -587,7 +600,7 @@ def _compact_cache_value(value: Any) -> Any:
     return value
 
 
-def _serialize_shared_dataset_request_signature(req: Any) -> dict[str, Any]:
+def _serialize_shared_dataset_request_signature(req: _SharedDatasetRequestLike) -> dict[str, Any]:
     cfg_payload = asdict(req.cfg)
     cfg_payload["feature_cols"] = list(cfg_payload.get("feature_cols") or [])
     return {
@@ -731,7 +744,7 @@ def _label_distribution_from_values(values_by_split: dict[str, list[float]]) -> 
 
 def _try_reencode_cached_multi_horizon_dataset_parts(
     *,
-    request: Any,
+    request: _SharedDatasetRequestLike,
     cached_parts: dict[str, Any],
     cached_stats: dict[str, Any],
     output_feature_cols: list[str] | tuple[str, ...] | None = None,
@@ -1281,7 +1294,7 @@ def _resolve_lgbm_train_window(
     }
 
 
-def _safe_market_code(value: Any) -> int | None:
+def _safe_market_code(value: object) -> int | None:
     try:
         if value is None:
             return None
@@ -2314,7 +2327,7 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     feature_scope_tracking: dict[str, Any],
     trader_runtime_specs: dict[str, dict[str, Any]],
     stock_behavior_feature_columns: list[str] | tuple[str, ...],
-    ensure_stock_behavior_range_ready: Any,
+    ensure_stock_behavior_range_ready: _EnsureStockBehaviorRangeReady,
 ) -> dict[str, Any]:
     stock_behavior_feature_set = set(stock_behavior_feature_columns)
     all_feature_cols = {

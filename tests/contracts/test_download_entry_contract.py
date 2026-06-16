@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
 """下载入口契约测试"""
-
-from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -14,14 +12,14 @@ from zui.components.download_entry import DownloadEntry
 class TestDownloadEntryContract(BaseTestCase):
     """下载入口契约测试类"""
 
-    def setup_method(self, method: Any | None = None) -> None:
+    def setup_method(self, method: object | None = None) -> None:
         """测试前设置"""
         super().setup_method(method)
         # 清理session_state
         if hasattr(st, "session_state"):
             st.session_state.clear()
 
-    def teardown_method(self, method: Any | None = None) -> None:
+    def teardown_method(self, method: object | None = None) -> None:
         """测试后清理"""
         super().teardown_method(method)
         # 清理session_state
@@ -29,7 +27,7 @@ class TestDownloadEntryContract(BaseTestCase):
             st.session_state.clear()
 
     @patch("streamlit.button")
-    def test_render_download_button_contract_compliance(self, mock_button: Any) -> None:
+    def test_render_download_button_contract_compliance(self, mock_button: object) -> None:
         """测试render_download_button方法契约合规性"""
         mock_button.return_value = True
         mock_callback = MagicMock()
@@ -104,9 +102,9 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("zui.components.download_entry.generate_trace_id")
     def test_start_background_download_contract_compliance(
         self,
-        mock_trace_id: Any,
-        mock_audit_logger: Any,
-        mock_submit_task: Any,
+        mock_trace_id: object,
+        mock_audit_logger: object,
+        mock_submit_task: object,
     ) -> None:
         """测试start_background_download方法契约合规性"""
         mock_trace_id.return_value = "test_trace_id"
@@ -139,9 +137,9 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("zinfra.base.audit.generate_trace_id")
     def test_start_threaded_download_contract_compliance(
         self,
-        mock_trace_id: Any,
-        mock_audit_log: Any,
-        mock_thread: Any,
+        mock_trace_id: object,
+        mock_audit_log: object,
+        mock_thread: object,
     ) -> None:
         """测试start_threaded_download方法契约合规性"""
         mock_trace_id.return_value = "test_trace_id"
@@ -174,9 +172,9 @@ class TestDownloadEntryContract(BaseTestCase):
     @patch("streamlit.button")
     def test_render_download_confirmation_contract_compliance(
         self,
-        mock_button: Any,
-        mock_info: Any,
-        mock_markdown: Any,
+        mock_button: object,
+        mock_info: object,
+        mock_markdown: object,
     ) -> None:
         """测试render_download_confirmation方法契约合规性"""
         mock_button.return_value = True

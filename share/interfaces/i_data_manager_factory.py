@@ -43,7 +43,7 @@ class IDataManagerFactory(ABC):
         self,
         base_path: str | None = None,
         cache_dir: str | None = None,
-        data_loader: Any = None,
+        data_loader: object = None,
         config: dict[str, Any] | None = None,
         **kwargs,
     ) -> IUnifiedDataManager:

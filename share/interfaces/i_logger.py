@@ -8,9 +8,6 @@ Date: 2025-01-25
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
-
-
 class ILogger(ABC):
     """日志记录接口
 
@@ -22,7 +19,7 @@ class ILogger(ABC):
     """
 
     @abstractmethod
-    def debug(self, message: str, **kwargs: Any) -> None:
+    def debug(self, message: str, **kwargs: object) -> None:
         """记录调试级别日志
 
         Args:
@@ -31,7 +28,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def info(self, message: str, **kwargs: Any) -> None:
+    def info(self, message: str, **kwargs: object) -> None:
         """记录信息级别日志
 
         Args:
@@ -40,7 +37,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def warning(self, message: str, **kwargs: Any) -> None:
+    def warning(self, message: str, **kwargs: object) -> None:
         """记录警告级别日志
 
         Args:
@@ -49,7 +46,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def error(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+    def error(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
         """记录错误级别日志
 
         Args:
@@ -59,7 +56,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def critical(self, message: str, exception: Exception | None = None, **kwargs: Any) -> None:
+    def critical(self, message: str, exception: Exception | None = None, **kwargs: object) -> None:
         """记录严重错误级别日志
 
         Args:
@@ -69,7 +66,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def log(self, level: str, message: str, **kwargs: Any) -> None:
+    def log(self, level: str, message: str, **kwargs: object) -> None:
         """记录指定级别的日志
 
         Args:
@@ -79,7 +76,7 @@ class ILogger(ABC):
         """
 
     @abstractmethod
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, **kwargs: object) -> None:
         """设置日志上下文信息
 
         Args:

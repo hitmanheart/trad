@@ -192,7 +192,7 @@ class IIndicatorCalculator(ABC):
         data: dict[str, Any],
         params: dict[str, Any],
         **kwargs,
-    ) -> Any:
+    ) -> object:
         """计算自定义指标
 
         Args:
@@ -239,7 +239,7 @@ class IIndicatorCalculator(ABC):
     @abstractmethod
     def validate_data(
         self,
-        data: Any,
+        data: object,
         indicator_type: str,
     ) -> bool:
         """验证数据是否适用于指定指标计算

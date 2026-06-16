@@ -38,7 +38,7 @@ def _normalize_date(value: str | None) -> str | None:
     return None
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         if value is None:
             return None

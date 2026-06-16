@@ -14,6 +14,7 @@ import math
 import os
 import pickle
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def _safe_float(value: Any) -> float | None:
+def _safe_float(value: object) -> float | None:
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -64,7 +65,7 @@ def _safe_float(value: Any) -> float | None:
     return parsed
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
@@ -75,7 +76,7 @@ def _safe_mean(values: list[float | None]) -> float | None:
     return float(sum(clean_values) / len(clean_values))
 
 
-def _normalize_horizon_map(raw_map: Any, row_index: int) -> dict[str, float | None]:
+def _normalize_horizon_map(raw_map: object, row_index: int) -> dict[str, float | None]:
     if not isinstance(raw_map, dict):
         return {}
     output: dict[str, float | None] = {}
@@ -100,7 +101,7 @@ def _resolve_model_path(raw_path: str, *, manifest_path: Path) -> Path:
     raise FileNotFoundError(f"model_path_not_found:{raw_path}")
 
 
-def _extract_model(bundle: Any) -> Any:
+def _extract_model(bundle: object) -> Callable[..., object]:
     if isinstance(bundle, dict):
         for key in ("model", "ranker", "estimator"):
             model = bundle.get(key)
@@ -111,7 +112,7 @@ def _extract_model(bundle: Any) -> Any:
     raise ValueError("invalid_model_bundle_missing_predict")
 
 
-def _load_model(model_path: Path) -> Any:
+def _load_model(model_path: Path) -> Callable[..., object]:
     return _extract_model(pickle.loads(Path(model_path).read_bytes()))
 
 
@@ -153,7 +154,7 @@ def _build_request_from_manifest(
 
 def _iter_ranker_groups(
     *,
-    request: Any,
+    request: object,
     split: str,
     max_groups: int | None,
     max_symbols_per_day: int | None,

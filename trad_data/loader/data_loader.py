@@ -2,7 +2,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import pandas as pd
 
@@ -67,7 +67,7 @@ class DataLoader(BaseDataLoader):
         # 延迟初始化统一数据管理器用于数据保存
         self._data_manager = None
 
-    def get_config_value(self, key: str, default: Any = None) -> Any:
+    def get_config_value(self, key: str, default: object = None) -> object:
         """获取配置项（最小兼容实现）。
 
         说明：
@@ -90,7 +90,7 @@ class DataLoader(BaseDataLoader):
 
         self.logger.debug("DataLoader._init_data_sources: no-op (backward-compat placeholder)")
 
-    def _load_data(self, source: str | Path, **kwargs: Any) -> Any:
+    def _load_data(self, source: str | Path, **kwargs: object) -> object:
         """实现 BaseDataLoader 抽象方法，使 DataLoader 可实例化。
 
         约定：
@@ -118,7 +118,7 @@ class DataLoader(BaseDataLoader):
         # 将验证后的配置写回（保持 BaseDataLoader 的 self._config 为真）
         self._config = validated_config
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: dict[str, object]) -> None:
         """配置更新时的回调处理（契约：BaseDataLoader.update_config）。"""
         self.logger.info("DataLoader 配置已更新: %s", self._manager_name)
 
@@ -141,7 +141,7 @@ class DataLoader(BaseDataLoader):
             )
             self._default_source = new_default_source
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> dict[str, object]:
         """执行健康检查"""
         health_info = {"subclass_health": "ok"}
 
@@ -237,7 +237,7 @@ class DataLoader(BaseDataLoader):
             except (AttributeError, TypeError, RuntimeError, ValueError) as e:
                 self.logger.warning("Failed to set data loader in source manager: %s", e)
 
-    def _get_loader(self, source: str | None) -> Any:
+    def _get_loader(self, source: str | None) -> object:
         """获取数据源加载器"""
         try:
             if is_offline_mode() and source in {"akshare", "baostock"}:
@@ -357,8 +357,8 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         fields: Iterable[str] | None = None,
         limit: int | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         if self._is_minute_freq(frequency):
             return self.load_stock_minute(
                 symbol=symbol,
@@ -388,8 +388,8 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         fields: Iterable[str] | None = None,
         limit: int | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         loader = self._get_loader(source or self._default_source)
         data = loader.load_stock_data(
             symbol=symbol,
@@ -418,8 +418,8 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         fields: Iterable[str] | None = None,
         limit: int | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         loader = self._get_loader(source or self._default_source)
         return loader.load_stock_data(
             symbol=symbol,
@@ -439,8 +439,8 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         fields: Iterable[str] | None = None,
         limit: int | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         loader = self._get_loader(source or self._default_source)
         return loader.load_index_data(
             index_code=index,
@@ -450,13 +450,13 @@ class DataLoader(BaseDataLoader):
             **kwargs,
         )
 
-    def get_stock_data(self, *args: Any, **kwargs: Any) -> Any:
+    def get_stock_data(self, *args: object, **kwargs: object) -> object:
         return self.load_stock_data(*args, **kwargs)
 
-    def get_index_data(self, *args: Any, **kwargs: Any) -> Any:
+    def get_index_data(self, *args: object, **kwargs: object) -> object:
         return self.load_index_data(*args, **kwargs)
 
-    def get_stock_basic(self, source: str | None = None, **kwargs: Any) -> Any:
+    def get_stock_basic(self, source: str | None = None, **kwargs: object) -> object:
         """获取股票基本信息
 
         Args:
@@ -482,8 +482,8 @@ class DataLoader(BaseDataLoader):
         symbol: str,
         years: int = 3,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取财务报告数据
 
         Args:
@@ -500,7 +500,12 @@ class DataLoader(BaseDataLoader):
         logging.getLogger(__name__).warning("get_financial_reports not implemented for %s", symbol)
         return []
 
-    def get_market_cap(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+    def get_market_cap(
+        self,
+        symbols: list[str],
+        source: str | None = None,
+        **kwargs: object,
+    ) -> object:
         """获取市值数据
 
         Args:
@@ -527,7 +532,12 @@ class DataLoader(BaseDataLoader):
         )
         return pd.DataFrame(columns=["symbol", "circ_mv"])
 
-    def get_fundamental_data(self, symbol: str, source: str | None = None, **kwargs: Any) -> Any:
+    def get_fundamental_data(
+        self,
+        symbol: str,
+        source: str | None = None,
+        **kwargs: object,
+    ) -> object:
         """获取股票基本面数据
 
         Args:
@@ -621,7 +631,7 @@ class DataLoader(BaseDataLoader):
                 return {}
 
             last = df.tail(1).iloc[0]
-            out: dict[str, Any] = {}
+            out: dict[str, object] = {}
 
             # 统一输出键（优先 fundamental 原列名，其次 share_capital 映射）
             key_pairs: list[tuple[str, str]] = [
@@ -694,8 +704,8 @@ class DataLoader(BaseDataLoader):
         symbol: str,
         days_back: int = 7,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取股票新闻情感数据
 
         Args:
@@ -719,8 +729,8 @@ class DataLoader(BaseDataLoader):
         self,
         symbols: list[str],
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """批量获取多只股票的基本面数据
 
         Args:
@@ -745,8 +755,8 @@ class DataLoader(BaseDataLoader):
         start_date: str,
         end_date: str,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取日线数据
 
         Args:
@@ -768,7 +778,12 @@ class DataLoader(BaseDataLoader):
             **kwargs,
         )
 
-    def get_latest_prices(self, symbols: list, source: str | None = None, **kwargs: Any) -> Any:
+    def get_latest_prices(
+        self,
+        symbols: list[str],
+        source: str | None = None,
+        **kwargs: object,
+    ) -> object:
         """获取最新价格数据
 
         Args:
@@ -801,8 +816,8 @@ class DataLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取资金数据（大单、融资融券、大宗交易、外资流向）
 
         Args:
@@ -832,8 +847,8 @@ class DataLoader(BaseDataLoader):
         end_date: str | None = None,
         data_types: list[str] | None = None,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取股本数据，包括总股本、流通股本、限售股解禁等信息
 
         Args:
@@ -874,8 +889,8 @@ class DataLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取每日基本面数据（包含股本信息）
 
         这是get_share_capital_data的便捷方法，专门获取daily_basic数据
@@ -907,8 +922,8 @@ class DataLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
         source: str | None = None,
-        **kwargs: Any,
-    ) -> Any:
+        **kwargs: object,
+    ) -> object:
         """获取限售股解禁数据
 
         这是get_share_capital_data的便捷方法，专门获取share_float数据
@@ -948,8 +963,8 @@ class DataLoader(BaseDataLoader):
         enable_resource_monitor: bool = False,
         resource_threshold: dict[str, float] | None = None,
         auto_downgrade: bool = False,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> dict[str, object]:
         """批量加载股票数据
 
         Args:
@@ -1085,8 +1100,8 @@ class DataLoader(BaseDataLoader):
         source: str | None = None,
         fields: Iterable[str] | None = None,
         progress_callback: Callable | None = None,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> dict[str, object]:
         """顺序批量加载（降级方案）
 
         Args:

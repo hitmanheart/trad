@@ -158,7 +158,7 @@ class LocalLoader(BaseDataLoader):
         return first, last
 
     @staticmethod
-    def _yyyymmdd_from_timestamp(value: Any) -> str | None:
+    def _yyyymmdd_from_timestamp(value: object) -> str | None:
         try:
             ts = pd.to_datetime(value, errors="coerce")
             if pd.isna(ts):
@@ -406,7 +406,7 @@ class LocalLoader(BaseDataLoader):
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
         frequency: str = "daily",
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """兼容接口：旧调用方期望 data_loader.get_stock_data()."""
 
@@ -432,7 +432,7 @@ class LocalLoader(BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """占位：本地 index 数据读取尚未纳入 SSOT（避免误用，显式返回 None）。"""
         # Local SSOT: index/daily/{symbol}_daily.csv (per-symbol).
@@ -445,7 +445,7 @@ class LocalLoader(BaseDataLoader):
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
         frequency: str = "daily",
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         def _norm_date(d: str | datetime | None) -> str | None:
             if d is None:
@@ -464,7 +464,7 @@ class LocalLoader(BaseDataLoader):
             end_date=_norm_date(end_date),
         )
 
-    def _load_data(self, source: str | Path, **kwargs: Any) -> pd.DataFrame:
+    def _load_data(self, source: str | Path, **kwargs: object) -> pd.DataFrame:
         """实现 BaseDataLoader 抽象方法：从本地文件加载数据。"""
 
         symbol = kwargs.get("symbol", str(source))
@@ -481,7 +481,7 @@ class LocalLoader(BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **_: Any,
+        **_: object,
     ) -> pd.DataFrame | None:
         """从本地 CSV 读取单标的日线数据（历史接口：允许返回 None）。"""
 
@@ -557,7 +557,7 @@ class LocalLoader(BaseDataLoader):
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **_: Any,
+        **_: object,
     ) -> pd.DataFrame | None:
         """从本地 CSV 读取指数日线数据（SSOT）。
 
@@ -1028,7 +1028,7 @@ class LocalLoader(BaseDataLoader):
         start_date: str | None = None,
         end_date: str | None = None,
         with_indicators: bool = False,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """兼容性方法：保持与其他数据源接口一致。
 

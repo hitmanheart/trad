@@ -13,7 +13,8 @@ import argparse
 import json
 import os
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 def _resolve_snapshot_path(explicit_path: str | None) -> Path:
@@ -22,7 +23,7 @@ def _resolve_snapshot_path(explicit_path: str | None) -> Path:
     return Path("/app/runtime_data/stock_selection_quality_last.json")
 
 
-def _load_snapshot(path: Path) -> dict[str, Any] | None:
+def _load_snapshot(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -33,11 +34,11 @@ def _load_snapshot(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -47,7 +48,7 @@ def _resolve_repair_report_path(explicit_path: str | None) -> Path:
     return Path("/app/runtime_data/stock_selector_quality_repair_last.json")
 
 
-def _resolve_shared_dataset_cache_root(repair_payload: dict[str, Any] | None) -> Path:
+def _resolve_shared_dataset_cache_root(repair_payload: JsonDict | None) -> Path:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     retrain_result = _as_dict(payload.get("retrain_result"))
     shared_reuse = _as_dict(retrain_result.get("shared_dataset_build_reuse"))
@@ -60,10 +61,10 @@ def _resolve_shared_dataset_cache_root(repair_payload: dict[str, Any] | None) ->
     return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
 
 
-def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None) -> dict[str, Any]:
+def _collect_shared_dataset_cache_summary(repair_payload: JsonDict | None) -> JsonDict:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     cache_root = _resolve_shared_dataset_cache_root(payload)
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     total_bytes = 0
     if cache_root.exists() and cache_root.is_dir():
         def _mtime(path: Path) -> float:
@@ -110,7 +111,7 @@ def _collect_shared_dataset_cache_summary(repair_payload: dict[str, Any] | None)
     }
 
 
-def _format_bytes(size_bytes: Any) -> str:
+def _format_bytes(size_bytes: object) -> str:
     try:
         value = float(size_bytes or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -123,7 +124,7 @@ def _format_bytes(size_bytes: Any) -> str:
     return f"{value:.2f}{units[unit_index]}"
 
 
-def _sorted_horizon_keys(rank_ic: dict[str, Any], payload: dict[str, Any]) -> list[str]:
+def _sorted_horizon_keys(rank_ic: JsonDict, payload: JsonDict) -> list[str]:
     explicit = [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
     seen: set[str] = set()
     ordered: list[str] = []
@@ -141,7 +142,7 @@ def _sorted_horizon_keys(rank_ic: dict[str, Any], payload: dict[str, Any]) -> li
     return sorted(ordered, key=_sort_key)
 
 
-def _build_source_note(payload: dict[str, Any], available_horizons: list[str]) -> list[str]:
+def _build_source_note(payload: JsonDict, available_horizons: list[str]) -> list[str]:
     source = str(payload.get("source") or "").strip()
     execution_mode = str(payload.get("execution_mode") or "").strip()
     canonical_horizons = [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
@@ -171,7 +172,7 @@ def _build_adopt_priority_notes() -> list[str]:
     ]
 
 
-def _print_acceptance_summary(repair_payload: dict[str, Any] | None, *, trader_filter: str | None = None) -> None:
+def _print_acceptance_summary(repair_payload: JsonDict | None, *, trader_filter: str | None = None) -> None:
     payload = repair_payload if isinstance(repair_payload, dict) else {}
     acceptance_summary = _as_dict(payload.get("acceptance_summary"))
     acceptance_protocol = _as_dict(payload.get("acceptance_protocol"))

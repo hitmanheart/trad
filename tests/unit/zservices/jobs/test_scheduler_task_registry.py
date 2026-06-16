@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -19,103 +18,103 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
 class _Host:
-    def _handle_stock_price_update(self, task: Any, context: Any) -> None:
+    def _handle_stock_price_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_stock_basic_refresh(self, task: Any, context: Any) -> None:
+    def _handle_stock_basic_refresh(self, task: object, context: object) -> None:
         return None
 
-    def _handle_share_capital_update(self, task: Any, context: Any) -> None:
+    def _handle_share_capital_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_news_data_update(self, task: Any, context: Any) -> None:
+    def _handle_news_data_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_index_update(self, task: Any, context: Any) -> None:
+    def _handle_index_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_financial_data_update(self, task: Any, context: Any) -> None:
+    def _handle_financial_data_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_trading_calendar_update(self, task: Any, context: Any) -> None:
+    def _handle_trading_calendar_update(self, task: object, context: object) -> None:
         return None
 
-    def _handle_daily_basic_update(self, task: Any, context: Any) -> None:
+    def _handle_daily_basic_update(self, task: object, context: object) -> None:
         return None
 
-    def _execute_stock_pool_update(self, task: Any, trace_id: str) -> bool:
+    def _execute_stock_pool_update(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_fundamental_analysis(self, task: Any, trace_id: str) -> bool:
+    def _execute_fundamental_analysis(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_stock_selection(self, task: Any, trace_id: str) -> bool:
+    def _execute_stock_selection(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_signal_generation(self, task: Any, trace_id: str) -> bool:
+    def _execute_signal_generation(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_stock_behavior_weekly_prepare(self, task: Any, trace_id: str) -> bool:
+    def _execute_stock_behavior_weekly_prepare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_lgbm_weekly_training(self, task: Any, trace_id: str) -> bool:
+    def _execute_lgbm_weekly_training(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trader_plan_export(self, task: Any, trace_id: str) -> bool:
+    def _execute_trader_plan_export(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_d1d2_evidence_check(self, task: Any, trace_id: str) -> bool:
+    def _execute_d1d2_evidence_check(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_rl_training_task(self, task: Any, trace_id: str) -> bool:
+    def _execute_rl_training_task(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_market_env_training_task(self, task: Any, trace_id: str) -> bool:
+    def _execute_market_env_training_task(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_training_schedule_runner_task(self, task: Any, trace_id: str) -> bool:
+    def _execute_training_schedule_runner_task(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_candidate_generation_governance(self, task: Any, trace_id: str) -> bool:
+    def _execute_candidate_generation_governance(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trading_plan_offline_eval(self, task: Any, trace_id: str) -> bool:
+    def _execute_trading_plan_offline_eval(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trade_gate_offline_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_trade_gate_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_team_gate_long_window_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_team_gate_long_window_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_position_sizing_mode_offline_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_position_sizing_mode_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_max_position_size_offline_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_max_position_size_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_exit_policy_offline_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_exit_policy_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_phase0_offline_compare(self, task: Any, trace_id: str) -> bool:
+    def _execute_phase0_offline_compare(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trading_policy_tuning_batch(self, task: Any, trace_id: str) -> bool:
+    def _execute_trading_policy_tuning_batch(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_weekly_governance_review(self, task: Any, trace_id: str) -> bool:
+    def _execute_weekly_governance_review(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_market_env_regime_similarity(self, task: Any, trace_id: str) -> bool:
+    def _execute_market_env_regime_similarity(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trading_plan_briefing(self, task: Any, trace_id: str) -> bool:
+    def _execute_trading_plan_briefing(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_review_case_pack(self, task: Any, trace_id: str) -> bool:
+    def _execute_review_case_pack(self, task: object, trace_id: str) -> bool:
         return True
 
-    def _execute_trading_account_reset(self, task: Any, trace_id: str) -> bool:
+    def _execute_trading_account_reset(self, task: object, trace_id: str) -> bool:
         return True
 
 
@@ -149,7 +148,7 @@ def test_candidate_generation_governance_registry_and_wrapper_use_new_module_nam
 
 def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
     class _FailHost(_Host):
-        def _execute_stock_selection(self, task: Any, trace_id: str) -> bool:
+        def _execute_stock_selection(self, task: object, trace_id: str) -> bool:
             task.error_message = "selection failed"
             return False
 

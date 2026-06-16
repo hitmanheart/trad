@@ -24,7 +24,8 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 
@@ -32,7 +33,7 @@ _OFFLINE_EVAL_HISTORY_DIR = Path("runtime_data/trading_plan_offline_eval_history
 _APPROX_WINDOW_GUIDE = "approx_windows: 5d=4-6d | 10d=8-12d | 20d=18-22d | 60d=55-65d"
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _read_json(path: Path) -> JsonDict:
     obj = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(obj, dict):
         raise ValueError(f"expected dict json: {path}")
@@ -46,7 +47,7 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
-def _fmt_float(v: Any, nd: int = 4) -> str:
+def _fmt_float(v: object, nd: int = 4) -> str:
     try:
         if v is None:
             return "-"
@@ -55,7 +56,7 @@ def _fmt_float(v: Any, nd: int = 4) -> str:
         return "-"
 
 
-def _fmt_int(v: Any) -> str:
+def _fmt_int(v: object) -> str:
     try:
         if v is None:
             return "-"
@@ -64,7 +65,7 @@ def _fmt_int(v: Any) -> str:
         return "-"
 
 
-def _coerce_float(v: Any) -> float | None:
+def _coerce_float(v: object) -> float | None:
     try:
         if v is None:
             return None
@@ -73,15 +74,15 @@ def _coerce_float(v: Any) -> float | None:
         return None
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
+def _extract_turnover_cost_ratio(evalm: JsonDict) -> float | None:
     direct = _coerce_float(evalm.get("turnover_cost_ratio"))
     if direct is not None:
         return direct
@@ -90,12 +91,12 @@ def _extract_turnover_cost_ratio(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(fee_ratio.get("realistic_with_min_commission"))
 
 
-def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR, horizon_days: int = 20) -> dict[str, Any]:
+def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = _OFFLINE_EVAL_HISTORY_DIR, horizon_days: int = 20) -> JsonDict:
     trader_key = str(trader or "").strip()
     if not trader_key or not history_dir.exists():
         return {}
     result_key = f"{trader_key}__{int(horizon_days)}"
-    latest_by_window_end: dict[str, dict[str, Any]] = {}
+    latest_by_window_end: dict[str, JsonDict] = {}
     for path in sorted(history_dir.glob("*.json")):
         try:
             obj = _read_json(path)
@@ -134,7 +135,7 @@ def _load_monthly_return_summary_for_trader(*, trader: str, history_dir: Path = 
     }
 
 
-def _safe_get(d: Any, *keys: str) -> Any:
+def _safe_get(d: object, *keys: str) -> object:
     cur = d
     for k in keys:
         if not isinstance(cur, dict):
@@ -143,7 +144,7 @@ def _safe_get(d: Any, *keys: str) -> Any:
     return cur
 
 
-def _load_quality_gate_from_progress(run_id: str) -> Any:
+def _load_quality_gate_from_progress(run_id: str) -> object:
     rid = str(run_id or "").strip()
     if not rid:
         return None
@@ -157,7 +158,7 @@ def _load_quality_gate_from_progress(run_id: str) -> Any:
     return obj.get("quality_gate_passed")
 
 
-def _load_optional_json(path_s: str) -> tuple[dict[str, Any], str]:
+def _load_optional_json(path_s: str) -> tuple[JsonDict, str]:
     raw = str(path_s or "").strip()
     if not raw:
         return {}, ""
@@ -173,7 +174,7 @@ def _load_optional_json(path_s: str) -> tuple[dict[str, Any], str]:
         return {}, str(p.as_posix())
 
 
-def _fmt_budget_compact(node: Any) -> str:
+def _fmt_budget_compact(node: object) -> str:
     if not isinstance(node, dict) or not node:
         return "-"
     preferred = [
@@ -196,7 +197,7 @@ def _fmt_budget_compact(node: Any) -> str:
     return ",".join(parts) if parts else "-"
 
 
-def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any]:
+def _load_result_manifest_metadata(result_node: JsonDict) -> JsonDict:
     manifest_path = str(result_node.get("manifest_path") or "").strip()
     if not manifest_path:
         return {}
@@ -212,7 +213,7 @@ def _load_result_manifest_metadata(result_node: dict[str, Any]) -> dict[str, Any
     return _as_dict(obj.get("metadata"))
 
 
-def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
+def _build_role_behavior_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict) or not meta:
         return "role=- role_source=- style_card=- gate=- behavior=-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
@@ -234,7 +235,7 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> str:
     return f"role={role} role_note={role_identity} source={role_source} style_card={style_card} gate={gate_label} behavior={behavior}"
 
 
-def _build_market_env_summary(meta: dict[str, Any]) -> str:
+def _build_market_env_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "market=unknown"
     market_node = meta.get("market_env_features") if isinstance(meta.get("market_env_features"), dict) else {}
@@ -254,7 +255,7 @@ def _build_market_env_summary(meta: dict[str, Any]) -> str:
     )
 
 
-def _build_sector_env_summary(meta: dict[str, Any]) -> str:
+def _build_sector_env_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "sector=unknown"
     sector_node = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
@@ -268,7 +269,7 @@ def _build_sector_env_summary(meta: dict[str, Any]) -> str:
     return f"sector={'ready' if ready else status}(v={model_version_id},src={source})"
 
 
-def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
+def _build_fundamental_runtime_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "fund=unknown"
     node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
@@ -287,7 +288,7 @@ def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
     )
 
 
-def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
+def _build_registry_write_gate_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "registry_gate=-"
     gate = meta.get("registry_write_gate") if isinstance(meta.get("registry_write_gate"), dict) else {}
@@ -303,7 +304,7 @@ def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
     return f"registry_gate=block(reason={reason or '未满足晋升条件'})"
 
 
-def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
+def _build_reward_knob_audit_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "reward_audit=-"
     audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
@@ -316,7 +317,7 @@ def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
     return f"reward_audit={status} {summary_line}"
 
 
-def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
+def _build_observation_fit_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "obs_fit=-"
     audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
@@ -329,7 +330,7 @@ def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
     return f"obs_fit={status} {summary_line}"
 
 
-def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
+def _build_reward_candidate_pack_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "reward_pack=-"
     pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
@@ -343,7 +344,7 @@ def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
     return f"reward_pack={pack_id} status={status} {summary_line}"
 
 
-def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
+def _build_new_standard_precheck_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "new_standard_precheck=-"
     if not bool(meta.get("new_standard_precheck")):
@@ -358,7 +359,7 @@ def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
+def _build_execution_friction_summary(meta: JsonDict) -> str:
     if not isinstance(meta, dict):
         return "exec=-"
     summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
@@ -400,7 +401,7 @@ class _TraderRow:
     fee_ratio_min5: str
 
 
-def _fmt_repeat_stat(summary: dict[str, Any], *, key: str) -> str:
+def _fmt_repeat_stat(summary: JsonDict, *, key: str) -> str:
     if not isinstance(summary, dict):
         return "-"
     planned = summary.get("repeat_runs_planned")
@@ -415,9 +416,9 @@ def _fmt_repeat_stat(summary: dict[str, Any], *, key: str) -> str:
 
 def _extract_trader_row(
     tt: str,
-    result_node: dict[str, Any],
-    repeat_summary: dict[str, Any],
-    repeat_search_diag: dict[str, Any],
+    result_node: JsonDict,
+    repeat_summary: JsonDict,
+    repeat_search_diag: JsonDict,
 ) -> _TraderRow:
     run_id = str(result_node.get("run_id") or "")
     qg = result_node.get("quality_gate_passed")
@@ -482,7 +483,7 @@ def _extract_trader_row(
     )
 
 
-def _load_homogeneity_summary(batch_obj: dict[str, Any]) -> tuple[str, str]:
+def _load_homogeneity_summary(batch_obj: JsonDict) -> tuple[str, str]:
     """
     Returns:
       (cosine_avg_str, homogeneity_path_str)

@@ -21,9 +21,10 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pandas as pd
 
@@ -60,6 +61,57 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
 READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
+
+
+class _OptionalFundamentalAnalyzerResolver(Protocol):
+    def __call__(
+        self,
+        *,
+        enabled_requested: bool,
+        fundamental_config: dict[str, Any] | None,
+    ) -> tuple[bool, object | None, str | None, str]: ...
+
+
+class _FeatureProviderInitializer(Protocol):
+    def __call__(self, *, enabled_requested: bool) -> tuple[bool, object | None, str | None]: ...
+
+
+class _NormalizeRewardModeFn(Protocol):
+    def __call__(self, raw: object) -> str: ...
+
+
+class _SafeFloatFn(Protocol):
+    def __call__(self, value: object, default: float = 0.0) -> float: ...
+
+
+class _NormalizePreferredHoldingCountBandFn(Protocol):
+    def __call__(self, *, seat_symbol_count: int, raw_band: object) -> tuple[int, int]: ...
+
+
+class _RewardModeUsesRateOnlyFeeRewardFn(Protocol):
+    def __call__(self, reward_mode: str) -> bool: ...
+
+
+class _SectorFeatureProvider(Protocol):
+    def attach_sector_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        symbol: str,
+        as_of_yyyymmdd: str,
+    ) -> pd.DataFrame: ...
+
+
+class _CyqFeatureProvider(Protocol):
+    def attach_cyq_features_to_stock_df(self, *, stock_df: pd.DataFrame, symbol: str) -> pd.DataFrame: ...
+
+
+class _BuildObservationProfileEffectiveIdFn(Protocol):
+    def __call__(self, *, base_profile: str, switches: dict[str, bool]) -> str: ...
+
+
+class _AlgoLikeClass(Protocol):
+    __name__: str
 # 设计提醒：下面各 pack 的多周期权重，只允许朝统一跨年目标窗口靠拢，
 # 不允许因为当前 RL 本体 run 偏短，就反过来把 trader 风格写窄。
 _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
@@ -311,7 +363,7 @@ _REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
 }
 
 
-def _safe_str(v: Any) -> str:
+def _safe_str(v: object) -> str:
     try:
         if v is None:
             return ""
@@ -328,7 +380,7 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _normalize_optimization_lane(raw: Any) -> str:
+def _normalize_optimization_lane(raw: object) -> str:
     lane = _safe_str(raw).lower()
     if lane in _OPTIMIZATION_LANE_LABELS:
         return lane
@@ -453,11 +505,11 @@ def _build_training_budget_effective_metadata(
     }
 
 
-def _clamp_unit_float(value: Any, default: float = 0.0) -> float:
+def _clamp_unit_float(value: object, default: float = 0.0) -> float:
     return float(max(0.0, min(1.0, float(safe_float(value, default)))))
 
 
-def _safe_int(value: Any, default: int) -> int:
+def _safe_int(value: object, default: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError, OverflowError):
@@ -476,8 +528,8 @@ def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
 def _build_runtime_risk_metadata_view(
     *,
     risk_params: dict[str, Any] | None,
-    runtime_state_status: Any = None,
-    runtime_state_error: Any = None,
+    runtime_state_status: object = None,
+    runtime_state_error: object = None,
 ) -> dict[str, Any]:
     risk_params = risk_params if isinstance(risk_params, dict) else {}
     return {
@@ -500,7 +552,7 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
     *,
     meta: dict[str, Any],
     trigger: str,
-    normalize_env_family_id_fn: Any,
+    normalize_env_family_id_fn: Callable[[object], str],
     legacy_env_family_id: str,
 ) -> None:
     env_family = normalize_env_family_id_fn(meta.get("env_family"))
@@ -572,8 +624,8 @@ def _initialize_fundamental_runtime(
     *,
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
-    resolve_optional_fundamental_analyzer_fn: Any,
-) -> tuple[bool, bool, Any | None, dict[str, Any] | None, str | None, str]:
+    resolve_optional_fundamental_analyzer_fn: _OptionalFundamentalAnalyzerResolver,
+) -> tuple[bool, bool, object | None, dict[str, Any] | None, str | None, str]:
     enable_fundamental_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
     )
@@ -612,8 +664,8 @@ def _initialize_cyq_feature_runtime(
     *,
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
-    init_cyq_feature_provider_fn: Any,
-) -> tuple[bool, bool, Any | None, str | None]:
+    init_cyq_feature_provider_fn: _FeatureProviderInitializer,
+) -> tuple[bool, bool, object | None, str | None]:
     enable_cyq_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
     )
@@ -641,8 +693,8 @@ def _initialize_stock_behavior_feature_runtime(
     *,
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
-    init_stock_behavior_feature_provider_fn: Any,
-) -> tuple[bool, bool, Any | None, str | None]:
+    init_stock_behavior_feature_provider_fn: _FeatureProviderInitializer,
+) -> tuple[bool, bool, object | None, str | None]:
     enable_stock_behavior_features_requested = bool(
         (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
     )
@@ -675,10 +727,10 @@ def _initialize_reward_and_state_effective_metadata(
     meta: dict[str, Any],
     seat_symbol_count: int,
     seat_target_position_buckets_eff: list[float],
-    normalize_reward_mode_fn: Any,
-    safe_float_fn: Any,
-    normalize_preferred_holding_count_band_fn: Any,
-    reward_mode_uses_rate_only_fee_reward_fn: Any,
+    normalize_reward_mode_fn: _NormalizeRewardModeFn,
+    safe_float_fn: _SafeFloatFn,
+    normalize_preferred_holding_count_band_fn: _NormalizePreferredHoldingCountBandFn,
+    reward_mode_uses_rate_only_fee_reward_fn: _RewardModeUsesRateOnlyFeeRewardFn,
     formal_risk_pressure_reward_scale_cap: float,
     formal_holding_count_penalty_coef_cap: float,
 ) -> dict[str, Any]:
@@ -840,7 +892,7 @@ def _build_nonnull_coverage_payload(
 def _attach_sector_features_to_fine_map(
     *,
     fine_map: dict[str, pd.DataFrame],
-    sector_provider: Any,
+    sector_provider: _SectorFeatureProvider,
     as_of_date: str,
     meta: dict[str, Any],
 ) -> dict[str, pd.DataFrame]:
@@ -861,7 +913,7 @@ def _attach_sector_features_to_fine_map(
 def _attach_cyq_features_to_fine_map(
     *,
     fine_map: dict[str, pd.DataFrame],
-    cyq_provider: Any,
+    cyq_provider: _CyqFeatureProvider,
 ) -> dict[str, pd.DataFrame]:
     for sym, df in list(fine_map.items()):
         fine_map[sym] = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
@@ -899,7 +951,7 @@ def _apply_observation_profile_effective_metadata(
     meta: dict[str, Any],
     observation_profile_diag: dict[str, Any],
     effective_switches: dict[str, bool],
-    build_observation_profile_effective_id_fn: Any,
+    build_observation_profile_effective_id_fn: _BuildObservationProfileEffectiveIdFn,
     formal_observation_schema_version: str,
 ) -> None:
     observation_profile_status_parts: list[str] = []
@@ -972,7 +1024,7 @@ def _apply_algo_overrides(
         allowed_keys=allowed_keys,
     )
 
-    def _reject_override(key: str, *, reason: str, requested_value: Any) -> None:
+    def _reject_override(key: str, *, reason: str, requested_value: object) -> None:
         override_contract["rejected_overrides"][str(key)] = {
             "requested_value": requested_value,
             "reason": str(reason),
@@ -1106,7 +1158,7 @@ def _build_model_compatibility_signature(
     }
 
 
-def _normalize_env_family_id(raw: Any) -> str:
+def _normalize_env_family_id(raw: object) -> str:
     family = _safe_str(raw)
     if family in {_LEGACY_ENV_FAMILY_ID, _SEAT_ENV_FAMILY_ID}:
         return family
@@ -1239,7 +1291,7 @@ def _resolve_fine_selection_policy(
 def _build_trader_style_profile(
     *,
     trader_type: str,
-    algo_cls: Any,
+    algo_cls: _AlgoLikeClass,
     algo_cfg_effective: dict[str, Any],
     turnover_penalty_coef: float,
     continue_stage1_scale: float,

@@ -21,7 +21,7 @@ _BUSINESS_ADVISORY_VERSION_V1 = "rl_business_advisory_v1"
 READONLY_PROMOTION_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError, KeyError)
 
 
-def _safe_float(v: Any, default: float) -> float:
+def _safe_float(v: object, default: float) -> float:
     try:
         if v is None:
             return float(default)
@@ -264,7 +264,7 @@ def _clamp_score(raw: float, max_score: float) -> float:
     return max(0.0, min(float(max_score), float(raw)))
 
 
-def _linear_score(value: Any, *, min_value: float, max_value: float, max_score: float) -> float:
+def _linear_score(value: object, *, min_value: float, max_value: float, max_score: float) -> float:
     hi = float(max_value)
     lo = float(min_value)
     if hi <= lo:
@@ -273,7 +273,7 @@ def _linear_score(value: Any, *, min_value: float, max_value: float, max_score: 
     return _clamp_score(ratio * float(max_score), max_score)
 
 
-def _inverse_linear_score(value: Any, *, best_value: float, worst_value: float, max_score: float) -> float:
+def _inverse_linear_score(value: object, *, best_value: float, worst_value: float, max_score: float) -> float:
     best = float(best_value)
     worst = float(worst_value)
     if worst <= best:
@@ -282,14 +282,14 @@ def _inverse_linear_score(value: Any, *, best_value: float, worst_value: float, 
     return _clamp_score(ratio * float(max_score), max_score)
 
 
-def _normalize_training_release_lane(raw: Any) -> str:
+def _normalize_training_release_lane(raw: object) -> str:
     lane = str(raw or "").strip().lower()
     if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
         return lane
     return ""
 
 
-def _normalize_trader_type(raw: Any) -> str:
+def _normalize_trader_type(raw: object) -> str:
     trader_type = str(raw or "").strip().lower()
     if trader_type in {"stable", "trend", "opportunistic", "explorer"}:
         return trader_type
@@ -846,13 +846,13 @@ def _resolve_window_eval_summary(
     return None, f"{window_key}_missing", dict(node)
 
 
-def _optional_metric_delta(left: Any, right: Any) -> float | None:
+def _optional_metric_delta(left: object, right: object) -> float | None:
     if isinstance(left, (int, float)) and isinstance(right, (int, float)):
         return float(left - right)
     return None
 
 
-def _metric_value_or_none(value: Any) -> float | None:
+def _metric_value_or_none(value: object) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     return None

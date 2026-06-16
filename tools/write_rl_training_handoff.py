@@ -18,19 +18,18 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _read_json(path: Path) -> dict[str, object]:
     obj = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(obj, dict):
         raise ValueError(f"expected dict json: {path}")
     return obj
 
 
-def _safe_get(d: Any, *keys: str) -> Any:
+def _safe_get(d: object, *keys: str) -> object:
     cur = d
     for k in keys:
         if not isinstance(cur, dict):
@@ -39,11 +38,11 @@ def _safe_get(d: Any, *keys: str) -> Any:
     return cur
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -54,7 +53,7 @@ def _host_path_from_container_path(s: str) -> Path:
     return Path(p)
 
 
-def _fmt_float(v: Any, nd: int = 6) -> str:
+def _fmt_float(v: object, nd: int = 6) -> str:
     try:
         if v is None:
             return "-"
@@ -63,7 +62,7 @@ def _fmt_float(v: Any, nd: int = 6) -> str:
         return "-"
 
 
-def _fmt_int(v: Any) -> str:
+def _fmt_int(v: object) -> str:
     try:
         if v is None:
             return "-"
@@ -72,7 +71,7 @@ def _fmt_int(v: Any) -> str:
         return "-"
 
 
-def _humanize_feature_set_id(feature_set_id: Any) -> str:
+def _humanize_feature_set_id(feature_set_id: object) -> str:
     raw = str(feature_set_id or "").strip()
     if not raw:
         return ""
@@ -100,13 +99,13 @@ def _humanize_feature_set_id(feature_set_id: Any) -> str:
 
 def _build_observation_summary(
     *,
-    observation_schema_version: Any,
-    feature_set_id: Any,
-    latest_complete_trade_date: Any,
-    latest_date_based_complete_trade_date: Any = None,
-    observation_latest_complete_trade_date_resolution_status: Any = None,
-    observation_cyq_suspend_exempt_symbol_count: Any = None,
-    observation_cyq_suspend_exempt_symbols_sample: Any = None,
+    observation_schema_version: object,
+    feature_set_id: object,
+    latest_complete_trade_date: object,
+    latest_date_based_complete_trade_date: object = None,
+    observation_latest_complete_trade_date_resolution_status: object = None,
+    observation_cyq_suspend_exempt_symbol_count: object = None,
+    observation_cyq_suspend_exempt_symbols_sample: object = None,
 ) -> str:
     schema = str(observation_schema_version or "").strip()
     feature_set = str(feature_set_id or "").strip()
@@ -144,7 +143,7 @@ def _build_observation_summary(
     return summary
 
 
-def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
+def _load_manifest_for_handoff(manifest_path: str) -> dict[str, object]:
     mp = str(manifest_path or "").strip()
     if not mp:
         return {}
@@ -160,11 +159,11 @@ def _load_manifest_for_handoff(manifest_path: str) -> dict[str, Any]:
         return {}
 
 
-def _load_manifest_meta_for_handoff(manifest_path: str) -> dict[str, Any]:
+def _load_manifest_meta_for_handoff(manifest_path: str) -> dict[str, object]:
     return _as_dict(_load_manifest_for_handoff(manifest_path).get("metadata"))
 
 
-def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, str, str]:
+def _build_role_behavior_summary(meta: dict[str, object]) -> tuple[str, str, str, str, str]:
     if not isinstance(meta, dict) or not meta:
         return "-", "-", "-", "-", "-"
     role = str(meta.get("role_contract_version") or "-").strip() or "-"
@@ -190,7 +189,7 @@ def _build_role_behavior_summary(meta: dict[str, Any]) -> tuple[str, str, str, s
     return role, role_identity, style_card, role_source, behavior
 
 
-def _build_market_env_summary(meta: dict[str, Any]) -> str:
+def _build_market_env_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
     market_node = meta.get("market_env_features") if isinstance(meta.get("market_env_features"), dict) else {}
@@ -207,7 +206,7 @@ def _build_market_env_summary(meta: dict[str, Any]) -> str:
     return f"{'ready' if ready else 'degraded'}｜v={model_version_id}｜date={trade_date_max}｜profile={feature_profile}/{feature_count}｜src={source}"
 
 
-def _build_sector_env_summary(meta: dict[str, Any]) -> str:
+def _build_sector_env_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
     sector_node = meta.get("sector_features") if isinstance(meta.get("sector_features"), dict) else {}
@@ -221,7 +220,7 @@ def _build_sector_env_summary(meta: dict[str, Any]) -> str:
     return f"{status}｜v={model_version_id}｜src={source}"
 
 
-def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
+def _build_fundamental_runtime_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "unknown"
     node = meta.get("fundamental") if isinstance(meta.get("fundamental"), dict) else {}
@@ -244,7 +243,7 @@ def _build_fundamental_runtime_summary(meta: dict[str, Any]) -> str:
     )
 
 
-def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
+def _build_registry_write_gate_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     gate = _as_dict(meta.get("registry_write_gate"))
@@ -263,7 +262,7 @@ def _build_registry_write_gate_summary(meta: dict[str, Any]) -> str:
     return "-"
 
 
-def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
+def _build_reward_knob_audit_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     audit = meta.get("reward_knob_influence_audit") if isinstance(meta.get("reward_knob_influence_audit"), dict) else {}
@@ -276,7 +275,7 @@ def _build_reward_knob_audit_summary(meta: dict[str, Any]) -> str:
     return f"status={status}｜{summary_line}"
 
 
-def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
+def _build_observation_fit_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     audit = meta.get("role_observation_fit_audit") if isinstance(meta.get("role_observation_fit_audit"), dict) else {}
@@ -289,7 +288,7 @@ def _build_observation_fit_summary(meta: dict[str, Any]) -> str:
     return f"status={status}｜{summary_line}"
 
 
-def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
+def _build_reward_candidate_pack_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     pack = meta.get("reward_candidate_pack_summary") if isinstance(meta.get("reward_candidate_pack_summary"), dict) else {}
@@ -303,7 +302,7 @@ def _build_reward_candidate_pack_summary(meta: dict[str, Any]) -> str:
     return f"pack={pack_id}｜status={status}｜{summary_line}"
 
 
-def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
+def _build_new_standard_precheck_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     if not bool(meta.get("new_standard_precheck")):
@@ -318,7 +317,7 @@ def _build_new_standard_precheck_summary(meta: dict[str, Any]) -> str:
     return "｜".join(parts)
 
 
-def _build_execution_friction_summary(meta: dict[str, Any]) -> str:
+def _build_execution_friction_summary(meta: dict[str, object]) -> str:
     if not isinstance(meta, dict):
         return "-"
     summary = meta.get("execution_friction_summary") if isinstance(meta.get("execution_friction_summary"), dict) else {}
@@ -391,7 +390,7 @@ class _TraderFacts:
     registry_write_gate_summary: str
 
 
-def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
+def _extract_trader_facts(tt: str, result_node: dict[str, object]) -> _TraderFacts:
     run_id = str(result_node.get("run_id") or "")
     mp = str(result_node.get("manifest_path") or "")
     eg = result_node.get("evidence_gate") if isinstance(result_node.get("evidence_gate"), dict) else {}
@@ -455,7 +454,7 @@ def _extract_trader_facts(tt: str, result_node: dict[str, Any]) -> _TraderFacts:
     )
 
 
-def _load_homogeneity_avg(batch_obj: dict[str, Any]) -> tuple[str, str]:
+def _load_homogeneity_avg(batch_obj: dict[str, object]) -> tuple[str, str]:
     hp = batch_obj.get("homogeneity_report_path") or batch_obj.get("homogeneity_report_last_path") or ""
     hp_s = str(hp or "").strip()
     if not hp_s:
@@ -489,7 +488,7 @@ def _load_homogeneity_avg(batch_obj: dict[str, Any]) -> tuple[str, str]:
     return _fmt_float(sum(vals) / float(len(vals))), str(p.as_posix())
 
 
-def _load_optional_report(path_s: str) -> tuple[dict[str, Any], str]:
+def _load_optional_report(path_s: str) -> tuple[dict[str, object], str]:
     raw = str(path_s or "").strip()
     if not raw:
         return {}, ""
@@ -505,7 +504,7 @@ def _load_optional_report(path_s: str) -> tuple[dict[str, Any], str]:
         return {}, str(p.as_posix())
 
 
-def _fmt_budget_compact(node: Any) -> str:
+def _fmt_budget_compact(node: object) -> str:
     if not isinstance(node, dict) or not node:
         return "-"
     preferred = [

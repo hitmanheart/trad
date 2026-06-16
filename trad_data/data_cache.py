@@ -35,7 +35,7 @@ else:
             return decorator
 
         def cache_exception_handler(
-            fallback_value: Any = None, log_errors: bool = True
+            fallback_value: object | None = None, log_errors: bool = True
         ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
             def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
                 return func
@@ -115,7 +115,7 @@ class DataCache:
         return None
 
     # 业务接口：保存数据质量报告（尽力而为，不抛异常）
-    def save_quality_report(self, report: Any) -> None:
+    def save_quality_report(self, report: object) -> None:
         try:
             data = report.to_dict()
         except (AttributeError, TypeError, ValueError):
@@ -127,7 +127,7 @@ class DataCache:
     # 通用KV（最小实现），便于上层偶发性使用
     @cache_operation_monitor(operation_type="get")
     @cache_exception_handler(fallback_value=None)
-    def get(self, key: str, default: Any = None) -> Any:
+    def get(self, key: str, default: object | None = None) -> object | None:
         start_time = time.time()
 
         try:
@@ -149,7 +149,7 @@ class DataCache:
 
     @cache_operation_monitor(operation_type="set")
     @cache_exception_handler(fallback_value=None)
-    def set(self, key: str, value: Any, ttl: int | None = None) -> None:
+    def set(self, key: str, value: object, ttl: int | None = None) -> None:
         start_time = time.time()
 
         try:

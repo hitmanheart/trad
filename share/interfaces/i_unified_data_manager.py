@@ -35,7 +35,7 @@ class IUnifiedDataManager(ABC):
         force_refresh: bool = False,
         with_indicators: bool = False,
         indicator_configs: dict[str, Any] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取股票数据
 
@@ -62,7 +62,7 @@ class IUnifiedDataManager(ABC):
         """加载单票筹码分布表现（cyq_perf，symbol_based）。"""
 
     @abstractmethod
-    def get_loader(self) -> Any:
+    def get_loader(self) -> object:
         """Compatibility helper: expose underlying data loader when present."""
 
     @abstractmethod
@@ -71,7 +71,7 @@ class IUnifiedDataManager(ABC):
         *,
         as_of_date: str,
         universe: list[str],
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.DataFrame | None]:
         """批量加载权益类行情快照（面向选股/评估等上层场景）。
 
@@ -90,7 +90,7 @@ class IUnifiedDataManager(ABC):
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取指数数据
 
@@ -161,7 +161,7 @@ class IUnifiedDataManager(ABC):
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, Any] | None:
         """获取资金数据（大单、融资融券、大宗交易、外资流向等）
 
@@ -183,7 +183,7 @@ class IUnifiedDataManager(ABC):
         symbol: str,
         data_type: str = "stock",
         format: str = "parquet",
-        **kwargs: Any,
+        **kwargs: object,
     ) -> bool:
         """保存数据
 
@@ -255,7 +255,7 @@ class IUnifiedDataManager(ABC):
         self,
         data: pd.DataFrame,
         indicator_configs: dict[str, Any] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame:
         """添加技术指标
 
@@ -283,7 +283,7 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
-    def get_config(self, key: str, default: Any = None) -> Any:
+    def get_config(self, key: str, default: object = None) -> object:
         """获取配置
 
         Args:
@@ -296,7 +296,7 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
-    def set_config(self, key: str, value: Any) -> None:
+    def set_config(self, key: str, value: object) -> None:
         """设置配置
 
         Args:

@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -23,6 +23,47 @@ from share.contracts.cost_assumptions_contract import (
     estimate_a_share_trade_fee_rate_only,
     estimate_a_share_trade_fee_reward,
 )
+
+
+class _SupportsCalculateFee(Protocol):
+    def calculate_fee(self, trade: object) -> float: ...
+
+
+class _OrderFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        asset_id: str,
+        quantity: float,
+        limit_price: float,
+        order_type: str,
+        side: str,
+        timestamp: object,
+    ) -> object: ...
+
+
+class _TradeFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        order: object,
+        executed_quantity: float,
+        executed_price: float,
+        execution_time: object,
+    ) -> object: ...
+
+
+class _UtcNowDatetime(Protocol):
+    @staticmethod
+    def utcnow() -> object: ...
+
+
+class _DatetimeModule(Protocol):
+    datetime: type[_UtcNowDatetime]
+
+
+class _SupportsClose(Protocol):
+    def close(self) -> None: ...
 
 
 def _mean_eval_metric(metrics_list: list[dict[str, Any]], key: str) -> float | None:
@@ -325,11 +366,11 @@ def _record_executed_trade_fee_diagnostics(
     shares: float,
     price: float,
     value: float,
-    fee_model_rate_only: Any,
-    fee_model_with_min: Any,
-    order_cls: Any,
-    trade_cls: Any,
-    dt_module: Any,
+    fee_model_rate_only: _SupportsCalculateFee | None,
+    fee_model_with_min: _SupportsCalculateFee | None,
+    order_cls: _OrderFactory | None,
+    trade_cls: _TradeFactory | None,
+    dt_module: _DatetimeModule | None,
 ) -> None:
     if float(shares) <= 0.0 or float(price) <= 0.0 or float(value) <= 0.0:
         return
@@ -381,11 +422,11 @@ def _record_eval_trade_diagnostics(
     fallback_symbol: str,
     trade_diag: dict[str, Any],
     fee_diag: dict[str, Any],
-    fee_model_rate_only: Any,
-    fee_model_with_min: Any,
-    order_cls: Any,
-    trade_cls: Any,
-    dt_module: Any,
+    fee_model_rate_only: _SupportsCalculateFee | None,
+    fee_model_with_min: _SupportsCalculateFee | None,
+    order_cls: _OrderFactory | None,
+    trade_cls: _TradeFactory | None,
+    dt_module: _DatetimeModule | None,
 ) -> tuple[bool, str | None]:
     side = trade.get("action")
     if side not in ("buy", "sell"):
@@ -429,7 +470,7 @@ def _record_eval_trade_diagnostics(
 def _record_eval_action_count_diagnostics(
     *,
     action_counts: dict[Any, Any],
-    slot_action_kinds: Any,
+    slot_action_kinds: object,
     action_ids: list[int],
 ) -> bool:
     if isinstance(slot_action_kinds, list) and slot_action_kinds:
@@ -504,8 +545,8 @@ def _record_eval_bucket_action_usage(
     action_space_family: str,
     bucket_action_space_family_id: str,
     seat_target_position_buckets: list[float],
-    slot_bucket_ids: Any,
-    slot_target_position_ratios: Any,
+    slot_bucket_ids: object,
+    slot_target_position_ratios: object,
 ) -> None:
     if str(action_space_family) != str(bucket_action_space_family_id):
         return
@@ -541,9 +582,9 @@ def _record_eval_continuous_action_usage(
     action_space_family: str,
     continuous_action_space_family_id: str,
     continuous_action_edge_epsilon: float,
-    slot_target_position_ratio_raws: Any,
-    slot_target_position_ratios: Any,
-    slot_current_position_ratios: Any,
+    slot_target_position_ratio_raws: object,
+    slot_target_position_ratios: object,
+    slot_current_position_ratios: object,
 ) -> None:
     if str(action_space_family) != str(continuous_action_space_family_id):
         return
@@ -599,11 +640,11 @@ def _record_eval_step_info_diagnostics(
     continuous_action_space_family_id: str,
     seat_target_position_buckets: list[float],
     continuous_action_edge_epsilon: float,
-    fee_model_rate_only: Any,
-    fee_model_with_min: Any,
-    order_cls: Any,
-    trade_cls: Any,
-    dt_module: Any,
+    fee_model_rate_only: _SupportsCalculateFee | None,
+    fee_model_with_min: _SupportsCalculateFee | None,
+    order_cls: _OrderFactory | None,
+    trade_cls: _TradeFactory | None,
+    dt_module: _DatetimeModule | None,
 ) -> tuple[bool, bool, list[str]]:
     step_non_hold = bool(
         _record_eval_action_count_diagnostics(
@@ -796,7 +837,7 @@ def _build_eval_diagnostics_contexts(
     }
 
 
-def _extract_eval_reset_symbols(info: Any) -> tuple[str, list[str]]:
+def _extract_eval_reset_symbols(info: object) -> tuple[str, list[str]]:
     symbol = ""
     symbols: list[str] = []
     if not isinstance(info, dict):
@@ -814,7 +855,7 @@ def _extract_eval_reset_symbols(info: Any) -> tuple[str, list[str]]:
 
 def _extract_eval_reset_symbol_and_update_touched(
     *,
-    info: Any,
+    info: object,
     symbols_touched: set[str],
 ) -> str:
     symbol, reset_symbols = _extract_eval_reset_symbols(info)
@@ -838,10 +879,10 @@ def _resolve_eval_action_max_id(
 
 def _build_eval_symbol_maps(
     *,
-    holdout_map: Any,
-    holdout_map_effective: Any,
-    broad_train_map_effective: Any,
-    fine_map_effective: Any,
+    holdout_map: object,
+    holdout_map_effective: object,
+    broad_train_map_effective: object,
+    fine_map_effective: object,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     long_eval_symbol_map = (
         dict(holdout_map)
@@ -993,7 +1034,7 @@ def _build_empty_eval_result_payload_from_state(
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
     episodes_with_non_hold: int,
-    **action_diag_context: Any,
+    **action_diag_context: object,
 ) -> dict[str, Any]:
     action_diagnostics = _build_eval_action_diagnostics_from_rate_summary(
         **action_diag_context,
@@ -1489,7 +1530,7 @@ def _build_eval_action_diagnostics_from_state(
 def _build_eval_action_diagnostics_from_rate_summary(
     *,
     action_rate_summary: dict[str, Any],
-    **kwargs: Any,
+    **kwargs: object,
 ) -> dict[str, Any]:
     return _build_eval_action_diagnostics_from_state(
         **kwargs,
@@ -1580,7 +1621,7 @@ def _safe_apply_eval_fee_impact_diagnostics(
 
 def _close_eval_env_best_effort(
     *,
-    env_eval: Any,
+    env_eval: _SupportsClose,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> None:
     try:
@@ -1591,7 +1632,7 @@ def _close_eval_env_best_effort(
 
 def _build_eval_result_payload_from_state(
     *,
-    env_eval: Any,
+    env_eval: _SupportsClose,
     eval_episodes: int,
     metrics_list: list[dict[str, Any]],
     initial_balance: float,
@@ -1606,7 +1647,7 @@ def _build_eval_result_payload_from_state(
     episodes_with_executed_trade: int,
     episodes_with_non_hold: int,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-    **action_diag_context: Any,
+    **action_diag_context: object,
 ) -> dict[str, Any]:
     action_diag_context = {
         key: value
@@ -1668,7 +1709,7 @@ def _build_eval_result_payload_from_context(
     *,
     action_diag_context: dict[str, Any],
     result_action_diag_context: dict[str, Any],
-    env_eval: Any,
+    env_eval: _SupportsClose,
     eval_episodes: int,
     metrics_list: list[dict[str, Any]],
     initial_balance: float,

@@ -35,10 +35,10 @@ class ModelComparator:
 
     def compare_models(
         self,
-        models: list[tuple[str, Any]] | list[Any],
-        test_data: Any,
+        models: list[tuple[str, object]] | list[object],
+        test_data: object,
         config: EvaluationConfig,
-        evaluator_func: Callable[[Any, Any, EvaluationConfig], EvaluationResult],
+        evaluator_func: Callable[[object, object, EvaluationConfig], EvaluationResult],
     ) -> dict[str, EvaluationResult]:
         """比较多个模型的性能
 
@@ -306,7 +306,7 @@ class ModelComparator:
         self.logger.info("详细比较生成完成，包含%s行数据", len(detailed_df))
         return detailed_df
 
-    def _evaluate_single_model(self, model: Any, test_data: Any) -> EvaluationResult:
+    def _evaluate_single_model(self, model: object, test_data: object) -> EvaluationResult:
         """评估单个模型（内部方法，用于测试mock）
 
         Args:

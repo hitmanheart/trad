@@ -17,7 +17,7 @@ from share.contracts.tradability_contracts import TradabilityCheck
 _EPS = 1e-8
 
 
-def _safe_float(v: Any) -> float | None:
+def _safe_float(v: object) -> float | None:
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):

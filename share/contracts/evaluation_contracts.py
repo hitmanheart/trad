@@ -214,7 +214,7 @@ class EvaluationResult:
             ),
         }
 
-    def get_metrics_by_type(self, metric_type: MetricType) -> dict[str, Any]:
+    def get_metrics_by_type(self, metric_type: MetricType) -> dict[str, object]:
         """按指标类型获取指标字典。"""
         if not self.performance_metrics:
             return {}
@@ -229,11 +229,11 @@ class EvaluationResult:
 
     # 兼容别名：部分调用方使用 result.metrics 访问性能指标
     @property
-    def metrics(self) -> Any:
+    def metrics(self) -> object:
         return self.performance_metrics
 
     @metrics.setter
-    def metrics(self, value: Any) -> None:
+    def metrics(self, value: object) -> None:
         self.performance_metrics = value
 
 
