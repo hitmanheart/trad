@@ -11,6 +11,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.formal_evidence_summary_service import (
+    build_responsibility_layer_1_capability_handoff_summary,
+)
+
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,6 +43,22 @@ def write_h3_independent_override_runtime_prerequisites(runtime: Path) -> None:
             "evidence_mode": "formal_candidate",
             "formal_use_allowed": False,
             "same_direction_assist_stage": "h1_formal_candidate",
+            "examples": [
+                {
+                    "source_kind": "official",
+                    "as_of_date": "2026-03-06",
+                    "trader_type": "stable",
+                    "symbol": "000001.SZ",
+                    "formal_plan_action_hint": "reduce",
+                    "model_action_hint": "reduce",
+                    "same_direction_with_formal_plan": True,
+                    "formal_candidate_allowed": True,
+                    "score_source": "supervised_pending_rule_degraded_read",
+                    "score_source_semantics": "supervised_shadow_pending_readback_only",
+                    "score_source_human_read": "监督 shadow 仍未就绪，本行继续沿用 rule shadow 读板；该状态只表示待训/样本不足，不表示正式业务降级。",
+                    "model_readiness": "insufficient_samples",
+                }
+            ],
             "h2_readiness_summary": {
                 "current_stage": "h1_formal_candidate",
                 "next_stage": "h2_same_direction_assist",
@@ -639,6 +659,86 @@ def selector_repair_experiment_record(
     return record
 
 
+def selector_repair_baseline_record(
+    *,
+    run_id: str,
+    generated_at: str,
+    paired_control_run_id: str,
+    trader_type: str,
+    weighted_total_score: float,
+    weighted_top10_avg_return: float,
+    weighted_status: str | None = None,
+    experiment_domain: str | None = None,
+    stock_selection_quality_history_path: str | None = None,
+    reference_kind: str | None = None,
+    can_support_formal_adopt: bool | None = None,
+) -> dict[str, Any]:
+    return selector_repair_experiment_record(
+        run_id=run_id,
+        generated_at=generated_at,
+        record_status="retrained_reference",
+        experiment_domain=experiment_domain,
+        paired_control_run_id=paired_control_run_id,
+        paired_control_role="baseline_shared",
+        target_traders=[],
+        stock_selection_quality_history_path=stock_selection_quality_history_path,
+        trader_type=trader_type,
+        weighted_total_score=weighted_total_score,
+        weighted_top10_avg_return=weighted_top10_avg_return,
+        weighted_status=weighted_status,
+        reference_kind=reference_kind,
+        can_support_formal_adopt=can_support_formal_adopt,
+    )
+
+
+def selector_repair_candidate_record(
+    *,
+    run_id: str,
+    generated_at: str,
+    paired_control_run_id: str,
+    paired_control_role: str,
+    trader_type: str,
+    weighted_total_score: float,
+    weighted_top10_avg_return: float,
+    record_status: str = "tested_success_pending_review",
+    weighted_status: str | None = None,
+    experiment_domain: str | None = None,
+    label_domain_experiment: str | None = None,
+    trader_label_domain_experiment: str | None = None,
+    feature_scope_experiment: str | None = None,
+    stock_selection_quality_history_path: str | None = None,
+    reference_kind: str | None = None,
+    can_support_formal_adopt: bool | None = None,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return selector_repair_experiment_record(
+        run_id=run_id,
+        generated_at=generated_at,
+        record_status=record_status,
+        experiment_domain=experiment_domain,
+        label_domain_experiment=label_domain_experiment,
+        trader_label_domain_experiment=trader_label_domain_experiment,
+        feature_scope_experiment=feature_scope_experiment,
+        paired_control_run_id=paired_control_run_id,
+        paired_control_role=paired_control_role,
+        target_traders=[trader_type],
+        stock_selection_quality_history_path=stock_selection_quality_history_path,
+        trader_type=trader_type,
+        weighted_total_score=weighted_total_score,
+        weighted_top10_avg_return=weighted_top10_avg_return,
+        weighted_status=weighted_status,
+        reference_kind=reference_kind,
+        can_support_formal_adopt=can_support_formal_adopt,
+        extra_fields=extra_fields,
+    )
+
+
+def selector_repair_current_production(
+    *, trader_type: str, label_version: str
+) -> dict[str, Any]:
+    return {"label_version_by_trader": {trader_type: label_version}}
+
+
 def negative_priority_row(
     *,
     trader_type: str,
@@ -664,3 +764,77 @@ def negative_priority_row(
     if isinstance(next_focus, str):
         row["next_focus"] = next_focus
     return row
+
+
+def layer4_team_gate_context_base() -> dict[str, Any]:
+    return {
+        "policy_status": "ok",
+        "policy_environment_count": 3,
+        "policy_trader_types": ["stable", "trend", "opportunistic", "explorer"],
+        "environment": "trend_down",
+        "risk_level": "medium",
+        "seat_budget_status": "success",
+        "seat_apply_mode_effective": "preview",
+        "seat_count": 4,
+        "active_seat_count": 0,
+        "limited_seat_count": 0,
+        "frozen_seat_count": 4,
+        "performance_evidence_status": "ok",
+    }
+
+
+def assert_selector_pair_review(
+    out: dict[str, Any],
+    *,
+    pair_review_status: str,
+    recommended_next_action: str,
+    review_status: str,
+    adoption_recommendation: str,
+) -> dict[str, Any]:
+    review = out["tested_selector_repair_pair_reviews"][0]
+    assert out["selector_repair_pair_review_status"] == pair_review_status
+    assert out["recommended_next_action"] == recommended_next_action
+    assert review["review_status"] == review_status
+    assert review["adoption_recommendation"] == adoption_recommendation
+    return review
+
+
+def assert_formal_preset_trainable(
+    hypothesis: dict[str, Any], *, evidence_strength: str
+) -> None:
+    assert hypothesis["formal_preset_precheck"]["status"] == (
+        "formal_preset_trainable_by_default"
+    )
+    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == evidence_strength
+
+
+def build_layer1_selector_pair_handoff(
+    *,
+    style_fit_per_trader: dict[str, Any],
+    priority_rows: list[dict[str, Any]],
+    stock_selector_factor_matrix: dict[str, Any] | None = None,
+    summary_line: str = "",
+    stock_selection_quality: dict[str, Any] | None = None,
+    rl_step_c_effective_scores_system_review: dict[str, Any] | None = None,
+    manual_review_ack: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return build_responsibility_layer_1_capability_handoff_summary(
+        **layer1_handoff_common_kwargs(
+            style_fit_per_trader=style_fit_per_trader,
+            priority_rows=priority_rows,
+            stock_selection_quality=stock_selection_quality,
+            stock_selector_factor_matrix=stock_selector_factor_matrix,
+            rl_step_c_effective_scores_system_review=rl_step_c_effective_scores_system_review,
+            manual_review_ack=manual_review_ack,
+            summary_line=summary_line,
+        )
+    )
+
+
+def selector_repair_matrix(
+    *records: dict[str, Any], current_production: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"experiment_records": copy.deepcopy(list(records))}
+    if isinstance(current_production, dict):
+        payload["current_production"] = copy.deepcopy(current_production)
+    return payload

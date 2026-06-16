@@ -372,6 +372,28 @@ def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> 
             "same_direction_rate": item.get("same_direction_rate"),
             "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate"),
         }
+    examples: list[dict[str, Any]] = []
+    for item in payload.get("examples") if isinstance(payload.get("examples"), list) else []:
+        if not isinstance(item, dict):
+            continue
+        examples.append(
+            {
+                "source_kind": str(item.get("source_kind") or ""),
+                "as_of_date": str(item.get("as_of_date") or ""),
+                "trader_type": str(item.get("trader_type") or ""),
+                "symbol": str(item.get("symbol") or ""),
+                "formal_plan_action_hint": str(item.get("formal_plan_action_hint") or ""),
+                "model_action_hint": str(item.get("model_action_hint") or ""),
+                "same_direction_with_formal_plan": bool(item.get("same_direction_with_formal_plan")),
+                "formal_candidate_allowed": bool(item.get("formal_candidate_allowed")),
+                "score_source": str(item.get("score_source") or ""),
+                "score_source_semantics": str(item.get("score_source_semantics") or ""),
+                "score_source_human_read": str(item.get("score_source_human_read") or ""),
+                "model_readiness": str(item.get("model_readiness") or ""),
+            }
+        )
+        if len(examples) >= 3:
+            break
     return {
         "status": str(payload.get("status") or "missing"),
         "evidence_mode": str(payload.get("evidence_mode") or ""),
@@ -389,6 +411,7 @@ def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> 
             str(item or "") for item in (h2_readiness_summary.get("blocked_traders") or []) if str(item or "")
         ],
         "by_trader": by_trader,
+        "examples": examples,
     }
 
 
@@ -497,6 +520,8 @@ def generate_held_action_formal_candidate_evidence(
                                 "same_direction_with_formal_plan": action.get("same_direction_with_formal_plan"),
                                 "formal_candidate_allowed": bool(action.get("formal_candidate_allowed")),
                                 "score_source": score_source,
+                                "score_source_semantics": str(action.get("score_source_semantics") or ""),
+                                "score_source_human_read": str(action.get("score_source_human_read") or ""),
                                 "model_readiness": str(action.get("model_readiness") or ""),
                                 "fallback_reason": str(action.get("fallback_reason") or ""),
                                 "source_lane": str(root_row.get("source_lane") or ""),

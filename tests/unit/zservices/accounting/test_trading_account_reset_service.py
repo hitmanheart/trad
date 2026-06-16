@@ -162,6 +162,43 @@ def test_execute_trading_account_reset_keeps_non_account_evidence_untouched(
     assert not (archive_root / "runtime_data" / "trading_plan_offline_eval_history").exists()
 
 
+def test_execute_trading_account_reset_keeps_formal_model_registry_untouched(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    registry_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    original_registry = {
+        "schema_version": 1,
+        "updated_at_utc": "2026-06-08T11:46:40Z",
+        "incumbents": {
+            "stable": {
+                "artifact_id": "rl_stable_demo",
+                "manifest_path": "/app/runtime_data/training_runs/rl_stable_demo/manifest.json",
+            }
+        },
+    }
+    registry_path.write_text(json.dumps(original_registry, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    old_account_dir = Path("runtime_data") / "accounting"
+    old_account_dir.mkdir(parents=True, exist_ok=True)
+    (old_account_dir / "account_events.jsonl").write_text('{"old": true}\n', encoding="utf-8")
+
+    from zservices.accounting.trading_account_reset_service import execute_trading_account_reset
+
+    execute_trading_account_reset(
+        reset_at="2026-04-17",
+        initial_capital=100000.0,
+        reason="unit_test_keep_formal_model_registry",
+        request_id="req_unit_keep_formal_model_registry",
+    )
+
+    current_registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    assert current_registry == original_registry
+
+
 def test_execute_non_account_artifact_cleanup_archives_only_non_account_evidence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

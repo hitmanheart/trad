@@ -8,6 +8,7 @@
 - 该脚本只调用调度器 handler（进程内），不会启动 APScheduler 常驻线程；
 - 会写入 reports/ 与 runtime_data/（SSOT/产物），不应被提交到 git；
 - 默认导出 4 个 trader 的计划文件 + team(default) 计划文件，便于离线评估/晋升证据链消费。
+- 成功补计划后，默认同步刷新 `runtime_data/trading_plan_brief_last.json`，避免计划已恢复但简报 latest 仍停留旧日期。
 """
 
 from __future__ import annotations
@@ -52,6 +53,11 @@ def main() -> int:
         choices=["force_regenerate", "generate_if_missing", "read_only"],
         help="plan_generation.mode",
     )
+    ap.add_argument(
+        "--skip-refresh-brief",
+        action="store_true",
+        help="成功补计划后不刷新 runtime_data/trading_plan_brief_last.json",
+    )
     args = ap.parse_args()
 
     trace_id = generate_trace_id()
@@ -91,6 +97,20 @@ def main() -> int:
         f"handler_ok={ok} trace_id={trace_id} task_id={task_id} "
         f"requested_as_of_date={as_of_date} effective_as_of_date={effective_as_of_date}"
     )
+
+    if ok and not bool(args.skip_refresh_brief):
+        from zservices.preflight.trading_plan_briefing_service import (
+            generate_trading_plan_briefing_report,
+        )
+
+        brief = generate_trading_plan_briefing_report(
+            as_of_date=effective_as_of_date,
+            write=True,
+        )
+        print(
+            "artifact.trading_plan_brief.status="
+            f"{brief.get('status')} path=runtime_data/trading_plan_brief_last.json"
+        )
 
     out_dir = Path("reports") / "trader_plans" / effective_as_of_date
     expected = ["trading_plan_default.json"] + [

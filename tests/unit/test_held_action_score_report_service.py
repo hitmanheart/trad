@@ -440,6 +440,8 @@ def test_generate_held_action_score_report_keeps_four_traders_under_one_supervis
     assert stable_payload["fallback_reason"] == "insufficient_samples"
     stable_action = stable_payload["actions"][0]
     assert stable_action["score_source"] == "supervised_pending_rule_degraded_read"
+    assert stable_action["score_source_semantics"] == "supervised_shadow_pending_readback_only"
+    assert "不表示正式业务降级" in str(stable_action["score_source_human_read"] or "")
     assert stable_action["formal_candidate_allowed"] is False
     assert stable_action["formal_candidate_mode"] == "same_direction_only"
 

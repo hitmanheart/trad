@@ -584,6 +584,10 @@ def _build_market_env_feature_frame(
             "rows_total": 0,
             "active_model_rows": 0,
             "fallback_rows": 0,
+            "active_model_rows_semantics": "rows_using_active_market_env_model_features",
+            "active_model_rows_human_read": "这些行已经使用当前 active market_env 模型特征。",
+            "fallback_rows_semantics": "rows_using_default_readback_features_only",
+            "fallback_rows_human_read": "这些行只用了默认读板特征，通常因为 lookback 不足或 active 模型事实尚未进入该行。",
             "active_model_version_id": "",
             "active_model_loaded": False,
         }
@@ -631,6 +635,10 @@ def _build_market_env_feature_frame(
             "rows_total": 0,
             "active_model_rows": int(active_model_rows),
             "fallback_rows": int(fallback_rows),
+            "active_model_rows_semantics": "rows_using_active_market_env_model_features",
+            "active_model_rows_human_read": "这些行已经使用当前 active market_env 模型特征。",
+            "fallback_rows_semantics": "rows_using_default_readback_features_only",
+            "fallback_rows_human_read": "这些行只用了默认读板特征，通常因为 lookback 不足或 active 模型事实尚未进入该行。",
             "active_model_version_id": str(active_version_id or ""),
             "active_model_loaded": bool(active_version_id),
         }
@@ -641,6 +649,10 @@ def _build_market_env_feature_frame(
         "rows_total": int(len(out)),
         "active_model_rows": int(active_model_rows),
         "fallback_rows": int(fallback_rows),
+        "active_model_rows_semantics": "rows_using_active_market_env_model_features",
+        "active_model_rows_human_read": "这些行已经使用当前 active market_env 模型特征。",
+        "fallback_rows_semantics": "rows_using_default_readback_features_only",
+        "fallback_rows_human_read": "这些行只用了默认读板特征，通常因为 lookback 不足或 active 模型事实尚未进入该行。",
         "active_model_version_id": str(active_version_id or ""),
         "active_model_loaded": bool(active_version_id),
     }
@@ -781,6 +793,8 @@ def _build_market_env_feature_frame_for_symbol_map(
                 )
             return cached_frame, {
                 "cache_source": "market_env_daily_facts",
+                "cache_source_semantics": "formal_daily_facts_cache_read",
+                "cache_source_human_read": "当前直接复用 market_env daily facts 缓存，这是正式缓存读板，不是重新临时推断。",
                 "market_env_feature_mode": "raw_env_facts" if bool(raw_fact_mode) else "probability_legacy",
                 "raw_breadth_deferred_reason": (
                     "market_breadth_history_not_connected_in_v10_initial_slice"
@@ -830,6 +844,8 @@ def _build_market_env_feature_frame_for_symbol_map(
         }
     return frame, {
         "cache_source": "recomputed_runtime",
+        "cache_source_semantics": "runtime_recomputed_readonly_features",
+        "cache_source_human_read": "当前是训练侧临时重算特征，只服务本次只读训练准备，不表示正式 daily facts 已回写就绪。",
         "market_env_feature_mode": "raw_env_facts" if bool(raw_fact_mode) else "probability_legacy",
         "raw_breadth_deferred_reason": (
             "market_breadth_history_not_connected_in_v10_initial_slice"

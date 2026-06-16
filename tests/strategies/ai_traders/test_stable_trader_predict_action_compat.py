@@ -127,6 +127,49 @@ def test_generate_learning_fields_skips_runs_without_gates(tmp_path, monkeypatch
     assert float(tech.get("ma5") or 0.0) > 0.0
 
 
+def test_generate_learning_fields_does_not_fallback_to_sibling_when_manifest_path_is_invalid(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    _write_json(
+        Path("runtime_data/training_runs/rl_stable_invalid_hint/manifest.json"),
+        {
+            "run_id": "rl_stable_invalid_hint",
+            "status": "completed",
+            "trader_type": "stable",
+            "as_of_date": "2026-03-06",
+            "metadata": {
+                "learned_fields_artifact_path": "/tmp/not-the-formal-shadow.json",
+            },
+            "metrics": {"quality_gate": {"passed": True}, "evidence_gate": {"passed": True}},
+        },
+    )
+    _write_json(
+        Path("runtime_data/training_runs/rl_stable_invalid_hint/learning_fields_shadow.json"),
+        {
+            "schema_version": 1,
+            "mode": "shadow",
+            "trader_type": "stable",
+            "run_id": "rl_stable_invalid_hint",
+            "symbols": {"000001.SZ": {"local_intended_target_position_before_position_sizing": 0.88, "local_urgency_before_rebalance_scheduler": 0.99}},
+        },
+    )
+
+    trader = StableTrader.__new__(StableTrader)
+    trader.config = {}
+    trader.logger = MagicMock()
+
+    out = StableTrader.generate_learning_fields(
+        trader,
+        pd.DataFrame([{"symbol": "000001.SZ", "close": 10.0}]),
+        {"action": "buy", "position": 0.1, "confidence": 0.7},
+    )
+
+    assert "local_intended_target_position_before_position_sizing" not in out
+    assert "local_urgency_before_rebalance_scheduler" not in out
+    assert "training_run_id" not in out
+    assert "training_manifest_path" not in out
+
+
 
 def _make_trending_ohlcv() -> pd.DataFrame:
     rows = []

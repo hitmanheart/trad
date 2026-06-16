@@ -340,20 +340,16 @@ class UnifiedDataStatusService:
     def _summarize_index_minute_30m_metadata(self, data_type: DataType) -> dict[str, Any]:
         """汇总 INDEX_MINUTE_30M 的分钟级 metadata 字段，保持 facts-only。"""
         try:
-            keys = self.metadata_manager.get_all_keys(data_type)
+            index_mapping = self.metadata_manager.get_index_mapping(data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
-            keys = []
+            index_mapping = {}
 
         latest_trade_time: str | None = None
         bars_per_day_min_values: list[int] = []
         bars_per_day_median_values: list[float] = []
         time_grid_versions: set[str] = set()
 
-        for key in keys:
-            try:
-                meta = self.metadata_manager.get_metadata(data_type, str(key))
-            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
-                continue
+        for meta in index_mapping.values():
             if not isinstance(meta, dict):
                 continue
 

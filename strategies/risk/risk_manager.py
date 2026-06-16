@@ -230,7 +230,11 @@ class RiskManager:
             return self.config.copy()
 
         # NOTE: ML-based optimizer is intentionally removed. Keep a deterministic fallback.
-        vol = market_state.get("market_volatility", 0)
+        try:
+            vol = float(market_state.get("market_volatility", 0) or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            self.logger.warning("市场波动率非法，回退为当前风险参数快照")
+            return self.config.copy()
         if vol > 0.3:
             return {"max_position_size": 0.05, "stop_loss_threshold": 0.03}
         return self.config.copy()

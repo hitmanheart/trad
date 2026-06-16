@@ -84,6 +84,7 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     assert not frame.empty
     assert load_calls["count"] == 0
     assert str(diag.get("cache_source") or "") == "market_env_daily_facts"
+    assert str(diag.get("cache_source_semantics") or "") == "formal_daily_facts_cache_read"
     assert str(diag.get("model_version_id") or "") == "market_env_v_active_01"
 
 
@@ -123,6 +124,8 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
     assert int(diag["rows_total"]) == 25
     assert int(diag["active_model_rows"]) == 6
     assert int(diag["fallback_rows"]) == 19
+    assert str(diag["active_model_rows_semantics"]) == "rows_using_active_market_env_model_features"
+    assert str(diag["fallback_rows_semantics"]) == "rows_using_default_readback_features_only"
     assert bool(diag["active_model_loaded"]) is True
     assert str(diag["active_model_version_id"]) == "market_env_v_active_01"
 

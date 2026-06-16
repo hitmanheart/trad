@@ -19,7 +19,6 @@ def _empty_glob(self: pathlib.Path, _pattern: str):
 
 
 def test_resolve_symbols_failfast_when_universe_unavailable(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", raising=False)
     monkeypatch.setattr(pathlib.Path, "glob", _empty_glob, raising=True)
 
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
@@ -34,7 +33,7 @@ def test_resolve_symbols_failfast_when_universe_unavailable(tmp_path: Path, monk
     assert out is None
 
 
-def test_resolve_symbols_allows_placeholder_when_enabled(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_symbols_still_failfast_even_if_placeholder_env_is_set(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", "1")
     monkeypatch.setattr(pathlib.Path, "glob", _empty_glob, raising=True)
 
@@ -46,7 +45,7 @@ def test_resolve_symbols_allows_placeholder_when_enabled(tmp_path: Path, monkeyp
         DataType.STOCK_TECHNICAL,
         snapshot_first_types=snapshot_first,
     )
-    assert out == ["000001.SZ"]
+    assert out is None
 
 
 def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
@@ -68,8 +67,6 @@ def test_resolve_symbols_for_cyq_perf_uses_base_stock_pool(monkeypatch) -> None:
 
 
 def test_resolve_symbols_for_index_minute_30m_uses_fixed_index_universe(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.delenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", raising=False)
-
     svc = DataDownloadWebService.__new__(DataDownloadWebService)
     svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     snapshot_first = {DataType.STOCK, DataType.STOCK_FUNDAMENTAL, DataType.SHARE_CAPITAL}
@@ -79,6 +76,41 @@ def test_resolve_symbols_for_index_minute_30m_uses_fixed_index_universe(tmp_path
         snapshot_first_types=snapshot_first,
     )
     assert out == INDEX_MINUTE_30M_SYMBOLS
+
+
+def test_plan_cyq_history_bootstrap_symbols_skips_existing_local_files_even_when_metadata_file_path_missing(
+    tmp_path: Path,
+) -> None:
+    raw_root = tmp_path / "trad_data" / "unified" / "raw"
+    symbol_dir = raw_root / "stock" / "cyq_perf" / "symbol"
+    symbol_dir.mkdir(parents=True, exist_ok=True)
+    (symbol_dir / "000001.SZ_cyq_perf.csv").write_text(
+        "ts_code,trade_date\n000001.SZ,20260615\n",
+        encoding="utf-8",
+    )
+
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.facade = types.SimpleNamespace(service=types.SimpleNamespace(core=types.SimpleNamespace(data_root=raw_root)))
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    svc.metadata_manager.update_metadata(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        file_path=None,
+        start_date="20260615",
+        end_date="20260615",
+        record_count=0,
+        file_size_kb=0,
+        downloaded=False,
+        note="no_data_or_not_downloaded",
+    )
+    svc.metadata_manager.save(DataType.CYQ_PERF)
+
+    planned = DataDownloadWebService._plan_cyq_history_bootstrap_symbols(
+        svc,
+        ["000001.SZ", "000002.SZ"],
+    )
+
+    assert planned == ["000002.SZ"]
 
 
 class _DummyCalendar:
@@ -152,6 +184,34 @@ class _DummyCore:
     def convert_date_snapshot_to_symbol_store(self, data_type: DataType, *, trade_date: str):
         self.calls.append((f"{data_type.value}_snapshot_to_symbol", trade_date))
         return {"status": "success"}
+
+
+class _DummyCoreForCyqDailySnapshot:
+    def __init__(self, data_root: Path):
+        self.data_root = data_root
+        self.calls: list[tuple[str, str]] = []
+        self.range_calls: list[tuple[str, list[str], tuple[str, str]]] = []
+
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+        self.calls.append((f"{data_type.value}_daily_snapshot", trade_date))
+        return _DummyResult()
+
+    def convert_date_snapshot_to_symbol_store(self, data_type: DataType, *, trade_date: str):
+        self.calls.append((f"{data_type.value}_snapshot_to_symbol", trade_date))
+        return {"status": "success"}
+
+    def download_data(self, *, data_type: DataType, symbols: list[str], date_range=None, force: bool = False, **kwargs):  # noqa: ANN003
+        start_s = date_range[0].strftime("%Y-%m-%d") if date_range else ""
+        end_s = date_range[1].strftime("%Y-%m-%d") if date_range else ""
+        self.range_calls.append((data_type.value, list(symbols), (start_s, end_s)))
+        return types.SimpleNamespace(
+            status=_DummyStatus("completed"),
+            completed_symbols=len(symbols),
+            failed_symbols=[],
+            duration_seconds=1.0,
+            error_message=None,
+            metadata={"record_count": len(symbols)},
+        )
 
 
 class _DummyService:
@@ -229,7 +289,7 @@ def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypa
         pass
 
     class _InterruptCore:
-        def download_data(self, **kwargs):  # noqa: ANN003
+        def download_date_snapshot(self, **kwargs):  # noqa: ANN003
             _ = kwargs
             raise _AbortDownload("streamlit_rerun")
 
@@ -242,8 +302,8 @@ def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypa
 
     monkeypatch.setattr(
         DataDownloadWebService,
-        "_resolve_symbols_for_data_type",
-        lambda self, current_type, *, snapshot_first_types: ["000001.SZ"],
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ"]),
     )
     monkeypatch.setattr(
         DataDownloadWebService,
@@ -653,7 +713,16 @@ def test_download_initial_data_routes_cyq_perf_to_base_stock_pool(monkeypatch) -
 class _DummyCoreForCyqDaily:
     def __init__(self, data_root: Path):
         self.data_root = data_root
+        self.calls: list[tuple[str, str]] = []
         self.range_calls: list[tuple[str, list[str], tuple[str, str]]] = []
+
+    def download_date_snapshot(self, *, data_type: DataType, trade_date: str, force: bool):  # noqa: ARG002 - stub
+        self.calls.append((f"{data_type.value}_daily_snapshot", trade_date))
+        return _DummyResult()
+
+    def convert_date_snapshot_to_symbol_store(self, data_type: DataType, *, trade_date: str):
+        self.calls.append((f"{data_type.value}_snapshot_to_symbol", trade_date))
+        return {"status": "success"}
 
     def download_data(self, *, data_type: DataType, symbols: list[str], date_range=None, force: bool = False, **kwargs):  # noqa: ANN003
         start_s = date_range[0].strftime("%Y-%m-%d") if date_range else ""
@@ -719,13 +788,59 @@ def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tm
 
     assert out["status"] == "completed"
     assert asset_index_calls == ["2026-03-13"]
-    assert len(core.range_calls) == 2
+    assert len(core.range_calls) == 1
     assert core.range_calls[0][0] == "cyq_perf"
     assert core.range_calls[0][1] == ["000002.SZ"]
     assert core.range_calls[0][2][1] == "2026-03-13"
-    assert core.range_calls[1] == ("cyq_perf", ["000001.SZ", "000002.SZ"], ("2026-03-13", "2026-03-13"))
+    assert ("cyq_perf_daily_snapshot", "20260313") in core.calls
+    assert ("cyq_perf_snapshot_to_symbol", "20260313") not in core.calls
     assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
     assert out["results"][0]["history_bootstrap"]["status"] == "success"
+
+
+def test_download_single_day_cyq_perf_uses_trade_date_snapshot_for_daily_incremental(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    asset_index_calls = _stub_asset_index_refresh(monkeypatch)
+    raw_cov_mod = types.SimpleNamespace(
+        OUT_LAST_DEFAULT=Path("runtime_data/raw_snapshot_coverage_last.json"),
+        generate_raw_snapshot_coverage_audit_report=lambda **kwargs: {  # noqa: ARG005 - stub
+            "status": "success",
+            "summary": {"missing_required_total": 0},
+        },
+    )
+    monkeypatch.setitem(sys.modules, "zservices.preflight.raw_snapshot_coverage_audit_service", raw_cov_mod)
+
+    core = _DummyCoreForCyqDailySnapshot(tmp_path / "trad_data" / "unified" / "raw")
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _DummyStatusManager()
+    svc.facade = _DummyFacadeForInitial(core)
+    svc.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ", "000002.SZ"]),
+    )
+
+    out = DataDownloadWebService.download_single_day(
+        svc,
+        date="2026-03-13",
+        data_types=[DataType.CYQ_PERF],
+        force=False,
+        post_process_symbol=True,
+    )
+
+    assert out["status"] == "completed"
+    assert asset_index_calls == ["2026-03-13"]
+    assert ("cyq_perf_daily_snapshot", "20260313") in core.calls
+    assert ("cyq_perf_snapshot_to_symbol", "20260313") in core.calls
+    assert len(core.range_calls) == 1
+    assert core.range_calls[0][0] == "cyq_perf"
+    assert core.range_calls[0][1] == ["000001.SZ", "000002.SZ"]
+    assert core.range_calls[0][2][1] == "2026-03-13"
 
 
 def test_download_single_day_skips_cyq_history_bootstrap_when_raw_file_exists_but_metadata_file_path_missing(
@@ -782,11 +897,12 @@ def test_download_single_day_skips_cyq_history_bootstrap_when_raw_file_exists_bu
 
     assert out["status"] == "completed"
     assert asset_index_calls == ["2026-03-13"]
-    assert len(core.range_calls) == 2
+    assert len(core.range_calls) == 1
     assert core.range_calls[0][0] == "cyq_perf"
     assert core.range_calls[0][1] == ["000002.SZ"]
     assert core.range_calls[0][2] == ("2024-03-13", "2026-03-13")
-    assert core.range_calls[1] == ("cyq_perf", ["000001.SZ", "000002.SZ"], ("2026-03-13", "2026-03-13"))
+    assert ("cyq_perf_daily_snapshot", "20260313") in core.calls
+    assert ("cyq_perf_snapshot_to_symbol", "20260313") not in core.calls
     assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
     assert out["results"][0]["history_bootstrap"]["status"] == "success"
 

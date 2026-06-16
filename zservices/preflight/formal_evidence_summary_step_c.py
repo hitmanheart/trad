@@ -1131,8 +1131,8 @@ def _build_step_c_field_matrix_for_overview(
             ],
         },
         "ranked_symbols": {
-            "final_read": "formal_owner_handoff_applied_keep_field_for_trace",
-            "human_read": "ranked_symbols 候选顺序 owner 已接给 successor；字段仍保留给留痕和剩余消费者，不可删除、不可改真钱行为",
+            "final_read": "explicit_candidate_order_owner_handoff_guarded_not_deletion",
+            "human_read": "ranked_symbols 只是在显式开关下完成候选顺序 owner handoff；字段仍保留给留痕和剩余消费者，不可删除、不可改真钱行为",
             "must_not_read_as": [
                 "candidate_order_can_be_removed",
                 "ranked_symbols_field_can_be_deleted",

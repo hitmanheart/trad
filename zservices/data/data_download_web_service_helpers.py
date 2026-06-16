@@ -12,7 +12,6 @@ from __future__ import annotations
 import calendar as _calendar
 import csv
 import logging
-import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -22,11 +21,6 @@ from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS, STORAGE_MODE_C
 from share.types import DataType
 
 logger = logging.getLogger(__name__)
-
-
-def allow_placeholder_symbols() -> bool:
-    v = str(os.getenv("ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS", "")).strip().lower()
-    return v in {"1", "true", "yes", "on"}
 
 
 def load_base_stock_pool_symbols() -> list[str]:
@@ -113,23 +107,12 @@ def resolve_symbols_for_data_type(
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         record_fallback("symbol_universe_unified_metadata_exception")
 
-    if allow_placeholder_symbols():
-        count = record_fallback("symbol_universe_placeholder_enabled")
-        logger.warning(
-            "symbol universe unavailable for %s; using placeholder 000001.SZ (count=%d, allow=%s)",
-            current_type.value,
-            count,
-            True,
-        )
-        return ["000001.SZ"]
-
     count = record_fallback("symbol_universe_missing_failfast")
     logger.error(
         "symbol universe unavailable for %s; failing this data_type (count=%d). "
         "Provide trad_data/unified/raw/stock/basic/stock_basic_*.csv or metadata symbol_index. "
         "If unified metadata SSOT is missing, consider running: "
-        "python tools/diagnostics/backfill_unified_metadata_ssot.py --sample-n 50. "
-        "If you must bypass temporarily, set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1.",
+        "python tools/diagnostics/backfill_unified_metadata_ssot.py --sample-n 50.",
         current_type.value,
         count,
     )

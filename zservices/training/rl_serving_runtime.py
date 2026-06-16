@@ -645,12 +645,15 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
     if signature.get("seat_symbol_count") is not None:
         seat_symbol_count = int(signature.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "incumbent_signature"
+        seat_symbol_count_source_semantics = "formal_signature"
     elif meta.get("seat_symbol_count") is not None:
         seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "manifest_metadata_degraded_read"
+        seat_symbol_count_source_semantics = "manifest_readback_only"
     else:
         seat_symbol_count = int(_DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "runtime_default_degraded_read"
+        seat_symbol_count_source_semantics = "runtime_default_readback_only"
     target_buckets = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
     bundle = {
         "entry": dict(entry),
@@ -665,6 +668,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
         "action_space_family": str(action_space_family),
         "seat_symbol_count": int(max(1, seat_symbol_count)),
         "seat_symbol_count_source": str(seat_symbol_count_source),
+        "seat_symbol_count_source_semantics": str(seat_symbol_count_source_semantics),
         "seat_target_position_buckets": list(target_buckets),
         "model": model,
         "serving_bundle_cache_hit": False,
@@ -1021,6 +1025,7 @@ def predict_trader_rl_target_rows(
             "action_space_family": str(bundle.get("action_space_family") or ""),
             "seat_symbol_count": int(bundle.get("seat_symbol_count") or 0),
             "seat_symbol_count_source": str(bundle.get("seat_symbol_count_source") or ""),
+            "seat_symbol_count_source_semantics": str(bundle.get("seat_symbol_count_source_semantics") or ""),
             "serving_bundle_cache_hit": bool(bundle.get("serving_bundle_cache_hit")),
             "signature_summary": dict(bundle.get("signature_summary") or {}),
             "rl_signature_summary": dict(bundle.get("signature_summary") or {}),

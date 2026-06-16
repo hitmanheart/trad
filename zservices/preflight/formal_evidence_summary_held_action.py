@@ -85,6 +85,8 @@ def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> lis
                 "same_direction_with_formal_plan": bool(item.get("same_direction_with_formal_plan")),
                 "formal_candidate_allowed": bool(item.get("formal_candidate_allowed")),
                 "score_source": str(item.get("score_source") or ""),
+                "score_source_semantics": str(item.get("score_source_semantics") or ""),
+                "score_source_human_read": str(item.get("score_source_human_read") or ""),
                 "model_readiness": str(item.get("model_readiness") or ""),
             }
         )

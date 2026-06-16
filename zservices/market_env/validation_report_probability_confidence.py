@@ -4488,6 +4488,8 @@ def _build_confidence_stability_axis_repair_strategy_review(report: dict[str, An
                 "只有修复维度被历史窗口、跨指数和旁证稳定支持后，才另起 feature/label/model 契约。"
             ),
             "fallback_read": "degraded read 若出现只能视为业务能力不可靠证据，不得用来包装成可交易能力。",
+            "fallback_read_semantics": "readback_only_unreliable_capability_signal",
+            "fallback_read_human_read": "这里的 degraded read 只是只读告警，表示能力不可靠，不代表可交易降级方案。",
         },
         "formal_consumers": [],
         "shadow_or_research_consumers": [

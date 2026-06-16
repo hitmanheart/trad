@@ -4,6 +4,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature,
     merge_best_repeat_candidate_reports,
+    resolve_training_repeat_selection_mode,
 )
 
 
@@ -125,3 +126,16 @@ def test_build_repeat_search_signature_tracks_selection_mode_and_reuse_run_id() 
     assert out["repeat_seed"] == 43
     assert out["repeat_selection_mode"] == "same_pool"
     assert out["selection_reuse_run_ids"] == {"stable": "rl_stable_repeat_1"}
+
+
+def test_resolve_training_repeat_selection_mode_marks_single_repeat_same_pool_when_reuse_is_explicit() -> None:
+    out = resolve_training_repeat_selection_mode(
+        metadata={
+            "formal_repeat_selection_mode": "same_pool",
+            "selection_reuse_run_id": "rl_trend_baseline_001",
+        },
+        mode="formal",
+        repeat_index=1,
+    )
+
+    assert out == "same_pool"

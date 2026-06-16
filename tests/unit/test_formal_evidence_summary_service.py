@@ -11,14 +11,20 @@ from pathlib import Path
 import pytest
 
 from tests.unit.test_formal_evidence_summary_service_helpers import (
+    assert_formal_preset_trainable,
+    assert_selector_pair_review,
+    build_layer1_selector_pair_handoff,
     effective_scores_bounded_transfer_review,
     h2_apply_request_kwargs,
     h2_gate_summary_kwargs,
     h3_stage_completion_kwargs,
-    layer1_handoff_common_kwargs,
+    layer4_team_gate_context_base,
     negative_priority_row,
     responsibility_layers_completion_overview_kwargs,
-    selector_repair_experiment_record,
+    selector_repair_baseline_record,
+    selector_repair_candidate_record,
+    selector_repair_current_production,
+    selector_repair_matrix,
     write_h3_independent_override_readiness_sources,
     write_h3_independent_override_runtime_prerequisites,
 )
@@ -27,7 +33,6 @@ from zservices.preflight.formal_evidence_summary_service import (
     build_held_action_h3_stage_completion_summary,
     build_held_action_same_direction_assist_apply_request_summary,
     build_held_action_same_direction_assist_gate_summary,
-    build_responsibility_layer_1_capability_handoff_summary,
     build_responsibility_layer_1_completion_summary,
     build_responsibility_layer_2_completion_summary,
     build_responsibility_layer_3_completion_summary,
@@ -200,11 +205,9 @@ def test_build_rl_step_c_next_apply_candidate_summary_exposes_bounded_transfer_r
     assert out["path_blockers"] == []
     assert out["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
     assert out["bounded_transfer_review"]["formal_deletion_allowed"] is False
-    assert out["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
-        "confidence",
-        "raw_strength",
-        "effective_selection_score",
-    ]
+    assert out["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == (
+        "confidence raw_strength effective_selection_score".split()
+    )
     assert "orders" in out["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
     assert "不得解读为可删除正式 RL serving 输入" in out["same_window_evidence_preparation"]["summary"]
 
@@ -520,8 +523,8 @@ def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_ph
     assert out["h3_independent_override_allowed"] is False
     h2_coverage = out["h2_trader_coverage_summary"]
     assert h2_coverage["status"] == "partial_h2_candidate_trace"
-    assert h2_coverage["candidate_traders"] == ["stable", "explorer"]
-    assert h2_coverage["missing_candidate_traders"] == ["trend", "opportunistic"]
+    assert h2_coverage["candidate_traders"] == "stable explorer".split()
+    assert h2_coverage["missing_candidate_traders"] == "trend opportunistic".split()
     assert h2_coverage["by_trader"]["stable"]["used_for_behavior"] is False
     h2_effect = out["h2_same_direction_assist_effect_summary"]
     assert h2_effect["used_for_behavior"] is False
@@ -529,12 +532,12 @@ def test_build_responsibility_layer_2_completion_freezes_h3_and_marks_current_ph
     assert out["h3_main_decision_path"]["status"] == "separate_h3_owner_or_guarded_apply_path"
     io_audit = out["rl_io_migration_audit"]
     assert io_audit["status"] == "field_level_review_ready_h2_assist_only_h3_frozen"
-    assert "held_action_same_direction_assist" in [
+    assert "held_action_same_direction_assist" in {
         row["field"] for row in io_audit["h2_assist_evidence_fields"]
-    ]
-    assert "held_keep/held_reduce/held_exit/held_add" in [
+    }
+    assert "held_keep/held_reduce/held_exit/held_add" in {
         row["field"] for row in io_audit["rl_outputs_to_keep_for_held_mainline"]
-    ]
+    }
     held_boundary = io_audit["held_mainline_io_boundary_review"]
     assert held_boundary["status"] == "h2_assist_only_rl_held_mainline_outputs_retained"
     assert "held_action_same_direction_assist" in held_boundary["h2_evidence_only_fields"]
@@ -622,7 +625,7 @@ def test_build_held_action_h3_stage_completion_cases(
         guarded_release = out["h3_guarded_behavior_release"]
         assert guarded_release["status"] == "released_ssot_default_guarded_all_held_signals_mode"
         assert guarded_release["release_mode"] == "ssot_default_guarded_all_held_signals"
-        assert guarded_release["allowed_traders"] == ["stable", "trend", "opportunistic", "explorer"]
+        assert guarded_release["allowed_traders"] == "stable trend opportunistic explorer".split()
         assert "held_reduce" in guarded_release["eligible_action_family"]
         assert "target_position" in guarded_release["allowed_behavior_delta_fields_when_released"]
         assert "training_label" in guarded_release["still_forbidden_surfaces"]
@@ -666,7 +669,7 @@ def test_build_responsibility_layer_1_completion_keeps_money_claim_strict() -> N
     assert out["formal_selector_model_change_allowed"] is False
     assert out["formal_selector_registry_change_allowed"] is False
     assert out["formal_selector_money_improvement_confirmed"] is False
-    assert out["priority_traders"] == ["explorer", "opportunistic"]
+    assert out["priority_traders"] == "explorer opportunistic".split()
     assert out["blockers"] == []
     assert "selector_pair_evidence_required_before_money_claim" in out["risk_bounds"]
     io_audit = out["rl_io_migration_audit"]
@@ -690,32 +693,30 @@ def test_build_responsibility_layer_1_completion_keeps_money_claim_strict() -> N
 
 
 def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidence_without_script() -> None:
-    out = build_responsibility_layer_1_capability_handoff_summary(
-        **layer1_handoff_common_kwargs(
-            style_fit_per_trader={
-                "explorer": {"style_fit_bucket": "mismatch"},
-                "opportunistic": {"style_fit_bucket": "mismatch"},
-            },
-            summary_line="先修=explorer/opportunistic",
-            priority_rows=[
-                negative_priority_row(
-                    trader_type="explorer",
-                    tail_negative_weeks=7,
-                    weighted_top10_avg_return=-0.0626,
-                    weighted_rank_ic_mean=0.0635,
-                    reason="selector_money_first_v2 加权真钱层为负",
-                    next_focus="优先做该 trader 的 feature_scope 修订配对实验",
-                ),
-                negative_priority_row(
-                    trader_type="opportunistic",
-                    tail_negative_weeks=6,
-                    weighted_top10_avg_return=-0.0241,
-                ),
-            ],
-            rl_step_c_effective_scores_system_review=effective_scores_bounded_transfer_review(
-                include_owner_metadata=True
+    out = build_layer1_selector_pair_handoff(
+        style_fit_per_trader={
+            "explorer": {"style_fit_bucket": "mismatch"},
+            "opportunistic": {"style_fit_bucket": "mismatch"},
+        },
+        summary_line="先修=explorer/opportunistic",
+        priority_rows=[
+            negative_priority_row(
+                trader_type="explorer",
+                tail_negative_weeks=7,
+                weighted_top10_avg_return=-0.0626,
+                weighted_rank_ic_mean=0.0635,
+                reason="selector_money_first_v2 加权真钱层为负",
+                next_focus="优先做该 trader 的 feature_scope 修订配对实验",
             ),
-        )
+            negative_priority_row(
+                trader_type="opportunistic",
+                tail_negative_weeks=6,
+                weighted_top10_avg_return=-0.0241,
+            ),
+        ],
+        rl_step_c_effective_scores_system_review=effective_scores_bounded_transfer_review(
+            include_owner_metadata=True
+        ),
     )
 
     assert out["status"] == "ready_for_selector_repair_plan_readonly"
@@ -723,12 +724,12 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
     assert out["script_added"] is False
     assert out["new_latest_or_history_added"] is False
     assert out["existing_evidence_sufficient_for_next_step"] is True
-    assert out["selected_repair_traders"] == ["explorer", "opportunistic"]
+    assert out["selected_repair_traders"] == "explorer opportunistic".split()
     scope = out["responsibility_scope_validation"]
     assert scope["scope"] == "layer_1_selector_candidate_quality_style_fit_repair_priority"
     assert scope["status"] == "passed"
     assert scope["selected_repair_traders_covered"] is True
-    assert scope["selected_repair_traders"] == ["explorer", "opportunistic"]
+    assert scope["selected_repair_traders"] == "explorer opportunistic".split()
     assert scope["priority_handoff_claim"] == "selected_repair_priority_is_covered"
     assert scope["paired_control_evidence_status"] == "selected_pairs_need_review_or_run"
     assert scope["pair_evidence_by_selected_trader"] == [
@@ -753,11 +754,9 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
             "next_required_action": "run_or_reuse_paired_control_before_selector_adopt",
         },
     ]
-    assert scope["responsibilities_in_scope"] == [
-        "candidate_quality_review",
-        "trader_style_matching_review",
-        "next_trader_repair_priority_order",
-    ]
+    assert scope["responsibilities_in_scope"] == (
+        "candidate_quality_review trader_style_matching_review next_trader_repair_priority_order"
+    ).split()
     assert "final_portfolio_return" in scope["out_of_scope_hard_gates"]
     assert "team_gate_formal_weight" in scope["out_of_scope_hard_gates"]
     assert "formal_selector_money_improvement" in scope["does_not_claim"]
@@ -774,7 +773,7 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
     assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
     assert "formal_selector_registry_change_allowed" in strength_review["does_not_claim"]
     assert out["top_weaknesses"][0]["weakness_type"] == "selector_money_first_negative"
-    assert out["style_fit_mismatch_traders"] == ["explorer", "opportunistic"]
+    assert out["style_fit_mismatch_traders"] == "explorer opportunistic".split()
     assert out["formal_selector_model_change_allowed"] is False
     assert out["formal_selector_registry_change_allowed"] is False
     assert out["formal_selector_money_claim_allowed"] is False
@@ -783,25 +782,23 @@ def test_build_responsibility_layer_1_capability_handoff_reuses_existing_evidenc
 
 
 def test_build_responsibility_layer_1_capability_handoff_marks_effective_scores_ack_closed_not_deletion() -> None:
-    out = build_responsibility_layer_1_capability_handoff_summary(
-        **layer1_handoff_common_kwargs(
-            stock_selection_quality={"by_trader": {"explorer": {"20d": -0.03}}},
-            style_fit_per_trader={"explorer": {"style_fit_bucket": "mismatch"}},
-            priority_rows=[],
-            rl_step_c_effective_scores_system_review=effective_scores_bounded_transfer_review(
-                generated_at="2026-04-26T09:00:00+00:00",
-                forbidden_changes=["orders", "positions", "reward", "observation", "action_space"],
-            ),
-            manual_review_ack={
-                "version": 1,
-                "ack": {
-                    "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00": {
-                        "ack_at": "2026-04-26T10:00:00+00:00",
-                        "note": "reviewed strength supplier only",
-                    }
-                },
+    out = build_layer1_selector_pair_handoff(
+        stock_selection_quality={"by_trader": {"explorer": {"20d": -0.03}}},
+        style_fit_per_trader={"explorer": {"style_fit_bucket": "mismatch"}},
+        priority_rows=[],
+        rl_step_c_effective_scores_system_review=effective_scores_bounded_transfer_review(
+            generated_at="2026-04-26T09:00:00+00:00",
+            forbidden_changes=["orders", "positions", "reward", "observation", "action_space"],
+        ),
+        manual_review_ack={
+            "version": 1,
+            "ack": {
+                "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00": {
+                    "ack_at": "2026-04-26T10:00:00+00:00",
+                    "note": "reviewed strength supplier only",
+                }
             },
-        )
+        },
     )
 
     strength_review = out["strength_explanation_supplier_review"]
@@ -839,7 +836,7 @@ def test_build_responsibility_layer_1_capability_handoff_marks_effective_scores_
 
 
 def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector_pair_do_not_adopt() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"opportunistic": {"style_fit_bucket": "mismatch"}},
         summary_line="先修=opportunistic",
         priority_rows=[
@@ -848,43 +845,36 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
                 weighted_top10_avg_return=-0.0241,
             ),
         ],
-        stock_selector_factor_matrix={
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__baseline",
-                        generated_at="2026-04-21T18:26:22+00:00",
-                        record_status="retrained_reference",
-                        experiment_domain="",
-                        paired_control_run_id="pair_label_o",
-                        paired_control_role="baseline_shared",
-                        target_traders=[],
-                        stock_selection_quality_history_path="/app/runtime_data/baseline.json",
-                        trader_type="opportunistic",
-                        weighted_total_score=-0.0074,
-                        weighted_top10_avg_return=-0.0241,
-                        weighted_status="negative",
-                    ),
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__label_o",
-                        generated_at="2026-04-21T19:12:44+00:00",
-                        record_status="tested_success_pending_review",
-                        experiment_domain="label_domain",
-                        label_domain_experiment="label_o_tail_guard_007",
-                        trader_label_domain_experiment="label_o_tail_guard_007",
-                        paired_control_run_id="pair_label_o",
-                        paired_control_role="opportunistic_label_only_delta",
-                        target_traders=["opportunistic"],
-                        stock_selection_quality_history_path="/app/runtime_data/candidate.json",
-                        trader_type="opportunistic",
-                        weighted_total_score=-0.0170,
-                        weighted_top10_avg_return=-0.0383,
-                        weighted_status="negative",
-                    ),
-                ]
-        },
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_baseline_record(
+                run_id="selector_quality_repair__baseline",
+                generated_at="2026-04-21T18:26:22+00:00",
+                experiment_domain="",
+                paired_control_run_id="pair_label_o",
+                stock_selection_quality_history_path="/app/runtime_data/baseline.json",
+                trader_type="opportunistic",
+                weighted_total_score=-0.0074,
+                weighted_top10_avg_return=-0.0241,
+                weighted_status="negative",
+            ),
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__label_o",
+                generated_at="2026-04-21T19:12:44+00:00",
+                experiment_domain="label_domain",
+                label_domain_experiment="label_o_tail_guard_007",
+                trader_label_domain_experiment="label_o_tail_guard_007",
+                paired_control_run_id="pair_label_o",
+                paired_control_role="opportunistic_label_only_delta",
+                stock_selection_quality_history_path="/app/runtime_data/candidate.json",
+                trader_type="opportunistic",
+                weighted_total_score=-0.0170,
+                weighted_top10_avg_return=-0.0383,
+                weighted_status="negative",
+            ),
+        ),
     )
 
-    review = _assert_selector_pair_review(
+    review = assert_selector_pair_review(
         out,
         pair_review_status="latest_selected_pairs_negative",
         recommended_next_action="design_next_selector_repair_hypothesis_for_negative_pairs",
@@ -895,10 +885,7 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
         "selector_repair_pair_materiality_v1"
     )
     assert review["top10_delta_materiality"] == "material_negative"
-    assert review["materiality_thresholds"] == {
-        "weighted_top10_avg_return": 0.002,
-        "weighted_total_score": 0.001,
-    }
+    assert review["materiality_thresholds"] == {"weighted_top10_avg_return": 0.002, "weighted_total_score": 0.001}
     assert abs(review["delta_weighted_top10_avg_return"] + 0.0142) < 1e-12
     assert out["rejected_selector_repair_hypotheses"][0]["trader_label_domain_experiment"] == "label_o_tail_guard_007"
     hypothesis = out["selector_repair_next_hypotheses"][0]
@@ -906,30 +893,21 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
     assert hypothesis["implementation_status"] == "formal_preset_ready"
     assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.30,
-        "10d": 0.35,
-        "20d": 0.25,
-        "60d": 0.10,
+        "5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10
     }
     assert "multi_horizon_label_builder_exists" in hypothesis["implementation_prerequisites"]
-    _assert_formal_preset_trainable(hypothesis, evidence_strength="formal_preset")
+    assert_formal_preset_trainable(hypothesis, evidence_strength="formal_preset")
     assert hypothesis["formal_preset_precheck"]["dataset_precheck"] == {
         "status": "allowed_by_default",
         "required_allow_flag": "",
         "default_block_error": "",
-        "dataset_semantics": (
-            "shared_scan 与 iter_groups 两条入口可构建该正式多周期 label；"
-            "未列入 formal family 的其他多周期标签仍需研究开关。"
-        ),
+        "dataset_semantics": "shared_scan 与 iter_groups 两条入口可构建该正式多周期 label；未列入 formal family 的其他多周期标签仍需研究开关。",
     }
     assert hypothesis["formal_preset_precheck"]["training_precheck"] == {
         "status": "allowed_by_default",
         "required_allow_flag": "",
         "default_block_error": "",
-        "training_semantics": (
-            "正式训练入口不再因该 label family 返回 research_only 阻断；"
-            "仍会在 manifest / factor matrix 中留痕 label family 与 paired control 来源。"
-        ),
+        "training_semantics": "正式训练入口不再因该 label family 返回 research_only 阻断；仍会在 manifest / factor matrix 中留痕 label family 与 paired control 来源。",
     }
     assert hypothesis["formal_selector_registry_change_allowed"] is False
     assert hypothesis["paired_control_training_allowed"] is True
@@ -944,7 +922,7 @@ def test_build_responsibility_layer_1_capability_handoff_marks_negative_selector
 
 
 def test_build_responsibility_layer_1_capability_handoff_keeps_noise_band_pair_out_of_do_not_adopt() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"opportunistic": {"style_fit_bucket": "mismatch"}},
         summary_line="先修=opportunistic",
         priority_rows=[
@@ -953,37 +931,30 @@ def test_build_responsibility_layer_1_capability_handoff_keeps_noise_band_pair_o
                 weighted_top10_avg_return=-0.0241,
             )
         ],
-        stock_selector_factor_matrix={
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__baseline",
-                        generated_at="2026-04-21T18:26:22+00:00",
-                        record_status="retrained_reference",
-                        paired_control_run_id="pair_noise_band",
-                        paired_control_role="baseline_shared",
-                        target_traders=[],
-                        trader_type="opportunistic",
-                        weighted_total_score=-0.0074,
-                        weighted_top10_avg_return=-0.0241,
-                    ),
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__noise_band",
-                        generated_at="2026-04-21T19:12:44+00:00",
-                        record_status="tested_success_pending_review",
-                        experiment_domain="label_domain",
-                        trader_label_domain_experiment="label_o_small_noise",
-                        paired_control_run_id="pair_noise_band",
-                        paired_control_role="opportunistic_label_only_delta",
-                        target_traders=["opportunistic"],
-                        trader_type="opportunistic",
-                        weighted_total_score=-0.0078,
-                        weighted_top10_avg_return=-0.0250,
-                    ),
-                ]
-        },
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_baseline_record(
+                run_id="selector_quality_repair__baseline",
+                generated_at="2026-04-21T18:26:22+00:00",
+                paired_control_run_id="pair_noise_band",
+                trader_type="opportunistic",
+                weighted_total_score=-0.0074,
+                weighted_top10_avg_return=-0.0241,
+            ),
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__noise_band",
+                generated_at="2026-04-21T19:12:44+00:00",
+                experiment_domain="label_domain",
+                trader_label_domain_experiment="label_o_small_noise",
+                paired_control_run_id="pair_noise_band",
+                paired_control_role="opportunistic_label_only_delta",
+                trader_type="opportunistic",
+                weighted_total_score=-0.0078,
+                weighted_top10_avg_return=-0.0250,
+            ),
+        ),
     )
 
-    review = _assert_selector_pair_review(
+    review = assert_selector_pair_review(
         out,
         pair_review_status="pair_evidence_present_pending_review",
         recommended_next_action="review_selector_repair_pair_evidence_before_any_adopt",
@@ -993,12 +964,11 @@ def test_build_responsibility_layer_1_capability_handoff_keeps_noise_band_pair_o
     assert review["top10_delta_materiality"] == "noise_band"
     assert review["total_score_delta_materiality"] == "noise_band"
     assert abs(review["delta_weighted_top10_avg_return"] + 0.0009) < 1e-12
-    assert out["rejected_selector_repair_hypotheses"] == []
-    assert out["selector_repair_next_hypotheses"] == []
+    assert out["rejected_selector_repair_hypotheses"] == out["selector_repair_next_hypotheses"] == []
 
 
 def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hypothesis_after_negative_pair() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"stable": {"style_fit_bucket": "neutral"}},
         summary_line="先修=stable",
         priority_rows=[
@@ -1007,37 +977,30 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
                 weighted_top10_avg_return=-0.03,
             )
         ],
-        stock_selector_factor_matrix={
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__stable_baseline",
-                        generated_at="2026-04-23T12:00:00+00:00",
-                        record_status="retrained_reference",
-                        paired_control_run_id="pair_stable_negative",
-                        paired_control_role="baseline_shared",
-                        target_traders=[],
-                        trader_type="stable",
-                        weighted_total_score=0.0075,
-                        weighted_top10_avg_return=0.0414,
-                    ),
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__stable_negative",
-                        generated_at="2026-04-23T12:15:42+00:00",
-                        record_status="tested_success_pending_review",
-                        experiment_domain="factor_domain",
-                        feature_scope_experiment="fscope_s",
-                        paired_control_run_id="pair_stable_negative",
-                        paired_control_role="stable_only_delta",
-                        target_traders=["stable"],
-                        trader_type="stable",
-                        weighted_total_score=-0.0296,
-                        weighted_top10_avg_return=-0.1101,
-                    ),
-                ]
-        },
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_baseline_record(
+                run_id="selector_quality_repair__stable_baseline",
+                generated_at="2026-04-23T12:00:00+00:00",
+                paired_control_run_id="pair_stable_negative",
+                trader_type="stable",
+                weighted_total_score=0.0075,
+                weighted_top10_avg_return=0.0414,
+            ),
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__stable_negative",
+                generated_at="2026-04-23T12:15:42+00:00",
+                experiment_domain="factor_domain",
+                feature_scope_experiment="fscope_s",
+                paired_control_run_id="pair_stable_negative",
+                paired_control_role="stable_only_delta",
+                trader_type="stable",
+                weighted_total_score=-0.0296,
+                weighted_top10_avg_return=-0.1101,
+            ),
+        ),
     )
 
-    _assert_selector_pair_review(
+    assert_selector_pair_review(
         out,
         pair_review_status="latest_selected_pairs_negative",
         recommended_next_action="design_next_selector_repair_hypothesis_for_negative_pairs",
@@ -1049,7 +1012,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert hypothesis["hypothesis_id"] == "selector_stable_return_first_compounding_v1"
     assert hypothesis["proposed_change_kind"] == "implemented_manual_batch_after_s5_s6_negative_paired_control"
     assert hypothesis["implementation_status"] == "implemented_manual_preset_pending_paired_control"
-    _assert_formal_preset_trainable(
+    assert_formal_preset_trainable(
         hypothesis,
         evidence_strength="s5_s6_negative_formal_paired_control",
     )
@@ -1057,10 +1020,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
     assert hypothesis["research_execution_entry_ready"] is True
     assert hypothesis["proposed_label_contract"]["contract_status"] == "formal_preset_trainable"
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.05,
-        "10d": 0.20,
-        "20d": 0.45,
-        "60d": 0.30,
+        "5d": 0.05, "10d": 0.20, "20d": 0.45, "60d": 0.30
     }
     assert hypothesis["proposed_label_contract"]["return_reward_caps"] == {}
     assert hypothesis["proposed_label_contract"]["paired_control_gate"]["weighted_top10_avg_return_delta_floor"] == 0.002
@@ -1075,7 +1035,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_stable_next_hy
 
 
 def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_multi_horizon_hypothesis() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"explorer": {"style_fit_bucket": "mismatch"}},
         summary_line="先修=explorer",
         priority_rows=[
@@ -1084,37 +1044,30 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_m
                 weighted_top10_avg_return=-0.0626,
             )
         ],
-        stock_selector_factor_matrix={
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__explorer_baseline",
-                        generated_at="2026-04-22T01:28:50+00:00",
-                        record_status="retrained_reference",
-                        paired_control_run_id="pair_explorer_weak",
-                        paired_control_role="baseline_shared",
-                        target_traders=[],
-                        trader_type="explorer",
-                        weighted_total_score=-0.0163,
-                        weighted_top10_avg_return=-0.0650,
-                    ),
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__explorer_weak",
-                        generated_at="2026-04-22T02:19:55+00:00",
-                        record_status="tested_success_pending_review",
-                        experiment_domain="label_domain",
-                        trader_label_domain_experiment="selector_explorer_repair_confirmation_v1",
-                        paired_control_run_id="pair_explorer_weak",
-                        paired_control_role="explorer_label_only_delta",
-                        target_traders=["explorer"],
-                        trader_type="explorer",
-                        weighted_total_score=-0.0180,
-                        weighted_top10_avg_return=-0.0675,
-                    ),
-                ]
-        },
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_baseline_record(
+                run_id="selector_quality_repair__explorer_baseline",
+                generated_at="2026-04-22T01:28:50+00:00",
+                paired_control_run_id="pair_explorer_weak",
+                trader_type="explorer",
+                weighted_total_score=-0.0163,
+                weighted_top10_avg_return=-0.0650,
+            ),
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__explorer_weak",
+                generated_at="2026-04-22T02:19:55+00:00",
+                experiment_domain="label_domain",
+                trader_label_domain_experiment="selector_explorer_repair_confirmation_v1",
+                paired_control_run_id="pair_explorer_weak",
+                paired_control_role="explorer_label_only_delta",
+                trader_type="explorer",
+                weighted_total_score=-0.0180,
+                weighted_top10_avg_return=-0.0675,
+            ),
+        ),
     )
 
-    _assert_selector_pair_review(
+    assert_selector_pair_review(
         out,
         pair_review_status="latest_selected_pairs_negative",
         recommended_next_action="design_next_selector_repair_hypothesis_for_negative_pairs",
@@ -1128,10 +1081,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_m
     assert hypothesis["paired_control_training_allowed"] is True
     assert hypothesis["research_execution_entry_ready"] is True
     assert hypothesis["proposed_label_contract"]["return_horizon_weights"] == {
-        "5d": 0.10,
-        "10d": 0.30,
-        "20d": 0.35,
-        "60d": 0.25,
+        "5d": 0.10, "10d": 0.30, "20d": 0.35, "60d": 0.25
     }
     assert hypothesis["proposed_label_contract"]["hard_risk_guards"] == {
         "20d_return_floor": -0.04,
@@ -1145,7 +1095,7 @@ def test_build_responsibility_layer_1_capability_handoff_surfaces_explorer_new_m
 
 
 def test_build_responsibility_layer_1_capability_handoff_marks_positive_research_as_production_candidate() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"opportunistic": {"style_fit_bucket": "mismatch"}},
         summary_line="先修=opportunistic",
         priority_rows=[
@@ -1154,46 +1104,40 @@ def test_build_responsibility_layer_1_capability_handoff_marks_positive_research
                 weighted_top10_avg_return=-0.0241,
             )
         ],
-        stock_selector_factor_matrix={
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__baseline",
-                        generated_at="2026-04-23T05:28:51+00:00",
-                        record_status="retrained_reference",
-                        paired_control_run_id="pair_research_positive",
-                        paired_control_role="baseline_shared",
-                        reference_kind="paired_control_formal_reference",
-                        can_support_formal_adopt=True,
-                        target_traders=[],
-                        trader_type="opportunistic",
-                        weighted_total_score=-0.0074399056,
-                        weighted_top10_avg_return=-0.0240991213,
-                    ),
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__research_positive",
-                        generated_at="2026-04-23T06:23:27+00:00",
-                        record_status="research_only_tested_pending_review",
-                        experiment_domain="label_domain",
-                        label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
-                        paired_control_run_id="pair_research_positive",
-                        paired_control_role="opportunistic_label_only_delta",
-                        reference_kind="paired_control_research_only_reference",
-                        can_support_formal_adopt=False,
-                        target_traders=["opportunistic"],
-                        trader_type="opportunistic",
-                        weighted_total_score=0.0535496294,
-                        weighted_top10_avg_return=0.1027017950,
-                        extra_fields={
-                            "research_only_label_domain_experiment": (
-                                "selector_opportunistic_style_horizon_weighting_v1"
-                            )
-                        },
-                    ),
-                ]
-        },
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_baseline_record(
+                run_id="selector_quality_repair__baseline",
+                generated_at="2026-04-23T05:28:51+00:00",
+                paired_control_run_id="pair_research_positive",
+                reference_kind="paired_control_formal_reference",
+                can_support_formal_adopt=True,
+                trader_type="opportunistic",
+                weighted_total_score=-0.0074399056,
+                weighted_top10_avg_return=-0.0240991213,
+            ),
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__research_positive",
+                generated_at="2026-04-23T06:23:27+00:00",
+                record_status="research_only_tested_pending_review",
+                experiment_domain="label_domain",
+                label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+                paired_control_run_id="pair_research_positive",
+                paired_control_role="opportunistic_label_only_delta",
+                reference_kind="paired_control_research_only_reference",
+                can_support_formal_adopt=False,
+                trader_type="opportunistic",
+                weighted_total_score=0.0535496294,
+                weighted_top10_avg_return=0.1027017950,
+                extra_fields={
+                    "research_only_label_domain_experiment": (
+                        "selector_opportunistic_style_horizon_weighting_v1"
+                    )
+                },
+            ),
+        ),
     )
 
-    _assert_selector_pair_review(
+    assert_selector_pair_review(
         out,
         pair_review_status="positive_ready_for_production_candidate",
         recommended_next_action="manual_adopt_positive_manifest_to_production",
@@ -1206,7 +1150,7 @@ def test_build_responsibility_layer_1_capability_handoff_marks_positive_research
 
 
 def test_build_responsibility_layer_1_capability_handoff_does_not_re_adopt_current_production() -> None:
-    out = _build_layer1_selector_pair_handoff(
+    out = build_layer1_selector_pair_handoff(
         style_fit_per_trader={"opportunistic": {"style_fit_bucket": "mismatch"}},
         priority_rows=[
             negative_priority_row(
@@ -1214,44 +1158,39 @@ def test_build_responsibility_layer_1_capability_handoff_does_not_re_adopt_curre
                 weighted_top10_avg_return=-0.0241,
             )
         ],
-        stock_selector_factor_matrix={
-            "current_production": {
-                    "label_version_by_trader": {
-                        "opportunistic": "label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5"
-                    }
+        stock_selector_factor_matrix=selector_repair_matrix(
+            selector_repair_candidate_record(
+                run_id="selector_quality_repair__research_positive",
+                generated_at="2026-04-23T06:23:27+00:00",
+                record_status="research_only_tested_pending_review",
+                experiment_domain="label_domain",
+                label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+                paired_control_run_id="pair_research_positive",
+                paired_control_role="opportunistic_label_only_delta",
+                trader_type="opportunistic",
+                weighted_total_score=0.0535496294,
+                weighted_top10_avg_return=0.1027017950,
+                extra_fields={
+                    "research_only_label_domain_experiment": (
+                        "selector_opportunistic_style_horizon_weighting_v1"
+                    )
                 },
-            "experiment_records": [
-                    selector_repair_experiment_record(
-                        run_id="selector_quality_repair__research_positive",
-                        generated_at="2026-04-23T06:23:27+00:00",
-                        record_status="research_only_tested_pending_review",
-                        experiment_domain="label_domain",
-                        label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
-                        paired_control_run_id="pair_research_positive",
-                        paired_control_role="opportunistic_label_only_delta",
-                        target_traders=["opportunistic"],
-                        trader_type="opportunistic",
-                        weighted_total_score=0.0535496294,
-                        weighted_top10_avg_return=0.1027017950,
-                        extra_fields={
-                            "research_only_label_domain_experiment": (
-                                "selector_opportunistic_style_horizon_weighting_v1"
-                            )
-                        },
-                    ),
-                ],
-        },
+            ),
+            current_production=selector_repair_current_production(
+                trader_type="opportunistic",
+                label_version="label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5",
+            ),
+        ),
     )
 
-    _assert_selector_pair_review(
+    assert_selector_pair_review(
         out,
         pair_review_status="selected_pairs_already_in_current_production",
         recommended_next_action="monitor_current_selector_production_effect",
         review_status="adopted_in_current_production",
         adoption_recommendation="already_adopted_in_current_production",
     )
-    assert out["selector_repair_production_candidates"] == []
-    assert out["selector_repair_next_hypotheses"] == []
+    assert out["selector_repair_production_candidates"] == out["selector_repair_next_hypotheses"] == []
 
 
 def test_build_responsibility_layer_3_completion_splits_readonly_review_from_strict_enforce() -> None:
@@ -1316,71 +1255,9 @@ def test_build_responsibility_layer_3_completion_splits_readonly_review_from_str
     assert guard["formal_behavior_change_allowed"] is False
     assert "posterior_outputs_can_feedback_to_rl" in io_audit["must_not_read_as"]
 
-
-def _layer4_team_gate_context_base() -> dict[str, object]:
-    return {
-        "policy_status": "ok",
-        "policy_environment_count": 3,
-        "policy_trader_types": ["stable", "trend", "opportunistic", "explorer"],
-        "environment": "trend_down",
-        "risk_level": "medium",
-        "seat_budget_status": "success",
-        "seat_apply_mode_effective": "preview",
-        "seat_count": 4,
-        "active_seat_count": 0,
-        "limited_seat_count": 0,
-        "frozen_seat_count": 4,
-        "performance_evidence_status": "ok",
-    }
-
-
-def _assert_selector_pair_review(
-    out: dict[str, object],
-    *,
-    pair_review_status: str,
-    recommended_next_action: str,
-    review_status: str,
-    adoption_recommendation: str,
-) -> dict[str, object]:
-    review = out["tested_selector_repair_pair_reviews"][0]
-    assert out["selector_repair_pair_review_status"] == pair_review_status
-    assert out["recommended_next_action"] == recommended_next_action
-    assert review["review_status"] == review_status
-    assert review["adoption_recommendation"] == adoption_recommendation
-    return review
-
-
-def _assert_formal_preset_trainable(hypothesis: dict[str, object], *, evidence_strength: str) -> None:
-    assert hypothesis["formal_preset_precheck"]["status"] == "formal_preset_trainable_by_default"
-    assert hypothesis["formal_preset_precheck"]["evidence_strength"] == evidence_strength
-
-
-def _build_layer1_selector_pair_handoff(
-    *,
-    style_fit_per_trader: dict[str, object],
-    priority_rows: list[dict[str, object]],
-    stock_selector_factor_matrix: dict[str, object],
-    summary_line: str = "",
-    stock_selection_quality: dict[str, object] | None = None,
-    rl_step_c_effective_scores_system_review: dict[str, object] | None = None,
-    manual_review_ack: dict[str, object] | None = None,
-) -> dict[str, object]:
-    return build_responsibility_layer_1_capability_handoff_summary(
-        **layer1_handoff_common_kwargs(
-            style_fit_per_trader=style_fit_per_trader,
-            priority_rows=priority_rows,
-            stock_selection_quality=stock_selection_quality,
-            stock_selector_factor_matrix=stock_selector_factor_matrix,
-            rl_step_c_effective_scores_system_review=rl_step_c_effective_scores_system_review,
-            manual_review_ack=manual_review_ack,
-            summary_line=summary_line,
-        )
-    )
-
-
 def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() -> None:
     out = build_responsibility_layer_4_completion_summary(
-        team_gate_context=_layer4_team_gate_context_base()
+        team_gate_context=layer4_team_gate_context_base()
         | {
             "active_seat_count": 3,
             "limited_seat_count": 1,
@@ -1405,15 +1282,19 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
     assert io_audit["status"] == "field_level_review_ready_team_gate_downstream_only"
     assert "market_env_trader_weight_policy" in io_audit["transferred_responsibilities"]
     assert "team_gate_loss_attribution" in io_audit["transferred_responsibilities"]
-    assert "team_seat_budget" in [
-        row["field"] for row in io_audit["team_gate_downstream_coordination_fields"]
-    ]
-    assert "risk_hard_limits" in [
-        row["field"] for row in io_audit["team_gate_downstream_coordination_fields"]
-    ]
-    assert "local_intended_target_position_before_position_sizing" in [
-        row["field"] for row in io_audit["rl_outputs_to_keep_for_local_trader_intent"]
-    ]
+    assert {"team_seat_budget", "risk_hard_limits"}.issubset(
+        {
+            row["field"]
+            for row in io_audit["team_gate_downstream_coordination_fields"]
+        }
+    )
+    assert (
+        "local_intended_target_position_before_position_sizing"
+        in {
+            row["field"]
+            for row in io_audit["rl_outputs_to_keep_for_local_trader_intent"]
+        }
+    )
     assert "formal_team_weight" in io_audit["currently_forbidden_feedback_to_rl"]
     assert "reward" in io_audit["currently_forbidden_feedback_to_rl"]
     assert "make_rl_responsible_for_team_gate_money_loss" in io_audit["currently_forbidden_changes"]
@@ -1459,7 +1340,7 @@ def test_build_responsibility_layer_4_completion_keeps_team_gate_apply_strict() 
 
 def test_build_responsibility_layer_4_completion_accepts_risk_capped_for_readonly_stage() -> None:
     out = build_responsibility_layer_4_completion_summary(
-        team_gate_context=_layer4_team_gate_context_base()
+        team_gate_context=layer4_team_gate_context_base()
         | {
             "risk_hard_limits_status": "risk_capped",
         },
@@ -1547,7 +1428,7 @@ def test_build_team_gate_context_summary_surfaces_policy_quality_metadata() -> N
 
 def test_build_responsibility_layer_4_completion_accepts_readable_unknown_normal_risk_for_readonly_stage() -> None:
     out = build_responsibility_layer_4_completion_summary(
-        team_gate_context=_layer4_team_gate_context_base()
+        team_gate_context=layer4_team_gate_context_base()
         | {
             "policy_environment_count": 4,
             "environment": "low_volatility",
@@ -1675,9 +1556,7 @@ def test_build_responsibility_layer_5_completion_keeps_rl_retention_boundary_rea
     assert serving_review["status"] == "current_phase_input_slimming_audited_no_serving_default_change"
     assert serving_review["already_slimmed_runtime_inputs"][0]["field"] == "selection_scores_raw"
     assert serving_review["already_slimmed_runtime_inputs"][1]["field"] == "portfolio_context"
-    assert serving_review["already_slimmed_runtime_inputs"][1]["allowed_runtime_keys"] == [
-        "seat_state_snapshot"
-    ]
+    assert serving_review["already_slimmed_runtime_inputs"][1]["allowed_runtime_keys"] == "seat_state_snapshot".split()
     assert "policy_entry_final_target_or_scheduled_target_fields" in (
         serving_review["already_slimmed_runtime_inputs"][1]["blocked_feedback"]
     )
@@ -1766,11 +1645,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     burden_contract = out["handoff_first_burden_reduction_contract"]
     assert burden_contract["status"] == "current_phase_scoped_burden_reduction_complete_not_field_deletion"
     assert burden_contract["handoff_required_before_reduction"] is True
-    assert burden_contract["sequence"] == [
-        "non_rl_responsibility_handoff_first",
-        "then_reduce_rl_input_output_or_default_responsibility",
-        "scoped_money_behavior_uses_existing_fail_safe_evidence",
-    ]
+    assert burden_contract["sequence"] == (
+        "non_rl_responsibility_handoff_first "
+        "then_reduce_rl_input_output_or_default_responsibility "
+        "scoped_money_behavior_uses_existing_fail_safe_evidence"
+    ).split()
     assert burden_contract["minimum_landed_reduction"] == (
         "selection_scores_raw_zero_behavior_runtime_input_cleanup_plus_effective_scores_rank_based_strength_wiring"
     )
@@ -1970,10 +1849,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ws1_fixture_diff["forbidden_signal_differences"] == 0
     assert ws1_fixture_diff["critical_forbidden_signal_differences"] == 0
     assert ws1_fixture_diff["order_differences"] == 0
-    assert "confidence" in ws1_fixture_diff["allowed_difference_fields"]
-    assert "effective_selection_score_source" in ws1_fixture_diff["allowed_difference_fields"]
-    assert "orders" in ws1_fixture_diff["protected_unchanged_fields"]
-    assert "target_position" in ws1_fixture_diff["protected_unchanged_fields"]
+    assert {"confidence", "effective_selection_score_source"}.issubset(
+        ws1_fixture_diff["allowed_difference_fields"]
+    )
+    assert {"orders", "target_position"}.issubset(
+        ws1_fixture_diff["protected_unchanged_fields"]
+    )
     assert ws1_fixture_diff["decision"] == (
         "effective_scores_strength_only_downgrade_can_continue_but_original_field_stays_compat"
     )
@@ -2005,9 +1886,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ws3_h3_diff["protected_field_differences"]["orders"] == 0
     assert ws3_h3_diff["protected_field_differences"]["target_position"] == 0
     assert ws3_h3_diff["protected_field_differences"]["action_hint"] == 0
-    assert ws3_h3_diff["current_allowed_delta_scope"] == [
+    assert ws3_h3_diff["current_allowed_delta_scope"] == (
         "ssot_default_all_held_signals_guarded_all_formal_traders"
-    ]
+    ).split()
     assert ws3_h3_diff["formal_behavior_delta_allowed"] is True
     assert ws3_h3_diff["formal_behavior_delta_release_mode"] == (
         "ssot_default_guarded_all_held_signals"
@@ -2084,18 +1965,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert h3_runtime_entry["runtime_apply_noop_without_required_candidate"] is True
     assert h3_runtime_entry["manual_runtime_apply_allowed"] is True
     assert h3_runtime_entry["max_changed_signal_count"] == "all_eligible_held_signals"
-    assert h3_runtime_entry["allowed_traders"] == ["stable", "trend", "opportunistic", "explorer"]
+    assert h3_runtime_entry["allowed_traders"] == "stable trend opportunistic explorer".split()
     assert "h3_candidate_target_position" in h3_runtime_entry["required_candidate_fields"]
     assert "h3_formal_apply_contract" in h3_runtime_entry["applied_signal_fields"]
     assert "training_label" in h3_runtime_entry["forbidden_fields_unchanged"]
     assert "unbounded_h3_formal_apply_enabled" in h3_runtime_entry["must_not_read_as"]
     assert h3_small_apply["first_apply_limit"]["max_changed_signal_count"] == "all_eligible_held_signals"
-    assert h3_small_apply["first_apply_limit"]["allowed_traders"] == [
-        "stable",
-        "trend",
-        "opportunistic",
-        "explorer",
-    ]
+    assert h3_small_apply["first_apply_limit"]["allowed_traders"] == "stable trend opportunistic explorer".split()
     assert h3_small_apply["rollback_policy"] == "user_manual_project_backup_restore"
     assert "formal_h3_behavior_delta_contract_signed_out" in (
         h3_delta_candidate["required_before_any_formal_apply"]
@@ -2190,19 +2066,16 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ws5_release["current_protected_field_differences"]["observation"] == 0
     assert ws5_release["current_protected_field_differences"]["action_space"] == 0
     assert ws5_release["current_protected_field_differences"]["training_label"] == 0
-    assert ws5_release["allowed_explained_behavior_delta_fields"] == [
-        "target_position",
-        "buy_order_quantity",
-        "buy_order_value",
-        "planned_position_shares",
-    ]
+    assert ws5_release["allowed_explained_behavior_delta_fields"] == (
+        "target_position buy_order_quantity buy_order_value planned_position_shares"
+    ).split()
     assert ws5_release["stable_contract_fields"]["target_position"] == (
         "compat_signal_field_pre_sizing_not_final_capital_decision"
     )
     assert ws5_release["stable_contract_fields"]["local_intended_target_position_before_position_sizing"] == (
         "primary_local_learning_intent_field_for_position_sizing"
     )
-    assert ws5_release["released_owner_modules"] == ["position_sizing_to_order_builder"]
+    assert ws5_release["released_owner_modules"] == "position_sizing_to_order_builder".split()
     assert "team_gate_order_position_takeover_in_this_scope" in (
         ws5_release["still_not_allowed"]
     )
@@ -2264,50 +2137,42 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert release_roadmap["next_minimal_action"] == (
         "full_formal_release_boundary_summary_or_archive"
     )
-    assert release_roadmap["ordered_workstreams"][0]["current_status"] == (
-        "strength_only_fixture_diff_passed_keep_fields_compat"
-    )
-    assert release_roadmap["ordered_workstreams"][0]["next_allowed_action"] == (
-        "keep_effective_scores_and_ranked_symbols_as_shared_contract_fields"
-    )
-    assert release_roadmap["ordered_workstreams"][1]["current_status"] == (
-        "layered_review_complete_no_mainline_change"
-    )
-    assert release_roadmap["ordered_workstreams"][1]["next_allowed_action"] == (
-        "keep_rl_serving_mainline_unchanged_until_formal_mainline_change_allowed"
-    )
-    assert release_roadmap["ordered_workstreams"][2]["current_status"] == (
-        "protected_field_diff_complete_behavior_delta_not_released"
-    )
-    assert release_roadmap["ordered_workstreams"][2]["next_allowed_action"] == (
-        "keep_h3_owner_handoff_no_behavior_delta_until_new_behavior_contract"
-    )
-    assert release_roadmap["ordered_workstreams"][3]["current_status"] == (
-        "boundary_review_complete_formal_behavior_not_released"
-    )
-    assert release_roadmap["ordered_workstreams"][3]["next_allowed_action"] == (
-        "keep_team_gate_formal_weight_and_seat_behavior_frozen_until_long_window_compare"
-    )
-    assert release_roadmap["ordered_workstreams"][4]["current_status"] == (
-        "released_for_position_sizing_to_order_builder_with_fail_safe"
-    )
-    assert release_roadmap["ordered_workstreams"][4]["next_allowed_action"] == (
-        "keep_scope_limited_to_position_sizing_to_order_builder_fail_safe_noop_or_baseline"
-    )
-    assert release_roadmap["ordered_workstreams"][5]["current_status"] == (
-        "contract_review_complete_change_not_released"
-    )
-    assert release_roadmap["ordered_workstreams"][5]["next_allowed_action"] == (
-        "keep_reward_observation_action_space_frozen_until_model_contract_first_workflow"
-    )
-    assert [row["id"] for row in release_roadmap["ordered_workstreams"]] == [
-        "ws1_effective_scores_ranked_symbols_downgrade",
-        "ws2_rl_serving_io_mainline_change",
-        "ws3_h3_held_behavior_delta",
-        "ws4_team_gate_formal_weight_and_seat_behavior",
-        "ws5_orders_positions_target_position_wider_release",
-        "ws6_reward_observation_action_space_change",
+    expected_workstream_reads = [
+        (
+            "strength_only_fixture_diff_passed_keep_fields_compat",
+            "keep_effective_scores_and_ranked_symbols_as_shared_contract_fields",
+        ),
+        (
+            "layered_review_complete_no_mainline_change",
+            "keep_rl_serving_mainline_unchanged_until_formal_mainline_change_allowed",
+        ),
+        (
+            "protected_field_diff_complete_behavior_delta_not_released",
+            "keep_h3_owner_handoff_no_behavior_delta_until_new_behavior_contract",
+        ),
+        (
+            "boundary_review_complete_formal_behavior_not_released",
+            "keep_team_gate_formal_weight_and_seat_behavior_frozen_until_long_window_compare",
+        ),
+        (
+            "released_for_position_sizing_to_order_builder_with_fail_safe",
+            "keep_scope_limited_to_position_sizing_to_order_builder_fail_safe_noop_or_baseline",
+        ),
+        (
+            "contract_review_complete_change_not_released",
+            "keep_reward_observation_action_space_frozen_until_model_contract_first_workflow",
+        ),
     ]
+    for row, (expected_status, expected_next_action) in zip(
+        release_roadmap["ordered_workstreams"], expected_workstream_reads, strict=True
+    ):
+        assert row["current_status"] == expected_status
+        assert row["next_allowed_action"] == expected_next_action
+    assert [row["id"] for row in release_roadmap["ordered_workstreams"]] == (
+        "ws1_effective_scores_ranked_symbols_downgrade ws2_rl_serving_io_mainline_change "
+        "ws3_h3_held_behavior_delta ws4_team_gate_formal_weight_and_seat_behavior "
+        "ws5_orders_positions_target_position_wider_release ws6_reward_observation_action_space_change"
+    ).split()
     assert "profit_must_improve_for_every_responsibility_handoff" in release_roadmap["must_not_read_as"]
     boundary_summary = progress["full_formal_release_boundary_summary"]
     assert boundary_summary["status"] == "archive_ready_boundary_summary_complete"
@@ -2342,8 +2207,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "current_rl_io_decision_matrix" in table_reuse["reused_tables"]
     assert "successor_owned_output_stop_candidate_review" in table_reuse["reused_tables"]
-    assert table_reuse["delete_allowed_now"] == []
-    assert table_reuse["merge_allowed_now"] == []
+    assert table_reuse["delete_allowed_now"] == table_reuse["merge_allowed_now"] == []
     cleanup_rows = {row["table"]: row for row in table_reuse["old_table_cleanup_candidates"]}
     assert cleanup_rows["current_rl_io_decision_matrix"]["decision"] == (
         "keep_as_field_owner_and_deletion_ssot"
@@ -2378,8 +2242,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert first_round["status"] == "complete_no_additional_output_stop_released"
     assert first_round["reviewed_after_archive_seal"] is True
     assert first_round["completed_runtime_input_removals"] == ["selection_scores_raw"]
-    assert first_round["completed_output_stops_or_deletions"] == []
-    assert first_round["approved_next_delete_or_stop_candidates"] == []
+    assert first_round["completed_output_stops_or_deletions"] == first_round["approved_next_delete_or_stop_candidates"] == []
     assert first_round["current_result"] == (
         "selection_scores_raw_runtime_input_is_already_removed_but_signal_trace_stays;other_successor_owned_fields_have_no_delete_or_stop_release"
     )
@@ -2429,15 +2292,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     terms = io_workflow["rl_io_output_decision_terms"]
     assert terms["status"] == "active_terms_replace_ambiguous_downgrade_wording"
-    assert terms["allowed_decisions"] == [
-        "rl_retains_output",
-        "replacement_strength_supplier_takes_output",
-        "independent_producer_shadow_takes_output",
-        "h3_independent_override_takes_output",
-        "shared_contract_keep",
-        "readonly_trace_keep",
-        "delete_or_stop_output",
-    ]
+    assert terms["allowed_decisions"] == (
+        "rl_retains_output replacement_strength_supplier_takes_output "
+        "independent_producer_shadow_takes_output h3_independent_override_takes_output "
+        "shared_contract_keep readonly_trace_keep delete_or_stop_output"
+    ).split()
     assert "do_not_use_downgrade_as_final_decision" in terms["rule"]
     io_matrix = io_workflow["current_rl_io_decision_matrix"]
     assert io_matrix["status"] == "complete_current_state_no_ambiguous_downgrade_wording"
@@ -2470,18 +2329,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert io_matrix["delete_or_stop_output_rows"] == []
     boundary = io_matrix["field_deletion_requirement_review"]["legacy_learning_intent_boundary"]
     assert boundary["status"] == "unsupported_history_only_no_formal_fallback"
-    assert boundary["unsupported_fields"] == [
-        "trader_intended_target_position",
-        "urgency",
-        "trader_local_action_intent",
-    ]
-    assert boundary["primary_fields"] == [
-        "local_intended_target_position_before_position_sizing",
-        "local_urgency_before_rebalance_scheduler",
-        "local_action_intent_before_h3_team_gate_orders",
-    ]
+    assert boundary["unsupported_fields"] == "trader_intended_target_position urgency trader_local_action_intent".split()
+    assert boundary["primary_fields"] == (
+        "local_intended_target_position_before_position_sizing local_urgency_before_rebalance_scheduler "
+        "local_action_intent_before_h3_team_gate_orders"
+    ).split()
     assert boundary["owner_now"] == "learning_intent_independent_producer_shadow_v1"
-    assert boundary["formal_behavior_consumers"] == ["position_sizing", "rebalance_scheduler"]
+    assert boundary["formal_behavior_consumers"] == "position_sizing rebalance_scheduler".split()
     assert "profit_path_diagnostics" in boundary["readout_consumers"]
     assert boundary["runtime_outputs_stopped"] is True
     assert boundary["orders_positions_reward_observation_action_space_training_label_changed"] is False
@@ -2545,8 +2399,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert "portfolio_context_guard_blocks_downstream_terminal_like_feedback" in (
         io_closure["already_landed_reductions"]
     )
-    assert io_closure["current_delete_or_stop_release"]["completed_output_stops_or_deletions"] == []
-    assert io_closure["current_delete_or_stop_release"]["approved_next_delete_or_stop_candidates"] == []
+    assert io_closure["current_delete_or_stop_release"]["completed_output_stops_or_deletions"] == io_closure["current_delete_or_stop_release"]["approved_next_delete_or_stop_candidates"] == []
     assert "effective_scores" in io_closure["stop_rechecking_field_groups_until_new_contract_is_requested"]
     assert "ranked_symbols" in io_closure["stop_rechecking_field_groups_until_new_contract_is_requested"]
     assert "orders" in io_closure["must_not_feed_back_to_rl"]
@@ -2558,16 +2411,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     core_retained = io_workflow["core_rl_retained_output_review"]
     assert core_retained["status"] == "local_fields_retained_for_compare_diagnostics_legacy_readout_unsupported"
     assert core_retained["decision"] == "retain_local_fields_for_compare_diagnostics_stop_legacy_fallback"
-    assert core_retained["fields"] == [
-        "local_intended_target_position_before_position_sizing",
-        "local_urgency_before_rebalance_scheduler",
-        "local_action_intent_before_h3_team_gate_orders",
-    ]
-    assert core_retained["legacy_fields"] == [
-        "trader_intended_target_position",
-        "urgency",
-        "trader_local_action_intent",
-    ]
+    assert core_retained["fields"] == (
+        "local_intended_target_position_before_position_sizing local_urgency_before_rebalance_scheduler "
+        "local_action_intent_before_h3_team_gate_orders"
+    ).split()
+    assert core_retained["legacy_fields"] == "trader_intended_target_position urgency trader_local_action_intent".split()
     assert core_retained["current_behavior_source_available_now"] is True
     assert core_retained["current_behavior_source"] == "learning_intent_independent_producer_shadow_v1"
     assert core_retained["owner_now"] == "local_learning_intent_candidate_fields_compare_diagnostics_only"
@@ -2576,11 +2424,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert learning_intent_review["status"] == "released_behavior_source_independent_local_fields_primary_legacy_readout_unsupported"
     assert learning_intent_review["field_group"] == "local_learning_intent_fields"
     assert learning_intent_review["current_owner"] == "learning_intent_independent_producer_shadow_v1"
-    assert learning_intent_review["primary_fields"] == [
-        "local_intended_target_position_before_position_sizing",
-        "local_urgency_before_rebalance_scheduler",
-        "local_action_intent_before_h3_team_gate_orders",
-    ]
+    assert learning_intent_review["primary_fields"] == (
+        "local_intended_target_position_before_position_sizing local_urgency_before_rebalance_scheduler "
+        "local_action_intent_before_h3_team_gate_orders"
+    ).split()
     assert learning_intent_review["behavior_source_contract_available_now"] is True
     assert "position_sizing_final_target_position" in (
         learning_intent_review["candidate_successors_rejected_as_replacements"]
@@ -2612,18 +2459,18 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert consumer_plan["position_sizing"]["release_required_read"] == (
         "local_intended_target_position_before_position_sizing"
     )
-    assert "position_sizing_final_target_position" in consumer_plan["position_sizing"]["must_not_read_from"]
+    assert {"position_sizing_final_target_position"}.issubset(consumer_plan["position_sizing"]["must_not_read_from"])
     assert consumer_plan["rebalance_scheduler"]["release_required_read"] == (
         "local_intended_target_position_and_local_urgency_before_scheduler"
     )
-    assert "desired_delta_position" in consumer_plan["rebalance_scheduler"]["must_not_read_from"]
-    assert "policy_entry_score" in consumer_plan["policy_entry_context"]["must_not_read_from"]
-    assert "h3_final_held_decision" in consumer_plan["held_action_evidence"]["must_not_read_from"]
-    assert "formal_team_weight" in consumer_plan["learned_fields_team_summary"]["must_not_read_from"]
+    assert {"desired_delta_position"}.issubset(consumer_plan["rebalance_scheduler"]["must_not_read_from"])
+    assert {"policy_entry_score"}.issubset(consumer_plan["policy_entry_context"]["must_not_read_from"])
+    assert {"h3_final_held_decision"}.issubset(consumer_plan["held_action_evidence"]["must_not_read_from"])
+    assert {"formal_team_weight"}.issubset(consumer_plan["learned_fields_team_summary"]["must_not_read_from"])
     assert consumer_plan["held_action_shadow_training_samples"]["migration_action_before_release"] == (
         "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
     )
-    assert "orders_or_positions" in consumer_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert {"orders_or_positions"}.issubset(consumer_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"])
     sample_precheck = feasibility_pre_review["readonly_candidate_sample_precheck"]
     assert sample_precheck["status"] == "formal_signal_and_diagnostics_readonly_trace_attached_not_released"
     assert sample_precheck["builder"] == (
@@ -2635,12 +2482,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert sample_precheck["diagnostics_trace_field"] == (
         "learning_intent_successor_candidate_readonly_trace"
     )
-    assert sample_precheck["readonly_consumers_attached"] == [
-        "position_sizing",
-        "rebalance_scheduler",
-        "held_action_shadow_training_samples",
-        "trading_plan_brief_and_review_case_pack",
-    ]
+    assert sample_precheck["readonly_consumers_attached"] == (
+        "position_sizing rebalance_scheduler held_action_shadow_training_samples "
+        "trading_plan_brief_and_review_case_pack"
+    ).split()
     closure = sample_precheck["readonly_consumer_attachment_closure"]
     assert closure["status"] == "current_scope_readonly_consumers_attached_not_released"
     assert closure["attached_consumer_count"] == 4
@@ -2653,8 +2498,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         sample_precheck["candidate_outputs"]
     )
     assert "local_intended_target_position_before_position_sizing" in sample_precheck["allowed_source_fields"]
-    assert "policy_entry_score" in sample_precheck["forbidden_sources"]
-    assert "orders_or_positions" in sample_precheck["forbidden_sources"]
+    assert {"policy_entry_score", "orders_or_positions"}.issubset(sample_precheck["forbidden_sources"])
     assert sample_precheck["release_allowed_now"] is False
     assert sample_precheck["safe_action_now"] == "use_local_learning_intent_fields_mark_legacy_readout_unsupported"
     named_release_review = feasibility_pre_review["named_successor_release_review"]
@@ -2678,20 +2522,19 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
     )
     assert source_plan["shadow_sample_builder"] == "build_learning_intent_independent_producer_shadow_sample"
-    assert "training_manifest_path" in source_plan["allowed_inputs"]
-    assert "trader_intended_target_position" in source_plan["forbidden_inputs"]
-    assert "position_sizing_final_target_position" in source_plan["forbidden_inputs"]
+    assert {"training_manifest_path"}.issubset(source_plan["allowed_inputs"])
+    assert {
+        "trader_intended_target_position",
+        "position_sizing_final_target_position",
+    }.issubset(source_plan["forbidden_inputs"])
     assert source_plan["first_consumer_scope"] == (
         "diagnostics_only_position_sizing_rebalance_scheduler_training_policy_and_review_before_any_behavior_use"
     )
-    assert source_plan["readonly_consumers_attached"] == [
-        "position_sizing",
-        "rebalance_scheduler",
-        "held_action_shadow_training_samples",
-        "policy_entry_context_summary_only",
-        "learned_fields_team_summary_summary_only",
-        "trading_plan_brief_and_review_case_pack",
-    ]
+    assert source_plan["readonly_consumers_attached"] == (
+        "position_sizing rebalance_scheduler held_action_shadow_training_samples "
+        "policy_entry_context_summary_only learned_fields_team_summary_summary_only "
+        "trading_plan_brief_and_review_case_pack"
+    ).split()
     independent_closure = source_plan["readonly_consumer_attachment_closure"]
     assert independent_closure["status"] == (
         "shadow_diagnostics_successor_released_current_scope_behavior_not_released"
@@ -2709,11 +2552,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert shadow_eval["successor_release_decision_after_shadow"] == (
         "release_behavior_source_for_position_sizing_and_rebalance_scheduler"
     )
-    assert "position_sizing" in shadow_eval["consumers_checked"]
-    assert "rebalance_scheduler" in shadow_eval["consumers_checked"]
-    assert "held_action_shadow_training_samples" in shadow_eval["consumers_checked"]
-    assert "policy_entry_context_summary_only" in shadow_eval["consumers_checked"]
-    assert "trading_plan_brief_and_review_case_pack" in shadow_eval["consumers_checked"]
+    assert {"position_sizing", "rebalance_scheduler", "held_action_shadow_training_samples", "policy_entry_context_summary_only", "trading_plan_brief_and_review_case_pack"}.issubset(
+        shadow_eval["consumers_checked"]
+    )
     assert "target_position" in shadow_eval["protected_behavior_fields"]
     assert shadow_eval["why_not_released"] == []
     behavior_precheck = named_release_review["behavior_release_admission_review"]
@@ -2727,10 +2568,8 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "explicit_unit_diff_signed_out_position_sizing_and_rebalance_scheduler"
     )
     assert behavior_precheck["remaining_blockers"] == []
-    assert "reward" in behavior_precheck["must_stay_unchanged"]
-    assert "training_label" in behavior_precheck["must_stay_unchanged"]
-    assert "position_sizing_final_target_position" in behavior_precheck["must_not_read_from"]
-    assert "orders" in behavior_precheck["must_not_read_from"]
+    assert {"reward", "training_label"}.issubset(behavior_precheck["must_stay_unchanged"])
+    assert {"position_sizing_final_target_position", "orders"}.issubset(behavior_precheck["must_not_read_from"])
     assert behavior_precheck["release_decision"] == (
         "switch_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_primary"
     )
@@ -2760,8 +2599,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert core_retained["field_retention_decision"] == "local_fields_retained_for_compare_diagnostics_legacy_runtime_outputs_stopped"
     assert core_retained["delete_or_stop_output_allowed_now"] is False
-    assert "rebalance_scheduler" in core_retained["consumers_still_need"]
-    assert "held_action_shadow_training_samples" in core_retained["consumers_still_need"]
+    assert {"rebalance_scheduler", "held_action_shadow_training_samples"}.issubset(core_retained["consumers_still_need"])
     assert "position_sizing_missing_local_learning_intent_before_all_consumers_confirm_boundary" in (
         core_retained["specific_consequence_if_stopped_now"]
     )
@@ -2779,14 +2617,13 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert held_output["field_retention_decision"] == "shared_contract_keep"
     assert held_output["behavior_change_allowed"] is False
     assert held_output["delete_or_stop_output_allowed_now"] is False
-    assert "order_builder_action_mapping" in held_output["formal_consumers_still_read"]
-    assert "held_action_shadow_training_samples" in held_output["formal_consumers_still_read"]
-    assert "signals_lose_explicit_held_keep_reduce_exit_add_action_family" in (
-        held_output["specific_consequence_if_stopped_now"]
+    assert {"order_builder_action_mapping", "held_action_shadow_training_samples"}.issubset(
+        held_output["formal_consumers_still_read"]
     )
-    assert "training_and_review_cases_cannot_separate_h3_owner_handoff_from_behavior_delta" in (
-        held_output["specific_consequence_if_stopped_now"]
-    )
+    assert {
+        "signals_lose_explicit_held_keep_reduce_exit_add_action_family",
+        "training_and_review_cases_cannot_separate_h3_owner_handoff_from_behavior_delta",
+    }.issubset(held_output["specific_consequence_if_stopped_now"])
     assert "held_action_family_consumer_action" in held_output["retained_signal_fields"]
     assert "held_action_family_can_stop_now" in held_output["must_not_read_as"]
     assert held_output["only_future_release_path"] == (
@@ -2805,9 +2642,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert shared_signal_contract["delete_or_rename_allowed_now"] is False
     assert shared_signal_contract["behavior_change_allowed"] is False
-    assert "order_builder" in shared_signal_contract["formal_consumers_still_read"]
-    assert "held_action_shadow_training_samples" in shared_signal_contract["formal_consumers_still_read"]
-    assert "order_builder_loses_target_position_for_order_delta" in (
+    assert {"order_builder", "held_action_shadow_training_samples"}.issubset(
+        shared_signal_contract["formal_consumers_still_read"]
+    )
+    assert {"order_builder_loses_target_position_for_order_delta"}.issubset(
         shared_signal_contract["specific_consequence_if_stopped_now"]
     )
     assert shared_signal_contract["rl_retained_responsibility"] == []
@@ -2815,19 +2653,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert shared_signal_contract["local_intended_target_position_role"] == (
         "primary_local_learning_intent_field_for_position_sizing"
     )
-    assert "orders" in shared_signal_contract["not_rl_responsibility"]
-    assert "position_sizing_final_target_position" in shared_signal_contract["forbid_feedback_to_rl"]
+    assert {"orders"}.issubset(shared_signal_contract["not_rl_responsibility"])
+    assert {"position_sizing_final_target_position"}.issubset(shared_signal_contract["forbid_feedback_to_rl"])
     assert "target_position_is_rl_final_money_decision" in shared_signal_contract["must_not_read_as"]
     assert shared_signal_contract["only_future_release_path"] == (
         "module_specific_order_position_behavior_contract_then_update_all_formal_consumers_in_same_change"
     )
     strength_owner = io_workflow["strength_explanation_field_owner_review"]
     assert strength_owner["status"] == "replacement_strength_supplier_fields_retained"
-    assert strength_owner["fields"] == [
-        "confidence",
-        "raw_strength",
-        "effective_selection_score",
-    ]
+    assert strength_owner["fields"] == "confidence raw_strength effective_selection_score".split()
     assert strength_owner["owner_after"] == "effective_scores_rank_based_strength_supplier"
     assert strength_owner["existing_strength_field_names_retained"] is True
     assert strength_owner["rename_or_stop_output_allowed_now"] is False
@@ -2838,23 +2672,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "confidence_raw_strength_effective_selection_score_strength_explanation_only"
     )
     assert strength_contract["successor_owner"] == "effective_scores_rank_based_strength_supplier"
-    assert strength_contract["consumer_read_order"] == [
-        "strength_explanation_owner",
-        "strength_explanation_owner_status",
-        "strength_explanation_source",
-        "effective_scores_strength_consumer_source",
-        "effective_scores_strength_consumer_status",
-        "confidence",
-        "raw_strength",
-        "effective_selection_score",
-    ]
-    assert strength_contract["behavior_backing_fields"] == [
-        "team_behavior_confidence",
-        "team_behavior_strength",
-    ]
-    assert "held_action_shadow_training_samples" in strength_contract["existing_values_required_by"]
-    assert "position_sizing_confidence_fallback" in strength_contract["existing_values_required_by"]
-    assert "rebalance_scheduler_policy_entry_fallback" in strength_contract["existing_values_required_by"]
+    assert strength_contract["consumer_read_order"] == (
+        "strength_explanation_owner strength_explanation_owner_status strength_explanation_source "
+        "effective_scores_strength_consumer_source effective_scores_strength_consumer_status confidence raw_strength "
+        "effective_selection_score"
+    ).split()
+    assert strength_contract["behavior_backing_fields"] == "team_behavior_confidence team_behavior_strength".split()
+    assert {"held_action_shadow_training_samples", "position_sizing_confidence_fallback", "rebalance_scheduler_policy_entry_fallback"}.issubset(
+        strength_contract["existing_values_required_by"]
+    )
     assert strength_contract["rename_or_stop_release_allowed_now"] is False
     assert strength_contract["delete_or_stop_output_allowed_now"] is False
     assert strength_contract["next_release_requirement"] == (
@@ -2863,47 +2689,38 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     consumer_readiness = strength_owner["consumer_readiness_review"]
     assert consumer_readiness["status"] == "owner_source_contract_ready_existing_strength_values_required"
     assert consumer_readiness["review_scope"] == "formal_strength_explanation_consumers_only"
-    assert "trader_rl_serving_signal_rows" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "signal_generation_export" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "formal_signal_contract" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "formal_evidence_summary" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "held_action_shadow_training_samples" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "position_sizing_confidence_fallback" in consumer_readiness["owner_source_contract_read_ready"]
-    assert "rebalance_scheduler_policy_entry_fallback" in consumer_readiness["owner_source_contract_read_ready"]
+    assert {
+        "trader_rl_serving_signal_rows",
+        "signal_generation_export",
+        "formal_signal_contract",
+        "formal_evidence_summary",
+        "held_action_shadow_training_samples",
+        "position_sizing_confidence_fallback",
+        "rebalance_scheduler_policy_entry_fallback",
+    }.issubset(consumer_readiness["owner_source_contract_read_ready"])
     training_trace = consumer_readiness["training_trace_contract_readiness"]
     assert training_trace["status"] == "owner_source_contract_read_ready_existing_strength_values_required"
     assert training_trace["consumer"] == "held_action_shadow_training_samples"
     assert training_trace["existing_strength_values_required"] is True
     assert training_trace["feature_cols_or_labels_changed"] is False
-    assert consumer_readiness["governance_readout_contract_ready"] == [
-        "trading_plan_brief",
-        "review_case_pack",
-    ]
-    assert "team_signals_rank_based_behavior_guard" in (
+    assert consumer_readiness["governance_readout_contract_ready"] == "trading_plan_brief review_case_pack".split()
+    assert {"team_signals_rank_based_behavior_guard"}.issubset(
         consumer_readiness["behavior_backing_read_ready"]
     )
-    assert "position_sizing_confidence_fallback" not in (
-        consumer_readiness["still_reads_existing_strength_fields"]
-    )
-    assert "formal_signal_contract" not in consumer_readiness["still_reads_existing_strength_fields"]
-    assert "held_action_shadow_training_samples" not in (
-        consumer_readiness["still_reads_existing_strength_fields"]
-    )
-    assert "position_sizing_confidence_fallback" in (
-        consumer_readiness["existing_strength_value_consumers_requiring_retention"]
-    )
-    assert "rebalance_scheduler_policy_entry_fallback" in (
-        consumer_readiness["existing_strength_value_consumers_requiring_retention"]
-    )
+    assert {
+        "position_sizing_confidence_fallback",
+        "formal_signal_contract",
+        "held_action_shadow_training_samples",
+    }.isdisjoint(consumer_readiness["still_reads_existing_strength_fields"])
+    assert {
+        "position_sizing_confidence_fallback",
+        "rebalance_scheduler_policy_entry_fallback",
+    }.issubset(consumer_readiness["existing_strength_value_consumers_requiring_retention"])
     value_review = consumer_readiness["existing_strength_value_contract_review"]
     assert value_review["status"] == (
         "review_complete_existing_value_contract_retained"
     )
-    assert value_review["stable_value_fields"] == [
-        "confidence",
-        "raw_strength",
-        "effective_selection_score",
-    ]
+    assert value_review["stable_value_fields"] == "confidence raw_strength effective_selection_score".split()
     assert "strength_explanation_owner" in value_review["available_metadata_not_numeric_replacement"]
     assert value_review["stable_value_retention_decision"] == "shared_stable_signal_value_keep"
     assert value_review["delete_or_rename_allowed_now"] is False
@@ -2928,12 +2745,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert consumer_readiness["next_smallest_action"] == (
         "define_replacement_strength_value_contract_before_any_existing_value_stop_or_rename"
     )
-    assert "strength_explanation_owner" in strength_owner["signal_owner_fields"]
-    assert "target_position" in strength_owner["protected_fields_unchanged"]
-    assert "effective_scores_can_be_deleted" in strength_owner["must_not_read_as"]
-    assert "confidence_raw_strength_effective_selection_score_can_stop_now" in (
-        strength_owner["must_not_read_as"]
-    )
+    assert {"strength_explanation_owner"}.issubset(strength_owner["signal_owner_fields"])
+    assert {"target_position"}.issubset(strength_owner["protected_fields_unchanged"])
+    assert {
+        "effective_scores_can_be_deleted",
+        "confidence_raw_strength_effective_selection_score_can_stop_now",
+    }.issubset(strength_owner["must_not_read_as"])
     assert strength_owner["next_action"] == (
         "keep_existing_strength_value_fields_until_replacement_contract_requested"
     )
@@ -2961,33 +2778,33 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert effective_context_plan["trader_rl_serving_runtime_input"]["required_replacement_read"] == (
         "replacement_candidate_context_scores"
     )
-    assert "effective_scores_rank_based_strength_fields_only" in (
+    assert {"effective_scores_rank_based_strength_fields_only"}.issubset(
         effective_context_plan["trader_rl_serving_runtime_input"]["must_not_read_from"]
     )
     assert effective_context_plan["runtime_candidate_score_fallback"]["required_replacement_read"] == (
         "replacement_candidate_context_scores_with_same_symbol_coverage"
     )
-    assert "confidence" in effective_context_plan["runtime_candidate_score_fallback"]["must_not_read_from"]
-    assert "formal_team_weight" in effective_context_plan["team_default_behavior_backing"]["must_not_read_from"]
-    assert "strength_explanation_owner_metadata_only" in (
+    assert {"confidence"}.issubset(effective_context_plan["runtime_candidate_score_fallback"]["must_not_read_from"])
+    assert {"formal_team_weight"}.issubset(effective_context_plan["team_default_behavior_backing"]["must_not_read_from"])
+    assert {"strength_explanation_owner_metadata_only"}.issubset(
         effective_context_plan["step_c_system_review"]["must_not_read_from"]
     )
-    assert "orders" in effective_context_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert {"orders"}.issubset(effective_context_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"])
     assert effective_context_review["next_action"] == (
         "keep_effective_scores_shared_contract_no_more_deletion_review_until_replacement_candidate_context_is_requested"
     )
     assert consumer_signout["effective_scores"]["deletion_allowed_now"] is False
-    assert "team_default_behavior_confidence_strength_fallback" in (
+    assert {"team_default_behavior_confidence_strength_fallback"}.issubset(
         consumer_signout["effective_scores"]["migrated_consumers"]
     )
-    assert "trader_rl_serving_runtime_input" in (
+    assert {"trader_rl_serving_runtime_input"}.issubset(
         consumer_signout["effective_scores"]["formal_consumers_requiring_field_retention"]
     )
-    assert "none_for_strength_explanation_current_phase" in (
+    assert {"none_for_strength_explanation_current_phase"}.issubset(
         consumer_signout["effective_scores"]["formal_consumers_still_to_migrate"]
     )
     assert consumer_signout["held_action_family"]["stop_or_rename_allowed_now"] is False
-    assert "trading_plan_generation_signals" in (
+    assert {"trading_plan_generation_signals"}.issubset(
         consumer_signout["held_action_family"]["formal_consumers_still_to_migrate"]
     )
     assert consumer_signout["ranked_symbols"]["candidate_order_trace_owner"] == (
@@ -2997,7 +2814,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert consumer_signout["ranked_symbols"]["alias_only_boundary"] == (
         "historical_candidate_order_trace_name_only_not_current_formal_learning_intent_owner"
     )
-    assert "current_formal_learning_intent_behavior_source" in (
+    assert {"current_formal_learning_intent_behavior_source"}.issubset(
         consumer_signout["ranked_symbols"]["must_not_read_as"]
     )
     assert consumer_signout["ranked_symbols"]["decision"] == "shared_contract_keep_not_delete_or_stop"
@@ -3011,45 +2828,45 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert ranked_trace_review["current_field_role"] == (
         "shared_candidate_order_trace_fallback_empty_pool_guard_step_c_brief_review"
     )
-    assert "candidate_order_owner_for_explicit_ranked_symbols_entry" in (
+    assert {"candidate_order_owner_for_explicit_ranked_symbols_entry"}.issubset(
         ranked_trace_review["already_replaced_scope"]
     )
-    assert "candidate_order_fallback_and_empty_pool_guard" in (
+    assert {"candidate_order_fallback_and_empty_pool_guard"}.issubset(
         ranked_trace_review["not_replaced_scope"]
     )
     assert ranked_trace_review["replacement_trace_fallback_contract_available_now"] is False
     assert ranked_trace_review["delete_or_stop_allowed_now"] is False
     assert ranked_trace_review["new_field_added"] is False
-    assert "replacement_trace_fallback_contract_named" in (
+    assert {"replacement_trace_fallback_contract_named"}.issubset(
         ranked_trace_review["required_before_any_field_deletion"]
     )
     ranked_trace_plan = ranked_trace_review["consumer_migration_plan"]
     assert ranked_trace_plan["trader_rl_serving_runtime_input"]["required_replacement_read"] == (
         "replacement_ranked_symbols_trace_context"
     )
-    assert "deterministic_candidate_order_successor_only" in (
+    assert {"deterministic_candidate_order_successor_only"}.issubset(
         ranked_trace_plan["trader_rl_serving_runtime_input"]["must_not_read_from"]
     )
     assert ranked_trace_plan["candidate_order_fallback_and_empty_pool_guard"][
         "required_replacement_read"
     ] == "replacement_ranked_symbols_fallback_context_with_empty_pool_guard"
-    assert "shadow_ranked_symbols_sample" in (
+    assert {"shadow_ranked_symbols_sample"}.issubset(
         ranked_trace_plan["candidate_order_fallback_and_empty_pool_guard"]["must_not_read_from"]
     )
     assert ranked_trace_plan["trace_and_original_runtime_input_count"][
         "required_replacement_read"
     ] == "replacement_ranked_symbols_trace_count_and_original_input_audit"
-    assert "candidate_order_owner_metadata_only" in (
+    assert {"candidate_order_owner_metadata_only"}.issubset(
         ranked_trace_plan["step_c_system_review"]["must_not_read_from"]
     )
-    assert "orders" in ranked_trace_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert {"orders"}.issubset(ranked_trace_plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"])
     assert ranked_trace_review["next_action"] == (
         "keep_ranked_symbols_shared_contract_no_more_deletion_review_until_replacement_trace_fallback_contract_is_requested"
     )
-    assert "none_for_owner_handoff_current_phase" in (
+    assert {"none_for_owner_handoff_current_phase"}.issubset(
         consumer_signout["ranked_symbols"]["formal_consumers_still_to_migrate"]
     )
-    assert "candidate_order_fallback_and_empty_pool_guard" in (
+    assert {"candidate_order_fallback_and_empty_pool_guard"}.issubset(
         consumer_signout["ranked_symbols"]["formal_consumers_requiring_field_retention"]
     )
     ranked_owner_review = io_workflow["ranked_symbols_candidate_order_owner_review"]
@@ -3126,16 +2943,11 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert migration_plan["effective_scores"]["replacement_consumer_contract_ref"] == (
         "rl_mainline_io_deletion_independent_workflow.strength_explanation_field_owner_review.replacement_consumer_contract"
     )
-    assert migration_plan["effective_scores"]["applied_consumer_fields"] == [
-        "effective_scores_strength_consumer_source",
-        "effective_scores_strength_consumer_status",
-        "effective_selection_score_source",
-        "strength_explanation_owner",
-        "strength_explanation_owner_status",
-        "strength_explanation_source",
-        "team_behavior_confidence",
-        "team_behavior_strength",
-    ]
+    assert migration_plan["effective_scores"]["applied_consumer_fields"] == (
+        "effective_scores_strength_consumer_source effective_scores_strength_consumer_status "
+        "effective_selection_score_source strength_explanation_owner strength_explanation_owner_status "
+        "strength_explanation_source team_behavior_confidence team_behavior_strength"
+    ).split()
     effective_consumers = {
         row["consumer"]: row
         for row in migration_plan["effective_scores"]["consumers_to_update_in_same_change"]
@@ -3147,22 +2959,20 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert effective_consumers["formal_evidence_summary_and_brief_review_case_pack"][
         "target_read"
     ] == "strength_supplier_status_and_existing_field_status"
-    assert migration_plan["effective_scores"]["current_blockers"] == [
-        "ranked_symbols_field_still_required_for_trace_and_remaining_consumers",
-        "step_c_system_review_still_explains_original_field_decision",
-    ]
+    assert migration_plan["effective_scores"]["current_blockers"] == (
+        "ranked_symbols_field_still_required_for_trace_and_remaining_consumers "
+        "step_c_system_review_still_explains_original_field_decision".split()
+    )
     assert migration_plan["held_action_family"]["migration_decision"] == (
         "h3_independent_override_output_fields_retained_no_stop_or_rename"
     )
     assert migration_plan["held_action_family"]["successor_read_source"] == (
         "held_main_decision_owner_h3_independent_override_and_h3_held_main_decision"
     )
-    assert migration_plan["held_action_family"]["applied_consumer_fields"] == [
-        "held_action_family_output_decision",
-        "held_action_family_field_retention",
-        "held_action_family_consumer_source",
-        "held_action_family_consumer_action",
-    ]
+    assert migration_plan["held_action_family"]["applied_consumer_fields"] == (
+        "held_action_family_output_decision held_action_family_field_retention "
+        "held_action_family_consumer_source held_action_family_consumer_action"
+    ).split()
     held_consumers = {
         row["consumer"]: row
         for row in migration_plan["held_action_family"]["consumers_to_update_in_same_change"]
@@ -3192,18 +3002,15 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert stop_candidate["status"] == "review_complete_no_stop_candidate_released"
     assert stop_candidate["scope"] == "successor_owned_outputs_only"
     assert stop_candidate["result"] == "no_current_delete_or_stop_output_candidate"
-    assert stop_candidate["reviewed_field_groups"] == [
-        "effective_scores",
-        "confidence_raw_strength_effective_selection_score",
-        "ranked_symbols",
-        "held_keep_reduce_exit_add",
-    ]
+    assert stop_candidate["reviewed_field_groups"] == (
+        "effective_scores confidence_raw_strength_effective_selection_score ranked_symbols held_keep_reduce_exit_add"
+    ).split()
     strength_stop = stop_candidate["strength_explanation_fields"]
     assert strength_stop["decision"] == "replacement_strength_supplier_takes_output_but_keep_existing_fields"
     assert strength_stop["owner_now"] == "effective_scores_rank_based_strength_supplier"
     assert strength_stop["stop_or_delete_allowed_now"] is False
-    assert "formal_signal_contract" in strength_stop["formal_consumers_still_read"]
-    assert "signals_lose_strength_explanation_fields" in (
+    assert {"formal_signal_contract"}.issubset(strength_stop["formal_consumers_still_read"])
+    assert {"signals_lose_strength_explanation_fields"}.issubset(
         strength_stop["specific_consequence_if_stopped_now"]
     )
     effective_scores_stop = stop_candidate["effective_scores_field"]
@@ -3214,10 +3021,10 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "shared_contract_original_field_with_effective_scores_rank_based_strength_supplier"
     )
     assert effective_scores_stop["stop_or_delete_allowed_now"] is False
-    assert "runtime_candidate_context_and_fallback" in (
+    assert {"runtime_candidate_context_and_fallback"}.issubset(
         effective_scores_stop["formal_consumers_still_read"]
     )
-    assert "rl_runtime_loses_original_candidate_score_context" in (
+    assert {"rl_runtime_loses_original_candidate_score_context"}.issubset(
         effective_scores_stop["specific_consequence_if_stopped_now"]
     )
     ranked_stop = stop_candidate["ranked_symbols_field"]
@@ -3226,34 +3033,30 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert ranked_stop["owner_now"] == "deterministic_candidate_order_successor"
     assert ranked_stop["stop_or_delete_allowed_now"] is False
-    assert "candidate_order_fallback_and_empty_pool_guard" in (
+    assert {"candidate_order_fallback_and_empty_pool_guard"}.issubset(
         ranked_stop["formal_consumers_still_read"]
     )
-    assert "step_c_and_review_readouts_lose_field_retention_evidence" in (
+    assert {"step_c_and_review_readouts_lose_field_retention_evidence"}.issubset(
         ranked_stop["specific_consequence_if_stopped_now"]
     )
     held_stop = stop_candidate["held_action_family_fields"]
     assert held_stop["decision"] == "h3_independent_override_takes_output_but_keep_existing_held_contract"
     assert held_stop["owner_now"] == "h3_independent_override"
     assert held_stop["stop_or_delete_allowed_now"] is False
-    assert "order_builder_action_mapping" in held_stop["formal_consumers_still_read"]
-    assert "held_action_counts_and_reasoning_snapshots_break" in (
+    assert {"order_builder_action_mapping"}.issubset(held_stop["formal_consumers_still_read"])
+    assert {"held_action_counts_and_reasoning_snapshots_break"}.issubset(
         held_stop["specific_consequence_if_stopped_now"]
     )
     assert stop_candidate["next_action"] == (
         "pause_stop_candidates_until_new_contract_is_requested"
     )
-    assert "profit_gate_blocked_responsibility_transfer" in stop_candidate["must_not_read_as"]
-    assert "all_formal_consumers_signed_out_or_migrated" in (
-        io_workflow["required_before_any_actual_deletion"]
-    )
-    assert "same_change_tests_and_docs_updated" in (
-        io_workflow["required_before_any_actual_deletion"]
-    )
-    assert "compatibility_period_or_trace_field_declared" not in (
-        io_workflow["required_before_any_actual_deletion"]
-    )
-    assert "orders_positions_target_position_action_hint_unchanged" in (
+    assert {"profit_gate_blocked_responsibility_transfer"}.issubset(stop_candidate["must_not_read_as"])
+    assert {
+        "all_formal_consumers_signed_out_or_migrated",
+        "same_change_tests_and_docs_updated",
+        "orders_positions_target_position_action_hint_unchanged",
+    }.issubset(io_workflow["required_before_any_actual_deletion"])
+    assert {"compatibility_period_or_trace_field_declared"}.isdisjoint(
         io_workflow["required_before_any_actual_deletion"]
     )
     assert io_workflow["current_safe_action"] == (
@@ -3307,20 +3110,19 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert step_c_matrix["field_reuse_policy"]["rule"] == (
         "responsibility_handoff_does_not_imply_field_deletion"
     )
-    assert step_c_matrix["field_reuse_policy"]["deletion_requires"] == [
-        "ready_for_formal_deletion_true",
-        "formal_behavior_apply_allowed_scope_explicit",
-        "no_formal_consumer_still_needs_trace_or_fallback",
-        "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out",
-    ]
+    assert step_c_matrix["field_reuse_policy"]["deletion_requires"] == (
+        "ready_for_formal_deletion_true formal_behavior_apply_allowed_scope_explicit "
+        "no_formal_consumer_still_needs_trace_or_fallback "
+        "orders_positions_reward_observation_action_space_training_label_unchanged_or_separately_signed_out"
+    ).split()
     assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
     assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["by_field"]["selection_scores_raw"]["responsibility_layers"] == [
-        "layer_1_selector_candidate_quality_style_fit_repair_priority",
-        "layer_5_rl_runtime_input_boundary",
-    ]
+    assert step_c_matrix["by_field"]["selection_scores_raw"]["responsibility_layers"] == (
+        "layer_1_selector_candidate_quality_style_fit_repair_priority "
+        "layer_5_rl_runtime_input_boundary"
+    ).split()
     assert "audit_and_rollback_trace" in step_c_matrix["by_field"]["selection_scores_raw"][
         "served_capabilities"
     ]
@@ -3350,7 +3152,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "formal_owner_handoff_applied_keep_field_for_trace"
+        "explicit_candidate_order_owner_handoff_guarded_not_deletion"
     )
     freeze = step_c_matrix["current_phase_freeze_confirmation"]
     assert freeze["status"] == "closed_current_phase_keep_effective_scores_and_ranked_symbols_frozen"
@@ -3368,7 +3170,7 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert next_plan["current_landed_reduction"] == (
         "selection_scores_raw_runtime_input_removed_output_trace_preserved;effective_scores_rank_based_strength_wiring_landed"
     )
-    assert next_plan["ordered_next_fields"] == ["ranked_symbols"]
+    assert next_plan["ordered_next_fields"] == "ranked_symbols".split()
     assert "清理剩余消费者旧读法" in next_plan["headline"]
     assert next_plan["by_field"]["effective_scores"]["next_allowed_action"] == (
         "keep_formal_deletion_blocked_validate_plan_level_delta_only"
@@ -3458,12 +3260,12 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     )
     assert "effective_scores_runtime_input_deletion" in final_readout["still_frozen"]
     assert "team_gate_unbounded_weight_or_seat_risk_change" in final_readout["still_frozen"]
-    assert final_readout["next_allowed_work"] == [
-        "archive_current_phase_without_new_checklist",
-        "separate_formal_capital_behavior_enhancement_if_requested",
-        "separate_rl_mainline_io_deletion_review_only_if_formal_mainline_change_allowed",
-        "rl_mainline_io_deletion_feasibility_layering_without_reward_or_action_space_change",
-    ]
+    assert final_readout["next_allowed_work"] == (
+        "archive_current_phase_without_new_checklist "
+        "separate_formal_capital_behavior_enhancement_if_requested "
+        "separate_rl_mainline_io_deletion_review_only_if_formal_mainline_change_allowed "
+        "rl_mainline_io_deletion_feasibility_layering_without_reward_or_action_space_change"
+    ).split()
     evidence_status = final_readout["acceptance_evidence_status"]
     assert evidence_status["effective_scores_manual_review_closure_readout"] == "closed_not_deletion_visible"
     assert evidence_status["ranked_symbols_owner_handoff_precondition_recheck"] == (
@@ -3552,12 +3354,9 @@ def test_build_responsibility_layers_completion_overview_reuses_existing_cards_w
     assert focus_completion["consistency_light_cleanup"]["status"] == (
         "complete_existing_doc_summary_test_readout_aligned"
     )
-    assert focus_completion["h3_guarded_behavior_expansion"]["allowed_action_family"] == [
-        "held_keep",
-        "held_reduce",
-        "held_exit",
-        "held_add",
-    ]
+    assert focus_completion["h3_guarded_behavior_expansion"]["allowed_action_family"] == (
+        "held_keep held_reduce held_exit held_add"
+    ).split()
     assert focus_completion["h3_guarded_behavior_expansion"]["formal_behavior_change_allowed"] is False
     assert focus_completion["team_gate_seat_risk_boundary_evaluation"]["status"] == (
         "complete_evaluated_keep_seat_and_risk_hard_limits_frozen"
@@ -3634,6 +3433,9 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     summary, sources = build_formal_evidence_summary(input_root=runtime)
 
     h3 = summary["held_action_h3_independent_override_readiness"]
+    held_candidate = summary["held_action_formal_candidate_evidence"]
+    assert held_candidate["examples"][0]["score_source_semantics"] == "supervised_shadow_pending_readback_only"
+    assert "不表示正式业务降级" in str(held_candidate["examples"][0]["score_source_human_read"] or "")
     assert h3["status"] == "blocked_h3_frozen"
     assert h3["apply_path"] == "capital_behavior_change"
     assert h3["global_h3_enable_allowed"] is False
@@ -3660,31 +3462,28 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     precheck = admission["formal_apply_precheck_minimal_checklist"]
     assert precheck["status"] == "blocked_before_formal_apply_minimal_items_open"
     assert precheck["checklist_scope"] == "formal_h3_held_main_decision_apply_only"
-    assert [row["item"] for row in precheck["required_items"]] == [
-        "h3_isolation_compare_for_declared_behavior_delta_scope",
+    assert [row["item"] for row in precheck["required_items"]] == (
+        "h3_isolation_compare_for_declared_behavior_delta_scope manual_capital_behavior_signout "
+        "orders_positions_target_position_action_hint_scope_signed_out "
+        "disable_or_manual_backup_restore_path_confirmed no_h3_attributable_clear_new_damage"
+    ).split()
+    for item_index, expected_status in (
+        (1, "closed_by_project_owner_ack_scope_limited_not_formal_apply"),
+        (2, "closed_as_no_change_scope_signed_out_not_formal_apply"),
+        (3, "closed_by_user_manual_backup_responsibility_not_formal_apply"),
+        (4, "closed_no_behavior_delta_no_protected_field_delta_not_profit_gate"),
+    ):
+        assert precheck["required_items"][item_index]["current_status"] == expected_status
+    assert {
         "manual_capital_behavior_signout",
         "orders_positions_target_position_action_hint_scope_signed_out",
         "disable_or_manual_backup_restore_path_confirmed",
         "no_h3_attributable_clear_new_damage",
-    ]
-    assert precheck["required_items"][1]["current_status"] == (
-        "closed_by_project_owner_ack_scope_limited_not_formal_apply"
-    )
-    assert precheck["required_items"][2]["current_status"] == (
-        "closed_as_no_change_scope_signed_out_not_formal_apply"
-    )
-    assert precheck["required_items"][3]["current_status"] == (
-        "closed_by_user_manual_backup_responsibility_not_formal_apply"
-    )
-    assert precheck["required_items"][4]["current_status"] == (
-        "closed_no_behavior_delta_no_protected_field_delta_not_profit_gate"
-    )
-    assert "manual_capital_behavior_signout" in precheck["closed_items"]
-    assert "orders_positions_target_position_action_hint_scope_signed_out" in precheck["closed_items"]
-    assert "disable_or_manual_backup_restore_path_confirmed" in precheck["closed_items"]
-    assert "no_h3_attributable_clear_new_damage" in precheck["closed_items"]
-    assert "manual_capital_behavior_signout" not in precheck["open_items"]
-    assert "orders_positions_target_position_action_hint_scope_signed_out" not in precheck["open_items"]
+    }.issubset(precheck["closed_items"])
+    assert {
+        "manual_capital_behavior_signout",
+        "orders_positions_target_position_action_hint_scope_signed_out",
+    }.isdisjoint(precheck["open_items"])
     assert precheck["open_item_count"] == 1
     assert {row["profit_improvement_required"] for row in precheck["required_items"]} == {False}
     assert precheck["all_required_items_closed"] is False
@@ -3715,12 +3514,6 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert isolation_review["formal_apply_allowed_after_review"] is False
     assert "long_compare_authorized" in isolation_review["must_not_read_as"]
     isolation_item = precheck["required_items"][0]
-    assert isolation_item["h3_isolation_compare_scope_review"]["status"] == (
-        "isolation_compare_scope_declared_pending_cached_or_fixture_evidence"
-    )
-    assert isolation_item["closure_source"]["isolation_compare_scope_review_status"] == (
-        "isolation_compare_scope_declared_pending_cached_or_fixture_evidence"
-    )
     manual_signout_review = admission["manual_capital_behavior_signout_review"]
     assert manual_signout_review["status"] == (
         "closed_by_project_owner_ack_scope_limited_not_formal_apply"
@@ -3736,12 +3529,6 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert manual_signout_review["formal_apply_allowed_after_review"] is False
     assert "h3_formal_apply_allowed" in manual_signout_review["must_not_read_as"]
     manual_item = precheck["required_items"][1]
-    assert manual_item["manual_capital_behavior_signout_review"]["status"] == (
-        "closed_by_project_owner_ack_scope_limited_not_formal_apply"
-    )
-    assert manual_item["closure_source"]["manual_signout_review_status"] == (
-        "closed_by_project_owner_ack_scope_limited_not_formal_apply"
-    )
     scope_review = admission["order_position_scope_signout_review"]
     assert scope_review["status"] == "closed_as_no_change_scope_signed_out_not_formal_apply"
     assert scope_review["h3_current_phase"]["orders_change_allowed"] is False
@@ -3756,12 +3543,6 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert "rl_reward" in scope_review["future_h3_apply_delta_policy"]["must_remain_forbidden_without_new_contract"]
     assert scope_review["field_scope"]["target_position"]["h3_current_decision"] == "no_change"
     scope_item = precheck["required_items"][2]
-    assert scope_item["order_position_scope_signout_review"]["status"] == (
-        "closed_as_no_change_scope_signed_out_not_formal_apply"
-    )
-    assert scope_item["closure_source"]["scope_review_status"] == (
-        "closed_as_no_change_scope_signed_out_not_formal_apply"
-    )
     backup_review = admission["backup_restore_signout_review"]
     assert backup_review["status"] == "closed_by_user_manual_backup_responsibility_not_formal_apply"
     assert backup_review["backup_path_required_before_close"] is False
@@ -3774,12 +3555,34 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert backup_review["formal_apply_allowed_after_review"] is False
     assert "h3_formal_apply_allowed" in backup_review["must_not_read_as"]
     backup_item = precheck["required_items"][3]
-    assert backup_item["backup_restore_signout_review"]["status"] == (
-        "closed_by_user_manual_backup_responsibility_not_formal_apply"
-    )
-    assert backup_item["closure_source"]["backup_restore_review_status"] == (
-        "closed_by_user_manual_backup_responsibility_not_formal_apply"
-    )
+    for required_item, nested_key, closure_key, expected_status in (
+        (
+            isolation_item,
+            "h3_isolation_compare_scope_review",
+            "isolation_compare_scope_review_status",
+            "isolation_compare_scope_declared_pending_cached_or_fixture_evidence",
+        ),
+        (
+            manual_item,
+            "manual_capital_behavior_signout_review",
+            "manual_signout_review_status",
+            "closed_by_project_owner_ack_scope_limited_not_formal_apply",
+        ),
+        (
+            scope_item,
+            "order_position_scope_signout_review",
+            "scope_review_status",
+            "closed_as_no_change_scope_signed_out_not_formal_apply",
+        ),
+        (
+            backup_item,
+            "backup_restore_signout_review",
+            "backup_restore_review_status",
+            "closed_by_user_manual_backup_responsibility_not_formal_apply",
+        ),
+    ):
+        assert required_item[nested_key]["status"] == expected_status
+        assert required_item["closure_source"][closure_key] == expected_status
     assert precheck["required_items"][3]["closure_source"]["preferred_source"] == "user_manual_project_backup_restore"
     damage_review = admission["no_h3_attributable_clear_new_damage_review"]
     assert damage_review["status"] == "closed_no_behavior_delta_no_protected_field_delta_not_profit_gate"
@@ -3795,11 +3598,9 @@ def test_build_formal_evidence_summary_reads_h3_independent_override_readiness(t
     assert "order_generation" in static_contract["not_covered_actions"]
     assert "h3_candidate_by_trader" in static_contract["allowed_behavior_delta_fields"]
     assert "do_not_override_rl_or_existing_adapter_held_mainline" in static_contract["conflict_case_policy"]
-    assert static_contract["rl_inputs_removed_or_retained"]["removed_now"] == [
-        "trader_intended_target_position",
-        "urgency",
-        "trader_local_action_intent",
-    ]
+    assert static_contract["rl_inputs_removed_or_retained"]["removed_now"] == (
+        "trader_intended_target_position urgency trader_local_action_intent"
+    ).split()
     assert "local_intended_target_position_before_position_sizing" in (
         static_contract["rl_inputs_removed_or_retained"]["retained_now"]
     )

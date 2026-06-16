@@ -148,9 +148,20 @@ class GapDetector:
     ) -> GapAnalysisResult:
         """检测Symbol-based数据缺口（策略A）"""
         all_gaps = []
+        metadata_index: dict[str, dict] = {}
+        try:
+            metadata_index = self.metadata_manager.get_index_mapping(data_type)
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+            metadata_index = {}
 
         for symbol in symbols:
-            gaps = self._detect_gaps_for_symbol(data_type, symbol, start_date, end_date)
+            gaps = self._detect_gaps_for_symbol(
+                data_type,
+                symbol,
+                start_date,
+                end_date,
+                metadata_index=metadata_index,
+            )
             all_gaps.extend(gaps)
 
         # 计算统计信息
@@ -177,13 +188,23 @@ class GapDetector:
         return result
 
     def _detect_gaps_for_symbol(
-        self, data_type: DataType, symbol: str, start_date: str, end_date: str
+        self,
+        data_type: DataType,
+        symbol: str,
+        start_date: str,
+        end_date: str,
+        *,
+        metadata_index: dict[str, dict] | None = None,
     ) -> List[DataGap]:
         """检测单个标的的缺口"""
         gaps = []
 
         # 1. 获取元数据
-        metadata = self.metadata_manager.get_metadata(data_type, symbol)
+        metadata = (
+            metadata_index.get(symbol)
+            if isinstance(metadata_index, dict)
+            else self.metadata_manager.get_metadata(data_type, symbol)
+        )
 
         if not metadata:
             # 无元数据：首次下载

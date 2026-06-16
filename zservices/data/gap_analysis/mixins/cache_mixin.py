@@ -162,8 +162,9 @@ class GapAnalysisCacheMixin:
             # symbol_based/event_based 才做“missing_symbols”判定；date_based/global_versioned 无 symbol 维度
             missing_symbols: list[str] = []
             if mode in {"symbol_based", "event_based"}:
+                index_keys = set(mm.get_index_mapping(data_type).keys())
                 for s in symbols:
-                    if mm.get_metadata(data_type, s) is None:
+                    if s not in index_keys:
                         missing_symbols.append(s)
 
             if file_count == 0:

@@ -49,6 +49,18 @@ def normalize_repeat_selection_mode(raw: object) -> str:
     return "new_pool"
 
 
+def _has_explicit_same_pool_reuse_metadata(meta: dict[str, Any], normalized_mode: str) -> bool:
+    mode_key = f"{normalized_mode}_repeat_selection_mode"
+    requested_mode = meta.get(mode_key)
+    if requested_mode is None:
+        requested_mode = meta.get("repeat_selection_mode")
+    if normalize_repeat_selection_mode(requested_mode) != "same_pool":
+        return False
+    selection_reuse_run_id = str(safe_str(meta.get("selection_reuse_run_id"))).strip()
+    selection_artifact_path = str(safe_str(meta.get("selection_artifact_path"))).strip()
+    return bool(selection_reuse_run_id or selection_artifact_path)
+
+
 def resolve_training_repeat_selection_mode(
     *,
     metadata: dict[str, Any] | None,
@@ -57,6 +69,8 @@ def resolve_training_repeat_selection_mode(
 ) -> str:
     meta = metadata if isinstance(metadata, dict) else {}
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
+    if int(safe_int(repeat_index, 1)) <= 1 and _has_explicit_same_pool_reuse_metadata(meta, normalized_mode):
+        return "same_pool"
     if int(safe_int(repeat_index, 1)) <= 1:
         return "new_pool"
     mode_key = f"{normalized_mode}_repeat_selection_mode"

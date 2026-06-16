@@ -877,6 +877,8 @@ def _build_low_volatility_trend_label_boundary_repair_plan_review(
             "runtime_change_in_this_review": False,
             "recommended_future_state": "model_unavailable_or_low_reliability",
             "business_read": "degraded read 只能表示模型能力不可用或低可靠，不能表示可交易环境。",
+            "business_read_semantics": "readback_only_unreliable_capability_signal",
+            "business_read_human_read": "这里只是在提醒当前 low-vol 读法不可信，不能把它当成可交易环境标签。",
         },
         "recommended_next_step": (
             "先做只读标签边界候选回放，验证 downtrend_low_volatility_boundary 与 "

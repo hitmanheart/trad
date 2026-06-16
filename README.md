@@ -209,7 +209,7 @@
   - 交易日：默认只拉"今天"；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
   - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。
   - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现"空返回/空表"，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空，再在同一早盘追加一次 `+1h` follow-up。人话：不再在同日晚间反复重试一个业务上大概率还没发布的数据，但早盘可得后仍会自动补一次。
-  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗，用于吸收 `cyq_perf` 新票历史建档这类长尾；若超时仍然 fail-closed，不放行下游计划链。
+  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若主任务仍超时，继续 fail-closed，不放行下游计划链。
   - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
   - 股性派生层（`stock_behavior`）语义（发布级，确定性）

@@ -219,6 +219,7 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
             "action_space_family": "continuous_target_position",
             "seat_symbol_count": 2,
             "seat_symbol_count_source": "incumbent_signature",
+            "seat_symbol_count_source_semantics": "formal_signature",
             "seat_target_position_buckets": [0.0, 0.5, 1.0],
             "model": object(),
         },
@@ -304,6 +305,7 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     assert diag["seat_action_mode_counts"]["active_buy"] == 2
     assert diag["projection"]["projected_symbol_count"] == 2
     assert diag["seat_symbol_count_source"] == "incumbent_signature"
+    assert diag["seat_symbol_count_source_semantics"] == "formal_signature"
     assert diag["projection"]["projection_loss_status"] == "no_ranked_projection_loss"
 
 

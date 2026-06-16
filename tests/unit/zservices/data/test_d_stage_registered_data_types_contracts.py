@@ -13,6 +13,7 @@ import pandas as pd
 
 from share.types import DataType
 from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+from zservices.data.core.metadata_manager import MetadataManager
 
 
 def test_snapshot_rel_paths_cover_d_stage_sector_moneyflow_types() -> None:
@@ -28,6 +29,12 @@ def test_snapshot_rel_paths_cover_d_stage_sector_moneyflow_types() -> None:
             data_type=DataType.MONEYFLOW_CNT_THS, trade_date="20260312"
         )
         == "sector/moneyflow_cnt_ths/daily/20260312_moneyflow_cnt_ths.csv"
+    )
+    assert (
+        core._get_snapshot_rel_path(
+            data_type=DataType.CYQ_PERF, trade_date="20260312"
+        )
+        == "stock/cyq_perf/daily/20260312_cyq_perf.csv"
     )
 
 
@@ -84,6 +91,90 @@ def test_normalize_snapshot_df_keeps_cyq_perf_priority_columns() -> None:
     ]
     assert out.iloc[0]["trade_date"] == "2026-03-11"
     assert float(out.iloc[0]["other_metric"]) == 7.0
+
+
+def test_cyq_perf_dual_storage_preserves_symbol_store_trade_date_format(tmp_path) -> None:
+    raw_root = tmp_path / "trad_data" / "unified" / "raw"
+    snapshot_path = raw_root / "stock" / "cyq_perf" / "daily" / "20260311_cyq_perf.csv"
+    symbol_path = raw_root / "stock" / "cyq_perf" / "symbol" / "000001.SZ_cyq_perf.csv"
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    symbol_path.parent.mkdir(parents=True, exist_ok=True)
+
+    snapshot_path.write_text(
+        "trade_date,ts_code,cost_50pct,winner_rate\n"
+        "2026-03-11,000001.SZ,11.2,22.5\n",
+        encoding="utf-8",
+    )
+    symbol_path.write_text(
+        "ts_code,trade_date,cost_50pct,winner_rate\n"
+        "000001.SZ,20260310,10.0,20.0\n",
+        encoding="utf-8",
+    )
+
+    core: Any = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = raw_root
+    core.metadata_manager = type("_Meta", (), {"save": staticmethod(lambda _data_type: None)})()
+    core._update_dual_storage_symbol_metadata = lambda **kwargs: False
+
+    out = core.convert_date_snapshot_to_symbol_store(
+        DataType.CYQ_PERF,
+        trade_date="20260311",
+    )
+
+    assert out["status"] == "success"
+    saved = pd.read_csv(symbol_path)
+    assert saved["trade_date"].astype(str).tolist() == ["20260310", "20260311"]
+
+
+def test_cyq_perf_dual_storage_appends_newer_trade_date_without_reordering_header(tmp_path) -> None:
+    raw_root = tmp_path / "trad_data" / "unified" / "raw"
+    snapshot_path = raw_root / "stock" / "cyq_perf" / "daily" / "20260311_cyq_perf.csv"
+    symbol_path = raw_root / "stock" / "cyq_perf" / "symbol" / "000001.SZ_cyq_perf.csv"
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    symbol_path.parent.mkdir(parents=True, exist_ok=True)
+
+    snapshot_path.write_text(
+        "trade_date,ts_code,cost_50pct,winner_rate\n"
+        "2026-03-11,000001.SZ,11.2,22.5\n",
+        encoding="utf-8",
+    )
+    symbol_path.write_text(
+        "ts_code,trade_date,cost_50pct,winner_rate\n"
+        "000001.SZ,20260310,10.0,20.0\n",
+        encoding="utf-8",
+    )
+
+    metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    metadata_manager.update_metadata(
+        data_type=DataType.CYQ_PERF,
+        key="000001.SZ",
+        file_path="stock/cyq_perf/symbol/000001.SZ_cyq_perf.csv",
+        start_date="20260310",
+        end_date="20260310",
+        record_count=1,
+        file_size_kb=0.1,
+        downloaded=True,
+    )
+    metadata_manager.save(DataType.CYQ_PERF)
+
+    core: Any = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
+    core.data_root = raw_root
+    core.metadata_manager = metadata_manager
+
+    out = core.convert_date_snapshot_to_symbol_store(
+        DataType.CYQ_PERF,
+        trade_date="20260311",
+    )
+
+    assert out["status"] == "success"
+    lines = symbol_path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "ts_code,trade_date,cost_50pct,winner_rate"
+    assert lines[-1] == "000001.SZ,20260311,11.2,22.5"
+    meta = metadata_manager.get_metadata(DataType.CYQ_PERF, "000001.SZ")
+    assert isinstance(meta, dict)
+    assert meta["start_date"] == "20260310"
+    assert meta["end_date"] == "20260311"
+    assert int(meta["record_count"]) == 2
 
 
 def test_normalize_snapshot_df_index_daily_uses_shared_ohlcv_trade_date_contract() -> None:

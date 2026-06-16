@@ -205,9 +205,15 @@
       - 固定只在当日 `trading_plan_default.json` 已存在时才创建 `TRADER_PLAN_EXPORT`
       - 固定 `plan_generation.mode=read_only`
       - 固定 `distribution_t_track_usage_boundary=formal_active`
-      - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
-      - 固定不自动刷新 `trading_plan_brief / daily_signals`
-    - 该自动入口在 `formal_pre_review` ready 时会自动切到 `formal_active`，否则仍 fail-closed 到 `formal_candidate`，但不再停留在纯 `research_only` 留痕。
+    - 固定 `distribution_t_track_formal_active_auto_signoff_approved=true`
+    - 固定不自动刷新 `trading_plan_brief / daily_signals`
+  - 该自动入口在 `formal_pre_review` ready 时会自动切到 `formal_active`，否则仍 fail-closed 到 `formal_candidate`，但不再停留在纯 `research_only` 留痕。
+  - `2026-06-16` 生命周期复核（强约束）：
+    - `T轨`：仍在发挥作用，且已具备受护栏约束的自动盘前入口；不得退役。
+    - `D轨`：仍有 `formal_pre_review` 只读复核价值；当前只允许 research-only / 人工复核前置，不得接正式执行。
+    - `R轨`：仍保留 research-only 隔离训练与结果读板价值；当前冻结在研究侧，不作为推荐主推进线，更不得漂进正式训练默认口径。
+    - `S轨`：仍保留 selector compare / backfill 的 research-only 证据价值；当前没有正式消费者，不得误读成正式调仓或正式训练接线。
+    - 退役条件统一为：调用方清零、读板入口移除、README/契约不再点名、且删除不会损失当前正式/人工复核问题回答能力；在满足前，统一按“保留但分层冻结”理解。
   - 当前允许新增的最小 `R轨` 隔离训练实验规格承接产物仅限：
     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_last.json`
     - `runtime_data/research/distribution_r_track/distribution_r_track_isolated_training_spec_review_history/*.json`
@@ -2394,6 +2400,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
         - 该 hook 只允许补充：`local_intended_target_position_before_position_sizing`、`local_urgency_before_rebalance_scheduler`、`local_action_intent_before_h3_team_gate_orders`、`training_run_id`、`training_manifest_path`
         - fail-closed：hook 缺失、异常、或返回非法结构时，必须退化为"不提供学习字段"，不得改变原有 `action/position/confidence`
         - 若训练侧提供 shadow 学习建议文件，默认路径为 `runtime_data/training_runs/<run_id>/learning_fields_shadow.json`
+        - 若 manifest 已显式写 `metadata.learned_fields_artifact_path`，正式/诊断读取必须优先按该路径解释；允许把容器内 `/app/...` 映射成同仓库相对路径供宿主机只读验证使用，但不得在路径失效时静默回退到 sibling `learning_fields_shadow.json`
           - 最小稳定字段：`schema_version`、`mode=shadow`、`trader_type`、`run_id`、`symbols.{symbol}.local_intended_target_position_before_position_sizing`、`symbols.{symbol}.local_urgency_before_rebalance_scheduler`、`symbols.{symbol}.local_action_intent_before_h3_team_gate_orders`
           - 当前 facts-only 口径（必须讲清，防误读）：该 artifact 目前是训练结束后对每个 symbol 只取一次 `latest snapshot`，并由 `seat_portfolio_v1` 的最新窗口生成；因此它适合验证"最新时点的目标仓位意图读取是否打通"，不等价于"已有仓位时完整卖出决策的逐步回放"。
           - 强约束：只有对应 run 的 `manifest.json` 已 `completed` 且 `quality_gate/evidence_gate` 均通过，hook 才允许读取；否则必须忽略该文件
@@ -2425,7 +2432,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - `technical_feature_snapshot` 当前还允许 best-effort 暴露 `cyq_winner_rate / cyq_cost_50pct / cyq_cost_band_width / cyq_price_to_cost50` 四个只读字段；语义分别对应"当前获利盘比例 / 中位筹码成本 / 主要筹码成本带宽度 / 当前价格相对中位筹码成本的位置"。人话：让 trader 先看见"现在追进去更像顺风抬轿，还是更像给上方套牢盘接盘"，但这些仍只是观察事实，不直接改订单语义。
       - `cyq_perf` 当前允许在数据管理页 `initial_download` 中被显式勾选，但正式业务语义限定为"基础股票池（来自 `stock_pool_manager`）+ 用户所选时间范围"的初始化下载；禁止把该 UI 选项误解为全市场 `cyq_perf` 一键全量初始化。
       - 基础股票池 SSOT 必须来自 `stock_pool_manager` / `UnifiedSymbolService` 的真实数据；`UnifiedSymbolService` 遇到股票池异常或缺少符号字段必须返回 `source=error` 与空列表，不得返回占位符股票。scheduler 正式 `STOCK_SELECTION` 遇到空股票池、error source 或历史 fallback source 必须失败，不得用 4 个示例股票继续生成候选池。
-      - `cyq_perf` 当前已纳入交易日当日增量更新主链，但范围仍限定为基础股票池（来自 `stock_pool_manager`），禁止把 daily update 误解为全市场 `cyq_perf` 日更。
+      - `cyq_perf` 当前已纳入交易日当日增量更新主链，但正式实现优先按 `trade_date` 批量拉取后再派生回 symbol store；范围仍限定为基础股票池（来自 `stock_pool_manager`），禁止把 daily update 误解为全市场 `cyq_perf` 日更。新进基础池标的的历史补齐仍可保留逐票长尾，但不得再把逐票长尾当作日更主路径。
       - 自 `2026-03-13` 起，`cyq_perf` daily 主链还需对"基础股票池里本地尚无 `cyq_perf` 文件的新标的"自动补一段历史窗口（默认近 `2` 年），随后再继续当日增量更新。人话：新进池股票不能只拿到当天一条筹码数据，否则训练会像刚看见这只股票就硬做判断。
       - 自 `2026-03-13` 起，RL 训练默认 `universe` 也正式收口到基础股票池；若调用方显式传入 `universe_symbols` 或复用旧 `selection_artifact`，也只能在基础股票池范围内再缩小，禁止再默认从本地全量日线目录直接放大 universe。人话：训练默认只看系统真正会交易的那批股票，不再把池外股票混进来白训练。
       - `moneyflow_ind_ths / moneyflow_cnt_ths` 当前已纳入交易日当日增量更新主链；语义分别是"行业板块资金流日快照 / 概念板块资金流日快照"，落盘范围是当日全量板块，不需要按 symbol 再拆第二层范围。

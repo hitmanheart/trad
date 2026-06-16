@@ -137,6 +137,7 @@ class TushareDownloadHandler:
                 DataType.STOCK_FUNDAMENTAL,
                 DataType.INDEX_DAILY,
                 DataType.FUND_DATA,
+                DataType.CYQ_PERF,
                 DataType.ENHANCED_MONEY_FLOW,
                 DataType.DRAGON_TIGER_LIST,
                 DataType.INSTITUTIONAL_FLOW,
@@ -506,6 +507,12 @@ class TushareDownloadHandler:
             df = self._call_rate_limited(
                 api_name="moneyflow_cnt_ths",
                 call=lambda: pro.moneyflow_cnt_ths(trade_date=trade_date),
+                wait=wait,
+            )
+        elif data_type == DataType.CYQ_PERF:
+            df = self._call_rate_limited(
+                api_name="cyq_perf",
+                call=lambda: pro.cyq_perf(trade_date=trade_date),
                 wait=wait,
             )
         else:

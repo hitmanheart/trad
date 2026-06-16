@@ -51,6 +51,8 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
                                 "same_direction_with_formal_plan": True,
                                 "formal_candidate_allowed": True,
                                 "score_source": "supervised_shadow_model",
+                                "score_source_semantics": "supervised_shadow_model",
+                                "score_source_human_read": "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。",
                                 "model_readiness": "trained",
                                 "fallback_reason": "",
                             }
@@ -70,6 +72,8 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
                             "same_direction_with_formal_plan": False,
                             "formal_candidate_allowed": False,
                             "score_source": "supervised_shadow_model",
+                            "score_source_semantics": "supervised_shadow_model",
+                            "score_source_human_read": "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。",
                             "model_readiness": "trained",
                             "fallback_reason": "",
                         }
@@ -106,6 +110,8 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
     assert out["formal_disabled_with_reason_by_trader"]["trend"] == "same_direction_evidence_missing"
     assert out["same_direction_assist_readiness_by_trader"]["explorer"]["same_direction_assist_stage"] == "h2_candidate"
     assert out["same_direction_assist_readiness_by_trader"]["trend"]["same_direction_assist_stage"] == "h1_formal_candidate"
+    assert out["examples"][0]["score_source_semantics"] == "supervised_shadow_model"
+    assert "shadow 模型读板" in str(out["examples"][0]["score_source_human_read"] or "")
     assert calls and all(call["evidence_mode"] == "formal_candidate" and call["write"] is False for call in calls)
     saved = json.loads((output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").read_text(encoding="utf-8"))
     assert saved["consumer_boundaries"]["forbidden"][0] == "formal holding decision"
@@ -157,6 +163,8 @@ def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_cu
                             "same_direction_with_formal_plan": True,
                             "formal_candidate_allowed": True,
                             "score_source": "supervised_shadow_model",
+                            "score_source_semantics": "supervised_shadow_model",
+                            "score_source_human_read": "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。",
                             "model_readiness": "trained",
                             "fallback_reason": "",
                         }

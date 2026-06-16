@@ -1677,3 +1677,5 @@ def test_resolve_active_market_env_model_context_falls_back_to_registry_latest_w
 
     assert str(ctx.get("model_version_id") or "") == "market_env_latest"
     assert str(ctx.get("source") or "") == "registry_latest_degraded_read"
+    assert str(ctx.get("source_semantics") or "") == "registry_latest_readback_only"
+    assert "只回读 registry 最新 market_env 模型上下文" in str(ctx.get("source_human_read") or "")

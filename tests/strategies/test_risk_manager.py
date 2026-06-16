@@ -19,6 +19,14 @@ def test_optimize_risk_params_invalid_input_falls_back_to_config_snapshot() -> N
     assert out == {"max_position_size": 0.2, "stop_loss_threshold": 0.05}
 
 
+def test_optimize_risk_params_invalid_market_volatility_falls_back_to_config_snapshot() -> None:
+    rm = RiskManager(config={"max_position_size": 0.2, "stop_loss_threshold": 0.05})
+
+    out = rm.optimize_risk_params({"market_volatility": "bad"})
+
+    assert out == {"max_position_size": 0.2, "stop_loss_threshold": 0.05}
+
+
 def test_check_stop_loss_take_profit_preserves_current_price_on_bad_asset_params() -> None:
     rm = RiskManager(config={"stop_loss_threshold": 0.05, "take_profit_threshold": 0.1})
     rm.asset_specific_risk["000001.SZ"] = object()

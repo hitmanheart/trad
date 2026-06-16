@@ -120,6 +120,39 @@ def test_metadata_manager_compat_file_count_and_latest_date(tmp_path: Path) -> N
     assert latest2.strftime("%Y%m%d") == "20240102"
 
 
+def test_metadata_manager_get_index_mapping_returns_storage_mode_specific_index(tmp_path: Path) -> None:
+    mm = MetadataManager(metadata_root=str(tmp_path))
+
+    mm.update_metadata(
+        data_type=DataType.STOCK,
+        key="000001.SZ",
+        file_path="stock/stock_daily/symbol/000001.SZ_stock_daily.csv",
+        start_date="20240101",
+        end_date="20240103",
+        record_count=3,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+    mm.update_metadata(
+        data_type=DataType.MARGIN,
+        key="20240102",
+        file_path="stock/margin/daily/20240102_margin.csv",
+        start_date="20240102",
+        end_date="20240102",
+        record_count=10,
+        file_size_kb=1.0,
+        downloaded=True,
+    )
+
+    stock_index = mm.get_index_mapping(DataType.STOCK)
+    margin_index = mm.get_index_mapping(DataType.MARGIN)
+
+    assert "000001.SZ" in stock_index
+    assert stock_index["000001.SZ"]["end_date"] == "20240103"
+    assert "20240102" in margin_index
+    assert margin_index["20240102"]["record_count"] == 10
+
+
 def test_update_metadata_no_data_preserves_existing_symbol_file_metadata(tmp_path: Path) -> None:
     core = UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore)
     core.data_root = tmp_path / "trad_data" / "unified" / "raw"

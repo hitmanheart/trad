@@ -180,12 +180,20 @@ class GapAnalysisDetectionMixin:
             mode = getattr(mm, "_get_storage_mode")(data_type)
 
             if mode in {"symbol_based", "event_based"}:
-                entry = mm.get_metadata(data_type, symbol)
-                if not entry or entry.get("downloaded") is False:
+                index_cache = getattr(self, "_ssot_symbol_metadata_cache", None)
+                if not isinstance(index_cache, dict):
+                    index_cache = {}
+                    setattr(self, "_ssot_symbol_metadata_cache", index_cache)
+                entry = index_cache.get(data_type.value)
+                if not isinstance(entry, dict):
+                    entry = mm.get_index_mapping(data_type)
+                    index_cache[data_type.value] = entry
+                symbol_entry = entry.get(symbol) if isinstance(entry, dict) else None
+                if not symbol_entry or symbol_entry.get("downloaded") is False:
                     return []
 
-                s0 = _to_iso(entry.get("start_date"))
-                s1 = _to_iso(entry.get("end_date"))
+                s0 = _to_iso(symbol_entry.get("start_date"))
+                s1 = _to_iso(symbol_entry.get("end_date"))
                 if not s0 or not s1:
                     return []
 

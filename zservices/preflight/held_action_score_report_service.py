@@ -751,6 +751,8 @@ def _build_trader_report(
                 )
                 row["action_hint"] = str(bridge_payload.get("action_hint") or supervised_prediction.get("predicted_action_hint") or row.get("action_hint") or "")
                 row["score_source"] = str(supervised_prediction.get("score_source") or HELD_ACTION_SCORE_SOURCE_SUPERVISED)
+                row["score_source_semantics"] = "supervised_shadow_model"
+                row["score_source_human_read"] = "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。"
                 row["score_raw_model"] = float(supervised_prediction.get("raw_score"))
                 row["score_raw_percentile"] = supervised_prediction.get("raw_percentile")
                 row["score_calibration_mode"] = str(supervised_prediction.get("score_calibration_mode") or "")
@@ -785,6 +787,14 @@ def _build_trader_report(
                     if supervised_mode_active
                     else HELD_ACTION_SCORE_SOURCE_RULE
                 )
+                if supervised_mode_active:
+                    row["score_source_semantics"] = "supervised_shadow_pending_readback_only"
+                    row["score_source_human_read"] = (
+                        "监督 shadow 仍未就绪，本行继续沿用 rule shadow 读板；该状态只表示待训/样本不足，不表示正式业务降级。"
+                    )
+                else:
+                    row["score_source_semantics"] = "rule_shadow_baseline"
+                    row["score_source_human_read"] = "当前未开启监督 shadow，继续使用 rule shadow 基线读板。"
                 row["score_calibration_mode"] = "rule_shadow_default"
                 row["label_version"] = ""
                 row["label_horizons"] = {}

@@ -378,6 +378,22 @@ def test_review_case_pack_report_aggregates_existing_ssot(
                     "formal_candidate_allowed_rate": None,
                 },
             },
+            "examples": [
+                {
+                    "source_kind": "official",
+                    "as_of_date": as_of,
+                    "trader_type": "trend",
+                    "symbol": "600000.SH",
+                    "formal_plan_action_hint": "reduce",
+                    "model_action_hint": "reduce",
+                    "same_direction_with_formal_plan": True,
+                    "formal_candidate_allowed": True,
+                    "score_source": "supervised_pending_rule_degraded_read",
+                    "score_source_semantics": "supervised_shadow_pending_readback_only",
+                    "score_source_human_read": "监督 shadow 仍未就绪，本行继续沿用 rule shadow 读板；该状态只表示待训/样本不足，不表示正式业务降级。",
+                    "model_readiness": "insufficient_samples",
+                }
+            ],
         },
     )
     _write_json(
@@ -763,6 +779,8 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert held_assist["eligible_traders"] == ["stable"]
     assert held_assist["by_trader"]["stable"]["h2_candidate"] is True
     assert held_assist["by_trader"]["trend"]["formal_disabled_with_reason"] == "insufficient_samples"
+    assert held_assist["examples"][0]["score_source_semantics"] == "supervised_shadow_pending_readback_only"
+    assert "不表示正式业务降级" in str(held_assist["examples"][0]["score_source_human_read"] or "")
     repair_priority = out["governance_summary"]["upstream_selection_repair_priority_summary"]
     assert repair_priority["status"] == "ready"
     assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
@@ -973,7 +991,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "formal_owner_handoff_applied_keep_field_for_trace"
+        "explicit_candidate_order_owner_handoff_guarded_not_deletion"
     )
     assert "selection_scores_raw_cleanup_is_not_rl_mainline_release" in step_c_matrix["misread_guardrails"]
     assert str(out["input_sources"]["held_action_formal_candidate_evidence_last"]).endswith(

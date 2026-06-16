@@ -479,6 +479,8 @@ def resolve_active_market_env_model_context() -> dict[str, object]:
         "model_feature_count": int(len(feature_names)),
         "tags": list(tags),
         "source": "registry_latest_degraded_read",
+        "source_semantics": "registry_latest_readback_only",
+        "source_human_read": "当前只回读 registry 最新 market_env 模型上下文，用于只读对齐；这不表示 daily facts 指针已经正式就绪。",
     }
 
 
@@ -877,7 +879,11 @@ def load_market_env_daily_facts_frame(
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         return pd.DataFrame(), {"status": "invalid_pointer", "reason": str(exc)}
     if str(payload.get("status") or "").lower() != "ready":
-        return pd.DataFrame(), {"status": "pointer_not_ready"}
+        return pd.DataFrame(), {
+            "status": "pointer_not_ready",
+            "status_semantics": "daily_facts_pointer_not_formally_ready",
+            "status_human_read": "daily facts 最新指针还没到正式 ready，当前不能把缓存读板当成正式可用能力。",
+        }
     if str(payload.get("model_version_id") or "") != str(model_version_id or ""):
         return pd.DataFrame(), {
             "status": "model_version_mismatch",

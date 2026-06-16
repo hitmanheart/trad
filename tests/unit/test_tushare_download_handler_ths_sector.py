@@ -15,6 +15,7 @@ from zservices.data.extensions.tushare_download_handler import TushareDownloadHa
 class _FakePro:
     def __init__(self):
         self.cyq_calls = 0
+        self.cyq_trade_date_calls = 0
         self.daily_basic_calls = 0
         self.margin_calls = 0
 
@@ -66,7 +67,22 @@ class _FakePro:
             ]
         )
 
-    def cyq_perf(self, *, ts_code: str, start_date: str, end_date: str):
+    def cyq_perf(self, *, ts_code: str | None = None, start_date: str | None = None, end_date: str | None = None, trade_date: str | None = None):
+        if trade_date is not None:
+            assert ts_code is None
+            assert trade_date == "20260615"
+            self.cyq_trade_date_calls += 1
+            return pd.DataFrame(
+                [
+                    {
+                        "ts_code": "000001.SZ",
+                        "trade_date": trade_date,
+                        "cost_50pct": 11.2,
+                        "winner_rate": 22.5,
+                    }
+                ]
+            )
+
         assert ts_code == "000001.SZ"
         assert start_date == "20240101"
         assert end_date == "20240201"
@@ -185,6 +201,21 @@ def test_tushare_download_handler_cyq_perf_reuses_shared_rate_limit_and_retry(mo
     assert loader.pro.cyq_calls == 2
     assert len(sleep_calls) >= 1
     assert any(call >= 0.01 for call in sleep_calls)
+
+
+def test_tushare_download_handler_cyq_perf_supports_trade_date_snapshot(monkeypatch) -> None:
+    monkeypatch.setattr(TushareDownloadHandler, "_init_tushare_loader", lambda self: None)
+
+    h = TushareDownloadHandler()
+    loader = _FakeLoader()
+    h.tushare_loader = loader
+
+    df = h.download(DataType.CYQ_PERF, trade_date="20260615")
+
+    assert isinstance(df, pd.DataFrame) and not df.empty
+    assert loader.wait_calls == 1
+    assert loader.pro.cyq_trade_date_calls == 1
+    assert df.iloc[0]["trade_date"] == "20260615"
 
 
 def test_tushare_download_handler_daily_basic_rate_limit_is_shared_across_instances(monkeypatch) -> None:

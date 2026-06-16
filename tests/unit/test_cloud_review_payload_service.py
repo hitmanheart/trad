@@ -228,6 +228,8 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
                     "same_direction_with_formal_plan": True,
                     "formal_candidate_allowed": True,
                     "score_source": "supervised_shadow_model",
+                    "score_source_semantics": "supervised_shadow_model",
+                    "score_source_human_read": "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。",
                     "model_readiness": "trained",
                 }
             ],
@@ -563,6 +565,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
                     "same_direction_with_formal_plan": True,
                     "formal_candidate_allowed": True,
                     "score_source": "supervised_shadow_model",
+                    "score_source_semantics": "supervised_shadow_model",
+                    "score_source_human_read": "监督 shadow 模型已命中，当前分数来自 shadow 模型读板。",
                     "model_readiness": "trained",
                 }
             ],
@@ -1005,6 +1009,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert held_candidate["same_direction_assist_stage_by_trader"] == {}
     assert held_candidate["h2_candidate_by_trader"] == {}
     assert held_candidate["examples"][0]["same_direction_with_formal_plan"] is True
+    assert held_candidate["examples"][0]["score_source_semantics"] == "supervised_shadow_model"
+    assert "shadow 模型读板" in str(held_candidate["examples"][0]["score_source_human_read"] or "")
     held_gate = payload["formal_evidence_summary"]["held_action_same_direction_assist_gate"]
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "blocked_by_structure"
@@ -1068,7 +1074,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
     assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "formal_owner_handoff_applied_keep_field_for_trace"
+        "explicit_candidate_order_owner_handoff_guarded_not_deletion"
     )
     assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"][
         "misread_guardrails"

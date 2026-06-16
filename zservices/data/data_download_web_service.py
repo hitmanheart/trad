@@ -205,10 +205,6 @@ class DataDownloadWebService:
         self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         logger.info("DataDownloadWebService initialized (using existing services)")
 
-    @staticmethod
-    def _allow_placeholder_symbols() -> bool:
-        return _helpers.allow_placeholder_symbols()
-
     def _resolve_symbols_for_data_type(
         self,
         current_type: DataType,
@@ -252,15 +248,32 @@ class DataDownloadWebService:
         if not isinstance(data_root, Path):
             data_root = Path("trad_data") / "unified" / "raw"
 
+        metadata_index: dict[str, Any] = {}
+        if mm is not None:
+            try:
+                metadata_index = mm.get_index_mapping(DataType.CYQ_PERF)
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+                metadata_index = {}
+
+        conventional_dir = data_root / "stock" / "cyq_perf" / "symbol"
+        conventional_files: set[str] = set()
+        try:
+            if conventional_dir.exists():
+                for fp in conventional_dir.glob("*_cyq_perf.csv"):
+                    name = str(fp.name)
+                    if not name.endswith("_cyq_perf.csv"):
+                        continue
+                    conventional_files.add(name[: -len("_cyq_perf.csv")])
+        except OSError:
+            conventional_files = set()
+
         planned: list[str] = []
         for symbol in symbols:
-            meta = None
-            try:
-                if mm is not None:
-                    meta = mm.get_metadata(DataType.CYQ_PERF, str(symbol))
-            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
-                meta = None
+            symbol_s = str(symbol)
+            if symbol_s in conventional_files:
+                continue
 
+            meta = metadata_index.get(symbol_s) if isinstance(metadata_index, dict) else None
             rel_path = None
             if isinstance(meta, dict):
                 rel_path = meta.get("file_path")
@@ -275,14 +288,13 @@ class DataDownloadWebService:
                 # 历史 raw 文件可能仍在，但 metadata 曾被当日空返回回写成 file_path=None。
                 # 对 bootstrap 来说，本地已有 symbol 文件就应视为已建档，避免重复补多年历史。
                 try:
-                    conventional = data_root / "stock" / "cyq_perf" / "symbol" / f"{symbol}_cyq_perf.csv"
-                    has_local_file = conventional.exists()
+                    has_local_file = symbol_s in conventional_files
                 except OSError:
                     has_local_file = False
 
             if has_local_file:
                 continue
-            planned.append(str(symbol))
+            planned.append(symbol_s)
 
         return planned
 
@@ -1310,6 +1322,7 @@ class DataDownloadWebService:
             for data_type in data_types:
                 current_data_type = data_type
                 try:
+                    trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
                     if data_type == DataType.INDEX_MINUTE_30M:
                         results.append(
                             {
@@ -1321,72 +1334,89 @@ class DataDownloadWebService:
                         current_data_type = None
                         continue
 
-                    symbols = self._resolve_symbols_for_data_type(
-                        data_type,
-                        snapshot_first_types=snapshot_first_types,
-                    )
-                    trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
-                    history_bootstrap_diag: dict[str, Any] | None = None
+                    if data_type == DataType.CYQ_PERF:
+                        symbols = self._load_base_stock_pool_symbols()
+                        if not symbols:
+                            raise ValueError(
+                                "base stock pool unavailable for data_type="
+                                f"{data_type.value} (formal daily cyq update requires stock_pool_manager output)"
+                            )
+                        try:
+                            history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
+                                trade_date=str(date),
+                                symbols=list(symbols),
+                                force=force,
+                            )
+                        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
+                            history_bootstrap_diag = {
+                                "status": "failed",
+                                "trade_date": str(date),
+                                "error": str(exc),
+                            }
 
-                    if data_type in snapshot_first_types:
                         download_result = self.facade.service.core.download_date_snapshot(
-                            data_type=data_type,
+                            data_type=DataType.CYQ_PERF,
                             trade_date=trade_date_yyyymmdd,
                             force=force,
                         )
-
-                        if post_process_symbol and data_type in dual_storage_types:
+                        if post_process_symbol:
                             self.facade.service.core.convert_date_snapshot_to_symbol_store(
-                                data_type,
+                                DataType.CYQ_PERF,
                                 trade_date=trade_date_yyyymmdd,
                             )
-
-                    elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
-                        download_result = self.facade.service.core.download_global_versioned(
-                            data_type=data_type,
-                            force=force,
-                        )
                     else:
-                        if symbols is None:
-                            raise ValueError(
-                                "symbol universe unavailable for data_type="
-                                f"{data_type.value} (see logs; set ZSERVICES_ALLOW_PLACEHOLDER_SYMBOLS=1 only for temporary bypass)"
-                            )
-                        if data_type == DataType.CYQ_PERF:
-                            try:
-                                history_bootstrap_diag = self._bootstrap_cyq_history_for_new_pool_symbols(
-                                    trade_date=str(date),
-                                    symbols=list(symbols),
-                                    force=force,
-                                )
-                            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
-                                history_bootstrap_diag = {
-                                    "status": "failed",
-                                    "trade_date": str(date),
-                                    "error": str(exc),
-                                }
-                        download_result = self.facade.service.core.download_data(
-                            data_type=data_type,
-                            symbols=symbols,
-                            date_range=(
-                                datetime.strptime(date, "%Y-%m-%d"),
-                                datetime.strptime(date, "%Y-%m-%d"),
-                            ),
+                        symbols = self._resolve_symbols_for_data_type(
+                            data_type,
+                            snapshot_first_types=snapshot_first_types,
                         )
+                        history_bootstrap_diag: dict[str, Any] | None = None
 
-                        # 指数：额外维护 date snapshot（双存储持续更新）
-                        if data_type == DataType.INDEX_DAILY:
-                            snap = self.facade.service.core.download_date_snapshot(
-                                data_type=DataType.INDEX_DAILY,
+                        if data_type in snapshot_first_types:
+                            download_result = self.facade.service.core.download_date_snapshot(
+                                data_type=data_type,
                                 trade_date=trade_date_yyyymmdd,
                                 force=force,
                             )
-                            if getattr(getattr(snap, "status", None), "value", None) == "failed":
-                                raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
-                            self.facade.service.core.convert_date_snapshot_to_symbol_store(
-                                DataType.INDEX_DAILY,
-                                trade_date=trade_date_yyyymmdd,
+
+                            if post_process_symbol and data_type in dual_storage_types:
+                                self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                                    data_type,
+                                    trade_date=trade_date_yyyymmdd,
+                                )
+
+                        elif STORAGE_MODE_CONFIG.get(data_type) == "global_versioned":
+                            download_result = self.facade.service.core.download_global_versioned(
+                                data_type=data_type,
+                                force=force,
                             )
+                        else:
+                            if symbols is None:
+                                raise ValueError(
+                                    "symbol universe unavailable for data_type="
+                                    f"{data_type.value} (see logs; placeholder symbols are retired on the formal path)"
+                                )
+                            download_result = self.facade.service.core.download_data(
+                                data_type=data_type,
+                                symbols=symbols,
+                                date_range=(
+                                    datetime.strptime(date, "%Y-%m-%d"),
+                                    datetime.strptime(date, "%Y-%m-%d"),
+                                ),
+                            )
+
+                            # 指数：额外维护 date snapshot（双存储持续更新）
+                            if data_type == DataType.INDEX_DAILY:
+                                snap = self.facade.service.core.download_date_snapshot(
+                                    data_type=DataType.INDEX_DAILY,
+                                    trade_date=trade_date_yyyymmdd,
+                                    force=force,
+                                )
+                                if getattr(getattr(snap, "status", None), "value", None) == "failed":
+                                    raise RuntimeError(f"index_daily snapshot failed: {getattr(snap, 'error_message', '')}")
+                                self.facade.service.core.convert_date_snapshot_to_symbol_store(
+                                    DataType.INDEX_DAILY,
+                                    trade_date=trade_date_yyyymmdd,
+                                )
 
                     # IMPORTANT: UnifiedDataDownloadCore returns a DownloadResult object.
                     # Do NOT mark success if the core reports FAILED (even if no exception was thrown).

@@ -51,6 +51,20 @@ def _json_load(path: Path) -> object | None:
         return None
 
 
+def _is_empty_positions_payload(payload: object) -> bool:
+    positions = payload if isinstance(payload, dict) else {}
+    if not isinstance(positions, dict):
+        return True
+    for row in positions.values():
+        if isinstance(row, dict):
+            qty = max(_to_float(row.get("shares"), 0.0), _to_float(row.get("shares_total"), 0.0))
+        else:
+            qty = _to_float(row, 0.0)
+        if qty > 0.0:
+            return False
+    return True
+
+
 def _write_json_atomic(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -354,6 +368,144 @@ class AccountSnapshotService:
         reset_day = _try_parse_date(reset_at[:10])
         return reset_day
 
+    def _extract_formal_seat_cash_seed_from_ledger(
+        self,
+        *,
+        raw: dict[str, Any],
+    ) -> tuple[dict[str, float], dict[str, float]] | None:
+        seats = raw.get("seats") if isinstance(raw.get("seats"), dict) else {}
+        seat_cash_by_id: dict[str, float] = {}
+        seat_deployable_cash_by_id: dict[str, float] = {}
+        for seat_id, seat_row in seats.items():
+            seat_id_s = str(seat_id or "").strip()
+            if not seat_id_s or seat_id_s == LEGACY_UNASSIGNED_SEAT or not isinstance(seat_row, dict):
+                continue
+            cash_v = float(_to_float(seat_row.get("cash"), 0.0))
+            deployable_v = float(_to_float(seat_row.get("deployable_cash"), cash_v))
+            if cash_v <= 0.0 and deployable_v <= 0.0:
+                continue
+            seat_cash_by_id[seat_id_s] = cash_v
+            seat_deployable_cash_by_id[seat_id_s] = deployable_v
+        if not seat_cash_by_id:
+            return None
+        return seat_cash_by_id, seat_deployable_cash_by_id
+
+    def _load_prior_formal_seat_cash_seed(self) -> tuple[dict[str, float], dict[str, float]] | None:
+        raw_last = self.seat_ledger.load_last()
+        if isinstance(raw_last, dict):
+            out = self._extract_formal_seat_cash_seed_from_ledger(raw=raw_last)
+            if out is not None:
+                return out
+
+        candidates = sorted(self.seat_ledger.paths.history_dir.glob("*_seat_ledger.json"), reverse=True)
+        for path in candidates:
+            raw = _json_load(path)
+            if not isinstance(raw, dict):
+                continue
+            out = self._extract_formal_seat_cash_seed_from_ledger(raw=raw)
+            if out is not None:
+                return out
+        return None
+
+    def _carry_forward_formal_seat_cash_for_empty_snapshot(
+        self,
+        *,
+        snapshot: dict[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(snapshot, dict):
+            return snapshot
+        if not _is_empty_positions_payload(snapshot.get("positions")):
+            return snapshot
+        cash = float(_to_float(snapshot.get("cash"), 0.0))
+        current_value = float(_to_float(snapshot.get("current_portfolio_value"), 0.0))
+        if cash <= 0.0 or current_value <= 0.0:
+            return snapshot
+        if isinstance(snapshot.get("seat_cash_by_id"), dict) and snapshot.get("seat_cash_by_id"):
+            return snapshot
+
+        prior_seed = self._load_prior_formal_seat_cash_seed()
+        if prior_seed is None:
+            return snapshot
+
+        seat_cash_by_id, seat_deployable_cash_by_id = prior_seed
+        out = dict(snapshot)
+        out["seat_cash_by_id"] = dict(seat_cash_by_id)
+        out["seat_deployable_cash_by_id"] = dict(seat_deployable_cash_by_id)
+        evidence = out.get("evidence") if isinstance(out.get("evidence"), dict) else {}
+        evidence["formal_seat_cash_carry_forward"] = {
+            "source": "ssot(runtime_data/accounting/seat_ledger_last.json)",
+            "mode": "empty_cash_only_snapshot_carry_forward_v1",
+            "seat_ids": sorted([str(k) for k in seat_cash_by_id.keys() if str(k)]),
+        }
+        out["evidence"] = evidence
+        return out
+
+    def _try_build_snapshot_from_latest_cash_only_snapshot(self, *, as_of_date: str) -> dict[str, Any] | None:
+        target_day = _try_parse_date(str(as_of_date))
+        if target_day is None:
+            return None
+
+        reset_day = self._resolve_epoch_reset_day()
+        latest_path: Path | None = None
+        latest_day: date | None = None
+        for path in self.paths.snapshot_history_dir.glob("*_account_snapshot.json"):
+            try:
+                day = _try_parse_date(path.name[:10])
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+                day = None
+            if day is None or day >= target_day:
+                continue
+            if latest_day is None or day > latest_day:
+                latest_day = day
+                latest_path = path
+        if latest_path is None or latest_day is None:
+            return None
+        if reset_day is not None and latest_day < reset_day:
+            return None
+
+        raw = _json_load(latest_path)
+        if not isinstance(raw, dict):
+            return None
+        if str(raw.get("status") or "").strip().lower() != "ok":
+            return None
+        if not _is_empty_positions_payload(raw.get("positions")):
+            return None
+
+        evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
+        if (
+            reset_day is not None
+            and latest_day == reset_day
+            and isinstance(evidence.get("formal_seat_cash_seed"), dict)
+        ):
+            return None
+
+        try:
+            events = self.ledger.load_events()
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            events = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            try:
+                dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if latest_day < dt.date() <= target_day:
+                return None
+
+        out = dict(raw)
+        out["as_of_date"] = str(as_of_date)
+        out["timezone"] = str(self.timezone)
+        out["reasons"] = []
+        out_evidence = dict(evidence)
+        out_evidence["carry_forward_from_latest_cash_only_snapshot"] = {
+            "source_snapshot_path": str(latest_path).replace("\\", "/"),
+            "source_as_of_date": latest_day.isoformat(),
+            "mode": "no_new_account_events_empty_positions_v1",
+        }
+        out["evidence"] = out_evidence
+        return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
+
     def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
@@ -387,8 +539,21 @@ class AccountSnapshotService:
         snap = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
         if not isinstance(snap, dict):
             snap = self._try_build_snapshot(as_of_date=str(as_of_date))
+        original_snap = snap if isinstance(snap, dict) else None
+        if (
+            isinstance(snap, dict)
+            and str(snap.get("status") or "").strip().lower() != "ok"
+        ):
+            carried = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+            if isinstance(carried, dict):
+                snap = carried
+        elif not isinstance(snap, dict):
+            snap = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+        if not isinstance(snap, dict):
+            snap = original_snap
         if not isinstance(snap, dict):
             return None
+        snap = self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=snap)
 
         seat_ledger: dict[str, Any] | None = None
         if str(snap.get("status") or "").lower() == "ok":

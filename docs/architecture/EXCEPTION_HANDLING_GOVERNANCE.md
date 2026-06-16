@@ -131,6 +131,9 @@
   - `optimize_risk_params`：取消装饰器默认降级，仅保留函数内部"非法输入 -> 当前配置快照"的显式语义
   - `check_stop_loss_take_profit`：取消装饰器默认降级，仅保留函数内部"尽量保住真实价格事实"的 best-effort 语义
   - `size_positions`：取消装饰器默认降级，仅保留函数内部"失败时回退为原目标仓位"的显式 no-op 语义
+- `2026-06-16` 现状复核：
+  - 上述 3 个高关注函数当前已按"去外层隐式 fallback、保留函数内显式降级"落地。
+  - 本轮只补残余尾差：`optimize_risk_params` 遇到非法 `market_volatility` 时，也应回到当前配置快照，避免把脏输入继续带进正式风控解释。
 - `2026-04-04` 第五轮质量收紧口径：
   - `update_risk_parameters`：取消 `LOG_AND_CONTINUE`，非法参数直接报错，避免继续沿用旧阈值却没有明确信号
   - `update_trader_performance`：取消 `LOG_AND_CONTINUE`，因为真实调用方已经有外层 `try/except`，无需再在函数内隐式吞错

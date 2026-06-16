@@ -96,6 +96,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
     except (ImportError, AttributeError, RuntimeError) as exc:
         diag["status"] = "degraded_read"
         diag["reason"] = f"calendar_unavailable:{exc}"
+        diag["business_read"] = "交易日历服务不可用；当前只回退到目录最新日做只读检查，不代表正式窗口解析正确。"
         return requested, diag
 
     for d in reversed(days):
@@ -111,6 +112,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
     diag["status"] = "degraded_read"
     diag["reason"] = "no_trading_day_confirmed_in_dirs"
     diag["resolved_window_end_day"] = requested
+    diag["business_read"] = "目录里未确认到交易日；当前只按最新目录做只读检查，不代表正式窗口解析正确。"
     return requested, diag
 
 
@@ -138,6 +140,7 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
                 "reason": "explicit_as_of_is_non_trading_day",
                 "requested_as_of_date": as_of_arg,
                 "resolved_window_end_day": resolved,
+                "business_read": "显式 as_of_date 不是交易日；当前只回退到目录最新交易日做只读检查，不代表正式窗口已自动纠正。",
                 "inner": diag,
             }
             return resolved, diag2

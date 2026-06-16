@@ -226,6 +226,34 @@ def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
     assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
 
 
+def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_pool() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_samepool",
+        as_of_date="2026-06-16",
+        reuse_selection_map={"trend": "rl_trend_baseline_001"},
+        compare_baseline_map={"trend": "rl_trend_baseline_001"},
+    )
+
+    assert str(meta.get("selection_reuse_run_id") or "") == "rl_trend_baseline_001"
+    assert str(meta.get("compare_baseline_run_id") or "") == "rl_trend_baseline_001"
+    assert planned["repeat_plan"][0]["repeat_selection_mode"] == "same_pool"
+    assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
+
+
 def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
     cfg = {

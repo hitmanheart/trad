@@ -1673,8 +1673,9 @@ class TradingPlanPage(ZBasePage):
                 st.caption("高危操作")
 
             st.warning(
-                "正式账户完整重置会归档并清理当前纸面账户、旧正式计划与旧 replay 证据，"
-                "然后由 scheduler 重新播种空仓账户并导出首批正式计划。"
+                "正式账户完整重置会归档并清理当前纸面账户与旧正式计划，"
+                "然后由 scheduler 重新播种空仓账户并导出首批正式计划；"
+                "模型主线与正式工作模型不会被清空，review/context/offline_eval 等派生证据也不在本次自动清理范围内。"
             )
             confirm_text = st.text_input(
                 "输入正式重置确认词",

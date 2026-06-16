@@ -1230,6 +1230,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert model_policy.get("current_model_change_allowed") is False
     assert model_policy.get("current_parameter_tuning_allowed") is False
     assert "degraded read" in str(model_policy.get("fallback_read") or "")
+    assert model_policy.get("fallback_read_semantics") == "readback_only_unreliable_capability_signal"
+    assert "只读告警" in str(model_policy.get("fallback_read_human_read") or "")
     assert "rl_observation_space_change" in (
         confidence_repair.get("must_not_read_as") or []
     )
@@ -3395,6 +3397,8 @@ def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_
     assert degraded_read.get("can_remove_as_normal_judgment") is True
     assert degraded_read.get("runtime_change_in_this_review") is False
     assert "degraded read" in str(degraded_read.get("business_read") or "")
+    assert degraded_read.get("business_read_semantics") == "readback_only_unreliable_capability_signal"
+    assert "不能把它当成可交易环境标签" in str(degraded_read.get("business_read_human_read") or "")
     assert "new_training_label_contract" in (review.get("must_not_read_as") or [])
 
 

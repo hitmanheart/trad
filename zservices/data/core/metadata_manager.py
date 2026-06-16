@@ -131,6 +131,35 @@ class MetadataManager:
         metadata = self._cache.get(data_type.value, {})
         return metadata.get("statistics", {})
 
+    def get_index_mapping(self, data_type: DataType) -> dict[str, dict]:
+        """返回当前数据类型的主索引映射只读视图。
+
+        用途：
+        - 让上层在大循环里先取一次索引，再做集合/映射判断；
+        - 避免 1000+ 次重复调用 `get_metadata()`。
+
+        返回：
+        - symbol_based / event_based -> symbol_index
+        - date_based / period_based -> date_index
+        - global_versioned -> version_index
+        """
+        if data_type.value not in self._cache:
+            self.load(data_type)
+
+        metadata = self._cache.get(data_type.value, {})
+        storage_mode = self._ensure_metadata_index_shape(data_type=data_type, metadata=metadata)
+
+        if storage_mode in {"symbol_based", "event_based"}:
+            index = metadata.get("symbol_index", {})
+        elif storage_mode in {"date_based", "period_based"}:
+            index = metadata.get("date_index", {})
+        elif storage_mode == "global_versioned":
+            index = metadata.get("version_index", {})
+        else:
+            index = {}
+
+        return index if isinstance(index, dict) else {}
+
     # ========== 更新接口 ==========
 
     def update_metadata(self, data_type: DataType, key: str, **kwargs):

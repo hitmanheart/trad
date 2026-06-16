@@ -126,3 +126,37 @@ def test_metadata_integrity_check_prefers_ssot(tmp_path, monkeypatch) -> None:
     res = svc._check_metadata_integrity([symbol], GapDataType.STOCK, trace_id="t", force_refresh=True)
     assert res["status"] in {"healthy", "warning", "unknown"}
     assert res.get("metadata_mode") in {"symbol_based", "event_based", "date_based", "period_based", "unknown"}
+
+
+def test_get_existing_dates_symbol_based_uses_index_mapping_cache(tmp_path) -> None:
+    symbol = "000001.SZ"
+    meta_root = tmp_path / "metadata"
+    _write_symbol_based_meta(root=meta_root, data_type=GapDataType.STOCK, symbol=symbol)
+    mm = MetadataManager(metadata_root=str(meta_root))
+
+    class _NoPerSymbolMetadataMM:
+        def __init__(self, delegate: MetadataManager) -> None:
+            self._delegate = delegate
+            self.index_calls = 0
+
+        def _get_storage_mode(self, data_type):  # noqa: ANN001
+            return self._delegate._get_storage_mode(data_type)
+
+        def get_index_mapping(self, data_type):  # noqa: ANN001
+            self.index_calls += 1
+            return self._delegate.get_index_mapping(data_type)
+
+        def get_metadata(self, data_type, key):  # noqa: ANN001, ANN201
+            raise AssertionError("symbol_based SSOT path should not call get_metadata per symbol")
+
+    svc = GapAnalysisService.__new__(GapAnalysisService)
+    svc.logger = Mock()
+    svc.metadata_manager = _NoPerSymbolMetadataMM(mm)
+    svc._get_expected_dates = lambda _dt, s, e: [s] if s == e else [s, e]
+
+    out1 = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+    out2 = svc._get_existing_dates(symbol, GapDataType.STOCK, "2025-01-02", "2025-01-02")
+
+    assert out1 == ["2025-01-02"]
+    assert out2 == ["2025-01-02"]
+    assert svc.metadata_manager.index_calls == 1

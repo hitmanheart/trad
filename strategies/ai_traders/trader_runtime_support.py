@@ -13,6 +13,19 @@ from typing import Any
 import pandas as pd
 
 LEARNING_FIELDS_SHADOW_FILENAME = "learning_fields_shadow.json"
+
+
+def _resolve_learning_fields_artifact_path(*, manifest_path: Path, artifact_hint: str) -> Path:
+    if artifact_hint:
+        artifact_path = Path(artifact_hint)
+        if artifact_path.is_absolute():
+            try:
+                rel = artifact_path.relative_to("/app")
+            except ValueError:
+                return artifact_path
+            return Path.cwd() / rel
+        return Path.cwd() / artifact_path
+    return manifest_path.parent / LEARNING_FIELDS_SHADOW_FILENAME
 TRADER_RUNTIME_NUMERIC_EXCEPTIONS = (
     TypeError,
     ValueError,
@@ -462,17 +475,10 @@ def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | 
 
         metadata = manifest.get("metadata") if isinstance(manifest.get("metadata"), dict) else {}
         artifact_hint = str(metadata.get("learned_fields_artifact_path") or "").strip()
-        artifact_path = Path(artifact_hint) if artifact_hint else (manifest_path.parent / LEARNING_FIELDS_SHADOW_FILENAME)
-        if artifact_hint.startswith("/") and not artifact_path.exists():
-            fallback_path = manifest_path.parent / LEARNING_FIELDS_SHADOW_FILENAME
-            if fallback_path.exists():
-                artifact_path = fallback_path
-        elif artifact_path.is_absolute() and not artifact_path.exists():
-            fallback_path = manifest_path.parent / LEARNING_FIELDS_SHADOW_FILENAME
-            if fallback_path.exists():
-                artifact_path = fallback_path
-        if not artifact_path.is_absolute():
-            artifact_path = Path.cwd() / artifact_path
+        artifact_path = _resolve_learning_fields_artifact_path(
+            manifest_path=manifest_path,
+            artifact_hint=artifact_hint,
+        )
         if not artifact_path.exists():
             continue
 

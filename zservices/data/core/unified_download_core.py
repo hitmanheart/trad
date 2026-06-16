@@ -853,10 +853,19 @@ class UnifiedDataDownloadCore(UnifiedManager):
         date_col: str = spec["date_col"]
         snapshot_date_col: str = spec.get("snapshot_date_col", date_col)
         date_value: str = spec["date_value"](trade_date_yyyymmdd)
+        symbol_store_date_format: str | None = spec.get("symbol_store_date_format")
         if symbol_col not in df.columns:
             raise ValueError(f"snapshot missing symbol column: {symbol_col}")
         if snapshot_date_col not in df.columns:
             raise ValueError(f"snapshot missing date column: {snapshot_date_col}")
+
+        metadata_manager = getattr(self, "metadata_manager", None)
+        metadata_index: dict[str, dict] = {}
+        if metadata_manager is not None:
+            try:
+                metadata_index = metadata_manager.get_index_mapping(data_type)
+            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
+                metadata_index = {}
 
         updated = 0
         metadata_updated = False
@@ -873,6 +882,64 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 grp = extra(grp, sym)
             if date_col in grp.columns:
                 grp[date_col] = date_value
+                if symbol_store_date_format == "yyyymmdd":
+                    raw_dates = grp[date_col].astype(str).str.strip()
+                    parsed_dates = pd.to_datetime(raw_dates, errors="coerce")
+                    if parsed_dates.isna().any():
+                        parsed_dates = parsed_dates.fillna(
+                            pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
+                        )
+                    formatted_dates = parsed_dates.dt.strftime("%Y%m%d")
+                    grp[date_col] = formatted_dates.where(
+                        ~formatted_dates.isna(),
+                        raw_dates.str.replace("-", "", regex=False),
+                    )
+
+            existing_meta = metadata_index.get(str(sym)) if isinstance(metadata_index, dict) else None
+
+            if (
+                data_type == DataType.CYQ_PERF
+                and symbol_store_date_format == "yyyymmdd"
+                and target_path.exists()
+                and isinstance(existing_meta, dict)
+                and date_col in grp.columns
+            ):
+                grp_dates = [
+                    str(x).strip()
+                    for x in grp[date_col].dropna().astype(str).unique().tolist()
+                    if str(x).strip()
+                ]
+                existing_end = str(existing_meta.get("end_date") or "").strip()
+                if len(grp_dates) == 1 and existing_end and existing_end < grp_dates[0]:
+                    try:
+                        with target_path.open("r", encoding="utf-8") as fh:
+                            header_line = fh.readline().strip()
+                        existing_cols = [part.strip() for part in header_line.split(",") if part.strip()]
+                    except OSError:
+                        existing_cols = []
+                    if existing_cols and set(existing_cols) == set(grp.columns) and len(existing_cols) == len(grp.columns):
+                        grp_out = grp.reindex(columns=existing_cols)
+                        grp_out.to_csv(target_path, mode="a", header=False, index=False, encoding="utf-8")
+                        existing_start = str(existing_meta.get("start_date") or "").strip() or grp_dates[0]
+                        existing_count_raw = existing_meta.get("record_count")
+                        try:
+                            existing_count = int(existing_count_raw or 0)
+                        except (TypeError, ValueError):
+                            existing_count = 0
+                        file_size_kb = round(target_path.stat().st_size / 1024.0, 2) if target_path.exists() else 0.0
+                        metadata_manager.update_metadata(
+                            data_type=data_type,
+                            key=str(sym),
+                            file_path=target_rel_path,
+                            start_date=existing_start,
+                            end_date=grp_dates[0],
+                            record_count=existing_count + int(len(grp_out)),
+                            file_size_kb=file_size_kb,
+                            downloaded=True,
+                        )
+                        metadata_updated = True
+                        updated += 1
+                        continue
 
             if target_path.exists():
                 existing = pd.read_csv(target_path)
@@ -964,6 +1031,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         date_col: str = spec["date_col"]
         snapshot_date_col: str = spec.get("snapshot_date_col", date_col)
         date_value_fn = spec["date_value"]
+        symbol_store_date_format: str | None = spec.get("symbol_store_date_format")
         prepare_rows = spec.get("prepare_symbol_rows")
 
         # 批大小：在 0.16 年（~40 交易日）场景下，20 可以把读写次数压到 2 次级别；
@@ -1045,7 +1113,14 @@ class UnifiedDataDownloadCore(UnifiedManager):
                         parsed_dates = parsed_dates.fillna(
                             pd.to_datetime(raw_dates.str.slice(0, 10), errors="coerce")
                         )
-                    grp[date_col] = parsed_dates.dt.strftime("%Y-%m-%d")
+                    if symbol_store_date_format == "yyyymmdd":
+                        formatted_dates = parsed_dates.dt.strftime("%Y%m%d")
+                        grp[date_col] = formatted_dates.where(
+                            ~formatted_dates.isna(),
+                            raw_dates.str.replace("-", "", regex=False),
+                        )
+                    else:
+                        grp[date_col] = parsed_dates.dt.strftime("%Y-%m-%d")
 
                 target_rel_path = spec["symbol_rel_path"](sym)
                 target_path = self.data_root / target_rel_path
@@ -1145,6 +1220,8 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
     @staticmethod
     def _get_snapshot_path_spec(data_type: DataType) -> tuple[str, str] | None:
+        if data_type == DataType.CYQ_PERF:
+            return "stock/cyq_perf/daily", "{trade_date}_cyq_perf.csv"
         if data_type == DataType.STOCK:
             return "stock/stock_daily/daily", "{trade_date}_stock_daily.csv"
         if data_type == DataType.STOCK_FUNDAMENTAL:
@@ -1561,6 +1638,19 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 "symbol_col": "symbol",
                 "date_col": "date",
                 "date_value": lambda td: td,
+            }
+        if data_type == DataType.CYQ_PERF:
+            return {
+                "snapshot_rel_path": lambda td: self._get_snapshot_rel_path(
+                    data_type=DataType.CYQ_PERF,
+                    trade_date=td,
+                ),
+                "symbol_rel_path": lambda sym: f"stock/cyq_perf/symbol/{sym}_cyq_perf.csv",
+                "symbol_col": "ts_code",
+                "date_col": "trade_date",
+                "date_value": lambda td: td,
+                "symbol_store_date_format": "yyyymmdd",
+                "prepare_symbol_rows": lambda g, sym: g.assign(ts_code=sym),
             }
         return None
 
@@ -2116,6 +2206,9 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 continue
             raw = df[date_col].astype(str).str.strip().str.replace(r"\.0$", "", regex=True)
             dates = pd.to_datetime(raw, errors="coerce").dropna()
+            if dates.empty or len(dates) != len(raw):
+                fallback_dates = pd.to_datetime(raw.str.slice(0, 10), errors="coerce")
+                dates = dates.reindex(raw.index).fillna(fallback_dates).dropna()
             if dates.empty:
                 return start_date, end_date, extra_metadata
             return dates.min().strftime("%Y%m%d"), dates.max().strftime("%Y%m%d"), extra_metadata
