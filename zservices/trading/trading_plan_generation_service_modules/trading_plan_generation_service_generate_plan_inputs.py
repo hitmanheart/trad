@@ -342,8 +342,8 @@ def _prepare_payload_snapshot_context(
     payload: dict[str, Any] | None,
     snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]],
     as_of_date: str,
-    cfg: Any,
-    data_manager: Any,
+    cfg: object,
+    data_manager: object,
     extract_excluded_symbols_from_plan_inputs_payload: Callable[..., Any],
     extract_stock_selection_snapshot_path: Callable[..., Any],
     try_load_json: Callable[..., Any],
@@ -546,7 +546,7 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
     trader_types: list[str] | None,
     signals: dict[str, dict[str, Any]] | None,
     account_config: dict[str, Any] | None,
-    cfg: Any,
+    cfg: object,
     risk_hard_limits: dict[str, Any] | None,
     load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
@@ -607,7 +607,7 @@ def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
     trader_types: list[str] | None,
     snapshot: dict[str, Any] | None,
     account_config: dict[str, Any] | None,
-    cfg: Any,
+    cfg: object,
     risk_hard_limits: dict[str, Any] | None,
     load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:

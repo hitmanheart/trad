@@ -22,6 +22,33 @@ def _zero_behavior_cleanup_blockers(row: dict[str, Any]) -> list[str]:
     return _clean_string_list(row.get("zero_behavior_cleanup_blockers", row.get("zero_behavior_blockers")))
 
 
+_LAYER4_TEAM_GATE_TRANSFERRED_RESPONSIBILITIES = [
+    "market_env_trader_weight_policy",
+    "team_seat_budget_coordination",
+    "risk_hard_limits_coordination",
+    "performance_evidence_status_readout",
+    "team_gate_loss_attribution",
+]
+
+
+_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS = [
+    "market_env_trader_weight_policy",
+    "team_seat_budget",
+    "risk_hard_limits",
+    "performance_evidence_status",
+    "team_gate_loss_attribution",
+]
+
+
+_LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL = [
+    "formal_team_weight",
+    "seat_budget_behavior",
+    "risk_hard_limits",
+    "final_team_gate_decision",
+    "promotion_profitability_gate",
+]
+
+
 def _build_pair_evidence_by_selected_trader(
     *,
     selected_repair_traders: list[str],
@@ -282,13 +309,7 @@ def _build_rl_responsibility_migration_progress_summary(
         not layer4_transferred_responsibilities
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
     ):
-        layer4_transferred_responsibilities = [
-            "market_env_trader_weight_policy",
-            "team_seat_budget_coordination",
-            "risk_hard_limits_coordination",
-            "performance_evidence_status_readout",
-            "team_gate_loss_attribution",
-        ]
+        layer4_transferred_responsibilities = list(_LAYER4_TEAM_GATE_TRANSFERRED_RESPONSIBILITIES)
     layer4_downstream_coordination_fields = [
         row.get("field")
         for row in (layer4_rl_io_audit.get("team_gate_downstream_coordination_fields") or [])
@@ -298,25 +319,13 @@ def _build_rl_responsibility_migration_progress_summary(
         not layer4_downstream_coordination_fields
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
     ):
-        layer4_downstream_coordination_fields = [
-            "market_env_trader_weight_policy",
-            "team_seat_budget",
-            "risk_hard_limits",
-            "performance_evidence_status",
-            "team_gate_loss_attribution",
-        ]
+        layer4_downstream_coordination_fields = list(_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS)
     layer4_forbidden_feedback_to_rl = list(layer4_rl_io_audit.get("currently_forbidden_feedback_to_rl") or [])
     if (
         not layer4_forbidden_feedback_to_rl
         and str(layer4_rl_io_audit.get("status") or "") == "field_level_review_ready_team_gate_downstream_only"
     ):
-        layer4_forbidden_feedback_to_rl = [
-            "formal_team_weight",
-            "seat_budget_behavior",
-            "risk_hard_limits",
-            "final_team_gate_decision",
-            "promotion_profitability_gate",
-        ]
+        layer4_forbidden_feedback_to_rl = list(_LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL)
     layer4_ws4_boundary_review = (
         layer4_rl_io_audit.get("ws4_formal_weight_and_seat_behavior_boundary_review")
         if isinstance(layer4_rl_io_audit.get("ws4_formal_weight_and_seat_behavior_boundary_review"), dict)
@@ -333,13 +342,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "formal_team_weight_change_allowed": True,
             "formal_seat_budget_behavior_change_allowed": False,
             "formal_risk_hard_limits_behavior_change_allowed": False,
-            "downstream_coordination_only_fields": [
-                "market_env_trader_weight_policy",
-                "team_seat_budget",
-                "risk_hard_limits",
-                "performance_evidence_status",
-                "team_gate_loss_attribution",
-            ],
+            "downstream_coordination_only_fields": list(_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS),
             "protected_rl_surfaces": [
                 "reward",
                 "observation",
@@ -367,6 +370,15 @@ def _build_rl_responsibility_migration_progress_summary(
                 "profit_must_improve_for_layer_4_responsibility_handoff",
             ],
         }
+    layer4_formal_team_weight_change_allowed = bool(
+        layer4.get(
+            "formal_team_weight_change_allowed",
+            layer4_ws4_boundary_review.get("formal_team_weight_change_allowed"),
+        )
+    )
+    layer4_formal_seat_budget_behavior_change_allowed = bool(
+        layer4.get("formal_seat_budget_behavior_change_allowed")
+    )
     current_rl_migration_state_by_category = {
         "status": "current_phase_mainline_summary_not_formal_release",
         "transferred_responsibilities": [
@@ -866,11 +878,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "training_label": 0,
             },
             "downstream_only_fields": [
-                "market_env_trader_weight_policy",
-                "team_seat_budget",
-                "risk_hard_limits",
-                "performance_evidence_status",
-                "team_gate_loss_attribution",
+                *_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS,
             ],
             "long_window_compare_required_before_behavior_release": False,
             "long_window_compare_required_before_unbounded_or_seat_release": True,
@@ -3080,15 +3088,8 @@ def _build_rl_responsibility_migration_progress_summary(
         "layer_4_team_gate_handoff": {
             "status": str(layer4.get("status") or ""),
             "claim": "team_gate_seat_budget_and_risk_coordination_readonly_handoff",
-            "formal_team_weight_change_allowed": bool(
-                layer4.get(
-                    "formal_team_weight_change_allowed",
-                    layer4_ws4_boundary_review.get("formal_team_weight_change_allowed"),
-                )
-            ),
-            "formal_seat_budget_behavior_change_allowed": bool(
-                layer4.get("formal_seat_budget_behavior_change_allowed")
-            ),
+            "formal_team_weight_change_allowed": layer4_formal_team_weight_change_allowed,
+            "formal_seat_budget_behavior_change_allowed": layer4_formal_seat_budget_behavior_change_allowed,
             "rl_io_audit_status": str(layer4_rl_io_audit.get("status") or ""),
             "effective_rl_io_boundary": {
                 "status": "team_gate_handoff_applied_downstream_coordination_only_no_rl_feedback",
@@ -3100,15 +3101,8 @@ def _build_rl_responsibility_migration_progress_summary(
                     if isinstance(row, dict) and row.get("field")
                 ],
                 "forbidden_feedback_to_rl": list(layer4_forbidden_feedback_to_rl),
-                "formal_team_weight_change_allowed": bool(
-                    layer4.get(
-                        "formal_team_weight_change_allowed",
-                        layer4_ws4_boundary_review.get("formal_team_weight_change_allowed"),
-                    )
-                ),
-                "formal_seat_budget_behavior_change_allowed": bool(
-                    layer4.get("formal_seat_budget_behavior_change_allowed")
-                ),
+                "formal_team_weight_change_allowed": layer4_formal_team_weight_change_allowed,
+                "formal_seat_budget_behavior_change_allowed": layer4_formal_seat_budget_behavior_change_allowed,
                 "must_not_read_as": [
                     "rl_should_learn_final_team_weight",
                     "team_gate_loss_blocks_current_rl_handoff",
@@ -3420,7 +3414,11 @@ def _build_rl_responsibility_migration_progress_summary(
                 ],
                 "position_sizing": {
                     "behavior_source": "upstream_target_position_formal_default",
-                    "reads_from": "formal_default:target_position; compare_diagnostics_only:learning_intent_independent_producer_shadow_sample.candidate_outputs.local_intended_target_position_before_position_sizing",
+                    "reads_from": (
+                        "formal_default:target_position; compare_diagnostics_only:"
+                        "learning_intent_independent_producer_shadow_sample."
+                        "candidate_outputs.local_intended_target_position_before_position_sizing"
+                    ),
                     "local_field_boundary": "candidate_readonly_only_not_formal_target_owner",
                     "does_not_read_from": [
                         "position_sizing_final_target_position",
@@ -3432,7 +3430,11 @@ def _build_rl_responsibility_migration_progress_summary(
                 },
                 "rebalance_scheduler": {
                     "behavior_source": "static_urgency_v1_formal_default",
-                    "reads_from": "formal_default:static_urgency_v1; compare_diagnostics_only:learning_intent_independent_producer_shadow_sample.candidate_outputs.local_urgency_before_rebalance_scheduler",
+                    "reads_from": (
+                        "formal_default:static_urgency_v1; compare_diagnostics_only:"
+                        "learning_intent_independent_producer_shadow_sample."
+                        "candidate_outputs.local_urgency_before_rebalance_scheduler"
+                    ),
                     "local_field_boundary": "candidate_urgency_compare_only_not_formal_default",
                     "does_not_read_from": [
                         "scheduled_target_today",

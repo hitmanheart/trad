@@ -527,3 +527,140 @@ def h2_apply_request_kwargs(
             "soft_warnings": copy.deepcopy(compare_soft_warnings),
         },
     }
+
+
+def effective_scores_bounded_transfer_review(
+    *,
+    allowed_changes: list[str] | None = None,
+    forbidden_changes: list[str] | None = None,
+    include_owner_metadata: bool = False,
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "field": "effective_scores",
+        "apply_path": "bounded_responsibility_transfer",
+        "apply_path_status": "ready_for_bounded_transfer_review",
+        "ready_for_formal_deletion": False,
+        "formal_behavior_apply_allowed": False,
+        "bounded_transfer_review": {
+            "replacement_source": "effective_scores_rank_based",
+            "replacement_policy": "rank_based_effective_score_v1",
+            "behavior_delta_scope": {
+                "allowed_changes": copy.deepcopy(allowed_changes)
+                if isinstance(allowed_changes, list)
+                else ["confidence", "raw_strength", "effective_selection_score"],
+                "forbidden_changes": copy.deepcopy(forbidden_changes)
+                if isinstance(forbidden_changes, list)
+                else [
+                    "target_position",
+                    "action_hint",
+                    "orders",
+                    "positions",
+                    "reward",
+                    "observation",
+                    "action_space",
+                    "rl_training_label",
+                ],
+            },
+            "manual_review_required": True,
+            "manual_review_closure_contract": {
+                "ack_meaning": "effective_scores_bounded_transfer_review_closed_not_deletion",
+            },
+        },
+    }
+    if include_owner_metadata:
+        payload["bounded_transfer_review"]["owner_module"] = (
+            "StockSelector effective scoring + RL post-processing diagnostics"
+        )
+        payload["bounded_transfer_review"]["source_of_truth"] = (
+            "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
+        )
+    if isinstance(generated_at, str) and generated_at:
+        payload["generated_at"] = generated_at
+    return payload
+
+
+def selector_repair_experiment_record(
+    *,
+    run_id: str,
+    generated_at: str,
+    paired_control_run_id: str,
+    paired_control_role: str,
+    trader_type: str,
+    weighted_total_score: float,
+    weighted_top10_avg_return: float,
+    record_status: str,
+    target_traders: list[str],
+    weighted_status: str | None = None,
+    experiment_domain: str | None = None,
+    label_domain_experiment: str | None = None,
+    trader_label_domain_experiment: str | None = None,
+    feature_scope_experiment: str | None = None,
+    stock_selection_quality_history_path: str | None = None,
+    reference_kind: str | None = None,
+    can_support_formal_adopt: bool | None = None,
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "run_id": run_id,
+        "generated_at": generated_at,
+        "record_status": record_status,
+        "paired_control_run_id": paired_control_run_id,
+        "paired_control_role": paired_control_role,
+        "target_traders": copy.deepcopy(target_traders),
+        "final_score_layer": {
+            "by_trader": [
+                {
+                    "trader_type": trader_type,
+                    "weighted_total_score": weighted_total_score,
+                    "weighted_top10_avg_return": weighted_top10_avg_return,
+                }
+            ]
+        },
+    }
+    if isinstance(weighted_status, str) and weighted_status:
+        record["final_score_layer"]["by_trader"][0]["weighted_status"] = weighted_status
+    if isinstance(experiment_domain, str):
+        record["experiment_domain"] = experiment_domain
+    if isinstance(label_domain_experiment, str):
+        record["label_domain_experiment"] = label_domain_experiment
+    if isinstance(trader_label_domain_experiment, str):
+        record["trader_label_domain_experiment"] = trader_label_domain_experiment
+    if isinstance(feature_scope_experiment, str):
+        record["feature_scope_experiment"] = feature_scope_experiment
+    if isinstance(stock_selection_quality_history_path, str):
+        record["stock_selection_quality_history_path"] = stock_selection_quality_history_path
+    if isinstance(reference_kind, str):
+        record["reference_kind"] = reference_kind
+    if isinstance(can_support_formal_adopt, bool):
+        record["can_support_formal_adopt"] = can_support_formal_adopt
+    if isinstance(extra_fields, dict):
+        record |= copy.deepcopy(extra_fields)
+    return record
+
+
+def negative_priority_row(
+    *,
+    trader_type: str,
+    weighted_top10_avg_return: float,
+    tail_negative_weeks: int | None = None,
+    weighted_rank_ic_mean: float | None = None,
+    reason: str | None = None,
+    next_focus: str | None = None,
+) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "trader_type": trader_type,
+        "priority_tier": "high",
+        "blocking_horizons": ["20d", "60d"],
+        "weighted_top10_avg_return": weighted_top10_avg_return,
+        "money_first_status": "negative",
+    }
+    if isinstance(tail_negative_weeks, int):
+        row["tail_negative_weeks"] = tail_negative_weeks
+    if isinstance(weighted_rank_ic_mean, float):
+        row["weighted_rank_ic_mean"] = weighted_rank_ic_mean
+    if isinstance(reason, str):
+        row["reason"] = reason
+    if isinstance(next_focus, str):
+        row["next_focus"] = next_focus
+    return row

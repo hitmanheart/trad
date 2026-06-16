@@ -1337,10 +1337,10 @@ def apply_trading_policy(
             continue
     out_diag.setdefault("pre_policy_signals", pre_policy_signals[:50])
     # Build desired target weights:
-    # - canonical upstream now owns current-holding rows explicitly, so TradingPolicy must not
-    #   synthesize missing held rows into formal plan signals;
     # - explicit upstream exits (sell or target_position=0) must not be re-grown;
     # - explicit held keep/reduce rows without a repeated numeric target still reference current weight;
+    # - missing held rows remain soft carry-forward candidates so current holdings do not disappear
+    #   before gross-cap / turnover logic can decide whether they survive;
     # - entry threshold remains diagnostics-only so formal behavior preserves upstream new-buy intent.
     desired: dict[str, float] = {}
     missing_signal_carry_forward_soft_symbols: set[str] = set()
@@ -1377,6 +1377,13 @@ def apply_trading_policy(
         if (not is_held) and cand_score < entry_threshold:
             entry_threshold_candidate_reject_symbols.append(str(s))
         desired[s] = float(raw_tp)
+    for sym, current_weight in cur_w.items():
+        if sym in desired or sym in signals:
+            continue
+        if float(current_weight) <= 0.0:
+            continue
+        desired[str(sym)] = float(current_weight)
+        missing_signal_carry_forward_soft_symbols.add(str(sym))
     out_diag["thresholds"]["entry_threshold_raw_before_ceiling"] = float(entry_threshold_raw)
     out_diag["thresholds"]["entry_threshold_ceiling"] = float(POLICY_ENTRY_SCORE_CEILING)
     out_diag["thresholds"]["entry_threshold_ceiling_applied"] = bool(
@@ -1933,7 +1940,7 @@ def apply_trading_policy(
         dict(desired),
         current_weights=dict(cur_w),
         cap=float(target_exposure),
-        carry_forward_soft_symbols=set(),
+        carry_forward_soft_symbols=set(missing_signal_carry_forward_soft_symbols),
     )
     gross_exposure_capped_symbols: set[str] = {
         str(sym)
@@ -2193,8 +2200,13 @@ def apply_trading_policy(
         if not s2:
             continue
         base = dict((signals or {}).get(s2) or {})
+        current_weight = float(cur_w.get(s2, 0.0))
         if not base:
-            continue
+            if s2 not in missing_signal_carry_forward_soft_symbols:
+                continue
+            if float(target.get(s2, 0.0)) <= 1e-12:
+                continue
+            base = {"target_position": float(current_weight)}
         had_upstream_target_position = "target_position" in base
         original_target = float(_safe_float(base.get("target_position"), 0.0))
         adjusted_target = float(target.get(s2, 0.0))
@@ -2204,7 +2216,6 @@ def apply_trading_policy(
         base["policy_version"] = str(params.policy_version)
         existing_scope = _safe_str(base.get("policy_scope"), "").lower()
         existing_override_reason = _safe_str(base.get("override_reason"), "")
-        current_weight = float(cur_w.get(s2, 0.0))
         signal_action = _safe_str(base.get("signal_action"), "").lower()
         seat_action_mode = _safe_str(base.get("seat_action_mode"), "").lower()
         upstream_explicit_non_exit_held_semantic_without_target = bool(

@@ -5,7 +5,7 @@ import json
 import os
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
@@ -45,7 +45,39 @@ TRADER_PLAN_EXPORT_TASK_EXCEPTIONS = (
 )
 
 
-def _execute_signal_generation(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+class _LoggerLike(Protocol):
+    def info(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+
+class _SchedulerConfigLike(Protocol):
+    history_dir: str
+
+
+class _SchedulerLike(Protocol):
+    logger: _LoggerLike
+    config: _SchedulerConfigLike
+
+    def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> object: ...
+
+
+class _GenerateTradingPlanForDateFn(Protocol):
+    def __call__(
+        self,
+        *,
+        as_of_date: str,
+        trader_types: list[str] | None,
+        account_config: object | None,
+        output_dir: str,
+        plan_inputs: dict[str, Any] | None,
+        prefer_governed_output: bool,
+    ) -> object: ...
+
+
+def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, trace_id: str) -> bool:
     execute = getattr(scheduler, "execute_signal_generation", None)
     if callable(execute):
         return bool(execute(task, trace_id))
@@ -288,7 +320,7 @@ def _resolve_distribution_t_track_effective_usage_boundary(
 
 
 def _refresh_distribution_t_track_adjustment_after_plan_export(
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     *,
     task: DataUpdateTask,
     trace_id: str,
@@ -416,7 +448,7 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
 
 
 def _refresh_held_action_score_shadow_after_plan_export(
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     *,
     task: DataUpdateTask,
     trace_id: str,
@@ -472,7 +504,7 @@ def _refresh_held_action_score_shadow_after_plan_export(
 
 
 def _refresh_held_action_formal_candidate_evidence_after_plan_export(
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     *,
     task: DataUpdateTask,
     trace_id: str,
@@ -674,11 +706,11 @@ def _collect_plan_files(
     excluded_symbols: list[str] | None,
     stock_selection_snapshot_paths: dict[str, str] | None,
     governance_by_trader: dict[str, dict[str, Any]] | None,
-    account_config: Any,
+    account_config: object | None,
     prefer_governed_output: bool,
-    generate_trading_plan_for_date: Any,
+    generate_trading_plan_for_date: _GenerateTradingPlanForDateFn,
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
 ) -> list[str]:
     plan_files: list[str] = []
 
@@ -802,7 +834,7 @@ def _load_orders_from_plan_files(
     *,
     plan_files: list[str],
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
 ) -> tuple[
     list[tuple[str, dict[str, Any], float]],
     float,
@@ -1145,12 +1177,12 @@ def _build_plan_summary_for_gate(
 
 
 def _persist_trader_plan_summary_snapshot(
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     *,
     as_of_date: str,
     summary: dict[str, Any],
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
 ) -> None:
     try:
         runtime_dir = get_runtime_dir(scheduler.config.history_dir)

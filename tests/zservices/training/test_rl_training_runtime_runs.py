@@ -176,6 +176,29 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     )
 
 
+def _assert_risk_pressure_reward_scale_contract(
+    meta: dict,
+    *,
+    requested: float,
+    effective: float,
+    guardrail_status: str,
+    guardrail_reason: str,
+    mode_value: str,
+    formal_cap: float | None = None,
+) -> None:
+    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
+    assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == requested
+    if formal_cap is not None:
+        assert float((meta or {}).get("formal_risk_pressure_reward_scale_cap") or 0.0) == formal_cap
+    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == effective
+    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == effective
+    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == effective
+    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == guardrail_status
+    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == guardrail_reason
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
+    assert str((meta or {}).get("reward_shaping_guardrail_mode_value") or "") == mode_value
+
+
 def _run_training_fixture(
     tmp_path: Path,
     *,
@@ -1307,93 +1330,52 @@ def test_rl_training_runtime_manifest_records_sector_env_calibration_snapshot(tm
 
 
 def test_rl_training_runtime_clamps_risk_pressure_reward_scale_in_formal_mode(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
             "schedule_mode": "formal",
             "risk_pressure_reward_scale": 1.0,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
         },
     )
 
     assert res.get("success") is True
-    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
-    assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == 1.0
-    assert float((meta or {}).get("formal_risk_pressure_reward_scale_cap") or 0.0) == 0.30
-    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.30
-    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
-    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "clamped_to_formal_cap"
-    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "formal_training_caps_runtime_reward_shaping"
-    assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
-    assert str((meta or {}).get("reward_shaping_guardrail_mode_value") or "") == "formal"
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    _assert_risk_pressure_reward_scale_contract(
+        meta,
+        requested=1.0,
+        effective=0.30,
+        guardrail_status="clamped_to_formal_cap",
+        guardrail_reason="formal_training_caps_runtime_reward_shaping",
+        mode_value="formal",
+        formal_cap=0.30,
+    )
 
 
 def test_rl_training_runtime_keeps_small_risk_pressure_reward_scale_in_formal_mode(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
             "schedule_mode": "formal",
             "risk_pressure_reward_scale": 0.30,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
         },
     )
 
     assert res.get("success") is True
-    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
-    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 0.30
-    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 0.30
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    _assert_risk_pressure_reward_scale_contract(
+        meta,
+        requested=0.30,
+        effective=0.30,
+        guardrail_status="formal_within_cap",
+        guardrail_reason="formal_training_allows_weak_runtime_reward_shaping_with_cap",
+        mode_value="formal",
+    )
 
 
 def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path, monkeypatch) -> None:
@@ -1451,14 +1433,6 @@ def test_rl_training_runtime_persists_holding_style_reward_params(tmp_path: Path
 
 
 def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_path: Path, monkeypatch) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._evaluate_promotion_decision",
@@ -1484,25 +1458,13 @@ def test_rl_training_runtime_promotes_initial_incumbent_and_writes_registry(tmp_
         },
     )
 
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
             "stage1_timesteps": 32,
             "stage2_timesteps": 16,
             "cold_start_stage1_timesteps": 48,
             "cold_start_stage2_timesteps": 24,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
             "seed": 7,
         },
     )
@@ -2170,50 +2132,27 @@ def test_rl_training_runtime_blocks_formal_fallback_incumbent_continue(
 
 
 def test_rl_training_runtime_keeps_risk_pressure_reward_scale_for_non_formal_mode(tmp_path: Path) -> None:
-    data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
-    runtime_dir = tmp_path / "runtime_data"
-
-    symbols = ["000001.SZ", "000002.SZ"]
-    for sym in symbols:
-        _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
-
-    _write_candidate_symbols_by_trader(runtime_dir, {"stable": symbols})
-
-    res = run_scheduled_trader_rl_training_job(
-        trader_type="stable",
-        window_days=90,
-        trigger_source="test",
+    _data_root, _runtime_dir, _symbols, res = _run_training_fixture(
+        tmp_path,
         extra_metadata={
-            "runtime_dir": str(runtime_dir),
-            "data_root": str(data_root),
-            "universe_symbols": symbols,
-            "enable_sector_features": False,
-            "enable_cyq_features": False,
-            "max_broad_symbols": 2,
-            "max_fine_symbols": 2,
-            "stage1_timesteps": 16,
-            "stage2_timesteps": 8,
-            "eval_episodes": 1,
-            "window_size": 20,
-            "initial_balance": 10_000.0,
-            "seed": 123,
             "schedule_mode": "smoke",
             "risk_pressure_reward_scale": 1.0,
+            "stage1_timesteps": 16,
+            "stage2_timesteps": 8,
         },
     )
 
     assert res.get("success") is True
-    manifest = json.loads(Path(str(res.get("manifest_path"))).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    reward_params = (meta or {}).get("reward_params_effective") if isinstance(meta, dict) else {}
-    assert float((meta or {}).get("risk_pressure_reward_scale_requested") or 0.0) == 1.0
-    assert float((meta or {}).get("risk_pressure_reward_scale_effective") or 0.0) == 1.0
-    assert float((meta or {}).get("risk_pressure_reward_scale") or 0.0) == 1.0
-    assert float((reward_params or {}).get("risk_pressure_reward_scale") or 0.0) == 1.0
-    assert str((meta or {}).get("reward_shaping_guardrail_status") or "") == "inactive"
-    assert str((meta or {}).get("reward_shaping_guardrail_reason") or "") == "non_formal_mode"
-    assert str((meta or {}).get("reward_shaping_guardrail_mode_source") or "") == "schedule_mode"
-    assert str((meta or {}).get("reward_shaping_guardrail_mode_value") or "") == "smoke"
+    _manifest_path, manifest = _load_manifest_from_result(res)
+    meta = _manifest_metadata(manifest)
+    _assert_risk_pressure_reward_scale_contract(
+        meta,
+        requested=1.0,
+        effective=1.0,
+        guardrail_status="inactive",
+        guardrail_reason="non_formal_mode",
+        mode_value="smoke",
+    )
 
 
 def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent(

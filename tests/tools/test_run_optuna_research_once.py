@@ -18,9 +18,13 @@ import pytest
 from tests.tools.optuna_research_test_helpers import (
     _AssertingStorageOptunaModule,
     _FakeOptunaModule,
+    _formal_training_schedule_entry,
+    _ppo_train_param_space,
     _setup_test_repo,
     _write_json,
+    _write_optuna_research_config,
     _write_training_run_artifacts,
+    _write_training_schedule_config,
 )
 from tools import run_optuna_research_once as m
 
@@ -742,23 +746,9 @@ def test_run_optuna_research_once_creates_storage_parent_before_create_study(
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -850,37 +840,22 @@ def test_run_optuna_research_once_allows_explicit_metadata_to_override_schedule_
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+        ),
     )
-    (config_root / "training_schedule.json").write_text(
-        json.dumps(
-            {
-                "stable": {
-                    "action_space_family": "continuous_target_position",
-                    "observation_schema_version": "formal_obs_v1",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_training_schedule_config(
+        config_root,
+        {
+            "stable": {
+                "action_space_family": "continuous_target_position",
+                "observation_schema_version": "formal_obs_v1",
+            }
+        },
     )
 
     captured_meta: dict[str, Any] = {}
@@ -1049,23 +1024,9 @@ def test_run_optuna_research_once_prefers_aligned_trial_when_secondary_acceptanc
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(
@@ -1179,23 +1140,9 @@ def test_run_optuna_research_once_formal_delta_anchor_prefers_positive_incumbent
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(
@@ -1318,23 +1265,9 @@ def test_run_optuna_research_once_prefers_drawdown_guard_passed_trial_when_enabl
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(
@@ -1466,23 +1399,9 @@ def test_run_optuna_research_once_prefers_secondary_proxy_trial_when_no_full_pas
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(
@@ -1615,23 +1534,9 @@ def test_run_optuna_research_once_secondary_proxy_penalizes_formal_quality_failu
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-4, "log": True},
-                        "batch_size": {"type": "categorical", "values": [32, 64]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 10, "step": 5},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(),
     )
 
     def _fake_training_runner(
@@ -1827,39 +1732,18 @@ def test_run_optuna_research_once_hard_prunes_clearly_negative_after_fee_for_for
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
-    (config_root / "training_schedule.json").write_text(
-        json.dumps(
-            {
-                "stable": {
-                    "action_space_family": "continuous_target_position",
-                    "observation_schema_version": "formal_obs_v1",
-                    "env_family": "seat_portfolio_v1",
-                    "reward_mode": "log_return_net_fee",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
     )
 
     def _fake_training_runner(
@@ -2009,39 +1893,18 @@ def test_run_optuna_research_once_formal_money_primary_prefers_less_negative_aft
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
-    (config_root / "training_schedule.json").write_text(
-        json.dumps(
-            {
-                "stable": {
-                    "action_space_family": "continuous_target_position",
-                    "observation_schema_version": "formal_obs_v1",
-                    "env_family": "seat_portfolio_v1",
-                    "reward_mode": "log_return_net_fee",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
     )
 
     def _fake_training_runner(
@@ -2188,39 +2051,18 @@ def test_run_optuna_research_once_formal_money_hold_primary_penalizes_holding_mi
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
-    (config_root / "training_schedule.json").write_text(
-        json.dumps(
-            {
-                "stable": {
-                    "action_space_family": "continuous_target_position",
-                    "observation_schema_version": "formal_obs_v1",
-                    "env_family": "seat_portfolio_v1",
-                    "reward_mode": "log_return_net_fee",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
     )
 
     def _fake_training_runner(
@@ -2370,23 +2212,14 @@ def test_run_optuna_research_once_formal_money_primary_uses_v2_after_fee_floor(
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
 
     def _fake_training_runner(
@@ -2520,39 +2353,18 @@ def test_run_optuna_research_once_compare_ready_precheck_prunes_not_ready_collap
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
-    (config_root / "training_schedule.json").write_text(
-        json.dumps(
-            {
-                "stable": {
-                    "action_space_family": "continuous_target_position",
-                    "observation_schema_version": "formal_obs_v1",
-                    "env_family": "seat_portfolio_v1",
-                    "reward_mode": "log_return_net_fee",
-                }
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_training_schedule_config(
+        config_root,
+        {"stable": _formal_training_schedule_entry()},
     )
 
     def _fake_training_runner(
@@ -2729,23 +2541,14 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
 ) -> None:
     repo_root, runtime_root, data_root, config_root = _setup_test_repo(tmp_path)
 
-    (config_root / "optuna_research_config.json").write_text(
-        json.dumps(
-            {
-                "hpo_settings": {"direction": "maximize"},
-                "param_space": {
-                    "ppo_train_config": {
-                        "learning_rate": {"type": "float", "low": 1e-5, "high": 1e-5},
-                        "batch_size": {"type": "categorical", "values": [32]},
-                        "n_epochs": {"type": "int", "low": 5, "high": 5, "step": 1},
-                    }
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+    _write_optuna_research_config(
+        config_root,
+        param_space=_ppo_train_param_space(
+            learning_rate_high=1e-5,
+            batch_sizes=[32],
+            n_epochs_high=5,
+            n_epochs_step=1,
+        ),
     )
 
     def _fake_training_runner(*, trader_type: str, window_days: int | None = None, trigger_source: str | None = None, extra_metadata: dict[str, Any] | None = None) -> dict[str, Any]:

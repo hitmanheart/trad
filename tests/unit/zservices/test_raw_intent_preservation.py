@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/test_raw_intent_preservation.py
 文件名：test_raw_intent_preservation.py
 文件职责：
-- 保护 fix-downstream-1 的 raw-intent preservation 约束；
+- 保护 downstream / light formal 收口后的 raw-intent preservation 约束；
 - 用高层回归测试钉死 TradingPolicy / PositionSizing / RebalanceScheduler
   不得把 raw 的正式策略表达 silently 重写成另一套"第二策略脑"。
 """

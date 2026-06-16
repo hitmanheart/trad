@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/test_light_formal_boundary_guard.py
 文件名：test_light_formal_boundary_guard.py
-文件职责：保护 fix-downstream-1 的 light formal 边界，防止已退役的账户级策略改写重新回流正式行为。
+文件职责：保护 light formal 收口后的正式边界，防止已退役的账户级策略改写重新回流正式行为。
 """
 
 from __future__ import annotations

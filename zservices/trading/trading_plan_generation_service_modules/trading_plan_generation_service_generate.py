@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 from share.contracts.model_version_contracts import (
@@ -58,7 +59,7 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
-_RISK_MANAGER_SHARED_INSTANCE: Any | None = None
+_RISK_MANAGER_SHARED_INSTANCE: object | None = None
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -66,59 +67,59 @@ if TYPE_CHECKING:  # pragma: no cover
 
 @dataclass(frozen=True)
 class _GenerationRuntimeHelpers:
-    config_cls: Any
-    coordinator_cls: Any
-    apply_inverse_vol_governance_to_signals: Any
-    apply_position_sizing_to_signals: Any
-    attach_contract_validation: Any
-    attach_snapshot_universe_exclusions_to_plan_diagnostics: Any
-    build_executable_orders_from_signals: Any
-    build_executable_orders_summary: Any
-    build_plan_summary: Any
-    build_portfolio_snapshot: Any
-    build_signals_summary: Any
-    build_trade_gate_fact: Any
-    build_trader_evidence_snapshot: Any
-    build_trader_signals_from_stock_selection_snapshot: Any
-    compute_auto_exclusions_for_snapshot: Any
-    compute_effective_generation_config_for_day: Any
-    compute_local_ohlcv_freshness: Any
-    compute_local_volatility_evidence: Any
-    date_minus_days: Any
-    dedup_keep_order: Any
-    derive_market_env_trader_suggestions_from_evidence: Any
-    ensure_dir: Any
-    extract_candidate_symbols_from_stock_selection_snapshot: Any
-    extract_excluded_symbols_from_plan_inputs_payload: Any
-    extract_stock_selection_snapshot_path: Any
-    filter_stock_selection_snapshot_excluding_symbols: Any
-    get_unified_data_manager: Any
-    governed_plan_path_for: Any
-    held_add_experiment_plan_path_for: Any
-    merge_cap_factor: Any
-    plan_path_for: Any
-    risk_thresholds_from_ssot: Any
-    suggest_cap_factor_from_market_env_evidence: Any
-    to_jsonable: Any
-    try_build_trading_plan_generation_config_from_ssot: Any
-    try_get_market_env_evidence: Any
-    try_load_json: Any
-    try_load_local_ohlcv: Any
-    try_load_paper_active_trading_policy_override: Any
+    config_cls: object
+    coordinator_cls: object
+    apply_inverse_vol_governance_to_signals: object
+    apply_position_sizing_to_signals: object
+    attach_contract_validation: object
+    attach_snapshot_universe_exclusions_to_plan_diagnostics: object
+    build_executable_orders_from_signals: object
+    build_executable_orders_summary: object
+    build_plan_summary: object
+    build_portfolio_snapshot: object
+    build_signals_summary: object
+    build_trade_gate_fact: object
+    build_trader_evidence_snapshot: object
+    build_trader_signals_from_stock_selection_snapshot: object
+    compute_auto_exclusions_for_snapshot: object
+    compute_effective_generation_config_for_day: object
+    compute_local_ohlcv_freshness: object
+    compute_local_volatility_evidence: object
+    date_minus_days: object
+    dedup_keep_order: object
+    derive_market_env_trader_suggestions_from_evidence: object
+    ensure_dir: object
+    extract_candidate_symbols_from_stock_selection_snapshot: object
+    extract_excluded_symbols_from_plan_inputs_payload: object
+    extract_stock_selection_snapshot_path: object
+    filter_stock_selection_snapshot_excluding_symbols: object
+    get_unified_data_manager: object
+    governed_plan_path_for: object
+    held_add_experiment_plan_path_for: object
+    merge_cap_factor: object
+    plan_path_for: object
+    risk_thresholds_from_ssot: object
+    suggest_cap_factor_from_market_env_evidence: object
+    to_jsonable: object
+    try_build_trading_plan_generation_config_from_ssot: object
+    try_get_market_env_evidence: object
+    try_load_json: object
+    try_load_local_ohlcv: object
+    try_load_paper_active_trading_policy_override: object
 
 
-def _plan_inputs() -> Any:
+def _plan_inputs() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_generate_plan_inputs"
     )
 
 
-def _plan_inputs_helper(name: str) -> Any:
+def _plan_inputs_helper(name: str) -> object:
     return getattr(_plan_inputs(), str(name))
 
 
-def _effective_limits() -> Any:
+def _effective_limits() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_effective_limits"
@@ -135,14 +136,14 @@ def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> 
     return bool(helper(risk_hard_limits))
 
 
-def _market_env() -> Any:
+def _market_env() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_market_env"
     )
 
 
-def _position_sizing() -> Any:
+def _position_sizing() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
         "trading_plan_generation_service_position_sizing"
@@ -155,9 +156,9 @@ def _utc_now_iso() -> str:
 
 def _get_runtime_trading_plan_generation_config(
     key_path: str,
-    default: Any,
+    default: object,
     cfg: TradingPlanGenerationConfig | None = None,
-) -> Any:
+) -> object:
     # Explicit invocation overrides stay verification-friendly and do not persist SSOT.
     kp = str(key_path or "").strip()
     if kp == "position_sizing.mode_requested":
@@ -1358,7 +1359,7 @@ def _evaluate_market_recovery_evidence(
 def _apply_reentry_governance_to_risk_hard_limits(
     *,
     as_of_date: str,
-    cfg: Any,
+    cfg: object,
     base_risk_hard_limits: dict[str, Any] | None,
     market_env_evidence: dict[str, Any] | None,
     account_config: dict[str, Any] | None,
@@ -1589,7 +1590,7 @@ def _build_plan_metadata(
     as_of_date: str,
     trader_type: str,
     generator_id: str,
-    cfg: Any,
+    cfg: object,
     plan_type: str,
     generated_at: str,
     market_env_metadata: dict[str, Any],
@@ -1616,7 +1617,7 @@ def _build_plan_metadata(
     return out
 
 
-def _resolve_generation_runtime_helpers(runtime: Any) -> _GenerationRuntimeHelpers:
+def _resolve_generation_runtime_helpers(runtime: object) -> _GenerationRuntimeHelpers:
     return _GenerationRuntimeHelpers(
         config_cls=runtime.config_cls,
         coordinator_cls=runtime.coordinator_cls,
@@ -1689,7 +1690,7 @@ def _resolve_plan_generation_targets(trader_types: list[str] | None) -> list[str
     return targets
 
 
-def _get_shared_risk_manager() -> Any:
+def _get_shared_risk_manager() -> object:
     global _RISK_MANAGER_SHARED_INSTANCE
     if _RISK_MANAGER_SHARED_INSTANCE is not None:
         return _RISK_MANAGER_SHARED_INSTANCE
@@ -1701,7 +1702,7 @@ def _get_shared_risk_manager() -> Any:
 
 def _resolve_base_risk_hard_limits(
     *,
-    account_config: Any | None,
+    account_config: object | None,
     portfolio_diag: dict[str, Any],
 ) -> dict[str, Any] | None:
     if not isinstance(account_config, dict):
@@ -1856,7 +1857,7 @@ def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> dict[
 def _apply_trading_policy_to_canonical_default_team_signals(
     *,
     as_of_date: str,
-    cfg_effective: Any,
+    cfg_effective: object,
     signals: dict[str, dict[str, Any]],
     market_env_evidence: dict[str, Any] | None,
     portfolio: dict[str, Any],
@@ -1910,8 +1911,8 @@ def _apply_trading_policy_to_canonical_default_team_signals(
 def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
     *,
     as_of_date: str,
-    cfg: Any,
-    cfg_effective: Any,
+    cfg: object,
+    cfg_effective: object,
     signals: dict[str, dict[str, Any]],
     plan_diagnostics: dict[str, Any] | None,
     get_unified_data_manager: Callable[..., Any],
@@ -2048,7 +2049,7 @@ def _build_canonical_order_builder_plan_inputs(
     trader_types: list[str] | None,
     signals: dict[str, dict[str, Any]],
     account_config: dict[str, Any] | None,
-    cfg_effective: Any,
+    cfg_effective: object,
     risk_hard_limits: dict[str, Any] | None,
     load_json: Callable[..., Any],
 ) -> dict[str, Any] | None:
@@ -2128,11 +2129,11 @@ def _attach_mainline_execution_diagnostics(
 
 def _build_trading_plan_result(
     *,
-    cfg_effective: Any,
+    cfg_effective: object,
     status: str,
     reason: str,
     source: str | None = None,
-    portfolio_total_value: Any | None = None,
+    portfolio_total_value: object | None = None,
 ) -> dict[str, Any]:
     try:
         total_value = (
@@ -2173,7 +2174,7 @@ def generate_trading_plan_for_date(
     *,
     as_of_date: str,
     trader_types: list[str] | None,
-    account_config: Any | None,
+    account_config: object | None,
     output_dir: str,
     plan_inputs: dict[str, Any] | None,
     config: TradingPlanGenerationConfig | None = None,

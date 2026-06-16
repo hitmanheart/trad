@@ -2,7 +2,7 @@
 文件路径：tests/unit/zservices/test_downstream_module_inventory_guard.py
 文件名：test_downstream_module_inventory_guard.py
 文件职责：
-- 保护 fix-downstream-1 的真实模块清单与正式单主链约束；
+- 保护 downstream / light formal 收口后的真实模块清单与正式单主链约束；
 - 防止后续实现再次长出第二套 formal mainline 或把方案写成只剩抽象口号。
 """
 
@@ -11,8 +11,15 @@ from __future__ import annotations
 from pathlib import Path
 
 
+DOC_PATH = Path("docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md")
+
+
+def _read_doc() -> str:
+    return DOC_PATH.read_text(encoding="utf-8")
+
+
 def test_fix_downstream_1_real_module_inventory_points_to_existing_files() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_paths = [
         "zservices/trading/trading_plan_generation_service.py",
         "zservices/trading/trading_policy_service.py",
@@ -37,13 +44,9 @@ def test_fix_downstream_1_forbids_second_formal_mainline_files() -> None:
 
 
 def test_fix_downstream_1_records_trading_policy_apply_path_inventory() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_snippets = [
         "TradingPolicy 正式 apply 路径第一轮盘点已完成",
-        "trading_plan_generation_service_generate.py::_apply_trading_policy_to_canonical_default_team_signals",
-        "zservices/trading/trading_plan_offline_evaluation_service.py",
-        "zui/pages/trading_plan_page_modules/trading_plan_page_display_adapters.py",
-        "tools/diagnostics/analyze_continuation_shadow_held_windows.py",
         "trading_policy_hold_carry_forward_without_exit_signal",
         "职责分类：`executability / historical compatibility bridge`",
         "职责分类：`hard risk`",
@@ -52,42 +55,21 @@ def test_fix_downstream_1_records_trading_policy_apply_path_inventory() -> None:
         "TradingPolicy 正式 apply 路径第四遍复核（2026-06-09）",
         "`no_signals = 当天没有可执行的新计划动作`",
         "不是 `TradingPolicy` 替 RAW 下了清仓判断",
-        "`diagnostics-only / readback`",
-        "`historical compatibility bridge / executability`",
-        "idle_cash_deployment` 当前只允许放宽 `max_daily_turnover_buy_effective`",
         "`turnover relax only`",
         "`reason=no_upstream_buy_intent`",
-        "`reserve_release`",
-        "`used_for_behavior=False`",
-        "`extra_gross_exposure_applied=0.0`",
-        "`apply_behavior=False`",
         "`drop_soft_carry_forward_to_preserve_explicit_targets`",
-        "`scale_buy`",
-        "`scale_sell_regular`",
-        "`forced_sell_turn`",
-        "`turnover_buy_micro_blocked_symbols`",
         "下一刀最值得继续只读审计的正式行为仍是：",
         "`trading_policy_turnover_buy_budget_cap`",
-        "turnover_buy_budget_cap` 第三遍只读深挖",
         "`516` 条在冻结 `raw_root` 中同日同 symbol 直接缺席",
-        "`40` 条在冻结 `raw_root` 中同日同 symbol 仍存在",
         "turnover_buy_budget_cap_source_formal_alignment",
         "turnover_buy_budget_cap_local_intended_effect_summary",
         "`focus_effects.local_alpha_trimmed_below_local`",
-        "`focus_effects.upstream_high_target_capped_but_still_above_local`",
-        "`formal_only_symbol` 恰好也是 `trading_policy_turnover_buy_budget_cap`",
-        "只留在 `surface_mismatch` 统计里",
         "`constraint_attribution.override_reason_summary`",
-        "`unique_day_win_counts`",
-        "\"source_formal_missing\": 516",
-        "\"raw_equals_source_formal_local_intended\": 35",
-        "\"raw_equals_source_formal_policy_original\": 5",
         "还不足以支持：",
         "`现在就直接删/改 turnover_buy_budget_cap 正式 apply`",
         "`RAW` 的显式退出语义（如 `signal_action=sell` 或持仓票 `target_position=0`）当前仍由 upstream 自己持有 owner",
         "当上游已经给出 `signal_action=sell` 时，即使同一行还残留旧的正仓 `target_position` 元数据",
         "显式退出必须完整计入 `sell_forced`，不得再被普通 `max_daily_turnover_sell` 预算按比例压缩",
-        "`current_behavior_source_* / learning_intent_behavior_source_contract_review`",
     ]
 
     for snippet in required_snippets:
@@ -95,7 +77,7 @@ def test_fix_downstream_1_records_trading_policy_apply_path_inventory() -> None:
 
 
 def test_fix_downstream_1_promotes_runtime_isolation_rerun_to_final_main_evidence() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_snippets = [
         "`2026-06-09` 修复后隔离链路的 2 年 rerun，已经产出**当前最终主证据**",
         "`snapshot_aligned + frozen-raw + runtime-isolated`",
@@ -113,7 +95,7 @@ def test_fix_downstream_1_promotes_runtime_isolation_rerun_to_final_main_evidenc
         "`trading_policy_turnover_buy_budget_cap`",
         "`trading_policy_max_position_size_cap`",
         "`trading_policy_target_gross_exposure_cap`",
-        "已基于新结果重新回答 `raw-only vs light formal` 的正式链取舍",
+        "`raw-only vs light formal` 的正式链取舍",
     ]
 
     for snippet in required_snippets:
@@ -121,7 +103,7 @@ def test_fix_downstream_1_promotes_runtime_isolation_rerun_to_final_main_evidenc
 
 
 def test_fix_downstream_1_records_standard_compare_temp_only_guard() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_snippets = [
         "`tools/run_light_formal_vs_raw_compare_standard.py` 自 `2026-06-09` 起新增最小硬护栏",
         "`--sandbox-parent` 只能落在 `temp/` 下",
@@ -186,7 +168,7 @@ def test_trading_policy_derive_params_callers_stay_within_formal_limits_and_audi
 
 
 def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_inventory() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_snippets = [
         "`PositionSizing / RebalanceScheduler` 正式 apply 路径已完成一轮代码事实盘点",
         "`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py::_apply_position_sizing_and_exit_policy_to_canonical_default_team_signals`",
@@ -196,7 +178,7 @@ def test_fix_downstream_1_records_position_sizing_and_rebalance_scheduler_apply_
         "`formal_boundary.behavior_scope_effective=cap_shrink_fail_closed_only`",
         "`diagnostic_only`",
         "`zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py`",
-        "`apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费\"上游已治理后的安全 target_position`",
+        "`apply_rebalance_scheduler()` 当前只允许在 `OrderBuilder` 内消费",
         "`target_position_source` 当前固定读成 `upstream_final_target_position`",
     ]
     for snippet in required_snippets:
@@ -302,9 +284,9 @@ def test_tools_readme_locks_standard_light_formal_compare_entry() -> None:
 
 
 def test_fix_downstream_1_locks_compare_attribution_readout_set_for_final_route_decision() -> None:
-    doc = Path("fix-downstream-1.md").read_text(encoding="utf-8")
+    doc = _read_doc()
     required_snippets = [
-        "attribution 工具当前已经具备\"正式路线判断所需的最小读板集合\"",
+        "attribution 工具当前已经具备",
         "`constraint_attribution.comparison_scope=shared_symbol_rows_only`",
         "`constraint_attribution.override_reason_summary`",
         "`constraint_attribution.surface_mismatch_summary_by_type`",

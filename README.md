@@ -2,6 +2,7 @@
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
+  - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）
   - 当前主线实施入口：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 模型治理入口：`docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`

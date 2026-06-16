@@ -4,7 +4,7 @@ import csv
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 
@@ -56,7 +56,84 @@ STOCK_SELECTION_TASK_EXCEPTIONS = (
 )
 
 
-def _persist_stock_selection_snapshot(scheduler: Any, **kwargs: Any) -> dict[str, str]:
+class _LoggerLike(Protocol):
+    def info(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> object: ...
+
+
+class _SchedulerConfigLike(Protocol):
+    history_dir: str
+
+
+class _SchedulerLike(Protocol):
+    logger: _LoggerLike
+    config: _SchedulerConfigLike
+
+    def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]: ...
+
+
+class _MarketDataManagerLike(Protocol):
+    def load_equity_market_data(
+        self,
+        *,
+        as_of_date: str,
+        universe: list[str] | None = None,
+    ) -> object: ...
+
+
+class _SelectionResultLike(Protocol):
+    selected_symbols: object
+    scores: object
+    trace_id: object
+    diagnostics: object
+
+
+class _SelectorLike(Protocol):
+    def get_performance_report(self) -> dict[str, Any]: ...
+
+
+class _WriteCandidateGenerationSnapshotFn(Protocol):
+    def __call__(self, payload: object, output_path: str) -> object: ...
+
+
+class _GenerateCandidatesByTraderFn(Protocol):
+    def __call__(self, request: object, *, stock_pool: object, config: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class _CandidateGenerationConfigRegistryLike(Protocol):
+    def ensure_bootstrap_defaults(self, *, env_tag: str) -> object: ...
+
+
+class _GetCandidateGenerationConfigRegistryFn(Protocol):
+    def __call__(self, *, bootstrap: bool) -> _CandidateGenerationConfigRegistryLike: ...
+
+
+class _LoadEffectiveCandidateGenerationConfigFn(Protocol):
+    def __call__(self, config: dict[str, Any], *, env_tag: str) -> tuple[dict[str, Any], object]: ...
+
+
+class _BuildStockSelectionRequestFn(Protocol):
+    def __call__(
+        self,
+        *,
+        trader_type: str,
+        as_of_date: str,
+        risk_profile: str,
+        market_context: object,
+        symbol_config: object,
+        universe: list[str],
+        trace_id: str,
+    ) -> object: ...
+
+
+class _RunStockSelectionFn(Protocol):
+    def __call__(self, selector: object, request: object, market_data: object) -> _SelectionResultLike: ...
+
+
+def _persist_stock_selection_snapshot(scheduler: _SchedulerLike, **kwargs: object) -> dict[str, str]:
     persist = getattr(scheduler, "persist_stock_selection_snapshot", None)
     if callable(persist):
         return persist(**kwargs)
@@ -73,7 +150,7 @@ def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
     return normalized, primary
 
 
-def _score_return_blend_safe_float(value: Any) -> float | None:
+def _score_return_blend_safe_float(value: object) -> float | None:
     try:
         result = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -81,7 +158,7 @@ def _score_return_blend_safe_float(value: Any) -> float | None:
     return result if math.isfinite(result) else None
 
 
-def _score_return_blend_normalize_yyyymmdd(value: Any) -> str:
+def _score_return_blend_normalize_yyyymmdd(value: object) -> str:
     return str(value or "").strip().replace("-", "")[:8]
 
 
@@ -398,7 +475,7 @@ def _handle_stock_selection_snapshot_persist_error(
     *,
     task: DataUpdateTask,
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
     exc: BaseException,
 ) -> None:
     if _is_score_return_blend_fail_fast_error(exc):
@@ -457,9 +534,9 @@ def _resolve_effective_as_of_date_for_local_market_data(
     *,
     requested_as_of_date: str,
     universe_sample: list[str],
-    data_manager: Any,
+    data_manager: _MarketDataManagerLike,
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve an effective as_of_date that actually exists in local SSOT.
 
@@ -523,7 +600,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
         else:
             diagnostics["daily_basic_dir_missing"] = True
 
-    def _market_data_non_empty(market_data: Any) -> bool:
+    def _market_data_non_empty(market_data: object) -> bool:
         try:
             import pandas as pd  # local import to avoid module import side-effects
         except STOCK_SELECTION_PANDAS_IMPORT_EXCEPTIONS:
@@ -605,7 +682,7 @@ def _build_market_data_universe(
 
 def _resolve_top_k(
     trader_type: str,
-    max_by_trader: Any,
+    max_by_trader: object,
     default_top_k: int,
 ) -> int:
     top_k = default_top_k
@@ -749,8 +826,8 @@ def _persist_candidate_generation_snapshots(
     runtime_dir: Path,
     as_of_date: str,
     version_id: str | None,
-    candidate_generation_result: Any,
-    write_candidate_generation_snapshot: Any,
+    candidate_generation_result: object,
+    write_candidate_generation_snapshot: _WriteCandidateGenerationSnapshotFn,
     write_root_latest: bool = True,
     history_suffix: str | None = None,
 ) -> None:
@@ -781,8 +858,8 @@ def _persist_candidate_generation_shadow_snapshots(
     runtime_dir: Path,
     as_of_date: str,
     version_id: str,
-    challenger_result: Any,
-    write_candidate_generation_snapshot: Any,
+    challenger_result: object,
+    write_candidate_generation_snapshot: _WriteCandidateGenerationSnapshotFn,
 ) -> None:
     shadow_dir = runtime_dir / "candidate_shadow"
     shadow_dir.mkdir(parents=True, exist_ok=True)
@@ -799,17 +876,17 @@ def _persist_candidate_generation_shadow_snapshots(
 
 def _try_run_candidate_generation(
     *,
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     task: DataUpdateTask,
     trace_id: str,
-    logger: Any,
+    logger: _LoggerLike,
     as_of_date: str,
     universe: list[str],
     normalized_trader_types: list[str],
-    generate_candidates_by_trader: Any,
-    write_candidate_generation_snapshot: Any,
-    get_candidate_generation_config_registry: Any,
-    load_effective_candidate_generation_config: Any,
+    generate_candidates_by_trader: _GenerateCandidatesByTraderFn,
+    write_candidate_generation_snapshot: _WriteCandidateGenerationSnapshotFn,
+    get_candidate_generation_config_registry: _GetCandidateGenerationConfigRegistryFn,
+    load_effective_candidate_generation_config: _LoadEffectiveCandidateGenerationConfigFn,
 ) -> CandidateGenerationOutputs:
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
@@ -960,14 +1037,14 @@ def _run_selection_for_traders(
     universe_source: str,
     candidate_universe_by_trader: dict[str, list[str]] | None,
     challenger_candidate_universe_by_trader: dict[str, list[str]] | None,
-    selector: Any,
-    build_stock_selection_request: Any,
-    run_stock_selection: Any,
+    selector: _SelectorLike,
+    build_stock_selection_request: _BuildStockSelectionRequestFn,
+    run_stock_selection: _RunStockSelectionFn,
     as_of_date: str,
     risk_profile: str,
     trace_id: str,
-    market_data: Any,
-    max_by_trader: Any,
+    market_data: object,
+    max_by_trader: object,
     default_top_k: int,
     tradable_symbols: set[str] | None = None,
     execution_short_history_calendar_lookback_days: int | None = None,
@@ -1361,7 +1438,7 @@ def _run_selection_for_traders(
 
 
 def _persist_stock_selection_snapshots(
-    scheduler: Any,
+    scheduler: _SchedulerLike,
     *,
     task: DataUpdateTask,
     trace_id: str,
@@ -1369,7 +1446,7 @@ def _persist_stock_selection_snapshots(
     universe_source: str,
     candidate_generation_version_id: str | None,
     selector_version_id: str | None,
-    selector: Any,
+    selector: _SelectorLike,
     by_trader: dict[str, Any],
     shadow_by_trader: dict[str, Any],
     challenger_candidate_generation_version_id: str | None,

@@ -93,6 +93,85 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _ppo_train_param_space(
+    *,
+    learning_rate_low: float = 1e-5,
+    learning_rate_high: float = 1e-4,
+    learning_rate_log: bool = True,
+    batch_sizes: list[int] | None = None,
+    n_epochs_low: int = 5,
+    n_epochs_high: int = 10,
+    n_epochs_step: int = 5,
+) -> dict[str, Any]:
+    """生成测试常用的 ppo_train_config 参数空间。"""
+    return {
+        "ppo_train_config": {
+            "learning_rate": {
+                "type": "float",
+                "low": learning_rate_low,
+                "high": learning_rate_high,
+                "log": learning_rate_log,
+            },
+            "batch_size": {
+                "type": "categorical",
+                "values": list(batch_sizes or [32, 64]),
+            },
+            "n_epochs": {
+                "type": "int",
+                "low": n_epochs_low,
+                "high": n_epochs_high,
+                "step": n_epochs_step,
+            },
+        }
+    }
+
+
+def _write_optuna_research_config(
+    config_root: Path,
+    *,
+    param_space: dict[str, Any],
+    hpo_settings: dict[str, Any] | None = None,
+    section_targets: dict[str, Any] | None = None,
+) -> Path:
+    """写入测试用 Optuna research 配置。"""
+    payload: dict[str, Any] = {
+        "hpo_settings": dict(hpo_settings or {"direction": "maximize"}),
+        "param_space": dict(param_space),
+    }
+    if isinstance(section_targets, dict) and section_targets:
+        payload["section_targets"] = dict(section_targets)
+    path = config_root / "optuna_research_config.json"
+    _write_json(path, payload)
+    return path
+
+
+def _write_training_schedule_config(config_root: Path, payload: dict[str, Any]) -> Path:
+    """写入测试用 training schedule。"""
+    path = config_root / "training_schedule.json"
+    _write_json(path, payload)
+    return path
+
+
+def _formal_training_schedule_entry(
+    *,
+    action_space_family: str = "continuous_target_position",
+    observation_schema_version: str = "formal_obs_v1",
+    env_family: str = "seat_portfolio_v1",
+    reward_mode: str = "log_return_net_fee",
+    extra_fields: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """生成测试常用的正式 training schedule 条目。"""
+    payload: dict[str, Any] = {
+        "action_space_family": action_space_family,
+        "observation_schema_version": observation_schema_version,
+        "env_family": env_family,
+        "reward_mode": reward_mode,
+    }
+    if isinstance(extra_fields, dict) and extra_fields:
+        payload.update(extra_fields)
+    return payload
+
+
 def _write_training_run_artifacts(
     trial_runtime_root: Path,
     run_id: str,

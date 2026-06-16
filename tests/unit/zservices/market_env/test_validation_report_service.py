@@ -48,6 +48,40 @@ from tests.unit.zservices.market_env.validation_report_test_helpers import (
 )
 
 
+def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
+    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+
+
+def _build_low_volatility_shadow_candidate_daily_review() -> dict[str, object]:
+    import zservices.market_env.validation_report_service as svc
+
+    return svc._build_low_volatility_shadow_candidate_daily_rows_review(
+        frames_by_symbol={"000300.SH": _build_low_volatility_shadow_candidate_daily_rows_frame()},
+        report=_build_low_volatility_shadow_candidate_daily_rows_report(),
+        config=svc.ValidationConfig(
+            trend_short_ma=2,
+            trend_mid_ma=3,
+            trend_long_ma=4,
+            trend_slope_days=2,
+            volatility_window=2,
+            volatility_rank_window=4,
+            volatility_rank_min_periods=2,
+        ),
+    )
+
+
+def _build_low_volatility_shadow_candidate_history_review() -> dict[str, object]:
+    import zservices.market_env.validation_report_service as svc
+
+    return svc._build_low_volatility_shadow_candidate_history_validation_review(
+        {
+            "candidate_label_version": "market_env_low_volatility_rebuild_candidate_v1_readonly",
+            "confidence_calibration_version": "market_env_confidence_calibration_candidate_v1_readonly",
+            "rows": _build_low_volatility_shadow_candidate_history_rows(),
+        }
+    )
+
+
 def test_load_facts_frame_uses_probability_top1_label_without_text_label(tmp_path: Path) -> None:
     import zservices.market_env.validation_report_service as svc
 
@@ -509,8 +543,8 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         assert "uncertainty_reason_breakdown" in (
             future_use_boundary.get("bounded_responsibility_transfer_candidate") or []
         )
-        assert "team_gate_or_position_sizing_signal" in (axis_driver.get("must_not_read_as") or [])
-        assert "team_gate_or_position_sizing_signal" in (window.get("must_not_read_as") or [])
+        _assert_no_team_gate_or_position_signal(axis_driver)
+        _assert_no_team_gate_or_position_signal(window)
     multi_window_axis = (state_axis_review.get("historical_window_stability") or {}).get(
         "multi_window_axis_driver_summary"
     ) or {}
@@ -526,7 +560,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     if multi_window_axis.get("semantic_mismatch_pair_summary"):
         pair = (multi_window_axis.get("semantic_mismatch_pair_summary") or [])[0]
         assert {"predicted", "proxy", "total_count", "window_count", "lookback_trade_days"}.issubset(pair)
-    assert "team_gate_or_position_sizing_signal" in (multi_window_axis.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(multi_window_axis)
     mismatch_fact_profile = (state_axis_review.get("historical_window_stability") or {}).get(
         "semantic_mismatch_fact_profile"
     ) or {}
@@ -553,7 +587,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
             "short_run_context_rate",
             "neutral_boundary_fact_classification",
         }.issubset(profile_pair)
-    assert "team_gate_or_position_sizing_signal" in (mismatch_fact_profile.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(mismatch_fact_profile)
     label_review = report_300.get("label_quality_candidate_review") or {}
     assert label_review.get("status") == "candidate_observing"
     assert label_review.get("apply_path") == "readonly_or_zero_behavior"
@@ -739,7 +773,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         assert "probability_top1_label" in first_axis
         assert "market_environment" not in first_axis
     assert "sector_breadth_crosscheck" in framework
-    assert "team_gate_or_position_sizing_signal" in (framework.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(framework)
     consensus = out.get("multi_index_axis_consensus_review") or {}
     assert consensus.get("apply_path") == "readonly_or_zero_behavior"
     assert consensus.get("facts_only") is True
@@ -777,16 +811,14 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     if consensus.get("semantic_mismatch_pair_consensus"):
         pair = (consensus.get("semantic_mismatch_pair_consensus") or [])[0]
         assert {"predicted", "proxy", "total_count", "index_count", "index_symbols"}.issubset(pair)
-    assert "team_gate_or_position_sizing_signal" in (consensus.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(consensus)
     confidence_consensus = out.get("confidence_system_review") or {}
     assert confidence_consensus.get("apply_path") == "readonly_or_zero_behavior"
     assert confidence_consensus.get("facts_only") is True
     assert confidence_consensus.get("index_count") == 2
     assert isinstance(confidence_consensus.get("by_index"), list)
     assert isinstance(confidence_consensus.get("driver_counts"), dict)
-    assert "team_gate_or_position_sizing_signal" in (
-        confidence_consensus.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(confidence_consensus)
     weak_consensus = out.get("weak_supervision_label_candidate_review") or {}
     assert weak_consensus.get("review_version") == "market_env_weak_supervision_multi_index_review_v1"
     assert weak_consensus.get("apply_path") == "readonly_or_zero_behavior"
@@ -862,7 +894,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     }
     assert isinstance(axis_priority.get("priority_order"), list)
     assert axis_priority.get("recommended_next_axis") in axis_ids
-    assert "team_gate_or_position_sizing_signal" in (axis_priority.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(axis_priority)
     location_review = out.get("location_axis_standalone_validation_review") or {}
     assert location_review.get("review_version") == "location_axis_standalone_validation_review_v1"
     assert location_review.get("apply_path") == "readonly_or_zero_behavior"
@@ -880,9 +912,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(stability_read.get("cross_index_rows"), list)
     assert isinstance(stability_read.get("calendar_year_rows"), list)
     assert "rl_observation_change" in (location_review.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        location_review.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(location_review)
     trend_transition = out.get("market_env_trend_transition_mainline_review") or {}
     assert (
         trend_transition.get("review_version")
@@ -902,9 +932,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert readiness.get("ready_for_rl_observation") is False
     assert readiness.get("ready_for_trading_or_position_signal") is False
     assert "rl_observation_change" in (trend_transition.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        trend_transition.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(trend_transition)
     trend_mismatch = out.get("trend_axis_semantic_mismatch_window_review") or {}
     assert trend_mismatch.get("review_version") == "trend_axis_semantic_mismatch_window_review_v1"
     assert trend_mismatch.get("apply_path") == "readonly_or_zero_behavior"
@@ -920,9 +948,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert isinstance(trend_mismatch.get("top_mismatch_pairs"), list)
     assert isinstance(trend_mismatch.get("by_index"), list)
     assert "rl_observation_change" in (trend_mismatch.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        trend_mismatch.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(trend_mismatch)
     trend_sample = out.get("trend_axis_top_mismatch_window_sample_review") or {}
     assert (
         trend_sample.get("review_version")
@@ -943,9 +969,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         assert "probability_top1_label" in sample_row
         assert "market_environment" not in sample_row
     assert "rl_observation_change" in (trend_sample.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        trend_sample.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(trend_sample)
     semantic_boundary = (
         out.get("probability_top1_label_semantic_boundary_candidate_review") or {}
     )
@@ -973,9 +997,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
         semantic_boundary.get("must_not_read_as") or []
     )
     assert "rl_observation_change" in (semantic_boundary.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        semantic_boundary.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(semantic_boundary)
     transition_profile = out.get("transition_axis_miss_false_positive_profile_review") or {}
     assert (
         transition_profile.get("review_version")
@@ -1026,9 +1048,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert "market_environment_distribution_compatibility_alias_of" not in transition_fp_summary
     assert isinstance(transition_profile.get("by_index"), list)
     assert "rl_observation_change" in (transition_profile.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        transition_profile.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(transition_profile)
     observation_spec = out.get("axis_observation_candidate_spec_review") or {}
     assert observation_spec.get("review_version") == "axis_observation_candidate_spec_review_v1"
     assert observation_spec.get("apply_path") == "readonly_or_zero_behavior"
@@ -1043,9 +1063,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
     assert readiness.get("ready_for_training_schedule_change") is False
     assert "rl_observation_space_change" in (observation_spec.get("must_not_read_as") or [])
     assert "rl_feature_names_change" in (observation_spec.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (
-        observation_spec.get("must_not_read_as") or []
-    )
+    _assert_no_team_gate_or_position_signal(observation_spec)
     location_precheck = out.get("location_axis_rl_observation_contract_precheck_review") or {}
     assert (
         location_precheck.get("review_version")
@@ -2890,24 +2908,7 @@ def test_generate_market_env_validation_report_writes_artifacts_and_summary(tmp_
 
 
 def test_low_volatility_shadow_candidate_daily_rows_classifies_three_readonly_labels() -> None:
-    import zservices.market_env.validation_report_service as svc
-
-    frame = _build_low_volatility_shadow_candidate_daily_rows_frame()
-    report = _build_low_volatility_shadow_candidate_daily_rows_report()
-
-    review = svc._build_low_volatility_shadow_candidate_daily_rows_review(
-        frames_by_symbol={"000300.SH": frame},
-        report=report,
-        config=svc.ValidationConfig(
-            trend_short_ma=2,
-            trend_mid_ma=3,
-            trend_long_ma=4,
-            trend_slope_days=2,
-            volatility_window=2,
-            volatility_rank_window=4,
-            volatility_rank_min_periods=2,
-        ),
-    )
+    review = _build_low_volatility_shadow_candidate_daily_review()
 
     assert review.get("review_version") == "low_volatility_shadow_candidate_daily_rows_review_v1"
     assert review.get("formal_latest_written") is False
@@ -2926,17 +2927,7 @@ def test_low_volatility_shadow_candidate_daily_rows_classifies_three_readonly_la
 
 
 def test_low_volatility_shadow_candidate_history_validation_summarizes_windows() -> None:
-    import zservices.market_env.validation_report_service as svc
-
-    rows = _build_low_volatility_shadow_candidate_history_rows()
-
-    review = svc._build_low_volatility_shadow_candidate_history_validation_review(
-        {
-            "candidate_label_version": "market_env_low_volatility_rebuild_candidate_v1_readonly",
-            "confidence_calibration_version": "market_env_confidence_calibration_candidate_v1_readonly",
-            "rows": rows,
-        }
-    )
+    review = _build_low_volatility_shadow_candidate_history_review()
 
     assert (
         review.get("review_version")
@@ -3436,7 +3427,7 @@ def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_ri
     assert abs(float(delta.get("downtrend_minus_neutral_future_20d_return_mean_delta")) + 0.07) < 1e-9
     assert abs(float(delta.get("downtrend_minus_neutral_future_20d_max_drawdown_mean_delta")) + 0.05) < 1e-9
     assert review.get("classification_uses_future_data") is False
-    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(review)
 
 
 def test_location_axis_standalone_validation_summarizes_position_buckets() -> None:
@@ -3490,7 +3481,7 @@ def test_location_axis_stability_read_requires_cross_index_and_year_support() ->
     assert stability.get("stable_across_year") is False
     assert "calendar_year_stability_not_proven" in (stability.get("blocker_reasons") or [])
     assert review.get("ready_for_formal_promotion") is False
-    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(review)
 
 
 def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None:
@@ -3531,7 +3522,7 @@ def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None
     assert contract.get("observation_space_shape_delta") == "not_applied"
     assert contract.get("latest_history_manifest_delta") == "not_applied"
     assert "rl_observation_space_change" in (review.get("must_not_read_as") or [])
-    assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
+    _assert_no_team_gate_or_position_signal(review)
 
 
 def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Path) -> None:
