@@ -209,7 +209,7 @@
   - 交易日：默认只拉"今天"；若上一交易日出现任一 `DAILY_UPDATE_DATA_TYPES` 下载失败，则在拉取今天前先对上一交易日执行一次 `force=True` 重拉（补 1 日洞）。
   - 交易日（兜底）：若连续 2 个上一交易日都"不完整"（缺记录或任一类型失败），则自动触发一次 `weekly_redownload` 语义（无 cron）：对最近 5 个交易日执行 `force=True` 覆盖式回填；完成后再拉取今天。
   - 交易日（增强项，不阻断主链）：`margin_detail` 个股级别快照存在"下一交易日早盘后才稳定可得"的上游发布时间特性；若 `margin` 在当晚 `daily_workflow` 中出现"空返回/空表"，scheduler 只把它记为非阻断缺口，并自动把首次补拉推迟到下一交易日 `08:45` 之后；若首次补拉仍空，再在同一早盘追加一次 `+1h` follow-up。人话：不再在同日晚间反复重试一个业务上大概率还没发布的数据，但早盘可得后仍会自动补一次。
-  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若主任务仍超时，继续 fail-closed，不放行下游计划链。
+  - 交易日（执行保护）：`daily_workflow.data_collection` 当前对 `stock_price` 允许单任务 `40` 分钟超时窗；阻断下游的核心完成口径固定为"当日正式日更、必要补缺、`stock_behavior` 刷新"已成功。`trad_data snapshot` 同步与 `trad_data_asset_index` 刷新只作为 post-success best-effort 收尾：必须继续写 metadata/任务历史，失败要显式留痕，但不得因为这两步拖慢或误伤当晚 `stock_selection -> trader_plan_export` 主链。`cyq_perf` 的当日增量正式口径为 `trade_date` 批量下载后再派生回 symbol store，只保留"新进基础股票池标的补历史"走逐票长尾；若核心阻断项本身仍超时或失败，继续 fail-closed，不放行下游计划链。
   - 容器约束（强约束）：正式写盘型数据下载只能由 `scheduler` 消费；`scheduler_iofast` 只读快照跑长任务，不能承担正式下载写盘。若误跑到只读容器，系统必须 fail-fast。
   - 非交易日（周末/节假日）：直接 `skipped`（不计失败），避免噪声失败污染状态面板。
   - 股性派生层（`stock_behavior`）语义（发布级，确定性）
@@ -219,6 +219,10 @@
     - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
     - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发 `lgbm_weekly_training`
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
+- 正式账户快照（`paper_trading_last.json -> account_snapshot_last.json -> seat_ledger_last.json`）语义补充
+  - `TRADER_PLAN_EXPORT` 读取 `account_config` 时，优先消费目标日同日账户快照；若同日快照尚未形成，只允许在"最近正式账户快照之后到目标日之间没有新的正式账户事件"前提下，沿用最近一份正式账户快照到目标日，并显式留下 `carry_forward_from_latest_account_snapshot` 留痕。
+  - 禁止因为同日快照缺失就静默回退默认资金值；也禁止把 `account_epoch` 的首日 seed 无限期沿用到后续日期。
+  - 人话：如果这几天账户根本没发生新成交/出入金，正式计划可以继续用最近那份正式账户事实；但不能凭空造一份新钱包，更不能一直拿 reset 种子冒充真实账户。
 - canonical 入口（以代码事实为准）
   - 交易计划生成：`zservices/trading/trading_plan_generation_service.py`
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`（执行语义：`backtest/engine/real_daily_backtest.py`，T+1 open 强防 lookahead）
@@ -907,6 +911,7 @@
     - 交易计划：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_*.json`
     - D1/D2 护栏：`runtime_data/d1d2_evidence_chain_last.json`
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
+    - 页面/人工读板口径补充：`reports/trader_plans/{YYYY-MM-DD}/trading_plan_default.json` 只回答“当前正式计划文件是否存在”；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式计划文件已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
     - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
     - TradeGate 对照（sat 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）

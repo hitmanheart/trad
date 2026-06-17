@@ -182,7 +182,7 @@
     - 只有没有这类证据时，才应继续看到：`low_conviction_or_no_valid_order`
   - 看计划证据
     - `reports/trader_plans/<as_of_date>/trading_plan_default.json`
-    - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.team_seat_budget_feedback_by_trader`
+    - 重点看：`diagnostics.risk_hard_limits`、`trader_evidence.seat_state_snapshot_summary_by_trader`
   - 不得把"正确的风控停手"误说成"模型没用"。
 
 - 观察点 5：seat 现金视图兜底只在缺位时生效

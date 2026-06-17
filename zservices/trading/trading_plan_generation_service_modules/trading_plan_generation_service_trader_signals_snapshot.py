@@ -426,6 +426,19 @@ def _summarize_registry_write_gate(
             summary_line = f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
         elif str(reason or "") == "compare_summary_not_ready":
             summary_line = f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        elif str(reason or "") == "compare_baseline_as_of_date_missing":
+            current_as_of_date = _try_str_or_none(gate.get("current_as_of_date"))
+            summary_line = (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口日期缺失"
+                f"｜current={current_as_of_date or 'unknown'}"
+            )
+        elif str(reason or "") == "compare_baseline_as_of_date_mismatch":
+            baseline_as_of_date = _try_str_or_none(gate.get("compare_baseline_as_of_date"))
+            current_as_of_date = _try_str_or_none(gate.get("current_as_of_date"))
+            summary_line = (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口不是当前交易日"
+                f"｜baseline={baseline_as_of_date or 'unknown'}｜current={current_as_of_date or 'unknown'}"
+            )
         else:
             summary_line = f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
     elif str(reason or "") == "challenger_compare_summary_not_ready":

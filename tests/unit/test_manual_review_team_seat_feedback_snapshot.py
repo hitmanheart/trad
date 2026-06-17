@@ -26,6 +26,14 @@ def test_manual_review_optional_snapshots_include_team_seat_feedback(
         "generated_at": "2026-03-08T15:00:00Z",
         "window_end": "2026-03-07",
         "inputs": {
+            "trader_evidence_window_end": {
+                "default": {
+                    "seat_state_snapshot_summary_by_trader": {
+                        "trend": {"status": "limited"},
+                        "explorer": {"status": "frozen"},
+                    }
+                }
+            },
             "plan_diagnostics_window_end": {
                 "by_trader": {
                     "default": {
@@ -50,10 +58,6 @@ def test_manual_review_optional_snapshots_include_team_seat_feedback(
                                         }
                                     }
                                 }
-                            },
-                            "per_trader_team_seat_feedback_summary": {
-                                "trend": {"status": "limited"},
-                                "explorer": {"status": "frozen"},
                             },
                         }
                     }
@@ -87,6 +91,11 @@ def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline
         "generated_at": "2026-03-08T15:00:00Z",
         "window_end": "2026-03-07",
         "inputs": {
+            "trader_evidence_window_end": {
+                "default": {
+                    "seat_state_snapshot_summary_by_trader": {}
+                }
+            },
             "plan_diagnostics_window_end": {
                 "by_trader": {
                     "default": {
@@ -113,7 +122,6 @@ def test_manual_review_optional_snapshots_prefers_phase25_decision_over_headline
                                     }
                                 }
                             },
-                            "per_trader_team_seat_feedback_summary": {},
                         }
                     }
                 }

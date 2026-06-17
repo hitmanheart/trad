@@ -70,7 +70,7 @@ class SignalConverter:
 
     # -------------------- 回退适配方法 --------------------
 
-    def _get_current_position(self, portfolio: Any, symbol: str) -> int:
+    def _get_current_position(self, portfolio: object, symbol: str) -> int:
         """获取当前持仓数量, 适配多种组合接口:
         - get_total_position(symbol)
         - get_position(symbol)
@@ -101,7 +101,7 @@ class SignalConverter:
             return 0
         return 0
 
-    def _get_available_cash(self, portfolio: Any) -> float:
+    def _get_available_cash(self, portfolio: object) -> float:
         """获取可用现金, 适配多种 portfolio 实现."""
         # 优先使用方法
         if hasattr(portfolio, "get_available_cash"):
@@ -128,7 +128,7 @@ class SignalConverter:
 
     def _get_decision_value(
         self,
-        portfolio: Any,
+        portfolio: object,
         latest_market_data: dict[str, dict[str, Any]],
     ) -> float:
         """获取用于按权重分配的决策价值:

@@ -744,12 +744,12 @@ def _build_hypotheses(
     trade_gate_reason = str(trade_gate.get("reason") or "").strip()
     if trade_gate_reason and ("risk_hard_limits" in trade_gate_reason or "risk_block" in trade_gate_reason):
         risk_block_evidence.append(f"trade_gate.reason={trade_gate_reason}")
-    budget_feedback = (
-        trader_evidence.get("team_seat_budget_feedback_by_trader")
-        if isinstance(trader_evidence.get("team_seat_budget_feedback_by_trader"), dict)
+    seat_state_by_trader = (
+        trader_evidence.get("seat_state_snapshot_summary_by_trader")
+        if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
         else {}
     )
-    for seat_id, feedback_row in budget_feedback.items():
+    for seat_id, feedback_row in seat_state_by_trader.items():
         if not isinstance(feedback_row, dict):
             continue
         constraints = [str(x) for x in list(feedback_row.get("constraints_applied") or []) if str(x)]
@@ -758,7 +758,7 @@ def _build_hypotheses(
         ).strip().lower()
         if "global_risk_blocked" in constraints or (evidence_status and evidence_status != "ok"):
             risk_block_evidence.append(
-                f"team_seat_budget_feedback_by_trader.{seat_id}=constraints:{','.join(constraints) or 'none'}|risk_hard_limits_status:{evidence_status or 'missing'}"
+                f"seat_state_snapshot_summary_by_trader.{seat_id}=constraints:{','.join(constraints) or 'none'}|risk_hard_limits_status:{evidence_status or 'missing'}"
             )
     if orders_count == 0 and risk_block_evidence:
         hypotheses.append(

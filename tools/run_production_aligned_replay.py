@@ -90,6 +90,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="研究态 TradingPolicy override JSON；仅允许配合非 official runtime_channel 使用",
     )
     parser.add_argument(
+        "--current-incumbents-snapshot-override-path",
+        default="",
+        help="研究态 current incumbents snapshot override JSON；仅允许配合非 official runtime_channel 使用",
+    )
+    parser.add_argument(
+        "--trader-rl-serving-registry-override-path",
+        default="",
+        help="研究态 RL serving registry override JSON；仅允许配合非 official runtime_channel 使用",
+    )
+    parser.add_argument(
         "--alignment-mode",
         default="formal-current",
         choices=["formal-current", "historical-baseline", "research-compare"],
@@ -133,6 +143,12 @@ def main() -> int:
         request_source=str(args.request_source),
         runtime_channel=str(args.runtime_channel),
         trading_policy_override_path=str(args.trading_policy_override_path or ""),
+        current_incumbents_snapshot_override_path=str(
+            args.current_incumbents_snapshot_override_path or ""
+        ),
+        trader_rl_serving_registry_override_path=str(
+            args.trader_rl_serving_registry_override_path or ""
+        ),
         alignment_mode=str(args.alignment_mode),
         readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
         trace_id=str(args.trace_id),

@@ -2422,12 +2422,18 @@ def _build_repeat_result_entry(
     }
 
 
-def _write_batch_results(*, results: dict[str, Any], out_path: Path) -> None:
-    # Stable "last" pointer for handoff (NOTE: regression mode will overwrite it twice).
+def _write_batch_results(
+    *,
+    results: dict[str, Any],
+    out_path: Path,
+    publish_last: bool = True,
+) -> None:
+    # Stable "last" pointer for handoff. Hidden inner-child runs keep their own batch artifact
+    # but must not clobber the outer manual/formal batch "last" view.
     _write_json_atomic_and_last(
         path=out_path,
         payload=results,
-        last_path=_RL_TRAINING_BATCH_LAST_PATH,
+        last_path=(_RL_TRAINING_BATCH_LAST_PATH if bool(publish_last) else None),
     )
 
 
@@ -4516,7 +4522,11 @@ def main() -> int:
                 )
 
             def _write_results() -> None:
-                _write_batch_results(results=results, out_path=out_path)
+                _write_batch_results(
+                    results=results,
+                    out_path=out_path,
+                    publish_last=not bool(args.inner_child_run),
+                )
 
             _write_results()
             _publish_active_training_task(

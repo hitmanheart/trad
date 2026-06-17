@@ -124,7 +124,10 @@ def _emit_registry_write_gate_audit(
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> None:
     gate = registry_write_gate if isinstance(registry_write_gate, dict) else {}
-    if str(gate.get("reason") or "") != "compare_summary_not_ready":
+    if str(gate.get("reason") or "") not in {
+        "compare_summary_not_ready",
+        "compare_baseline_as_of_date_mismatch",
+    }:
         return
     promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
     challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
@@ -197,6 +200,7 @@ def _publish_completed_incumbent_and_serving_snapshots(
     registry_write_gate = evaluate_registry_write_gate_fn(
         promotion_decision=dict(promotion_decision),
         challenger_summary=dict(challenger_compare_summary),
+        runtime_metadata=dict(runtime_metadata),
     )
     manifest.metadata["registry_write_gate"] = dict(registry_write_gate)
     runtime_metadata["registry_write_gate"] = dict(registry_write_gate)

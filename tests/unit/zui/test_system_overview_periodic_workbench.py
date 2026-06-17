@@ -599,6 +599,42 @@ def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governanc
     assert "recommendation=keep_shadow_only" in trade_gate_row["last_result_summary"]
 
 
+def test_build_periodic_non_training_workbench_rows_marks_recovered_trader_plan_export(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        page,
+        "_build_formal_plan_status_for_as_of_date",
+        lambda **kwargs: {
+            "today_formal_plan_status_kind": "recovered_after_failed_daily_workflow",
+            "current_formal_exists": True,
+        },
+    )
+    rows = page._build_periodic_non_training_workbench_rows(
+        schedule={"daily_workflow": "30 17 * * mon-fri"},
+        history_entries=[
+            {
+                "task_type": "trader_plan_export",
+                "status": "failed",
+                "started_at": "2026-06-16T17:30:00",
+                "completed_at": "2026-06-16T17:35:00",
+                "task_id": "daily_workflow_20260616_173000_trader_plan_export",
+                "_file": "daily_workflow_20260616_173000_trader_plan_export.json",
+                "metadata": {
+                    "workflow_id": "daily_workflow_20260616_173000",
+                    "step_name": "trader_plan_export",
+                    "as_of_date": "2026-06-16",
+                },
+            },
+        ],
+    )
+
+    daily = next(row for row in rows if row["job_key"] == "daily_trader_plan_export")
+    assert "as_of_date=2026-06-16" in daily["last_result_summary"]
+    assert "formal_plan=recovered_after_failed_daily_workflow" in daily["last_result_summary"]
+    assert "formal_exists=yes" in daily["last_result_summary"]
+
+
 def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})

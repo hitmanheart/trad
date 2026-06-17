@@ -130,7 +130,7 @@ _LEARNING_INTENT_SOURCE_LABELS: dict[str, str] = {
 }
 
 
-def _call_seat_state_readout(name: str, /, *args: Any, **kwargs: Any) -> Any:
+def _call_seat_state_readout(name: str, /, *args: object, **kwargs: object) -> object:
     from zui.pages import trading_plan_page as canonical
 
     return getattr(canonical, name)(*args, **kwargs)
@@ -417,46 +417,62 @@ def _build_budget_evidence_status_line(budget: dict[str, Any] | None) -> str:
 
 def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
     payload = diagnostics if isinstance(diagnostics, dict) else {}
-    per_trader = payload.get("per_trader") if isinstance(payload.get("per_trader"), dict) else {}
-    summary_only = payload.get("per_trader_team_seat_feedback_summary") if isinstance(payload.get("per_trader_team_seat_feedback_summary"), dict) else {}
+    team_budget = payload.get("team_seat_budget") if isinstance(payload.get("team_seat_budget"), dict) else {}
+    if not team_budget:
+        team_budget = payload.get("team_seat_budget_summary") if isinstance(payload.get("team_seat_budget_summary"), dict) else {}
+    seats = team_budget.get("seats") if isinstance(team_budget.get("seats"), dict) else {}
+    evidence = (
+        team_budget.get("evidence_source_summary")
+        if isinstance(team_budget.get("evidence_source_summary"), dict)
+        else {}
+    )
     merged_keys = list(dict.fromkeys(
         ["stable", "trend", "opportunistic", "explorer"]
-        + [str(x) for x in per_trader.keys() if str(x)]
-        + [str(x) for x in summary_only.keys() if str(x)]
+        + [str(x) for x in seats.keys() if str(x)]
     ))
     rows: list[dict[str, Any]] = []
     for trader_key in merged_keys:
         trader_name = str(trader_key or "").strip()
         if not trader_name or trader_name == "data_manager":
             continue
-        node = per_trader.get(trader_name) if isinstance(per_trader.get(trader_name), dict) else {}
-        feedback = node.get("team_seat_budget_feedback") if isinstance(node.get("team_seat_budget_feedback"), dict) else {}
-        if not feedback and isinstance(summary_only.get(trader_name), dict):
-            feedback = dict(summary_only.get(trader_name) or {})
-        if not feedback:
+        seat_row = seats.get(trader_name) if isinstance(seats.get(trader_name), dict) else {}
+        if not seat_row:
             continue
+        perf = seat_row.get("performance_evidence") if isinstance(seat_row.get("performance_evidence"), dict) else {}
         constraints = [
             _label_constraint(x)
-            for x in (feedback.get("constraints_applied") or [])
+            for x in (seat_row.get("constraints_applied") or [])
             if str(x)
         ]
-        horizons = [str(int(x)) for x in (feedback.get("performance_available_horizons") or []) if str(x)]
-        performance_text = _label_evidence_status(feedback.get("performance_evidence_status"))
+        horizons = [str(int(x)) for x in (perf.get("available_horizons") or []) if str(x)]
+        performance_text = _label_evidence_status(perf.get("status"))
         if horizons:
             performance_text = performance_text + "（" + "/".join(horizons) + "日）"
-        evidence_status_line = _build_budget_evidence_status_line({"evidence_source_summary": dict(feedback.get("evidence_source_summary") or {})})
+        evidence_status_line = _build_budget_evidence_status_line(
+            {
+                "evidence_source_summary": {
+                    "seat_ledger_status": ((evidence.get("seat_ledger") or {}).get("status") if isinstance(evidence.get("seat_ledger"), dict) else None),
+                    "account_exposure_status": ((evidence.get("account_exposure") or {}).get("status") if isinstance(evidence.get("account_exposure"), dict) else None),
+                    "performance_evidence_status": ((evidence.get("performance_evidence") or {}).get("status") if isinstance(evidence.get("performance_evidence"), dict) else None),
+                    "risk_hard_limits_status": ((evidence.get("risk_hard_limits") or {}).get("status") if isinstance(evidence.get("risk_hard_limits"), dict) else None),
+                },
+            }
+        )
         try:
-            deployable_cash_value = feedback.get("deployable_cash")
+            deployable_cash_value = seat_row.get("deployable_cash")
             deployable_cash_text = f"{float(deployable_cash_value):,.2f}" if deployable_cash_value is not None else "未知"
         except (TypeError, ValueError, OverflowError):
-            deployable_cash_text = str(feedback.get("deployable_cash") or "未知")
+            deployable_cash_text = str(seat_row.get("deployable_cash") or "未知")
         rows.append(
             {
                 "trader": _label_trader(trader_name),
-                "status": _label_status(feedback.get("status")),
+                "seat_id": trader_name,
+                "status": _label_status(seat_row.get("status")),
+                "assigned_signals": int(seat_row.get("owned_signal_count") or 0),
+                "current_position_count": int(seat_row.get("current_position_count") or 0),
                 "constraints": "；".join(constraints) if constraints else "无明显限制",
                 "deployable_cash": deployable_cash_text,
-                "positions": int(feedback.get("current_position_count") or 0),
+                "positions": int(seat_row.get("current_position_count") or 0),
                 "performance": performance_text,
                 "evidence": evidence_status_line or "暂无证据来源摘要",
             }
@@ -1167,19 +1183,24 @@ def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -
         ]
         positions_summary = node.get("positions_summary") if isinstance(node.get("positions_summary"), dict) else {}
         evidence_status_line = _build_budget_evidence_status_line({"evidence_source_summary": dict(node.get("evidence_source_summary") or {})})
+        performance_text = _label_evidence_status(node.get("performance_evidence_status"))
         rows.append(
             {
                 "trader": _label_trader(trader_name),
+                "seat_id": trader_name,
                 "status": _label_status(node.get("status")),
+                "assigned_signals": int(node.get("assigned_signal_count") or 0),
                 "approved_buying_power": _fmt_money_readout(node.get("approved_buying_power")),
                 "deployable_cash": _fmt_money_readout(node.get("deployable_cash")),
                 "committed_capital": _fmt_money_readout(node.get("committed_capital")),
+                "current_position_count": int(positions_summary.get("symbol_count") or 0),
                 "positions": (
                     f"总{int(positions_summary.get('symbol_count') or 0)} / "
                     f"可卖{int(positions_summary.get('sellable_symbol_count') or 0)} / "
                     f"锁定{int(positions_summary.get('locked_symbol_count') or 0)}"
                 ),
                 "constraints": "；".join(constraints) if constraints else "无明显限制",
+                "performance": performance_text,
                 "evidence": evidence_status_line or "暂无证据来源摘要",
             }
         )
@@ -2011,10 +2032,11 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
     d = diagnostics if isinstance(diagnostics, dict) else {}
     exposure = d.get("team_account_exposure") if isinstance(d.get("team_account_exposure"), dict) else {}
     budget = d.get("team_seat_budget") if isinstance(d.get("team_seat_budget"), dict) else {}
+    budget_summary = d.get("team_seat_budget_summary") if isinstance(d.get("team_seat_budget_summary"), dict) else {}
     if not exposure and isinstance(d.get("team_account_exposure_summary"), dict):
         exposure = dict(d.get("team_account_exposure_summary") or {})
-    if not budget and isinstance(d.get("team_seat_budget_summary"), dict):
-        budget = dict(d.get("team_seat_budget_summary") or {})
+    if not budget and budget_summary:
+        budget = dict(budget_summary)
     if not exposure and not budget:
         return None
 
@@ -2026,6 +2048,10 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
     seats = budget.get("seats") if isinstance(budget.get("seats"), dict) else {}
     global_budget = budget.get("global_budget") if isinstance(budget.get("global_budget"), dict) else {}
     evidence_status_line = _build_budget_evidence_status_line(budget)
+    if not evidence_status_line and isinstance(budget_summary.get("evidence_source_summary"), dict):
+        evidence_status_line = _build_budget_evidence_status_line(
+            {"evidence_source_summary": dict(budget_summary.get("evidence_source_summary") or {})}
+        )
 
     same_symbol_count = int(
         exposure_summary.get("same_symbol_multi_seat_count")
@@ -2082,10 +2108,10 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
             key=lambda item: (-int(item.get("seat_count") or 0), str(item.get("reason") or "")),
         )[:5]
     else:
-        active_seats = [f"{_label_trader(x)}（正常）" for x in (budget.get("active_seats_preview") or [])[:5] if str(x)]
-        limited_seats = [f"{_label_trader(x)}（受限）" for x in (budget.get("limited_seats_preview") or [])[:5] if str(x)]
-        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in (budget.get("frozen_seats_preview") or [])[:5] if str(x)]
-        for row in (budget.get("top_constraints") or [])[:5]:
+        active_seats = [f"{_label_trader(x)}（正常）" for x in ((budget.get("active_seats_preview") or budget_summary.get("active_seats_preview") or [])[:5]) if str(x)]
+        limited_seats = [f"{_label_trader(x)}（受限）" for x in ((budget.get("limited_seats_preview") or budget_summary.get("limited_seats_preview") or [])[:5]) if str(x)]
+        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in ((budget.get("frozen_seats_preview") or budget_summary.get("frozen_seats_preview") or [])[:5]) if str(x)]
+        for row in ((budget.get("top_constraints") or budget_summary.get("top_constraints") or [])[:5]):
             if not isinstance(row, dict):
                 continue
             top_constraints.append(
@@ -2095,10 +2121,25 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
                 }
             )
 
-    limited_count = int(budget.get("limited_seat_count") or len(limited_seats))
-    frozen_count = int(budget.get("frozen_seat_count") or len(frozen_seats))
-    active_count = int(budget.get("active_seat_count") or len(active_seats))
-    seat_count = int(budget.get("seat_count") or len(seats) or (active_count + limited_count + frozen_count))
+    limited_count = int(budget.get("limited_seat_count") or budget_summary.get("limited_seat_count") or len(limited_seats))
+    frozen_count = int(budget.get("frozen_seat_count") or budget_summary.get("frozen_seat_count") or len(frozen_seats))
+    active_count = int(budget.get("active_seat_count") or budget_summary.get("active_seat_count") or len(active_seats))
+    seat_count = int(budget.get("seat_count") or budget_summary.get("seat_count") or len(seats) or (active_count + limited_count + frozen_count))
+    if not active_seats and isinstance(budget_summary.get("active_seats_preview"), list):
+        active_seats = [f"{_label_trader(x)}（正常）" for x in (budget_summary.get("active_seats_preview") or [])[:5] if str(x)]
+    if len(limited_seats) < limited_count and isinstance(budget_summary.get("limited_seats_preview"), list):
+        limited_seats = [f"{_label_trader(x)}（受限）" for x in (budget_summary.get("limited_seats_preview") or [])[:5] if str(x)]
+    if len(frozen_seats) < frozen_count and isinstance(budget_summary.get("frozen_seats_preview"), list):
+        frozen_seats = [f"{_label_trader(x)}（冻结）" for x in (budget_summary.get("frozen_seats_preview") or [])[:5] if str(x)]
+    if (not top_constraints or len(seats) < seat_count) and isinstance(budget_summary.get("top_constraints"), list):
+        top_constraints = [
+            {
+                "reason": _label_constraint(row.get("reason")),
+                "seat_count": int(row.get("seat_count") or 0),
+            }
+            for row in (budget_summary.get("top_constraints") or [])[:5]
+            if isinstance(row, dict)
+        ]
 
     return {
         "same_symbol_count": same_symbol_count,
@@ -2115,11 +2156,11 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
         "limited_preview": limited_seats[:5],
         "frozen_preview": frozen_seats[:5],
         "top_constraints": top_constraints,
-        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or budget.get("shared_symbol_count") or 0),
-        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or budget.get("legacy_unassigned_symbol_count") or 0),
+        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or budget.get("shared_symbol_count") or budget_summary.get("shared_symbol_count") or 0),
+        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or budget.get("legacy_unassigned_symbol_count") or budget_summary.get("legacy_unassigned_symbol_count") or 0),
         "evidence_status_line": evidence_status_line,
         "exposure_status": str(exposure.get("status") or ""),
-        "budget_status": str(budget.get("status") or ""),
+        "budget_status": str(budget.get("status") or budget_summary.get("status") or ""),
         "raw_exposure": exposure,
         "raw_budget": budget,
     }

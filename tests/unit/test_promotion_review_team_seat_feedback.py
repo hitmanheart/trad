@@ -172,22 +172,6 @@ def test_load_team_seat_feedback_review_reads_offline_eval(tmp_path: Path, monke
                                 },
                                 "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
                             },
-                            "per_trader_team_seat_feedback_summary": {
-                                "stable": {
-                                    "status": "active",
-                                    "constraints_applied": [],
-                                    "deployable_cash": 12345.0,
-                                    "current_position_count": 2,
-                                    "performance_evidence_status": "ok",
-                                    "performance_available_horizons": [20],
-                                    "evidence_source_summary": {
-                                        "seat_ledger_status": "ok",
-                                        "account_exposure_status": "ok",
-                                        "performance_evidence_status": "ok",
-                                        "risk_hard_limits_status": "unknown",
-                                    },
-                                }
-                            },
                         }
                     }
                 }

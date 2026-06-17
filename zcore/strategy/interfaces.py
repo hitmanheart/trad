@@ -14,7 +14,7 @@ class IStrategy(ABC):
     """策略接口"""
 
     @abstractmethod
-    def execute(self, data: Any, **kwargs) -> StrategyResult:
+    def execute(self, data: object, **kwargs) -> StrategyResult:
         """执行策略
 
         Args:
@@ -61,7 +61,7 @@ class IStrategyManager(ABC):
         """列出所有策略ID"""
 
     @abstractmethod
-    def execute_strategy(self, strategy_id: str, data: Any, **kwargs) -> StrategyResult:
+    def execute_strategy(self, strategy_id: str, data: object, **kwargs) -> StrategyResult:
         """执行策略"""
 
     @abstractmethod

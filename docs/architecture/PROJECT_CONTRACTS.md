@@ -789,6 +789,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - `not_before` 只用于"稍后再消费同一条正式 request"，不是第二套调度系统；scheduler 在 `not_before > now_utc` 时必须保留 inbox 原文件，等未来 tick 再消费。
     - `margin` 若出现"当日空返回/空表"且其余日更硬依赖已满足，允许 scheduler 自动追加当日定向补拉 request：先延迟 `2` 小时，再延迟 `3` 小时；只补 `margin`，不阻断其余正式日更主链。
     - `margin` 同日补拉仍必须走 `data_download` 正式入口，且正式写盘执行者只能是 `scheduler`；`scheduler_iofast/heavy` 只负责长跑读快照，禁止消费写盘型正式 request。
+    - `daily_workflow.data_collection` 的正式阻断范围固定为：当日正式日更、必要补缺、以及 `stock_behavior` 刷新成功。`trad_data snapshot` 同步与 `trad_data_asset_index` 刷新属于 post-success best-effort 收尾：必须继续产出 metadata/任务历史留痕，失败时要显式可观测，但不得阻断同一晚的 `market_env/stock_pool/stock_selection/TRADER_PLAN_EXPORT` 主链，也不得仅因这两步耗时过长把整条 `stock_price` 任务判成超时失败。人话：真正影响今晚计划能不能生成的是原始行情和股性派生，不是宿主机快照卷补齐有没有慢几分钟。
   - `data_download` 的并发/可观测性约束（新增硬约束，防脑裂/防误点）
     - `scheduler` 必须把 `data_download` 任务的 `pending/running/completed/failed` 快照持续写入统一任务历史目录，禁止只在任务结束后才落盘，否则 UI 无法可靠判断"后台是否仍在下载"。
     - 对 `data_download` 新请求，若当前已有 `pending/running` 的正式下载任务，必须先做"数据类型重叠检查"。
@@ -996,6 +997,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
         - `trading_plan.orders[*].policy_scope`：`seat | global`；`seat` 表示 trader 自主动作，`global` 表示全局 policy/团队席位管理层覆盖。
         - `trading_plan.orders[*].override_reason`：当 `policy_scope=global` 时必须显式写入；禁止"系统强制动作"无留痕。
         - `diagnostics.seat_ownership_summary`：facts-only 席位归属摘要；最小建议包含 `owned_symbols / shared_symbols / legacy_unassigned_symbols / owner_assignment_method`。
+          - 语义澄清：计划侧 `owner_assignment_method=team_contribution_max_v1` 或 `signal_payload_owner_v1` 时，`owned_symbols` 表示"今日信号/候选归属到哪个 Trader/seat"，不是账户真实持仓；账户真实持仓应读取 `account_snapshot / seat_ledger` 一侧的 `owner_assignment_method=snapshot_position_rows_v1` 与 `positions`。
         - 兼容期约束：在 seat 生产链路尚未全部切换前，最小契约校验允许上述字段缺失；但一旦字段出现，字段名与语义不得改写。
       - 成本口径一致性（Phase C3，强约束）：
         - `plan_metadata.cost_model` 必须记录本次计划生成所使用的成本口径快照（至少包含 `commission` 与 `slippage`）。
@@ -2087,6 +2089,9 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 样本进度说明字段（只读，不改变交易行为）：`summary.min_portfolio_days / portfolio_days_remaining / portfolio_days_ready / blocker_source`，用于解释 `paper_trading_feedback_insufficient_days` 是"还差多少模拟交易天数"以及是否由 `account_epoch.reset_at` 触发的新纪元窗口造成。
   - 账户快照（供计划链路消费，facts-only）：`runtime_data/accounting/account_snapshot_last.json`（+ history）
     - 当快照主体来源是 `paper_trading_last.json` 时，兼容期允许从 `account_events.jsonl` 补挂 `positions[*].seat_holdings` 这类席位归属事实；禁止改写 paper 的现金/总资产估值口径
+    - `TRADER_PLAN_EXPORT` 消费 `account_config` 时，正式顺序固定为：目标日同日快照 -> 无新账户事件前提下最近一份正式账户快照 carry-forward -> fail-closed。
+    - 允许的 carry-forward 只适用于"最近快照之后到目标日之间没有新的正式账户事件"这一种情况，并且必须显式写 `evidence.carry_forward_from_latest_account_snapshot`；禁止因为缺同日快照而静默回退默认资金值、默认空仓，或把 `formal_account_epoch_initial_state` seed 无限期沿用到 reset 后续日期。
+    - 人话：计划生成默认先看今天账户；今天还没新变化时，可以沿用最近那份正式账户；真没证据就直接失败，不要编。
   - Phase A 席位账本（facts-only，席位制旁路 SSOT）：`runtime_data/accounting/seat_ledger_last.json`（+ history）
     - 最小结构：`seats.{seat_id}.cash / reserved_cash / deployable_cash / positions` 与 `symbol_ownership.{symbol}.{seat_id}`
     - 兼容期口径：总账户 `account_config.positions` 仍保留；seat ledger 先作为责任归属与 T+1 可卖数量的旁路事实输入
@@ -2352,6 +2357,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - `trading_plan_baseline.json`: 前夜基础计划（业务基线）
   - `trading_plan_final.json`: 当日最终交易计划（业务主读口）
   - `trading_plan_default.json`: 正式入口文件；当天无修订时 `default = final = baseline`，当天有修订时 `default = final`
+    - 状态解释补充：`trading_plan_default.json` 的存在性，只回答“当前正式计划入口文件是否已经落盘”；它不等价于“当日日工作流主任务一定成功”。页面、读板和人工核对若需要判断当日主链是否成功，必须同时读取 `data_cache/data_update_history/*trader_plan_export*.json` 的最近任务状态，并显式区分“正式计划缺失”“正式计划已存在但属后补恢复”“正式计划与主任务都正常”。
   - `trading_plan_{trader}.json`: per-trader artifacts/evidence
     - `signals[*]` 可选学习字段（当前正式主读口；未放行前不得直接改变生产交易语义）
       - `local_intended_target_position_before_position_sizing`（学习层在仓位器前的理想目标仓位）
@@ -2418,7 +2424,8 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - learning-fields hook 稳定契约：当前只允许补充 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders / training_run_id / training_manifest_path / technical_feature_snapshot`；`portfolio_context` 只提供统一席位/市场/板块只读事实，`technical_feature_snapshot` 仅作训练、回放、诊断复用，不得直接驱动订单语义。
     - 强约束：即使该 trader 本次没有买入信号、没有正分候选、或提前被评估过滤，也必须输出同 schema 的零值摘要，禁止字段忽有忽无
     - team/default diagnostics 应额外提供 `learned_fields_team_summary`，用于聚合 `per_trader.*.learned_fields_summary` 的总览事实；建议至少汇总 `hook / learning_fields_emitted / training_evidence_ready / shadow_symbol` 的 trader 数，以及 `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / training_reference` 等计数总量；若已进入 D1-V2 桶位实验，也应继续汇总 `seat_target_bucket_count_counts / bucket_experiment_label_counts / dominant_seat_target_bucket_count / dominant_bucket_experiment_label`，避免把 5/6/7/8 档实验结果混读。该字段只做汇总展示，不得反向改写 trader 或执行层语义。当前它已纳入 `TradingPlanArtifact.validate_minimal()` 的最小契约校验，避免关键读板静默脑裂。
-    - team/default diagnostics 建议继续给 `per_trader.{trader}.team_seat_budget_feedback` 提供只读席位回传摘要，至少包含 `seat_id / status / constraints_applied / deployable_cash / performance_evidence_status / evidence_source_summary.*`，用于回答"这个 trader 今天为什么受限、还能动多少、证据是否齐全"；该字段只做团队到席位的事实回传，不得直接驱动订单语义。
+    - Trader/seat 的"今天为什么受限、还能动多少、证据是否齐全" 统一改读 `diagnostics.team_seat_budget.seats.{trader}` 或 `trader_evidence.seat_state_snapshot_summary_by_trader.{trader}`，不得再发展历史复制读口。
+    - 页面 / trader_evidence / offline_eval 的主读口统一为 `seat_state_snapshot_summary_by_trader`；不得再新增任何旧式席位反馈复制品消费者。
     - default/team 正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于"当前最终团队信号"现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
     - 订单层预算口径（2026-06-10 起）：`order_builder` 只能消费 `seat_state_snapshot.seats.{seat_id}.approved_buying_power / deployable_cash` 作为买入预算约束；不得再从 signal meta 反向补预算。若 seat snapshot 缺 named seat、预算为 0 或状态不可买，正式链应阻断该买单或在上游 fail-fast，而不是用 `approved_buying_power / deployable_cash` 的信号副本兜底。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：团队席位与 trader 主链之间的唯一正式输入命名（文档先行，强约束）。
@@ -2647,7 +2654,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 目标：把"团队席位管理器批准后的席位状态"固定为下一轮 trader 计划的统一输入入口，避免再出现 `approved_state / seat_feedback_input / trader_budget_state` 等近义别名。
       - 当前边界：facts-only、read-only；允许先落文档与契约，不要求当前生产链路立即消费；在正式接入前不得静默改写 canonical `signals/orders`。
       - 最小字段建议：`as_of_date`、`source_versions.{seat_ledger_version,exposure_version,budget_version}`、`artifacts.{seat_ledger_last_path,team_account_exposure_last_path,team_seat_budget_last_path}`、`seats.{seat_id}.{owner_trader,status,deployable_cash,reserved_cash,committed_capital,approved_buying_power,constraints_applied,override_reason,performance_evidence_status,evidence_source_summary,positions_summary}`。
-      - 与 `team_seat_budget_feedback` 的边界：前者是"下一轮正式输入"，后者是"给人看/给回放看的席位回传摘要"；两者都不得被误用为订单 enforce 结果。
+      - 与历史席位回传摘要的边界：前者是"下一轮正式输入"，后者只是旧时代的诊断层读板事实；当前页面、人审与离线回放统一读取 `seat_state_snapshot_summary_by_trader`，更不得误用为订单 enforce 结果。
       - 推荐消费口径固定为：`stable / trend / opportunistic / explorer` 分别读取对应命名 seat；4 个 trader 都必须沿用同一正式契约，禁止再发展私有输入字段。
     - `trader_evidence` 可只读附带 `seat_state_snapshot_summary / seat_state_snapshot_summary_by_trader`，其来源必须是同一份 `plan_inputs.default.portfolio_context.seat_state_snapshot` 的缩略摘要；该字段只做回放/晋升证据与读板解释，不得反向驱动交易语义。
     - team/default diagnostics 可只读接入 `learned_fields_verify_summary`（来源：最新 `rl_learning_fields_shadow_report_last.json` 的业务验收摘要）；建议至少补出 `business_readout.headline / business_readout.claim_boundary / business_readout.next_focus` 这类人话验收卡片字段，帮助非研发人员快速判断"当前最多能宣称到哪一步"；若 shadow 报告已识别动作桶疑似贴边，还应继续暴露 `traders_with_bucket_saturation_suspected / traders_with_bucket_saturation_suspected_count`，并在 `business_readout.note` 或 `by_trader.*.business_readout.note` 明确提示。该字段只做验收展示，不得驱动交易语义
@@ -2721,6 +2728,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - batch 结果保留旧 `result` 字段，同时允许补 `repeat_results / repeat_summary / rl_training_repeats / rl_training_repeat_summary`。
   - RL 晋级比较口径补充（自 `2026-04-12` 起）
     - `compare_score_weights.profitability` 当前正式优先读 `rolling_20d_profitability_after_fee_p50`，其次 `rolling_20d_profitability_after_fee.mean`；缺失再回退 `profitability_after_fee` 与 `profitability_mean`；可新增 `profitability_metric_used`。
+    - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。

@@ -22,7 +22,7 @@ class BaseStrategy(ABC):
         self,
         timestamp: datetime,
         market_snapshot: dict[str, Any],
-        market_data: Any,
+        market_data: object,
     ) -> dict[str, float]:
         """根据市场数据生成交易信号.
 

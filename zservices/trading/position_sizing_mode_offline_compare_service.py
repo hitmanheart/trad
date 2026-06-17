@@ -967,7 +967,7 @@ def _run_one(
     window_end: str,
     fp_sha12: str,
     fp_obj: dict[str, Any],
-    cal_svc: Any,
+    cal_svc: object,
     plan_cfg: TradingPlanGenerationConfig,
     preflight: dict[str, Any],
     window_days_override: list[str] | None = None,

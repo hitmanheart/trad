@@ -118,7 +118,7 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
         out["reduce_summary"] = dict(reduce_summary)
     out["window_end"] = payload.get("window_end")
     out["generated_at"] = payload.get("generated_at")
-    out["trader_feedback_rows"] = _build_trader_team_seat_feedback_rows(diagnostics)
+    trader_feedback_rows = _build_trader_team_seat_feedback_rows(diagnostics)
     order_policy_scope_summary = (
         diagnostics.get("order_policy_scope_summary")
         if isinstance(diagnostics.get("order_policy_scope_summary"), dict)
@@ -149,10 +149,15 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
     )
     seat_state_readout = _build_seat_state_snapshot_readout(default_evidence)
     if isinstance(seat_state_readout, dict) and seat_state_readout:
+        if not trader_feedback_rows:
+            trader_feedback_rows = list(seat_state_readout.get("rows") or [])
+        out["trader_feedback_rows"] = trader_feedback_rows
         out["seat_state_snapshot_rows"] = list(seat_state_readout.get("rows") or [])
         out["seat_state_snapshot_summary_line"] = _normalize_system_overview_seat_snapshot_summary_line(
             seat_state_readout.get("summary_line")
         )
+    elif trader_feedback_rows:
+        out["trader_feedback_rows"] = trader_feedback_rows
     seat_state_action_rows = _build_team_trader_seat_state_action_rows(by_trader)
     if seat_state_action_rows:
         normalized_action_rows: list[dict[str, Any]] = []

@@ -43,6 +43,18 @@ SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
 
 
 class DataUpdateSchedulerHandlersMixin:
+    def _persist_task_history_best_effort(self, task: DataUpdateTask) -> None:
+        persist = getattr(self, "persist_task_history", None)
+        try:
+            if callable(persist):
+                persist(task)
+                return
+            fallback = getattr(self, "_persist_task_history", None)
+            if callable(fallback):
+                fallback(task)
+        except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS:
+            logger.debug("persist_task_history_best_effort_failed", exc_info=True)
+
     def _refresh_stock_behavior_after_stock_price_update(
         self,
         *,
@@ -70,6 +82,7 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         today: str,
+        strict: bool = True,
     ) -> dict[str, Any]:
         from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
 
@@ -80,11 +93,64 @@ class DataUpdateSchedulerHandlersMixin:
         sync_meta = dict(sync_result) if isinstance(sync_result, dict) else {"status": "invalid_snapshot_sync_result"}
         task.metadata["trad_data_snapshot_sync"] = sync_meta
         status = str(sync_meta.get("status") or "").strip()
-        if status not in {"ready", "ready_after_refresh", "ready_after_wait"}:
+        is_ready = status in {"ready", "ready_after_refresh", "ready_after_wait"}
+        sync_meta["blocking_scope"] = "daily_workflow_data_collection" if strict else "post_success_best_effort"
+        sync_meta["non_blocking_for_downstream"] = not strict
+        if strict and not is_ready:
             raise RuntimeError(
                 f"trad_data snapshot not ready after stock price update for today={today}: {status or 'unknown'}"
             )
         return sync_meta
+
+    def _schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
+        self,
+        *,
+        task: DataUpdateTask,
+        today: str,
+    ) -> dict[str, Any]:
+        dispatch_meta = {
+            "status": "scheduled",
+            "blocking_scope": "post_success_best_effort",
+            "non_blocking_for_downstream": True,
+            "required_end_date": str(today),
+            "refresh_reason": "post_stock_price_update",
+        }
+        task.metadata["trad_data_snapshot_sync_dispatch"] = dict(dispatch_meta)
+        self._persist_task_history_best_effort(task)
+
+        def _run() -> None:
+            try:
+                self._sync_trad_data_snapshot_after_stock_price_update(
+                    task=task,
+                    today=str(today),
+                    strict=False,
+                )
+            except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
+                task.metadata["trad_data_snapshot_sync"] = {
+                    "status": "failed_non_blocking",
+                    "blocking_scope": "post_success_best_effort",
+                    "non_blocking_for_downstream": True,
+                    "required_end_date": str(today),
+                    "refresh_reason": "post_stock_price_update",
+                    "error": f"{type(exc).__name__}:{exc}",
+                }
+            finally:
+                self._persist_task_history_best_effort(task)
+
+        try:
+            threading.Thread(
+                target=_run,
+                daemon=True,
+            ).start()
+        except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
+            dispatch_meta = {
+                **dispatch_meta,
+                "status": "thread_start_failed",
+                "error": f"{type(exc).__name__}:{exc}",
+            }
+            task.metadata["trad_data_snapshot_sync_dispatch"] = dict(dispatch_meta)
+            self._persist_task_history_best_effort(task)
+        return dispatch_meta
 
     def _refresh_trad_data_asset_index_after_stock_price_update(
         self,
@@ -930,7 +996,7 @@ class DataUpdateSchedulerHandlersMixin:
                     task=task,
                     today=str(today),
                 )
-                self._sync_trad_data_snapshot_after_stock_price_update(
+                self._schedule_best_effort_trad_data_snapshot_sync_after_stock_price_update(
                     task=task,
                     today=str(today),
                 )

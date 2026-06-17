@@ -1306,6 +1306,62 @@ def test_main_inner_child_run_writes_finished_at_utc(monkeypatch, tmp_path, caps
     assert payload["finished_at_utc"].endswith("Z")
 
 
+def test_main_inner_child_run_does_not_overwrite_batch_last(monkeypatch, tmp_path, capsys) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    cfg_dir = tmp_path / "config"
+    cfg_dir.mkdir(parents=True)
+    (cfg_dir / "training_schedule.json").write_text(
+        (
+            '{"stable":{"window_days":365,"formal_repeat_runs":1,"repeat_seed_stride":1,'
+            '"stage1_timesteps":1000,"stage2_timesteps":500}}\n'
+        ),
+        encoding="utf-8",
+    )
+    last_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json"
+    last_path.parent.mkdir(parents=True, exist_ok=True)
+    last_path.write_text('{"batch_id":"outer_parent","status":"running"}\n', encoding="utf-8")
+
+    monkeypatch.setattr(mod, "best_effort_write_run_receipt", lambda **kwargs: None)
+    monkeypatch.setattr(
+        mod,
+        "run_scheduled_trader_rl_training_job",
+        lambda **kwargs: {
+            "success": True,
+            "run_id": "rl_stable_test_finished",
+            "manifest_path": "runtime_data/training_runs/rl_stable_test_finished/manifest.json",
+            "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        },
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_training_from_schedule.py",
+            "--schedule-path",
+            "config/training_schedule.json",
+            "--trader-types",
+            "stable",
+            "--max-parallel-traders",
+            "1",
+            "--inner-child-run",
+        ],
+    )
+
+    assert mod.main() == 0
+    capsys.readouterr()
+
+    batch_dir = tmp_path / "runtime_data" / "tmp" / "rl_training_batch"
+    batch_files = sorted(batch_dir.glob("*.json"))
+    assert len(batch_files) == 1
+    assert json.loads(batch_files[0].read_text(encoding="utf-8"))["batch_id"] != "outer_parent"
+    last_payload = json.loads(last_path.read_text(encoding="utf-8"))
+    assert last_payload["batch_id"] == "outer_parent"
+    assert last_payload["status"] == "running"
+
+
 def test_main_inner_child_run_records_training_preflight(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

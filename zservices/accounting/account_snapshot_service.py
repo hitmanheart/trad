@@ -506,6 +506,73 @@ class AccountSnapshotService:
         out["evidence"] = out_evidence
         return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
 
+    def _try_build_snapshot_from_latest_snapshot(self, *, as_of_date: str) -> dict[str, Any] | None:
+        target_day = _try_parse_date(str(as_of_date))
+        if target_day is None:
+            return None
+
+        reset_day = self._resolve_epoch_reset_day()
+        latest_path: Path | None = None
+        latest_day: date | None = None
+        for path in self.paths.snapshot_history_dir.glob("*_account_snapshot.json"):
+            try:
+                day = _try_parse_date(path.name[:10])
+            except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+                day = None
+            if day is None or day >= target_day:
+                continue
+            if latest_day is None or day > latest_day:
+                latest_day = day
+                latest_path = path
+        if latest_path is None or latest_day is None:
+            return None
+        if reset_day is not None and latest_day < reset_day:
+            return None
+
+        raw = _json_load(latest_path)
+        if not isinstance(raw, dict):
+            return None
+        if str(raw.get("status") or "").strip().lower() != "ok":
+            return None
+
+        evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
+        if (
+            reset_day is not None
+            and latest_day == reset_day
+            and (
+                isinstance(evidence.get("formal_seat_cash_seed"), dict)
+                or str(raw.get("purpose") or "").strip() == "formal_account_epoch_initial_state"
+            )
+        ):
+            return None
+
+        try:
+            events = self.ledger.load_events()
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            events = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            try:
+                dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if latest_day < dt.date() <= target_day:
+                return None
+
+        out = dict(raw)
+        out["as_of_date"] = str(as_of_date)
+        out["timezone"] = str(self.timezone)
+        out["reasons"] = []
+        out_evidence = dict(evidence)
+        out_evidence["carry_forward_from_latest_account_snapshot"] = {
+            "source_snapshot_path": str(latest_path).replace("\\", "/"),
+            "source_as_of_date": latest_day.isoformat(),
+            "mode": "no_new_account_events_snapshot_carry_forward_v1",
+        }
+        out["evidence"] = out_evidence
+        return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
+
     def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
@@ -544,11 +611,17 @@ class AccountSnapshotService:
             isinstance(snap, dict)
             and str(snap.get("status") or "").strip().lower() != "ok"
         ):
-            carried = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+            carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
             if isinstance(carried, dict):
                 snap = carried
+            else:
+                carried = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+                if isinstance(carried, dict):
+                    snap = carried
         elif not isinstance(snap, dict):
-            snap = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+            snap = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
+            if not isinstance(snap, dict):
+                snap = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
         if not isinstance(snap, dict):
             snap = original_snap
         if not isinstance(snap, dict):

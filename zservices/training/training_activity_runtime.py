@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import json
-import os
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from time import sleep
 from typing import Any
-from uuid import uuid4
 
+from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.process_lock import try_acquire_process_lock
 
 _ACTIVE_TASKS_PATH = Path("runtime_data/tmp/active_training_tasks.json")
@@ -26,6 +27,7 @@ _RL_BATCH_JOB_KEYS = {
 }
 _RL_TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
+_LOGGER = logging.getLogger(__name__)
 
 
 def _utc_now_iso() -> str:
@@ -43,17 +45,32 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
 
 
 def _write_json_dict(path: Path, payload: dict[str, Any]) -> None:
+    # facts-only runtime state: tracking write failures must not abort training.
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f"{path.name}.{os.getpid()}.{uuid4().hex}.tmp"
+    content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     try:
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-        tmp.replace(path)
-    finally:
+        AtomicFileWriter.write_text(path, content, encoding="utf-8", backup=False)
+        return
+    except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+        pass
+
+    last_exc: OSError | None = None
+    for _ in range(3):
         try:
-            if tmp.exists():
-                tmp.unlink()
-        except OSError:
-            pass
+            path.write_text(content, encoding="utf-8", newline="\n")
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            sleep(0.05)
+        except OSError as exc:
+            last_exc = exc
+            break
+    if last_exc is not None:
+        _LOGGER.warning(
+            "training_activity_runtime_write_best_effort_failed path=%s error=%s",
+            path,
+            last_exc,
+        )
 
 
 def _parse_utc_timestamp(raw: object) -> datetime | None:

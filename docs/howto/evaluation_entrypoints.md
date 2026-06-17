@@ -131,6 +131,10 @@
     - 默认通道：`official`，继续使用上面的正式运行态与锁文件；
     - 研究通道示例：`research_demo`，使用独立运行态 / 独立锁 / 独立 last / 独立 history；
     - 人话：正式回放和研究回放不能再抢同一条车道，避免把"研究任务占锁"误判成"正式任务异常"。
+  - 研究 override（仅非 `official` 通道允许）：
+    - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；
+    - `--trader-rl-serving-registry-override-path <json>`：显式指定 RL serving registry；
+    - 适用场景：做“污染前 vs 污染后”“旧冠军 vs 当前冠军”的同窗 research replay，不改正式 registry。
   - Trace 追踪：
     - 每次回放允许传 `trace_id / parent_trace_id`；
     - 人话：以后看到一份回放结果，能追到它属于哪次外层研究、哪次 baseline / experiment，不靠猜。
@@ -765,7 +769,8 @@
       - 当前正式纪律：这两种只保留为诊断工具；默认正式周训 / 手工兼容长训不要求 `same_pool + new_pool` 双跑，常规主线仍按单一正式训练口径执行
     - 截至 `2026-03-23`，若 `--schedule-path` 指向 `runtime_data/tmp/` 下的临时/诊断 schedule，`tools/run_rl_training_from_schedule.py` 必须显式加 `--allow-diagnostic-schedule`
       - 人话：防止把 `same_pool/new_pool` 诊断配置误当成正式周训练入口，导致夜跑口径脑裂
-  - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id`
+  - 当前正式优化身份证：`optimization_context / optimization_lane / optimization_pack_id / compare_baseline_run_id / compare_baseline_as_of_date`
+    - 正式 `registry_write_gate` 只允许把“当前 `as_of_date` challenger 对当前 `as_of_date` baseline”的比较写入冠军表；若 baseline 仍是旧窗口 summary，必须阻断并留痕 `compare_baseline_as_of_date_mismatch`
   - 当前正式同池对照身份证：`selection_reuse_run_id / selection_reuse_required / selection_reuse_summary_line`
     - 人话：以后看正式训练结果，不只知道"这轮是续训还是冷启动"，还要知道"这轮到底属于哪组优化实验、拿谁做对照、是否与 control 复用了同一批候选股票"
   - `shadow_reset_candidate` 只做观察 challenger，不直接覆盖 incumbent registry，且自 `2026-03-24` 起仅允许通过显式诊断工具触发；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族

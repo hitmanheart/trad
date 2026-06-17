@@ -223,6 +223,17 @@
 - 回滚方式：`git restore -- zservices/preflight/formal_evidence_summary_payload.py zservices/preflight/formal_evidence_summary_service.py`，并删除 `zservices/preflight/formal_evidence_summary_core_compacts.py`。
 - 验证口径：Docker/app 跑 py_compile 与 `tests/unit/test_formal_evidence_summary_service.py`；若失败，不得宣称拆分完成。
 
+### `formal_evidence_summary_payload.py` RL 迁移摘要 builder 拆分（2026-06-16，北京时间）
+
+- 对象：`zservices/preflight/formal_evidence_summary_payload.py`。
+- 分类：`readonly_or_zero_behavior`。
+- 原用途：通过 `_SOURCE` 注入 formal evidence summary 的 payload 构建函数；其中 RL 职责迁移进度摘要大函数同时承载零行为清理 helper、paired-control 证据汇总与 team gate 只读边界兜底常量，导致 payload 文件继续过长。
+- 处理结论：迁出 `_clean_string_list`、`_zero_behavior_cleanup_allowed`、`_zero_behavior_cleanup_blockers`、`_build_pair_evidence_by_selected_trader`、`_resolve_paired_control_evidence_status` 与 `_build_rl_responsibility_migration_progress_summary` 到 `zservices/preflight/formal_evidence_summary_rl_migration.py`，再把其中 `rl_mainline_io_deletion_feasibility` 只读摘要块继续下沉到 `zservices/preflight/formal_evidence_summary_rl_mainline_io.py`；由 `formal_evidence_summary_service.py` 在 step_c / layers / payload 安装前先安装同一批函数，保留原函数名、调用方式和只读摘要字段语义。
+- 影响边界：只读 formal evidence summary / cloud review / rl attribution 摘要层；不改输入数据源、配置、schema、latest/history/manifest、调度入口、模型训练、reward、observation、交易计划、订单或仓位。
+- 治理收益：`formal_evidence_summary_payload.py` 继续缩短，RL 职责迁移超长函数簇独立成单独分片，后续排查 `rl_responsibility_migration_progress_summary`、Step C 零行为清理和 paired-control 摘要时更集中。
+- 回滚方式：`git restore -- zservices/preflight/formal_evidence_summary_payload.py zservices/preflight/formal_evidence_summary_service.py docs/tech_debt_governance.md`，并删除 `zservices/preflight/formal_evidence_summary_rl_migration.py`、`zservices/preflight/formal_evidence_summary_rl_mainline_io.py`。
+- 验证口径：Docker/scheduler 跑 py_compile、ruff 与 `tests/unit/test_formal_evidence_summary_service.py` 定向子集；若失败，不得宣称拆分完成。
+
 ### `validation_report_probability_confidence.py` 概率边界 helper 拆分（2026-05-18，北京时间）
 
 - 对象：`zservices/market_env/validation_report_probability_confidence.py`。

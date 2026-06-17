@@ -12,8 +12,8 @@ from zui.pages import trade_switches_page as trade_switches_page_module
 from zui.pages.trade_switches_page import (
     _build_default_plan_readable_snapshot,
     _build_runtime_fact_rows,
-    _get_raw_config,
     _build_switch_rows,
+    _get_raw_config,
 )
 
 
@@ -70,11 +70,13 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
             "trade_gate": {"status": "pass"},
         },
         stock_name_map={"000001.SZ": "平安银行"},
+        formal_plan_status={"today_formal_plan_status_kind": "recovered_after_failed_daily_workflow"},
     )
 
     summary = out["summary_rows"]
     assert {"项目", "当前事实", "人话说明"} <= set(summary[0])
     assert "正式团队计划日期" in next(row for row in summary if row["项目"] == "计划日期")["人话说明"]
+    assert next(row for row in summary if row["项目"] == "正式状态")["当前事实"] == "recovered_after_failed_daily_workflow"
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
     assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
     assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "市场环境权重策略"

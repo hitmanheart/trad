@@ -651,26 +651,19 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
     assert (((budget.get("seats") or {}).get("stable") or {}).get("performance_evidence") or {}).get("available_horizons") == [5]
     assert set((budget.get("seats") or {}).keys()) >= {"stable", "trend", "opportunistic", "explorer"}
     per_trader = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
-    stable_feedback = ((per_trader.get("stable") or {}).get("team_seat_budget_feedback") if isinstance(per_trader.get("stable"), dict) else {}) or {}
-    trend_feedback = ((per_trader.get("trend") or {}).get("team_seat_budget_feedback") if isinstance(per_trader.get("trend"), dict) else {}) or {}
-    assert bool(stable_feedback.get("facts_only")) is True
-    assert str(stable_feedback.get("seat_id") or "") == "stable"
-    assert str(stable_feedback.get("budget_version") or "") == "team_seat_budget_v1"
+    stable_diag = per_trader.get("stable") if isinstance(per_trader.get("stable"), dict) else {}
+    trend_diag = per_trader.get("trend") if isinstance(per_trader.get("trend"), dict) else {}
+    assert isinstance(stable_diag, dict)
+    assert isinstance(trend_diag, dict)
     trader_evidence = payload.get("trader_evidence") if isinstance(payload.get("trader_evidence"), dict) else {}
-    by_trader_feedback = trader_evidence.get("team_seat_budget_feedback_by_trader") if isinstance(trader_evidence.get("team_seat_budget_feedback_by_trader"), dict) else {}
     seat_state_snapshot_summary = trader_evidence.get("seat_state_snapshot_summary") if isinstance(trader_evidence.get("seat_state_snapshot_summary"), dict) else {}
     seat_state_snapshot_by_trader = trader_evidence.get("seat_state_snapshot_summary_by_trader") if isinstance(trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict) else {}
-    assert ((by_trader_feedback.get("stable") or {}).get("seat_id")) == "stable"
     assert seat_state_snapshot_summary.get("seat_count") == 4
     assert (seat_state_snapshot_summary.get("source_versions") or {}).get("budget_version") == "team_seat_budget_v1"
     assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("seat_id")) == "stable"
+    assert isinstance(((seat_state_snapshot_by_trader.get("stable") or {}).get("assigned_signal_count")), int)
+    assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("assigned_signal_count")) == 0
     assert ((seat_state_snapshot_by_trader.get("stable") or {}).get("positions_summary") or {}).get("symbol_count") == 1
-    assert ((by_trader_feedback.get("trend") or {}).get("status")) == str(trend_feedback.get("status") or "")
-    assert str(stable_feedback.get("apply_mode_effective") or "") == "preview"
-    assert isinstance(stable_feedback.get("constraints_applied"), list)
-    assert ((stable_feedback.get("evidence_source_summary") or {}).get("account_exposure_status")) in {"ok", "success"}
-    assert bool(trend_feedback.get("facts_only")) is True
-    assert str(trend_feedback.get("seat_id") or "") == "trend"
     assert Path(str((exposure.get("artifacts") or {}).get("last_path") or "")).exists()
     assert Path(str((budget.get("artifacts") or {}).get("last_path") or "")).exists()
     plan_inputs_out = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
@@ -791,42 +784,6 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
                     },
                 },
             },
-            "per_trader": {
-                "stable": {
-                    "team_seat_budget_feedback": {
-                        "seat_id": "stable",
-                        "status": "active",
-                        "constraints_applied": ["industry_crowding"],
-                        "deployable_cash": 19000.0,
-                        "current_position_count": 1,
-                        "performance_evidence_status": "ok",
-                        "performance_available_horizons": [20, 60],
-                        "evidence_source_summary": {
-                            "seat_ledger_status": "missing",
-                            "account_exposure_status": "ok",
-                            "performance_evidence_status": "ok",
-                            "risk_hard_limits_status": "unknown"
-                        }
-                    }
-                },
-                "trend": {
-                    "team_seat_budget_feedback": {
-                        "seat_id": "trend",
-                        "status": "limited",
-                        "constraints_applied": ["same_symbol_multi_seat_crowding", "industry_crowding"],
-                        "deployable_cash": 8000.0,
-                        "current_position_count": 1,
-                        "performance_evidence_status": "ok",
-                        "performance_available_horizons": [20],
-                        "evidence_source_summary": {
-                            "seat_ledger_status": "missing",
-                            "account_exposure_status": "ok",
-                            "performance_evidence_status": "ok",
-                            "risk_hard_limits_status": "unknown"
-                        }
-                    }
-                }
-            },
         },
         "signals": [
             {"symbol": "000001.SZ", "target_position": 0.0, "signal_action": "sell", "owner_trader": "stable", "seat_id": "stable"},
@@ -883,10 +840,6 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
         {"reason": "no_owned_signals_today", "seat_count": 1},
         {"reason": "same_symbol_multi_seat_crowding", "seat_count": 1},
     ]
-    per_trader_feedback = diag.get("per_trader_team_seat_feedback_summary") or {}
-    assert ((per_trader_feedback.get("stable") or {}).get("status")) == "active"
-    assert ((per_trader_feedback.get("stable") or {}).get("performance_available_horizons")) == [20, 60]
-    assert ((per_trader_feedback.get("trend") or {}).get("constraints_applied")) == ["same_symbol_multi_seat_crowding", "industry_crowding"]
     explicit_sell_summary = diag.get("explicit_sell_summary") or {}
     assert explicit_sell_summary.get("sell_signal_count") == 1
     assert explicit_sell_summary.get("sell_order_count") == 1

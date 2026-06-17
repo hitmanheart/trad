@@ -343,7 +343,7 @@ def _parse_window_ends(args: argparse.Namespace) -> list[str]:
     raise RuntimeError("window_end_not_provided")
 
 
-def _resolve_window_days(*, cal_svc: Any, window_end: str, hz: int) -> list[str]:
+def _resolve_window_days(*, cal_svc: object, window_end: str, hz: int) -> list[str]:
     from datetime import timedelta
 
     start_guess = (date.fromisoformat(str(window_end)) - timedelta(days=400)).isoformat()

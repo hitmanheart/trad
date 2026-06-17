@@ -857,7 +857,97 @@ def test_account_config_can_carry_forward_latest_cash_only_snapshot_without_new_
     assert isinstance(account_config, dict)
     assert account_config["as_of_date"] == "2026-04-21"
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    carry = snap_last["evidence"]["carry_forward_from_latest_cash_only_snapshot"]
+    evidence = snap_last["evidence"]
+    carry = (
+        evidence.get("carry_forward_from_latest_account_snapshot")
+        or evidence.get("carry_forward_from_latest_cash_only_snapshot")
+    )
+    assert isinstance(carry, dict)
     assert carry["source_as_of_date"] == "2026-04-18"
     assert snap_last["positions"] == {}
     assert snap_last["seat_cash_by_id"]["explorer"] == 45000.0
+
+
+def test_account_config_can_carry_forward_latest_non_empty_snapshot_without_new_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    runtime_dir = tmp_path / "runtime_data"
+    accounting_dir = runtime_dir / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+
+    svc = AccountSnapshotService(
+        ledger_paths=AccountLedgerPaths(base_dir=accounting_dir),
+        snapshot_paths=AccountSnapshotPaths(base_dir=accounting_dir),
+        timezone="Asia/Shanghai",
+    )
+
+    latest_snapshot = {
+        "as_of_date": "2026-04-18",
+        "timezone": "Asia/Shanghai",
+        "status": "ok",
+        "reasons": [],
+        "cash": 32000.0,
+        "positions": {
+            "600000.SH": {
+                "shares": 1000.0,
+                "cost_price": 12.3,
+                "seat_holdings": [
+                    {
+                        "owner_trader": "stable",
+                        "shares_total": 1000.0,
+                        "sellable_shares": 1000.0,
+                        "locked_shares_today": 0.0,
+                        "avg_cost": 12.3,
+                    }
+                ],
+            }
+        },
+        "current_portfolio_value": 44300.0,
+        "peak_portfolio_value": 50000.0,
+        "day_start_portfolio_value": 44300.0,
+        "intraday_peak_portfolio_value": 45000.0,
+        "seat_cash_by_id": {
+            "stable": 8000.0,
+            "trend": 10000.0,
+            "opportunistic": 7000.0,
+            "explorer": 7000.0,
+        },
+        "seat_deployable_cash_by_id": {
+            "stable": 8000.0,
+            "trend": 10000.0,
+            "opportunistic": 7000.0,
+            "explorer": 7000.0,
+        },
+        "evidence": {
+            "source": "ssot(runtime_data/paper_trading_last.json)",
+        },
+        "seat_ownership_summary": {
+            "facts_only": True,
+            "seat_count": 5,
+            "owned_symbols": ["600000.SH"],
+            "shared_symbols": [],
+            "legacy_unassigned_symbols": [],
+            "owner_assignment_method": "snapshot_position_rows_v1",
+        },
+    }
+    (accounting_dir / "account_snapshot_history").mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_snapshot_history" / "2026-04-18_account_snapshot.json").write_text(
+        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (accounting_dir / "account_snapshot_last.json").write_text(
+        json.dumps(latest_snapshot, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    account_config = svc.try_build_account_config(as_of_date="2026-04-21")
+
+    assert isinstance(account_config, dict)
+    assert account_config["as_of_date"] == "2026-04-21"
+    assert account_config["positions"]["600000.SH"]["shares"] == 1000.0
+    snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    carry = snap_last["evidence"]["carry_forward_from_latest_account_snapshot"]
+    assert carry["source_as_of_date"] == "2026-04-18"
+    assert snap_last["positions"]["600000.SH"]["shares"] == 1000.0

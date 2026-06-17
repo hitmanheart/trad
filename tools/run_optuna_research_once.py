@@ -523,9 +523,24 @@ def _resolve_drawdown_guard(
         if isinstance(promotion_decision.get("incumbent_compare_summary"), dict)
         else {}
     )
+    promotion_decision_name = str(promotion_decision.get("decision") or "").strip().lower()
+    promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
     challenger_drawdown = challenger_summary.get("max_drawdown_mean")
     incumbent_drawdown = incumbent_summary.get("max_drawdown_mean")
     if not isinstance(challenger_drawdown, (int, float)) or not isinstance(incumbent_drawdown, (int, float)):
+        if isinstance(challenger_drawdown, (int, float)) and (
+            promotion_decision_name == "promote_initial_incumbent" or promotion_reason == "no_incumbent_available"
+        ):
+            return {
+                "available": False,
+                "accepted": False,
+                "status": "not_applicable_no_incumbent",
+                "reason": "drawdown_guard_not_applicable_without_incumbent",
+                "source": "promotion_decision.no_incumbent_available",
+                "details": {
+                    "challenger_max_drawdown_mean": float(challenger_drawdown),
+                },
+            }
         return {
             "available": False,
             "accepted": False,
@@ -616,14 +631,15 @@ def _resolve_secondary_acceptance(
             dict(quality_metrics or {}),
             mode=normalized_mode,
         )
+        drawdown_not_applicable = str(drawdown_guard.get("status") or "") == "not_applicable_no_incumbent"
         drawdown_available = bool(drawdown_guard.get("available"))
         drawdown_passed = bool(drawdown_guard.get("accepted"))
         quality_passed = bool(quality_guard.get("accepted"))
-        accepted = bool(drawdown_available and drawdown_passed and quality_passed)
-        if not drawdown_available:
+        accepted = bool((drawdown_not_applicable or (drawdown_available and drawdown_passed)) and quality_passed)
+        if not drawdown_available and not drawdown_not_applicable:
             status = "drawdown_guard_missing"
             reason = "drawdown_guard_missing"
-        elif not drawdown_passed:
+        elif not drawdown_not_applicable and not drawdown_passed:
             status = "drawdown_guard_failed"
             reason = str(drawdown_guard.get("reason") or "drawdown_guard_failed")
         elif not quality_passed:
@@ -636,6 +652,9 @@ def _resolve_secondary_acceptance(
                 if holding_status in {"", "unknown"}
                 else "formal_quality_guard_passed_but_holding_outside_primary_style_band"
             )
+        elif drawdown_not_applicable:
+            status = "quality_guard_passed_without_incumbent_drawdown_compare"
+            reason = "formal_quality_guard_passed_without_incumbent_drawdown_compare"
         else:
             status = "aligned_drawdown_quality_passed"
             reason = "holding_drawdown_and_formal_quality_guard_passed"

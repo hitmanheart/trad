@@ -915,7 +915,7 @@ def _run_one(
     window_end: str,
     fp_sha12: str,
     fp_obj: dict[str, Any],
-    cal_svc: Any,
+    cal_svc: object,
     preflight: dict[str, Any],
     position_sizes: list[float],
     off_eval_cache_keys: dict[str, dict[str, Any]],

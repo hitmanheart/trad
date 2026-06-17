@@ -1,0 +1,666 @@
+"""
+文件路径：tests/zservices/training/rl_training_runtime_runs_extracted_tests.py
+文件名：rl_training_runtime_runs_extracted_tests.py
+文件职责：承接 RL training runtime runs 中纯 metadata/receipt/progress/repeat summary 合同测试，降低主测试文件体积。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+# ruff: noqa: F403,F405,I001
+from tests.zservices.rl_training_runtime_test_support import *
+from zservices.training.rl_training_runtime_metadata import (
+    _apply_completed_manifest_metadata,
+    _apply_serving_model_snapshots_metadata,
+    _build_artifact_save_metadata_payload,
+    _build_initial_progress_payload,
+    _build_run_receipt_exception_payload,
+    _build_run_receipt_finish_payload,
+    _build_run_receipt_start_payload,
+    _build_serving_model_snapshots_metadata,
+    _build_training_budget_effective_metadata,
+    _build_training_progress_exception_payload,
+    _build_training_progress_finish_payload,
+    _build_training_progress_reset_payload,
+    _build_warm_start_metadata,
+)
+from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
+
+
+def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    payload = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="scratch",
+        parent_artifact_id=None,
+        parent_trader_type=None,
+        incumbent_artifact_id_before_run=None,
+        optimization_context={
+            "optimization_lane": "baseline",
+            "optimization_pack_id": "pack_1",
+            "compare_baseline_run_id": None,
+            "compare_baseline_artifact_id": "artifact_old",
+            "compare_baseline_source": "registry",
+            "optimization_summary_line": "优化类型=基线续训｜优化包=pack_1",
+            "selection_reuse_run_id": None,
+            "selection_reuse_required": False,
+            "selection_reuse_summary_line": "选股池=独立采样",
+        },
+        compatibility_signature={"algo": "PPO"},
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary={"quality_gate_passed": True},
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision={"decision": "promote"},
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+
+    assert list(payload.keys()) == (
+        "trainer trader_type run_id as_of_date window_days seed stage algo algo_cfg broad_stats fine_stats "
+        "manifest_path training_mode parent_artifact_id parent_trader_type incumbent_artifact_id_before_run "
+        "optimization_context optimization_lane optimization_pack_id compare_baseline_run_id "
+        "compare_baseline_artifact_id compare_baseline_source optimization_summary_line selection_reuse_run_id "
+        "selection_reuse_required selection_reuse_summary_line model_compatibility_signature shadow_reset_policy "
+        "training_budget_effective curriculum_window_plan compare_summary compare_score compare_score_formula "
+        "promotion_decision quality_gate evidence_gate warm_start disable_incumbent_resolution"
+    ).split()
+    assert payload["manifest_path"] == manifest_path.as_posix()
+    assert payload["compare_baseline_artifact_id"] == "artifact_old"
+    assert payload["selection_reuse_required"] is False
+    assert payload["disable_incumbent_resolution"] is False
+
+
+def test_training_budget_effective_metadata_preserves_contract_shape() -> None:
+    payload = _build_training_budget_effective_metadata(
+        training_mode="self_bootstrap_continue",
+        cold_start_stage1_steps=64,
+        cold_start_stage2_steps=32,
+        continue_stage1_scale=0.4,
+        continue_stage2_scale=0.25,
+        continue_lr_scale=0.3,
+        shadow_reset_stage1_steps=128,
+        shadow_reset_stage2_steps=64,
+    )
+
+    assert payload == {
+        "training_mode": "self_bootstrap_continue",
+        "scratch": {
+            "stage1_timesteps": 64,
+            "stage2_timesteps": 32,
+        },
+        "self_bootstrap_continue": {
+            "stage1_scale": 0.4,
+            "stage2_scale": 0.25,
+            "continue_lr_scale": 0.3,
+        },
+        "shadow_reset_candidate": {
+            "stage1_timesteps": 128,
+            "stage2_timesteps": 64,
+        },
+    }
+
+
+def test_warm_start_metadata_preserves_contract_shape() -> None:
+    payload = _build_warm_start_metadata(
+        disabled_reason="removed_from_mainline",
+        obs_builder_id="stable_trading_env_v6",
+    )
+
+    assert payload == {
+        "enabled": False,
+        "source": "none",
+        "disabled_reason": "removed_from_mainline",
+        "obs_builder_id": "stable_trading_env_v6",
+    }
+
+
+def test_completed_manifest_metadata_helper_preserves_mirrored_fields(tmp_path: Path) -> None:
+    manifest_metadata: dict[str, Any] = {
+        "observation_runtime_consistency": {
+            "status": "pending",
+            "failure_reason": "not_checked",
+        }
+    }
+    runtime_metadata: dict[str, Any] = {}
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_as_of_date": "2026-04-18",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": None,
+        "selection_reuse_required": False,
+        "selection_reuse_summary_line": "选股池=独立采样",
+    }
+
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        challenger_compare_summary={"quality_gate_passed": True},
+        challenger_compare_score=1.25,
+        promotion_decision={"promoted": True},
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    assert manifest_metadata["learned_fields_artifact_path"] == (tmp_path / "learning_fields_shadow.json").as_posix()
+    assert manifest_metadata["learning_fields_shadow"] == {"status": "ready", "symbol_count": 2}
+    assert manifest_metadata["observation_runtime_consistency"] == {
+        "status": "ok",
+        "failure_reason": None,
+    }
+    assert manifest_metadata["training_mode"] == "self_bootstrap_continue"
+    assert manifest_metadata["parent_artifact_id"] == "parent_1"
+    assert manifest_metadata["parent_trader_type"] == "stable"
+    assert manifest_metadata["incumbent_artifact_id_before_run"] == "incumbent_1"
+    assert manifest_metadata["model_compatibility_signature"] == {"algo": "PPO"}
+    assert manifest_metadata["compare_summary"] == {"quality_gate_passed": True}
+    assert manifest_metadata["compare_score"] == 1.25
+    assert manifest_metadata["promotion_decision"] == {"promoted": True}
+    assert manifest_metadata["bootstrap_incumbent_decision"] == {"reason": "registry_mainline"}
+    assert manifest_metadata["disable_incumbent_resolution"] is False
+    assert runtime_metadata["compare_summary"] == manifest_metadata["compare_summary"]
+    assert runtime_metadata["compare_score"] == manifest_metadata["compare_score"]
+    assert runtime_metadata["promotion_decision"] == manifest_metadata["promotion_decision"]
+    assert runtime_metadata["bootstrap_incumbent_decision"] == manifest_metadata["bootstrap_incumbent_decision"]
+    assert runtime_metadata["disable_incumbent_resolution"] is False
+    assert runtime_metadata["optimization_pack_id"] == "pack_1"
+    assert "learned_fields_artifact_path" not in runtime_metadata
+    assert "learning_fields_shadow" not in runtime_metadata
+
+
+def test_completed_manifest_and_artifact_metadata_share_contract_fields(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_as_of_date": "2026-04-18",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": "run_old",
+        "selection_reuse_required": True,
+        "selection_reuse_summary_line": "选股池=复用 run_id=run_old",
+    }
+    compatibility_signature = {"algo": "PPO", "observation_profile": "d1_observation_v9_sector13"}
+    challenger_compare_summary = {"quality_gate_passed": True, "status": "ready"}
+    promotion_decision = {"decision": "promote", "promoted": True}
+
+    artifact_metadata = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature=compatibility_signature,
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary=challenger_compare_summary,
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision=promotion_decision,
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+    manifest_metadata: dict[str, Any] = {}
+    runtime_metadata: dict[str, Any] = {}
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="self_bootstrap_continue",
+        parent_artifact_id="parent_1",
+        parent_trader_type="stable",
+        incumbent_artifact_id_before_run="incumbent_1",
+        optimization_context=optimization_context,
+        compatibility_signature=compatibility_signature,
+        challenger_compare_summary=challenger_compare_summary,
+        challenger_compare_score=1.25,
+        promotion_decision=promotion_decision,
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    shared_fields = (
+        "training_mode parent_artifact_id parent_trader_type incumbent_artifact_id_before_run "
+        "optimization_context optimization_lane optimization_pack_id compare_baseline_run_id "
+        "compare_baseline_artifact_id compare_baseline_source optimization_summary_line "
+        "selection_reuse_run_id selection_reuse_required selection_reuse_summary_line "
+        "model_compatibility_signature compare_summary compare_score promotion_decision "
+        "disable_incumbent_resolution"
+    ).split()
+    for field in shared_fields:
+        assert manifest_metadata[field] == artifact_metadata[field]
+
+    assert manifest_metadata["compare_baseline_manifest_path"] == optimization_context["compare_baseline_manifest_path"]
+    assert manifest_metadata["compare_baseline_as_of_date"] == optimization_context["compare_baseline_as_of_date"]
+    assert "compare_baseline_manifest_path" not in artifact_metadata
+    assert manifest_metadata["bootstrap_incumbent_decision"] == {"reason": "registry_mainline"}
+    assert "bootstrap_incumbent_decision" not in artifact_metadata
+    assert runtime_metadata["compare_score"] == manifest_metadata["compare_score"]
+    assert runtime_metadata["promotion_decision"] == manifest_metadata["promotion_decision"]
+
+
+def test_completed_manifest_and_artifact_metadata_include_periodic_scratch_challenger_fields(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    optimization_context = {
+        "optimization_lane": "baseline",
+        "optimization_pack_id": "pack_1",
+        "compare_baseline_run_id": "run_old",
+        "compare_baseline_artifact_id": "artifact_old",
+        "compare_baseline_manifest_path": "runtime_data/training_runs/old/manifest.json",
+        "compare_baseline_as_of_date": "2026-04-18",
+        "compare_baseline_source": "registry",
+        "optimization_summary_line": "优化类型=基线续训",
+        "selection_reuse_run_id": None,
+        "selection_reuse_required": False,
+        "selection_reuse_summary_line": "选股池=独立采样",
+        "training_release_lane": "periodic_scratch_challenger",
+        "scratch_challenger_cycle_id": "psc_20260509",
+        "scratch_challenger_schedule_mode": "periodic",
+        "scratch_challenger_expected_container": "scheduler_iofast",
+        "scratch_challenger_replace_gate_version": "unified_champion_replace_gate_v1",
+        "scratch_challenger_parent_incumbent_artifact_id": "artifact_old",
+        "scratch_challenger_parent_incumbent_run_id": "run_old",
+    }
+
+    artifact_metadata = _build_artifact_save_metadata_payload(
+        trainer="trader_rl_runtime",
+        trader_type="stable",
+        run_id="run_1",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        stage="broad_then_fine",
+        algo="PPO",
+        algo_cfg={"learning_rate": 0.0003},
+        broad_stats={"symbols": 2},
+        fine_stats={"symbols": 1},
+        manifest_path=manifest_path,
+        training_mode="scratch_no_continue",
+        parent_artifact_id="",
+        parent_trader_type="",
+        incumbent_artifact_id_before_run="artifact_old",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        shadow_reset_policy={"enabled": False},
+        training_budget_effective={"stage1_timesteps": 64},
+        curriculum_window_plan={"mode": "single"},
+        challenger_compare_summary={"quality_gate_passed": True, "status": "ready"},
+        challenger_compare_score=1.25,
+        compare_score_formula={"weights": {}},
+        promotion_decision={"decision": "keep_incumbent", "promoted": False},
+        quality_gate={"passed": True},
+        evidence_gate={"passed": True},
+        warm_start={"mode": "scratch"},
+        disable_incumbent_resolution=False,
+    )
+    manifest_metadata: dict[str, Any] = {}
+    runtime_metadata: dict[str, Any] = {}
+    _apply_completed_manifest_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        learned_fields_artifact_path=tmp_path / "learning_fields_shadow.json",
+        learning_fields_shadow_summary={"status": "ready", "symbol_count": 2},
+        training_mode="scratch_no_continue",
+        parent_artifact_id="",
+        parent_trader_type="",
+        incumbent_artifact_id_before_run="artifact_old",
+        optimization_context=optimization_context,
+        compatibility_signature={"algo": "PPO"},
+        challenger_compare_summary={"quality_gate_passed": True, "status": "ready"},
+        challenger_compare_score=1.25,
+        promotion_decision={"decision": "keep_incumbent", "promoted": False},
+        bootstrap_incumbent_decision={"reason": "registry_mainline"},
+        disable_incumbent_resolution=False,
+    )
+
+    for field in (
+        "training_release_lane scratch_challenger_cycle_id scratch_challenger_schedule_mode "
+        "scratch_challenger_expected_container scratch_challenger_replace_gate_version "
+        "scratch_challenger_parent_incumbent_artifact_id scratch_challenger_parent_incumbent_run_id"
+    ).split():
+        assert manifest_metadata[field] == artifact_metadata[field]
+        assert runtime_metadata[field] == artifact_metadata[field]
+
+
+def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    progress_path = tmp_path / "runtime_data" / "tmp" / "rl_training_progress" / "run_1.json"
+    start_payload = _build_run_receipt_start_payload(
+        run_id="run_1",
+        trader_type="stable",
+        as_of_date="2026-04-25",
+        window_days=90,
+        seed=123,
+        device="cpu",
+        metadata={
+            "observation_profile": "d1_observation_v9_sector13",
+            "observation_profile_effective": "custom_from_d1_observation_v9_sector13",
+            "observation_profile_status": "explicit_flag_override",
+        },
+        disable_dynamic_risk_scaling=False,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+        enable_fundamental_requested=False,
+        enable_fundamental_effective=False,
+        enable_market_env_features_requested=True,
+        enable_market_env_features_effective=True,
+        enable_market_env_probe_features_requested=False,
+        enable_market_env_probe_features_effective=False,
+        vector_env_config={"enabled_effective": False},
+        progress_path=progress_path,
+        manifest_path=manifest_path,
+    )
+    finish_payload = _build_run_receipt_finish_payload(
+        run_id="run_1",
+        trader_type="stable",
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        manifest_path=manifest_path,
+        artifact_id="artifact_1",
+        quality_gate_passed=True,
+        evidence_gate={"passed": True},
+        eval_metrics={"positive_day_rate_mean": 0.5},
+        promotion_decision={"decision": "promote"},
+        bootstrap_incumbent_decision={"decision": "write_initial"},
+        progress_path=progress_path,
+    )
+    exception_payload = _build_run_receipt_exception_payload(
+        run_id="run_1",
+        trader_type="stable",
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        error="boom",
+        manifest_path=manifest_path,
+        progress_path=progress_path,
+    )
+
+    expected_key_orders = {
+        "start": (
+            "run_id trader_type as_of_date window_days seed device observation_profile "
+            "observation_profile_effective observation_profile_status disable_dynamic_risk_scaling "
+            "stage1_timesteps stage2_timesteps eval_episodes enable_fundamental_requested "
+            "enable_fundamental_effective enable_market_env_features_requested "
+            "enable_market_env_features_effective enable_market_env_probe_features_requested "
+            "enable_market_env_probe_features_effective enable_market_env_raw_facts_requested "
+            "enable_market_env_raw_facts_effective enable_market_env_raw_breadth_requested "
+            "enable_market_env_raw_breadth_effective vector_env progress_path manifest_path"
+        ).split(),
+        "finish": (
+            "run_id trader_type status started_at_utc finished_at_utc duration_sec manifest_path artifact_id "
+            "quality_gate_passed evidence_gate eval promotion_decision bootstrap_incumbent_decision progress_path"
+        ).split(),
+        "exception": (
+            "run_id trader_type status started_at_utc finished_at_utc duration_sec error manifest_path progress_path"
+        ).split(),
+    }
+    for payload_name, payload in {
+        "start": start_payload,
+        "finish": finish_payload,
+        "exception": exception_payload,
+    }.items():
+        assert list(payload.keys()) == expected_key_orders[payload_name]
+
+    assert start_payload["manifest_path"] == manifest_path.as_posix()
+    assert start_payload["progress_path"] == progress_path.as_posix()
+    assert start_payload["vector_env"] == {"enabled_effective": False}
+    assert finish_payload["status"] == "completed"
+    assert finish_payload["quality_gate_passed"] is True
+    assert exception_payload["status"] == "failed"
+    assert exception_payload["error"] == "boom"
+
+
+def test_serving_model_snapshots_metadata_preserves_contract_shape() -> None:
+    payload = _build_serving_model_snapshots_metadata(
+        status="skipped",
+        reason="compare_summary_not_ready",
+        trader_type="stable",
+    )
+
+    assert payload == {"status": "skipped", "reason": "compare_summary_not_ready", "trader_type": "stable"}
+
+
+def test_serving_model_snapshots_metadata_helper_preserves_mirrored_fields() -> None:
+    manifest_metadata: dict[str, Any] = {"run_id": "run_1"}
+    runtime_metadata: dict[str, Any] = {"run_id": "run_1"}
+    snapshot_sync_result = {
+        "status": "skipped",
+        "reason": "compare_summary_not_ready",
+        "trader_type": "stable",
+    }
+
+    _apply_serving_model_snapshots_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        snapshot_sync_result=snapshot_sync_result,
+    )
+
+    assert manifest_metadata["serving_model_snapshots"] == snapshot_sync_result
+    assert runtime_metadata["serving_model_snapshots"] == snapshot_sync_result
+
+
+def test_serving_model_snapshots_metadata_helper_ignores_empty_payload() -> None:
+    manifest_metadata: dict[str, Any] = {"run_id": "run_1"}
+    runtime_metadata: dict[str, Any] = {"run_id": "run_1"}
+
+    _apply_serving_model_snapshots_metadata(
+        manifest_metadata=manifest_metadata,
+        runtime_metadata=runtime_metadata,
+        snapshot_sync_result={},
+    )
+
+    assert "serving_model_snapshots" not in manifest_metadata
+    assert "serving_model_snapshots" not in runtime_metadata
+
+
+def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    progress_path = tmp_path / "runtime_data" / "tmp" / "rl_training_progress" / "run_1.json"
+    initial_payload = _build_initial_progress_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        progress_path=progress_path,
+        manifest_path=manifest_path,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+    )
+    reset_payload = _build_training_progress_reset_payload(
+        updated_at_utc="2026-04-25T01:00:10Z",
+        training_mode="scratch",
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+    )
+    finish_payload = _build_training_progress_finish_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        stage1_steps=64,
+        stage2_steps=32,
+        eval_episodes=2,
+        artifact_id="artifact_1",
+        quality_gate_passed=True,
+        evidence_gate={"passed": True},
+        promotion_decision={"decision": "promote"},
+        bootstrap_incumbent_decision={"decision": "write_initial"},
+    )
+    exception_payload = _build_training_progress_exception_payload(
+        started_at_utc="2026-04-25T01:00:00Z",
+        finished_at_utc="2026-04-25T01:01:00Z",
+        duration_sec=60,
+        stage1_steps=64,
+        stage2_steps=32,
+        error="boom",
+    )
+
+    expected_key_orders = {
+        "initial": "status stage started_at_utc progress_path manifest_path stages".split(),
+        "reset": "status stage updated_at_utc training_mode overall stages".split(),
+        "finish": (
+            "status stage started_at_utc finished_at_utc duration_sec overall stage_progress stages artifact_id "
+            "quality_gate_passed evidence_gate promotion_decision bootstrap_incumbent_decision"
+        ).split(),
+    }
+    for payload_name, payload in {
+        "initial": initial_payload,
+        "reset": reset_payload,
+        "finish": finish_payload,
+    }.items():
+        assert list(payload.keys()) == expected_key_orders[payload_name]
+
+    assert initial_payload["manifest_path"] == manifest_path.as_posix()
+    assert initial_payload["stages"]["stage1"] == {"timesteps_total": 64, "timesteps_done": 0}
+    assert reset_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 0, "percent": 0.0}
+    assert finish_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 96, "percent": 100.0}
+    assert finish_payload["stage_progress"] == {
+        "timesteps_total": 96,
+        "timesteps_done": 96,
+        "percent": 100.0,
+        "eta_sec": 0,
+    }
+    assert exception_payload["overall"] == {"timesteps_total": 96, "timesteps_done": None, "percent": None}
+    assert exception_payload["stage_progress"] == {
+        "timesteps_total": None,
+        "timesteps_done": None,
+        "percent": None,
+        "eta_sec": None,
+    }
+    assert exception_payload["error"] == "boom"
+
+
+def test_training_repeat_summary_preserves_contract_shape() -> None:
+    repeat_plan = [
+        {
+            "repeat_index": repeat_index,
+            "repeat_seed_stride": 7,
+            "seed": seed,
+            "repeat_group_id": "group_1",
+            "repeat_selection_mode": repeat_selection_mode,
+        }
+        for repeat_index, seed, repeat_selection_mode in (
+            (1, 100, "new_pool"),
+            (2, 107, "same_pool"),
+        )
+    ]
+    repeat_results = [
+        {
+            "repeat_index": repeat_index,
+            "repeat_selection_mode": repeat_selection_mode,
+            "result": {
+                "success": True,
+                "run_id": run_id,
+                "trader_type": "stable",
+                "artifact_id": artifact_id,
+                "manifest_path": manifest_path,
+                "metrics": {
+                    "compare": {
+                        "challenger_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": profitability_after_fee,
+                            "profitability_mean": profitability_mean,
+                        }
+                    }
+                },
+                "evidence_gate": {"passed": True},
+                "promotion_decision": {
+                    "decision": decision,
+                    "challenger_compare_score": challenger_compare_score,
+                },
+            },
+        }
+        for (
+            repeat_index,
+            repeat_selection_mode,
+            run_id,
+            artifact_id,
+            manifest_path,
+            profitability_after_fee,
+            profitability_mean,
+            decision,
+            challenger_compare_score,
+        ) in (
+            (1, "new_pool", "run_1", "artifact_1", "/tmp/run_1/manifest.json", 0.01, 0.02, "hold", 1.0),
+            (2, "same_pool", "run_2", "artifact_2", "/tmp/run_2/manifest.json", 0.03, 0.04, "promote", 2.0),
+        )
+    ]
+
+    summary = summarize_training_repeat_results(
+        repeat_plan=repeat_plan,
+        repeat_results=repeat_results,
+        primary_repeat_index=1,
+    )
+
+    assert list(summary.keys()) == (
+        "repeat_runs_planned repeat_runs_completed repeat_seed_stride repeat_group_id base_seed "
+        "primary_repeat_index primary_run_id primary_repeat_selection_mode latest_run_id "
+        "latest_repeat_index latest_repeat_selection_mode best_repeat_index best_repeat_run_id "
+        "best_repeat_net5 repeat_selection_modes successful_runs quality_gate_passed_runs "
+        "evidence_gate_passed_runs promoted_runs run_ids"
+    ).split()
+    assert summary["repeat_runs_planned"] == 2
+    assert summary["repeat_runs_completed"] == 2
+    assert summary["repeat_seed_stride"] == 7
+    assert summary["repeat_group_id"] == "group_1"
+    assert summary["base_seed"] == 100
+    assert summary["primary_run_id"] == "run_1"
+    assert summary["latest_run_id"] == "run_2"
+    assert summary["best_repeat_index"] == 2
+    assert summary["best_repeat_run_id"] == "run_2"
+    assert summary["best_repeat_net5"] == 0.03
+    assert summary["repeat_selection_modes"] == ["new_pool", "same_pool"]
+    assert summary["successful_runs"] == 2
+    assert summary["quality_gate_passed_runs"] == 2
+    assert summary["evidence_gate_passed_runs"] == 2
+    assert summary["promoted_runs"] == 1
+    assert summary["run_ids"] == ["run_1", "run_2"]

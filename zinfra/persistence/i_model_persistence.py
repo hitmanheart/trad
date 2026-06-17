@@ -15,7 +15,7 @@ class IModelPersistence(ABC):
     @abstractmethod
     def save_model(
         self,
-        model: Any,
+        model: object,
         model_id: str,
         metadata: dict[str, Any] | None = None,
         **kwargs,
@@ -36,7 +36,7 @@ class IModelPersistence(ABC):
         """
 
     @abstractmethod
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> Any:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
         """加载模型
 
         Args:

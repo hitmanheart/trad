@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -221,6 +221,170 @@ def _resolve_today_workflow_plan_source_dir(
     return source_date, source_dir
 
 
+def _resolve_data_update_history_dir_for_ui() -> Path:
+    try:
+        from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir
+
+        history_dir = Path(str(resolve_history_dir())).expanduser()
+        if not history_dir.is_absolute():
+            return (Path.cwd() / history_dir).resolve()
+        return history_dir
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return (Path.cwd() / "data_cache" / "data_update_history").resolve()
+
+
+def _parse_iso_datetime_or_none(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _task_history_time_key(payload: dict[str, Any]) -> str:
+    for key in ("completed_at", "started_at", "created_at"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _build_latest_task_fact_for_as_of_date(
+    *,
+    history_dir: Path,
+    as_of_date: str,
+    task_type: str,
+    workflow_prefix: str | None = None,
+) -> dict[str, Any] | None:
+    if not history_dir.exists() or not history_dir.is_dir():
+        return None
+    latest: dict[str, Any] | None = None
+    latest_key = ""
+    for path in sorted(history_dir.glob("*.json")):
+        payload = _try_read_json_dict(path)
+        if not isinstance(payload, dict):
+            continue
+        if str(payload.get("task_type") or "").strip() != task_type:
+            continue
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, dict):
+            continue
+        if str(metadata.get("as_of_date") or "").strip() != as_of_date:
+            continue
+        workflow_id = str(metadata.get("workflow_id") or "").strip()
+        if workflow_prefix and not workflow_id.startswith(workflow_prefix):
+            continue
+        payload_key = _task_history_time_key(payload)
+        if latest is None or payload_key >= latest_key:
+            latest = dict(payload)
+            latest["_history_file"] = path.name
+            latest_key = payload_key
+    return latest
+
+
+def _build_today_formal_plan_history_status(
+    *,
+    as_of_date: str,
+    formal_plan_path: Path | None,
+) -> dict[str, Any]:
+    history_dir = _resolve_data_update_history_dir_for_ui()
+    latest_daily_export = _build_latest_task_fact_for_as_of_date(
+        history_dir=history_dir,
+        as_of_date=as_of_date,
+        task_type="trader_plan_export",
+        workflow_prefix="daily_workflow_",
+    )
+    latest_export = _build_latest_task_fact_for_as_of_date(
+        history_dir=history_dir,
+        as_of_date=as_of_date,
+        task_type="trader_plan_export",
+    )
+    formal_exists = formal_plan_path is not None
+    daily_status = str((latest_daily_export or {}).get("status") or "").strip().lower()
+    latest_status = str((latest_export or {}).get("status") or "").strip().lower()
+    daily_completed_at = str((latest_daily_export or {}).get("completed_at") or "").strip()
+    latest_completed_at = str((latest_export or {}).get("completed_at") or "").strip()
+    daily_completed_dt = _parse_iso_datetime_or_none(daily_completed_at)
+    latest_completed_dt = _parse_iso_datetime_or_none(latest_completed_at)
+    plan_mtime_dt: datetime | None = None
+    if formal_plan_path is not None:
+        try:
+            plan_mtime_dt = datetime.fromtimestamp(formal_plan_path.stat().st_mtime, tz=timezone.utc)
+        except (OSError, ValueError):
+            plan_mtime_dt = None
+    recovered_after_failed_daily = (
+        formal_exists
+        and daily_status == "failed"
+        and (
+            (latest_status == "completed" and daily_completed_dt is not None and latest_completed_dt is not None and latest_completed_dt > daily_completed_dt)
+            or (daily_completed_dt is not None and plan_mtime_dt is not None and plan_mtime_dt > daily_completed_dt)
+        )
+    )
+    if not formal_exists:
+        status_kind = "missing"
+        banner_level = "error"
+        banner_text = "今日正式计划缺失。以下内容仅为历史计划，不可当作今日交易依据。"
+    elif recovered_after_failed_daily:
+        status_kind = "recovered_after_failed_daily_workflow"
+        banner_level = "warning"
+        banner_text = "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。"
+    elif daily_status == "failed":
+        status_kind = "formal_exists_but_daily_workflow_failed"
+        banner_level = "warning"
+        banner_text = "今日正式计划文件已存在，但最近一次当日日工作流计划导出仍显示失败；请先核对任务历史与生成时间。"
+    else:
+        status_kind = "ready"
+        banner_level = "success"
+        banner_text = "今日正式计划已存在，当前未发现当日日工作流计划导出的失败留痕。"
+    return {
+        "history_dir_path": history_dir.as_posix(),
+        "latest_daily_workflow_trader_plan_export_status": daily_status,
+        "latest_daily_workflow_trader_plan_export_task_id": str((latest_daily_export or {}).get("task_id") or ""),
+        "latest_daily_workflow_trader_plan_export_completed_at": daily_completed_at,
+        "latest_daily_workflow_trader_plan_export_error_message": str((latest_daily_export or {}).get("error_message") or ""),
+        "latest_trader_plan_export_status": latest_status,
+        "latest_trader_plan_export_task_id": str((latest_export or {}).get("task_id") or ""),
+        "latest_trader_plan_export_completed_at": latest_completed_at,
+        "latest_trader_plan_export_error_message": str((latest_export or {}).get("error_message") or ""),
+        "today_formal_plan_status_kind": status_kind,
+        "today_formal_plan_banner_level": banner_level,
+        "today_formal_plan_banner_text": banner_text,
+    }
+
+
+def _build_formal_plan_status_for_as_of_date(
+    *,
+    plan_root: Path,
+    as_of_date: str,
+) -> dict[str, Any]:
+    day = str(as_of_date or "").strip()
+    if not day:
+        return {
+            "current_formal_exists": False,
+            "today_formal_plan_status_kind": "missing",
+            "today_formal_plan_banner_level": "error",
+            "today_formal_plan_banner_text": "计划日期缺失，无法判断正式计划状态。",
+        }
+    plan_dir = plan_root / day
+    formal_plan_path = (
+        _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+        if plan_dir.exists() and plan_dir.is_dir()
+        else None
+    )
+    status = _build_today_formal_plan_history_status(
+        as_of_date=day,
+        formal_plan_path=formal_plan_path,
+    )
+    status["current_formal_exists"] = formal_plan_path is not None
+    status["current_formal_plan_file"] = formal_plan_path.name if formal_plan_path is not None else ""
+    return status
+
+
 def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = None) -> dict[str, Any]:
     today_date = today or datetime.now().date()
     today_str = today_date.isoformat()
@@ -237,6 +401,10 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     baseline_exists = baseline_path.exists()
     final_exists = final_path.exists()
     formal_exists = formal_plan_path is not None
+    history_status = _build_today_formal_plan_history_status(
+        as_of_date=today_str,
+        formal_plan_path=formal_plan_path,
+    )
     effective_role = "missing"
     if formal_plan_path is not None:
         described_role = str(_describe_workflow_plan_file(formal_plan_path.name).get("role") or "missing")
@@ -306,6 +474,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
             if formal_exists
             else "今日正式计划入口未生成"
         ),
+        **history_status,
     }
 
 

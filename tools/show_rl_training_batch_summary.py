@@ -301,6 +301,16 @@ def _build_registry_write_gate_summary(meta: JsonDict) -> str:
         return f"registry_gate=allow(compare={compare_status or 'ready'})"
     if reason == "compare_summary_not_ready":
         return f"registry_gate=block(compare={compare_status or 'unknown'},reason=训练对比摘要未就绪)"
+    if reason == "compare_baseline_as_of_date_missing":
+        current_as_of_date = str(gate.get("current_as_of_date") or "").strip()
+        return f"registry_gate=block(reason=冠军对照窗口日期缺失,current={current_as_of_date or 'unknown'})"
+    if reason == "compare_baseline_as_of_date_mismatch":
+        baseline_as_of_date = str(gate.get("compare_baseline_as_of_date") or "").strip()
+        current_as_of_date = str(gate.get("current_as_of_date") or "").strip()
+        return (
+            "registry_gate=block(reason=冠军对照窗口不是当前交易日,"
+            f"baseline={baseline_as_of_date or 'unknown'},current={current_as_of_date or 'unknown'})"
+        )
     return f"registry_gate=block(reason={reason or '未满足晋升条件'})"
 
 

@@ -1506,6 +1506,65 @@ def test_promotion_evidence_surfaces_rl_registry_gate_summary_from_latest_batch(
     assert "训练对比摘要未就绪" in str(recommendation.get("rl_registry_gate_summary") or "")
 
 
+def test_promotion_evidence_reports_stale_baseline_window_registry_gate(tmp_path: Path, monkeypatch) -> None:
+    from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
+
+    offline_eval_last = tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json"
+    _write_json(
+        offline_eval_last,
+        _mk_offline_eval_report(window_end="2026-06-16", cand=0.12, eq=0.10, gov=0.15),
+    )
+
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "rl_stable_demo" / "manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "metadata": {
+                "registry_write_gate": {
+                    "allowed": False,
+                    "reason": "compare_baseline_as_of_date_mismatch",
+                    "compare_summary_status": "ready",
+                    "compare_baseline_as_of_date": "2026-06-05",
+                    "current_as_of_date": "2026-06-16",
+                },
+                "promotion_decision": {
+                    "promoted": True,
+                    "reason": "model_gate_passed",
+                },
+            }
+        },
+    )
+
+    _write_json(
+        tmp_path / "runtime_data" / "tmp" / "rl_training_batch_last.json",
+        {
+            "batch_id": "batch_demo",
+            "as_of_date": "2026-06-16",
+            "results_by_trader_type": {
+                "stable": {
+                    "result": {
+                        "manifest_path": str(manifest_path),
+                    }
+                }
+            },
+        },
+    )
+
+    out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
+    rl_gate = out.get("rl_registry_gate") if isinstance(out.get("rl_registry_gate"), dict) else {}
+    recommendation = out.get("recommendation") if isinstance(out.get("recommendation"), dict) else {}
+
+    assert rl_gate.get("status") == "ready"
+    assert rl_gate.get("blocked_traders") == ["stable"]
+    assert "冠军对照窗口不是当前交易日" in str(rl_gate.get("summary_line") or "")
+    assert recommendation.get("rl_registry_gate_status") == "ready"
+    assert recommendation.get("rl_registry_gate_blocked_traders") == ["stable"]
+    assert "冠军对照窗口不是当前交易日" in str(recommendation.get("rl_registry_gate_summary") or "")
+
+
 def test_promotion_evidence_reads_stock_selection_quality_reference_without_recomputing(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.promotion_evidence_service import generate_promotion_evidence_report
 

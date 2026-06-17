@@ -978,14 +978,14 @@ def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
     return _build_view_plan_from_raw_plan(as_of_date=as_of_date, raw_plan=raw_plan, plan_path=plan_path)
 
 
-def _call_trading_plan_evidence_renderer(name: str, /, *args: Any, **kwargs: Any) -> Any:
+def _call_trading_plan_evidence_renderer(name: str, /, *args: object, **kwargs: object) -> object:
     """Canonical thin wrapper: keep external imports on trading_plan_page.py."""
     from zui.pages.trading_plan_page_modules import trading_plan_page_evidence_renderers as _mod
 
     return getattr(_mod, name)(*args, **kwargs)
 
 
-def _call_trading_plan_seat_state_readout(name: str, /, *args: Any, **kwargs: Any) -> Any:
+def _call_trading_plan_seat_state_readout(name: str, /, *args: object, **kwargs: object) -> object:
     """Canonical thin wrapper: keep seat-state helper imports on trading_plan_page.py."""
     from zui.pages.trading_plan_page_modules import trading_plan_page_seat_state_readouts as _mod
 
@@ -1044,14 +1044,31 @@ def _build_opening_overview_readout(
         if isinstance(seat_state_readout, dict) and isinstance(seat_state_readout.get("rows"), list)
         else []
     )
-    if not seat_rows:
-        seat_rows = _build_trader_team_seat_feedback_rows(diagnostics)
     sector_env = _build_sector_env_status_readout(sector_env_validation)
     market_env = (
         market_env_raw
         if isinstance(market_env_raw, dict) and str(market_env_raw.get("status") or "").strip()
         else _market_env_display_from_diagnostics(diagnostics)
     )
+
+    trader_rows_out: list[dict[str, str]] = []
+    for row in seat_rows:
+        if not isinstance(row, dict):
+            continue
+        assigned_signals = row.get("assigned_signals")
+        current_positions = row.get("current_position_count")
+        trader_rows_out.append(
+            {
+                "trader": str(row.get("trader") or ""),
+                "今日状态": str(row.get("status") or ""),
+                "今日归属信号": str(assigned_signals if assigned_signals is not None else "0"),
+                "当前持仓数": str(current_positions if current_positions is not None else "0"),
+                "今日可批新增": str(row.get("approved_buying_power") or row.get("deployable_cash") or "未知"),
+                "可动现金": str(row.get("deployable_cash") or "未知"),
+                "已占用资本": str(row.get("committed_capital") or "未知"),
+                "限制原因": str(row.get("constraints") or "无明显限制"),
+            }
+        )
 
     return {
         "market": {
@@ -1095,18 +1112,7 @@ def _build_opening_overview_readout(
                 )
             ),
         },
-        "trader_rows": [
-            {
-                "trader": str(row.get("trader") or ""),
-                "今日状态": str(row.get("status") or ""),
-                "今日可批新增": str(row.get("approved_buying_power") or row.get("deployable_cash") or "未知"),
-                "可动现金": str(row.get("deployable_cash") or "未知"),
-                "已占用资本": str(row.get("committed_capital") or "未知"),
-                "限制原因": str(row.get("constraints") or "无明显限制"),
-            }
-            for row in seat_rows
-            if isinstance(row, dict)
-        ][:4],
+        "trader_rows": trader_rows_out[:4],
         "sector_env": sector_env,
     }
 
@@ -1955,6 +1961,16 @@ class TradingPlanPage(ZBasePage):
         st.markdown("### 🗂️ 今日计划状态")
         st.caption("业务主读法只保留两层：基础计划(baseline)=前夜计划；最终计划(final)=今日正式计划。")
 
+        banner_text = str(status.get("today_formal_plan_banner_text") or "").strip()
+        banner_level = str(status.get("today_formal_plan_banner_level") or "").strip().lower()
+        if banner_text:
+            if banner_level == "error":
+                st.error(banner_text)
+            elif banner_level == "warning":
+                st.warning(banner_text)
+            else:
+                st.success(banner_text)
+
         col1, col2 = st.columns(2)
         with col1:
             st.metric("基础计划(baseline)", "已生成" if status.get("baseline_exists") else "未生成")
@@ -2747,6 +2763,10 @@ class TradingPlanPage(ZBasePage):
             '说明：这里的仓位是"今天计划想把组合调到多少"，不是"当前已经持有多少"。'
             '当前真实持仓请看上面的"当前持仓"区块。'
         )
+        st.caption(
+            '说明：下表里的"今日归属信号"表示今天哪些候选/信号被分给该 Trader 负责，'
+            '不等于账户已经持有这些股票；真实持股请只看"当前持仓数"和上方"当前持仓"区块。'
+        )
 
         if trader_rows:
             st.markdown("**Trader 今日可用席位**")
@@ -3088,10 +3108,15 @@ class TradingPlanPage(ZBasePage):
             plan_root=self._workflow_plan_root(),
             today=datetime.now().date(),
         )
-        if not bool(today_status.get("current_formal_exists")):
-            st.error(
-                "今日正式计划缺失。以下内容仅为历史计划，不可当作今日交易依据。"
-            )
+        banner_text = str(today_status.get("today_formal_plan_banner_text") or "").strip()
+        banner_level = str(today_status.get("today_formal_plan_banner_level") or "").strip().lower()
+        if banner_text:
+            if banner_level == "error":
+                st.error(banner_text)
+            elif banner_level == "warning":
+                st.warning(banner_text)
+            elif banner_level == "success":
+                st.success(banner_text)
         plans = self._load_workflow_plans_index()
         if not plans:
             st.info("暂无落盘交易计划文件。")

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from zui.pages.trading_plan_page import (
+    _build_opening_overview_readout,
     _build_trading_plan_experience_display,
     _build_view_plan_from_raw_plan,
 )
@@ -211,3 +212,37 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
     assert out["strategy_quality"]["summary"]["primary_focus_code"] == "latest_only"
     assert str(out["_source"]["review_memory_path"]).endswith("review_memory_last.json")
     assert str(out["_source"]["strategy_quality_path"]).endswith("strategy_quality_last.json")
+
+
+def test_build_opening_overview_readout_separates_assigned_signals_from_current_positions() -> None:
+    out = _build_opening_overview_readout(
+        full_plan={
+            "diagnostics": {"team_seat_budget": {"global_budget": {"target_gross_exposure": 0.9}}},
+            "trader_evidence": {
+                "seat_state_snapshot_summary": {"as_of_date": "2026-06-16", "seat_count": 4},
+                "seat_state_snapshot_summary_by_trader": {
+                    "stable": {
+                        "seat_id": "stable",
+                        "status": "active",
+                        "assigned_signal_count": 3,
+                        "approved_buying_power": 45000.0,
+                        "deployable_cash": 45000.0,
+                        "committed_capital": 0.0,
+                        "positions_summary": {
+                            "symbol_count": 0,
+                            "sellable_symbol_count": 0,
+                            "locked_symbol_count": 0,
+                        },
+                        "constraints_applied": ["theme_crowding"],
+                        "evidence_source_summary": {},
+                    }
+                }
+            }
+        }
+    )
+
+    trader_rows = out.get("trader_rows")
+    assert isinstance(trader_rows, list)
+    stable_row = next(row for row in trader_rows if row.get("trader") == "稳健席位")
+    assert stable_row["今日归属信号"] == "3"
+    assert stable_row["当前持仓数"] == "0"

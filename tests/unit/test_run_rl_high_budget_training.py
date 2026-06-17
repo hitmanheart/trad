@@ -1446,6 +1446,38 @@ def test_build_registry_write_gate_summary_line_reports_compare_not_ready() -> N
     assert "训练对比摘要未就绪" in str(out or "")
 
 
+def test_build_registry_write_gate_summary_line_reports_stale_baseline_window() -> None:
+    out = _build_registry_write_gate_summary_line(
+        registry_write_gate={
+            "allowed": False,
+            "reason": "compare_baseline_as_of_date_mismatch",
+            "compare_baseline_as_of_date": "2026-06-05",
+            "current_as_of_date": "2026-06-16",
+        },
+        promotion_reason="model_gate_passed",
+    )
+
+    assert "正式上岗门禁=阻断" in str(out or "")
+    assert "冠军对照窗口不是当前交易日" in str(out or "")
+    assert "baseline=2026-06-05" in str(out or "")
+    assert "current=2026-06-16" in str(out or "")
+
+
+def test_build_registry_write_gate_summary_line_reports_missing_baseline_window() -> None:
+    out = _build_registry_write_gate_summary_line(
+        registry_write_gate={
+            "allowed": False,
+            "reason": "compare_baseline_as_of_date_missing",
+            "current_as_of_date": "2026-06-16",
+        },
+        promotion_reason="model_gate_passed",
+    )
+
+    assert "正式上岗门禁=阻断" in str(out or "")
+    assert "冠军对照窗口日期缺失" in str(out or "")
+    assert "current=2026-06-16" in str(out or "")
+
+
 def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy() -> None:
     out = _build_training_vs_live_metric_summary(
         trader_reports={

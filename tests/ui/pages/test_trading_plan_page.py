@@ -14,8 +14,8 @@ from zui.pages.trading_plan_page import (
     _build_opening_overview_readout,
     _build_same_day_workflow_plan_compare_readout,
     _build_today_workflow_plan_status,
-    _humanize_distribution_usage_boundary,
     _humanize_breadth_signal,
+    _humanize_distribution_usage_boundary,
     _humanize_market_environment_label,
     _humanize_raw_layer_account_mode,
     _humanize_sector_resonance,
@@ -119,7 +119,7 @@ def test_trading_plan_page_workflow_history_does_not_repeat_current_summaries() 
     page = TradingPlanPage()
 
     with (
-        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page.st"),
         patch.object(page, "_load_workflow_plans_index", return_value=[]),
         patch.object(page, "_render_trade_gate_pre_execution_summary") as mock_gate,
         patch.object(page, "_render_latest_stock_selection_summary") as mock_selection,
@@ -752,6 +752,115 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
     assert status["current_formal_plan_role"] == "baseline"
 
 
+def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_workflow(
+    tmp_path: Path,
+) -> None:
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-16"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps({"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    history_dir = tmp_path / "data_cache" / "data_update_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "daily_failed.json").write_text(
+        json.dumps(
+            {
+                "task_id": "daily_workflow_20260616_173000_trader_plan_export",
+                "task_type": "trader_plan_export",
+                "status": "failed",
+                "completed_at": "2026-06-16T17:35:00+08:00",
+                "error_message": "account_config_missing",
+                "metadata": {
+                    "as_of_date": "2026-06-16",
+                    "workflow_id": "daily_workflow_20260616_173000",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (history_dir / "manual_success.json").write_text(
+        json.dumps(
+            {
+                "task_id": "manual_trader_plan_export_1",
+                "task_type": "trader_plan_export",
+                "status": "completed",
+                "completed_at": "2026-06-16T21:10:00+08:00",
+                "metadata": {
+                    "as_of_date": "2026-06-16",
+                    "workflow_id": "manual_trader_plan_export_1",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("zservices.jobs.data_update_scheduler.defaults.resolve_history_dir", return_value=str(history_dir)):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 16),
+        )
+
+    assert status["current_formal_exists"] is True
+    assert status["today_formal_plan_status_kind"] == "recovered_after_failed_daily_workflow"
+    assert status["today_formal_plan_banner_level"] == "warning"
+    assert status["latest_daily_workflow_trader_plan_export_status"] == "failed"
+    assert status["latest_trader_plan_export_status"] == "completed"
+
+
+def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even_if_history_exists(
+    tmp_path: Path,
+) -> None:
+    history_dir = tmp_path / "data_cache" / "data_update_history"
+    history_dir.mkdir(parents=True, exist_ok=True)
+    (history_dir / "daily_failed.json").write_text(
+        json.dumps(
+            {
+                "task_id": "daily_workflow_20260617_173000_trader_plan_export",
+                "task_type": "trader_plan_export",
+                "status": "failed",
+                "completed_at": "2026-06-17T17:35:00+08:00",
+                "error_message": "account_config_missing",
+                "metadata": {
+                    "as_of_date": "2026-06-17",
+                    "workflow_id": "daily_workflow_20260617_173000",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("zservices.jobs.data_update_scheduler.defaults.resolve_history_dir", return_value=str(history_dir)):
+        status = _build_today_workflow_plan_status(
+            plan_root=tmp_path / "reports" / "trader_plans",
+            today=date(2026, 6, 17),
+        )
+
+    assert status["current_formal_exists"] is False
+    assert status["today_formal_plan_status_kind"] == "missing"
+    assert status["today_formal_plan_banner_level"] == "error"
+
+
+def test_trading_plan_page_workflow_history_section_uses_warning_banner_for_recovered_today_plan() -> None:
+    page = TradingPlanPage()
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._build_today_workflow_plan_status", return_value={
+            "today_formal_plan_banner_text": "今日正式计划已存在，但当日日工作流主任务曾失败；当前文件属于后补恢复，使用前应先核对任务历史。",
+            "today_formal_plan_banner_level": "warning",
+        }),
+        patch.object(page, "_load_workflow_plans_index", return_value=[]),
+    ):
+        page._render_workflow_history_section()
+
+    mock_st.warning.assert_called_once()
+    mock_st.error.assert_not_called()
+
+
 def test_build_distribution_plan_adjustment_readout_handles_missing_payload() -> None:
     out = _build_distribution_plan_adjustment_readout(plan_date="2026-05-30", payload=None)
 
@@ -1164,6 +1273,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
             "seat_state_snapshot_summary_by_trader": {
                 "stable": {
                     "status": "active",
+                    "assigned_signal_count": 3,
                     "approved_buying_power": 6000.0,
                     "deployable_cash": 12000.0,
                     "committed_capital": 30000.0,
@@ -1214,6 +1324,8 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert out["budget"]["total_exposure_after"] == "65.0%"
     assert out["budget"]["remaining_unallocated"] == "15.0%"
     assert out["trader_rows"][0]["trader"] == "稳健席位"
+    assert out["trader_rows"][0]["今日归属信号"] == "3"
+    assert out["trader_rows"][0]["当前持仓数"] == "2"
     assert out["trader_rows"][0]["今日可批新增"] == "6,000.00"
     assert out["sector_env"]["status"] == "research_only"
     assert out["sector_env"]["ready_for_governed_reference"] is False

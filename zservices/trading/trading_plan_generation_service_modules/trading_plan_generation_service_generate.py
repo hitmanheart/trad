@@ -2860,16 +2860,11 @@ def generate_trading_plan_for_date(
                 )
                 per_trader_node = plan_diagnostics.get("per_trader")
                 if isinstance(per_trader_node, dict):
-                    budget_payload = plan_diagnostics.get("team_seat_budget") if isinstance(plan_diagnostics.get("team_seat_budget"), dict) else {}
                     for trader_key, trader_diag_row in list(per_trader_node.items()):
                         trader_name = str(trader_key or "").strip()
                         if not trader_name or trader_name == "data_manager":
                             continue
                         row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
-                        row["team_seat_budget_feedback"] = _plan_inputs().build_team_seat_budget_feedback(
-                            team_budget=dict(budget_payload),
-                            trader_type=trader_name,
-                        )
                         per_trader_node[trader_name] = row
             except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
                 plan_diagnostics["team_seat_budget"] = {

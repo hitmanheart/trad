@@ -803,35 +803,6 @@ def _shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
     return out
 
 
-def _shrink_per_trader_team_seat_feedback(v: object) -> dict[str, Any] | None:
-    if not isinstance(v, dict) or not v:
-        return None
-    out: dict[str, Any] = {}
-    for trader_key, node in v.items():
-        trader_name = str(trader_key or "").strip()
-        if not trader_name or trader_name == "data_manager" or not isinstance(node, dict):
-            continue
-        feedback = node.get("team_seat_budget_feedback") if isinstance(node.get("team_seat_budget_feedback"), dict) else {}
-        if not feedback:
-            continue
-        evidence = feedback.get("evidence_source_summary") if isinstance(feedback.get("evidence_source_summary"), dict) else {}
-        out[trader_name] = {
-            "status": feedback.get("status"),
-            "constraints_applied": list(feedback.get("constraints_applied") or [])[:5],
-            "deployable_cash": feedback.get("deployable_cash"),
-            "current_position_count": int(feedback.get("current_position_count") or 0),
-            "performance_evidence_status": feedback.get("performance_evidence_status"),
-            "performance_available_horizons": [int(x) for x in (feedback.get("performance_available_horizons") or []) if str(x)],
-            "evidence_source_summary": {
-                "seat_ledger_status": evidence.get("seat_ledger_status"),
-                "account_exposure_status": evidence.get("account_exposure_status"),
-                "performance_evidence_status": evidence.get("performance_evidence_status"),
-                "risk_hard_limits_status": evidence.get("risk_hard_limits_status"),
-            },
-        }
-    return out or None
-
-
 def _build_window_end_plan_diagnostics_snapshot(
     *,
     plan_root: Path,
@@ -896,9 +867,6 @@ def _build_window_end_plan_diagnostics_snapshot(
         tsb = _shrink_team_seat_budget(diag.get("team_seat_budget"))
         if tsb is not None:
             kept_diag["team_seat_budget_summary"] = tsb
-        ptf = _shrink_per_trader_team_seat_feedback(diag.get("per_trader"))
-        if ptf is not None:
-            kept_diag["per_trader_team_seat_feedback_summary"] = ptf
         for k in ("data_freshness", "market_env", "risk_recommendations", "position_budget"):
             v = diag.get(k)
             if isinstance(v, dict) and v:

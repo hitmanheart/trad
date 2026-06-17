@@ -94,3 +94,29 @@ def test_list_active_training_tasks_prunes_orphan_running_high_budget_batch_with
     path = Path("runtime_data/tmp/active_training_tasks.json")
     assert path.exists()
     assert '"tasks": {}' in path.read_text(encoding="utf-8")
+
+
+def test_upsert_active_training_task_does_not_raise_when_runtime_state_write_is_locked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def _raise_locked(*args, **kwargs):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr("zservices.training.training_activity_runtime.AtomicFileWriter.write_text", _raise_locked)
+    monkeypatch.setattr(Path, "write_text", _raise_locked)
+
+    upsert_active_training_task(
+        job_key="rl_high_budget_training",
+        task_id="hb_locked",
+        payload={
+            "status": "running",
+            "targets": ["stable"],
+            "started_at_utc": "2026-03-23T00:00:00Z",
+            "result_path": "runtime_data/tmp/rl_high_budget_training_progress_last.json",
+        },
+    )
+
+    assert not Path("runtime_data/tmp/active_training_tasks.json").exists()

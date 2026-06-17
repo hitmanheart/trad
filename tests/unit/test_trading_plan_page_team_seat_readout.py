@@ -951,42 +951,30 @@ def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
 
 def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None:
     diagnostics = {
-        "per_trader": {
-            "stable": {
-                "team_seat_budget_feedback": {
-                    "facts_only": True,
-                    "seat_id": "stable",
+        "team_seat_budget": {
+            "evidence_source_summary": {
+                "seat_ledger": {"status": "ok"},
+                "account_exposure": {"status": "success"},
+                "performance_evidence": {"status": "ok"},
+                "risk_hard_limits": {"status": "unknown"},
+            },
+            "seats": {
+                "stable": {
                     "status": "active",
                     "constraints_applied": [],
                     "deployable_cash": 12345.67,
+                    "owned_signal_count": 0,
                     "current_position_count": 2,
-                    "performance_evidence_status": "ok",
-                    "performance_available_horizons": [5, 20],
-                    "evidence_source_summary": {
-                        "seat_ledger_status": "ok",
-                        "account_exposure_status": "success",
-                        "performance_evidence_status": "ok",
-                        "risk_hard_limits_status": "unknown",
-                    },
-                }
-            },
-            "trend": {
-                "team_seat_budget_feedback": {
-                    "facts_only": True,
-                    "seat_id": "trend",
+                    "performance_evidence": {"status": "ok", "available_horizons": [5, 20]},
+                },
+                "trend": {
                     "status": "limited",
                     "constraints_applied": ["industry_crowding", "same_symbol_multi_seat_crowding"],
                     "deployable_cash": 2000.0,
+                    "owned_signal_count": 0,
                     "current_position_count": 1,
-                    "performance_evidence_status": "missing",
-                    "performance_available_horizons": [],
-                    "evidence_source_summary": {
-                        "seat_ledger_status": "missing",
-                        "account_exposure_status": "ok",
-                        "performance_evidence_status": "missing",
-                        "risk_hard_limits_status": "unknown",
-                    },
-                }
+                    "performance_evidence": {"status": "missing", "available_horizons": []},
+                },
             },
         }
     }
@@ -994,15 +982,16 @@ def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None
     rows = _build_trader_team_seat_feedback_rows(diagnostics)
     assert isinstance(rows, list)
     assert len(rows) == 2
-    assert rows[0] == {
-        "trader": "稳健席位",
-        "status": "正常",
-        "constraints": "无明显限制",
-        "deployable_cash": "12,345.67",
-        "positions": 2,
-        "performance": "已加载（5/20日）",
-        "evidence": "席位账本=已加载；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知",
-    }
+    assert rows[0]["trader"] == "稳健席位"
+    assert rows[0]["seat_id"] == "stable"
+    assert rows[0]["status"] == "正常"
+    assert rows[0]["assigned_signals"] == 0
+    assert rows[0]["constraints"] == "无明显限制"
+    assert rows[0]["deployable_cash"] == "12,345.67"
+    assert rows[0]["current_position_count"] == 2
+    assert rows[0]["positions"] == 2
+    assert rows[0]["performance"] == "已加载（5/20日）"
+    assert rows[0]["evidence"] == "席位账本=已加载；总账户拥挤证据=已加载；历史表现证据=已加载；硬风控状态=未知"
     assert rows[1]["trader"] == "趋势席位"
     assert rows[1]["status"] == "受限"
     assert rows[1]["constraints"] == "行业过于集中；同一只股票被多个席位同时盯上"
@@ -1297,6 +1286,7 @@ def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
                 "seat_id": "stable",
                 "owner_trader": "stable",
                 "status": "active",
+                "assigned_signal_count": 3,
                 "approved_buying_power": 6000.0,
                 "deployable_cash": 12345.67,
                 "committed_capital": 45678.9,
@@ -1318,6 +1308,7 @@ def test_build_seat_state_snapshot_readout_from_trader_evidence() -> None:
     assert out.get("summary_line") == "计划日=2026-03-07；席位数=2；预算版本=team_seat_budget_v1"
     rows = out.get("rows") if isinstance(out.get("rows"), list) else []
     assert rows[0]["trader"] == "稳健席位"
+    assert rows[0]["assigned_signals"] == 3
     assert rows[0]["approved_buying_power"] == "6,000.00"
     assert rows[0]["deployable_cash"] == "12,345.67"
     assert rows[0]["committed_capital"] == "45,678.90"

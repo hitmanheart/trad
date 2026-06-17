@@ -37,29 +37,6 @@ def _build_trader_evidence_snapshot(
             if k in d:
                 out[k] = d.get(k)
         return out
-
-    def _shrink_team_seat_budget_feedback(v: dict[str, Any] | None) -> dict[str, Any] | None:
-        payload = v if isinstance(v, dict) else {}
-        if not payload:
-            return None
-        evidence = payload.get("evidence_source_summary") if isinstance(payload.get("evidence_source_summary"), dict) else {}
-        return {
-            "seat_id": payload.get("seat_id"),
-            "status": payload.get("status"),
-            "constraints_applied": list(payload.get("constraints_applied") or []),
-            "deployable_cash": payload.get("deployable_cash"),
-            "current_position_count": int(payload.get("current_position_count") or 0),
-            "performance_evidence_status": payload.get("performance_evidence_status"),
-            "performance_available_horizons": [int(x) for x in (payload.get("performance_available_horizons") or []) if str(x)],
-            "evidence_source_summary": {
-                "seat_ledger_status": evidence.get("seat_ledger_status"),
-                "account_exposure_status": evidence.get("account_exposure_status"),
-                "performance_evidence_status": evidence.get("performance_evidence_status"),
-                "risk_hard_limits_status": evidence.get("risk_hard_limits_status"),
-            },
-        }
-
-
     def _shrink_seat_state_snapshot_row(seat_id: str, row: dict[str, Any] | None) -> dict[str, Any] | None:
         payload = row if isinstance(row, dict) else {}
         if not payload:
@@ -71,6 +48,7 @@ def _build_trader_evidence_snapshot(
             "seat_id": str(seat_id),
             "owner_trader": payload.get("owner_trader"),
             "status": payload.get("status"),
+            "assigned_signal_count": int(payload.get("assigned_signal_count") or 0),
             "deployable_cash": payload.get("deployable_cash"),
             "reserved_cash": payload.get("reserved_cash"),
             "committed_capital": payload.get("committed_capital"),
@@ -157,19 +135,6 @@ def _build_trader_evidence_snapshot(
     if isinstance(governance, dict) and governance:
         gov = _pick_keys(dict(governance), ["cap_factor", "market_env_cap_factor", "sources"])
 
-    team_seat_budget_feedback = None
-    per_trader_feedback: dict[str, Any] = {}
-    if isinstance(diag.get("team_seat_budget_feedback"), dict):
-        team_seat_budget_feedback = _shrink_team_seat_budget_feedback(dict(diag.get("team_seat_budget_feedback") or {}))
-    per_trader_node = diag.get("per_trader") if isinstance(diag.get("per_trader"), dict) else {}
-    for trader_key, trader_diag_row in per_trader_node.items():
-        trader_name = str(trader_key or "").strip()
-        if not trader_name or trader_name == "data_manager" or not isinstance(trader_diag_row, dict):
-            continue
-        shrunk = _shrink_team_seat_budget_feedback(trader_diag_row.get("team_seat_budget_feedback") if isinstance(trader_diag_row.get("team_seat_budget_feedback"), dict) else None)
-        if isinstance(shrunk, dict):
-            per_trader_feedback[trader_name] = shrunk
-
     seat_state_snapshot_summary, seat_state_snapshot_summary_by_trader = _shrink_seat_state_snapshot(seat_state_snapshot)
 
     out = {
@@ -209,10 +174,6 @@ def _build_trader_evidence_snapshot(
         "governance": gov,
         "source": "zservices.trading.trading_plan_generation_service",
     }
-    if isinstance(team_seat_budget_feedback, dict):
-        out["team_seat_budget_feedback"] = team_seat_budget_feedback
-    if per_trader_feedback:
-        out["team_seat_budget_feedback_by_trader"] = per_trader_feedback
     if isinstance(seat_state_snapshot_summary, dict):
         out["seat_state_snapshot_summary"] = seat_state_snapshot_summary
     if seat_state_snapshot_summary_by_trader:

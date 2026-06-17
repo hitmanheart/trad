@@ -91,7 +91,7 @@ def _switch_count(series: pd.Series) -> int:
 
 def _build_member_history_audit(
     *,
-    udm: Any,
+    udm: object,
     snapshot_dates: list[str],
     data_start_compact: str,
     data_end_compact: str,

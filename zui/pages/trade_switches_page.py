@@ -20,6 +20,9 @@ import streamlit as st
 
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
+from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+    _build_formal_plan_status_for_as_of_date,
+)
 
 logger = get_logger(__name__)
 
@@ -163,20 +166,24 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
     return rows
 
 
-def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None]:
+def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
     """Load latest reports/trader_plans/<day>/formal team plan (facts-only)."""
     from zservices.trading.trading_plan_generation_shared import _resolve_existing_formal_team_plan_path
 
     root = Path("reports") / "trader_plans"
     if not root.exists():
-        return None, None
+        return None, None, None
     days = sorted([p for p in root.iterdir() if p.is_dir() and len(p.name) == 10 and p.name[4] == "-" and p.name[7] == "-"])
     if not days:
-        return None, None
+        return None, None, None
     latest = days[-1]
     plan_path = _resolve_existing_formal_team_plan_path(latest, include_baseline=True)
     payload = _try_read_json_dict(plan_path) if plan_path is not None else None
-    return latest.name, payload
+    plan_status = _build_formal_plan_status_for_as_of_date(
+        plan_root=root,
+        as_of_date=latest.name,
+    )
+    return latest.name, payload, plan_status
 
 
 def _load_stock_name_map_for_ui() -> dict[str, str]:
@@ -376,6 +383,7 @@ def _build_default_plan_readable_snapshot(
     plan: dict[str, Any],
     *,
     stock_name_map: dict[str, str] | None = None,
+    formal_plan_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     trading_plan = plan.get("trading_plan") if isinstance(plan.get("trading_plan"), dict) else {}
     diagnostics = plan.get("diagnostics") if isinstance(plan.get("diagnostics"), dict) else {}
@@ -393,6 +401,11 @@ def _build_default_plan_readable_snapshot(
             "项目": "计划日期",
             "当前事实": day,
             "人话说明": "最近一次落盘的正式团队计划日期。",
+        },
+        {
+            "项目": "正式状态",
+            "当前事实": str((formal_plan_status or {}).get("today_formal_plan_status_kind") or "unknown"),
+            "人话说明": "这里同时结合正式计划文件与 trader_plan_export 任务历史读取；用于区分正常存在、后补恢复和真正缺失。",
         },
         {
             "项目": "计划状态",
@@ -553,13 +566,28 @@ class TradeSwitchesPage(ZBasePage):
         st.markdown("---")
         st.subheader("🧾 最近一次正式团队计划（事实快照）")
         st.write("这里主要用来核对 Team Gate / Trade Gate 是否真的落到正式团队计划；团队席位预算与总账户拥挤度请结合交易计划页或系统概览页的人话读板查看。")
-        day, plan = _load_latest_default_plan()
+        day, plan, formal_plan_status = _load_latest_default_plan()
         if day is None or plan is None:
             st.info("未找到 reports/trader_plans/<day>/正式团队计划（final / 正式入口 default 兼容）")
             return
 
         st.write(f"最近计划日期：{day}")
-        readable = _build_default_plan_readable_snapshot(day, plan, stock_name_map=_load_stock_name_map_for_ui())
+        banner_text = str((formal_plan_status or {}).get("today_formal_plan_banner_text") or "").strip()
+        banner_level = str((formal_plan_status or {}).get("today_formal_plan_banner_level") or "").strip().lower()
+        if banner_text:
+            if banner_level == "warning":
+                st.warning(banner_text)
+            elif banner_level == "error":
+                st.error(banner_text)
+            else:
+                st.success(banner_text)
+
+        readable = _build_default_plan_readable_snapshot(
+            day,
+            plan,
+            stock_name_map=_load_stock_name_map_for_ui(),
+            formal_plan_status=formal_plan_status,
+        )
         st.dataframe(pd.DataFrame(readable["summary_rows"]), use_container_width=True, hide_index=True)
         order_rows = readable.get("order_rows") if isinstance(readable.get("order_rows"), list) else []
         if order_rows:

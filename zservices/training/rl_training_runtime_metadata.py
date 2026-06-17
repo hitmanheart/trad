@@ -380,6 +380,25 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _resolve_baseline_identity_from_manifest(
+    *,
+    baseline_manifest_path: str,
+    baseline_run_id: str,
+    baseline_as_of_date: str,
+) -> tuple[str, str]:
+    manifest_path = _safe_str(baseline_manifest_path)
+    run_id = _safe_str(baseline_run_id)
+    as_of_date = _safe_str(baseline_as_of_date)
+    if not manifest_path or (run_id and as_of_date):
+        return run_id, as_of_date
+    manifest = _read_json_dict(Path(manifest_path))
+    if not run_id:
+        run_id = _safe_str((manifest or {}).get("run_id"))
+    if not as_of_date:
+        as_of_date = _safe_str((manifest or {}).get("as_of_date"))
+    return run_id, as_of_date
+
+
 def _normalize_optimization_lane(raw: object) -> str:
     lane = _safe_str(raw).lower()
     if lane in _OPTIMIZATION_LANE_LABELS:
@@ -1386,6 +1405,7 @@ def _resolve_optimization_context(
     baseline_manifest_path = _safe_str(meta.get("compare_baseline_manifest_path"))
     selection_reuse_run_id = _safe_str(meta.get("selection_reuse_run_id"))
     selection_reuse_required = bool(meta.get("selection_reuse_required"))
+    baseline_as_of_date = ""
     baseline_source = "none"
     baseline_run_id = explicit_baseline_run_id
     baseline_artifact_id = explicit_baseline_artifact_id
@@ -1398,13 +1418,21 @@ def _resolve_optimization_context(
             and selection_reuse_run_id == baseline_run_id
         ):
             baseline_source = "selection_reuse_control"
+        baseline_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
+        baseline_as_of_date = _safe_str((baseline_manifest or {}).get("as_of_date"))
     else:
         incumbent = dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else {}
         baseline_artifact_id = _safe_str(incumbent.get("artifact_id"))
         baseline_manifest_path = _safe_str(incumbent.get("manifest_path"))
         incumbent_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
         baseline_run_id = _safe_str((incumbent_manifest or {}).get("run_id"))
+        baseline_as_of_date = _safe_str((incumbent_manifest or {}).get("as_of_date"))
         baseline_source = str(incumbent_source or "none")
+    baseline_run_id, baseline_as_of_date = _resolve_baseline_identity_from_manifest(
+        baseline_manifest_path=baseline_manifest_path,
+        baseline_run_id=baseline_run_id,
+        baseline_as_of_date=baseline_as_of_date,
+    )
     summary_line = _build_optimization_summary_line(
         lane=str(lane),
         pack_id=str(pack_id),
@@ -1424,6 +1452,7 @@ def _resolve_optimization_context(
         "compare_baseline_run_id": (str(baseline_run_id) if baseline_run_id else None),
         "compare_baseline_artifact_id": (str(baseline_artifact_id) if baseline_artifact_id else None),
         "compare_baseline_manifest_path": (str(baseline_manifest_path) if baseline_manifest_path else None),
+        "compare_baseline_as_of_date": (str(baseline_as_of_date) if baseline_as_of_date else None),
         "compare_baseline_source": str(baseline_source or "none"),
         "optimization_summary_line": str(summary_line),
         "selection_reuse_run_id": (str(selection_reuse_run_id) if selection_reuse_run_id else None),
@@ -1452,6 +1481,7 @@ def _remove_optimization_context_compare_baseline(
     out["compare_baseline_run_id"] = None
     out["compare_baseline_artifact_id"] = None
     out["compare_baseline_manifest_path"] = None
+    out["compare_baseline_as_of_date"] = None
     out["compare_baseline_source"] = "none"
     out["compare_baseline_excluded_reason"] = str(reason)
     out["optimization_summary_line"] = _build_optimization_summary_line(
@@ -1477,6 +1507,7 @@ def _apply_optimization_context_metadata(
     target["compare_baseline_run_id"] = str(optimization_context.get("compare_baseline_run_id") or "")
     target["compare_baseline_artifact_id"] = str(optimization_context.get("compare_baseline_artifact_id") or "")
     target["compare_baseline_manifest_path"] = str(optimization_context.get("compare_baseline_manifest_path") or "")
+    target["compare_baseline_as_of_date"] = str(optimization_context.get("compare_baseline_as_of_date") or "")
     target["compare_baseline_source"] = str(optimization_context.get("compare_baseline_source") or "none")
     target["optimization_summary_line"] = str(optimization_context.get("optimization_summary_line") or "")
     target["selection_reuse_run_id"] = optimization_context.get("selection_reuse_run_id")

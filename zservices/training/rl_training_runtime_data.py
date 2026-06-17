@@ -46,11 +46,11 @@ READONLY_TRAINING_DATA_EXCEPTIONS = (
 )
 
 
-def _safe_int(v: Any, default: int) -> int:
+def _safe_int(v: object, default: int) -> int:
     return int(safe_int(v, default))
 
 
-def _safe_str(v: Any) -> str:
+def _safe_str(v: object) -> str:
     return str(safe_str(v))
 
 
@@ -391,7 +391,7 @@ def _compute_symbol_set_overlap_ratio(left: list[str], right: list[str]) -> floa
 def _count_recent_streak(
     history: list[dict[str, Any]],
     *,
-    predicate: Any,
+    predicate: Callable[[dict[str, Any]], object],
 ) -> int:
     streak = 0
     for row in reversed(history):

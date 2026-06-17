@@ -1726,6 +1726,63 @@ def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_softens_roll2
     assert wide["quality_guard"]["thresholds"]["rolling_20d_profitability_after_fee_min"] == 0.003
 
 
+def test_resolve_drawdown_guard_marks_no_incumbent_as_not_applicable() -> None:
+    out = m._resolve_drawdown_guard(
+        promotion_decision={
+            "decision": "promote_initial_incumbent",
+            "reason": "no_incumbent_available",
+        },
+        challenger_summary={
+            "max_drawdown_mean": -0.12,
+        },
+        meta={},
+    )
+
+    assert out["available"] is False
+    assert out["accepted"] is False
+    assert out["status"] == "not_applicable_no_incumbent"
+    assert out["reason"] == "drawdown_guard_not_applicable_without_incumbent"
+    assert out["details"]["challenger_max_drawdown_mean"] == pytest.approx(-0.12)
+
+
+def test_resolve_secondary_acceptance_formal_quality_guard_v2_wide_allows_no_incumbent_drawdown_compare() -> None:
+    drawdown_guard = {
+        "available": False,
+        "accepted": False,
+        "status": "not_applicable_no_incumbent",
+        "reason": "drawdown_guard_not_applicable_without_incumbent",
+    }
+    holding_alignment = {
+        "primary_style_band": "band_20d",
+        "band_min_days": 18,
+        "band_max_days": 22,
+        "position_holding_days_p50": 4.0,
+        "position_holding_days_mean": 4.0,
+        "status": "shorter_than_style_band",
+    }
+    quality_metrics = {
+        "rolling_20d_profitability_after_fee": 0.051,
+        "profitability_after_fee": 0.43,
+        "buy_fill_ratio_total_mean": 0.62,
+        "buy_blocked_ratio": 0.30,
+        "buy_lot_size_blocked_ratio": 0.30,
+    }
+
+    out = m._resolve_secondary_acceptance(
+        secondary_acceptance_mode="formal_quality_guard_v2_wide_v1",
+        holding_alignment=holding_alignment,
+        drawdown_guard=drawdown_guard,
+        quality_metrics=quality_metrics,
+    )
+
+    assert out["accepted"] is True
+    assert out["status"] == "accepted_with_holding_alignment_warning"
+    assert out["selection_reason"] == "formal_quality_guard_passed_but_holding_outside_primary_style_band"
+    assert out["holding_alignment_soft_warning"] is True
+    assert out["quality_guard"]["accepted"] is True
+    assert out["drawdown_guard"]["status"] == "not_applicable_no_incumbent"
+
+
 def test_run_optuna_research_once_hard_prunes_clearly_negative_after_fee_for_formal_quality_modes(
     tmp_path: Path,
     monkeypatch,

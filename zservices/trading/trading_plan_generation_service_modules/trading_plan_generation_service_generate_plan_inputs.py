@@ -59,42 +59,6 @@ def build_seat_ownership_summary_from_signals_list(
     }
 
 
-def build_team_seat_budget_feedback(*, team_budget: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
-    payload = team_budget if isinstance(team_budget, dict) else {}
-    seat_id = str(trader_type or "").strip()
-    seats = payload.get("seats") if isinstance(payload.get("seats"), dict) else {}
-    seat_row = seats.get(seat_id) if isinstance(seats.get(seat_id), dict) else {}
-    perf = seat_row.get("performance_evidence") if isinstance(seat_row.get("performance_evidence"), dict) else {}
-    evidence = payload.get("evidence_source_summary") if isinstance(payload.get("evidence_source_summary"), dict) else {}
-
-    out: dict[str, Any] = {
-        "facts_only": True,
-        "seat_id": seat_id,
-        "budget_version": payload.get("budget_version"),
-        "apply_mode_effective": payload.get("apply_mode_effective"),
-        "mode": payload.get("mode"),
-        "status": str(seat_row.get("status") or (payload.get("status") if not seat_row else "missing") or "missing"),
-        "reason": payload.get("reason") if not seat_row else "ok",
-        "constraints_applied": list(seat_row.get("constraints_applied") or []),
-        "current_position_count": int(seat_row.get("current_position_count") or 0),
-        "current_position_symbols": [str(x) for x in (seat_row.get("current_position_symbols") or [])[:10] if str(x)],
-        "seat_cash": seat_row.get("seat_cash"),
-        "reserved_cash": seat_row.get("reserved_cash"),
-        "deployable_cash": seat_row.get("deployable_cash"),
-        "performance_evidence_status": str(perf.get("status") or "missing"),
-        "performance_available_horizons": [int(x) for x in (perf.get("available_horizons") or []) if str(x)],
-        "evidence_source_summary": {
-            "seat_ledger_status": ((evidence.get("seat_ledger") or {}).get("status") if isinstance(evidence.get("seat_ledger"), dict) else None),
-            "account_exposure_status": ((evidence.get("account_exposure") or {}).get("status") if isinstance(evidence.get("account_exposure"), dict) else None),
-            "performance_evidence_status": ((evidence.get("performance_evidence") or {}).get("status") if isinstance(evidence.get("performance_evidence"), dict) else None),
-            "risk_hard_limits_status": ((evidence.get("risk_hard_limits") or {}).get("status") if isinstance(evidence.get("risk_hard_limits"), dict) else None),
-        },
-    }
-    if not seat_row:
-        out["reason"] = "seat_missing_in_team_budget"
-    return out
-
-
 def build_plan_input_seat_state_snapshot(
     *,
     as_of_date: str,
@@ -186,6 +150,7 @@ def build_plan_input_seat_state_snapshot(
         seats_out[str(seat_id)] = {
             "owner_trader": str(owner_trader or seat_id),
             "status": str(budget_row.get("status") or "missing"),
+            "assigned_signal_count": int(budget_row.get("owned_signal_count") or 0),
             "deployable_cash": float(deployable_cash),
             "reserved_cash": float(reserved_cash),
             "committed_capital": float(committed_capital),

@@ -292,6 +292,51 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert "信号=止损=1.0/止盈=1.0" in str(out.get("sell_execution_summary_line") or "")
 
 
+def test_summarize_registry_write_gate_surfaces_stale_baseline_window_reason() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_trader_signals_snapshot as mod
+
+    out = mod._summarize_registry_write_gate(
+        meta={
+            "registry_write_gate": {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "compare_baseline_as_of_date_mismatch",
+                "compare_summary_status": "ready",
+                "compare_baseline_as_of_date": "2026-06-05",
+                "current_as_of_date": "2026-06-16",
+            }
+        },
+        metrics={"compare": {"promotion_decision": {"reason": "model_gate_passed"}}},
+    )
+
+    assert bool(out.get("registry_write_gate_found")) is True
+    assert bool(out.get("registry_write_gate_allowed")) is False
+    assert str(out.get("registry_write_gate_reason") or "") == "compare_baseline_as_of_date_mismatch"
+    assert "冠军对照窗口不是当前交易日" in str(out.get("registry_write_gate_summary_line") or "")
+
+
+def test_summarize_registry_write_gate_surfaces_missing_baseline_window_reason() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_trader_signals_snapshot as mod
+
+    out = mod._summarize_registry_write_gate(
+        meta={
+            "registry_write_gate": {
+                "allowed": False,
+                "status": "blocked",
+                "reason": "compare_baseline_as_of_date_missing",
+                "compare_summary_status": "ready",
+                "current_as_of_date": "2026-06-16",
+            }
+        },
+        metrics={"compare": {"promotion_decision": {"reason": "model_gate_passed"}}},
+    )
+
+    assert bool(out.get("registry_write_gate_found")) is True
+    assert bool(out.get("registry_write_gate_allowed")) is False
+    assert str(out.get("registry_write_gate_reason") or "") == "compare_baseline_as_of_date_missing"
+    assert "冠军对照窗口日期缺失" in str(out.get("registry_write_gate_summary_line") or "")
+
+
 def test_summarize_training_evidence_surfaces_suspend_exemption_and_resolution_status(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 

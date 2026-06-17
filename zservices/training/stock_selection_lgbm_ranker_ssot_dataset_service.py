@@ -180,7 +180,7 @@ def _normalize_pandera_strictness(strictness: str | None) -> str:
     return _PANDERA_WARNING_ONLY
 
 
-def _sector_feature_to_ranker_row(sector_feature: Any, *, include_rates: bool = False) -> dict[str, Any]:
+def _sector_feature_to_ranker_row(sector_feature: object, *, include_rates: bool = False) -> dict[str, Any]:
     row = {
         "sector_pct_change": getattr(sector_feature, "sector_pct_change", None),
         "sector_turnover_rate": getattr(sector_feature, "sector_turnover_rate", None),
@@ -608,7 +608,7 @@ def _calc_features_from_state(st: _SymbolState) -> dict[str, float] | None:
     return feats
 
 
-def _safe_float(v: Any) -> float:
+def _safe_float(v: object) -> float:
     try:
         x = float(v)
     except (TypeError, ValueError, OverflowError):
@@ -1437,7 +1437,7 @@ def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
     return stats
 
 
-def _coerce_feature_value_as_float(value: Any) -> float:
+def _coerce_feature_value_as_float(value: object) -> float:
     if value is None:
         return float("nan")
     try:

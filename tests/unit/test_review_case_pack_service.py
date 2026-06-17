@@ -1188,7 +1188,7 @@ def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_co
                 "risk_hard_limits": {"status": "risk_blocked"},
             },
             "trader_evidence": {
-                "team_seat_budget_feedback_by_trader": {
+                "seat_state_snapshot_summary_by_trader": {
                     "stable": {
                         "constraints_applied": ["global_risk_blocked", "no_owned_signals_today"],
                         "evidence_source_summary": {"risk_hard_limits_status": "risk_blocked"},

@@ -838,3 +838,165 @@ def selector_repair_matrix(
     if isinstance(current_production, dict):
         payload["current_production"] = copy.deepcopy(current_production)
     return payload
+
+
+def selector_repair_matrix_opportunistic_negative_label_o() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_baseline_record(
+            run_id="selector_quality_repair__baseline",
+            generated_at="2026-04-21T18:26:22+00:00",
+            experiment_domain="",
+            paired_control_run_id="pair_label_o",
+            stock_selection_quality_history_path="/app/runtime_data/baseline.json",
+            trader_type="opportunistic",
+            weighted_total_score=-0.0074,
+            weighted_top10_avg_return=-0.0241,
+            weighted_status="negative",
+        ),
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__label_o",
+            generated_at="2026-04-21T19:12:44+00:00",
+            experiment_domain="label_domain",
+            label_domain_experiment="label_o_tail_guard_007",
+            trader_label_domain_experiment="label_o_tail_guard_007",
+            paired_control_run_id="pair_label_o",
+            paired_control_role="opportunistic_label_only_delta",
+            stock_selection_quality_history_path="/app/runtime_data/candidate.json",
+            trader_type="opportunistic",
+            weighted_total_score=-0.0170,
+            weighted_top10_avg_return=-0.0383,
+            weighted_status="negative",
+        ),
+    )
+
+
+def selector_repair_matrix_opportunistic_noise_band() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_baseline_record(
+            run_id="selector_quality_repair__baseline",
+            generated_at="2026-04-21T18:26:22+00:00",
+            paired_control_run_id="pair_noise_band",
+            trader_type="opportunistic",
+            weighted_total_score=-0.0074,
+            weighted_top10_avg_return=-0.0241,
+        ),
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__noise_band",
+            generated_at="2026-04-21T19:12:44+00:00",
+            experiment_domain="label_domain",
+            trader_label_domain_experiment="label_o_small_noise",
+            paired_control_run_id="pair_noise_band",
+            paired_control_role="opportunistic_label_only_delta",
+            trader_type="opportunistic",
+            weighted_total_score=-0.0078,
+            weighted_top10_avg_return=-0.0250,
+        ),
+    )
+
+
+def selector_repair_matrix_stable_negative() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_baseline_record(
+            run_id="selector_quality_repair__stable_baseline",
+            generated_at="2026-04-23T12:00:00+00:00",
+            paired_control_run_id="pair_stable_negative",
+            trader_type="stable",
+            weighted_total_score=0.0075,
+            weighted_top10_avg_return=0.0414,
+        ),
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__stable_negative",
+            generated_at="2026-04-23T12:15:42+00:00",
+            experiment_domain="factor_domain",
+            feature_scope_experiment="fscope_s",
+            paired_control_run_id="pair_stable_negative",
+            paired_control_role="stable_only_delta",
+            trader_type="stable",
+            weighted_total_score=-0.0296,
+            weighted_top10_avg_return=-0.1101,
+        ),
+    )
+
+
+def selector_repair_matrix_explorer_negative() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_baseline_record(
+            run_id="selector_quality_repair__explorer_baseline",
+            generated_at="2026-04-22T01:28:50+00:00",
+            paired_control_run_id="pair_explorer_weak",
+            trader_type="explorer",
+            weighted_total_score=-0.0163,
+            weighted_top10_avg_return=-0.0650,
+        ),
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__explorer_weak",
+            generated_at="2026-04-22T02:19:55+00:00",
+            experiment_domain="label_domain",
+            trader_label_domain_experiment="selector_explorer_repair_confirmation_v1",
+            paired_control_run_id="pair_explorer_weak",
+            paired_control_role="explorer_label_only_delta",
+            trader_type="explorer",
+            weighted_total_score=-0.0180,
+            weighted_top10_avg_return=-0.0675,
+        ),
+    )
+
+
+def selector_repair_matrix_opportunistic_positive_research() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_baseline_record(
+            run_id="selector_quality_repair__baseline",
+            generated_at="2026-04-23T05:28:51+00:00",
+            paired_control_run_id="pair_research_positive",
+            reference_kind="paired_control_formal_reference",
+            can_support_formal_adopt=True,
+            trader_type="opportunistic",
+            weighted_total_score=-0.0074399056,
+            weighted_top10_avg_return=-0.0240991213,
+        ),
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__research_positive",
+            generated_at="2026-04-23T06:23:27+00:00",
+            record_status="research_only_tested_pending_review",
+            experiment_domain="label_domain",
+            label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+            paired_control_run_id="pair_research_positive",
+            paired_control_role="opportunistic_label_only_delta",
+            reference_kind="paired_control_research_only_reference",
+            can_support_formal_adopt=False,
+            trader_type="opportunistic",
+            weighted_total_score=0.0535496294,
+            weighted_top10_avg_return=0.1027017950,
+            extra_fields={
+                "research_only_label_domain_experiment": (
+                    "selector_opportunistic_style_horizon_weighting_v1"
+                )
+            },
+        ),
+    )
+
+
+def selector_repair_matrix_opportunistic_current_production() -> dict[str, Any]:
+    return selector_repair_matrix(
+        selector_repair_candidate_record(
+            run_id="selector_quality_repair__research_positive",
+            generated_at="2026-04-23T06:23:27+00:00",
+            record_status="research_only_tested_pending_review",
+            experiment_domain="label_domain",
+            label_domain_experiment="selector_opportunistic_style_horizon_weighting_v1",
+            paired_control_run_id="pair_research_positive",
+            paired_control_role="opportunistic_label_only_delta",
+            trader_type="opportunistic",
+            weighted_total_score=0.0535496294,
+            weighted_top10_avg_return=0.1027017950,
+            extra_fields={
+                "research_only_label_domain_experiment": (
+                    "selector_opportunistic_style_horizon_weighting_v1"
+                )
+            },
+        ),
+        current_production=selector_repair_current_production(
+            trader_type="opportunistic",
+            label_version="label_v7_industry_neutral_opportunistic_style_horizon_weighting_v1_h5",
+        ),
+    )

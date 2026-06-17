@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 _PERIODIC_SCRATCH_CHALLENGER_LANE = "periodic_scratch_challenger"
@@ -28,6 +29,16 @@ def _safe_float(v: object, default: float) -> float:
         return float(v)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _parse_iso_date(raw: object) -> date | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
 
 
 def _resolve_compare_config(meta: dict[str, Any]) -> dict[str, Any]:
@@ -287,6 +298,28 @@ def _normalize_training_release_lane(raw: object) -> str:
     if lane == _PERIODIC_SCRATCH_CHALLENGER_LANE:
         return lane
     return ""
+
+
+def _is_registry_write_diagnostic_only(runtime_metadata: dict[str, Any] | None) -> bool:
+    meta = runtime_metadata if isinstance(runtime_metadata, dict) else {}
+    request_purpose = str(meta.get("request_purpose") or "").strip().lower()
+    schedule_meta = meta.get("__schedule_meta__") if isinstance(meta.get("__schedule_meta__"), dict) else {}
+    diagnostic_kind = str(
+        (schedule_meta or {}).get("diagnostic_kind") or meta.get("diagnostic_kind") or ""
+    ).strip().lower()
+    if bool(meta.get("diagnostic_only")) or bool((schedule_meta or {}).get("diagnostic_only")):
+        return True
+    return request_purpose in {
+        "diagnostic_only",
+        "same_pool_paired_control",
+        "shadow_reset_diagnostic",
+        "shadow_reset_candidate_observation_only",
+    } or diagnostic_kind in {
+        "diagnostic_only",
+        "same_pool_paired_control",
+        "shadow_reset_diagnostic",
+        "shadow_reset_candidate_observation_only",
+    }
 
 
 def _normalize_trader_type(raw: object) -> str:
@@ -2431,17 +2464,82 @@ def _evaluate_registry_write_gate(
     *,
     promotion_decision: dict[str, Any] | None,
     challenger_summary: dict[str, Any] | None,
+    runtime_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
     challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
+    runtime_metadata = runtime_metadata if isinstance(runtime_metadata, dict) else {}
     compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
     promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
+    training_release_lane = str(runtime_metadata.get("training_release_lane") or "").strip().lower()
+    request_purpose = str(runtime_metadata.get("request_purpose") or "").strip().lower()
+    diagnostic_only = _is_registry_write_diagnostic_only(runtime_metadata)
+    baseline_as_of_date = _parse_iso_date(runtime_metadata.get("compare_baseline_as_of_date"))
+    current_as_of_date = _parse_iso_date(runtime_metadata.get("as_of_date"))
+    has_compare_baseline_identity = any(
+        str(runtime_metadata.get(key) or "").strip()
+        for key in (
+            "compare_baseline_run_id",
+            "compare_baseline_artifact_id",
+            "compare_baseline_manifest_path",
+        )
+    )
+    baseline_source = str(runtime_metadata.get("compare_baseline_source") or "").strip().lower()
+    has_compare_baseline_identity = bool(
+        has_compare_baseline_identity or (baseline_source and baseline_source not in {"none", "disabled_by_metadata"})
+    )
+    if training_release_lane == "research_only":
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "research_only_lane_forbids_registry_write",
+            "compare_summary_status": str(compare_status or "unknown"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+        }
+    if bool(diagnostic_only):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "diagnostic_only_forbids_registry_write",
+            "compare_summary_status": str(compare_status or "unknown"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": True,
+        }
     if compare_status != "ready" or promotion_reason == "challenger_compare_summary_not_ready":
         return {
             "allowed": False,
             "status": "blocked",
             "reason": "compare_summary_not_ready",
             "compare_summary_status": str(compare_status or "unknown"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+        }
+    if has_compare_baseline_identity and current_as_of_date is not None and baseline_as_of_date is None:
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "compare_baseline_as_of_date_missing",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "current_as_of_date": current_as_of_date.isoformat(),
+        }
+    if baseline_as_of_date is not None and current_as_of_date is not None and baseline_as_of_date != current_as_of_date:
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "compare_baseline_as_of_date_mismatch",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "compare_baseline_as_of_date": baseline_as_of_date.isoformat(),
+            "current_as_of_date": current_as_of_date.isoformat(),
         }
     if not bool(promotion_decision.get("promoted")):
         return {
@@ -2449,12 +2547,18 @@ def _evaluate_registry_write_gate(
             "status": "blocked",
             "reason": "promotion_decision_not_promoted",
             "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
         }
     return {
         "allowed": True,
         "status": "allowed",
         "reason": "promotion_and_compare_summary_ready",
         "compare_summary_status": str(compare_status),
+        "training_release_lane": str(training_release_lane),
+        "request_purpose": str(request_purpose),
+        "diagnostic_only": bool(diagnostic_only),
     }
 
 

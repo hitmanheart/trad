@@ -615,12 +615,26 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
 def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> str:
     obj = payload if isinstance(payload, dict) else {}
     inputs = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
+    trader_evidence_window_end = (
+        inputs.get("trader_evidence_window_end")
+        if isinstance(inputs.get("trader_evidence_window_end"), dict)
+        else {}
+    )
+    default_trader_evidence = (
+        trader_evidence_window_end.get("default")
+        if isinstance(trader_evidence_window_end.get("default"), dict)
+        else {}
+    )
     plan_diag = inputs.get("plan_diagnostics_window_end") if isinstance(inputs.get("plan_diagnostics_window_end"), dict) else {}
     by_trader = plan_diag.get("by_trader") if isinstance(plan_diag.get("by_trader"), dict) else {}
     default_node = by_trader.get("default") if isinstance(by_trader.get("default"), dict) else {}
     diagnostics = default_node.get("diagnostics") if isinstance(default_node.get("diagnostics"), dict) else {}
     team_budget = diagnostics.get("team_seat_budget_summary") if isinstance(diagnostics.get("team_seat_budget_summary"), dict) else {}
-    per_trader = diagnostics.get("per_trader_team_seat_feedback_summary") if isinstance(diagnostics.get("per_trader_team_seat_feedback_summary"), dict) else {}
+    per_trader = (
+        default_trader_evidence.get("seat_state_snapshot_summary_by_trader")
+        if isinstance(default_trader_evidence.get("seat_state_snapshot_summary_by_trader"), dict)
+        else {}
+    )
     limited = int(team_budget.get("limited_seat_count") or 0)
     frozen = int(team_budget.get("frozen_seat_count") or 0)
     affected: list[str] = []

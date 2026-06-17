@@ -187,7 +187,7 @@ def _build_deduped_snapshots(files: list[Path]) -> tuple[list[dict[str, Any]], i
     return [item[1] for item in latest_by_key.values()], int(invalid_count)
 
 
-def _parse_probability_distribution(value: Any) -> dict[str, float]:
+def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
         try:

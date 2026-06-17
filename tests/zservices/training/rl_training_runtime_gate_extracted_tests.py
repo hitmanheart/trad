@@ -1,0 +1,1482 @@
+"""
+文件路径：tests/zservices/training/rl_training_runtime_gate_extracted_tests.py
+文件名：rl_training_runtime_gate_extracted_tests.py
+文件职责：承接 RL training runtime 中首批 training release gate / model gate 合同测试，降低主测试文件体积。
+"""
+
+from __future__ import annotations
+
+# ruff: noqa: F403,F405
+from tests.zservices.rl_training_runtime_test_support import *
+from tests.zservices.training import test_rl_training_runtime as main_tests
+from zservices.training.rl_training_runtime_promotion import _resolve_model_gate_profile
+
+_apply_training_release_gate = main_tests._apply_training_release_gate
+_build_model_gate_metric_breakdown = main_tests._build_model_gate_metric_breakdown
+_evaluate_promotion_decision = main_tests._evaluate_promotion_decision
+
+
+def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={"decision": "promote", "promoted": True, "reason": "challenger_outperforms_incumbent"},
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.22,
+            "recent_profitability_after_fee": 0.06,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 1.10,
+            "win_rate_mean": 0.60,
+            "turnover_cost_ratio": 0.001,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.36,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 1.10,
+                    "win_rate_mean": 0.60,
+                    "turnover_cost_ratio": 0.001,
+                },
+                "window_60d": {"profitability_after_fee": 0.24},
+            },
+            "offline_eval_window_average_return_20d": 0.36,
+        },
+        incumbent_candidate=None,
+        compare_cfg={},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert str(decision.get("decision") or "") == "promote_initial_incumbent"
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
+    assert bool(decision.get("release_gate_passed")) is True
+    assert bool(decision.get("legacy_compare_promoted")) is True
+
+
+def test_apply_training_release_gate_blocks_formal_candidate_when_score_delta_too_small() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.10,
+            "recent_profitability_after_fee": 0.031,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.40,
+            "win_rate_mean": 0.55,
+            "turnover_cost_ratio": 0.0020,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.08},
+                "window_20d": {
+                    "profitability_after_fee": 0.10,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 0.40,
+                    "win_rate_mean": 0.55,
+                    "turnover_cost_ratio": 0.0020,
+                },
+                "window_60d": {"profitability_after_fee": 0.11},
+            },
+            "offline_eval_window_average_return_20d": 0.10,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.09,
+                "recent_profitability_after_fee": 0.030,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.40,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0020,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.09,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.40,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0020,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.10},
+                },
+                "offline_eval_window_average_return_20d": 0.09,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("reason") or "") == "release_gate_score_below_threshold"
+    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1"
+    assert bool(decision.get("release_gate_hard_passed")) is True
+    assert bool(decision.get("release_gate_passed")) is False
+    assert str(decision.get("release_gate_decision_reason") or "") == "release_gate_score_below_threshold"
+    assert float(decision.get("release_gate_total_score") or 0.0) >= 60.0
+    assert float(decision.get("release_gate_score_delta") or 0.0) < 2.0
+    assert bool(decision.get("legacy_compare_promoted")) is True
+
+
+def test_apply_training_release_gate_uses_stable_profile_when_trader_type_stable() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.586445697226296,
+            "recent_profitability_after_fee": 0.000490739065638443,
+            "max_drawdown_mean": -0.19304086405140825,
+            "risk_adjusted_return_mean": 1.4756630918751708,
+            "win_rate_mean": 0.5055080062230904,
+            "turnover_cost_ratio": 0.0008561848685877058,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.44},
+                "window_20d": {
+                    "profitability_after_fee": 0.52,
+                    "max_drawdown_mean": -0.18,
+                    "risk_adjusted_return_mean": 1.48,
+                    "win_rate_mean": 0.51,
+                    "turnover_cost_ratio": 0.00086,
+                },
+                "window_60d": {"profitability_after_fee": 0.57},
+            },
+            "offline_eval_window_average_return_20d": 0.52,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.4656606243258759,
+                "recent_profitability_after_fee": 0.13280192720791417,
+                "max_drawdown_mean": -0.20176346248829718,
+                "risk_adjusted_return_mean": 1.231583464788364,
+                "win_rate_mean": 0.4903798271534806,
+                "turnover_cost_ratio": 0.0008598829526767394,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.34},
+                    "window_20d": {
+                        "profitability_after_fee": 0.41,
+                        "max_drawdown_mean": -0.19,
+                        "risk_adjusted_return_mean": 1.23,
+                        "win_rate_mean": 0.49,
+                        "turnover_cost_ratio": 0.00086,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.47},
+                },
+                "offline_eval_window_average_return_20d": 0.41,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("release_gate_mode") or "") == "unified_champion_replace_gate_v1_stable"
+    metric_breakdown = decision.get("release_gate_metric_breakdown") or {}
+    thresholds = metric_breakdown.get("thresholds") or {}
+    gate_profile = metric_breakdown.get("gate_profile") or {}
+    assert thresholds["challenger_total_score_min"] == pytest.approx(60.0)
+    assert thresholds["score_delta_min"] == pytest.approx(2.0)
+    assert gate_profile["mode"] == "unified_champion_replace_gate_v1_stable"
+    assert gate_profile["score_weights"]["long_horizon_profitability_after_fee"] == pytest.approx(60.0)
+    assert gate_profile["score_weights"]["recent_horizon_profitability_after_fee"] == pytest.approx(10.0)
+    assert float(decision.get("release_gate_score_delta") or 0.0) > 2.0
+
+
+def test_resolve_model_gate_profile_distinguishes_all_four_traders() -> None:
+    expected = {
+        "stable": "stable_model_gate_v1",
+        "trend": "trend_model_gate_v1",
+        "opportunistic": "opportunistic_model_gate_v1",
+        "explorer": "explorer_model_gate_v1",
+    }
+
+    for trader_type, profile_id in expected.items():
+        profile = _resolve_model_gate_profile(
+            challenger_summary={"trader_type": trader_type},
+            release_gate_version="rl_model_gate_v1",
+        )
+        assert str(profile.get("profile_id") or "") == profile_id
+        assert str(profile.get("trader_type") or "") == trader_type
+        assert str(profile.get("version") or "") == "rl_model_gate_v1"
+
+
+def test_resolve_model_gate_profile_defaults_to_v2_for_formal_lane_versions() -> None:
+    expected = {
+        "stable": ("stable_model_gate_v2", 0.5, "band_20d", "band_10d", "band_5d"),
+        "trend": ("trend_model_gate_v2", 0.5, "band_5d", "band_10d", "band_20d"),
+        "opportunistic": ("opportunistic_model_gate_v2", 0.75, "band_10d", "band_5d", "band_20d"),
+        "explorer": ("explorer_model_gate_v2", 0.5, "band_20d", "band_10d", "band_60d"),
+    }
+
+    for trader_type, (profile_id, score_delta_min, primary_key, secondary_key, tertiary_key) in expected.items():
+        profile = _resolve_model_gate_profile(
+            challenger_summary={"trader_type": trader_type},
+            release_gate_version="unified_champion_replace_gate_v1",
+        )
+        assert str(profile.get("profile_id") or "") == profile_id
+        assert str(profile.get("trader_type") or "") == trader_type
+        assert str(profile.get("version") or "") == "rl_model_gate_v2"
+        window_keys = profile.get("window_metric_keys") or {}
+        assert window_keys.get("primary") == primary_key
+        assert window_keys.get("secondary") == secondary_key
+        assert window_keys.get("tertiary") == tertiary_key
+        score_weights = profile.get("score_weights") or {}
+        assert score_weights["primary_window_profitability_after_fee"] == pytest.approx(0.0)
+        assert score_weights["secondary_window_profitability_after_fee"] == pytest.approx(0.0)
+        assert score_weights["tertiary_window_profitability_after_fee"] == pytest.approx(0.0)
+        assert score_weights["long_horizon_profitability_after_fee"] > 0.0
+        assert score_weights["recent_horizon_profitability_after_fee"] > 0.0
+        assert bool(profile.get("style_windows_advisory_only")) is True
+        thresholds = profile.get("thresholds") or {}
+        assert thresholds["score_delta_min"] == pytest.approx(score_delta_min)
+
+
+def test_apply_training_release_gate_promoted_uses_model_gate_not_legacy_release_gate() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "opportunistic",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.102,
+            "recent_profitability_after_fee": 0.115,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.72,
+            "win_rate_mean": 0.58,
+            "turnover_cost_ratio": 0.0015,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.14},
+                "window_10d": {
+                    "profitability_after_fee": 0.15,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 0.72,
+                    "win_rate_mean": 0.58,
+                    "turnover_cost_ratio": 0.0015,
+                },
+                "window_20d": {"profitability_after_fee": 0.13},
+            },
+            "offline_eval_window_average_return_20d": 0.13,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "opportunistic",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.10,
+                "recent_profitability_after_fee": 0.10,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.68,
+                "win_rate_mean": 0.58,
+                "turnover_cost_ratio": 0.0015,
+                "trader_window_eval_summaries": {
+                    "window_5d": {"profitability_after_fee": 0.10},
+                    "window_10d": {
+                        "profitability_after_fee": 0.10,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.68,
+                        "win_rate_mean": 0.58,
+                        "turnover_cost_ratio": 0.0015,
+                    },
+                    "window_20d": {"profitability_after_fee": 0.10},
+                },
+                "offline_eval_window_average_return_20d": 0.10,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="rl_model_gate_v1",
+    )
+
+    assert bool(decision.get("model_gate_passed")) is True
+    assert bool(decision.get("release_gate_passed")) is False
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("decision") or "") == "promote"
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    assert str(decision.get("release_gate_decision_reason") or "") == "release_gate_score_below_threshold"
+    assert str(decision.get("model_gate_profile_id") or "") == "opportunistic_model_gate_v1"
+    assert str(decision.get("business_advisory_level") or "") == "none"
+
+
+def test_apply_training_release_gate_v1_keeps_recent_profitability_hard_floor() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.32,
+            "recent_profitability_after_fee": -0.12,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.85,
+            "win_rate_mean": 0.56,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.24,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 0.85,
+                    "win_rate_mean": 0.56,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.28},
+            },
+            "offline_eval_window_average_return_20d": 0.24,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.30,
+                "recent_profitability_after_fee": 0.02,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.80,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.09},
+                    "window_20d": {
+                        "profitability_after_fee": 0.18,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.80,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.20},
+                },
+                "offline_eval_window_average_return_20d": 0.18,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="rl_model_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("business_advisory_level") or "") == "severe"
+    assert "recent_window_headwind" in list(decision.get("business_advisory_reasons") or [])
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    assert "recent_profitability_after_fee_delta_below_negative_floor" not in list(model_breakdown.get("hard_failures") or [])
+    recent_metrics = ((decision.get("business_advisory_metrics") or {}).get("recent_window_metrics") or {})
+    assert float(recent_metrics.get("recent_profitability_after_fee_delta") or 0.0) < -0.10
+
+
+def test_apply_training_release_gate_v2_keeps_recent_profitability_as_advisory_only() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.34,
+            "recent_profitability_after_fee": -0.12,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 1.10,
+            "win_rate_mean": 0.60,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.36,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 1.10,
+                    "win_rate_mean": 0.60,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.24},
+            },
+            "offline_eval_window_average_return_20d": 0.36,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.30,
+                "recent_profitability_after_fee": 0.02,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.80,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.09},
+                    "window_20d": {
+                        "profitability_after_fee": 0.18,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.80,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.14},
+                },
+                "offline_eval_window_average_return_20d": 0.18,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    assert str(decision.get("model_gate_version") or "") == "rl_model_gate_v2"
+    assert str(decision.get("model_gate_profile_id") or "") == "stable_model_gate_v2"
+    assert str(decision.get("business_advisory_level") or "") == "severe"
+    assert "recent_window_headwind" in list(decision.get("business_advisory_reasons") or [])
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    assert "recent_profitability_after_fee_delta_below_negative_floor" not in list(model_breakdown.get("hard_failures") or [])
+    recent_metrics = ((decision.get("business_advisory_metrics") or {}).get("recent_window_metrics") or {})
+    assert float(recent_metrics.get("recent_profitability_after_fee_delta") or 0.0) < -0.10
+
+
+def test_apply_training_release_gate_v2_keeps_win_rate_and_turnover_as_diagnostics_when_profit_is_worth_it() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.48,
+            "recent_profitability_after_fee": 0.08,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 1.40,
+            "win_rate_mean": 0.54,
+            "turnover_cost_ratio": 0.0055,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.28,
+                    "max_drawdown_mean": -0.10,
+                    "risk_adjusted_return_mean": 1.40,
+                    "win_rate_mean": 0.54,
+                    "turnover_cost_ratio": 0.0055,
+                },
+                "window_60d": {"profitability_after_fee": 0.34},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.28,
+                "recent_profitability_after_fee": 0.05,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.95,
+                "win_rate_mean": 0.58,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.16,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.95,
+                        "win_rate_mean": 0.58,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    assert "win_rate_delta_below_floor" not in list(model_breakdown.get("hard_failures") or [])
+    assert "turnover_cost_degraded_too_much" not in list(model_breakdown.get("hard_failures") or [])
+    diagnostic_flags = list(model_breakdown.get("diagnostic_flags") or [])
+    assert "win_rate_delta_below_floor" in diagnostic_flags
+    assert "turnover_cost_degraded_too_much" in diagnostic_flags
+
+
+def test_apply_training_release_gate_v2_no_longer_hard_blocks_when_only_root_profitability_after_fee_delta_is_negative() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.18,
+            "recent_profitability_after_fee": 0.05,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.85,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0012,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.14},
+                "window_20d": {
+                    "profitability_after_fee": 0.22,
+                    "max_drawdown_mean": -0.09,
+                    "risk_adjusted_return_mean": 0.85,
+                    "win_rate_mean": 0.57,
+                    "turnover_cost_ratio": 0.0012,
+                    "window_days": 20,
+                },
+                "window_60d": {"profitability_after_fee": 0.25},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.24,
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.09,
+                "risk_adjusted_return_mean": 0.72,
+                "win_rate_mean": 0.54,
+                "turnover_cost_ratio": 0.0012,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.12,
+                        "max_drawdown_mean": -0.08,
+                        "risk_adjusted_return_mean": 0.72,
+                        "win_rate_mean": 0.54,
+                        "turnover_cost_ratio": 0.0012,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    assert "fixed_window_profitability_after_fee_20d_delta_negative" not in list(model_breakdown.get("hard_failures") or [])
+    interpret = model_breakdown.get("interpretability_metrics") or {}
+    assert "fixed_window_profitability_after_fee_20d" not in interpret
+    assert "legacy_compat_metrics" not in model_breakdown
+    assert "avg_monthly_return_20d" not in interpret
+    assert "eval_profitability_after_fee_20d_equivalent" not in interpret
+
+
+def test_apply_training_release_gate_v2_drops_fixed_window_profitability_after_fee_20d_legacy_metrics() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "rolling_20d_profitability_after_fee_p50": 0.10,
+            "rolling_20d_profitability_after_fee": {"mean": 0.11},
+            "profitability_after_fee": 0.30,
+            "recent_profitability_after_fee": 0.05,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.85,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0012,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.14},
+                "window_20d": {
+                    "profitability_after_fee": 0.08,
+                    "max_drawdown_mean": -0.09,
+                    "risk_adjusted_return_mean": 0.85,
+                    "win_rate_mean": 0.57,
+                    "turnover_cost_ratio": 0.0012,
+                    "window_days": 20,
+                },
+                "window_60d": {"profitability_after_fee": 0.25},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "rolling_20d_profitability_after_fee_p50": 0.08,
+                "rolling_20d_profitability_after_fee": {"mean": 0.09},
+                "profitability_after_fee": 0.24,
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.09,
+                "risk_adjusted_return_mean": 0.72,
+                "win_rate_mean": 0.54,
+                "turnover_cost_ratio": 0.0012,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.12,
+                        "max_drawdown_mean": -0.08,
+                        "risk_adjusted_return_mean": 0.72,
+                        "win_rate_mean": 0.54,
+                        "turnover_cost_ratio": 0.0012,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("model_gate_passed")) is True
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    assert "fixed_window_profitability_after_fee_20d_delta_negative" not in list(model_breakdown.get("hard_failures") or [])
+    assert "fixed_window_profitability_after_fee_20d" not in (model_breakdown.get("deltas") or {})
+    assert "legacy_compat_metrics" not in model_breakdown
+
+
+def test_build_model_gate_metric_breakdown_v2_uses_rolling20_as_primary_profitability_anchor() -> None:
+    breakdown, challenger_total, incumbent_total, gate_profile = _build_model_gate_metric_breakdown(
+        challenger_summary={
+            "trader_type": "trend",
+            "rolling_20d_profitability_after_fee_p50": 0.028,
+            "rolling_20d_profitability_after_fee": {"mean": 0.024},
+            "profitability_after_fee": 0.45,
+            "recent_profitability_after_fee": 0.10,
+            "max_drawdown_mean": -0.12,
+            "risk_adjusted_return_mean": 1.00,
+            "win_rate_mean": 0.58,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.52},
+                "window_10d": {"profitability_after_fee": 0.62},
+                "window_20d": {"profitability_after_fee": 0.74},
+                "window_60d": {"profitability_after_fee": 0.80},
+            },
+        },
+        incumbent_summary={
+            "trader_type": "trend",
+            "rolling_20d_profitability_after_fee_p50": 0.020,
+            "rolling_20d_profitability_after_fee": {"mean": 0.018},
+            "profitability_after_fee": 0.40,
+            "recent_profitability_after_fee": 0.09,
+            "max_drawdown_mean": -0.12,
+            "risk_adjusted_return_mean": 0.95,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.44},
+                "window_10d": {"profitability_after_fee": 0.48},
+                "window_20d": {"profitability_after_fee": 0.55},
+                "window_60d": {"profitability_after_fee": 0.60},
+            },
+        },
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    primary_score = breakdown.get("primary_window_profitability_after_fee_score") or {}
+    secondary_score = breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    tertiary_score = breakdown.get("tertiary_window_profitability_after_fee_score") or {}
+    long_score = breakdown.get("long_horizon_profitability_after_fee_score") or {}
+    recent_score = breakdown.get("recent_horizon_profitability_after_fee_score") or {}
+    assert gate_profile["profile_id"] == "trend_model_gate_v2"
+    assert primary_score["score_range"] == {"min": -0.2, "max": 0.75}
+    assert secondary_score["score_range"] == {"min": -0.2, "max": 0.65}
+    assert tertiary_score["score_range"] == {"min": -0.2, "max": 0.85}
+    assert primary_score["window_key"] == "band_5d"
+    assert secondary_score["window_key"] == "band_10d"
+    assert tertiary_score["window_key"] == "band_20d"
+    assert float(primary_score["max_score"] or 0.0) == pytest.approx(0.0)
+    assert float(secondary_score["max_score"] or 0.0) == pytest.approx(0.0)
+    assert float(tertiary_score["max_score"] or 0.0) == pytest.approx(0.0)
+    assert str(long_score.get("challenger_source") or "") == "rolling_20d_profitability_after_fee_p50"
+    assert str(recent_score.get("challenger_source") or "") == "rolling_20d_profitability_after_fee.mean"
+    assert float(long_score["challenger_score"]) > float(long_score["incumbent_score"])
+    assert float(recent_score["challenger_score"]) > float(recent_score["incumbent_score"])
+    assert float(challenger_total) > float(incumbent_total)
+
+
+def test_apply_training_release_gate_v2_allows_compensation_band_when_profit_offsets_drawdown() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "max_drawdown_degraded_too_much",
+            "decision_reasons": ["max_drawdown_degraded_too_much"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.48,
+            "recent_profitability_after_fee": 0.08,
+            "max_drawdown_mean": -0.15,
+            "risk_adjusted_return_mean": 1.30,
+            "win_rate_mean": 0.62,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.28,
+                    "max_drawdown_mean": -0.15,
+                    "risk_adjusted_return_mean": 1.30,
+                    "win_rate_mean": 0.62,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.34},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.28,
+                "recent_profitability_after_fee": 0.05,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.95,
+                "win_rate_mean": 0.58,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.16,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.95,
+                        "win_rate_mean": 0.58,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert bool(decision.get("model_gate_passed")) is True
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    max_drawdown_gate = model_breakdown.get("max_drawdown_gate") or {}
+    assert bool(max_drawdown_gate.get("in_compensation_band")) is True
+    assert bool(max_drawdown_gate.get("compensation_requirements_passed")) is True
+    assert float(max_drawdown_gate.get("degradation") or 0.0) == pytest.approx(0.05)
+    observed = max_drawdown_gate.get("observed") or {}
+    requirements = max_drawdown_gate.get("requirements") or {}
+    assert float(observed.get("profit_per_drawdown") or 0.0) == pytest.approx(4.0)
+    assert float(requirements.get("required_profit_per_drawdown") or 0.0) == pytest.approx(2.5)
+
+
+def test_evaluate_promotion_decision_uses_same_drawdown_compensation_rule_as_model_gate() -> None:
+    decision = _evaluate_promotion_decision(
+        challenger_artifact_id="artifact_new",
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.48,
+            "recent_profitability_after_fee": 0.08,
+            "max_drawdown_mean": -0.15,
+            "risk_adjusted_return_mean": 1.30,
+            "win_rate_mean": 0.62,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.18},
+                "window_20d": {
+                    "profitability_after_fee": 0.28,
+                    "max_drawdown_mean": -0.15,
+                    "risk_adjusted_return_mean": 1.30,
+                    "win_rate_mean": 0.62,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.34},
+            },
+            "offline_eval_window_average_return_20d": 0.28,
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.28,
+                "recent_profitability_after_fee": 0.05,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.95,
+                "win_rate_mean": 0.58,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.16,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.95,
+                        "win_rate_mean": 0.58,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+                "offline_eval_window_average_return_20d": 0.16,
+            },
+        },
+        compare_cfg={
+            "weights": {
+                "profitability": 1.0,
+                "risk_adjusted_return": 0.0,
+                "max_drawdown": 0.0,
+                "win_rate": 0.0,
+                "trade_win_rate": 0.0,
+                "turnover_cost": 0.0,
+            },
+            "min_improvement_threshold": 0.0,
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "model_gate_passed"
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    max_drawdown_gate = model_breakdown.get("max_drawdown_gate") or {}
+    assert bool(max_drawdown_gate.get("passed")) is True
+    assert bool(max_drawdown_gate.get("in_compensation_band")) is True
+    assert float((max_drawdown_gate.get("observed") or {}).get("profit_per_drawdown") or 0.0) == pytest.approx(4.0)
+
+
+def test_apply_training_release_gate_v2_blocks_when_profit_per_drawdown_not_worth_it_for_explorer() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "max_drawdown_degraded_too_much",
+            "decision_reasons": ["max_drawdown_degraded_too_much"],
+        },
+        challenger_summary={
+            "trader_type": "explorer",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.38,
+            "recent_profitability_after_fee": 0.04,
+            "max_drawdown_mean": -0.18,
+            "risk_adjusted_return_mean": 0.62,
+            "win_rate_mean": 0.56,
+            "turnover_cost_ratio": 0.0015,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.10},
+                "window_20d": {
+                    "profitability_after_fee": 0.15,
+                    "max_drawdown_mean": -0.13,
+                    "risk_adjusted_return_mean": 0.62,
+                    "win_rate_mean": 0.56,
+                    "turnover_cost_ratio": 0.0015,
+                },
+                "window_60d": {"profitability_after_fee": 0.17},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "explorer",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.26,
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.60,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0015,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.08},
+                    "window_20d": {
+                        "profitability_after_fee": 0.11,
+                        "max_drawdown_mean": -0.09,
+                        "risk_adjusted_return_mean": 0.60,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0015,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.12},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is False
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_score_below_threshold"
+    max_drawdown_gate = ((decision.get("model_gate_metric_breakdown") or {}).get("max_drawdown_gate") or {})
+    assert bool(max_drawdown_gate.get("in_compensation_band")) is True
+    assert bool(max_drawdown_gate.get("compensation_requirements_passed")) is True
+    assert bool(max_drawdown_gate.get("passed")) is True
+
+
+def test_apply_training_release_gate_v2_trend_drawdown_compensation_can_pass_even_when_score_gate_blocks() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "release_gate_score_below_threshold",
+            "decision_reasons": ["release_gate_score_below_threshold"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.46,
+            "recent_profitability_after_fee": 0.07,
+            "max_drawdown_mean": -0.15,
+            "risk_adjusted_return_mean": 0.92,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0014,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.20},
+                "window_20d": {
+                    "profitability_after_fee": 0.24,
+                    "max_drawdown_mean": -0.14,
+                    "risk_adjusted_return_mean": 0.92,
+                    "win_rate_mean": 0.57,
+                    "turnover_cost_ratio": 0.0014,
+                },
+                "window_60d": {"profitability_after_fee": 0.30},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.28,
+                "recent_profitability_after_fee": 0.04,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.70,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0014,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.07},
+                    "window_20d": {
+                        "profitability_after_fee": 0.12,
+                        "max_drawdown_mean": -0.09,
+                        "risk_adjusted_return_mean": 0.70,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0014,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("model_gate_reason") or "") == "model_gate_passed"
+    max_drawdown_gate = ((decision.get("model_gate_metric_breakdown") or {}).get("max_drawdown_gate") or {})
+    assert bool(max_drawdown_gate.get("passed")) is True
+    assert bool(max_drawdown_gate.get("compensation_requirements_passed")) is True
+
+
+def test_apply_training_release_gate_v2_no_longer_hard_blocks_when_hard_cap_exceeded_but_value_is_worth_it() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "max_drawdown_degraded_too_much",
+            "decision_reasons": ["max_drawdown_degraded_too_much"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.52,
+            "recent_profitability_after_fee": 0.08,
+            "max_drawdown_mean": -0.18,
+            "risk_adjusted_return_mean": 0.96,
+            "win_rate_mean": 0.58,
+            "turnover_cost_ratio": 0.0014,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.22},
+                "window_20d": {
+                    "profitability_after_fee": 0.28,
+                    "max_drawdown_mean": -0.17,
+                    "risk_adjusted_return_mean": 0.96,
+                    "win_rate_mean": 0.58,
+                    "turnover_cost_ratio": 0.0014,
+                },
+                "window_60d": {"profitability_after_fee": 0.38},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.30,
+                "recent_profitability_after_fee": 0.04,
+                "max_drawdown_mean": -0.09,
+                "risk_adjusted_return_mean": 0.70,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0014,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.07},
+                    "window_20d": {
+                        "profitability_after_fee": 0.12,
+                        "max_drawdown_mean": -0.07,
+                        "risk_adjusted_return_mean": 0.70,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0014,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.18},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    max_drawdown_gate = ((decision.get("model_gate_metric_breakdown") or {}).get("max_drawdown_gate") or {})
+    observed = max_drawdown_gate.get("observed") or {}
+    assert bool(max_drawdown_gate.get("hard_cap_exceeded")) is True
+    assert bool(max_drawdown_gate.get("compensation_requirements_passed")) is True
+    assert bool(max_drawdown_gate.get("passed")) is True
+    assert str(decision.get("model_gate_reason") or "") != "max_drawdown_degraded_too_much"
+    assert float(max_drawdown_gate.get("degradation") or 0.0) == pytest.approx(0.09)
+    assert float(observed.get("profit_per_drawdown") or 0.0) == pytest.approx(2.4444444444)
+
+
+def test_apply_training_release_gate_uses_stable_primary_window_from_trader_window_summaries() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.20,
+            "recent_profitability_after_fee": 0.01,
+            "max_drawdown_mean": -0.22,
+            "risk_adjusted_return_mean": 0.40,
+            "win_rate_mean": 0.45,
+            "turnover_cost_ratio": 0.0040,
+            "trader_window_eval_summaries": {
+                "window_10d": {"profitability_after_fee": 0.16},
+                "window_20d": {
+                    "profitability_after_fee": 0.18,
+                    "max_drawdown_mean": -0.09,
+                    "risk_adjusted_return_mean": 1.20,
+                    "win_rate_mean": 0.58,
+                    "turnover_cost_ratio": 0.0010,
+                },
+                "window_60d": {"profitability_after_fee": 0.14},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.19,
+                "recent_profitability_after_fee": 0.08,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 1.10,
+                "win_rate_mean": 0.56,
+                "turnover_cost_ratio": 0.0010,
+                "trader_window_eval_summaries": {
+                    "window_10d": {"profitability_after_fee": 0.09},
+                    "window_20d": {
+                        "profitability_after_fee": 0.10,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 1.10,
+                        "win_rate_mean": 0.56,
+                        "turnover_cost_ratio": 0.0010,
+                    },
+                    "window_60d": {"profitability_after_fee": 0.08},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="rl_model_gate_v1",
+    )
+
+    assert bool(decision.get("model_gate_passed")) is True
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    primary_score = model_breakdown.get("primary_window_profitability_after_fee_score") or {}
+    secondary_score = model_breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    max_drawdown_score = model_breakdown.get("max_drawdown_score") or {}
+    rar_score = model_breakdown.get("sharpe_or_risk_adjusted_return_score") or {}
+    win_rate_score = model_breakdown.get("win_rate_score") or {}
+    gate_profile = model_breakdown.get("gate_profile") or {}
+    deltas = model_breakdown.get("deltas") or {}
+    assert primary_score.get("window_key") == "band_5d"
+    assert secondary_score.get("window_key") == "band_10d"
+    assert max_drawdown_score.get("challenger_source") == "band_5d.max_drawdown_mean"
+    assert float(max_drawdown_score.get("challenger_value") or 0.0) == pytest.approx(-0.09)
+    assert rar_score.get("challenger_source") == "band_5d.risk_adjusted_return_mean"
+    assert win_rate_score.get("challenger_source") == "band_5d.win_rate_mean"
+    assert gate_profile.get("window_metric_keys", {}).get("primary") == "band_5d"
+    assert float(deltas.get("primary_window_profitability_after_fee") or 0.0) == pytest.approx(0.07)
+    assert float(deltas.get("max_drawdown_mean") or 0.0) == pytest.approx(0.01)
+
+
+def test_apply_training_release_gate_keeps_opportunistic_primary_window_lag_as_score_signal_not_hard_failure() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "opportunistic",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.25,
+            "recent_profitability_after_fee": 0.12,
+            "max_drawdown_mean": -0.09,
+            "risk_adjusted_return_mean": 0.90,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0015,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.10},
+                "window_10d": {"profitability_after_fee": 0.04},
+                "window_20d": {"profitability_after_fee": 0.08},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "opportunistic",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.18,
+                "recent_profitability_after_fee": 0.09,
+                "max_drawdown_mean": -0.09,
+                "risk_adjusted_return_mean": 0.80,
+                "win_rate_mean": 0.56,
+                "turnover_cost_ratio": 0.0015,
+                "trader_window_eval_summaries": {
+                    "window_5d": {"profitability_after_fee": 0.07},
+                    "window_10d": {"profitability_after_fee": 0.06},
+                    "window_20d": {"profitability_after_fee": 0.07},
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="rl_model_gate_v1",
+    )
+
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    primary_score = model_breakdown.get("primary_window_profitability_after_fee_score") or {}
+    secondary_score = model_breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    deltas = model_breakdown.get("deltas") or {}
+    hard_failures = list(model_breakdown.get("hard_failures") or [])
+    assert primary_score.get("window_key") == "band_10d"
+    assert secondary_score.get("window_key") == "band_5d"
+    assert float(deltas.get("primary_window_profitability_after_fee") or 0.0) == pytest.approx(-0.02)
+    assert "primary_window_profitability_after_fee_delta_negative" not in hard_failures
+    assert "fixed_window_profitability_after_fee_20d_delta_negative" not in hard_failures
+
+
+def test_apply_training_release_gate_blocks_incumbent_without_weighted_window_summaries() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "trend",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.20,
+            "rolling_20d_profitability_after_fee_p50": 0.16,
+            "rolling_20d_profitability_after_fee": {"mean": 0.15},
+            "recent_profitability_after_fee": 0.05,
+            "max_drawdown_mean": -0.10,
+            "risk_adjusted_return_mean": 0.88,
+            "win_rate_mean": 0.57,
+            "turnover_cost_ratio": 0.0012,
+            "trader_window_eval_summaries": {
+                "window_5d": {"profitability_after_fee": 0.11},
+                "window_10d": {"profitability_after_fee": 0.12},
+                "window_20d": {
+                    "profitability_after_fee": 0.16,
+                    "max_drawdown_mean": -0.08,
+                    "risk_adjusted_return_mean": 0.88,
+                    "win_rate_mean": 0.57,
+                    "turnover_cost_ratio": 0.0012,
+                },
+                "window_60d": {"profitability_after_fee": 0.18},
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "trend",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.30,
+                "rolling_20d_profitability_after_fee_p50": 0.12,
+                "rolling_20d_profitability_after_fee": {"mean": 0.11},
+                "recent_profitability_after_fee": 0.04,
+                "max_drawdown_mean": -0.09,
+                "risk_adjusted_return_mean": 0.70,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0014,
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="rl_model_gate_v1",
+    )
+
+    assert bool(decision.get("model_gate_passed")) is False
+    assert str(decision.get("model_gate_reason") or "") == "incumbent_primary_window_profitability_missing"
+    hard_failures = list(((decision.get("model_gate_metric_breakdown") or {}).get("hard_failures")) or [])
+    diagnostic_flags = list(((decision.get("model_gate_metric_breakdown") or {}).get("diagnostic_flags")) or [])
+    assert "incumbent_fixed_window_profitability_after_fee_20d_missing" not in hard_failures
+    assert "incumbent_primary_window_profitability_missing" in hard_failures
+    assert "incumbent_secondary_window_profitability_missing" in hard_failures
+    assert "incumbent_tertiary_window_profitability_missing" in hard_failures
+    assert "incumbent_primary_window_profitability_missing" not in diagnostic_flags
+    assert "incumbent_secondary_window_profitability_missing" not in diagnostic_flags
+    assert "incumbent_tertiary_window_profitability_missing" not in diagnostic_flags
+    assert "max_drawdown_gate_skipped_due_to_missing_primary_window_metrics" in diagnostic_flags
+    deltas = (decision.get("model_gate_metric_breakdown") or {}).get("deltas") or {}
+    assert deltas.get("primary_window_profitability_after_fee") is None
+
+
+def test_apply_training_release_gate_v2_treats_secondary_and_tertiary_windows_as_auxiliary_only() -> None:
+    decision = _apply_training_release_gate(
+        promotion_decision={
+            "decision": "promote",
+            "promoted": True,
+            "reason": "challenger_outperforms_incumbent",
+            "decision_reasons": ["challenger_outperforms_incumbent"],
+        },
+        challenger_summary={
+            "trader_type": "stable",
+            "status": "ready",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "profitability_after_fee": 0.58,
+            "rolling_20d_profitability_after_fee_p50": 0.12,
+            "rolling_20d_profitability_after_fee": {"mean": 0.10},
+            "recent_profitability_after_fee": 0.06,
+            "max_drawdown_mean": -0.08,
+            "risk_adjusted_return_mean": 1.12,
+            "win_rate_mean": 0.61,
+            "turnover_cost_ratio": 0.0010,
+            "trader_window_eval_summaries": {
+                "window_5d": {
+                    "profitability_after_fee": 0.60,
+                    "rolling_20d_profitability_after_fee_p50": 0.12,
+                    "max_drawdown_mean": -0.08,
+                    "risk_adjusted_return_mean": 1.12,
+                    "win_rate_mean": 0.61,
+                    "turnover_cost_ratio": 0.0010,
+                },
+            },
+        },
+        incumbent_candidate={
+            "artifact_id": "artifact_old",
+            "summary": {
+                "trader_type": "stable",
+                "status": "ready",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
+                "profitability_after_fee": 0.36,
+                "rolling_20d_profitability_after_fee_p50": 0.08,
+                "rolling_20d_profitability_after_fee": {"mean": 0.07},
+                "recent_profitability_after_fee": 0.03,
+                "max_drawdown_mean": -0.10,
+                "risk_adjusted_return_mean": 0.82,
+                "win_rate_mean": 0.55,
+                "turnover_cost_ratio": 0.0012,
+                "trader_window_eval_summaries": {
+                    "window_5d": {
+                        "profitability_after_fee": 0.36,
+                        "rolling_20d_profitability_after_fee_p50": 0.08,
+                        "max_drawdown_mean": -0.10,
+                        "risk_adjusted_return_mean": 0.82,
+                        "win_rate_mean": 0.55,
+                        "turnover_cost_ratio": 0.0012,
+                    },
+                },
+            },
+        },
+        compare_cfg={
+            "max_drawdown_degrade_tolerance": 0.03,
+            "turnover_cost_degrade_tolerance": 0.003,
+        },
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+    )
+
+    model_breakdown = decision.get("model_gate_metric_breakdown") or {}
+    hard_failures = list(model_breakdown.get("hard_failures") or [])
+    diagnostic_flags = list(model_breakdown.get("diagnostic_flags") or [])
+    primary_score = model_breakdown.get("primary_window_profitability_after_fee_score") or {}
+    secondary_score = model_breakdown.get("secondary_window_profitability_after_fee_score") or {}
+    tertiary_score = model_breakdown.get("tertiary_window_profitability_after_fee_score") or {}
+    assert bool(decision.get("model_gate_passed")) is True
+    assert float(primary_score.get("max_score") or 0.0) == pytest.approx(0.0)
+    assert float(secondary_score.get("max_score") or 0.0) == pytest.approx(0.0)
+    assert float(tertiary_score.get("max_score") or 0.0) == pytest.approx(0.0)
+    assert "challenger_primary_window_profitability_missing" not in hard_failures
+    assert "challenger_secondary_window_profitability_missing" not in hard_failures
+    assert "challenger_tertiary_window_profitability_missing" not in hard_failures
+    assert "challenger_primary_window_profitability_missing" in diagnostic_flags
+    assert "challenger_secondary_window_profitability_missing" in diagnostic_flags
+    assert "challenger_tertiary_window_profitability_missing" not in diagnostic_flags

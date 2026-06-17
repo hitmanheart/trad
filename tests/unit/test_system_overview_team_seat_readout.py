@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
@@ -87,6 +89,32 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
                                     {"reason": "industry_crowding", "seat_count": 2},
                                     {"reason": "same_symbol_multi_seat_crowding", "seat_count": 1},
                                 ],
+                            },
+                            "team_seat_budget": {
+                                "evidence_source_summary": {
+                                    "seat_ledger": {"status": "missing"},
+                                    "account_exposure": {"status": "ok"},
+                                    "performance_evidence": {"status": "ok"},
+                                    "risk_hard_limits": {"status": "unknown"},
+                                },
+                                "seats": {
+                                    "stable": {
+                                        "status": "active",
+                                        "constraints_applied": [],
+                                        "deployable_cash": 12000.0,
+                                        "owned_signal_count": 2,
+                                        "current_position_count": 2,
+                                        "performance_evidence": {"status": "ok", "available_horizons": [20, 60]},
+                                    },
+                                    "trend": {
+                                        "status": "limited",
+                                        "constraints_applied": ["industry_crowding"],
+                                        "deployable_cash": 2000.0,
+                                        "owned_signal_count": 1,
+                                        "current_position_count": 1,
+                                        "performance_evidence": {"status": "missing", "available_horizons": []},
+                                    },
+                                },
                             },
                             "order_policy_scope_summary": {
                                 "seat_count": 1,
@@ -175,36 +203,6 @@ def test_extract_team_seat_readout_from_offline_eval() -> None:
                                     },
                                 },
                                 "promotion_verify_summary": {"decision": "propose_pause_and_investigate"},
-                            },
-                            "per_trader_team_seat_feedback_summary": {
-                                "stable": {
-                                    "status": "active",
-                                    "constraints_applied": [],
-                                    "deployable_cash": 12000.0,
-                                    "current_position_count": 2,
-                                    "performance_evidence_status": "ok",
-                                    "performance_available_horizons": [20, 60],
-                                    "evidence_source_summary": {
-                                        "seat_ledger_status": "ok",
-                                        "account_exposure_status": "ok",
-                                        "performance_evidence_status": "ok",
-                                        "risk_hard_limits_status": "unknown"
-                                    }
-                                },
-                                "trend": {
-                                    "status": "limited",
-                                    "constraints_applied": ["industry_crowding"],
-                                    "deployable_cash": 2000.0,
-                                    "current_position_count": 1,
-                                    "performance_evidence_status": "missing",
-                                    "performance_available_horizons": [],
-                                    "evidence_source_summary": {
-                                        "seat_ledger_status": "missing",
-                                        "account_exposure_status": "ok",
-                                        "performance_evidence_status": "missing",
-                                        "risk_hard_limits_status": "unknown"
-                                    }
-                                }
                             },
                         }
                     }

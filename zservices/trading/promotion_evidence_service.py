@@ -618,6 +618,19 @@ def _build_registry_write_gate_summary_line(
             return f"正式上岗门禁=放行｜compare_summary={compare_status or 'ready'}"
         if reason == "compare_summary_not_ready":
             return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"
+        if reason == "compare_baseline_as_of_date_missing":
+            current_as_of_date = str(gate.get("current_as_of_date") or "").strip()
+            return (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口日期缺失"
+                f"｜current={current_as_of_date or 'unknown'}"
+            )
+        if reason == "compare_baseline_as_of_date_mismatch":
+            baseline_as_of_date = str(gate.get("compare_baseline_as_of_date") or "").strip()
+            current_as_of_date = str(gate.get("current_as_of_date") or "").strip()
+            return (
+                "正式上岗门禁=阻断｜原因=冠军对照窗口不是当前交易日"
+                f"｜baseline={baseline_as_of_date or 'unknown'}｜current={current_as_of_date or 'unknown'}"
+            )
         return f"正式上岗门禁=阻断｜原因={reason or '未满足晋升条件'}"
     if reason == "challenger_compare_summary_not_ready":
         return f"正式上岗门禁=阻断｜原因=训练对比摘要未就绪｜compare_summary={compare_status or 'unknown'}"

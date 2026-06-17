@@ -5,7 +5,6 @@ This is the new entry point replacing the monolithic 3099-line file.
 """
 
 import logging
-from typing import Any
 
 import streamlit as st
 
@@ -27,7 +26,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
     components with btp_ prefix naming convention.
     """
 
-    def __init__(self, config_manager: Any | None = None) -> None:
+    def __init__(self, config_manager: object | None = None) -> None:
         """Initialize backtest training page
 
         Args:
@@ -123,7 +122,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
 
 
     # Action handlers
-    def _save_strategy_config(self, config: dict) -> None:
+    def _save_strategy_config(self, config: dict[str, object]) -> None:
         """Save strategy configuration"""
         try:
             st.success("✅ 策略配置保存成功")
@@ -137,7 +136,7 @@ class BacktestTrainingPage(UnifiedBaseManager):
         action_name: str,
         success_message: str,
         log_message: str,
-        state_updates: dict[str, Any] | None = None,
+        state_updates: dict[str, object] | None = None,
     ) -> None:
         """Generic handler for backtest/training actions"""
         try:
