@@ -17,14 +17,19 @@ from zinfra.exceptions import DataLoaderError
 class ConcreteEnhancedDataLoader(EnhancedDataLoader):
     """Concrete enhanced data loader implementation for testing"""
 
-    def __init__(self, config=None, config_manager=None, logger=None):
+    def __init__(
+        self,
+        config: dict[str, object] | None = None,
+        config_manager: object | None = None,
+        logger: object | None = None,
+    ) -> None:
         # Keep a legacy-friendly signature for tests, but map to the current
         # EnhancedDataLoader API (requires a `name`).
         _ = config_manager
         super().__init__(name="test_enhanced_loader", config=config, logger=logger)
         self.load_count = 0
 
-    def _load_data(self, source, **kwargs):
+    def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
         """Implement abstract method: load data from source"""
         _ = kwargs
         if not source:
@@ -38,7 +43,7 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
         })
         return data
 
-    def _custom_validate_data(self, data):
+    def _custom_validate_data(self, data: object) -> None:
         """Implement abstract method: custom validation logic"""
         # Keep validation minimal but meaningful: ensure the expected columns exist.
         if not hasattr(data, "columns"):
@@ -52,18 +57,18 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
 class TestEnhancedDataLoader(unittest.TestCase):
     """Test EnhancedDataLoader class"""
 
-    def setUp(self):
+    def setUp(self) -> None:
         """Set up test environment"""
         self.config = {"cache_enabled": True, "cache_ttl_hours": 24, "max_retries": 3}
         # Clear cache to ensure test isolation
         self._clear_test_cache()
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         """Clean up test environment"""
         # Clear cache after test
         self._clear_test_cache()
 
-    def _clear_test_cache(self):
+    def _clear_test_cache(self) -> None:
         """Clear test cache"""
         try:
             loader = ConcreteEnhancedDataLoader(config=self.config)
@@ -72,12 +77,12 @@ class TestEnhancedDataLoader(unittest.TestCase):
             # Ignore exceptions during cleanup
             pass
 
-    def test_inheritance_from_base_data_loader(self):
+    def test_inheritance_from_base_data_loader(self) -> None:
         """Test concrete loader is an EnhancedDataLoader"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
         self.assertIsInstance(loader, EnhancedDataLoader)
 
-    def test_concrete_implementation_can_be_instantiated(self):
+    def test_concrete_implementation_can_be_instantiated(self) -> None:
         """Test concrete implementation can be instantiated"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -105,12 +110,12 @@ class TestEnhancedDataLoader(unittest.TestCase):
         self.assertIs(validate_sig.parameters["data"].annotation, object)
         self.assertIs(custom_validate_sig.parameters["data"].annotation, object)
 
-    def test_abstract_class_cannot_be_instantiated(self):
+    def test_abstract_class_cannot_be_instantiated(self) -> None:
         """Test abstract class cannot be instantiated directly"""
         with self.assertRaises(TypeError):
             EnhancedDataLoader(name="abstract_loader")
 
-    def test_load_data_functionality(self):
+    def test_load_data_functionality(self) -> None:
         """Test data loading functionality"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -125,7 +130,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         self.assertTrue(loader.is_loaded)
         self.assertEqual(loader.source, "TEST001")
 
-    def test_caching_functionality_inherited(self):
+    def test_caching_functionality_inherited(self) -> None:
         """Test inherited caching functionality"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -140,21 +145,21 @@ class TestEnhancedDataLoader(unittest.TestCase):
         # Verify data consistency
         pd.testing.assert_frame_equal(data1, data2)
 
-    def test_retry_mechanism_inherited(self):
+    def test_retry_mechanism_inherited(self) -> None:
         """Test retry mechanism works for transient failures"""
         class FlakyLoader(EnhancedDataLoader):
-            def __init__(self):
+            def __init__(self) -> None:
                 super().__init__(name="flaky_loader", config={"retry_attempts": 2, "retry_delay": 0.0})
                 self.load_count = 0
 
-            def _load_data(self, source, **kwargs):
+            def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
                 _ = kwargs
                 self.load_count += 1
                 if self.load_count == 1:
                     raise RuntimeError("transient failure")
                 return pd.DataFrame({"x": [1]})
 
-            def _custom_validate_data(self, data):
+            def _custom_validate_data(self, data: object) -> None:
                 if data is None or len(data) == 0:
                     raise DataLoaderError("empty")
 
@@ -164,7 +169,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         self.assertEqual(loader.load_count, 2)
         self.assertEqual(loader.stats.get("retry_count"), 1)
 
-    def test_config_management_inherited(self):
+    def test_config_management_inherited(self) -> None:
         """Test configuration management"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -177,7 +182,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         loader.update_config({"retry_attempts": 5, "retry_delay": 0.0})
         self.assertEqual(loader.config.get("retry_attempts"), 5)
 
-    def test_repr_method(self):
+    def test_repr_method(self) -> None:
         """Test string representation method"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -188,20 +193,20 @@ class TestEnhancedDataLoader(unittest.TestCase):
         # Verify contains class name
         self.assertIn("ConcreteEnhancedDataLoader", repr_str)
 
-    def test_backward_compatibility_with_old_code(self):
+    def test_backward_compatibility_with_old_code(self) -> None:
         """Test backward compatibility with old code"""
         # The implementation provides a legacy alias `BaseDataLoader` pointing to EnhancedDataLoader.
         from zinfra.base import enhanced_data_loader as edl
 
         self.assertIs(edl.BaseDataLoader, edl.EnhancedDataLoader)
 
-    def test_method_delegation_to_base_class(self):
+    def test_method_delegation_to_base_class(self) -> None:
         """Test internal helpers can be called"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
         key = loader._generate_cache_key(source="TEST001", kwargs={"start_date": "2023-01-01"})
         self.assertIsInstance(key, str)
 
-    def test_initialization_with_different_configs(self):
+    def test_initialization_with_different_configs(self) -> None:
         """Test initialization with different configurations"""
         # Test empty configuration
         loader1 = ConcreteEnhancedDataLoader()
@@ -211,7 +216,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         loader2 = ConcreteEnhancedDataLoader(config=self.config)
         self.assertIsInstance(loader2, EnhancedDataLoader)
 
-    def test_error_handling_inherited(self):
+    def test_error_handling_inherited(self) -> None:
         """Test inherited error handling"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
 
@@ -219,7 +224,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         with self.assertRaises(DataLoaderError):
             loader.load(source="")
 
-    def test_logging_functionality_inherited(self):
+    def test_logging_functionality_inherited(self) -> None:
         """Test inherited logging functionality"""
         mock_logger = Mock()
         loader = ConcreteEnhancedDataLoader(config=self.config, logger=mock_logger)
@@ -232,20 +237,20 @@ class TestEnhancedDataLoader(unittest.TestCase):
             mock_logger.info.called or mock_logger.debug.called or mock_logger.warning.called
         )
 
-    def test_loader_exposes_expected_interface(self):
+    def test_loader_exposes_expected_interface(self) -> None:
         """Test loader exposes expected interface"""
         loader = ConcreteEnhancedDataLoader(config=self.config)
         self.assertTrue(callable(getattr(loader, "load", None)))
         self.assertTrue(callable(getattr(loader, "reload", None)))
         self.assertTrue(callable(getattr(loader, "clear_cache", None)))
 
-    def test_no_additional_abstract_methods(self):
+    def test_no_additional_abstract_methods(self) -> None:
         """Test EnhancedDataLoader abstract contract is stable"""
         enhanced_abstract_methods = set(getattr(EnhancedDataLoader, "__abstractmethods__", set()))
         self.assertEqual(enhanced_abstract_methods, {"_load_data", "_custom_validate_data"})
 
     @patch("warnings.warn")
-    def test_deprecation_warning_if_implemented(self, mock_warn):
+    def test_deprecation_warning_if_implemented(self, mock_warn: Mock) -> None:
         """Test deprecation warning (if implemented)"""
         # If EnhancedDataLoader implements deprecation warning, test it
         loader = ConcreteEnhancedDataLoader(config=self.config)
@@ -256,7 +261,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         # Current implementation does not emit deprecation warnings for normal usage.
         mock_warn.assert_not_called()
 
-    def test_performance_parity_with_base_class(self):
+    def test_performance_parity_with_base_class(self) -> None:
         """Test performance parity with base class"""
         # Create two loaders for performance comparison
         enhanced_loader = ConcreteEnhancedDataLoader(config=self.config)

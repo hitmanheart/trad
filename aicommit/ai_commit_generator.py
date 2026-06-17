@@ -444,7 +444,7 @@ class AICommitGenerator:
             return None
 
 
-def main():
+def main() -> None:
     """测试函数"""
     logging.basicConfig(level=logging.INFO)
 

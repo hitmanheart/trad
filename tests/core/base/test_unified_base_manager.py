@@ -22,7 +22,7 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 class ConcreteManager(UnifiedBaseManager):
     """Concrete manager implementation for testing abstract base class"""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: object, **kwargs: object) -> None:
         self.initialize_called = False
         self.initialize_args = None
         self.initialize_kwargs = None
@@ -34,7 +34,7 @@ class ConcreteManager(UnifiedBaseManager):
         """Implement abstract method: get default configuration"""
         return {"test_key": "test_value"}
 
-    def _initialize(self, *args, **kwargs):
+    def _initialize(self, *args: object, **kwargs: object) -> None:
         """Implement abstract method"""
         self.initialize_called = True
         self.initialize_args = args
@@ -50,30 +50,30 @@ class FailingManager(UnifiedBaseManager):
         """Implement abstract method: get default configuration"""
         return {}
 
-    def _initialize(self, *args, **kwargs):
+    def _initialize(self, *args: object, **kwargs: object) -> None:
         raise ValueError("Initialization failed")
 
 
 class TestUnifiedBaseManager(unittest.TestCase):
     """UnifiedBaseManager test suite"""
 
-    def setUp(self):
+    def setUp(self) -> None:
         """Set up before tests"""
         self.temp_dir = tempfile.mkdtemp()
         self.test_config = {"key1": "value1", "key2": 42, "nested": {"key3": "value3"}}
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         """Clean up after tests"""
         import shutil
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_abstract_class_cannot_be_instantiated(self):
+    def test_abstract_class_cannot_be_instantiated(self) -> None:
         """Test abstract class cannot be instantiated directly"""
         with self.assertRaises(TypeError):
             UnifiedBaseManager()
 
-    def test_concrete_implementation_can_be_instantiated(self):
+    def test_concrete_implementation_can_be_instantiated(self) -> None:
         """Test concrete implementation can be instantiated"""
         manager = ConcreteManager("test_manager")
         self.assertIsInstance(manager, UnifiedBaseManager)
@@ -111,7 +111,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager.register_plugin("demo", plugin)
         self.assertIs(manager.get_plugin("demo"), plugin)
 
-    def test_initialization_with_dict_config(self):
+    def test_initialization_with_dict_config(self) -> None:
         """Test initialization with dictionary configuration"""
         manager = ConcreteManager("test_manager", config=self.test_config)
 
@@ -122,7 +122,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         self.assertEqual(manager.full_config, expected_config)
         self.assertTrue(manager._initialized)
 
-    def test_initialization_with_file_config(self):
+    def test_initialization_with_file_config(self) -> None:
         """Test initialization with configuration file"""
         config_file = os.path.join(self.temp_dir, "test_config.json")
         with open(config_file, "w") as f:
@@ -135,7 +135,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         expected_config.update(self.test_config)  # File config overrides same keys in default config
         self.assertEqual(manager.config, expected_config)
 
-    def test_initialization_with_config_manager(self):
+    def test_initialization_with_config_manager(self) -> None:
         """Test initialization with configuration manager"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = self.test_config
@@ -146,13 +146,13 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Verify config manager call
         mock_config_manager.get_config.assert_called()
 
-    def test_logger_setup(self):
+    def test_logger_setup(self) -> None:
         """Test logger setup"""
         manager = ConcreteManager("test_manager")
         self.assertIsNotNone(manager.logger)
         self.assertIn("ConcreteManager", manager.logger.name)
 
-    def test_initialization_with_args_and_kwargs(self):
+    def test_initialization_with_args_and_kwargs(self) -> None:
         """Test initialization with arguments and keyword arguments"""
         manager = ConcreteManager(
             "test_manager",
@@ -165,12 +165,12 @@ class TestUnifiedBaseManager(unittest.TestCase):
         self.assertTrue(manager.initialize_called)
         self.assertEqual(manager.initialize_kwargs["test_kwarg"], "test_kwarg_value")
 
-    def test_config_property(self):
+    def test_config_property(self) -> None:
         """Test configuration property access"""
         manager = ConcreteManager("test_manager")
         self.assertIsInstance(manager.config, dict)
 
-    def test_custom_logger_name(self):
+    def test_custom_logger_name(self) -> None:
         """Test custom logger name"""
         custom_name = "custom_logger"
         manager = ConcreteManager("test_manager", logger_name=custom_name)
@@ -178,17 +178,17 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Logger name is based on class module and name
         self.assertIn("ConcreteManager", manager.logger.name)
 
-    def test_get_config_value_existing_key(self):
+    def test_get_config_value_existing_key(self) -> None:
         """Test getting existing configuration key"""
         manager = ConcreteManager("test_manager", config=self.test_config)
         self.assertEqual(manager.get_config_value("key1"), "value1")
 
-    def test_get_config_value_non_existing_key(self):
+    def test_get_config_value_non_existing_key(self) -> None:
         """Test getting non-existing configuration key"""
         manager = ConcreteManager("test_manager", config=self.test_config)
         self.assertIsNone(manager.get_config_value("non_existing_key"))
 
-    def test_get_config_value_with_default(self):
+    def test_get_config_value_with_default(self) -> None:
         """Test getting configuration value with default"""
         manager = ConcreteManager("test_manager", config=self.test_config)
         default_value = "default"
@@ -196,12 +196,12 @@ class TestUnifiedBaseManager(unittest.TestCase):
             manager.get_config_value("non_existing_key", default_value), default_value
         )
 
-    def test_get_config_value_nested_key(self):
+    def test_get_config_value_nested_key(self) -> None:
         """Test getting nested configuration key"""
         manager = ConcreteManager("test_manager", config=self.test_config)
         self.assertEqual(manager.get_config_value("nested.key3"), "value3")
 
-    def test_full_config_property(self):
+    def test_full_config_property(self) -> None:
         """Test full_config property"""
         manager = ConcreteManager("test_manager", config=self.test_config)
 
@@ -210,11 +210,11 @@ class TestUnifiedBaseManager(unittest.TestCase):
         expected_config.update(self.test_config)  # Passed config overrides same keys in default config
         self.assertEqual(manager.full_config, expected_config)
 
-    def test_config_manager_backward_compatibility(self):
+    def test_config_manager_backward_compatibility(self) -> None:
         """Test configuration manager backward compatibility"""
         # Simulate old version config manager
         class OldConfigManager:
-            def get_config(self, key):
+            def get_config(self, key: str) -> object | None:
                 return self.test_config.get(key)
 
             @property
@@ -227,7 +227,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Verify backward compatibility
         self.assertIsInstance(manager.config, dict)
 
-    def test_invalid_config_manager_handling(self):
+    def test_invalid_config_manager_handling(self) -> None:
         """Test invalid configuration manager handling"""
         # Create invalid config manager (missing required methods)
         invalid_manager = Mock()
@@ -237,7 +237,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config_manager=invalid_manager)
         self.assertIsInstance(manager.config, dict)
 
-    def test_config_manager_with_mock(self):
+    def test_config_manager_with_mock(self) -> None:
         """Test using Mock configuration manager"""
         mock_config_manager = Mock()
         mock_config_manager.get_config.return_value = {"mock_key": "mock_value"}
@@ -246,7 +246,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Note: here config parameter is treated as config dict, not config manager
         self.assertIsInstance(manager.config, dict)
 
-    def test_resolve_config_with_file_path(self):
+    def test_resolve_config_with_file_path(self) -> None:
         """Test resolving file path configuration"""
         config_file = os.path.join(self.temp_dir, "test_config.json")
         with open(config_file, "w") as f:
@@ -259,14 +259,14 @@ class TestUnifiedBaseManager(unittest.TestCase):
         expected_config.update(self.test_config)  # File config overrides same keys in default config
         self.assertEqual(manager.config, expected_config)
 
-    def test_resolve_config_with_invalid_file(self):
+    def test_resolve_config_with_invalid_file(self) -> None:
         """Test resolving invalid file path"""
         invalid_file = "/non/existent/path.json"
         # Should use default config instead of crashing
         manager = ConcreteManager("test_manager", config=invalid_file)
         self.assertIsInstance(manager.config, dict)
 
-    def test_resolve_config_with_malformed_json(self):
+    def test_resolve_config_with_malformed_json(self) -> None:
         """Test resolving malformed JSON file"""
         malformed_file = os.path.join(self.temp_dir, "malformed.json")
         with open(malformed_file, "w") as f:
@@ -277,7 +277,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         self.assertIsInstance(manager.config, dict)
 
     @patch("zinfra.base.unified_base_manager.logging.getLogger")
-    def test_logging_during_initialization(self, mock_get_logger):
+    def test_logging_during_initialization(self, mock_get_logger: Mock) -> None:
         """Test logging during initialization"""
         mock_logger = Mock()
         mock_get_logger.return_value = mock_logger
@@ -290,7 +290,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         mock_logger.info.assert_called()
 
     @patch("zinfra.base.unified_base_manager.logging.getLogger")
-    def test_logging_during_initialization_failure(self, mock_get_logger):
+    def test_logging_during_initialization_failure(self, mock_get_logger: Mock) -> None:
         """Test logging during initialization failure"""
         mock_logger = Mock()
         mock_get_logger.return_value = mock_logger
@@ -301,7 +301,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # Verify error log is recorded
         mock_logger.error.assert_called()
 
-    def test_repr_method(self):
+    def test_repr_method(self) -> None:
         """Test string representation method"""
         manager = ConcreteManager("test_manager", config=self.test_config)
 
@@ -310,7 +310,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         self.assertIsInstance(repr_str, str)
         self.assertIn("ConcreteManager", repr_str)
 
-    def test_multiple_initialization_prevention(self):
+    def test_multiple_initialization_prevention(self) -> None:
         """Test prevention of multiple initialization"""
         manager = ConcreteManager("test_manager")
 
@@ -325,7 +325,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         # This depends on specific implementation
         self.assertTrue(manager._initialized)
 
-    def test_config_immutability_after_initialization(self):
+    def test_config_immutability_after_initialization(self) -> None:
         """Test configuration immutability after initialization"""
         manager = ConcreteManager("test_manager", config=self.test_config)
 

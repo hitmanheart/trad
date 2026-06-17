@@ -132,7 +132,7 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
 def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
         "rl_high_budget_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
-        "rl_manual_compat_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
+        "rl_manual_compat_training_last": input_root / "tmp" / "rl_manual_compat_training_last.json",
         "rl_training_batch_last": input_root / "tmp" / "rl_training_batch_last.json",
         "distribution_r_track_isolated_training_result_readout_last": input_root
         / "research"
@@ -142,6 +142,18 @@ def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
         "paper_auto_evolution_last": input_root / "paper_active" / "paper_auto_evolution_last.json",
         "training_history": input_root / "training_history.json",
     }
+
+
+def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    for key in (
+        "rl_training_batch_last",
+        "rl_manual_compat_training_last",
+        "rl_high_budget_training_last",
+    ):
+        payload = scene_artifacts.get(key)
+        if isinstance(payload, dict):
+            return payload, key
+    return {}, ""
 
 
 def _load_prompt_contract(prompt_path: Path) -> dict[str, Any]:
@@ -688,22 +700,7 @@ def _build_scene_metadata(
     model_context: dict[str, Any] = {}
 
     if review_scene == "training_post_eval":
-        training_last = scene_artifacts.get("rl_training_batch_last") if isinstance(scene_artifacts.get("rl_training_batch_last"), dict) else {}
-        training_source_key = "rl_training_batch_last" if training_last else ""
-        if not training_last:
-            training_last = (
-                scene_artifacts.get("rl_manual_compat_training_last")
-                if isinstance(scene_artifacts.get("rl_manual_compat_training_last"), dict)
-                else {}
-            )
-            training_source_key = "rl_manual_compat_training_last" if training_last else training_source_key
-        if not training_last:
-            training_last = (
-                scene_artifacts.get("rl_high_budget_training_last")
-                if isinstance(scene_artifacts.get("rl_high_budget_training_last"), dict)
-                else {}
-            )
-            training_source_key = "rl_high_budget_training_last" if training_last else training_source_key
+        training_last, training_source_key = _select_training_post_eval_artifact(scene_artifacts)
         research_training = (
             scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last")
             if isinstance(scene_artifacts.get("distribution_r_track_isolated_training_result_readout_last"), dict)

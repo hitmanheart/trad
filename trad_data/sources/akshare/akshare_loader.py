@@ -51,7 +51,7 @@ class AkshareLoader:
                 stock_list = stock_list.rename(columns={"代码": "symbol", "名称": "name"})
 
                 # 转换symbol为完整格式（包含交易所后缀）
-                def convert_to_full_symbol(symbol_code):
+                def convert_to_full_symbol(symbol_code: str) -> str:
                     """将6位数字代码转换为完整symbol格式"""
                     if "." in symbol_code:
                         # 如果已经包含交易所后缀，直接返回

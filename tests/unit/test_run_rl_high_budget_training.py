@@ -121,11 +121,11 @@ def test_build_high_budget_inner_training_command_uses_regression_for_non_formal
         derived_schedule={
             "trend": {
                 "optimization_lane": "reward_candidate",
-                "optimization_pack_id": "trend_reward_regression_v1",
+                "optimization_pack_id": "trend_reward_candidate_unapproved_v1",
             },
             "explorer": {
                 "optimization_lane": "reward_candidate",
-                "optimization_pack_id": "explorer_reward_regression_v1_1",
+                "optimization_pack_id": "explorer_reward_candidate_unapproved_v1",
             },
         },
         generated_schedule_path=Path("runtime_data/tmp/demo.json"),

@@ -15,6 +15,9 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    from pandas import DataFrame
+
 from zservices.trading.trading_plan_generation_shared import (
     _formal_team_plan_file_candidates,
     _resolve_existing_formal_team_plan_path,
@@ -98,9 +101,9 @@ class DataUpdateSchedulerSelectionMixin:
     if TYPE_CHECKING:
         completed_tasks: dict[str, Any]
 
-        def _json_safe(self, payload: Any) -> Any: ...
+        def _json_safe(self, payload: object) -> object: ...
 
-        def _write_json(self, path: Path, payload: Any) -> None: ...
+        def _write_json(self, path: Path, payload: object) -> None: ...
 
     def _execute_stock_selection(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行智能选股任务（入口保持不变；逻辑已拆分到 scheduler_stock_selection）。"""
@@ -201,7 +204,7 @@ class DataUpdateSchedulerSelectionMixin:
 
     def _write_signal_files(
         self,
-        df: Any,
+        df: "DataFrame",
         *,
         output_dir: str,
         filename_base: str,
@@ -313,7 +316,7 @@ class DataUpdateSchedulerSelectionMixin:
                 export_signals_dataframe_from_trading_plan,
             )
 
-            def _signals_df_from_plan(full_plan: dict[str, Any]) -> Any:
+            def _signals_df_from_plan(full_plan: dict[str, Any]) -> "DataFrame":
                 return export_signals_dataframe_from_trading_plan(
                     full_plan=full_plan,
                     analysis_date=str(as_of_date),

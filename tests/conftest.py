@@ -3,6 +3,8 @@
 Provide global configuration, fixtures, and utility functions needed for testing
 """
 
+from __future__ import annotations
+
 import asyncio
 import logging
 import os
@@ -341,7 +343,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.fixture(scope="session")
-def event_loop():
+def event_loop() -> Iterator[asyncio.AbstractEventLoop]:
     """Create event loop"""
     loop = asyncio.new_event_loop()
     yield loop
@@ -352,7 +354,7 @@ def event_loop():
 
 
 @pytest.fixture(scope="function", autouse=True)
-def isolated_test_environment(request) -> Iterator[TestContext]:
+def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[TestContext]:
     """Automatic isolated test environment fixture
 
     Provide completely isolated environment for each test function:
@@ -368,7 +370,7 @@ def isolated_test_environment(request) -> Iterator[TestContext]:
 
 
 @pytest.fixture(scope="function")
-def clean_database(request) -> Iterator[ContainerContext]:
+def clean_database(request: pytest.FixtureRequest) -> Iterator[ContainerContext]:
     """Clean database fixture
 
     Provide independent database container for tests that need database:
@@ -406,7 +408,7 @@ def reset_singletons() -> Iterator[None]:
 
 
 @pytest.fixture(scope="function")
-def mock_config():
+def mock_config() -> dict[str, dict[str, object]]:
     """Mock configuration fixture"""
     return {
         "mongodb": {"host": "localhost", "port": 27017, "database": "test_db"},
@@ -416,7 +418,10 @@ def mock_config():
 
 
 @pytest.fixture(scope="function")
-def isolated_app_config(mock_config, reset_singletons):
+def isolated_app_config(
+    mock_config: dict[str, dict[str, object]],
+    reset_singletons: None,
+) -> Iterator[object]:
     """Isolated application configuration fixture"""
     try:
         from zinfra.app_config import AppConfig
@@ -442,7 +447,7 @@ def isolated_app_config(mock_config, reset_singletons):
 
 
 @pytest.fixture
-def temp_dir():
+def temp_dir() -> Iterator[str]:
     """Temporary directory fixture"""
     temp_dir = tempfile.mkdtemp()
     yield temp_dir
@@ -450,7 +455,7 @@ def temp_dir():
 
 
 @pytest.fixture
-def mock_redis_client():
+def mock_redis_client() -> Mock:
     """Mock Redis client"""
     mock_client = Mock()
     mock_client.get.return_value = None
@@ -462,7 +467,7 @@ def mock_redis_client():
 
 
 @pytest.fixture
-def mock_mongo_client():
+def mock_mongo_client() -> Mock:
     """Mock MongoDB client"""
     mock_client = Mock()
     mock_db = Mock()
@@ -482,7 +487,7 @@ def mock_mongo_client():
 
 
 @pytest.fixture
-def test_data():
+def test_data() -> dict[str, list[object]]:
     """Test data fixture"""
     return {
         "symbols": ["AAPL", "GOOGL", "MSFT"],
@@ -492,7 +497,7 @@ def test_data():
 
 
 @pytest.fixture
-def sample_data():
+def sample_data() -> dict[str, object]:
     """Provide test data"""
     return {
         "test_key": "test_value",
@@ -502,13 +507,13 @@ def sample_data():
 
 
 @pytest.fixture
-def mock_logger():
+def mock_logger() -> Mock:
     """Mock logger"""
     return Mock(spec=logging.Logger)
 
 
 @pytest.fixture
-def test_config():
+def test_config() -> dict[str, object]:
     """Test configuration"""
     return TEST_CONFIG.copy()
 
@@ -518,7 +523,7 @@ def test_config():
 
 
 @pytest.fixture
-def business_data_generator():
+def business_data_generator() -> object:
     """Business data generator fixture"""
     if BusinessDataGenerator:
         return BusinessDataGenerator(seed=42)
@@ -528,7 +533,7 @@ def business_data_generator():
 
 
 @pytest.fixture
-def complete_workflow_data():
+def complete_workflow_data() -> dict[str, object]:
     """Complete workflow test data"""
     # Use getattr to avoid type checking issues
     if TestDataFactory and hasattr(TestDataFactory, "create_complete_workflow_data"):
@@ -545,7 +550,7 @@ def complete_workflow_data():
 
 
 @pytest.fixture
-def performance_test_data():
+def performance_test_data() -> dict[str, object]:
     """Performance test data"""
     # Use getattr to avoid type checking issues
     if TestDataFactory and hasattr(TestDataFactory, "create_performance_test_data"):
@@ -561,7 +566,7 @@ def performance_test_data():
 
 
 @pytest.fixture
-def mock_database_service():
+def mock_database_service() -> Mock:
     """Mock database service"""
     mock_service = Mock()
     mock_service.get_market_data.return_value = []
@@ -572,7 +577,7 @@ def mock_database_service():
 
 
 @pytest.fixture
-def mock_trading_service():
+def mock_trading_service() -> Mock:
     """Mock trading service"""
     mock_service = Mock()
     mock_service.place_order.return_value = {"order_id": "test_123", "status": "filled"}
@@ -582,7 +587,7 @@ def mock_trading_service():
 
 
 @pytest.fixture
-def mock_risk_service():
+def mock_risk_service() -> Mock:
     """Mock risk management service"""
     mock_service = Mock()
     mock_service.check_risk.return_value = {"status": "pass", "risk_score": 0.3}
@@ -593,11 +598,11 @@ def mock_risk_service():
 
 @pytest.fixture
 def integration_test_environment(
-    mock_database_service,
-    mock_trading_service,
-    mock_risk_service,
-    complete_workflow_data,
-):
+    mock_database_service: Mock,
+    mock_trading_service: Mock,
+    mock_risk_service: Mock,
+    complete_workflow_data: dict[str, object],
+) -> dict[str, object]:
     """Integration test environment"""
     return {
         "database": mock_database_service,
@@ -609,7 +614,7 @@ def integration_test_environment(
 
 
 # Test utility functions
-def create_mock_service(service_class, **kwargs):
+def create_mock_service(service_class: object, **kwargs: object) -> Mock:
     """Create Mock service"""
     mock_service = Mock(spec=service_class)
     for key, value in kwargs.items():
@@ -617,7 +622,7 @@ def create_mock_service(service_class, **kwargs):
     return mock_service
 
 
-def assert_called_with_timeout(mock_obj, timeout=1.0):
+def assert_called_with_timeout(mock_obj: Mock, timeout: float = 1.0) -> None:
     """Wait for mock object to be called, with timeout"""
     import time
 

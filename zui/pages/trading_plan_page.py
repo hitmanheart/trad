@@ -410,84 +410,11 @@ def _build_distribution_plan_adjustment_readout(
     plan_date: str,
     payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return {
-            "available": False,
-            "status_label": "未生成",
-            "status_reason": "该日期暂无盘前修订留痕。",
-        }
-
-    as_of_date = str(payload.get("as_of_date") or "").strip()
-    if as_of_date and as_of_date != str(plan_date):
-        return {
-            "available": False,
-            "status_label": "日期不匹配",
-            "status_reason": (
-                f"当前找到的盘前修订留痕属于 {as_of_date}，不是 {plan_date}；"
-                f"这通常表示 {plan_date} 当天没有独立修订留痕，或留痕尚未生成。"
-            ),
-        }
-
-    adjustment_raw = payload.get("distribution_plan_adjustment")
-    adjustment = adjustment_raw if isinstance(adjustment_raw, dict) else {}
-    diff_summary = adjustment.get("diff_summary") if isinstance(adjustment.get("diff_summary"), dict) else {}
-    blocked_rows = diff_summary.get("blocked_buy_rows") if isinstance(diff_summary.get("blocked_buy_rows"), list) else []
-    reduced_rows = diff_summary.get("reduced_held_rows") if isinstance(diff_summary.get("reduced_held_rows"), list) else []
-    removed_order_symbols = (
-        diff_summary.get("removed_order_symbols")
-        if isinstance(diff_summary.get("removed_order_symbols"), list)
-        else []
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _build_distribution_plan_adjustment_readout as _impl,
     )
-    reason_summary = adjustment.get("reason_summary") if isinstance(adjustment.get("reason_summary"), list) else []
-    plan_paths = payload.get("plan_paths") if isinstance(payload.get("plan_paths"), dict) else {}
-    status = str(adjustment.get("adjustment_status") or payload.get("status") or "unknown").strip()
-    usage_boundary = str(
-        adjustment.get("usage_boundary")
-        or payload.get("usage_boundary")
-        or "research_only"
-    ).strip()
-    status_label_map = {
-        "baseline_only": "仅保留基础计划",
-        "final_generated_research_only": "已生成 research-only 最终计划",
-        "final_applied_formal": "已正式切换到最终计划",
-        "failed_closed_to_baseline": "fail-closed 回退到基础计划",
-    }
-    if usage_boundary == "formal_candidate" and status == "final_generated_research_only":
-        status_label_map["final_generated_research_only"] = "已生成 formal-candidate 最终计划"
-    return {
-        "available": True,
-        "status": status,
-        "status_label": status_label_map.get(status, status or "未知"),
-        "status_reason": "；".join(str(item) for item in reason_summary if str(item).strip()) or "无额外原因摘要",
-        "adjusted_count": int(len(adjustment.get("adjusted_symbols") or [])),
-        "blocked_count": int(len(adjustment.get("blocked_symbols") or [])),
-        "reduced_held_count": int(len(reduced_rows)),
-        "removed_order_count": int(len(removed_order_symbols)),
-        "generated_at": str(adjustment.get("generated_at") or payload.get("generated_at") or "生成时间缺失"),
-        "research_only": bool(payload.get("research_only", True)),
-        "formal_use_allowed": bool(payload.get("formal_use_allowed")),
-        "usage_boundary": usage_boundary,
-        "baseline_plan_path": str(
-            adjustment.get("baseline_plan_path")
-            or plan_paths.get("baseline_plan_path")
-            or ""
-        ),
-        "final_plan_path": str(
-            adjustment.get("final_plan_path")
-            or plan_paths.get("final_plan_path")
-            or ""
-        ),
-        "default_plan_path_after_apply": str(
-            adjustment.get("default_plan_path_after_apply")
-            or plan_paths.get("default_plan_path_after_apply")
-            or ""
-        ),
-        "default_plan_file_path": str(plan_paths.get("default_plan_file_path") or ""),
-        "blocked_rows": [dict(item) for item in blocked_rows if isinstance(item, dict)][:10],
-        "reduced_rows": [dict(item) for item in reduced_rows if isinstance(item, dict)][:10],
-        "removed_order_symbols": [str(item) for item in removed_order_symbols if str(item).strip()][:20],
-        "snapshot_path": str(payload.get("_snapshot_path") or ""),
-    }
+
+    return _impl(plan_date=plan_date, payload=payload)
 
 
 def _build_distribution_t_track_formal_pre_review_readout(
@@ -495,54 +422,11 @@ def _build_distribution_t_track_formal_pre_review_readout(
     plan_date: str,
     payload: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return {
-            "available": False,
-            "status_reason": "今天没读到 T轨 手动入口预检卡。09:00 自动正式修订仍照常运行；只是当前不建议从页面放开手动 formal 入口。",
-        }
-
-    as_of_date = str(payload.get("as_of_date") or "").strip()
-    if as_of_date and as_of_date != str(plan_date):
-        return {
-            "available": False,
-            "status_reason": f"当前这张手动入口预检卡属于 {as_of_date}，不是 {plan_date}，今天不拿它做手动补跑判断。",
-        }
-
-    review_summary = payload.get("review_summary") if isinstance(payload.get("review_summary"), dict) else {}
-    readiness_checks = payload.get("readiness_checks") if isinstance(payload.get("readiness_checks"), dict) else {}
-    candidate_preview = (
-        readiness_checks.get("formal_candidate_preview")
-        if isinstance(readiness_checks.get("formal_candidate_preview"), dict)
-        else {}
+    from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+        _build_distribution_t_track_formal_pre_review_readout as _impl,
     )
-    active_preview = (
-        readiness_checks.get("formal_active_preview")
-        if isinstance(readiness_checks.get("formal_active_preview"), dict)
-        else {}
-    )
-    blocking_reasons = [
-        str(item).strip()
-        for item in (review_summary.get("blocking_reasons") if isinstance(review_summary.get("blocking_reasons"), list) else [])
-        if str(item).strip()
-    ]
-    return {
-        "available": True,
-        "review_status": str(review_summary.get("review_status") or payload.get("status") or "unknown"),
-        "recommended_usage_boundary": str(review_summary.get("recommended_usage_boundary") or "research_only"),
-        "formal_candidate_ready": bool(review_summary.get("formal_candidate_ready")),
-        "formal_active_ready": bool(review_summary.get("formal_active_ready")),
-        "manual_signoff_required": bool(review_summary.get("manual_signoff_required")),
-        "summary_line": str(review_summary.get("summary_line") or ""),
-        "human_read_focus": "09:00 自动正式修订入口已在生产链固定运行；这张卡只说明页面手动补跑入口能不能放开。",
-        "human_read_boundary": "它不是给 09:00 自动入口签字；手动入口仍受 pre-review、签出字段和执行端降级护栏约束。",
-        "blocking_reasons_text": "、".join(blocking_reasons) if blocking_reasons else "无",
-        "candidate_preview_status": str(candidate_preview.get("status") or "-"),
-        "candidate_preview_adjustment_status": str(candidate_preview.get("adjustment_status") or "-"),
-        "active_preview_status": str(active_preview.get("status") or "-"),
-        "active_preview_adjustment_status": str(active_preview.get("adjustment_status") or "-"),
-        "generated_at": str(payload.get("generated_at") or "生成时间缺失"),
-        "snapshot_path": str(payload.get("_snapshot_path") or ""),
-    }
+
+    return _impl(plan_date=plan_date, payload=payload)
 
 
 def _humanize_distribution_usage_boundary(boundary: object) -> str:
@@ -2944,30 +2828,15 @@ class TradingPlanPage(ZBasePage):
         Args:
             orders_by_action: 按操作类型分组的订单
         """
-        # 定义渲染顺序和样式
-        action_config = {
-            "CLEAR": {"title": "🔴 清仓", "color": "red", "icon": "⛔"},
-            "REDUCE": {"title": "🟠 减仓", "color": "orange", "icon": "⬇️"},
-            "ADD": {"title": "🟢 增仓", "color": "green", "icon": "⬆️"},
-            "NEW": {"title": "🟢 新建仓", "color": "green", "icon": "🆕"},
-            "SWAP": {"title": "🔵 换仓", "color": "blue", "icon": "🔄"},
-            "HOLD": {"title": "⚪ 持有", "color": "gray", "icon": "➖"},
-        }
+        from zui.pages.trading_plan_page_modules.trading_plan_page_order_renderers import (
+            render_orders_by_action as _impl,
+        )
 
-        name_map = _load_stock_name_map_for_ui()
-
-        for action_type, config in action_config.items():
-            orders = orders_by_action.get(action_type, [])
-
-            if not orders:
-                continue
-
-            st.markdown(f"#### {config['title']} ({len(orders)}只)")
-
-            for order in orders:
-                self._render_order_card(order, config, name_map=name_map)
-
-            st.markdown("")  # 空行分隔
+        return _impl(
+            orders_by_action=orders_by_action,
+            load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
+            lookup_stock_name_for_ui=_lookup_stock_name_for_ui,
+        )
 
     def _render_order_card(
         self,
@@ -2976,80 +2845,17 @@ class TradingPlanPage(ZBasePage):
         *,
         name_map: dict[str, str] | None = None,
     ):
-        """渲染单个订单卡片
+        """渲染单个订单卡片。"""
+        from zui.pages.trading_plan_page_modules.trading_plan_page_order_renderers import (
+            render_order_card as _impl,
+        )
 
-        Args:
-            order: 订单信息
-            config: 显示配置
-        """
-        symbol = order.get("symbol", "未知")
-        stock_name = _lookup_stock_name_for_ui(symbol, name_map)
-        symbol_display = f"{symbol} {stock_name}" if stock_name else str(symbol)
-        description = order.get("description", "无描述")
-
-        # 如果没有description,生成简单描述
-        if not description or description == "无描述":
-            action_type = order.get("action_type")
-            if isinstance(action_type, TradingActionType):
-                description = f"{symbol_display}: {action_type.get_description()}"
-            else:
-                description = f"{symbol_display}: {order.get('action', 'unknown')}"
-        elif stock_name and str(symbol) in str(description) and stock_name not in str(description):
-            description = str(description).replace(str(symbol), symbol_display, 1)
-
-        # 卡片容器
-        with st.container():
-            col1, col2 = st.columns([3, 1])
-
-            with col1:
-                st.markdown(f"**{config['icon']} {description}**")
-
-            with col2:
-                value = order.get("value", 0)
-                st.markdown(f"`¥{value:,.0f}`")
-                ex = order.get("executable")
-                if isinstance(ex, dict) and ex.get("status") == "success":
-                    try:
-                        qty = int(ex.get("quantity") or 0)
-                    except (TypeError, ValueError, OverflowError):
-                        qty = 0
-                    if qty > 0:
-                        st.caption(f"{qty}股")
-
-        # 详细信息(可展开)
-        with st.expander("查看详情", expanded=False):
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.markdown("**基本信息**")
-                    st.text(f"股票代码: {symbol}")
-                    if stock_name:
-                        st.text(f"股票名称: {stock_name}")
-                    st.text(f"当前仓位: {order.get('current_position', 0):.1%}")
-                    st.text(f"订单目标仓位: {order.get('target_position', 0):.1%}")
-                    st.text(f"订单仓位变化: {order.get('position_change', 0):.1%}")
-
-                with col2:
-                    st.markdown("**风控信息**")
-                    st.text(f"止损: {order.get('stop_loss', '待定')}")
-                    st.text(f"止盈: {order.get('target_profit', '待定')}")
-                    st.text(f"持仓周期: {order.get('holding_period', '待定')}")
-
-                if "reason" in order and order["reason"]:
-                    st.markdown("**操作理由**")
-                    st.info(order["reason"])
-
-                # 技术指标
-                st.markdown("**技术指标**")
-                col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.text(f"信号强度: {order.get('signal_strength', 0):.2f}")
-                with col2:
-                    st.text(f"优先级: {order.get('priority', 0):.2f}")
-                with col3:
-                    st.text(f"交易成本: ¥{order.get('transaction_cost', 0):.2f}")
-
-        st.markdown("---")
+        return _impl(
+            order=order,
+            config=config,
+            name_map=name_map,
+            lookup_stock_name_for_ui=_lookup_stock_name_for_ui,
+        )
 
     def _render_export_options(self, full_plan: dict[str, Any]):
         """渲染导出选项
@@ -3100,248 +2906,44 @@ class TradingPlanPage(ZBasePage):
         self._render_workflow_history_section()
 
     def _render_workflow_history_section(self) -> None:
-        st.caption(
-            "数据来源：reports/trader_plans/YYYY-MM-DD/*.json（每日工作流落盘，近1年）；"
-            "业务主口径只看 baseline / final，default 只作为正式入口展示。"
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            render_workflow_history_section as _impl,
         )
-        today_status = _build_today_workflow_plan_status(
-            plan_root=self._workflow_plan_root(),
+
+        return _impl(
+            st=st,
             today=datetime.now().date(),
+            workflow_plan_root=self._workflow_plan_root(),
+            build_today_workflow_plan_status=_build_today_workflow_plan_status,
+            load_workflow_plans_index=self._load_workflow_plans_index,
+            load_workflow_plan=self._load_workflow_plan,
+            build_view_plan_from_raw_plan=_build_view_plan_from_raw_plan,
+            render_plan=self._render_plan,
         )
-        banner_text = str(today_status.get("today_formal_plan_banner_text") or "").strip()
-        banner_level = str(today_status.get("today_formal_plan_banner_level") or "").strip().lower()
-        if banner_text:
-            if banner_level == "error":
-                st.error(banner_text)
-            elif banner_level == "warning":
-                st.warning(banner_text)
-            elif banner_level == "success":
-                st.success(banner_text)
-        plans = self._load_workflow_plans_index()
-        if not plans:
-            st.info("暂无落盘交易计划文件。")
-            return
-
-        available_dates = sorted({p["date"] for p in plans if p.get("date")})
-        preferred_date = st.session_state.get("workflow_plan_selected_date")
-        if isinstance(preferred_date, str) and preferred_date in available_dates:
-            date_index = available_dates.index(preferred_date)
-        else:
-            date_index = len(available_dates) - 1
-        selector_left, selector_right = st.columns(2)
-        with selector_left:
-            selected_date = st.selectbox(
-                "选择日期（落盘）",
-                options=available_dates,
-                index=date_index,
-                key="workflow_plan_selected_date",
-            )
-        date_plans = [p for p in plans if p.get("date") == selected_date]
-        if not date_plans:
-            st.info("该日期下没有落盘计划文件。")
-            return
-
-        file_options = [p.get("file_name", "") for p in date_plans]
-        display_by_file = {
-            str(p.get("file_name") or ""): str(p.get("display_label") or p.get("file_name") or "")
-            for p in date_plans
-        }
-        preferred_file = st.session_state.get("workflow_plan_selected_file")
-        if isinstance(preferred_file, str) and preferred_file in file_options:
-            file_index = file_options.index(preferred_file)
-        else:
-            file_index = 0
-        with selector_right:
-            file_choice = st.selectbox(
-                "选择计划文件",
-                options=file_options,
-                index=file_index,
-                format_func=lambda value: display_by_file.get(str(value), str(value)),
-                key="workflow_plan_selected_file",
-            )
-        selected = next((p for p in date_plans if p.get("file_name") == file_choice), None)
-        if selected is None:
-            st.error("选择的计划文件不存在（索引异常）。")
-            return
-
-        full_plan = self._load_workflow_plan(selected)
-        if not full_plan:
-            st.error("计划文件读取失败或内容为空。")
-            return
-
-        with st.expander("查看计划详情", expanded=True):
-            view_plan = _build_view_plan_from_raw_plan(
-                as_of_date=str(selected_date),
-                raw_plan=full_plan,
-                plan_path=str(selected.get("path") or ""),
-            )
-            self._render_plan(view_plan)
 
     def _render_trade_gate_pre_execution_summary(self) -> None:
-        """Render latest TradeGate pre-execution snapshot (facts-only)."""
-        snapshot = _load_trade_gate_pre_execution_snapshot()
-        st.subheader("执行前门禁快照（TradeGate）")
-        st.caption("这里先看今天计划在执行前有没有被门禁挡住，以及挡住的直接原因是什么。")
-        st.caption("数据来源：runtime_data/trade_gate_pre_execution.json（只读事实）。")
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            render_trade_gate_pre_execution_summary as _impl,
+        )
 
-        if snapshot is None:
-            st.info(
-                "暂无门禁快照（尚未落盘）。它会由 daily_workflow -> TRADER_PLAN_EXPORT 生成并写入。"
-            )
-            return
-
-        decision_raw = snapshot.get("trade_gate_pre_execution")
-        decision: dict[str, Any] = decision_raw if isinstance(decision_raw, dict) else {}
-
-        as_of_date = snapshot.get("as_of_date")
-        workflow_id = snapshot.get("workflow_id")
-        snapshot_path = snapshot.get("_snapshot_path")
-
-        gate_version_id = decision.get("gate_version_id")
-        trade_enabled = decision.get("trade_enabled")
-        decision_code = decision.get("decision")
-        reason = decision.get("reason")
-
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            st.metric("计划日", str(as_of_date) if as_of_date else "-")
-        with c2:
-            st.metric("门禁版本", str(gate_version_id) if gate_version_id else "-")
-        with c3:
-            st.metric("门禁决策", _humanize_trade_gate_decision(decision_code))
-        with c4:
-            st.metric(
-                "是否允许交易",
-                _humanize_yes_no(trade_enabled),
-            )
-
-        if workflow_id:
-            st.caption(f"工作流 ID：{workflow_id}")
-        if snapshot_path:
-            st.caption(f"来源文件：{snapshot_path}")
-        if reason:
-            st.write(f"阻断或放行原因：{reason}")
-
-        evidence_raw = decision.get("evidence")
-        evidence: dict[str, Any] = evidence_raw if isinstance(evidence_raw, dict) else {}
-        rec_raw = evidence.get("recommendation")
-        rec: dict[str, Any] = rec_raw if isinstance(rec_raw, dict) else {}
-        if rec:
-            st.markdown("**建议摘要（只作证据展示，不直接绑定执行）**")
-            st.json(rec)
-
-        with st.expander("原始快照（只读 JSON）", expanded=False):
-            st.json(snapshot)
+        return _impl(
+            st=st,
+            snapshot=_load_trade_gate_pre_execution_snapshot(),
+            humanize_trade_gate_decision=_humanize_trade_gate_decision,
+            humanize_yes_no=_humanize_yes_no,
+        )
 
     def _render_latest_stock_selection_summary(self) -> None:
-        """展示"最近一次每日工作流选股落盘摘要"（只读，不触发计算）。"""
-        snapshot = _load_latest_stock_selection_snapshot()
-        st.subheader("🎯 每日工作流选股落盘摘要（最近一次）")
-        st.caption("这里先看今天 4 个 Trader 有没有产出候选，再看各自产出了多少。")
-        st.caption("数据来源：runtime_data/stock_selection_history/*_stock_selection_by_trader.json（只读事实）。")
+        from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            render_latest_stock_selection_summary as _impl,
+        )
 
-        if snapshot is None:
-            st.info("暂无选股落盘事实文件。")
-            return
-
-        as_of_date = snapshot.get("as_of_date")
-        generated_at = snapshot.get("generated_at")
-        trace_id = snapshot.get("trace_id")
-        snapshot_path = snapshot.get("_snapshot_path")
-
-        by_trader_raw = snapshot.get("stock_selection_by_trader")
-        by_trader: dict[str, Any] = by_trader_raw if isinstance(by_trader_raw, dict) else {}
-
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            st.metric("快照日", str(as_of_date) if as_of_date else "-")
-        with c2:
-            st.metric("生成时间", str(generated_at) if generated_at else "-")
-        with c3:
-            st.metric("已产出 Trader 数", str(len(by_trader)) if by_trader else "0")
-        with c4:
-            total_selected = 0
-            for tt in _EXPECTED_TRADER_TYPES:
-                item = by_trader.get(tt)
-                if not isinstance(item, dict):
-                    continue
-                cnt = item.get("selection_count")
-                if isinstance(cnt, int):
-                    total_selected += cnt
-            st.metric("合计入选数", str(total_selected))
-
-        if snapshot_path:
-            st.caption(f"来源文件：{snapshot_path}")
-        if trace_id:
-            st.caption(f"跟踪 ID：{trace_id}")
-
-        rows: list[dict[str, Any]] = []
-        for tt in _EXPECTED_TRADER_TYPES:
-            item = by_trader.get(tt)
-            if not isinstance(item, dict):
-                rows.append({"trader_type": tt, "selected_count": 0, "selection_kind": ""})
-                continue
-
-            sel = item.get("selected_symbols")
-            count = item.get("selection_count")
-            selected_count = count if isinstance(count, int) else (len(sel) if isinstance(sel, list) else 0)
-
-            diagnostics = item.get("diagnostics")
-            selection_kind = ""
-            if isinstance(diagnostics, dict):
-                selection_kind = str(diagnostics.get("selection_kind") or "")
-
-            rows.append(
-                {
-                    "trader_type": str(item.get("trader_type") or tt),
-                    "selected_count": int(selected_count),
-                    "selection_kind": selection_kind,
-                }
-            )
-
-        cols = st.columns(4)
-        for i, row in enumerate(rows[:4]):
-            with cols[i]:
-                st.metric(label=str(row.get("trader_type") or ""), value=str(row.get("selected_count") or 0))
-                if row.get("selection_kind"):
-                    st.caption(f"产出口径：{row['selection_kind']}")
-
-        if all(int(r.get("selected_count") or 0) == 0 for r in rows):
-            st.warning("本次快照中所有 Trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")
-
-        with st.expander("查看摘要表与入选样例（只读）", expanded=False):
-            st.table(rows)
-
-            name_map = _load_stock_name_map_for_ui()
-            top20_rows: list[dict[str, Any]] = []
-            for tt in _EXPECTED_TRADER_TYPES:
-                item = by_trader.get(tt)
-                if not isinstance(item, dict):
-                    continue
-                sel = item.get("selected_symbols")
-                if not isinstance(sel, list) or not sel:
-                    continue
-                scores = item.get("scores") if isinstance(item.get("scores"), list) else []
-                for rank, symbol in enumerate([str(x) for x in sel[:20] if str(x).strip()], start=1):
-                    score_value = scores[rank - 1] if rank - 1 < len(scores) else None
-                    top20_rows.append(
-                        {
-                            "trader_type": tt,
-                            "rank": rank,
-                            "symbol": symbol,
-                            "股票名称": name_map.get(symbol, ""),
-                            "score": f"{float(score_value):.6f}" if isinstance(score_value, (int, float)) else "",
-                        }
-                    )
-            if top20_rows:
-                st.markdown("**4 个 Trader 最近一次入选前 20（只读）**")
-                st.dataframe(
-                    pd.DataFrame(top20_rows).rename(columns={"trader_type": "Trader", "score": "分数"}),
-                    use_container_width=True,
-                    hide_index=True,
-                )
-                if not name_map:
-                    st.caption("提示：未读取到 stock_basic 名称映射，本表仅展示代码。")
+        return _impl(
+            st=st,
+            expected_trader_types=_EXPECTED_TRADER_TYPES,
+            snapshot=_load_latest_stock_selection_snapshot(),
+            load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
+        )
 
 
 

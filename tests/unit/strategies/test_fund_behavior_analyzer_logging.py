@@ -20,11 +20,11 @@ from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 
 
 class _DataManagerStub:
-    def __init__(self, payload=None, exc: Exception | None = None) -> None:
+    def __init__(self, payload: object = None, exc: Exception | None = None) -> None:
         self._payload = payload
         self._exc = exc
 
-    def get_fund_data(self, **kwargs):
+    def get_fund_data(self, **kwargs: object) -> object:
         if self._exc is not None:
             raise self._exc
         return self._payload
@@ -67,14 +67,14 @@ def _install_fake_mongo(
     collection = _Collection()
 
     class _Database:
-        def __getitem__(self, name):
+        def __getitem__(self, name: str) -> _Collection:
             return collection
 
     class _MongoClient:
-        def __init__(self, uri):
+        def __init__(self, uri: str) -> None:
             self.uri = uri
 
-        def __getitem__(self, name):
+        def __getitem__(self, name: str) -> _Database:
             return _Database()
 
     pymongo_mod.ASCENDING = 1

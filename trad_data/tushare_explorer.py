@@ -55,12 +55,12 @@ class TushareExplorer:
 
     def __init__(
         self,
-        token,
-        output_dir,
-        custom_apis=None,
-        discovery_mode=True,
-        official_fields_path=None,
-    ):
+        token: str,
+        output_dir: str | os.PathLike[str],
+        custom_apis: list[str] | None = None,
+        discovery_mode: bool = True,
+        official_fields_path: str | os.PathLike[str] | None = None,
+    ) -> None:
         """Initializes the Tushare explorer
         Args:
             token (str): Tushare API token
@@ -97,7 +97,7 @@ class TushareExplorer:
         # Create output directory
         os.makedirs(self.output_dir, exist_ok=True)
 
-    def _initialize_api_list(self):
+    def _initialize_api_list(self) -> list[str]:
         """Initializes the list of common free APIs"""
         return [
             "trade_cal",
@@ -109,7 +109,7 @@ class TushareExplorer:
             "bak_basic",
         ]
 
-    def _connect_tushare(self):
+    def _connect_tushare(self) -> None:
         """Connect to Tushare API"""
         if not self.pro:
             try:
@@ -120,7 +120,7 @@ class TushareExplorer:
                 logger.error("Failed to connect to Tushare API: %s", e)
                 raise
 
-    def discover_all_apis(self):
+    def discover_all_apis(self) -> None:
         """Automatically discover all available API interfaces"""
         if not self.discovery_mode:
             logger.info("Automatic discovery mode is disabled. Skipping API discovery.")
@@ -144,7 +144,7 @@ class TushareExplorer:
         except TUSHARE_EXPLORER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("Failed to discover APIs: %s", e)
 
-    def get_official_fields(self, api_name):
+    def get_official_fields(self, api_name: str) -> list[str]:
         """Get the official field list of the specified API"""
         if self.official_fields_df is None:
             return []
@@ -157,7 +157,7 @@ class TushareExplorer:
             logger.warning("Failed to get official fields for API '%s': %s", api_name, e)
             return []
 
-    def explore_api(self, api_name, **kwargs):
+    def explore_api(self, api_name: str, **kwargs: object) -> dict[str, object] | None:
         """Explore a single API interface"""
         self._connect_tushare()
         if not self.pro:
@@ -197,7 +197,7 @@ class TushareExplorer:
                 }
             return {"fields": [], "error": error_message}
 
-    def _get_default_params(self, api_name):
+    def _get_default_params(self, api_name: str) -> dict[str, str]:
         """Get default parameters for the specified API"""
         # For some APIs, default parameters are required to get results
         # Here are some common default parameters
@@ -239,7 +239,7 @@ class TushareExplorer:
         }
         return default_params.get(api_name, {})
 
-    def explore_apis(self, use_discovered_apis=True):
+    def explore_apis(self, use_discovered_apis: bool = True) -> None:
         """Explore all specified API interfaces and generate a report.
 
         Args:
@@ -295,11 +295,11 @@ class TushareExplorer:
         # Generate report
         self.generate_report()
 
-    def get_exploration_results(self):
+    def get_exploration_results(self) -> dict[str, dict[str, object]]:
         """Get the exploration results"""
         return self.exploration_results
 
-    def generate_report(self):
+    def generate_report(self) -> None:
         """Generate exploration report"""
         if not self.exploration_results:
             logger.warning("No exploration results to generate report.")

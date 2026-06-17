@@ -21,7 +21,7 @@ from zinfra.base import BaseDataLoader
 class ConcreteDataLoader(BaseDataLoader):
     """具体的数据加载器实现，用于测试抽象基类"""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: object, **kwargs: object) -> None:
         # 传递必需的name参数给父类
         if "name" not in kwargs:
             kwargs["name"] = "ConcreteDataLoader"
@@ -30,7 +30,7 @@ class ConcreteDataLoader(BaseDataLoader):
         self.load_return_data: pd.DataFrame | None = pd.DataFrame({"test": [1, 2, 3]})
         super().__init__(*args, **kwargs)
 
-    def _load_data(self, source, **kwargs) -> pd.DataFrame:
+    def _load_data(self, source: str, **kwargs: object) -> pd.DataFrame:
         """实现抽象方法"""
         self.load_call_count += 1
         if kwargs.get("should_fail"):
@@ -56,7 +56,7 @@ class ConcreteDataLoader(BaseDataLoader):
 class TestBaseDataLoader(unittest.TestCase):
     """BaseDataLoader测试类"""
 
-    def setUp(self):
+    def setUp(self) -> None:
         """测试前准备"""
         self.temp_dir = tempfile.mkdtemp()
         self.config = {
@@ -67,18 +67,18 @@ class TestBaseDataLoader(unittest.TestCase):
             "retry_delay": 0.1,
         }
 
-    def tearDown(self):
+    def tearDown(self) -> None:
         """测试后清理"""
         import shutil
 
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_abstract_class_cannot_be_instantiated(self):
+    def test_abstract_class_cannot_be_instantiated(self) -> None:
         """测试抽象类不能直接实例化"""
         # 使用unittest的assertRaises方法来测试抽象类实例化会引发TypeError
         self.assertRaises(TypeError, BaseDataLoader, name="test")
 
-    def test_concrete_implementation_can_be_instantiated(self):
+    def test_concrete_implementation_can_be_instantiated(self) -> None:
         """测试具体实现可以实例化"""
         loader = ConcreteDataLoader(name="test", config=self.config)
         self.assertIsInstance(loader, BaseDataLoader)
@@ -104,7 +104,7 @@ class TestBaseDataLoader(unittest.TestCase):
         self.assertIs(load_from_source_sig.return_annotation, object)
         self.assertIs(initialize_sig.parameters["kwargs"].annotation, object)
 
-    def test_initialization_with_config(self):
+    def test_initialization_with_config(self) -> None:
         """测试配置初始化"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -113,7 +113,7 @@ class TestBaseDataLoader(unittest.TestCase):
         self.assertEqual(loader.config["cache_ttl_hours"], 24)
         self.assertEqual(loader.config["max_retries"], 3)
 
-    def test_initialization_without_config(self):
+    def test_initialization_without_config(self) -> None:
         """测试无配置初始化"""
         loader = ConcreteDataLoader(name="test")
 
@@ -121,7 +121,7 @@ class TestBaseDataLoader(unittest.TestCase):
         self.assertIsNotNone(loader.config)
         self.assertIsInstance(loader.config, dict)
 
-    def test_load_data_basic(self):
+    def test_load_data_basic(self) -> None:
         """测试基本数据加载功能"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -135,7 +135,7 @@ class TestBaseDataLoader(unittest.TestCase):
         # load() 走 `_load_data`（本用例的 ConcreteDataLoader 会计数）
         self.assertEqual(loader.load_call_count, 1)
 
-    def test_cache_functionality(self):
+    def test_cache_functionality(self) -> None:
         """测试缓存功能"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -147,7 +147,7 @@ class TestBaseDataLoader(unittest.TestCase):
         _ = loader._load_from_source(symbol="TEST001", start_date="2023-01-01")
         self.assertEqual(loader.load_call_count, 2)  # 每次都会调用
 
-    def test_cache_disabled(self):
+    def test_cache_disabled(self) -> None:
         """测试禁用缓存"""
         config = self.config.copy()
         config["cache_enabled"] = False
@@ -160,7 +160,7 @@ class TestBaseDataLoader(unittest.TestCase):
         # 验证每次都调用了加载方法
         self.assertEqual(loader.load_call_count, 2)
 
-    def test_retry_mechanism(self):
+    def test_retry_mechanism(self) -> None:
         """测试重试机制"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -171,7 +171,7 @@ class TestBaseDataLoader(unittest.TestCase):
         # 验证重试次数（每次 attempt 都会触发一次 _load_from_source）
         self.assertEqual(loader.load_call_count, self.config["max_retries"])
 
-    def test_retry_success_after_failure(self):
+    def test_retry_success_after_failure(self) -> None:
         """测试重试后成功"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -179,7 +179,12 @@ class TestBaseDataLoader(unittest.TestCase):
         original_load = loader._load_from_source
         call_count = 0
 
-        def mock_load(symbol, start_date=None, end_date=None, **kwargs):
+        def mock_load(
+            symbol: str,
+            start_date: str | None = None,
+            end_date: str | None = None,
+            **kwargs: object,
+        ) -> pd.DataFrame:
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -193,7 +198,7 @@ class TestBaseDataLoader(unittest.TestCase):
         self.assertIsInstance(data, pd.DataFrame)
         self.assertEqual(call_count, 2)
 
-    def test_data_validation(self):
+    def test_data_validation(self) -> None:
         """测试数据验证"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -207,7 +212,7 @@ class TestBaseDataLoader(unittest.TestCase):
         if data is not None:
             self.assertIsInstance(data, pd.DataFrame)
 
-    def test_config_value_access(self):
+    def test_config_value_access(self) -> None:
         """测试配置值访问"""
         loader = ConcreteDataLoader(name="test", config=self.config)
 
@@ -218,7 +223,7 @@ class TestBaseDataLoader(unittest.TestCase):
         # 注意：BaseDataLoader没有get_config_value方法，需要直接访问config字典
 
     @patch("zinfra.base.base_data_loader.logging.getLogger")
-    def test_logging_functionality(self, mock_get_logger):
+    def test_logging_functionality(self, mock_get_logger: Mock) -> None:
         """测试日志功能"""
         mock_logger = Mock()
         mock_get_logger.return_value = mock_logger

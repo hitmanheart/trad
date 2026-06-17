@@ -153,7 +153,7 @@ class BaostockLoader(BaseDataLoader):
             df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d", errors="coerce")
 
             # 添加symbol字段，转换为完整格式（包含交易所后缀）
-            def convert_to_full_symbol(input_symbol):
+            def convert_to_full_symbol(input_symbol: str) -> str:
                 """将输入的symbol转换为完整格式"""
                 if "." in input_symbol:
                     # 如果已经包含交易所后缀，直接返回
@@ -300,7 +300,7 @@ class BaostockLoader(BaseDataLoader):
                 df = df[df["symbol"].str.startswith("sz")]
 
             # 转换symbol字段为完整格式（包含交易所后缀）
-            def convert_to_full_symbol(baostock_symbol):
+            def convert_to_full_symbol(baostock_symbol: str) -> str:
                 """将Baostock格式转换为完整symbol格式"""
                 if baostock_symbol.startswith("sh."):
                     return baostock_symbol.replace("sh.", "") + ".SH"

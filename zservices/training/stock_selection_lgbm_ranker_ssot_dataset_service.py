@@ -49,8 +49,13 @@ from share.validation import (
     validate_feature_matrix_contract,
 )
 from zservices.trading.stock_selection_service import filter_universe_tradable_as_of_snapshot
+from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers import (
+    install_stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers,
+)
 
 logger = logging.getLogger(__name__)
+
+install_stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers(globals())
 
 _R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
@@ -1654,45 +1659,19 @@ def build_ssot_ranker_datasets_shared_scan(
         }
 
     feat_ver = feature_set_version_ref
-    want_v3 = feat_ver in {
-        "stock_selection_features_v3",
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        _V7_SECTOR_RESONANCE_CANDIDATE,
-        _V8_LARGE_ORDER_FLOW_CANDIDATE,
-        _V9_STRUCTURE_INTENT_CANDIDATE,
-        _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        _V10_2A_MARKET_HEAT_CANDIDATE,
-        _V10_2B_STRUCTURE_CANDIDATE,
-        _V11_STRUCTURE_STABLE_HEAT,
-        _V11_1_ENERGY_PROFILE_CANDIDATE,
-        _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    want_v4 = feat_ver in {
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        _V7_SECTOR_RESONANCE_CANDIDATE,
-        _V8_LARGE_ORDER_FLOW_CANDIDATE,
-        _V9_STRUCTURE_INTENT_CANDIDATE,
-        _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        _V10_2A_MARKET_HEAT_CANDIDATE,
-        _V10_2B_STRUCTURE_CANDIDATE,
-        _V11_STRUCTURE_STABLE_HEAT,
-        _V11_1_ENERGY_PROFILE_CANDIDATE,
-        _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    want_v5 = feat_ver == "stock_selection_features_v5"
-    want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
-    want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
-    want_v8 = feat_ver == _V8_LARGE_ORDER_FLOW_CANDIDATE
-    want_v9 = feat_ver == _V9_STRUCTURE_INTENT_CANDIDATE
-    want_v10_1 = feat_ver == _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE
-    want_v10_2a = feat_ver == _V10_2A_MARKET_HEAT_CANDIDATE
-    want_v10_2b = feat_ver == _V10_2B_STRUCTURE_CANDIDATE
-    want_v11 = feat_ver == _V11_STRUCTURE_STABLE_HEAT
-    want_v11_1 = feat_ver in {_V11_1_ENERGY_PROFILE_CANDIDATE, _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC}
+    feature_flags = _resolve_feature_version_flags(feat_ver)
+    want_v3 = bool(feature_flags["want_v3"])
+    want_v4 = bool(feature_flags["want_v4"])
+    want_v5 = bool(feature_flags["want_v5"])
+    want_v6 = bool(feature_flags["want_v6"])
+    want_v7 = bool(feature_flags["want_v7"])
+    want_v8 = bool(feature_flags["want_v8"])
+    want_v9 = bool(feature_flags["want_v9"])
+    want_v10_1 = bool(feature_flags["want_v10_1"])
+    want_v10_2a = bool(feature_flags["want_v10_2a"])
+    want_v10_2b = bool(feature_flags["want_v10_2b"])
+    want_v11 = bool(feature_flags["want_v11"])
+    want_v11_1 = bool(feature_flags["want_v11_1"])
 
     states: dict[str, _SymbolState] = {}
     groups_emitted_total = 0
@@ -1732,77 +1711,29 @@ def build_ssot_ranker_datasets_shared_scan(
         except READONLY_DATASET_EXCEPTIONS:
             pass
 
-    sector_provider = None
-    stock_behavior_provider = None
-    fina_provider = None
-    market_env_frame = pd.DataFrame()
-    market_env_row_by_date: dict[str, dict[str, Any]] = {}
-    sector_summary_frame = pd.DataFrame()
-    sector_summary_row_by_date: dict[str, dict[str, Any]] = {}
-    structure_intent_by_date: dict[str, dict[str, dict[str, Any]]] = (
-        _load_structure_intent_symbol_readout_by_date()
-        if (want_v9 or want_v10_1 or want_v10_2b or want_v11 or want_v11_1)
-        else {}
+    support_context = _load_dataset_support_context(
+        start_yyyymmdd=start_ref,
+        end_yyyymmdd=end_ref,
+        want_v4=want_v4,
+        want_v5=want_v5,
+        want_v6=want_v6,
+        want_v7=want_v7,
+        want_v8=want_v8,
+        want_v9=want_v9,
+        want_v10_1=want_v10_1,
+        want_v10_2a=want_v10_2a,
+        want_v10_2b=want_v10_2b,
+        want_v11=want_v11,
+        want_v11_1=want_v11_1,
+        load_row_maps=True,
     )
-    if want_v4:
-        try:
-            from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
-
-            fina_provider = FinaIndicatorPitProvider()
-        except READONLY_DATASET_EXCEPTIONS:
-            fina_provider = None
-    if (
-        want_v5
-        or want_v6
-        or want_v7
-        or want_v8
-        or want_v9
-        or want_v10_1
-        or want_v10_2a
-        or want_v10_2b
-        or want_v11
-        or want_v11_1
-    ):
-        try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.market_env.daily_facts_runtime import (
-                load_market_env_daily_facts_frame,
-                resolve_active_market_env_model_context,
-            )
-            from zservices.providers.stock_behavior_provider import StockBehaviorProvider
-            from zservices.sector.sector_feature_provider import SectorFeatureProvider
-
-            udm = get_local_unified_data_manager()
-            sector_provider = SectorFeatureProvider(udm)
-            try:
-                sector_summary_frame = sector_provider.build_global_sector_summary_feature_frame(
-                    start_date=start_ref,
-                    end_date=end_ref,
-                    member_date=end_ref,
-                )
-                sector_summary_row_by_date = _frame_row_map_by_date(sector_summary_frame)
-            except READONLY_DATASET_EXCEPTIONS:
-                sector_summary_frame = pd.DataFrame()
-                sector_summary_row_by_date = {}
-
-            market_ctx = resolve_active_market_env_model_context()
-            if str(market_ctx.get("status") or "") == "ready":
-                market_env_frame, _diag = load_market_env_daily_facts_frame(
-                    index_symbol="000001.SH",
-                    model_version_id=str(market_ctx.get("model_version_id") or ""),
-                    lookback_days=120,
-                    required_start_date=str(_yyyymmdd_to_iso(start_ref)),
-                    required_end_date=str(_yyyymmdd_to_iso(end_ref)),
-                )
-                market_env_row_by_date = _frame_row_map_by_date(market_env_frame)
-            stock_behavior_provider = StockBehaviorProvider()
-        except READONLY_DATASET_EXCEPTIONS:
-            sector_provider = None
-            stock_behavior_provider = None
-            market_env_frame = pd.DataFrame()
-            market_env_row_by_date = {}
-            sector_summary_frame = pd.DataFrame()
-            sector_summary_row_by_date = {}
+    sector_provider = support_context["sector_provider"]
+    stock_behavior_provider = support_context["stock_behavior_provider"]
+    fina_provider = support_context["fina_provider"]
+    market_env_row_by_date = support_context["market_env_row_by_date"]
+    sector_summary_frame = support_context["sector_summary_frame"]
+    sector_summary_row_by_date = support_context["sector_summary_row_by_date"]
+    structure_intent_by_date = support_context["structure_intent_by_date"]
 
     for day_idx, p in enumerate(paths):
         as_of_date = _yyyymmdd_to_iso(p.name[:8])
@@ -1821,155 +1752,41 @@ def build_ssot_ranker_datasets_shared_scan(
         if df_day is None or df_day.empty or "symbol" not in df_day.columns:
             continue
 
-        fund_map: dict[str, dict[str, Any]] = {}
-        if want_v3:
-            stage_started_at = time.perf_counter()
-            try:
-                fp = fundamental_dir / f"{as_of_yyyymmdd}_fundamental.csv"
-                if fp.exists():
-                    df_f = pd.read_csv(
-                        fp,
-                        usecols=[
-                            "ts_code",
-                            "pe_ttm",
-                            "pb",
-                            "ps_ttm",
-                            "dv_ttm",
-                            "total_mv",
-                            "circ_mv",
-                            "turnover_rate_f",
-                        ],
-                    )
-                    if df_f is not None and not df_f.empty:
-                        df_f = df_f.copy()
-                        df_f["ts_code"] = df_f["ts_code"].astype(str)
-                        fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
-            except READONLY_DATASET_EXCEPTIONS:
-                fund_map = {}
-            _add_build_profile_elapsed(build_profile, "fundamental_snapshot_load", time.perf_counter() - stage_started_at)
-
-        margin_map: dict[str, dict[str, Any]] = {}
-        if want_v3:
-            stage_started_at = time.perf_counter()
-            try:
-                mp = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
-                if mp.exists():
-                    df_m = pd.read_csv(mp, usecols=["symbol", "margin_balance", "margin_buy"])
-                    if df_m is not None and not df_m.empty:
-                        df_m = df_m.copy()
-                        df_m["symbol"] = df_m["symbol"].astype(str)
-                        margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
-            except READONLY_DATASET_EXCEPTIONS:
-                margin_map = {}
-            _add_build_profile_elapsed(build_profile, "margin_snapshot_load", time.perf_counter() - stage_started_at)
-
-        fund_flow_map: dict[str, dict[str, Any]] = {}
-        if want_v8:
-            stage_started_at = time.perf_counter()
-            try:
-                ffp = fund_flow_dir / f"fund_flow_{as_of_yyyymmdd}.csv"
-                if ffp.exists():
-                    df_ff = pd.read_csv(ffp)
-                    if df_ff is not None and not df_ff.empty and "ts_code" in df_ff.columns:
-                        df_ff = df_ff.copy()
-                        df_ff["ts_code"] = df_ff["ts_code"].astype(str)
-                        fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
-            except READONLY_DATASET_EXCEPTIONS:
-                fund_flow_map = {}
-            _add_build_profile_elapsed(build_profile, "fund_flow_snapshot_load", time.perf_counter() - stage_started_at)
-
-        fina_map: dict[str, dict[str, Any]] = {}
-        if want_v4:
-            stage_started_at = time.perf_counter()
-            try:
-                if fina_provider is not None:
-                    pit_df = fina_provider.build_snapshot_frame(as_of_date=str(as_of_date))
-                else:
-                    from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
-
-                    pit_df = build_fina_indicator_pit_snapshot(as_of_date=str(as_of_date))
-                if pit_df is not None and not pit_df.empty and "symbol" in pit_df.columns:
-                    pit_df = pit_df.copy()
-                    pit_df["symbol"] = pit_df["symbol"].astype(str)
-                    fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
-            except READONLY_DATASET_EXCEPTIONS:
-                fina_map = {}
-            _add_build_profile_elapsed(build_profile, "fina_snapshot_load", time.perf_counter() - stage_started_at)
-
-        stock_behavior_map: dict[str, dict[str, Any]] = {}
-        sector_summary_row: dict[str, Any] | None = sector_summary_row_by_date.get(str(as_of_date))
-        sector_feature_map: dict[str, Any] = {}
-        if (
-            want_v5
-            or want_v6
-            or want_v7
-            or want_v8
-            or want_v9
-            or want_v10_1
-            or want_v10_2a
-            or want_v10_2b
-            or want_v11
-            or want_v11_1
-        ):
-            stage_started_at = time.perf_counter()
-            try:
-                if sector_provider is not None:
-                    sector_provider.warmup_day(as_of_yyyymmdd)
-                if stock_behavior_provider is not None:
-                    stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
-                else:
-                    stock_behavior_frame = pd.DataFrame()
-                if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
-                    stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
-            except READONLY_DATASET_EXCEPTIONS:
-                stock_behavior_map = {}
-                sector_summary_row = None
-            _add_build_profile_elapsed(build_profile, "stock_behavior_and_sector_warmup", time.perf_counter() - stage_started_at)
-
-        snap = df_day.copy()
-        snap["symbol"] = snap["symbol"].astype(str)
-        snap["bar_date"] = str(as_of_date)
-        market_snapshot = snap.set_index("symbol", drop=True)
-        universe = [str(s) for s in market_snapshot.index.tolist() if str(s).strip()]
-        if max_symbols_per_day is not None and int(max_symbols_per_day) > 0:
-            universe = universe[: int(max_symbols_per_day)]
-            market_snapshot = market_snapshot.loc[universe]
-
-        if (
-            want_v5
-            or want_v6
-            or want_v7
-            or want_v8
-            or want_v9
-            or want_v10_1
-            or want_v10_2a
-            or want_v10_2b
-            or want_v11
-            or want_v11_1
-        ) and sector_provider is not None and universe:
-            stage_started_at = time.perf_counter()
-            try:
-                batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
-                if callable(batch_getter):
-                    sector_feature_map = batch_getter(con_codes=list(universe), trade_date=as_of_yyyymmdd) or {}
-            except READONLY_DATASET_EXCEPTIONS:
-                sector_feature_map = {}
-            _add_build_profile_elapsed(build_profile, "sector_feature_batch_lookup", time.perf_counter() - stage_started_at)
-
-        suspended = load_suspend_snapshot(as_of_yyyymmdd)
-        stk_limit = load_stk_limit_snapshot(as_of_yyyymmdd)
-        stage_started_at = time.perf_counter()
-        kept, _diag = filter_universe_tradable_as_of_snapshot(
+        daily_aux = _load_daily_auxiliary_context(
+            df_day=df_day,
             as_of_date=str(as_of_date),
-            universe=list(universe),
-            market_snapshot=market_snapshot,
-            suspended=suspended,
-            stk_limit=stk_limit,
-            side="buy",
-            price_field="open",
+            as_of_yyyymmdd=as_of_yyyymmdd,
+            want_v3=want_v3,
+            want_v4=want_v4,
+            want_v5=want_v5,
+            want_v6=want_v6,
+            want_v7=want_v7,
+            want_v8=want_v8,
+            want_v9=want_v9,
+            want_v10_1=want_v10_1,
+            want_v10_2a=want_v10_2a,
+            want_v10_2b=want_v10_2b,
+            want_v11=want_v11,
+            want_v11_1=want_v11_1,
+            fundamental_dir=fundamental_dir,
+            margin_dir=margin_dir,
+            fund_flow_dir=fund_flow_dir,
+            fina_provider=fina_provider,
+            sector_provider=sector_provider,
+            stock_behavior_provider=stock_behavior_provider,
+            sector_summary_frame=sector_summary_frame,
+            sector_summary_row_by_date=sector_summary_row_by_date,
+            max_symbols_per_day=max_symbols_per_day,
+            build_profile=build_profile,
         )
-        _add_build_profile_elapsed(build_profile, "tradability_filter", time.perf_counter() - stage_started_at)
-        kept_set = set(str(x) for x in kept if str(x).strip())
+        fund_map = daily_aux["fund_map"]
+        margin_map = daily_aux["margin_map"]
+        fund_flow_map = daily_aux["fund_flow_map"]
+        fina_map = daily_aux["fina_map"]
+        stock_behavior_map = daily_aux["stock_behavior_map"]
+        sector_summary_row = daily_aux["sector_summary_row"]
+        sector_feature_map = daily_aux["sector_feature_map"]
+        kept_set = daily_aux["kept_set"]
         market_env_row: dict[str, Any] | None = market_env_row_by_date.get(str(as_of_date))
         structure_intent_map_for_date = structure_intent_by_date.get(str(as_of_date)) or {}
         fund_map_get = fund_map.get
@@ -2527,45 +2344,19 @@ def iter_ssot_cross_section_ranker_groups(
     stats["industry_code_map"] = dict(industry_code_map)
 
     feat_ver = str(getattr(cfg, "feature_set_version", STOCK_SELECTION_LGBM_FEATURE_SET_VERSION))
-    want_v3 = feat_ver in {
-        "stock_selection_features_v3",
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        _V7_SECTOR_RESONANCE_CANDIDATE,
-        _V8_LARGE_ORDER_FLOW_CANDIDATE,
-        _V9_STRUCTURE_INTENT_CANDIDATE,
-        _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        _V10_2A_MARKET_HEAT_CANDIDATE,
-        _V10_2B_STRUCTURE_CANDIDATE,
-        _V11_STRUCTURE_STABLE_HEAT,
-        _V11_1_ENERGY_PROFILE_CANDIDATE,
-        _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    want_v4 = feat_ver in {
-        "stock_selection_features_v4",
-        "stock_selection_features_v5",
-        "stock_selection_features_v6_sector_top3",
-        _V7_SECTOR_RESONANCE_CANDIDATE,
-        _V8_LARGE_ORDER_FLOW_CANDIDATE,
-        _V9_STRUCTURE_INTENT_CANDIDATE,
-        _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE,
-        _V10_2A_MARKET_HEAT_CANDIDATE,
-        _V10_2B_STRUCTURE_CANDIDATE,
-        _V11_STRUCTURE_STABLE_HEAT,
-        _V11_1_ENERGY_PROFILE_CANDIDATE,
-        _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC,
-    }
-    want_v5 = feat_ver == "stock_selection_features_v5"
-    want_v6 = feat_ver == "stock_selection_features_v6_sector_top3"
-    want_v7 = feat_ver == _V7_SECTOR_RESONANCE_CANDIDATE
-    want_v8 = feat_ver == _V8_LARGE_ORDER_FLOW_CANDIDATE
-    want_v9 = feat_ver == _V9_STRUCTURE_INTENT_CANDIDATE
-    want_v10_1 = feat_ver == _V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE
-    want_v10_2a = feat_ver == _V10_2A_MARKET_HEAT_CANDIDATE
-    want_v10_2b = feat_ver == _V10_2B_STRUCTURE_CANDIDATE
-    want_v11 = feat_ver == _V11_STRUCTURE_STABLE_HEAT
-    want_v11_1 = feat_ver in {_V11_1_ENERGY_PROFILE_CANDIDATE, _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC}
+    feature_flags = _resolve_feature_version_flags(feat_ver)
+    want_v3 = bool(feature_flags["want_v3"])
+    want_v4 = bool(feature_flags["want_v4"])
+    want_v5 = bool(feature_flags["want_v5"])
+    want_v6 = bool(feature_flags["want_v6"])
+    want_v7 = bool(feature_flags["want_v7"])
+    want_v8 = bool(feature_flags["want_v8"])
+    want_v9 = bool(feature_flags["want_v9"])
+    want_v10_1 = bool(feature_flags["want_v10_1"])
+    want_v10_2a = bool(feature_flags["want_v10_2a"])
+    want_v10_2b = bool(feature_flags["want_v10_2b"])
+    want_v11 = bool(feature_flags["want_v11"])
+    want_v11_1 = bool(feature_flags["want_v11_1"])
 
     def _iter() -> Iterator[dict[str, Any]]:
         states: dict[str, _SymbolState] = {}
@@ -2605,70 +2396,28 @@ def iter_ssot_cross_section_ranker_groups(
             except READONLY_DATASET_EXCEPTIONS:
                 pass
 
-        sector_provider = None
-        stock_behavior_provider = None
-        fina_provider = None
-        market_env_frame = pd.DataFrame()
-        sector_summary_frame = pd.DataFrame()
-        structure_intent_by_date: dict[str, dict[str, dict[str, Any]]] = (
-            _load_structure_intent_symbol_readout_by_date()
-            if (want_v9 or want_v10_1 or want_v10_2b or want_v11 or want_v11_1)
-            else {}
+        support_context = _load_dataset_support_context(
+            start_yyyymmdd=str(cfg.start_yyyymmdd),
+            end_yyyymmdd=str(cfg.end_yyyymmdd),
+            want_v4=want_v4,
+            want_v5=want_v5,
+            want_v6=want_v6,
+            want_v7=want_v7,
+            want_v8=want_v8,
+            want_v9=want_v9,
+            want_v10_1=want_v10_1,
+            want_v10_2a=want_v10_2a,
+            want_v10_2b=want_v10_2b,
+            want_v11=want_v11,
+            want_v11_1=want_v11_1,
+            load_row_maps=False,
         )
-        if want_v4:
-            try:
-                from share.utils.fina_indicator_pit import FinaIndicatorPitProvider
-
-                fina_provider = FinaIndicatorPitProvider()
-            except READONLY_DATASET_EXCEPTIONS:
-                fina_provider = None
-        if (
-            want_v5
-            or want_v6
-            or want_v7
-            or want_v8
-            or want_v9
-            or want_v10_1
-            or want_v10_2a
-            or want_v10_2b
-            or want_v11
-            or want_v11_1
-        ):
-            try:
-                from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-                from zservices.market_env.daily_facts_runtime import (
-                    load_market_env_daily_facts_frame,
-                    resolve_active_market_env_model_context,
-                )
-                from zservices.providers.stock_behavior_provider import StockBehaviorProvider
-                from zservices.sector.sector_feature_provider import SectorFeatureProvider
-
-                udm = get_local_unified_data_manager()
-                sector_provider = SectorFeatureProvider(udm)
-                try:
-                    sector_summary_frame = sector_provider.build_global_sector_summary_feature_frame(
-                        start_date=str(cfg.start_yyyymmdd),
-                        end_date=str(cfg.end_yyyymmdd),
-                        member_date=str(cfg.end_yyyymmdd),
-                    )
-                except READONLY_DATASET_EXCEPTIONS:
-                    sector_summary_frame = pd.DataFrame()
-
-                market_ctx = resolve_active_market_env_model_context()
-                if str(market_ctx.get("status") or "") == "ready":
-                    market_env_frame, _market_diag = load_market_env_daily_facts_frame(
-                        index_symbol="000001.SH",
-                        model_version_id=str(market_ctx.get("model_version_id") or ""),
-                        lookback_days=120,
-                        required_start_date=str(_yyyymmdd_to_iso(str(cfg.start_yyyymmdd))),
-                        required_end_date=str(_yyyymmdd_to_iso(str(cfg.end_yyyymmdd))),
-                    )
-                stock_behavior_provider = StockBehaviorProvider()
-            except READONLY_DATASET_EXCEPTIONS:
-                sector_provider = None
-                stock_behavior_provider = None
-                market_env_frame = pd.DataFrame()
-                sector_summary_frame = pd.DataFrame()
+        sector_provider = support_context["sector_provider"]
+        stock_behavior_provider = support_context["stock_behavior_provider"]
+        fina_provider = support_context["fina_provider"]
+        market_env_frame = support_context["market_env_frame"]
+        sector_summary_frame = support_context["sector_summary_frame"]
+        structure_intent_by_date = support_context["structure_intent_by_date"]
 
         for day_idx, p in enumerate(paths):
             as_of_date = _yyyymmdd_to_iso(p.name[:8])
@@ -2685,147 +2434,39 @@ def iter_ssot_cross_section_ranker_groups(
                 continue
 
             # Optional: load same-day fundamental/margin snapshots (facts-only; missing => empty).
-            fund_map: dict[str, dict[str, Any]] = {}
-            if want_v3:
-                try:
-                    fp = fundamental_dir / f"{as_of_yyyymmdd}_fundamental.csv"
-                    if fp.exists():
-                        df_f = pd.read_csv(
-                            fp,
-                            usecols=[
-                                "ts_code",
-                                "pe_ttm",
-                                "pb",
-                                "ps_ttm",
-                                "dv_ttm",
-                                "total_mv",
-                                "circ_mv",
-                                "turnover_rate_f",
-                            ],
-                        )
-                        if df_f is not None and not df_f.empty:
-                            df_f = df_f.copy()
-                            df_f["ts_code"] = df_f["ts_code"].astype(str)
-                            fund_map = df_f.set_index("ts_code", drop=True).to_dict(orient="index")
-                except READONLY_DATASET_EXCEPTIONS:
-                    fund_map = {}
-
-            margin_map: dict[str, dict[str, Any]] = {}
-            if want_v3:
-                try:
-                    mp = margin_dir / f"{as_of_yyyymmdd}_margin.csv"
-                    if mp.exists():
-                        df_m = pd.read_csv(mp, usecols=["symbol", "margin_balance", "margin_buy"])
-                        if df_m is not None and not df_m.empty:
-                            df_m = df_m.copy()
-                            df_m["symbol"] = df_m["symbol"].astype(str)
-                            margin_map = df_m.set_index("symbol", drop=True).to_dict(orient="index")
-                except READONLY_DATASET_EXCEPTIONS:
-                    margin_map = {}
-
-            fund_flow_map: dict[str, dict[str, Any]] = {}
-            if want_v8:
-                try:
-                    ffp = fund_flow_dir / f"fund_flow_{as_of_yyyymmdd}.csv"
-                    if ffp.exists():
-                        df_ff = pd.read_csv(ffp)
-                        if df_ff is not None and not df_ff.empty and "ts_code" in df_ff.columns:
-                            df_ff = df_ff.copy()
-                            df_ff["ts_code"] = df_ff["ts_code"].astype(str)
-                            fund_flow_map = df_ff.set_index("ts_code", drop=True).to_dict(orient="index")
-                except READONLY_DATASET_EXCEPTIONS:
-                    fund_flow_map = {}
-
-            fina_map: dict[str, dict[str, Any]] = {}
-            if want_v4:
-                try:
-                    if fina_provider is not None:
-                        pit_df = fina_provider.build_snapshot_frame(as_of_date=str(as_of_date))
-                    else:
-                        from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
-
-                        pit_df = build_fina_indicator_pit_snapshot(as_of_date=str(as_of_date))
-                    if pit_df is not None and not pit_df.empty and "symbol" in pit_df.columns:
-                        pit_df = pit_df.copy()
-                        pit_df["symbol"] = pit_df["symbol"].astype(str)
-                        fina_map = pit_df.set_index("symbol", drop=True).to_dict(orient="index")
-                except READONLY_DATASET_EXCEPTIONS:
-                    fina_map = {}
-
-            stock_behavior_map: dict[str, dict[str, Any]] = {}
-            sector_summary_row: dict[str, Any] | None = None
-            if (
-                want_v5
-                or want_v6
-                or want_v7
-                or want_v8
-                or want_v9
-                or want_v10_1
-                or want_v10_2a
-                or want_v10_2b
-                or want_v11
-                or want_v11_1
-            ):
-                try:
-                    if sector_provider is not None:
-                        sector_provider.warmup_day(as_of_yyyymmdd)
-                    if stock_behavior_provider is not None:
-                        stock_behavior_frame = stock_behavior_provider._load_day(as_of_yyyymmdd)  # noqa: SLF001
-                    else:
-                        stock_behavior_frame = pd.DataFrame()
-                    if isinstance(stock_behavior_frame, pd.DataFrame) and not stock_behavior_frame.empty and "symbol" in stock_behavior_frame.columns:
-                        stock_behavior_map = stock_behavior_frame.set_index("symbol", drop=True).to_dict(orient="index")
-                    if isinstance(sector_summary_frame, pd.DataFrame) and not sector_summary_frame.empty:
-                        exact_summary = sector_summary_frame.loc[sector_summary_frame.index == pd.Timestamp(as_of_date).normalize()]
-                        if not exact_summary.empty:
-                            sector_summary_row = exact_summary.tail(1).iloc[0].to_dict()
-                except READONLY_DATASET_EXCEPTIONS:
-                    stock_behavior_map = {}
-                    sector_summary_row = None
-
-            # Market snapshot for tradability filtering (index=symbol, bar_date=as_of_date).
-            snap = df_day.copy()
-            snap["symbol"] = snap["symbol"].astype(str)
-            snap["bar_date"] = str(as_of_date)
-            market_snapshot = snap.set_index("symbol", drop=True)
-
-            universe = [str(s) for s in market_snapshot.index.tolist() if str(s).strip()]
-            if max_symbols_per_day is not None and int(max_symbols_per_day) > 0:
-                universe = universe[: int(max_symbols_per_day)]
-                market_snapshot = market_snapshot.loc[universe]
-
-            sector_feature_map: dict[str, Any] = {}
-            if (
-                want_v5
-                or want_v6
-                or want_v7
-                or want_v8
-                or want_v9
-                or want_v10_1
-                or want_v10_2a
-                or want_v10_2b
-                or want_v11
-                or want_v11_1
-            ) and sector_provider is not None and universe:
-                try:
-                    batch_getter = getattr(sector_provider, "get_stock_sector_features_map", None)
-                    if callable(batch_getter):
-                        sector_feature_map = batch_getter(con_codes=list(universe), trade_date=as_of_yyyymmdd) or {}
-                except READONLY_DATASET_EXCEPTIONS:
-                    sector_feature_map = {}
-
-            suspended = load_suspend_snapshot(as_of_yyyymmdd)
-            stk_limit = load_stk_limit_snapshot(as_of_yyyymmdd)
-            kept, _diag = filter_universe_tradable_as_of_snapshot(
+            daily_aux = _load_daily_auxiliary_context(
+                df_day=df_day,
                 as_of_date=str(as_of_date),
-                universe=list(universe),
-                market_snapshot=market_snapshot,
-                suspended=suspended,
-                stk_limit=stk_limit,
-                side="buy",
-                price_field="open",
+                as_of_yyyymmdd=as_of_yyyymmdd,
+                want_v3=want_v3,
+                want_v4=want_v4,
+                want_v5=want_v5,
+                want_v6=want_v6,
+                want_v7=want_v7,
+                want_v8=want_v8,
+                want_v9=want_v9,
+                want_v10_1=want_v10_1,
+                want_v10_2a=want_v10_2a,
+                want_v10_2b=want_v10_2b,
+                want_v11=want_v11,
+                want_v11_1=want_v11_1,
+                fundamental_dir=fundamental_dir,
+                margin_dir=margin_dir,
+                fund_flow_dir=fund_flow_dir,
+                fina_provider=fina_provider,
+                sector_provider=sector_provider,
+                stock_behavior_provider=stock_behavior_provider,
+                sector_summary_frame=sector_summary_frame,
+                max_symbols_per_day=max_symbols_per_day,
             )
-            kept_set = set(str(x) for x in kept if str(x).strip())
+            fund_map = daily_aux["fund_map"]
+            margin_map = daily_aux["margin_map"]
+            fund_flow_map = daily_aux["fund_flow_map"]
+            fina_map = daily_aux["fina_map"]
+            stock_behavior_map = daily_aux["stock_behavior_map"]
+            sector_summary_row = daily_aux["sector_summary_row"]
+            sector_feature_map = daily_aux["sector_feature_map"]
+            kept_set = daily_aux["kept_set"]
 
             # Emit group for day_idx - lookahead (label becomes available today).
             emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
@@ -3474,4 +3115,7 @@ __all__ = [
     "iter_ssot_cross_section_ranker_groups",
     "calc_feature_non_nan_ratio_by_col",
     "evaluate_new_feature_coverage_gate",
+    "load_stk_limit_snapshot",
+    "load_suspend_snapshot",
+    "filter_universe_tradable_as_of_snapshot",
 ]

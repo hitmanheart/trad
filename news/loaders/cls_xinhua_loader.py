@@ -144,7 +144,7 @@ class CLSXinhuaNewsLoader(BaseNewsLoader):
             logger.error("解析财联社文章时发生错误: %s", e)
             return None
 
-    def _parse_xinhua_entry(self, entry) -> dict[str, Any] | None:
+    def _parse_xinhua_entry(self, entry: object) -> dict[str, Any] | None:
         """解析新华社RSS条目"""
         try:
             return {

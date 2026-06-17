@@ -21,10 +21,17 @@ from zservices.jobs.data_update_scheduler.task_request_inbox import (
 
 class _FakeScheduler:
     def __init__(self) -> None:
-        self.created: list[tuple[Any, Any, dict[str, Any]]] = []
+        self.created: list[tuple[object, object, dict[str, Any]]] = []
         self.daily_workflows: list[dict[str, Any]] = []
 
-    def create_task(self, task_type: Any, *, priority: Any, metadata: dict[str, Any] | None = None, **_: Any) -> str:
+    def create_task(
+        self,
+        task_type: object,
+        *,
+        priority: object,
+        metadata: dict[str, Any] | None = None,
+        **_: object,
+    ) -> str:
         tid = f"task_{len(self.created) + 1}"
         self.created.append((task_type, priority, dict(metadata or {})))
         return tid
@@ -599,6 +606,8 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(t
     plan_dir.mkdir(parents=True, exist_ok=True)
     for name in [
         'trading_plan_default.json',
+        'trading_plan_final.json',
+        'trading_plan_baseline.json',
         'trading_plan_stable.json',
         'trading_plan_trend.json',
         'trading_plan_opportunistic.json',

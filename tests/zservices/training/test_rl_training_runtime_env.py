@@ -10,52 +10,18 @@ import json
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
+from tests.zservices.training.rl_training_runtime_env_test_helpers import (
+    build_env_market_frame,
+    build_single_symbol_env,
+)
 
 
 def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
+    df = build_env_market_frame(close=np.full(60, 10.0))
+    env = build_single_symbol_env(
+        df,
         reward_mode="log_return_net_fee",
         turnover_penalty_coef=0.0,
         invalid_action_penalty=0.0,
@@ -78,47 +44,9 @@ def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
 def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
+    df = build_env_market_frame(close=np.full(60, 10.0))
+    env = build_single_symbol_env(
+        df,
         reward_mode="log_return",
     )
 
@@ -134,47 +62,9 @@ def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> 
 def test_seat_portfolio_env_turnover_penalty_scales_with_executed_value() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
+    df = build_env_market_frame(close=np.full(60, 10.0))
+    env = build_single_symbol_env(
+        df,
         reward_mode="log_return",
         turnover_penalty_coef=0.5,
         invalid_action_penalty=0.0,
@@ -191,47 +81,9 @@ def test_seat_portfolio_env_turnover_penalty_scales_with_executed_value() -> Non
 def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summary() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
+    df = build_env_market_frame(close=np.full(60, 10.0))
+    env = build_single_symbol_env(
+        df,
         reward_mode="log_return",
         preferred_holding_count_min=1,
         preferred_holding_count_max=1,
@@ -252,47 +104,10 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
 def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=80, freq="D")
-    close = np.asarray([10.0] * 25 + [10.8] * 10 + [11.2] * 10 + [10.9] * 35, dtype=float)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
+    df = build_env_market_frame(close=np.asarray([10.0] * 25 + [10.8] * 10 + [11.2] * 10 + [10.9] * 35, dtype=float))
+    env = build_single_symbol_env(
+        df,
         trader_id="opportunistic_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
         reward_mode="log_return",
         reward_shaping_config={
             "enabled": True,
@@ -329,47 +144,10 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
 def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reversal_penalty() -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=120, freq="D")
-    close = np.asarray([10.0] * 25 + [13.0] * 20 + [11.5] * 75, dtype=float)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
+    df = build_env_market_frame(close=np.asarray([10.0] * 25 + [13.0] * 20 + [11.5] * 75, dtype=float))
+    env = build_single_symbol_env(
+        df,
         trader_id="explorer_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
         reward_mode="log_return",
         reward_shaping_config={
             "enabled": True,
@@ -411,36 +189,7 @@ def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reve
 def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=80, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
-
+    df = build_env_market_frame(close=np.full(80, 10.0))
     call_counter = {"count": 0}
     original_build_symbol_market_observation_view = rl_runtime.build_symbol_market_observation_view
 
@@ -454,18 +203,7 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
         _wrapped_build_symbol_market_observation_view,
     )
 
-    env = _SeatPortfolioEnv(
-        symbol_to_df={"000001.SZ": df},
-        window_size=20,
-        initial_balance=10_000.0,
-        trader_id="stable_rl_trainer",
-        seed=42,
-        seat_symbol_count=1,
-        disable_dynamic_risk_scaling=True,
-        enable_fundamental=False,
-        enable_sector_features=False,
-        enable_cyq_features=False,
-    )
+    env = build_single_symbol_env(df)
 
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     env._clear_runtime_observation_caches()
@@ -483,35 +221,7 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
 def test_seat_portfolio_env_does_not_zero_fill_market_observation_failure(monkeypatch) -> None:
     import numpy as np
 
-    dates = pd.date_range("2025-01-01", periods=80, freq="D")
-    close = np.full(len(dates), 10.0)
-    df = pd.DataFrame(
-        {
-            "symbol": ["000001.SZ"] * len(dates),
-            "date": dates,
-            "open": close,
-            "high": close,
-            "low": close,
-            "close": close,
-            "volume": np.full(len(dates), 1000.0),
-            "ma5": close,
-            "ma10": close,
-            "ma20": close,
-            "ma60": close,
-            "macd": np.zeros(len(dates)),
-            "macdsignal": np.zeros(len(dates)),
-            "macdhist": np.zeros(len(dates)),
-            "rsi14": np.full(len(dates), 50.0),
-            "slowk": np.full(len(dates), 50.0),
-            "slowd": np.full(len(dates), 50.0),
-            "fastj": np.full(len(dates), 50.0),
-            "upperband": close,
-            "middleband": close,
-            "lowerband": close,
-            "volume_ma5": np.full(len(dates), 1000.0),
-            "volume_ma10": np.full(len(dates), 1000.0),
-        }
-    )
+    df = build_env_market_frame(close=np.full(80, 10.0))
 
     def _raise_market_observation_error(*_args, **_kwargs):
         raise RuntimeError("market_observation_fixture_error")
@@ -523,18 +233,7 @@ def test_seat_portfolio_env_does_not_zero_fill_market_observation_failure(monkey
     )
 
     with pytest.raises(RuntimeError, match="rl_market_observation_build_failed"):
-        _SeatPortfolioEnv(
-            symbol_to_df={"000001.SZ": df},
-            window_size=20,
-            initial_balance=10_000.0,
-            trader_id="stable_rl_trainer",
-            seed=42,
-            seat_symbol_count=1,
-            disable_dynamic_risk_scaling=True,
-            enable_fundamental=False,
-            enable_sector_features=False,
-            enable_cyq_features=False,
-        )
+        build_single_symbol_env(df)
 
 
 def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -> None:

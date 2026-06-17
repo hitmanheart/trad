@@ -218,6 +218,38 @@
   - 关键经验：行业/概念资金流类型必须同时明确初始化、每日自动更新、消费者、preflight、存储路径与 metadata。
   - 重点风险：若接口存在共享频控之外的更低频限制，必须补接口级独立频控与对应 Docker 回归。
 
+## 8. 当前 Tushare 频控与特例样本
+
+- 当前正式实现参考：
+  - `zservices/data/extensions/tushare_download_handler.py::_API_RATE_LIMITS_PER_MINUTE`
+  - `config/data_download_config.py`
+  - `docs/architecture/PROJECT_CONTRACTS.md`
+- 已有低频接口样本值（用于新增数据类型时比照，不代表未来可以绕过代码登记）：
+  - `daily_basic=200/min`
+  - `stk_factor=90/min`
+  - `moneyflow=200/min`
+  - `index_daily=300/min`
+  - `top_list=200/min`
+  - `block_trade=200/min`
+  - `cn_cpi=10/min`
+  - `share_float=100/min`
+- 原则：
+  - 这些值只能作为“接入时应登记接口级独立频控”的现有样本，不得替代代码里的正式频控表。
+  - 若真实接口限速低于共享 `450/min`，必须在统一下载处理器中显式登记，而不是靠临时 sleep 或宿主机经验。
+
+## 9. 当前数据类型特例样本
+
+- `DataType.MACRO`
+  - 当前正式口径优先使用 `pro.cn_cpi`。
+  - 不允许因为 `cn_cpi` 不可用，就回退混用到 `pro.shibor` 冒充同一数据类型。
+- `stock / index_daily / stock_fundamental / institutional_flow`
+  - 这些更接近“日期驱动 + 写入日期版本文件”的统一主链样式。
+- `stock_technical`
+  - 当前正式口径已经收口为本地计算，不再按新的 Tushare 下载类型接入。
+- `share_capital`
+  - 当前正式口径是复用 `stock_fundamental` 的 `daily_basic` 快照派生。
+  - `share_float` 属于不同数据类型，不得混入 `share_capital` 语义。
+
 ## 8. 一句话红线
 
 - **任何新增数据类型，如果没有同时回答"频控、日更、范围、消费者、Docker 正式验证、文档"这 6 件事，就不能对外说"已经接完"。**

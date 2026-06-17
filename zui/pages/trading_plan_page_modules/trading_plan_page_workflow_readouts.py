@@ -478,6 +478,132 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     }
 
 
+def _build_distribution_plan_adjustment_readout(
+    *,
+    plan_date: str,
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "available": False,
+            "status_label": "未生成",
+            "status_reason": "该日期暂无盘前修订留痕。",
+        }
+
+    as_of_date = str(payload.get("as_of_date") or "").strip()
+    if as_of_date and as_of_date != str(plan_date):
+        return {
+            "available": False,
+            "status_label": "日期不匹配",
+            "status_reason": (
+                f"当前找到的盘前修订留痕属于 {as_of_date}，不是 {plan_date}；"
+                f"这通常表示 {plan_date} 当天没有独立修订留痕，或留痕尚未生成。"
+            ),
+        }
+
+    adjustment_raw = payload.get("distribution_plan_adjustment")
+    adjustment = adjustment_raw if isinstance(adjustment_raw, dict) else {}
+    diff_summary = adjustment.get("diff_summary") if isinstance(adjustment.get("diff_summary"), dict) else {}
+    blocked_rows = diff_summary.get("blocked_buy_rows") if isinstance(diff_summary.get("blocked_buy_rows"), list) else []
+    reduced_rows = diff_summary.get("reduced_held_rows") if isinstance(diff_summary.get("reduced_held_rows"), list) else []
+    removed_order_symbols = (
+        diff_summary.get("removed_order_symbols")
+        if isinstance(diff_summary.get("removed_order_symbols"), list)
+        else []
+    )
+    reason_summary = adjustment.get("reason_summary") if isinstance(adjustment.get("reason_summary"), list) else []
+    plan_paths = payload.get("plan_paths") if isinstance(payload.get("plan_paths"), dict) else {}
+    status = str(adjustment.get("adjustment_status") or payload.get("status") or "unknown").strip()
+    usage_boundary = str(adjustment.get("usage_boundary") or payload.get("usage_boundary") or "research_only").strip()
+    status_label_map = {
+        "baseline_only": "仅保留基础计划",
+        "final_generated_research_only": "已生成 research-only 最终计划",
+        "final_applied_formal": "已正式切换到最终计划",
+        "failed_closed_to_baseline": "fail-closed 回退到基础计划",
+    }
+    if usage_boundary == "formal_candidate" and status == "final_generated_research_only":
+        status_label_map["final_generated_research_only"] = "已生成 formal-candidate 最终计划"
+    return {
+        "available": True,
+        "status": status,
+        "status_label": status_label_map.get(status, status or "未知"),
+        "status_reason": "；".join(str(item) for item in reason_summary if str(item).strip()) or "无额外原因摘要",
+        "adjusted_count": int(len(adjustment.get("adjusted_symbols") or [])),
+        "blocked_count": int(len(adjustment.get("blocked_symbols") or [])),
+        "reduced_held_count": int(len(reduced_rows)),
+        "removed_order_count": int(len(removed_order_symbols)),
+        "generated_at": str(adjustment.get("generated_at") or payload.get("generated_at") or "生成时间缺失"),
+        "research_only": bool(payload.get("research_only", True)),
+        "formal_use_allowed": bool(payload.get("formal_use_allowed")),
+        "usage_boundary": usage_boundary,
+        "baseline_plan_path": str(adjustment.get("baseline_plan_path") or plan_paths.get("baseline_plan_path") or ""),
+        "final_plan_path": str(adjustment.get("final_plan_path") or plan_paths.get("final_plan_path") or ""),
+        "default_plan_path_after_apply": str(
+            adjustment.get("default_plan_path_after_apply") or plan_paths.get("default_plan_path_after_apply") or ""
+        ),
+        "default_plan_file_path": str(plan_paths.get("default_plan_file_path") or ""),
+        "blocked_rows": [dict(item) for item in blocked_rows if isinstance(item, dict)][:10],
+        "reduced_rows": [dict(item) for item in reduced_rows if isinstance(item, dict)][:10],
+        "removed_order_symbols": [str(item) for item in removed_order_symbols if str(item).strip()][:20],
+        "snapshot_path": str(payload.get("_snapshot_path") or ""),
+    }
+
+
+def _build_distribution_t_track_formal_pre_review_readout(
+    *,
+    plan_date: str,
+    payload: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {
+            "available": False,
+            "status_reason": "今天没读到 T轨 手动入口预检卡。09:00 自动正式修订仍照常运行；只是当前不建议从页面放开手动 formal 入口。",
+        }
+
+    as_of_date = str(payload.get("as_of_date") or "").strip()
+    if as_of_date and as_of_date != str(plan_date):
+        return {
+            "available": False,
+            "status_reason": f"当前这张手动入口预检卡属于 {as_of_date}，不是 {plan_date}，今天不拿它做手动补跑判断。",
+        }
+
+    review_summary = payload.get("review_summary") if isinstance(payload.get("review_summary"), dict) else {}
+    readiness_checks = payload.get("readiness_checks") if isinstance(payload.get("readiness_checks"), dict) else {}
+    candidate_preview = (
+        readiness_checks.get("formal_candidate_preview")
+        if isinstance(readiness_checks.get("formal_candidate_preview"), dict)
+        else {}
+    )
+    active_preview = (
+        readiness_checks.get("formal_active_preview")
+        if isinstance(readiness_checks.get("formal_active_preview"), dict)
+        else {}
+    )
+    blocking_reasons = [
+        str(item).strip()
+        for item in (review_summary.get("blocking_reasons") if isinstance(review_summary.get("blocking_reasons"), list) else [])
+        if str(item).strip()
+    ]
+    return {
+        "available": True,
+        "review_status": str(review_summary.get("review_status") or payload.get("status") or "unknown"),
+        "recommended_usage_boundary": str(review_summary.get("recommended_usage_boundary") or "research_only"),
+        "formal_candidate_ready": bool(review_summary.get("formal_candidate_ready")),
+        "formal_active_ready": bool(review_summary.get("formal_active_ready")),
+        "manual_signoff_required": bool(review_summary.get("manual_signoff_required")),
+        "summary_line": str(review_summary.get("summary_line") or ""),
+        "human_read_focus": "09:00 自动正式修订入口已在生产链固定运行；这张卡只说明页面手动补跑入口能不能放开。",
+        "human_read_boundary": "它不是给 09:00 自动入口签字；手动入口仍受 pre-review、签出字段和执行端降级护栏约束。",
+        "blocking_reasons_text": "、".join(blocking_reasons) if blocking_reasons else "无",
+        "candidate_preview_status": str(candidate_preview.get("status") or "-"),
+        "candidate_preview_adjustment_status": str(candidate_preview.get("adjustment_status") or "-"),
+        "active_preview_status": str(active_preview.get("status") or "-"),
+        "active_preview_adjustment_status": str(active_preview.get("adjustment_status") or "-"),
+        "generated_at": str(payload.get("generated_at") or "生成时间缺失"),
+        "snapshot_path": str(payload.get("_snapshot_path") or ""),
+    }
+
+
 def _load_current_holdings_readout() -> dict[str, Any]:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
     snap = _try_read_json_dict(snap_path) or {}

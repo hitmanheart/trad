@@ -126,7 +126,11 @@ class TraderManager:
             )
         return trader
 
-    def add_trader(self, name: str, trader: StableTrader | TrendTrader | OpportunisticTrader):
+    def add_trader(
+        self,
+        name: str,
+        trader: StableTrader | TrendTrader | OpportunisticTrader,
+    ) -> None:
         """添加新的交易员
 
         Args:

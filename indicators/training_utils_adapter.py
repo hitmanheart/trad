@@ -481,12 +481,12 @@ class FeatureEngineering:
 
     @staticmethod
     def detect_anomalies(
-        data,
+        data: pd.DataFrame | pd.Series,
         columns: list[str] | None = None,
         method: str = "zscore",
         threshold: float = 3.0,
         window: int | None = None,
-    ):
+    ) -> pd.DataFrame | pd.Series:
         """异常检测（测试兼容方法）
 
         Args:

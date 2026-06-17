@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Protocol
 
 from zservices.preflight.d1d2_evidence_chain_service import (
     OUT_LAST,
@@ -32,7 +32,23 @@ D1D2_EVIDENCE_CHECK_EXCEPTIONS = (
 )
 
 
-def execute_d1d2_evidence_check(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+class _SchedulerLogger(Protocol):
+    def info(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+
+class _D1D2EvidenceCheckScheduler(Protocol):
+    logger: _SchedulerLogger
+
+
+def execute_d1d2_evidence_check(
+    scheduler: _D1D2EvidenceCheckScheduler,
+    task: DataUpdateTask,
+    trace_id: str,
+) -> bool:
     """执行 D1/D2 证据链护栏任务。
 
     失败分级（与“赚钱目标”对齐）：

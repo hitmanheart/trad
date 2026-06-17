@@ -11,7 +11,7 @@ import os
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from config import unified_config_v2 as unified_config
 
@@ -27,7 +27,13 @@ FORMAL_GOVERNED_FINAL_PLAN_FILE = "trading_plan_governed_final.json"
 FORMAL_GOVERNED_TEAM_PLAN_FILE = FORMAL_GOVERNED_FINAL_PLAN_FILE
 
 
-def _resolve_cost_model(cfg: Any) -> tuple[float, float, str]:
+class _CostModelConfigLike(Protocol):
+    commission: float | None
+    slippage: float | None
+    cost_model_id: str | None
+
+
+def _resolve_cost_model(cfg: _CostModelConfigLike) -> tuple[float, float, str]:
     """
     Resolve (commission, slippage) with SSOT fallback.
 
@@ -56,7 +62,7 @@ def _resolve_cost_model(cfg: Any) -> tuple[float, float, str]:
     return commission, slippage, "ssot(config.backtest)"
 
 
-def _build_cost_model_snapshot(cfg: Any) -> dict[str, Any]:
+def _build_cost_model_snapshot(cfg: _CostModelConfigLike) -> dict[str, Any]:
     """Return a JSON-able snapshot for plan_metadata.cost_model."""
     commission, slippage, source = _resolve_cost_model(cfg)
     return {

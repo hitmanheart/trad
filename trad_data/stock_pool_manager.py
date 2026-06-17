@@ -27,7 +27,11 @@ class StockPoolManager(UnifiedBaseManager):
     继承BaseManager以统一配置管理和初始化模式
     """
 
-    def __init__(self, config_manager=None, data_cache=None):
+    def __init__(
+        self,
+        config_manager: object | None = None,
+        data_cache: object | None = None,
+    ) -> None:
         """初始化股票池管理器"""
         super().__init__(name="StockPoolManager", config=config_manager or {})
         # data_cache将在_initialize中使用
@@ -162,14 +166,14 @@ class StockPoolManager(UnifiedBaseManager):
             },
         }
 
-    def __del__(self):
+    def __del__(self) -> None:
         """析构函数，确保调度器正确关闭"""
         try:
             self.stop_auto_retry()
         except STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning("析构时发生异常: %s", e)  # 记录析构时的异常
 
-    def set_data_loader(self, data_loader: "DataLoader"):
+    def set_data_loader(self, data_loader: "DataLoader") -> None:
         """注入 DataLoader 实例
         :param data_loader: DataLoader实例
         """

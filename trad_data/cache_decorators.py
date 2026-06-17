@@ -6,7 +6,7 @@
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import wraps
 from typing import Any
@@ -32,19 +32,19 @@ class CacheMetrics:
         self.total_time = 0.0
         self.operation_count = 0
 
-    def record_hit(self, duration: float):
+    def record_hit(self, duration: float) -> None:
         """记录缓存命中"""
         self.hit_count += 1
         self.total_time += duration
         self.operation_count += 1
 
-    def record_miss(self, duration: float):
+    def record_miss(self, duration: float) -> None:
         """记录缓存未命中"""
         self.miss_count += 1
         self.total_time += duration
         self.operation_count += 1
 
-    def record_error(self, duration: float):
+    def record_error(self, duration: float) -> None:
         """记录缓存错误"""
         self.error_count += 1
         self.total_time += duration
@@ -66,7 +66,9 @@ class CacheMetrics:
 cache_metrics = CacheMetrics()
 
 
-def cache_operation_monitor(operation_type: str = "unknown"):
+def cache_operation_monitor(
+    operation_type: str = "unknown",
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """缓存操作监控装饰器
 
     Args:
@@ -121,7 +123,9 @@ def cache_operation_monitor(operation_type: str = "unknown"):
     return decorator
 
 
-def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True):
+def cache_exception_handler(
+    fallback_value: Any = None, log_errors: bool = True
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """缓存异常处理装饰器
 
     Args:
@@ -151,7 +155,9 @@ def cache_exception_handler(fallback_value: Any = None, log_errors: bool = True)
 
 
 @contextmanager
-def cache_operation_context(operation_name: str, key: str | None = None):
+def cache_operation_context(
+    operation_name: str, key: str | None = None
+) -> Iterator[None]:
     """缓存操作上下文管理器
 
     提供统一的日志记录和性能监控上下文。
@@ -209,7 +215,7 @@ def get_cache_metrics() -> dict[str, int | float]:
     }
 
 
-def reset_cache_metrics():
+def reset_cache_metrics() -> None:
     """重置缓存指标"""
     global cache_metrics
     cache_metrics = CacheMetrics()

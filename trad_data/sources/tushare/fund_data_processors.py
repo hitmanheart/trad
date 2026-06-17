@@ -5,12 +5,19 @@
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Callable, Protocol
 
 import pandas as pd
 
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
+
+class WaitCapable(Protocol):
+    """支持 wait() 调用的频率限制器协议。"""
+
+    def wait(self) -> object: ...
 
 
 @dataclass
@@ -27,7 +34,7 @@ class DataFetchConfig:
 class BaseFundDataProcessor(ABC):
     """资金数据处理器基类"""
 
-    def __init__(self, pro_api, rate_limiter, max_attempts: int = 3):
+    def __init__(self, pro_api: object, rate_limiter: WaitCapable, max_attempts: int = 3):
         self.pro_api = pro_api
         self.rate_limiter = rate_limiter
         self.max_attempts = max_attempts
@@ -458,8 +465,8 @@ class FundDataProcessorFactory:
     def create_processor(
         cls,
         data_type: str,
-        pro_api,
-        rate_limiter,
+        pro_api: object,
+        rate_limiter: WaitCapable,
         max_attempts: int = 3,
     ) -> BaseFundDataProcessor:
         """创建数据处理器"""
@@ -478,9 +485,9 @@ class FundDataProcessorFactory:
 class RateLimiter:
     """频率限制器"""
 
-    def __init__(self, wait_method):
+    def __init__(self, wait_method: Callable[[], object]):
         self.wait_method = wait_method
 
-    def wait(self):
+    def wait(self) -> object:
         """等待频率限制"""
-        self.wait_method()
+        return self.wait_method()

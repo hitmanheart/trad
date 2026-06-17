@@ -3,6 +3,8 @@
 测试Pydantic模型的验证和序列化功能
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 
 import pytest
@@ -14,7 +16,7 @@ from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 class TestStrategyModel:
     """测试Strategy模型"""
 
-    def test_strategy_creation_valid(self):
+    def test_strategy_creation_valid(self) -> None:
         """测试有效策略创建"""
         strategy_data = {
             "strategy_id": "strategy_001",
@@ -30,7 +32,7 @@ class TestStrategyModel:
         assert strategy.fitness == 0.85
         assert strategy.metrics == {"return": 0.12, "sharpe": 1.5}
 
-    def test_strategy_required_fields(self):
+    def test_strategy_required_fields(self) -> None:
         """测试策略必需字段验证"""
         # 缺少必需字段应该抛出ValidationError
         with pytest.raises(ValidationError) as exc_info:
@@ -42,7 +44,7 @@ class TestStrategyModel:
 
         assert required_fields.issubset(error_fields)
 
-    def test_strategy_fitness_type_validation(self):
+    def test_strategy_fitness_type_validation(self) -> None:
         """测试fitness字段类型验证"""
         strategy_data = {
             "strategy_id": "strategy_001",
@@ -58,7 +60,7 @@ class TestStrategyModel:
         fitness_error = next((e for e in errors if e["loc"][0] == "fitness"), None)
         assert fitness_error is not None
 
-    def test_strategy_serialization(self):
+    def test_strategy_serialization(self) -> None:
         """测试策略序列化"""
         strategy = Strategy(
             strategy_id="strategy_001",
@@ -77,7 +79,7 @@ class TestStrategyModel:
 class TestGenerationModel:
     """测试Generation模型"""
 
-    def test_generation_creation_valid(self):
+    def test_generation_creation_valid(self) -> None:
         """测试有效代数创建"""
         strategies = [
             Strategy(strategy_id="s1", code="def s1(): pass", fitness=0.8, metrics={}),
@@ -98,7 +100,7 @@ class TestGenerationModel:
         assert generation.generation_number == 1
         assert len(generation.strategies) == 2
 
-    def test_generation_required_fields(self):
+    def test_generation_required_fields(self) -> None:
         """测试代数必需字段验证"""
         with pytest.raises(ValidationError) as exc_info:
             Generation()
@@ -109,7 +111,7 @@ class TestGenerationModel:
 
         assert required_fields.issubset(error_fields)
 
-    def test_generation_number_type_validation(self):
+    def test_generation_number_type_validation(self) -> None:
         """测试generation_number字段类型验证"""
         generation_data = {
             "generation_id": "gen_001",
@@ -125,7 +127,7 @@ class TestGenerationModel:
         number_error = next((e for e in errors if e["loc"][0] == "generation_number"), None)
         assert number_error is not None
 
-    def test_generation_strategies_validation(self):
+    def test_generation_strategies_validation(self) -> None:
         """测试strategies字段验证"""
         # 无效的策略数据
         invalid_strategy = {
@@ -147,7 +149,7 @@ class TestGenerationModel:
 class TestEvolutionRunModel:
     """测试EvolutionRun模型"""
 
-    def test_evolution_run_creation_valid(self):
+    def test_evolution_run_creation_valid(self) -> None:
         """测试有效进化运行创建"""
         start_time = datetime(2024, 1, 1, 10, 0, 0)
         end_time = datetime(2024, 1, 1, 11, 0, 0)
@@ -168,7 +170,7 @@ class TestEvolutionRunModel:
         assert evolution_run.status == "completed"
         assert evolution_run.generations == []
 
-    def test_evolution_run_required_fields(self):
+    def test_evolution_run_required_fields(self) -> None:
         """测试进化运行必需字段验证"""
         with pytest.raises(ValidationError) as exc_info:
             EvolutionRun()
@@ -179,7 +181,7 @@ class TestEvolutionRunModel:
 
         assert required_fields.issubset(error_fields)
 
-    def test_evolution_run_optional_fields(self):
+    def test_evolution_run_optional_fields(self) -> None:
         """测试进化运行可选字段"""
         run_data = {"run_id": "run_001", "start_time": datetime.now()}
 
@@ -190,7 +192,7 @@ class TestEvolutionRunModel:
         assert evolution_run.status == "completed"
         assert evolution_run.generations == []
 
-    def test_evolution_run_datetime_validation(self):
+    def test_evolution_run_datetime_validation(self) -> None:
         """测试日期时间字段验证"""
         run_data = {
             "run_id": "run_001",
@@ -204,7 +206,7 @@ class TestEvolutionRunModel:
         datetime_error = next((e for e in errors if e["loc"][0] == "start_time"), None)
         assert datetime_error is not None
 
-    def test_evolution_run_with_generations(self):
+    def test_evolution_run_with_generations(self) -> None:
         """测试包含代数的进化运行"""
         strategy = Strategy(strategy_id="s1", code="def s1(): pass", fitness=0.8, metrics={})
 
@@ -226,7 +228,7 @@ class TestEvolutionRunModel:
 class TestModelIntegration:
     """测试模型集成功能"""
 
-    def test_nested_model_validation(self):
+    def test_nested_model_validation(self) -> None:
         """测试嵌套模型验证"""
         # 创建完整的嵌套结构
         strategy = Strategy(
@@ -256,7 +258,7 @@ class TestModelIntegration:
         assert len(evolution_run.generations[0].strategies) == 1
         assert evolution_run.generations[0].strategies[0].strategy_id == "strategy_001"
 
-    def test_model_json_serialization(self):
+    def test_model_json_serialization(self) -> None:
         """测试模型JSON序列化"""
         strategy = Strategy(
             strategy_id="s1",
@@ -274,7 +276,7 @@ class TestModelIntegration:
         new_strategy = Strategy(**strategy_dict)
         assert new_strategy.strategy_id == strategy.strategy_id
 
-    def test_field_descriptions(self):
+    def test_field_descriptions(self) -> None:
         """测试字段描述"""
         # 验证模型字段有适当的描述
         strategy_fields = Strategy.model_fields

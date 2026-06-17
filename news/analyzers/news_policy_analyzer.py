@@ -449,7 +449,7 @@ class NewsPolicyAnalyzer:
 
         return total_signal / total_weight if total_weight > 0 else 0.0
 
-    def update_news_cache(self, limit: int = 50):
+    def update_news_cache(self, limit: int = 50) -> None:
         """更新新闻缓存。"""
         logger.info("Updating news cache with last %s items.", limit)
         news_list = self.fetch_latest_news()  # 不再硬编码 'src'
@@ -457,7 +457,7 @@ class NewsPolicyAnalyzer:
             self.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
         self._save_news_to_cache()
 
-    def update_policy_cache(self):
+    def update_policy_cache(self) -> None:
         """更新政策缓存（fail-fast）。
 
         NOTE: Historical versions used simulated policy data here, which can

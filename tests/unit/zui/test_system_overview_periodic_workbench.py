@@ -50,7 +50,7 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
     )
     monkeypatch.chdir(tmp_path)
 
-    out = page._load_latest_rl_high_budget_training_report()
+    out = page._load_latest_rl_manual_compat_training_report()
 
     assert out is not None
     assert out["batch_id"] == "formal_1"
@@ -99,7 +99,7 @@ def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_ov
     )
     monkeypatch.chdir(tmp_path)
 
-    out = page._load_latest_rl_high_budget_training_report()
+    out = page._load_latest_rl_manual_compat_training_report()
 
     assert out is not None
     assert out["batch_id"] == "formal_success"
@@ -109,7 +109,7 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
     monkeypatch.setattr(
         page,
-        "_load_latest_rl_high_budget_training_report",
+        "_load_latest_rl_manual_compat_training_report",
         lambda: {
             "status": "success",
             "_report_path": "runtime_data/tmp/rl_high_budget_training_last.json",
@@ -123,7 +123,7 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
     )
     monkeypatch.setattr(
         page,
-        "_load_latest_rl_high_budget_training_progress",
+        "_load_latest_rl_manual_compat_training_progress",
         lambda: {
             "status": "running",
             "progress_pct": 75.0,
@@ -160,8 +160,8 @@ def test_build_periodic_workbench_rows_includes_high_budget_progress(monkeypatch
 
 def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(
         page,
         "_load_active_training_tasks",
@@ -205,8 +205,8 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
 
 def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
     monkeypatch.setattr(
         page,
@@ -637,8 +637,8 @@ def test_build_periodic_non_training_workbench_rows_marks_recovered_trader_plan_
 
 def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:
     monkeypatch.setattr(page, "_load_latest_trader_rl_training_entries", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_report", lambda: {})
-    monkeypatch.setattr(page, "_load_latest_rl_high_budget_training_progress", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_report", lambda: {})
+    monkeypatch.setattr(page, "_load_latest_rl_manual_compat_training_progress", lambda: {})
     monkeypatch.setattr(page, "_load_active_training_tasks", lambda: [])
     monkeypatch.setattr(page, "_load_latest_market_env_training_history_entry", lambda: {})
     monkeypatch.setattr(page, "_load_latest_sector_env_training_history_entry", lambda: {})

@@ -9,13 +9,33 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
 
 
-def _execute_trader_plan_export(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+class _SchedulerLogger(Protocol):
+    def info(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> None: ...
+
+
+class _TradingAccountResetScheduler(Protocol):
+    logger: _SchedulerLogger
+
+    def execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+
+    def _execute_trader_plan_export(self, task: DataUpdateTask, trace_id: str) -> bool: ...
+
+
+def _execute_trader_plan_export(
+    scheduler: _TradingAccountResetScheduler,
+    task: DataUpdateTask,
+    trace_id: str,
+) -> bool:
     execute = getattr(scheduler, "execute_trader_plan_export", None)
     if callable(execute):
         return bool(execute(task, trace_id))
@@ -88,7 +108,11 @@ def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
     }
 
 
-def execute_trading_account_reset(scheduler: Any, task: DataUpdateTask, trace_id: str) -> bool:
+def execute_trading_account_reset(
+    scheduler: _TradingAccountResetScheduler,
+    task: DataUpdateTask,
+    trace_id: str,
+) -> bool:
     logger = scheduler.logger
     try:
         from zservices.accounting.trading_account_reset_service import (

@@ -5,16 +5,20 @@ Test cache management interface definition and contract validation.
 
 from abc import ABC
 from datetime import timedelta
+from typing import TypeAlias
 
 import pytest
 
 from share.interfaces.i_cache_manager import CacheStats, ICacheManager
 
+CacheValue: TypeAlias = object
+CacheTtl: TypeAlias = int | timedelta | None
+
 
 class TestICacheManagerInterface:
     """Test ICacheManager interface definition"""
 
-    def test_interface_is_abstract(self):
+    def test_interface_is_abstract(self) -> None:
         """Test interface is abstract class"""
         assert issubclass(ICacheManager, ABC)
 
@@ -22,7 +26,7 @@ class TestICacheManagerInterface:
         with pytest.raises(TypeError):
             ICacheManager()
 
-    def test_interface_has_required_methods(self):
+    def test_interface_has_required_methods(self) -> None:
         """Test interface contains required abstract methods"""
         required_methods = [
             "get",
@@ -49,7 +53,7 @@ class TestICacheManagerInterface:
                 f"{method_name} should be abstract"
             )
 
-    def test_cache_stats_dataclass(self):
+    def test_cache_stats_dataclass(self) -> None:
         """Test CacheStats dataclass"""
         stats = CacheStats()
 
@@ -71,27 +75,26 @@ class TestICacheManagerInterface:
 class MockCacheManager(ICacheManager):
     """Mock implementation of ICacheManager for testing"""
 
-    def __init__(self):
-        self._cache = {}
+    def __init__(self) -> None:
+        self._cache: dict[str, CacheValue] = {}
         self._stats = CacheStats()
-        self._ttls = {}  # Store TTL information
+        self._ttls: dict[str, int | timedelta] = {}  # Store TTL information
 
-    def get(self, key: str, default=None):
+    def get(self, key: str, default: CacheValue = None) -> CacheValue:
         if key in self._cache:
             self._stats.hits += 1
             return self._cache[key]
-        else:
-            self._stats.misses += 1
-            return default
+        self._stats.misses += 1
+        return default
 
-    def set(self, key: str, value, ttl=None):
+    def set(self, key: str, value: CacheValue, ttl: CacheTtl = None) -> bool:
         self._cache[key] = value
         if ttl is not None:
             self._ttls[key] = ttl
         self._stats.total_keys = len(self._cache)
         return True
 
-    def delete(self, key: str):
+    def delete(self, key: str) -> bool:
         if key in self._cache:
             del self._cache[key]
             if key in self._ttls:
@@ -100,10 +103,10 @@ class MockCacheManager(ICacheManager):
             return True
         return False
 
-    def exists(self, key: str):
+    def exists(self, key: str) -> bool:
         return key in self._cache
 
-    def clear(self, pattern=None):
+    def clear(self, pattern: str | None = None) -> int:
         if pattern is None:
             count = len(self._cache)
             self._cache.clear()
@@ -111,70 +114,69 @@ class MockCacheManager(ICacheManager):
             self._stats.total_keys = 0
             self._stats.evictions += count
             return count
-        else:
-            # Simple pattern matching
-            import fnmatch
+        # Simple pattern matching
+        import fnmatch
 
-            keys_to_delete = [k for k in self._cache.keys() if fnmatch.fnmatch(k, pattern)]
-            for key in keys_to_delete:
-                self.delete(key)
-            return len(keys_to_delete)
+        keys_to_delete = [k for k in self._cache if fnmatch.fnmatch(k, pattern)]
+        for key in keys_to_delete:
+            self.delete(key)
+        return len(keys_to_delete)
 
-    def get_many(self, keys):
+    def get_many(self, keys: list[str]) -> dict[str, CacheValue]:
         return {key: self.get(key) for key in keys}
 
-    def set_many(self, mapping, ttl=None):
+    def set_many(self, mapping: dict[str, CacheValue], ttl: CacheTtl = None) -> bool:
         for key, value in mapping.items():
             self.set(key, value, ttl)
         return True
 
-    def delete_many(self, keys):
+    def delete_many(self, keys: list[str]) -> int:
         deleted = 0
         for key in keys:
             if self.delete(key):
                 deleted += 1
         return deleted
 
-    def get_ttl(self, key: str):
+    def get_ttl(self, key: str) -> int | timedelta | None:
         if key not in self._cache:
             return None
         return self._ttls.get(key, -1)  # -1 means never expires
 
-    def set_ttl(self, key: str, ttl):
+    def set_ttl(self, key: str, ttl: int | timedelta) -> bool:
         if key in self._cache:
             self._ttls[key] = ttl
             return True
         return False
 
-    def get_stats(self):
+    def get_stats(self) -> dict[str, int | float]:
         # Calculate hit rate
         total = self._stats.hits + self._stats.misses
         if total > 0:
             self._stats.hit_rate = self._stats.hits / total
         return self._stats.__dict__
 
-    def get_size(self):
+    def get_size(self) -> int:
         return len(self._cache)
 
-    def health_check(self):
+    def health_check(self) -> dict[str, str | int]:
         return {
             "status": "healthy",
             "cache_size": len(self._cache),
             "memory_usage": sum(len(str(v)) for v in self._cache.values()),
         }
 
-    def clear_pattern(self, pattern: str):
+    def clear_pattern(self, pattern: str) -> int:
         import fnmatch
 
-        keys_to_delete = [k for k in self._cache.keys() if fnmatch.fnmatch(k, pattern)]
+        keys_to_delete = [k for k in self._cache if fnmatch.fnmatch(k, pattern)]
         for key in keys_to_delete:
             self.delete(key)
         return len(keys_to_delete)
 
-    def get_keys(self):
+    def get_keys(self) -> list[str]:
         return list(self._cache.keys())
 
-    def clear_stats(self):
+    def clear_stats(self) -> None:
         self._stats = CacheStats()
 
 
@@ -182,11 +184,11 @@ class TestICacheManagerContract:
     """Test ICacheManager interface contract"""
 
     @pytest.fixture
-    def cache_manager(self):
+    def cache_manager(self) -> MockCacheManager:
         """Provide cache manager instance"""
         return MockCacheManager()
 
-    def test_basic_operations(self, cache_manager):
+    def test_basic_operations(self, cache_manager: MockCacheManager) -> None:
         """Test basic cache operations"""
         # Test set and get
         assert cache_manager.set("key1", "value1") is True
@@ -205,7 +207,7 @@ class TestICacheManagerContract:
         assert cache_manager.delete("nonexistent") is False
         assert cache_manager.exists("key1") is False
 
-    def test_batch_operations(self, cache_manager):
+    def test_batch_operations(self, cache_manager: MockCacheManager) -> None:
         """Test batch operations"""
         # Batch set
         data = {"key1": "value1", "key2": "value2", "key3": "value3"}
@@ -224,7 +226,7 @@ class TestICacheManagerContract:
         assert cache_manager.exists("key2") is True
         assert cache_manager.exists("key3") is False
 
-    def test_clear_operation(self, cache_manager):
+    def test_clear_operation(self, cache_manager: MockCacheManager) -> None:
         """Test clear operation"""
         # Set some data
         cache_manager.set("key1", "value1")
@@ -237,7 +239,7 @@ class TestICacheManagerContract:
         assert cache_manager.exists("key1") is False
         assert cache_manager.exists("key2") is False
 
-    def test_stats_functionality(self, cache_manager):
+    def test_stats_functionality(self, cache_manager: MockCacheManager) -> None:
         """Test statistics functionality"""
         # Initial stats
         stats = cache_manager.get_stats()
@@ -264,7 +266,7 @@ class TestICacheManagerContract:
         assert stats["misses"] == 0
         assert stats["hit_rate"] == 0.0
 
-    def test_ttl_parameter_acceptance(self, cache_manager):
+    def test_ttl_parameter_acceptance(self, cache_manager: MockCacheManager) -> None:
         """Test TTL parameter acceptance"""
 
         # Test integer TTL

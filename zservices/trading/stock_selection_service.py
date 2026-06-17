@@ -41,7 +41,7 @@ def build_stock_selection_request(
 
 
 def run_stock_selection(
-    selector: Any, request: StockSelectionRequest, market_data: Any
+    selector: object, request: StockSelectionRequest, market_data: object
 ) -> StockSelectionResult:
     if selector is None:
         raise ValueError("selector is required")
@@ -120,7 +120,7 @@ def run_stock_selection(
     )
 
 
-def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
+def _as_market_snapshot_df(market_data: object) -> pd.DataFrame:
     """把多种 market_data 形态统一为 DataFrame（index=symbol）。
 
     约束：不生成任何模拟/随机字段；缺数据则返回空 DataFrame（由上游决定 fail-fast/空态）。
@@ -166,7 +166,7 @@ def _as_market_snapshot_df(market_data: Any) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def coerce_market_snapshot_df(market_data: Any) -> pd.DataFrame:
+def coerce_market_snapshot_df(market_data: object) -> pd.DataFrame:
     """Public wrapper: coerce market_data into a snapshot DataFrame (index=symbol).
 
     Notes:

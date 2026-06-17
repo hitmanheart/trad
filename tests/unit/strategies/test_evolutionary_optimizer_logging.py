@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import builtins
 import logging
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,18 +21,18 @@ class _FallbackEnv:
     def __init__(self) -> None:
         self._step = 0
 
-    def reset(self):
+    def reset(self) -> int:
         self._step = 0
         return 0
 
-    def step(self, action):
+    def step(self, action: object) -> tuple[int, float, bool, dict[str, object]]:
         self._step += 1
         done = self._step >= 2
         return 0, float(action) + 1.0, done, {}
 
 
 class _PredictModel:
-    def predict(self, obs, deterministic=True):
+    def predict(self, obs: object, deterministic: bool = True) -> tuple[int, None]:
         return 1, None
 
 
@@ -88,7 +90,7 @@ def test_evaluate_population_logs_individual_error(
     )
 
     caplog.set_level(logging.ERROR)
-    def _raise(_params):
+    def _raise(_params: dict[str, object]) -> float:
         raise ValueError("boom")
 
     out = optimizer._evaluate_population([{"x": 0}], _raise)
@@ -99,7 +101,7 @@ def test_evaluate_population_logs_individual_error(
 
 def test_save_best_params_logs_success_and_error(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
+    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     optimizer = ParameterOptimizer(

@@ -7,6 +7,8 @@
 5. 向后兼容性测试
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 
 import pytest
@@ -25,7 +27,7 @@ from share.contracts.training_contracts import (
 class TestTrainingContractsStructure:
     """训练契约结构测试"""
 
-    def test_training_algorithm_enum_completeness(self):
+    def test_training_algorithm_enum_completeness(self) -> None:
         """测试训练算法枚举的完整性"""
         expected_algorithms = {"ppo", "dqn", "supervised", "hybrid"}
         actual_algorithms = {algo.value for algo in TrainingAlgorithm}
@@ -34,7 +36,7 @@ class TestTrainingContractsStructure:
             f"算法枚举不完整 期望 {expected_algorithms}, 实际 {actual_algorithms}"
         )
 
-    def test_training_mode_enum_completeness(self):
+    def test_training_mode_enum_completeness(self) -> None:
         """测试训练模式枚举的完整性"""
         expected_modes = {
             "reinforcement_learning",
@@ -48,7 +50,7 @@ class TestTrainingContractsStructure:
             f"训练模式枚举不完整 期望 {expected_modes}, 实际 {actual_modes}"
         )
 
-    def test_training_config_required_fields(self):
+    def test_training_config_required_fields(self) -> None:
         """测试TrainingConfig必需字段"""
         # 最小有效配置
         config = TrainingConfig(algorithm=TrainingAlgorithm.PPO)
@@ -62,7 +64,7 @@ class TestTrainingContractsStructure:
         assert config.trace_id is not None
         assert isinstance(config.created_at, datetime)
 
-    def test_training_config_field_constraints(self):
+    def test_training_config_field_constraints(self) -> None:
         """测试TrainingConfig字段约束"""
         # 测试epochs约束
         with pytest.raises(ValidationError) as exc_info:
@@ -77,7 +79,7 @@ class TestTrainingContractsStructure:
             TrainingConfig(algorithm=TrainingAlgorithm.PPO, learning_rate=2.0)
         assert "Input should be less than or equal to 1" in str(exc_info.value)
 
-    def test_training_result_required_fields(self):
+    def test_training_result_required_fields(self) -> None:
         """测试TrainingResult必需字段"""
         result = TrainingResult(success=True)
 
@@ -90,7 +92,7 @@ class TestTrainingContractsStructure:
         assert result.trace_id is not None
         assert isinstance(result.completed_at, datetime)
 
-    def test_evaluation_metrics_field_constraints(self):
+    def test_evaluation_metrics_field_constraints(self) -> None:
         """测试EvaluationMetrics字段约束"""
         # 测试accuracy约束
         with pytest.raises(ValidationError) as exc_info:
@@ -110,7 +112,7 @@ class TestTrainingContractsStructure:
 class TestTrainingConfigValidation:
     """训练配置验证测试"""
 
-    def test_rl_params_auto_generation_ppo(self):
+    def test_rl_params_auto_generation_ppo(self) -> None:
         """测试PPO算法的RL参数自动生成"""
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.PPO, training_mode=TrainingMode.REINFORCEMENT_LEARNING
@@ -134,7 +136,7 @@ class TestTrainingConfigValidation:
         assert config.rl_params["gamma"] == 0.99
         assert config.rl_params["clip_range"] == 0.2
 
-    def test_sl_params_auto_generation(self):
+    def test_sl_params_auto_generation(self) -> None:
         """测试监督学习参数自动生成"""
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.SUPERVISED, training_mode=TrainingMode.SUPERVISED_LEARNING
@@ -157,7 +159,7 @@ class TestTrainingConfigValidation:
         assert config.sl_params["loss_function"] == "mse"
         assert config.sl_params["early_stopping"] is True
 
-    def test_custom_params_override_defaults(self):
+    def test_custom_params_override_defaults(self) -> None:
         """测试自定义参数覆盖默认值"""
         custom_rl_params = {"n_steps": 1024, "gamma": 0.95, "clip_range": 0.1}
 
@@ -176,7 +178,7 @@ class TestTrainingConfigValidation:
 class TestParameterMigrationInfo:
     """参数迁移信息测试"""
 
-    def test_migration_info_structure(self):
+    def test_migration_info_structure(self) -> None:
         """测试迁移信息结构完整性"""
         migration_info = ParameterMigrationInfo(
             source_format="legacy_dict", target_format="TrainingConfig"
@@ -193,7 +195,7 @@ class TestParameterMigrationInfo:
         assert isinstance(migration_info.migrated_at, datetime)
         assert migration_info.migrated_by == "parameter_converter"
 
-    def test_migration_info_field_tracking(self):
+    def test_migration_info_field_tracking(self) -> None:
         """测试迁移信息字段跟踪"""
         migration_info = ParameterMigrationInfo(
             source_format="legacy_dict",
@@ -216,7 +218,7 @@ class TestParameterMigrationInfo:
 class TestContractCompatibility:
     """契约兼容性测试"""
 
-    def test_training_config_extra_fields_allowed(self):
+    def test_training_config_extra_fields_allowed(self) -> None:
         """测试TrainingConfig允许额外字段"""
         config_data = {
             "algorithm": "ppo",
@@ -233,12 +235,12 @@ class TestContractCompatibility:
         assert hasattr(config, "another_custom")
         assert config.another_custom == 42
 
-    def test_training_result_arbitrary_types(self):
+    def test_training_result_arbitrary_types(self) -> None:
         """测试TrainingResult支持任意类型的model字段"""
 
         # 模拟不同类型的模型对象
         class MockModel:
-            def __init__(self, name):
+            def __init__(self, name: str) -> None:
                 self.name = name
 
         mock_model = MockModel("test_model")
@@ -250,7 +252,7 @@ class TestContractCompatibility:
         assert result.model.name == "test_model"
         assert result.success is True
 
-    def test_evaluation_metrics_extra_fields(self):
+    def test_evaluation_metrics_extra_fields(self) -> None:
         """测试EvaluationMetrics允许额外指标"""
         metrics_data = {
             "accuracy": 0.95,
@@ -272,7 +274,7 @@ class TestContractCompatibility:
 class TestContractIntegration:
     """契约集成测试"""
 
-    def test_complete_training_workflow_contracts(self):
+    def test_complete_training_workflow_contracts(self) -> None:
         """测试完整训练工作流的契约使用"""
         # 1. 创建训练配置
         config = TrainingConfig(
@@ -314,7 +316,7 @@ class TestContractIntegration:
         assert result.trace_id is not None
         assert evaluation.evaluated_at is not None
 
-    def test_contract_serialization_compatibility(self):
+    def test_contract_serialization_compatibility(self) -> None:
         """测试契约序列化兼容性"""
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.PPO,

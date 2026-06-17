@@ -31,12 +31,20 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 from zinfra.logging import get_logger
+from zservices.trading.team_gate_long_window_compare_summary_helpers import (
+    UpdateSchedule,
+    build_full_research_summary,
+    compare_usage_contract,
+    extract_paper_replay_summary,
+    make_update_indices,
+    utc_now_iso,
+)
 
 logger = get_logger(__name__)
 
@@ -48,22 +56,6 @@ RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
-
-
-def _compare_usage_contract(*, compare_name: str) -> dict[str, Any]:
-    return {
-        "result_usage_scope": "historical_attribution_only",
-        "current_promote_guidance": "not_valid_for_current_promote_without_formal_current_pair",
-        "usage_note": (
-            f"{compare_name} 默认只回答历史归因/反事实对照，不直接构成当前生产更优证据；"
-            "若后续要用于当前实施判断，必须附 formal-current 或 current-aligned replay 结果。"
-        ),
-        "facts_only": True,
-    }
-
-
-def _utc_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -91,7 +83,7 @@ def _write_stage_progress(
     payload: dict[str, Any] = {
         "stage": str(stage),
         "result": dict(result or {}),
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
     }
     if stage_input_fingerprint:
         payload["stage_input_fingerprint"] = str(stage_input_fingerprint)
@@ -440,13 +432,13 @@ def _replay_stock_selection_history_for_days(
 ) -> dict[str, Any]:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
-    trace_id = f"team_gate_apply_18m:{_utc_now_iso()}"
+    trace_id = f"team_gate_apply_18m:{utc_now_iso()}"
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
     runner_ctx = _build_selection_runner_context(trace_id=trace_id)
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     res: dict[str, Any] = {
         "success": True,
-        "generated_at": datetime.now().isoformat(),
+        "generated_at": utc_now_iso(),
         "trace_id": str(trace_id),
         "trading_days": {"count": int(len(trading_days))},
         "trader_types": list(trader_types),
@@ -548,7 +540,7 @@ def _replay_stock_selection_history_for_days(
         if by_trader_sl:
             payload: dict[str, Any] = {
                 "as_of_date": str(day),
-                "generated_at": datetime.now().isoformat(),
+                "generated_at": utc_now_iso(),
                 "trace_id": str(trace_id),
                 "snapshot_schema_version": "v2",
                 "stock_selector_version_id": selector_version_id,
@@ -814,7 +806,7 @@ def _generate_per_trader_plans(
     )
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 
-    started = _utc_now_iso()
+    started = utc_now_iso()
     counts: dict[str, Any] = {"days": 0, "written": 0, "skipped": 0, "errors": 0, "written_by_trader": {}}
     errors: list[dict[str, Any]] = []
 
@@ -886,7 +878,7 @@ def _generate_per_trader_plans(
                 },
             )
 
-    out = {"started_at": started, "finished_at": _utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
+    out = {"started_at": started, "finished_at": utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
     _write_stage_progress(
         progress_path,
         stage="generate_per_trader_plans",
@@ -1152,7 +1144,7 @@ def _write_loop_progress(
 ) -> None:
     payload = {
         "stage": str(stage),
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
         "result": {
             "profile": profile.profile_name,
             "acceptance_profile": profile.acceptance_profile,
@@ -1297,7 +1289,7 @@ def _build_summary_only_report(
         summary_status = "partial"
     summary = {
         "status": summary_status if summary_status == "ok" else "partial",
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
         "started_at": (existing_final or {}).get("started_at") if isinstance(existing_final, dict) else None,
         "window_start": (existing_final or {}).get("window_start") if isinstance(existing_final, dict) else None,
         "window_end": (existing_final or {}).get("window_end") if isinstance(existing_final, dict) else None,
@@ -1518,8 +1510,8 @@ def _build_decision_fast_report(
     )
     summary = {
         "status": "decision_fast",
-        "generated_at": _utc_now_iso(),
-        "started_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
+        "started_at": utc_now_iso(),
         "window_start": None,
         "window_end": offline_verify.get("window_end") if isinstance(offline_verify, dict) else None,
         "inputs": dict(inputs_payload),
@@ -1981,7 +1973,7 @@ def _build_insufficient_trade_evidence_summary(
     summary = {
         "status": "insufficient_trade_evidence",
         "reason": "default_plans_have_no_signals_or_orders",
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
         "started_at": started,
         "window_start": str(trading_days[0]) if trading_days else None,
         "window_end": str(trading_days[-1]) if trading_days else None,
@@ -2058,7 +2050,7 @@ def _build_invalid_policy_evidence_summary(
     summary = {
         "status": "invalid_policy_evidence",
         "reason": reason,
-        "generated_at": _utc_now_iso(),
+        "generated_at": utc_now_iso(),
         "started_at": started,
         "window_start": str(trading_days[0]) if trading_days else None,
         "window_end": str(trading_days[-1]) if trading_days else None,
@@ -2135,7 +2127,7 @@ def generate_team_gate_long_window_compare_report(
     sandbox_validation = _validate_team_gate_long_window_sandbox_root(sandbox_root)
     if sandbox_validation.get("ok") is not True:
         return {
-            "generated_at": _utc_now_iso(),
+            "generated_at": utc_now_iso(),
             "facts_only": True,
             "status": "error",
             "reason": sandbox_validation.get("reason"),
@@ -2249,7 +2241,7 @@ def generate_team_gate_long_window_compare_report(
     horizons = [5, 20, 60]
     horizon_days = int(min(max(len(trading_days), 1), 260))
 
-    started = _utc_now_iso()
+    started = utc_now_iso()
     run_started_monotonic = time.perf_counter()
     stage_timings: dict[str, float] = {}
     stage_started_monotonic = time.perf_counter()
@@ -2413,7 +2405,7 @@ def generate_team_gate_long_window_compare_report(
             mode="summary_only",
         )
 
-    idxs = sorted(_make_update_indices(n_days=len(trading_days), sched=UpdateSchedule(update_every_trading_days=int(update_every_trading_days), warmup_trading_days=int(warmup_trading_days))))
+    idxs = sorted(make_update_indices(n_days=len(trading_days), sched=UpdateSchedule(update_every_trading_days=int(update_every_trading_days), warmup_trading_days=int(warmup_trading_days))))
     if not idxs:
         idxs = [max(0, len(trading_days) - 1)]
     if not full_research_profile.multi_window_compare:
@@ -2684,92 +2676,41 @@ def generate_team_gate_long_window_compare_report(
         )
         stage_timings["paper_trading_replay_apply_seconds"] = round(time.perf_counter() - stage_started_monotonic, 6)
 
-    def _extract_metric(report: dict[str, Any], *path_keys: str, default: float | None = None) -> float | None:
-        cur: Any = report
-        for k in path_keys:
-            if not isinstance(cur, dict):
-                return default
-            cur = cur.get(k)
-        try:
-            return float(cur)
-        except (TypeError, ValueError):
-            return default
-
-    def _extract_paper_replay_summary(report: dict[str, Any]) -> dict[str, Any]:
-        total_return = _extract_metric(report, "result", "metrics_basic", "total_return")
-        return {
-            "status": str(report.get("status") or ""),
-            "reason": report.get("reason") if isinstance(report, dict) else None,
-            "final_value": _extract_metric(report, "result", "metrics_basic", "final_value"),
-            "total_return": total_return,
-            "net_total_return_after_cost": total_return,
-            "sharpe_ratio": _extract_metric(report, "result", "metrics_basic", "sharpe_ratio"),
-            "max_drawdown": _extract_metric(report, "result", "metrics_basic", "max_drawdown"),
-            "trade_count": _extract_metric(report, "result", "metrics_basic", "trade_count"),
-            "turnover": _extract_metric(report, "result", "execution_diagnostics", "cost", "turnover"),
-            "fees_total": _extract_metric(report, "result", "execution_diagnostics", "cost", "fees_total"),
-            "slippage_cost_abs": _extract_metric(
-                report,
-                "result",
-                "execution_diagnostics",
-                "cost",
-                "slippage_cost_abs",
-            ),
-            "avg_invested_ratio": _extract_metric(
-                report,
-                "result",
-                "execution_diagnostics",
-                "cash_utilization",
-                "avg_invested_ratio",
-            ),
-            "avg_sum_target_position": _extract_metric(
-                report,
-                "result",
-                "execution_diagnostics",
-                "signals_window",
-                "avg_sum_target_position",
-            ),
-        }
-
-    off_summary = _extract_paper_replay_summary(rep_off)
-    apply_summary = _extract_paper_replay_summary(rep_apply)
-
-    summary = {
-        "status": "ok",
-        "generated_at": _utc_now_iso(),
-        "started_at": started,
-        "window_start": str(trading_days[0]),
-        "window_end": str(trading_days[-1]),
-        "inputs": dict(inputs_payload),
-        "artifacts": {
+    off_summary = extract_paper_replay_summary(rep_off)
+    apply_summary = extract_paper_replay_summary(rep_apply)
+    summary = build_full_research_summary(
+        generated_at=utc_now_iso(),
+        started_at=started,
+        window_start=str(trading_days[0]),
+        window_end=str(trading_days[-1]),
+        inputs_payload=dict(inputs_payload),
+        artifacts={
             "final_summary_path": str(final_summary_path).replace("\\", "/"),
             "paper_off_path": str(out_off).replace("\\", "/"),
             "paper_apply_path": str(out_apply).replace("\\", "/"),
             "offline_eval_last_path": str(last_offline_last).replace("\\", "/") if last_offline_last else None,
             "policy_last_path": str(last_policy_last).replace("\\", "/") if last_policy_last else None,
         },
-        "results": {
-            "execution_profile": {
-                "profile_name": full_research_profile.profile_name,
-                "compare_required": bool(full_research_profile.compare_required),
-                "multi_window_compare": bool(full_research_profile.multi_window_compare),
-                "paper_off_required": bool(full_research_profile.paper_off_required),
-                "forced_trader_types": list(full_research_profile.force_trader_types),
-                "headline": full_research_profile.headline,
-                "note": full_research_profile.note,
-            },
-            "acceptance_focus": _build_acceptance_focus(full_research_profile),
-            "off": dict(off_summary),
-            "apply": dict(apply_summary),
-            "execution_diagnostics": {
-                "stage_timings": dict(stage_timings),
-                "policy_viability": dict(policy_viability_last or {}),
-                "invalid_policy_windows": list(invalid_policy_windows),
-                "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
-                "facts_only": True,
-            },
+        execution_profile={
+            "profile_name": full_research_profile.profile_name,
+            "compare_required": bool(full_research_profile.compare_required),
+            "multi_window_compare": bool(full_research_profile.multi_window_compare),
+            "paper_off_required": bool(full_research_profile.paper_off_required),
+            "forced_trader_types": list(full_research_profile.force_trader_types),
+            "headline": full_research_profile.headline,
+            "note": full_research_profile.note,
         },
-        "progress": {
+        acceptance_focus=_build_acceptance_focus(full_research_profile),
+        off_summary=off_summary,
+        apply_summary=apply_summary,
+        execution_diagnostics={
+            "stage_timings": dict(stage_timings),
+            "policy_viability": dict(policy_viability_last or {}),
+            "invalid_policy_windows": list(invalid_policy_windows),
+            "total_elapsed_seconds": round(time.perf_counter() - run_started_monotonic, 6),
+            "facts_only": True,
+        },
+        progress={
             "replay_stock_selection_history": dict(replay_res or {}),
             "generate_per_trader_plans": dict(trader_plan_res or {}),
             "generate_default_plans_off_runs": list(off_runs),
@@ -2782,54 +2723,10 @@ def generate_team_gate_long_window_compare_report(
             "invalid_policy_windows": list(invalid_policy_windows),
             "facts_only": True,
         },
-        "usage_contract": _compare_usage_contract(compare_name="team_gate_long_window_compare"),
-        "facts_only": True,
-    }
-    if full_research_profile.compare_required:
-        summary["results"]["diff"] = {
-            "compare_mode": "off_apply_compare",
-            "final_value_delta": float((summary["results"]["apply"]["final_value"] or 0.0) - (summary["results"]["off"]["final_value"] or 0.0)),
-            "total_return_delta": float((summary["results"]["apply"]["total_return"] or 0.0) - (summary["results"]["off"]["total_return"] or 0.0)),
-            "net_total_return_after_cost_delta": float(
-                (summary["results"]["apply"]["net_total_return_after_cost"] or 0.0)
-                - (summary["results"]["off"]["net_total_return_after_cost"] or 0.0)
-            ),
-            "sharpe_ratio_delta": float((summary["results"]["apply"]["sharpe_ratio"] or 0.0) - (summary["results"]["off"]["sharpe_ratio"] or 0.0)),
-            "max_drawdown_delta": float((summary["results"]["apply"]["max_drawdown"] or 0.0) - (summary["results"]["off"]["max_drawdown"] or 0.0)),
-            "trade_count_delta": float((summary["results"]["apply"]["trade_count"] or 0.0) - (summary["results"]["off"]["trade_count"] or 0.0)),
-            "turnover_delta": float((summary["results"]["apply"]["turnover"] or 0.0) - (summary["results"]["off"]["turnover"] or 0.0)),
-            "fees_total_delta": float((summary["results"]["apply"]["fees_total"] or 0.0) - (summary["results"]["off"]["fees_total"] or 0.0)),
-            "slippage_cost_abs_delta": float(
-                (summary["results"]["apply"]["slippage_cost_abs"] or 0.0)
-                - (summary["results"]["off"]["slippage_cost_abs"] or 0.0)
-            ),
-            "avg_invested_ratio_delta": float(
-                (summary["results"]["apply"]["avg_invested_ratio"] or 0.0)
-                - (summary["results"]["off"]["avg_invested_ratio"] or 0.0)
-            ),
-            "avg_sum_target_position_delta": float(
-                (summary["results"]["apply"]["avg_sum_target_position"] or 0.0)
-                - (summary["results"]["off"]["avg_sum_target_position"] or 0.0)
-            ),
-        }
-        summary["results"]["order_sensitivity"] = dict(order_sensitivity)
-    else:
-        summary["results"]["diff"] = {
-            "compare_mode": "apply_only",
-            "status": "not_requested_for_current_research_profile",
-            "final_value_delta": None,
-            "total_return_delta": None,
-            "net_total_return_after_cost_delta": None,
-            "sharpe_ratio_delta": None,
-            "max_drawdown_delta": None,
-            "trade_count_delta": None,
-            "turnover_delta": None,
-            "fees_total_delta": None,
-            "slippage_cost_abs_delta": None,
-            "avg_invested_ratio_delta": None,
-            "avg_sum_target_position_delta": None,
-        }
-        summary["results"]["order_sensitivity"] = dict(order_sensitivity)
+        usage_contract=compare_usage_contract(compare_name="team_gate_long_window_compare"),
+        compare_required=bool(full_research_profile.compare_required),
+        order_sensitivity=dict(order_sensitivity),
+    )
     compare_readout = _build_full_research_compare_readout(
         results=summary["results"],
         compare_required=bool(full_research_profile.compare_required),
@@ -2841,24 +2738,6 @@ def generate_team_gate_long_window_compare_report(
     summary["results"]["compare_scorecard"] = compare_readout.get("compare_scorecard")
     _safe_write_json(final_summary_path, summary)
     return summary
-
-
-@dataclass(frozen=True)
-class UpdateSchedule:
-    update_every_trading_days: int
-    warmup_trading_days: int
-
-
-def _make_update_indices(*, n_days: int, sched: UpdateSchedule) -> set[int]:
-    out: set[int] = set()
-    step = max(1, int(sched.update_every_trading_days))
-    warm = max(0, int(sched.warmup_trading_days))
-    # update at warm, warm+step, ... ; each update uses evidence up to day-1 (no lookahead)
-    i = warm
-    while i < int(n_days):
-        out.add(int(i))
-        i += step
-    return out
 
 
 def _generate_offline_eval_and_policy(
@@ -2969,7 +2848,7 @@ def _generate_default_plans_for_days(
         generate_trading_plan_for_date,
     )
 
-    started = _utc_now_iso()
+    started = utc_now_iso()
     counts = {"days": 0, "written": 0, "skipped": 0, "errors": 0}
     errors: list[dict[str, Any]] = []
 
@@ -3036,8 +2915,8 @@ def _generate_default_plans_for_days(
             counts["errors"] = int(counts["errors"]) + 1
             errors.append({"as_of_date": d, "error": f"exception:{exc!s}"})
 
-    out = {"started_at": started, "finished_at": _utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
-    _safe_write_json(progress_path, {"stage": f"generate_default_plans:{mode}", "result": out, "generated_at": _utc_now_iso()})
+    out = {"started_at": started, "finished_at": utc_now_iso(), "counts": counts, "errors_tail": errors[-50:], "facts_only": True}
+    _safe_write_json(progress_path, {"stage": f"generate_default_plans:{mode}", "result": out, "generated_at": utc_now_iso()})
     return out
 
 

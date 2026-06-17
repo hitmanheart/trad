@@ -3,8 +3,11 @@
 测试策略接口、基础策略类和策略管理器的核心功能
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 from typing import Any
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -17,7 +20,7 @@ from strategies.strategy_registry import StrategyRegistry
 class TestBaseTrader:
     """测试BaseTrader基础策略类"""
 
-    def test_base_trader_initialization(self):
+    def test_base_trader_initialization(self) -> None:
         """测试基础策略初始化"""
         config = {"name": "test_strategy", "version": "1.0.0", "parameters": {"param1": 0.5}}
 
@@ -49,7 +52,7 @@ class TestBaseTrader:
         assert trader.version == "1.0.0"
         assert trader.parameters["param1"] == 0.5
 
-    def test_base_trader_abstract_methods(self):
+    def test_base_trader_abstract_methods(self) -> None:
         """测试抽象方法必须实现"""
         config = {"name": "test"}
 
@@ -57,7 +60,7 @@ class TestBaseTrader:
             # 直接实例化抽象类应该失败
             BaseTrader(config)
 
-    def test_trader_predict_interface(self):
+    def test_trader_predict_interface(self) -> None:
         """测试predict方法接口"""
         config = {"name": "test_trader"}
 
@@ -65,18 +68,22 @@ class TestBaseTrader:
             def predict(self, data: pd.DataFrame) -> dict[str, float]:
                 return {"AAPL": 0.3, "MSFT": -0.2}
 
-            def _core_decision_logic(self, data: pd.DataFrame, portfolio: dict) -> dict:
+            def _core_decision_logic(
+                self,
+                data: pd.DataFrame,
+                portfolio: dict[str, object],
+            ) -> dict[str, object]:
                 return {"action": "hold"}
 
-            def _pre_decision_hooks(self, data):
+            def _pre_decision_hooks(self, data: object) -> None:
                 """测试用的前置钩子实现"""
                 pass
 
-            def _post_decision_hooks(self, data, decision):
+            def _post_decision_hooks(self, data: object, decision: dict[str, object]) -> None:
                 """测试用的后置钩子实现"""
                 pass
 
-            def _update_state(self, trade_decision):
+            def _update_state(self, trade_decision: dict[str, object]) -> None:
                 """测试用的状态更新实现"""
                 pass
 
@@ -98,11 +105,11 @@ class TestStrategyRegistry:
     """测试策略注册表功能"""
 
     @pytest.fixture
-    def registry(self, tmp_path):
+    def registry(self, tmp_path: Path) -> StrategyRegistry:
         """创建策略注册表实例"""
         return StrategyRegistry(str(tmp_path / "strategy_registry.json"))
 
-    def test_strategy_registration(self, registry):
+    def test_strategy_registration(self, registry: StrategyRegistry) -> None:
         """测试策略注册功能"""
         from datetime import datetime
 
@@ -130,7 +137,7 @@ class TestStrategyRegistry:
         assert retrieved_strategy is not None
         assert retrieved_strategy.name == "Test Strategy"
 
-    def test_strategy_retrieval_by_environment(self, registry):
+    def test_strategy_retrieval_by_environment(self, registry: StrategyRegistry) -> None:
         """测试按环境获取策略"""
         from datetime import datetime
 
@@ -162,7 +169,7 @@ class TestStrategyRegistry:
             strategy = registry.get_strategy(strategy_id)
             assert strategy is not None
 
-    def test_strategy_status_management(self, registry):
+    def test_strategy_status_management(self, registry: StrategyRegistry) -> None:
         """测试策略状态管理"""
         from datetime import datetime
 
@@ -198,7 +205,7 @@ class TestStrategyRegistry:
 class TestStrategyPerformanceMetrics:
     """测试策略性能指标计算"""
 
-    def test_sharpe_ratio_calculation(self):
+    def test_sharpe_ratio_calculation(self) -> None:
         """测试夏普比率计算"""
         # 创建模拟收益率数据
         returns = pd.Series([0.01, 0.02, -0.01, 0.03, -0.005, 0.015])
@@ -209,7 +216,7 @@ class TestStrategyPerformanceMetrics:
         assert isinstance(sharpe_ratio, float)
         assert not pd.isna(sharpe_ratio)
 
-    def test_max_drawdown_calculation(self):
+    def test_max_drawdown_calculation(self) -> None:
         """测试最大回撤计算"""
         # 创建模拟净值曲线
         nav_curve = pd.Series([1.0, 1.1, 1.05, 1.2, 0.9, 1.15, 1.3])
@@ -221,7 +228,7 @@ class TestStrategyPerformanceMetrics:
         assert max_drawdown <= 0  # 回撤应为负值或零
         assert max_drawdown >= -1  # 回撤不应超过100%
 
-    def test_win_rate_calculation(self):
+    def test_win_rate_calculation(self) -> None:
         """测试胜率计算"""
         # 创建模拟交易结果
         trade_returns = pd.Series([0.02, -0.01, 0.03, -0.005, 0.01, -0.02])
@@ -253,7 +260,7 @@ class TestStrategyPerformanceMetrics:
 class TestStrategyDataFlow:
     """测试策略数据流处理"""
 
-    def test_data_preprocessing(self):
+    def test_data_preprocessing(self) -> None:
         """测试数据预处理"""
         # 创建原始市场数据
         raw_data = pd.DataFrame(
@@ -277,7 +284,7 @@ class TestStrategyDataFlow:
         assert len(processed_data) == len(raw_data)
         assert not processed_data["returns"].isna().all()
 
-    def test_feature_engineering(self):
+    def test_feature_engineering(self) -> None:
         """测试特征工程"""
         # 创建基础数据
         base_data = pd.DataFrame(

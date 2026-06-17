@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from typing import Any
 
 from config.config_validator import ConfigValidator
 from zinfra.logging.log_config import get_logger
@@ -11,13 +12,13 @@ class BacktestConfigLoader:
     validating backtest configurations.
     """
 
-    def __init__(self, config_dir=None):
+    def __init__(self, config_dir: str | None = None) -> None:
         self.logger = get_logger("backtest_config_loader")
         self.config_dir = config_dir or os.path.dirname(__file__)
         self.config_validator = ConfigValidator()
         self.default_config_path = os.path.join(self.config_dir, "backtest_config_template.json")
 
-    def load_config(self, config_path: str | None = None):
+    def load_config(self, config_path: str | None = None) -> dict[str, Any] | None:
         """Load backtest configuration.
 
         Args:
@@ -59,7 +60,7 @@ class BacktestConfigLoader:
 
         return config
 
-    def _validate_config(self, config):
+    def _validate_config(self, config: object) -> bool:
         """Validate configuration.
 
         Args:
@@ -113,7 +114,7 @@ class BacktestConfigLoader:
         # Use config validator for more detailed validation
         return self.config_validator.validate_backtest_config(config)
 
-    def save_config(self, config, output_path):
+    def save_config(self, config: dict[str, Any], output_path: str) -> bool:
         """Save configuration.
 
         Args:
@@ -133,7 +134,11 @@ class BacktestConfigLoader:
             self.logger.error("Failed to save configuration: %s", e)
             return False
 
-    def create_custom_config(self, base_config_path=None, **kwargs):
+    def create_custom_config(
+        self,
+        base_config_path: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any] | None:
         """Create custom configuration.
 
         Args:
@@ -154,7 +159,7 @@ class BacktestConfigLoader:
 
         return base_config
 
-    def _update_config(self, config, updates):
+    def _update_config(self, config: dict[str, Any], updates: dict[str, Any]) -> None:
         """Update configuration.
 
         Args:

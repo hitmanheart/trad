@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
@@ -364,6 +364,13 @@ class TradingPolicyParams:
     risk_level: str
     policy_version: str
     schema_version: int = 1
+
+
+class TradingPolicyExecutionConfig(Protocol):
+    max_position_size: float
+    target_gross_exposure: float
+
+
 def _build_market_fact_shadow_advice(
     *,
     market_regime_evidence: dict[str, Any] | None,
@@ -1226,7 +1233,7 @@ def _compute_trend_evidence(
 def apply_trading_policy(
     *,
     as_of_date: str,
-    cfg: Any,
+    cfg: TradingPolicyExecutionConfig,
     signals: dict[str, dict[str, Any]],
     market_env_evidence: dict[str, Any] | None,
     market_regime_evidence: dict[str, Any] | None = None,

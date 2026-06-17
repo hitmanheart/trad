@@ -2,6 +2,9 @@
 测试重构后的技术指标服务注册和配置管理的契约一致性
 """
 
+from __future__ import annotations
+
+from typing import Any
 from unittest.mock import Mock, patch
 
 from zinfra.di.service_bootstrap import ServiceBootstrap
@@ -10,7 +13,7 @@ from zinfra.di.service_bootstrap import ServiceBootstrap
 class TestIndicatorServiceContract:
     """测试技术指标服务的契约"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """设置测试环境"""
         self.container = Mock()
         # 添加register方法到mock容器
@@ -18,7 +21,7 @@ class TestIndicatorServiceContract:
         self.container.get = Mock()
         self.bootstrap = ServiceBootstrap(self.container)
 
-    def test_indicator_calculator_registration_contract(self):
+    def test_indicator_calculator_registration_contract(self) -> None:
         """测试技术指标计算器注册契约"""
         # 模拟配置管理器
         mock_config_manager = Mock()
@@ -27,7 +30,7 @@ class TestIndicatorServiceContract:
         # 模拟缓存管理器
         mock_cache_manager = Mock()
 
-        def mock_container_get(service_name):
+        def mock_container_get(service_name: object) -> object:
             if service_name == "IConfigManager":
                 return mock_config_manager
             if service_name == "ICacheManager":
@@ -47,7 +50,7 @@ class TestIndicatorServiceContract:
             mock_indicators_module.TechnicalIndicatorCalculator = mock_tech_calc
             mock_indicators_module.CachedIndicatorCalculator = mock_cached_calc
 
-            def mock_import_side_effect(module_name):
+            def mock_import_side_effect(module_name: str) -> Any:
                 if module_name == "zcore.indicators":
                     return mock_indicators_module
                 raise ImportError(f"No module named '{module_name}'")
@@ -67,7 +70,7 @@ class TestIndicatorServiceContract:
             service_keys = [call[0][0] for call in register_calls]
             assert IIndicatorCalculator in service_keys
 
-    def test_indicator_calculator_factory_contract(self):
+    def test_indicator_calculator_factory_contract(self) -> None:
         """测试技术指标计算器工厂契约 - 修复：验证占位符注册"""
         # 执行迁移服务注册（技术指标在这里注册）
         self.bootstrap._register_migrated_services()
@@ -91,7 +94,7 @@ class TestIndicatorServiceContract:
         # 验证返回了占位符实现（None），符合当前架构设计
         assert result is None, "当前架构设计中，ServiceBootstrap只注册占位符实现"
 
-    def test_indicator_calculator_fallback_contract(self):
+    def test_indicator_calculator_fallback_contract(self) -> None:
         """测试技术指标计算器降级契约 - 修复：验证占位符注册"""
         # 执行迁移服务注册（技术指标在这里注册）
         self.bootstrap._register_migrated_services()
@@ -115,7 +118,7 @@ class TestIndicatorServiceContract:
         # 验证返回了占位符实现（None），符合当前架构设计
         assert result is None, "当前架构设计中，ServiceBootstrap只注册占位符实现"
 
-    def test_indicator_calculator_import_error_contract(self):
+    def test_indicator_calculator_import_error_contract(self) -> None:
         """测试技术指标计算器导入错误契约"""
         with patch("importlib.import_module") as mock_import:
             # 模拟导入失败
@@ -147,7 +150,7 @@ class TestIndicatorServiceContract:
 class TestAppConfigContract:
     """测试 AppConfig 的最小契约（canonical: zinfra.app_config）。"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """测试前设置"""
         # 重置所有单例和工厂状态
         from ..base.test_mixins import TestSetupMixin
@@ -160,7 +163,7 @@ class TestAppConfigContract:
         self.container.register = Mock()
         self.container.get = Mock()
 
-    def test_application_config_backward_compatibility(self):
+    def test_application_config_backward_compatibility(self) -> None:
         """测试 AppConfig 可导入/可实例化，且具备 DI 相关最小能力。"""
         from zinfra.app_config import AppConfig
 
@@ -179,7 +182,7 @@ class TestAppConfigContract:
         container = config.get_container()
         assert container is not None
 
-    def test_register_indicator_calculators_migration_contract(self):
+    def test_register_indicator_calculators_migration_contract(self) -> None:
         """测试技术指标计算器注册迁移契约"""
         from zinfra.app_config import AppConfig
 

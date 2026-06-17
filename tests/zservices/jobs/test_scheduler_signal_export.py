@@ -263,10 +263,10 @@ def test_signal_generation_fails_fast_when_plan_missing(tmp_path: Path) -> None:
 
     ok = scheduler._execute_signal_generation(task, trace_id="t1")
     assert ok is False
-    assert task.error_message == "missing_trading_plan_default"
+    assert task.error_message == "missing_formal_team_plan"
     meta = task.metadata.get("signal_generation") or {}
     assert meta.get("generated") is False
-    assert meta.get("reason") == "missing_trading_plan_default"
+    assert meta.get("reason") == "missing_formal_team_plan"
 
 
 def test_signal_generation_reads_formal_active_default_after_t_track_adjustment(tmp_path: Path) -> None:

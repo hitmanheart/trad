@@ -17,7 +17,7 @@ app = FastAPI(
 
 
 @app.exception_handler(Exception)
-async def global_exception_handler(request: Request, exc: Exception):
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """全局异常处理"""
     logger.error("FastAPI unhandled exception path=%s error=%s", request.url.path, exc, exc_info=True)
     return JSONResponse(
@@ -27,12 +27,12 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 @app.get("/")
-def read_root():
+def read_root() -> dict[str, str]:
     return {"message": "Welcome to the Trading System API"}
 
 
 @app.get("/health")
-def health_check():
+def health_check() -> dict[str, str]:
     """简单健康检查端点，用于容器健康检测。
 
     返回HTTP 200以及基本信息，避免因后端依赖不可用导致容器标记为不健康。

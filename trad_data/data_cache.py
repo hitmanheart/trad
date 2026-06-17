@@ -111,7 +111,7 @@ class DataCache:
 
     # 历史兼容：旧 kv_cache/Redis 层已退役。
     @property
-    def kv_cache(self):
+    def kv_cache(self) -> None:
         return None
 
     # 业务接口：保存数据质量报告（尽力而为，不抛异常）

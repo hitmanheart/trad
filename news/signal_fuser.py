@@ -29,16 +29,16 @@ class SignalFuser:
         """
         self.config = self._load_config(config_path)
         self.audit_logs: list[dict[str, Any]] = []
-        self.data_cache = None
+        self.data_cache: object | None = None
         self.market_state_provider: MarketStateProvider | None = None
 
-    def set_data_cache(self, data_cache):
+    def set_data_cache(self, data_cache: object) -> None:
         """设置数据缓存实例
         :param data_cache: 数据缓存实例
         """
         self.data_cache = data_cache
 
-    def set_market_state_provider(self, market_state_provider: MarketStateProvider):
+    def set_market_state_provider(self, market_state_provider: MarketStateProvider) -> None:
         """设置市场状态提供器
         :param market_state_provider: 市场状态提供器实例
         """
@@ -129,7 +129,7 @@ class SignalFuser:
 
         return None
 
-    def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]):
+    def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]) -> None:
         """将融合信号保存到缓存
         :param target_date: 目标日期
         :param result: 融合结果
@@ -221,7 +221,7 @@ class SignalFuser:
         """获取审计日志"""
         return self.audit_logs.copy()
 
-    def clear_audit_logs(self):
+    def clear_audit_logs(self) -> None:
         """清空审计日志"""
         self.audit_logs.clear()
 

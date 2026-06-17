@@ -25,20 +25,20 @@ class DataQualityReport:
         self.config = config or {}
         self.enabled = self.config.get("enabled", False)
 
-    def record_initial_state(self, df: pd.DataFrame):
+    def record_initial_state(self, df: pd.DataFrame) -> None:
         if not self.enabled:
             return
         self.report["summary"]["initial_rows"] = len(df)
         self.report["summary"]["initial_cols"] = len(df.columns)
         self.report["details"]["initial_columns"] = list(df.columns)
 
-    def record_duplicates(self, before_count: int, after_count: int):
+    def record_duplicates(self, before_count: int, after_count: int) -> None:
         if not self.enabled:
             return
         removed_count = int(before_count - after_count)
         self.report["summary"]["duplicates_removed"] = removed_count
 
-    def record_missing_values(self, missing_info: dict[str, int]):
+    def record_missing_values(self, missing_info: dict[str, int]) -> None:
         if not self.enabled:
             return
         self.report["details"]["missing_values"] = {
@@ -47,7 +47,7 @@ class DataQualityReport:
         total_missing = int(sum(self.report["details"]["missing_values"].values()))
         self.report["summary"]["total_missing_values"] = total_missing
 
-    def record_outliers(self, outlier_info: dict[str, list[int]]):
+    def record_outliers(self, outlier_info: dict[str, list[int]]) -> None:
         if not self.enabled:
             return
         # 仅记录数量，避免体量过大
@@ -57,7 +57,7 @@ class DataQualityReport:
         total_outliers = int(sum(self.report["details"]["outliers_detected"].values()))
         self.report["summary"]["total_outliers_detected"] = total_outliers
 
-    def record_final_state(self, df: pd.DataFrame):
+    def record_final_state(self, df: pd.DataFrame) -> None:
         if not self.enabled:
             return
         self.report["summary"]["final_rows"] = len(df)
@@ -81,7 +81,7 @@ class DataQualityReport:
             summary["total_outlier_ratio"] = 0.0
         return summary
 
-    def save(self):
+    def save(self) -> None:
         if not self.enabled:
             return
         report_path = self.config.get("path", "reports/data_quality")

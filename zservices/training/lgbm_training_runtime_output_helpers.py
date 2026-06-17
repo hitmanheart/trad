@@ -1,0 +1,346 @@
+"""
+文件路径：zservices/training/lgbm_training_runtime_output_helpers.py
+文件名：lgbm_training_runtime_output_helpers.py
+文件职责：承接 lgbm_training_runtime 中训练产物摘要、quality artifact 汇总与 manifest/result 写盘逻辑。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+def _write_json_payload(*, path: Path, payload: dict[str, Any], trailing_newline: bool = True) -> str:
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if trailing_newline:
+        text += "\n"
+    path.write_text(text, encoding="utf-8")
+    return str(path.as_posix())
+
+
+def finalize_ssot_ranker_training_outputs(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    job_id: str,
+    design_version: str,
+    feature_set_version: str,
+    feature_contract_source: str,
+    label_family_version: str,
+    resolved_training_profile_id: str,
+    training_profile_source: str,
+    style_fit_shadow_label_version: str,
+    style_fit_shadow_artifact_path: str,
+    style_fit_shadow_pending_status: str,
+    models: list[dict[str, Any]],
+    trader_types: list[str],
+    feature_cols: list[str],
+    risk_adjusted_label: bool,
+    risk_adjusted_epsilon: float,
+    industry_neutral_label: bool,
+    train_window_months: int,
+    val_window_months: int,
+    test_window_months: int,
+    sample_time_decay_enabled: bool,
+    sample_time_decay_half_life_days: int,
+    sample_time_decay_weight_min: float,
+    sample_time_decay_weight_max: float,
+    market_state_weight_enabled: bool,
+    market_state_weight_profile: str,
+    window_cfg: dict[str, Any],
+    training_parameter_snapshot: dict[str, Any],
+    stock_behavior_preflight: dict[str, Any],
+    ds_by_trader: dict[str, Any],
+    label_distribution_by_trader: dict[str, Any],
+    market_state_slice_diagnostics_by_trader: dict[str, Any],
+    feature_scope_tracking: dict[str, Any],
+    shared_dataset_build_reuse: dict[str, Any],
+    normalized_label_spec_overrides_by_trader: dict[str, Any],
+    quality_inputs_by_trader: dict[str, Any],
+    baseline_quality_by_trader: dict[str, Any],
+    baseline_quality_payload: dict[str, Any] | None,
+    data_quality_alerts: list[dict[str, Any]],
+    build_quality_snapshot_from_ranker_parts: Callable[..., Any],
+    persist_quality_snapshot: Callable[..., dict[str, str]],
+    generate_quality_weekly_rollup: Callable[..., Any],
+    generate_quality_regime_slice: Callable[..., Any],
+    generate_factor_governance: Callable[..., Any],
+    build_trader_quality_manifest_summary: Callable[..., dict[str, Any]],
+    merge_quality_snapshot_by_trader: Callable[..., dict[str, Any]],
+    validate_shared_dataset_stats_integrity: Callable[..., dict[str, Any] | None],
+    quality_gate_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    quality_artifact_paths: dict[str, str] = {}
+    quality_summary_by_trader: dict[str, Any] = {}
+    quality_generation_error = ""
+    frozen_quality_snapshot_path = ""
+    quality_last_path = ""
+    if quality_inputs_by_trader or baseline_quality_by_trader:
+        try:
+            quality_snapshot = (
+                build_quality_snapshot_from_ranker_parts(
+                    quality_run_id=str(job_id),
+                    as_of_date=str(as_of_date),
+                    trader_payloads=quality_inputs_by_trader,
+                    design_version="stock_selection_quality_service_v1",
+                    feature_set_version=str(feature_set_version),
+                    label_family_version=str(label_family_version),
+                    training_profile_id=str(resolved_training_profile_id),
+                    execution_mode="training_runtime",
+                    source="ssot_cross_section_ranker_groups",
+                    include_splits=("val",),
+                    metadata={
+                        "quality_window_sample_splits": ["val"],
+                        "source_manifest_family": "stock_selection_lgbm_ranker",
+                        "quality_run_scope": "lgbm_validation_snapshot",
+                    },
+                    topk=10,
+                )
+                if quality_inputs_by_trader
+                else {}
+            )
+            if baseline_quality_by_trader:
+                quality_snapshot = merge_quality_snapshot_by_trader(
+                    baseline_quality_payload=baseline_quality_payload,
+                    fresh_quality_snapshot=quality_snapshot,
+                    trader_types=list(trader_types),
+                    job_id=str(job_id),
+                    as_of_date=str(as_of_date),
+                    feature_set_version=str(feature_set_version),
+                    label_family_version=str(label_family_version),
+                    training_profile_id=str(resolved_training_profile_id),
+                )
+            quality_artifact_paths = persist_quality_snapshot(
+                runtime_dir=Path(runtime_dir),
+                snapshot=quality_snapshot,
+            )
+            frozen_quality_snapshot_path = str(
+                quality_artifact_paths.get("history_path") or quality_artifact_paths.get("last_path") or ""
+            )
+            quality_last_path = str(quality_artifact_paths.get("last_path") or "")
+            generate_quality_weekly_rollup(runtime_dir=Path(runtime_dir), write=True)
+            generate_quality_regime_slice(runtime_dir=Path(runtime_dir), write=True)
+            generate_factor_governance(runtime_dir=Path(runtime_dir), write=True)
+            quality_summary_by_trader = {
+                str(trader_key): build_trader_quality_manifest_summary(
+                    quality_snapshot,
+                    trader_type=str(trader_key),
+                    source_path=str(frozen_quality_snapshot_path),
+                )
+                for trader_key in trader_types
+            }
+        except quality_gate_exceptions as exc:
+            quality_generation_error = str(exc)
+            quality_summary_by_trader = {
+                str(trader_key): {"status": "error", "trader_type": str(trader_key), "error": str(exc)}
+                for trader_key in trader_types
+            }
+
+    for model_entry in models:
+        if not isinstance(model_entry, dict):
+            continue
+        trader_key = str(model_entry.get("trader_type") or "")
+        if trader_key and trader_key in quality_summary_by_trader:
+            model_entry["stock_selection_quality_summary"] = dict(quality_summary_by_trader.get(trader_key) or {})
+        if quality_artifact_paths:
+            model_entry["stock_selection_quality_snapshot_path"] = str(quality_last_path or "")
+            model_entry["stock_selection_quality_frozen_snapshot_path"] = str(frozen_quality_snapshot_path or "")
+
+    manifest_feature_col_set = {
+        str(col)
+        for scope in list((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).values())
+        if isinstance(scope, dict)
+        for col in list(scope.get("feature_cols") or [])
+    }
+    manifest_feature_cols = [str(col) for col in list(feature_cols) if str(col) in manifest_feature_col_set]
+    success_feature_cols = [
+        list(model_entry.get("effective_feature_cols") or [])
+        for model_entry in models
+        if isinstance(model_entry, dict) and bool(model_entry.get("success")) and list(model_entry.get("effective_feature_cols") or [])
+    ]
+    if success_feature_cols:
+        first_cols = list(success_feature_cols[0])
+        if all(list(cols) == first_cols for cols in success_feature_cols[1:]):
+            manifest_feature_cols = list(first_cols)
+    manifest_industry_neutral_flags = [
+        bool(m.get("industry_neutral_label"))
+        for m in models
+        if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+    ]
+    manifest_industry_neutral_label = bool(industry_neutral_label)
+    if manifest_industry_neutral_flags and len(set(manifest_industry_neutral_flags)) == 1:
+        manifest_industry_neutral_label = bool(manifest_industry_neutral_flags[0])
+
+    resolved_selector_version_id = f"lgbm_ranker__{as_of_date}__{job_id}"
+    style_fit_shadow_trained_at = datetime.now().isoformat()
+    style_fit_source_mode = "supervised"
+    style_fit_shadow_version_id = f"{style_fit_source_mode}_shadow::{resolved_selector_version_id}"
+    manifest_dir = Path(runtime_dir) / "stock_selection_lgbm_ranker"
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = manifest_dir / f"{as_of_date}_lgbm_ranker_manifest__{job_id}.json"
+    manifest_payload = {
+        "timestamp": datetime.now().isoformat(),
+        "as_of_date": as_of_date,
+        "job_id": job_id,
+        "version_id": str(resolved_selector_version_id),
+        "design_version": design_version,
+        "feature_set_version": feature_set_version,
+        "label_family_version": label_family_version,
+        "training_profile_id": str(resolved_training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "style_fit_source_mode": str(style_fit_source_mode),
+        "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
+        "style_fit_shadow_label_version": str(style_fit_shadow_label_version),
+        "style_fit_shadow_artifact_path": str(style_fit_shadow_artifact_path),
+        "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
+        "style_fit_shadow_status": str(style_fit_shadow_pending_status),
+        "training_parameter_snapshot": dict(training_parameter_snapshot),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
+        "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
+        "feature_cols": list(manifest_feature_cols),
+        "risk_adjusted_label": bool(risk_adjusted_label),
+        "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
+        "industry_neutral_label": bool(manifest_industry_neutral_label),
+        "industry_neutral_label_by_trader": {
+            str(m.get("trader_type") or ""): bool(m.get("industry_neutral_label"))
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
+        "train_window_months": int(train_window_months),
+        "val_window_months": int(val_window_months),
+        "test_window_months": int(test_window_months),
+        "sample_time_decay_enabled": bool(sample_time_decay_enabled),
+        "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+        "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
+        "sample_time_decay_weight_max": float(sample_time_decay_weight_max),
+        "market_state_weight_enabled": bool(market_state_weight_enabled),
+        "market_state_weight_profile": str(market_state_weight_profile or ""),
+        "train_window_bounds": {
+            "train_month_start": int(window_cfg["train_month_start"]),
+            "train_month_end": int(window_cfg["train_month_end"]),
+            "val_month_start": int(window_cfg["val_month_start"]),
+            "val_month_end": int(window_cfg["val_month_end"]),
+            "test_month_start": int(window_cfg["test_month_start"]),
+            "test_month_end": int(window_cfg["test_month_end"]),
+            "start_yyyymmdd": str(window_cfg["start_yyyymmdd"]),
+            "end_yyyymmdd": str(window_cfg["end_yyyymmdd"]),
+        },
+        "stock_behavior_preflight": dict(stock_behavior_preflight),
+        "label_family_by_trader": {
+            str(m.get("trader_type") or ""): str(m.get("label_family") or "")
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
+        "trader_types": list(trader_types),
+        "training_env_ready": True,
+        "training_env_status": "ready",
+        "label_version_by_trader": {
+            str(m.get("trader_type") or ""): str(m.get("label_version") or "")
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
+        "horizon_days_by_trader": {
+            str(m.get("trader_type") or ""): int(m.get("horizon_days"))
+            for m in models
+            if isinstance(m, dict)
+            and str(m.get("trader_type") or "").strip()
+            and m.get("horizon_days") is not None
+        },
+        "models": models,
+        "dataset_stats_by_trader": ds_by_trader,
+        "label_distribution_by_trader": dict(label_distribution_by_trader),
+        "future_return_diagnostics_by_trader": {
+            str(m.get("trader_type") or ""): dict(m.get("future_return_diagnostics") or {})
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
+        "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
+        "data_quality_alerts": list(data_quality_alerts),
+        "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
+        "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
+        "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
+        "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+        "metadata": {
+            "ic_ir_summary": dict(quality_summary_by_trader),
+            "stock_selection_quality_artifacts": dict(quality_artifact_paths),
+            "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+            "stock_selection_quality_status": "ready"
+            if quality_artifact_paths
+            else ("error" if quality_generation_error else "missing"),
+            "stock_selection_quality_error": str(quality_generation_error or ""),
+        },
+    }
+    _write_json_payload(path=manifest_path, payload=manifest_payload, trailing_newline=True)
+
+    ok = [m for m in models if bool(m.get("success"))]
+    err = [m for m in models if not bool(m.get("success"))]
+    shared_build_integrity = validate_shared_dataset_stats_integrity(
+        stats_by_trader=dict(ds_by_trader or {}),
+        trader_types=list(trader_types),
+    )
+    top_level_error = "" if (bool(ok) and not bool(err)) else ("partial_failure" if ok else "all_failed")
+    if not ok:
+        if isinstance(shared_build_integrity, dict):
+            top_level_error = str(shared_build_integrity.get("error") or top_level_error)
+        else:
+            unique_errors = {
+                str(item.get("error") or "").strip()
+                for item in err
+                if isinstance(item, dict) and str(item.get("error") or "").strip()
+            }
+            if len(unique_errors) == 1:
+                only_error = next(iter(unique_errors))
+                if only_error:
+                    top_level_error = only_error
+    return {
+        "success": bool(ok),
+        "error": top_level_error,
+        "version_id": str(resolved_selector_version_id),
+        "models": models,
+        "manifest_path": str(manifest_path.as_posix()),
+        "design_version": design_version,
+        "feature_set_version": feature_set_version,
+        "feature_contract_source": str(feature_contract_source),
+        "feature_cols": list(manifest_feature_cols),
+        "label_family_version": label_family_version,
+        "training_profile_id": str(resolved_training_profile_id),
+        "training_profile_source": str(training_profile_source),
+        "style_fit_source_mode": str(style_fit_source_mode),
+        "style_fit_shadow_version_id": str(style_fit_shadow_version_id),
+        "style_fit_shadow_label_version": str(style_fit_shadow_label_version),
+        "style_fit_shadow_artifact_path": str(style_fit_shadow_artifact_path),
+        "style_fit_shadow_trained_at": str(style_fit_shadow_trained_at),
+        "style_fit_shadow_status": str(style_fit_shadow_pending_status),
+        "training_parameter_snapshot": dict(training_parameter_snapshot),
+        "label_spec_overrides_by_trader": dict(normalized_label_spec_overrides_by_trader),
+        "feature_scope_by_trader": dict(feature_scope_tracking.get("feature_scope_by_trader") or {}),
+        "feature_scope_signature_by_trader": dict(feature_scope_tracking.get("feature_scope_signature_by_trader") or {}),
+        "feature_scope_details_by_trader": dict(feature_scope_tracking.get("feature_scope_details_by_trader") or {}),
+        "industry_neutral_label_by_trader": {
+            str(m.get("trader_type") or ""): bool(m.get("industry_neutral_label"))
+            for m in models
+            if isinstance(m, dict) and str(m.get("trader_type") or "").strip()
+        },
+        "scope_evidence_run_ids": list(feature_scope_tracking.get("scope_evidence_run_ids") or []),
+        "scope_decision_note": str(feature_scope_tracking.get("scope_decision_note") or ""),
+        "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
+        "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
+        "dataset_stats_by_trader": ds_by_trader,
+        "label_distribution_by_trader": dict(label_distribution_by_trader),
+        "stock_behavior_preflight": dict(stock_behavior_preflight),
+        "shared_dataset_build_reuse": dict(shared_dataset_build_reuse),
+        "stock_selection_quality_summary_by_trader": dict(quality_summary_by_trader),
+        "market_state_slice_diagnostics_by_trader": dict(market_state_slice_diagnostics_by_trader),
+        "data_quality_alerts": list(data_quality_alerts),
+        "stock_selection_quality_snapshot_path": str(quality_last_path or ""),
+        "stock_selection_quality_frozen_snapshot_path": str(frozen_quality_snapshot_path or ""),
+        "stock_selection_quality_history_path": str(quality_artifact_paths.get("history_path") or ""),
+    }

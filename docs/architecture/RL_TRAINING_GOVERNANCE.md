@@ -97,8 +97,8 @@
   - 人话：
     - 这是每周给正式 RL 冠军续训/重训的主线，不能删，也不能和诊断入口混用。
 
-- 2）手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
-  - 入口：`tools/run_rl_high_budget_training.py`
+- 2）手工正式训练兼容外壳（兼容旧称呼/旧文件名仍为 `high_budget`）
+  - 入口：`tools/run_rl_manual_compat_training.py`
   - 周期：手动临时执行
   - 正式身份：是（手工兼容外壳，不是第二条正式训练主链）
   - 是否允许写正式冠军链：允许，但仍要走正式 compare / promotion / registry gate

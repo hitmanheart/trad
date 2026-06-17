@@ -2,8 +2,11 @@
 提供标准化的测试基类，整合所有测试混入功能，确保测试环境的一致性和隔离性
 """
 
+from __future__ import annotations
+
 import logging
 import unittest
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import Mock
 
@@ -22,7 +25,7 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
     - 测试数据创建
     """
 
-    def setup_method(self, method=None) -> None:
+    def setup_method(self, method: object | None = None) -> None:
         """pytest测试方法前置设置
 
         Args:
@@ -36,9 +39,9 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
 
         # 记录测试开始
         if method:
-            self.logger.debug(f"开始测试: {method.__name__}")
+            self.logger.debug("开始测试: %s", method.__name__)
 
-    def teardown_method(self, method=None) -> None:
+    def teardown_method(self, method: object | None = None) -> None:
         """pytest测试方法后置清理
 
         Args:
@@ -49,7 +52,7 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
 
         # 记录测试结束
         if method:
-            self.logger.debug(f"结束测试: {method.__name__}")
+            self.logger.debug("结束测试: %s", method.__name__)
 
     def setUp(self) -> None:
         """unittest测试方法前置设置(兼容unittest)"""
@@ -59,7 +62,7 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
         """unittest测试方法后置清理(兼容unittest)"""
         self.teardown_method()
 
-    def assert_service_registered(self, service_name: str, container=None) -> None:
+    def assert_service_registered(self, service_name: str, container: object | None = None) -> None:
         """断言服务已注册
         Args:
             service_name: 服务名称
@@ -72,7 +75,11 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
 
         self.assertTrue(container.is_registered(service_name), f"服务 '{service_name}' 未注册")
 
-    def assert_service_not_registered(self, service_name: str, container=None) -> None:
+    def assert_service_not_registered(
+        self,
+        service_name: str,
+        container: object | None = None,
+    ) -> None:
         """断言服务未注册
         Args:
             service_name: 服务名称
@@ -88,7 +95,7 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
             f"服务 '{service_name}' 已注册，但期望未注册",
         )
 
-    def create_mock_service(self, service_interface, **mock_kwargs) -> Mock:
+    def create_mock_service(self, service_interface: object, **mock_kwargs: object) -> Mock:
         """创建模拟服务
 
         Args:
@@ -130,7 +137,11 @@ class BaseTestCase(unittest.TestCase, TestSetupMixin, FactoryResetMixin, ConfigR
         # 这里可以实现日志捕获和断言逻辑
         # 具体实现取决于项目的日志框架
 
-    def run_test_with_temporary_config(self, config_updates: dict, test_method):
+    def run_test_with_temporary_config(
+        self,
+        config_updates: dict[str, object],
+        test_method: Callable[[], None],
+    ) -> None:
         """使用临时配置运行测试
 
         Args:

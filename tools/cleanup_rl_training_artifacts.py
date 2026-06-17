@@ -33,6 +33,7 @@ import shutil
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 
@@ -203,6 +204,8 @@ def _load_active_task_tmp_paths(*, active_tasks_path: Path, runtime_dir: Path) -
 def _load_manual_compat_tmp_paths(*, tmp_dir: Path, runtime_dir: Path) -> set[Path]:
     out: set[Path] = set()
     for path in (
+        tmp_dir / "rl_manual_compat_training_last.json",
+        tmp_dir / "rl_manual_compat_training_progress_last.json",
         tmp_dir / "rl_high_budget_training_last.json",
         tmp_dir / "rl_high_budget_training_progress_last.json",
     ):
@@ -393,7 +396,11 @@ def _select_keep_batches(
 
 def _safe_rmtree(path: Path) -> None:
     # Windows: make sure read-only files do not block deletion.
-    def _onerror(func, p, exc_info):  # type: ignore[no-untyped-def]
+    def _onerror(
+        func: Any,
+        p: str,
+        exc_info: tuple[type[BaseException], BaseException, TracebackType | None],
+    ) -> None:
         try:
             pp = Path(p)
             pp.chmod(0o666)

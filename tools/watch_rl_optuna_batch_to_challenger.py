@@ -37,6 +37,7 @@ _CONFLICT_PATTERNS = (
     "run_optuna_research_batch.py",
     "run_optuna_research_once.py",
     "run_rl_training_from_schedule.py",
+    "run_rl_manual_compat_training.py",
     "run_rl_high_budget_training.py",
     "run_rl_periodic_scratch_challenger.py",
 )

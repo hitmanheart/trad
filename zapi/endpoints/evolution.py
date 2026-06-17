@@ -58,13 +58,13 @@ DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(get_db)]
 
 
 @router.get("/", response_model=dict)
-def root():
+def root() -> dict[str, str]:
     """Root endpoint for API health check."""
     return {"message": "Evolution API is running", "version": "1.0.0"}
 
 
 @router.get("/runs", response_model=list[EvolutionRun])
-def get_all_runs(db: DbDependency):
+def get_all_runs(db: DbDependency) -> list[EvolutionRun]:
     """Get list of all evolution runs."""
     runs = db.get_all_runs()
     if not runs:
@@ -73,7 +73,7 @@ def get_all_runs(db: DbDependency):
 
 
 @router.get("/runs/{run_id}/generations", response_model=list[Generation])
-def get_generations_for_run(run_id: str, db: DbDependency):
+def get_generations_for_run(run_id: str, db: DbDependency) -> list[Generation]:
     """Get all generations for a specific evolution run."""
     generations = db.get_generations_by_run_id(run_id)
     if not generations:
@@ -82,7 +82,7 @@ def get_generations_for_run(run_id: str, db: DbDependency):
 
 
 @router.get("/generations/{generation_id}/best_strategy", response_model=Strategy)
-def get_best_strategy_for_generation(generation_id: str, db: DbDependency):
+def get_best_strategy_for_generation(generation_id: str, db: DbDependency) -> Strategy:
     """Get the best strategy for a specific generation."""
     strategy = db.get_best_strategy_by_generation_id(generation_id)
     if not strategy:

@@ -1,6 +1,7 @@
 # QUANT 系统（A股 long-only）
 - 快速入口（新窗口 / 新 AI 先看这些）
   - 工具总目录入口：`tools/readme-tools.md`
+  - 仓库入口与专题索引：`docs/architecture/repo_entrypoints.md`
   - 项目总契约：`docs/architecture/PROJECT_CONTRACTS.md`
   - downstream / light formal 正式专项入口：`docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`
   - 项目运行约束 / 容器路由 SSOT：`docs/architecture/TRAINING_CONTAINER_ROUTING.md`（涉及正式验证、长跑、训练、重 I/O、正式 request 消费者时先看这个，再决定用哪个容器）
@@ -939,12 +940,12 @@
     - 训练清单：`runtime_data/training_runs/<run_id>/manifest.json`
     - 当前冠军登记：`runtime_data/trader_rl_incumbent_registry.json`
     - 批量训练最新汇总：`runtime_data/tmp/rl_training_batch_last.json`
-    - 手工正式训练兼容汇总（兼容文件名）：`runtime_data/tmp/rl_high_budget_training_last.json`
+    - 手工正式训练兼容汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`（旧兼容别名仍保留：`rl_high_budget_training_last.json`）
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
     - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`。
     - 周期性正式训练入口是 `tools/run_rl_training_from_schedule.py`，以 `config/training_schedule.json` 为准；当前默认并发改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。人话：正式 RL 周训默认按 4 个 trader 一起跑，但只建议放在快照读更快、适合长任务的训练容器里。
-    - 手工正式训练兼容入口是 `tools/run_rl_high_budget_training.py`，只换预算、pass、并发和续训护栏，不另起训练方法；当前默认并发同样改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。兼容脚本和 `rl_high_budget_training_last.json` 仍沿用旧名字，但业务语义已经收口为"手工正式训练兼容外壳"，不代表第二条正式训练主链。人话：需要大训练量时可以用这层兼容壳，但底层还是同一套正式训练内核。
+    - 手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`；旧 CLI `tools/run_rl_high_budget_training.py` 仅保留为薄兼容壳。它只换预算、pass、并发和续训护栏，不另起训练方法；当前默认并发同样改为 `4 trader`，推荐执行容器是 `scheduler_iofast`。兼容汇总 `rl_high_budget_training_last.json` 仍保留旧别名，但当前规范口径已收口到 `rl_manual_compat_training_last.json`。人话：需要大训练量时可以用这层兼容壳，但底层还是同一套正式训练内核。
     - `tools/run_rl_shadow_reset_diagnostic.py` 只用于诊断 `shadow_reset_candidate`，不得写正式 incumbent registry，也不得直接替换真钱主线冠军；正式 `config/training_schedule.json` 不再保留 `shadow_reset_*` 开关族，reset 参数只允许由该诊断工具临时生成。
     - `vector_env_*` 只属于 RL learn 阶段显式实验参数；正式 `config/training_schedule.json` 不再保留这组默认关闭开关，缺省由 runtime 解析为关闭，实验/诊断必须通过临时 schedule 或测试 metadata 显式注入。
   - 当前训练读法：
@@ -985,7 +986,7 @@
   - B 类：研究/验收辅助。当前 howto / 读板 / 人工研究仍会用到的辅助产物，可重建但不能静默删。
   - C 类：已退出主链的历史业务产物，如 `runtime_data/autogen_*`，不再作为正式依据。
   - D 类：一次性调试/测试/日志垃圾，如 `commitmsg_batch*.txt`、`*.log`、`pytest*.xml`、`*.bak_*`，应尽快清掉。
-  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_high_budget_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。其中 `rl_high_budget_training_last.json` 只是手工正式训练兼容外壳的汇总指针；`training_history.json` 在本轮 `current baseline reset` 后只保留当前冠军链所需记录，不再承担"全历史越多越好"的默认角色。
+  - 当前看训练主线，优先盯：`runtime_data/training_runs/<run_id>/manifest.json`、`runtime_data/trader_rl_incumbent_registry.json`、`runtime_data/tmp/rl_training_batch_last.json`、`runtime_data/tmp/rl_manual_compat_training_last.json`、`runtime_data/tmp/rl_reward_regression_last.json`、`runtime_data/tmp/active_training_tasks.json`。其中 `rl_manual_compat_training_last.json` 是当前手工正式训练兼容外壳的规范汇总指针；`rl_high_budget_training_last.json` 继续只保留为兼容别名。`training_history.json` 在本轮 `current baseline reset` 后只保留当前冠军链所需记录，不再承担"全历史越多越好"的默认角色。
   - `metrics.eval.action_diagnostics / metrics.evidence_gate / metrics.quality_gate / metadata.training_mode / metadata.optimization_lane` 仍是训练验收的关键字段，但这里只保留名字和用途，不再展开逐轮故事。
   - 最小 smoke 只验通路，只写 `runtime_data`，默认 `enable_fundamental=false`；需要更稳定的冒烟或长跑时，优先走 `scheduler_iofast` 和 `/tmp/rl_training_prepared`，其中 prepared cache 只缓存可再生中间物，不改训练语义。
 ## 4) 架构与分层（避免脑裂）

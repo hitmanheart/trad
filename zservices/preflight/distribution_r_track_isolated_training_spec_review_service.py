@@ -402,7 +402,7 @@ def generate_distribution_r_track_isolated_training_spec_review(
                 "stage2_timesteps": _DEFAULT_STAGE2_TIMESTEPS,
                 "eval_episodes": _DEFAULT_EVAL_EPISODES,
                 "formal_repeat_runs": 1,
-                "budget_source": "tools/run_rl_high_budget_training.py default profile",
+                "budget_source": "tools/run_rl_manual_compat_training.py default profile",
             },
             "candidate_versions": {
                 "baseline_observation_schema_version": baseline_observation_schema_version,

@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -535,7 +535,7 @@ class TechnicalIndicators:
             # 计算价格变化
             price_changes = data.diff()
 
-            def _rolling_direction_consistency(window_data):
+            def _rolling_direction_consistency(window_data: pd.Series) -> float:
                 if len(window_data) < min_periods:
                     return np.nan
 
@@ -584,7 +584,7 @@ class TechnicalIndicators:
         """
         try:
 
-            def _rolling_regression_consistency(window_data):
+            def _rolling_regression_consistency(window_data: pd.Series) -> float:
                 if len(window_data) < min_periods:
                     return np.nan
 
@@ -753,13 +753,13 @@ def ensure_series(data: list | np.ndarray | pd.Series, index: pd.Index | None = 
         return pd.Series(dtype=float)
 
 
-def log_execution_time(func):
+def log_execution_time(func: Callable[..., object]) -> Callable[..., object]:
     """装饰器：记录函数执行时间"""
     import functools
     import time
 
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: object, **kwargs: object) -> object:
         start_time = time.time()
         try:
             result = func(*args, **kwargs)

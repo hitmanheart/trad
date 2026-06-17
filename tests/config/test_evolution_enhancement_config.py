@@ -18,7 +18,7 @@ sys.path.insert(0, str(project_root))
 class TestEvolutionEnhancementConfig:
     """进化增强配置测试类"""
 
-    def test_evolution_enhancement_config_loading(self):
+    def test_evolution_enhancement_config_loading(self) -> None:
         """测试进化增强配置加载"""
         config_manager = UnifiedConfigManagerV2()
 
@@ -31,7 +31,7 @@ class TestEvolutionEnhancementConfig:
         for section in expected_sections:
             assert section in config, f"缺少配置节: {section}"
 
-    def test_visualization_config(self):
+    def test_visualization_config(self) -> None:
         """测试可视化配置"""
         viz_config = get_evolution_enhancement_config("visualization")
 
@@ -44,7 +44,7 @@ class TestEvolutionEnhancementConfig:
             assert "default_height" in chart_config
             assert isinstance(chart_config["default_height"], int)
 
-    def test_zoned_evolution_config(self):
+    def test_zoned_evolution_config(self) -> None:
         """测试分区进化配置"""
         zoned_config = get_evolution_enhancement_config("zoned_evolution")
 
@@ -59,7 +59,7 @@ class TestEvolutionEnhancementConfig:
             assert isinstance(market_env["bull_market_threshold"], (int, float))
             assert isinstance(market_env["bear_market_threshold"], (int, float))
 
-    def test_parameter_optimization_config(self):
+    def test_parameter_optimization_config(self) -> None:
         """测试参数优化配置"""
         param_config = get_evolution_enhancement_config("parameter_optimization")
 
@@ -77,17 +77,17 @@ class TestEvolutionEnhancementConfig:
             assert isinstance(default_config["population_size"], int)
             assert isinstance(default_config["generations"], int)
 
-    def test_config_validation(self):
+    def test_config_validation(self) -> None:
         """测试配置验证"""
         is_valid = _unified_config_manager.validate_evolution_enhancement_config()
         assert is_valid is True
 
-    def test_nonexistent_section(self):
+    def test_nonexistent_section(self) -> None:
         """测试不存在的配置节"""
         config = get_evolution_enhancement_config("nonexistent_section")
         assert config == {}
 
-    def test_config_structure_integrity(self):
+    def test_config_structure_integrity(self) -> None:
         """测试配置结构完整性"""
         full_config = get_evolution_enhancement_config()
 
@@ -103,7 +103,7 @@ class TestEvolutionEnhancementConfig:
                     f"配置节{section_name} 的enabled 字段不是布尔类型"
                 )
 
-    def test_config_manager_singleton(self):
+    def test_config_manager_singleton(self) -> None:
         """测试配置管理器单例模式"""
         manager1 = UnifiedConfigManagerV2()
         manager2 = UnifiedConfigManagerV2()
@@ -111,7 +111,7 @@ class TestEvolutionEnhancementConfig:
         # 应该是同一个实例
         assert manager1 is manager2
 
-    def test_config_reload(self):
+    def test_config_reload(self) -> None:
         """测试配置重新加载"""
         # 获取初始配置
         initial_config = get_evolution_enhancement_config()

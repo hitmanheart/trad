@@ -653,11 +653,11 @@
     - `multi_window_consistency`（多窗口稳定性）
     - `cross_seed_consistency`（跨 seed 稳定性）
   - 当前首个落点：
-    - `tools/run_rl_high_budget_training.py` 产出的 `traders.<trader>.evaluation_p1`
+    - `tools/run_rl_manual_compat_training.py` 产出的 `traders.<trader>.evaluation_p1`
     - 同一份 `traders.<trader>` 摘要里，正式主裁决默认读 `model_gate_*`；`release_gate_* / legacy_compare_*` 仅保留在兼容子块 `legacy_release_gate`，避免把历史 compare 口径误当成当前冠军替换结论
     - `tools/show_rl_training_batch_summary.py` 的 `evalp1.<trader>` 行
     - `tools/rl_evaluation_p1_facts.py` 仅保留为 `research-only helper`（人话：训练解释辅助），不是正式赚钱结论默认入口，也不替代 `offline_eval / promotion_evidence / profit_path_diagnostics`
-    - 当前补充说明：`run_rl_high_budget_training.py` 只是手工正式训练兼容外壳；相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
+    - 当前补充说明：`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 只是兼容薄壳。相关 `high_budget` 命名沿用旧文件名做兼容，不代表第二条正式训练主链。
   - 历史 UI 指标工具 `advanced_metrics_calculator` / `model_specific_metrics_calculator` 已删除；如果未来要补新指标，必须从 `PerformanceMetrics` 契约一路透传到 `offline_eval`，不能绕主链。
   - Phase 0（组合持仓落地）新增 diagnostics（facts-only；用于"是否生效/为何降级/为何分批"的可读证据）：
     - `trading_plan_default.json.diagnostics.position_sizing`（仓位上限层：正式只做 `cap / shrink / fail-closed`；默认 enforce 生效；如需先观测可设为 shadow）

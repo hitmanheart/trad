@@ -23,7 +23,7 @@ APP_ENTRYPOINT_EXCEPTIONS = (
 )
 
 
-def start_web_interface():
+def start_web_interface() -> int:
     """Start Web interface (Streamlit)"""
     logger.info("Starting Web interface...")
     try:
@@ -63,7 +63,7 @@ def start_web_interface():
         return 1
 
 
-def start_cli_mode(args):
+def start_cli_mode(args: argparse.Namespace) -> int:
     """Start CLI mode"""
     logger.info("Starting CLI mode...")
     success = False  # Initialize success flag
@@ -102,7 +102,7 @@ def start_cli_mode(args):
         return 1
 
 
-def main():
+def main() -> int:
     """Main entry function"""
     parser = argparse.ArgumentParser(
         description="AI Intelligent Trading System",

@@ -5,6 +5,8 @@
 它演示了在决策前后的自定义逻辑执行。
 """
 
+from collections.abc import Mapping
+
 from strategies.base_trader import BaseTrader
 from zinfra.exceptions import DecisionLogicError
 
@@ -14,12 +16,18 @@ class HookTrader(BaseTrader):
     演示了如何使用BaseTrader的钩子机制来扩展功能
     """
 
-    def __init__(self, config=None):
+    def __init__(self, config: dict[str, object] | None = None) -> None:
         super().__init__(config)
         self.pre_hook_called = False
         self.post_hook_called = False
 
-    def _core_decision_logic(self, data, market_data=None, portfolio=None, custom_params=None):
+    def _core_decision_logic(
+        self,
+        data: Mapping[str, object],
+        market_data: object = None,
+        portfolio: object = None,
+        custom_params: dict[str, object] | None = None,
+    ) -> dict[str, object]:
         """核心决策逻辑：
         - 价格 > 150, 卖出
         - 价格 < 50, 买入
@@ -35,12 +43,12 @@ class HookTrader(BaseTrader):
             return {"action": "buy", "amount": 10}
         return {"action": "hold"}
 
-    def _pre_decision_hooks(self, data):
+    def _pre_decision_hooks(self, data: object) -> None:
         """在决策前记录一条日志"""
         self.logger.info("HookTrader: Pre-decision hook called with data: %s", data)
         self.pre_hook_called = True
 
-    def _post_decision_hooks(self, data, decision):
+    def _post_decision_hooks(self, data: object, decision: dict[str, object]) -> None:
         """在决策后记录决策结果"""
         self.logger.info("HookTrader: Post-decision hook called with decision: %s", decision)
         self.post_hook_called = True

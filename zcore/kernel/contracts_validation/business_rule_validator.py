@@ -44,13 +44,13 @@ class BusinessRuleValidator:
                 try:
                     numeric_value = float(value)
                     if max_v is not None and numeric_value > max_v:
-                        errors.append("최대값 초과")
+                        errors.append("超过最大值")
                         continue
                     if min_v is not None and numeric_value < min_v:
-                        errors.append("최소값 미만")
+                        errors.append("低于最小值")
                         continue
                 except (TypeError, ValueError, OverflowError):
-                    errors.append("범위 검증 실패")
+                    errors.append("范围校验失败")
             elif rule_type == "pattern_match":
                 field = rule.get("field")
                 pattern = rule.get("pattern")
@@ -58,9 +58,9 @@ class BusinessRuleValidator:
                     continue
                 value = data.get(field, "")
                 if pattern and not re.match(pattern, str(value)):
-                    errors.append("패턴 미일치")
+                    errors.append("模式不匹配")
             elif rule_type == "custom_function":
-                errors.append("사용자 정의 함수 검증 미구현")
+                errors.append("自定义函数校验尚未实现")
             elif not validate_rule(rule, data):
                 errors.append("业务规则校验失败")
         return errors

@@ -58,11 +58,10 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_REWARD_MODE_FORMAL,
-    RL_REWARD_MODE_LEGACY,
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
-from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_int, safe_str
+from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_str
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from strategies.ai_traders.trader_stable_observation import (
@@ -76,7 +75,6 @@ from strategies.ai_traders.trader_stable_observation import (
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
-from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.training import rl_training_runtime_data as _runtime_data_helpers
 from zservices.training.rl_training_runtime_data import (
@@ -138,11 +136,15 @@ from zservices.training.rl_training_runtime_eval_diagnostics import (
     _apply_post_eval_reward_diagnostics_metadata as _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata,
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
     _build_learning_fields_shadow_error_summary as _eval_diagnostics_build_learning_fields_shadow_error_summary,
-    _build_post_eval_gate_and_compare_payloads as _eval_diagnostics_build_post_eval_gate_and_compare_payloads,
     _build_promotion_compare_window_payload as _eval_diagnostics_build_promotion_compare_window_payload,
     _log_post_eval_gate_warnings as _eval_diagnostics_log_post_eval_gate_warnings,
     _raise_if_learning_fields_shadow_failed as _eval_diagnostics_raise_if_learning_fields_shadow_failed,
     _resolve_learning_fields_shadow_readiness as _eval_diagnostics_resolve_learning_fields_shadow_readiness,
+)
+from zservices.training.rl_training_runtime_feature_runtime_helpers import (
+    _build_post_eval_gate_and_compare_payloads,
+    _initialize_market_env_feature_runtime,
+    _initialize_sector_feature_runtime,
 )
 from zservices.training.rl_training_runtime_finalization import (
     _apply_failed_manifest_state as _finalization_apply_failed_manifest_state,
@@ -151,6 +153,23 @@ from zservices.training.rl_training_runtime_finalization import (
     _elapsed_seconds_since as _finalization_elapsed_seconds_since,
     _resolve_training_finish_timing as _finalization_resolve_training_finish_timing,
     _write_training_run_manifest as _finalization_write_training_run_manifest,
+)
+from zservices.training.rl_training_runtime_helpers import (
+    _acquire_runtime_process_lock_with_retry,
+    _clamp_unit_float,
+    _extract_runtime_risk_meta_from_env,
+    _get_symbol_env_fundamental_values,
+    _init_cyq_feature_provider,
+    _init_distribution_risk_feature_provider,
+    _init_stock_behavior_feature_provider,
+    _normalize_preferred_holding_count_band,
+    _normalize_reward_mode,
+    _resolve_optional_fundamental_analyzer,
+    _reward_mode_uses_rate_only_fee_reward,
+    _safe_float,
+    _safe_int,
+    _split_broad_symbols_for_training,
+    _utc_now_iso,
 )
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
@@ -246,14 +265,11 @@ from zservices.training.rl_training_runtime_progress import (
 from zservices.training.rl_training_runtime_promotion import (
     _apply_observation_schema_lifecycle_promotion_guard,
     _build_compare_formula_payload,
-    _build_eval_compare_summary,
-    _compute_compare_score,
     _evaluate_promotion_decision,
     _evaluate_registry_write_gate,
     _resolve_compare_config,
 )
 from zservices.training.rl_training_runtime_registry import (
-    _acquire_runtime_process_lock_with_retry as _registry_acquire_runtime_process_lock_with_retry,
     _build_bootstrap_incumbent_registry_lock_path,
     _build_bootstrap_incumbent_registry_path,
     _build_incumbent_registry_lock_path,
@@ -313,16 +329,6 @@ def _write_rl_training_prepared_cache_pickle(
         setattr(_runtime_data_helpers, "_prune_rl_training_prepared_cache_dir", original_prune)
 
 
-def _get_symbol_env_fundamental_values(env: Any, row_idx: int) -> Any | None:
-    if not bool(getattr(env, "enable_fundamental", False)):
-        return None
-    get_cached_trade_date = getattr(env, "_get_cached_trade_date", None)
-    get_fundamental_features = getattr(env, "_get_fundamental_features_for_trade_date", None)
-    if not callable(get_cached_trade_date) or not callable(get_fundamental_features):
-        return None
-    return get_fundamental_features(get_cached_trade_date(int(row_idx)))
-
-
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.30
 _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "gamma",
@@ -344,214 +350,6 @@ _OPTIMIZATION_LANE_LABELS = {
     "algo_tune": "算法调优",
     "reward_candidate": "奖励候选",
 }
-
-def _normalize_optimization_lane(raw: Any) -> str:
-    lane = str(raw or "").strip().lower()
-    if lane in _OPTIMIZATION_LANE_LABELS:
-        return lane
-    return "baseline"
-
-
-def _normalize_reward_mode(value: Any) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return RL_REWARD_MODE_FORMAL
-    low = raw.lower()
-    if low in ("log_return", "logreturn", "a1"):
-        return RL_REWARD_MODE_LOG_RETURN
-    if low in ("log_return_net_fee", "logreturn_net_fee", "net_fee", "net_of_fee", "net-of-fee", "a2"):
-        return RL_REWARD_MODE_NET_FEE
-    if low in ("legacy_sharpe_like", "legacy", "sharpe_like", "sharpe"):
-        return RL_REWARD_MODE_LEGACY
-    raise ValueError(f"unsupported_reward_mode:{raw}")
-
-
-def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
-    return _normalize_reward_mode(reward_mode) == RL_REWARD_MODE_NET_FEE
-
-
-def _resolve_optional_fundamental_analyzer(
-    *,
-    enable_requested: bool,
-    fundamental_analyzer: Any | None = None,
-    fundamental_config: dict[str, Any] | None = None,
-) -> tuple[bool, Any | None, str | None, str]:
-    """统一解析训练域可选 FundamentalAnalyzer。
-
-    约束：
-    - 正式 RL 训练入口仍由本 runtime 负责决定是否启用历史残留基本面分析器；
-    - 初始化失败时必须显式回退到 `enable_fundamental=False`，避免 observation 维度与训练证据漂移；
-    - 这里只做训练域兼容解析，不改变正式主链“默认不通过 FundamentalAnalyzer 接入基本面”的结论；
-    - 保留这个 helper 的目的，是把历史残留 opt-in 解析集中在 runtime 一处，避免散落多点后再次误接正式主链；
-    - 当前已不再保留“runtime 自动初始化旧 analyzer”的任何兼容入口；
-    - 返回的 `resolution_mode` 仍保留 `legacy_*` 命名，只为兼容既有测试与历史 manifest 字段。
-    """
-    enabled = bool(enable_requested)
-    analyzer = fundamental_analyzer
-    disabled_reason: str | None = None
-    if not enabled:
-        return False, analyzer, None, "disabled_by_request"
-    if analyzer is not None:
-        return True, analyzer, None, "legacy_injected_analyzer"
-    _ = fundamental_config
-    disabled_reason = "fundamental_analyzer_runtime_auto_init_disabled"
-    return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
-
-
-def _safe_int(v: Any, default: int) -> int:
-    return int(safe_int(v, default))
-
-
-def _safe_float(v: Any, default: float) -> float:
-    return float(safe_float(v, default))
-
-
-def _clamp_unit_float(value: Any, default: float = 0.0) -> float:
-    return float(max(0.0, min(1.0, _safe_float(value, default))))
-
-
-def _normalize_preferred_holding_count_band(
-    *,
-    seat_symbol_count: int,
-    preferred_min: Any,
-    preferred_max: Any,
-) -> tuple[int | None, int | None]:
-    seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
-    min_eff = None if preferred_min is None else max(0, min(seat_slots, _safe_int(preferred_min, 0)))
-    max_eff = None if preferred_max is None else max(0, min(seat_slots, _safe_int(preferred_max, seat_slots)))
-    if min_eff is None and max_eff is None:
-        return None, None
-    if min_eff is None:
-        min_eff = 0
-    if max_eff is None:
-        max_eff = seat_slots
-    if max_eff < min_eff:
-        max_eff = int(min_eff)
-    return int(min_eff), int(max_eff)
-
-
-def _split_broad_symbols_for_training(
-    *,
-    broad_symbols: list[str],
-    broad_map: dict[str, pd.DataFrame],
-    seed: int,
-    holdout_ratio: float = _BROAD_HOLDOUT_RATIO,
-) -> dict[str, Any]:
-    symbols = [str(sym) for sym in list(broad_symbols or []) if str(sym).strip()]
-    ratio_eff = float(max(0.0, min(0.5, float(holdout_ratio or 0.0))))
-    if not symbols:
-        return {
-            "broad_train_symbols": [],
-            "broad_train_map": {},
-            "holdout_symbols": [],
-            "holdout_map": {},
-            "holdout_ratio": float(ratio_eff),
-            "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
-        }
-    holdout_n = max(1, int(len(symbols) * ratio_eff))
-    rng = np.random.default_rng(int(seed) + 42)
-    holdout_indices = set(rng.choice(len(symbols), size=holdout_n, replace=False))
-    holdout_symbols = [sym for idx, sym in enumerate(symbols) if idx in holdout_indices]
-    broad_train_symbols = [sym for idx, sym in enumerate(symbols) if idx not in holdout_indices]
-    holdout_map = {sym: broad_map[sym] for sym in holdout_symbols if sym in broad_map}
-    broad_train_map = {sym: broad_map[sym] for sym in broad_train_symbols if sym in broad_map}
-    if not broad_train_map:
-        broad_train_symbols = list(symbols)
-        holdout_symbols = list(symbols)
-        broad_train_map = {sym: broad_map[sym] for sym in broad_train_symbols if sym in broad_map}
-        holdout_map = {sym: broad_map[sym] for sym in holdout_symbols if sym in broad_map}
-    return {
-        "broad_train_symbols": list(broad_train_symbols),
-        "broad_train_map": dict(broad_train_map),
-        "holdout_symbols": list(holdout_symbols),
-        "holdout_map": dict(holdout_map),
-        "holdout_ratio": float(ratio_eff),
-        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
-    }
-
-
-def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
-    cached = getattr(env, "_seat_runtime_risk_meta", None)
-    if isinstance(cached, dict):
-        return _metadata_build_runtime_risk_metadata_view(
-            risk_params=dict(cached),
-            runtime_state_status=cached.get("runtime_state_status"),
-            runtime_state_error=cached.get("runtime_state_error"),
-        )
-    return _metadata_build_runtime_risk_metadata_view(
-        risk_params=getattr(env, "risk_params", {}),
-        runtime_state_status=getattr(env, "risk_manager_runtime_state_status", ""),
-        runtime_state_error=getattr(env, "risk_manager_runtime_state_error", None),
-    )
-
-
-def _utc_now_iso() -> str:
-    return datetime.utcnow().isoformat() + "Z"
-
-
-def _init_cyq_feature_provider(
-    *,
-    enabled_requested: bool,
-) -> tuple[bool, Any | None, str | None]:
-    if not enabled_requested:
-        return False, None, None
-    try:
-        from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-        from zservices.providers.cyq_feature_provider import CyqFeatureProvider
-
-        return True, CyqFeatureProvider(get_local_unified_data_manager()), None
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        return False, None, f"cyq_provider_init_failed:{exc}"
-
-
-def _init_stock_behavior_feature_provider(
-    *,
-    enabled_requested: bool,
-) -> tuple[bool, Any | None, str | None]:
-    if not enabled_requested:
-        return False, None, None
-    try:
-        from zservices.providers.stock_behavior_provider import StockBehaviorProvider
-
-        return True, StockBehaviorProvider(), None
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        return False, None, f"stock_behavior_provider_init_failed:{exc}"
-
-
-def _init_distribution_risk_feature_provider(
-    *,
-    enabled_requested: bool,
-    runtime_root: str | Path = "runtime_data",
-) -> tuple[bool, Any | None, str | None]:
-    if not enabled_requested:
-        return False, None, None
-    try:
-        from zservices.providers.distribution_risk_feature_provider import (
-            DistributionRiskFeatureProvider,
-        )
-
-        return True, DistributionRiskFeatureProvider(runtime_root=runtime_root), None
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        return False, None, f"distribution_risk_feature_provider_init_failed:{exc}"
-
-
-def _acquire_runtime_process_lock_with_retry(
-    *,
-    path: Path,
-    timeout_seconds: float = 30.0,
-    poll_seconds: float = 0.1,
-) -> Any:
-    return _registry_acquire_runtime_process_lock_with_retry(
-        path=path,
-        timeout_seconds=float(timeout_seconds),
-        poll_seconds=float(poll_seconds),
-        try_acquire_process_lock_fn=try_acquire_process_lock,
-        process_lock_busy_exc=ProcessLockBusy,
-        sleep_fn=time.sleep,
-        monotonic_fn=time.monotonic,
-    )
-
-
 def _finalize_completed_training_run(
     *,
     manifest: TraderRLTrainingRunManifest,
@@ -3729,227 +3527,6 @@ def _detach_env(model: BaseAlgorithm) -> None:
             setattr(model, "_vec_normalize_env", None)
     except (TypeError, AttributeError):
         pass
-
-
-def _initialize_sector_feature_runtime(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> dict[str, Any]:
-    enable_sector_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_features", True)
-    )
-    enable_sector_features = bool(enable_sector_features_requested)
-    enable_sector_weak_moneyflow_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_weak_moneyflow_features", False)
-    )
-    enable_sector_raw_facts_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_raw_facts", False)
-    )
-    enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features_requested)
-    enable_sector_raw_facts = bool(enable_sector_raw_facts_requested and enable_sector_features)
-    sector_provider = None
-    sector_disabled_reason: str | None = None
-    sector_calibration_snapshot: dict[str, Any] | None = None
-    if enable_sector_features:
-        try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.sector.sector_feature_provider import (
-                SectorFeatureProvider,
-                load_sector_env_calibration_snapshot,
-            )
-
-            sector_provider = SectorFeatureProvider(get_local_unified_data_manager())
-            sector_calibration_snapshot = load_sector_env_calibration_snapshot()
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            enable_sector_features = False
-            sector_provider = None
-            sector_disabled_reason = f"sector_provider_init_failed:{exc}"
-            sector_calibration_snapshot = {
-                "ready": False,
-                "status": "error",
-                "reason": f"sector_env_calibration_snapshot_load_failed:{exc}",
-                "model_version_id": "",
-                "artifact_path": "",
-                "calibration": {},
-                "source": "runtime_data/sector_env_model_last.json",
-            }
-
-    meta.setdefault(
-        "sector_features",
-        {
-            "enabled_requested": bool(enable_sector_features_requested),
-            "enabled_effective": bool(enable_sector_features),
-            "disabled_reason": sector_disabled_reason,
-            "coverage": {},
-        },
-    )
-    if isinstance(sector_calibration_snapshot, dict):
-        meta["sector_features"]["calibration"] = {
-            "ready": bool(sector_calibration_snapshot.get("ready")),
-            "status": str(sector_calibration_snapshot.get("status") or "default"),
-            "reason": str(sector_calibration_snapshot.get("reason") or ""),
-            "model_version_id": str(sector_calibration_snapshot.get("model_version_id") or ""),
-            "artifact_path": str(sector_calibration_snapshot.get("artifact_path") or ""),
-            "source": str(sector_calibration_snapshot.get("source") or ""),
-        }
-        meta["sector_env_calibration_ready"] = bool(sector_calibration_snapshot.get("ready"))
-        meta["sector_env_calibration_status"] = str(sector_calibration_snapshot.get("status") or "default")
-        meta["sector_env_model_version_id"] = str(sector_calibration_snapshot.get("model_version_id") or "")
-        meta["sector_env_calibration_source"] = str(sector_calibration_snapshot.get("source") or "")
-    else:
-        meta["sector_env_calibration_ready"] = False
-        meta["sector_env_calibration_status"] = "default"
-        meta["sector_env_model_version_id"] = ""
-        meta["sector_env_calibration_source"] = "runtime_data/sector_env_model_last.json"
-
-    return {
-        "enable_sector_features": bool(enable_sector_features),
-        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
-        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
-        "sector_provider": sector_provider,
-        "sector_disabled_reason": sector_disabled_reason,
-        "sector_calibration_snapshot": sector_calibration_snapshot,
-    }
-
-
-def _initialize_market_env_feature_runtime(
-    *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool, Any | None, Any | None, str | None, str, int, list[str]]:
-    enable_market_env_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_features", False)
-    )
-    enable_market_env_probe_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_probe_features", False)
-    )
-    enable_market_env_raw_facts_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_facts", False)
-    )
-    enable_market_env_raw_breadth_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_breadth", False)
-    )
-    enable_market_env_features = bool(enable_market_env_features_requested)
-    enable_market_env_probe_features = bool(enable_market_env_probe_features_requested)
-    enable_market_env_raw_facts = bool(
-        (enable_market_env_raw_facts_requested or enable_market_env_raw_breadth_requested)
-        and enable_market_env_features
-    )
-    enable_market_env_raw_breadth = bool(enable_market_env_raw_breadth_requested and enable_market_env_features)
-    market_env_service = None
-    market_env_data_manager = None
-    market_env_disabled_reason: str | None = None
-    market_env_index_symbol = str(meta.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
-    market_env_lookback_days = max(20, _safe_int(meta.get("market_env_lookback_days"), 120))
-    if enable_market_env_features:
-        try:
-            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.market_env.market_env_judge_service import (
-                MarketEnvJudgeService,
-                ServiceConfig,
-            )
-
-            market_env_data_manager = get_local_unified_data_manager()
-            market_env_service = MarketEnvJudgeService(config=ServiceConfig())
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            enable_market_env_features = False
-            enable_market_env_probe_features = False
-            enable_market_env_raw_facts = False
-            enable_market_env_raw_breadth = False
-            market_env_service = None
-            market_env_data_manager = None
-            market_env_disabled_reason = f"market_env_service_init_failed:{exc}"
-
-    meta.setdefault(
-        "market_env_features",
-        {
-            "enabled_requested": bool(enable_market_env_features_requested),
-            "enabled_effective": bool(enable_market_env_features),
-            "raw_facts_requested": bool(enable_market_env_raw_facts_requested),
-            "raw_facts_effective": bool(enable_market_env_raw_facts),
-            "raw_breadth_requested": bool(enable_market_env_raw_breadth_requested),
-            "raw_breadth_effective": bool(enable_market_env_raw_breadth),
-            "disabled_reason": market_env_disabled_reason,
-            "index_symbol": str(market_env_index_symbol),
-            "lookback_days": int(market_env_lookback_days),
-            "coverage": {},
-        },
-    )
-    meta.setdefault(
-        "market_env_probe_features",
-        {
-            "enabled_requested": bool(enable_market_env_probe_features_requested),
-            "enabled_effective": bool(enable_market_env_probe_features),
-            "feature_names": [],
-            "coverage": {},
-        },
-    )
-    market_env_probe_feature_names: list[str] = []
-    if enable_market_env_probe_features:
-        try:
-            from share.contracts.market_env_contracts import get_market_env_probe_feature_names
-
-            market_env_probe_feature_names = [
-                str(x) for x in get_market_env_probe_feature_names() if str(x).strip()
-            ]
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            market_env_probe_feature_names = []
-        meta["market_env_probe_features"]["feature_names"] = list(market_env_probe_feature_names)
-    meta["market_env_model_version_id"] = ""
-    meta["market_env_daily_facts_path"] = ""
-    meta["market_env_daily_facts_trade_date_max"] = ""
-    meta["market_env_feature_profile"] = ""
-    meta["market_env_feature_count"] = 0
-    return (
-        bool(enable_market_env_features_requested),
-        bool(enable_market_env_probe_features_requested),
-        bool(enable_market_env_raw_facts_requested),
-        bool(enable_market_env_raw_breadth_requested),
-        bool(enable_market_env_features),
-        bool(enable_market_env_probe_features),
-        bool(enable_market_env_raw_facts),
-        bool(enable_market_env_raw_breadth),
-        market_env_service,
-        market_env_data_manager,
-        market_env_disabled_reason,
-        str(market_env_index_symbol),
-        int(market_env_lookback_days),
-        list(market_env_probe_feature_names),
-    )
-
-
-def _build_post_eval_gate_and_compare_payloads(
-    *,
-    eval_metrics: dict[str, Any],
-    recent_eval_metrics: dict[str, Any] | None,
-    trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
-    trader_window_band_eval_metrics: dict[str, dict[str, Any]] | None = None,
-    trader_type: str | None,
-    meta: dict[str, Any],
-    compare_cfg: dict[str, Any],
-    min_profitability: float,
-    min_win_rate: float,
-    build_eval_summary_payload_fn: Callable[..., dict[str, Any]] | None = None,
-    curriculum_plan: dict[str, Any] | None = None,
-) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
-    return _eval_diagnostics_build_post_eval_gate_and_compare_payloads(
-        eval_metrics=eval_metrics,
-        recent_eval_metrics=recent_eval_metrics,
-        trader_window_eval_metrics=trader_window_eval_metrics,
-        trader_window_band_eval_metrics=trader_window_band_eval_metrics,
-        trader_type=str(trader_type or ""),
-        meta=meta,
-        compare_cfg=compare_cfg,
-        min_profitability=float(min_profitability),
-        min_win_rate=float(min_win_rate),
-        build_eval_compare_summary_fn=_build_eval_compare_summary,
-        compute_compare_score_fn=_compute_compare_score,
-        build_eval_summary_payload_fn=(
-            build_eval_summary_payload_fn if callable(build_eval_summary_payload_fn) else _build_eval_summary_payload
-        ),
-        curriculum_plan=curriculum_plan,
-    )
 
 
 @dataclass

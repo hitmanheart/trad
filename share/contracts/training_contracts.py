@@ -12,7 +12,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -85,7 +85,7 @@ class TrainingConfig(BaseModel):
     created_by: str | None = Field(default=None, description="创建者")
 
     @model_validator(mode="after")
-    def validate_training_params(self):
+    def validate_training_params(self) -> Self:
         """验证训练参数并提供默认值"""
         # 如果是强化学习模式且rl_params为空，提供默认参数
         if self.training_mode == TrainingMode.REINFORCEMENT_LEARNING and self.rl_params is None:

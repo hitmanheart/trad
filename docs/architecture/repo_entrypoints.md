@@ -26,6 +26,39 @@
   - 职责：提供少量开发/验证快捷命令（例如 `make smoke` / `make safe`）。
   - 约束：不承载生产运行逻辑；生产入口以 `docker-compose` / `app.py` / `web_ui.py` 为准。
 
+## 文档入口补充
+
+- 当前正式总契约：
+  - `docs/architecture/PROJECT_CONTRACTS.md`
+- 当前主线实施入口：
+  - `docs/architecture/RL_MAINLINE_GUIDE.md`
+  - `docs/architecture/TEAM_DECISION_FUSION_GUIDE.md`
+- 当前模型/训练治理入口：
+  - `docs/architecture/MODEL_VERSION_REGISTRY.md`
+  - `docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md`
+  - `docs/architecture/RL_TRAINING_GOVERNANCE.md`
+  - `docs/architecture/TRAINING_CONTAINER_ROUTING.md`
+- 当前专题治理补充入口：
+  - `docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`
+  - `docs/architecture/LOGGING_GOVERNANCE.md`
+  - `docs/architecture/TRADE_GATE_GOVERNANCE.md`
+  - `docs/howto/add_new_data_type_checklist.md`
+  - `docs/quality/testing_workflow.md`
+- 当前设计候选/补强设计（非默认正式入口，但需要时可读）：
+  - `docs/architecture/PANDERA_ROLLOUT_DESIGN.md`
+
+## Archive 读法补充
+
+- `docs/archive/*.md`
+  - 默认视为历史归档与迁移来路，不作为当前正式实施入口，除非 `README.md` 明确点名。
+- `docs/architecture/*ARCHIVE*.md`
+  - 虽然路径仍在 `docs/architecture/`，但当前语义同样按“历史追溯入口”理解。
+  - 这些文件目前主要服务：
+    - 历史主线来路追溯
+    - 退役原因查询
+    - 旧阶段设计压缩说明
+  - 不得把它们直接当成今天的默认实施文档；当前实施优先读 `README.md` 和 `PROJECT_CONTRACTS.md` 点名入口。
+
 ## 可再生产物（不应留在根目录）
 
 - 覆盖率产物已统一到 `reports/coverage/`

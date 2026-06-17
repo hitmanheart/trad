@@ -10,9 +10,11 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
+from tests.zservices.trading.trading_policy_test_helpers import (
+    setup_structure_and_breadth_snapshot,
+)
 from zservices.trading.trading_policy_service import apply_trading_policy, derive_policy_params
 
 
@@ -139,7 +141,7 @@ def test_policy_non_default_team_plan_context_must_fail_closed_without_behavior_
     assert boundary.get('behavior_applied') is False
 
 
-def test_policy_missing_signal_holding_is_not_synthesized_into_formal_plan() -> None:
+def test_policy_missing_signal_holding_is_soft_carried_forward_within_cap() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -195,8 +197,13 @@ def test_policy_missing_signal_holding_is_not_synthesized_into_formal_plan() -> 
     )
 
     assert diag.get('status') == 'success'
-    assert 'AAA' not in adjusted
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.4
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
     assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.01
+    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    assert strategy.get('mode') == 'within_cap'
+    assert strategy.get('carry_forward_soft_symbols') == ['AAA']
+    assert strategy.get('cap_binding_with_explicit_targets') is False
     effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
@@ -208,7 +215,7 @@ def test_policy_missing_signal_holding_is_not_synthesized_into_formal_plan() -> 
     assert int((aging.get('latest_buy_trading_day_age') or {}).get('count') or 0) == 0
 
 
-def test_policy_missing_signal_holding_stays_absent_even_with_small_new_target() -> None:
+def test_policy_missing_signal_holding_is_retained_when_small_new_target_still_within_cap() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
 
     portfolio = {
@@ -257,14 +264,19 @@ def test_policy_missing_signal_holding_stays_absent_even_with_small_new_target()
     )
 
     assert diag.get('status') == 'success'
-    assert 'AAA' not in adjusted
+    assert float((adjusted.get('AAA') or {}).get('target_position') or 0.0) == 0.4
+    assert str((adjusted.get('AAA') or {}).get('policy_scope') or '') != 'global'
     assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.05
+    strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
+    assert strategy.get('mode') == 'within_cap'
+    assert strategy.get('carry_forward_soft_symbols') == ['AAA']
+    assert strategy.get('cap_binding_with_explicit_targets') is False
     effects = diag.get('effects') if isinstance(diag.get('effects'), dict) else {}
     assert effects.get('carry_forward_without_exit_signal_symbols') == []
     assert int(effects.get('carry_forward_without_exit_signal_count') or 0) == 0
 
 
-def test_policy_missing_signal_holding_does_not_compete_with_explicit_new_raw_target_when_gross_exposure_is_tight() -> None:
+def test_policy_missing_signal_holding_is_dropped_to_preserve_explicit_new_target_when_gross_exposure_is_tight() -> None:
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=0.3)
 
     portfolio = {
@@ -319,7 +331,9 @@ def test_policy_missing_signal_holding_does_not_compete_with_explicit_new_raw_ta
 
     strategy = ((diag.get('budgets') or {}).get('gross_exposure_cap_strategy') or {})
     assert diag.get('status') == 'success'
-    assert strategy.get('mode') == 'within_cap'
+    assert strategy.get('mode') == 'explicit_targets_first_drop_soft_carry_forward'
+    assert strategy.get('carry_forward_soft_symbols') == ['AAA']
+    assert strategy.get('cap_binding_with_explicit_targets') is True
     assert float((adjusted.get('DDD') or {}).get('target_position') or 0.0) == 0.3
     assert 'AAA' not in adjusted
     assert str((adjusted.get('DDD') or {}).get('policy_scope') or '') != 'global'
@@ -965,53 +979,21 @@ def test_policy_take_profit_ladder_is_diagnostics_only() -> None:
 def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
-    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
-    structure_dir.mkdir(parents=True, exist_ok=True)
-    structure_path = structure_dir / 'structure_intent_report_last.json'
-    structure_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'research_only': True,
-                'formal_use_allowed': False,
-                'results': {
-                    'windows': [
-                        {
-                            'status': 'ready',
-                            'trade_date': '2026-05-13',
-                            'symbol_readout_map': {
-                                'AAA': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.52,
-                                        'distribution_risk_score': 0.21,
-                                    },
-                                },
-                            },
-                        }
-                    ]
+    setup_structure_and_breadth_snapshot(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        module=m,
+        breadth=0.75,
+        symbol_readout_map={
+            'AAA': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.52,
+                    'distribution_risk_score': 0.21,
                 },
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
+            }
+        },
     )
-    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
-    breadth_path.parent.mkdir(parents=True, exist_ok=True)
-    breadth_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'source_trade_date': '2026-05-13',
-                'breadth': 0.75,
-                'no_behavior_change': True,
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
-    )
-    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
-    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
 
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
     portfolio = {
@@ -1064,53 +1046,21 @@ def test_policy_v32_strong_confirmed_slows_take_profit_reduction(tmp_path, monke
 def test_policy_v32_strong_confirmed_does_not_override_explicit_sell(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
-    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
-    structure_dir.mkdir(parents=True, exist_ok=True)
-    structure_path = structure_dir / 'structure_intent_report_last.json'
-    structure_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'research_only': True,
-                'formal_use_allowed': False,
-                'results': {
-                    'windows': [
-                        {
-                            'status': 'ready',
-                            'trade_date': '2026-05-13',
-                            'symbol_readout_map': {
-                                'AAA': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.52,
-                                        'distribution_risk_score': 0.21,
-                                    },
-                                },
-                            },
-                        }
-                    ]
+    setup_structure_and_breadth_snapshot(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        module=m,
+        breadth=0.75,
+        symbol_readout_map={
+            'AAA': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.52,
+                    'distribution_risk_score': 0.21,
                 },
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
+            }
+        },
     )
-    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
-    breadth_path.parent.mkdir(parents=True, exist_ok=True)
-    breadth_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'source_trade_date': '2026-05-13',
-                'breadth': 0.75,
-                'no_behavior_change': True,
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
-    )
-    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
-    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
 
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
     portfolio = {
@@ -2746,67 +2696,35 @@ def test_policy_market_fact_shadow_degrades_when_required_fields_missing() -> No
 def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shadow_alias(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
-    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
-    structure_dir.mkdir(parents=True, exist_ok=True)
-    structure_path = structure_dir / 'structure_intent_report_last.json'
-    structure_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'research_only': True,
-                'formal_use_allowed': False,
-                'results': {
-                    'windows': [
-                        {
-                            'status': 'ready',
-                            'trade_date': '2026-05-13',
-                            'symbol_readout_map': {
-                                'AAA': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.52,
-                                        'distribution_risk_score': 0.21,
-                                    },
-                                },
-                                'BBB': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.30,
-                                        'distribution_risk_score': 0.18,
-                                    },
-                                },
-                                'CCC': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.50,
-                                        'distribution_risk_score': 0.22,
-                                    },
-                                },
-                            },
-                        }
-                    ]
+    setup_structure_and_breadth_snapshot(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        module=m,
+        breadth=0.75,
+        symbol_readout_map={
+            'AAA': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.52,
+                    'distribution_risk_score': 0.21,
                 },
             },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
-    )
-    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
-    breadth_path.parent.mkdir(parents=True, exist_ok=True)
-    breadth_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'source_trade_date': '2026-05-13',
-                'breadth': 0.75,
-                'no_behavior_change': True,
+            'BBB': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.30,
+                    'distribution_risk_score': 0.18,
+                },
             },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
+            'CCC': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.50,
+                    'distribution_risk_score': 0.22,
+                },
+            },
+        },
     )
-    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
-    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
 
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
     portfolio = {
@@ -2905,53 +2823,21 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
 def test_policy_records_continuation_policy_v1_candidate_watch_as_diagnostic_only(tmp_path, monkeypatch) -> None:
     import zservices.trading.trading_policy_service as m
 
-    structure_dir = tmp_path / 'runtime_data' / 'tmp' / 'structure_intent_fullscope'
-    structure_dir.mkdir(parents=True, exist_ok=True)
-    structure_path = structure_dir / 'structure_intent_report_last.json'
-    structure_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'research_only': True,
-                'formal_use_allowed': False,
-                'results': {
-                    'windows': [
-                        {
-                            'status': 'ready',
-                            'trade_date': '2026-05-13',
-                            'symbol_readout_map': {
-                                'AAA': {
-                                    'trade_date': '2026-05-13',
-                                    'structure_scores': {
-                                        'pullback_quality': 0.50,
-                                        'distribution_risk_score': 0.22,
-                                    },
-                                },
-                            },
-                        }
-                    ]
+    setup_structure_and_breadth_snapshot(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        module=m,
+        breadth=0.71,
+        symbol_readout_map={
+            'AAA': {
+                'trade_date': '2026-05-13',
+                'structure_scores': {
+                    'pullback_quality': 0.50,
+                    'distribution_risk_score': 0.22,
                 },
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
+            }
+        },
     )
-    breadth_path = tmp_path / 'runtime_data' / 'market_breadth_daily_last.json'
-    breadth_path.parent.mkdir(parents=True, exist_ok=True)
-    breadth_path.write_text(
-        json.dumps(
-            {
-                'status': 'ready',
-                'source_trade_date': '2026-05-13',
-                'breadth': 0.71,
-                'no_behavior_change': True,
-            },
-            ensure_ascii=False,
-        ),
-        encoding='utf-8',
-    )
-    monkeypatch.setattr(m, 'STRUCTURE_INTENT_FULLSCOPE_LAST_PATH', structure_path)
-    monkeypatch.setattr(m, 'MARKET_BREADTH_LAST_PATH', breadth_path)
 
     cfg = _Cfg(max_position_size=0.9, target_gross_exposure=1.0)
     portfolio = {

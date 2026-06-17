@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """增强RL契约测试"""
 
+from __future__ import annotations
+
 import pytest
 
 from share.contracts.evaluation_contracts import EvaluationMode, EvaluatorType, RLEvaluationConfig
@@ -15,7 +17,7 @@ from zcore.evaluation.rl_model_manager import RLModelManager
 class TestEnhancedRLModelConfig:
     """测试EnhancedRLModelConfig契约"""
 
-    def test_config_creation(self):
+    def test_config_creation(self) -> None:
         """测试配置创建"""
         from share.contracts.rl_environment_contracts import RLAlgorithmType
 
@@ -35,7 +37,7 @@ class TestEnhancedRLModelConfig:
         assert config.policy == "MlpPolicy"
         assert config.learning_rate == 3e-4
 
-    def test_enhanced_config_validation(self):
+    def test_enhanced_config_validation(self) -> None:
         """测试增强配置验证"""
         from share.contracts.rl_environment_contracts import RLAlgorithmType
 
@@ -62,7 +64,7 @@ class TestEnhancedRLModelConfig:
 class TestRLEvaluationConfig:
     """测试RLEvaluationConfig契约"""
 
-    def test_evaluation_config_creation(self):
+    def test_evaluation_config_creation(self) -> None:
         """测试评估配置创建"""
         config = RLEvaluationConfig(
             evaluator_type=EvaluatorType.RL_UNIFIED,
@@ -81,7 +83,7 @@ class TestRLEvaluationConfig:
         assert config.symbol == "AAPL"
         assert config.start_date == "2023-01-01"
 
-    def test_evaluation_mode_enum(self):
+    def test_evaluation_mode_enum(self) -> None:
         """测试评估模式枚举"""
         # 测试所有评估模式
         assert EvaluationMode.BACKTEST.value == "backtest"
@@ -104,14 +106,14 @@ class TestRLEvaluationConfig:
 class TestRLModelManagerContracts:
     """测试RLModelManager契约"""
 
-    def test_model_manager_initialization(self):
+    def test_model_manager_initialization(self) -> None:
         """测试模型管理器初始化"""
         manager = RLModelManager()
         assert manager is not None
         assert hasattr(manager, "create_enhanced_model")
         assert hasattr(manager, "create_model_comparison")
 
-    def test_create_enhanced_model_signature(self):
+    def test_create_enhanced_model_signature(self) -> None:
         """测试create_enhanced_model方法签名"""
         manager = RLModelManager()
 
@@ -130,7 +132,7 @@ class TestRLModelManagerContracts:
             # 预期的异常（如缺少环境），验证异常类型合理
             assert isinstance(e, (ValueError, ImportError, AttributeError))
 
-    def test_create_model_comparison_signature(self):
+    def test_create_model_comparison_signature(self) -> None:
         """测试create_model_comparison方法签名"""
         manager = RLModelManager()
 
@@ -153,13 +155,13 @@ class TestRLModelManagerContracts:
 class TestUnifiedTrainingEvaluatorContracts:
     """测试UnifiedTrainingEvaluator契约"""
 
-    def test_evaluator_initialization(self):
+    def test_evaluator_initialization(self) -> None:
         """测试评估器初始化"""
         evaluator = UnifiedTrainingEvaluator()
         assert evaluator is not None
         assert hasattr(evaluator, "evaluate_rl_model_enhanced")
 
-    def test_evaluate_rl_model_enhanced_signature(self):
+    def test_evaluate_rl_model_enhanced_signature(self) -> None:
         """测试evaluate_rl_model_enhanced方法签名"""
         evaluator = UnifiedTrainingEvaluator()
 
@@ -206,7 +208,7 @@ class TestUnifiedTrainingEvaluatorContracts:
 class TestPerformanceMetricsContracts:
     """测试PerformanceMetrics契约"""
 
-    def test_performance_metrics_structure(self):
+    def test_performance_metrics_structure(self) -> None:
         """测试性能指标结构"""
         metrics = PerformanceMetrics(
             # 收益指标
@@ -306,35 +308,35 @@ class TestPerformanceMetricsContracts:
 class MockRLEnv:
     """模拟RL环境"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.observation_space = None
         self.action_space = None
 
-    def reset(self):
+    def reset(self) -> list[float]:
         return [0.0, 0.0, 0.0]
 
-    def step(self, action):
+    def step(self, action: object) -> tuple[list[float], float, bool, dict[str, object]]:
         return [0.0, 0.0, 0.0], 0.0, False, {}
 
-    def close(self):
+    def close(self) -> None:
         pass
 
 
 class MockRLModel:
     """模拟RL模型用于测试"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.model_name = "mock_model"
 
-    def predict(self, obs, deterministic=True):
+    def predict(self, obs: object, deterministic: bool = True) -> tuple[int, None]:
         """模拟预测方法"""
         return 0, None  # 简单返回动作
 
-    def learn(self, total_timesteps):
+    def learn(self, total_timesteps: int) -> None:
         """模拟学习方法"""
         pass
 
-    def save(self, path):
+    def save(self, path: str) -> None:
         """模拟保存方法"""
         pass
 

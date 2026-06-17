@@ -7,7 +7,7 @@ class StockProfiler:
     画像将以标签形式呈现，例如“高波动”、“趋势强”、“资金流入”等。
     """
 
-    def __init__(self, config_manager=None):
+    def __init__(self, config_manager: object | None = None) -> None:
         """初始化股票画像生成器。
         :param config_manager: 配置管理器实例，用于获取画像定义的阈值等。
         """

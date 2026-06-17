@@ -20,7 +20,7 @@ DAILY_INDEX_CHECK_RECOVERABLE_EXCEPTIONS = (
 )
 
 
-def daily_check():
+def daily_check() -> None:
     """执行每日检查"""
     logging.info("开始每日索引和数据文件检查")
     try:

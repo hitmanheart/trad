@@ -29,7 +29,7 @@ from zcore.kernel.validation_decorators import ContractValidationResult
 class TestValidationMetrics:
     """测试验证指标类"""
 
-    def test_metrics_initialization(self):
+    def test_metrics_initialization(self) -> None:
         """测试指标初始化"""
         metrics = ValidationMetrics()
 
@@ -41,7 +41,7 @@ class TestValidationMetrics:
         assert metrics.min_validation_time == float("inf")
         assert metrics.contract_stats == {}
 
-    def test_add_successful_validation_result(self):
+    def test_add_successful_validation_result(self) -> None:
         """测试添加成功验证结果"""
         metrics = ValidationMetrics()
         result = ContractValidationResult(
@@ -70,7 +70,7 @@ class TestValidationMetrics:
         assert stats["failed"] == 0
         assert stats["avg_time"] == 0.5
 
-    def test_add_failed_validation_result(self):
+    def test_add_failed_validation_result(self) -> None:
         """测试添加失败验证结果"""
         metrics = ValidationMetrics()
         result = ContractValidationResult(
@@ -89,7 +89,7 @@ class TestValidationMetrics:
         assert metrics.failed_validations == 1
         assert metrics.total_validation_time == 0.3
 
-    def test_success_rate_calculation(self):
+    def test_success_rate_calculation(self) -> None:
         """测试成功率计算"""
         metrics = ValidationMetrics()
 
@@ -119,7 +119,7 @@ class TestValidationMetrics:
 
         assert metrics.success_rate == 0.5  # 1/2
 
-    def test_avg_validation_time_calculation(self):
+    def test_avg_validation_time_calculation(self) -> None:
         """测试平均验证时间计算"""
         metrics = ValidationMetrics()
 
@@ -153,7 +153,7 @@ class TestValidationMetrics:
 class TestValidationRegistry:
     """测试验证注册表类"""
 
-    def test_registry_initialization(self):
+    def test_registry_initialization(self) -> None:
         """测试注册表初始化"""
         registry = ValidationRegistry()
 
@@ -161,7 +161,7 @@ class TestValidationRegistry:
         assert contracts["data_contracts"] == []
         assert contracts["service_contracts"] == []
 
-    def test_register_data_contract(self):
+    def test_register_data_contract(self) -> None:
         """测试注册数据契约"""
         registry = ValidationRegistry()
 
@@ -175,7 +175,7 @@ class TestValidationRegistry:
         contracts = registry.list_contracts()
         assert "test_data:1.0" in contracts["data_contracts"]
 
-    def test_register_service_contract(self):
+    def test_register_service_contract(self) -> None:
         """测试注册服务契约"""
         registry = ValidationRegistry()
 
@@ -189,7 +189,7 @@ class TestValidationRegistry:
         contracts = registry.list_contracts()
         assert "test_service:1.0" in contracts["service_contracts"]
 
-    def test_get_data_contract_by_version(self):
+    def test_get_data_contract_by_version(self) -> None:
         """测试按版本获取数据契约"""
         registry = ValidationRegistry()
 
@@ -216,7 +216,7 @@ class TestValidationRegistry:
         latest = registry.get_data_contract("test_data", "latest")
         assert latest == contract_v2  # 应该返回版本号更高的
 
-    def test_get_nonexistent_contract(self):
+    def test_get_nonexistent_contract(self) -> None:
         """测试获取不存在的契约"""
         registry = ValidationRegistry()
 
@@ -226,7 +226,7 @@ class TestValidationRegistry:
         result = registry.get_service_contract("nonexistent", "1.0")
         assert result is None
 
-    def test_validate_data_with_cache_success(self):
+    def test_validate_data_with_cache_success(self) -> None:
         """测试带缓存的数据验证（成功情况）"""
         registry = ValidationRegistry()
 
@@ -253,7 +253,7 @@ class TestValidationRegistry:
         # 验证契约的validate_data方法被调用
         contract.validate_data.assert_called_once_with(test_data)
 
-    def test_validate_data_with_cache_failure(self):
+    def test_validate_data_with_cache_failure(self) -> None:
         """测试带缓存的数据验证（失败情况）"""
         registry = ValidationRegistry()
 
@@ -264,7 +264,7 @@ class TestValidationRegistry:
         assert "未找到契约" in result.errors[0]
         assert result.contract_name == "nonexistent"
 
-    def test_cache_functionality(self):
+    def test_cache_functionality(self) -> None:
         """测试缓存功能"""
         registry = ValidationRegistry()
 
@@ -292,7 +292,7 @@ class TestValidationRegistry:
         # 验证契约的validate_data方法只被调用一次
         assert contract.validate_data.call_count == 1
 
-    def test_clear_cache(self):
+    def test_clear_cache(self) -> None:
         """测试清空缓存"""
         registry = ValidationRegistry()
 
@@ -313,7 +313,7 @@ class TestValidationRegistry:
         assert result.validation_type == "data"
         assert result.validation_time > 0
 
-    def test_metrics_integration(self):
+    def test_metrics_integration(self) -> None:
         """测试指标集成"""
         registry = ValidationRegistry()
 
@@ -342,27 +342,27 @@ class TestValidationRegistry:
 class TestGlobalAPI:
     """测试全局API函数"""
 
-    def test_get_validation_registry(self):
+    def test_get_validation_registry(self) -> None:
         """测试获取全局注册表"""
         registry = get_validation_registry()
         assert isinstance(registry, ValidationRegistry)
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_register_data_contract_global(self, mock_registry):
+    def test_register_data_contract_global(self, mock_registry: Mock) -> None:
         """测试全局数据契约注册"""
         contract = Mock(spec=DataContract)
         register_data_contract(contract)
         mock_registry.register_data_contract.assert_called_once_with(contract)
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_register_service_contract_global(self, mock_registry):
+    def test_register_service_contract_global(self, mock_registry: Mock) -> None:
         """测试全局服务契约注册"""
         contract = Mock(spec=ServiceContract)
         register_service_contract(contract)
         mock_registry.register_service_contract.assert_called_once_with(contract)
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_validate_data_global_with_cache(self, mock_registry):
+    def test_validate_data_global_with_cache(self, mock_registry: Mock) -> None:
         """测试全局数据验证（使用缓存）"""
         mock_result = ContractValidationResult(
             is_valid=True,
@@ -382,7 +382,7 @@ class TestGlobalAPI:
         )
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_validate_data_global_without_cache(self, mock_registry):
+    def test_validate_data_global_without_cache(self, mock_registry: Mock) -> None:
         """测试全局数据验证（不使用缓存）"""
         # 模拟契约
         mock_contract = Mock(spec=DataContract)
@@ -395,7 +395,7 @@ class TestGlobalAPI:
         assert result.contract_name == "test_contract"
         mock_registry.get_data_contract.assert_called_once_with("test_contract", "latest")
 
-    def test_get_validation_metrics_global(self):
+    def test_get_validation_metrics_global(self) -> None:
         """测试获取全局验证指标"""
         metrics_dict = get_validation_metrics()
 
@@ -422,13 +422,13 @@ class TestGlobalAPI:
         assert "timeout" in config
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_clear_validation_cache_global(self, mock_registry):
+    def test_clear_validation_cache_global(self, mock_registry: Mock) -> None:
         """测试全局清空验证缓存"""
         clear_validation_cache()
         mock_registry.clear_cache.assert_called_once()
 
     @patch("zcore.kernel.auto_validation._global_registry")
-    def test_reset_validation_metrics_global(self, mock_registry):
+    def test_reset_validation_metrics_global(self, mock_registry: Mock) -> None:
         """测试全局重置验证指标"""
         reset_validation_metrics()
         mock_registry.reset_metrics.assert_called_once()
@@ -437,14 +437,14 @@ class TestGlobalAPI:
 class TestEdgeCases:
     """测试边界情况"""
 
-    def test_metrics_with_infinity_min_time(self):
+    def test_metrics_with_infinity_min_time(self) -> None:
         """测试指标中的无穷小时间处理"""
         metrics_dict = get_validation_metrics()
 
         # 当没有验证时，min_validation_time应该被转换为0.0
         assert metrics_dict["min_validation_time"] == 0.0
 
-    def test_cache_size_limit(self):
+    def test_cache_size_limit(self) -> None:
         """测试缓存大小限制"""
         registry = ValidationRegistry()
 

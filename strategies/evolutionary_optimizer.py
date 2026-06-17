@@ -1,8 +1,9 @@
 import json
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from copy import deepcopy
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 
@@ -22,7 +23,11 @@ EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS = (
 
 # scikit-learn 1.0+ no longer exports sharpe_ratio directly.
 # Using a custom implementation.
-def sharpe_ratio(returns, risk_free_rate=0.0, periods=252):
+def sharpe_ratio(
+    returns: Sequence[float] | np.ndarray[Any, Any],
+    risk_free_rate: float = 0.0,
+    periods: int = 252,
+) -> float:
     """Calculates the Sharpe ratio.
     :param returns: Series of returns.
     :param risk_free_rate: Risk-free rate.
@@ -49,7 +54,11 @@ except ImportError:
     )
 
 
-def evaluate_policy(model, env, n_eval_episodes=10):
+def evaluate_policy(
+    model: object,
+    env: object,
+    n_eval_episodes: int = 10,
+) -> tuple[float, float]:
     """Generic evaluation function.
     - Uses stable_baselines3's evaluate_policy if available.
     - Otherwise, uses a lightweight fallback.

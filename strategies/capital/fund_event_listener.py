@@ -5,8 +5,8 @@
 class FundEventListener:
     """资金事件监听器类"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化监听器"""
 
-    def listen_for_events(self):
+    def listen_for_events(self) -> None:
         """监听事件"""

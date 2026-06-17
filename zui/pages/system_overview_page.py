@@ -403,8 +403,8 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
-    """兼容层：优先正式 batch last；若不存在则回退旧 manual-compat 报告。"""
+def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
+    """兼容层：优先正式 batch last；若不存在则回退手工正式训练兼容报告。"""
     batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
     obj = _try_read_json_dict(batch_path)
     if isinstance(obj, dict):
@@ -412,7 +412,8 @@ def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
         obj["_report_path"] = str(batch_path.as_posix())
         return obj
 
-    latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
+    latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
+    legacy_latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
     candidates: list[tuple[tuple[str, str, str], dict[str, Any]]] = []
 
     def _append_candidate(path: Path) -> None:
@@ -440,19 +441,37 @@ def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
             _append_candidate(path)
     if latest_path.exists():
         _append_candidate(latest_path)
+    if legacy_latest_path.exists():
+        _append_candidate(legacy_latest_path)
     if not candidates:
         return None
     candidates.sort(key=lambda item: item[0], reverse=True)
     return candidates[0][1]
 
 
-def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
+def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
+    """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
+    return _load_latest_rl_manual_compat_training_report()
+
+
+def _load_latest_rl_manual_compat_training_progress() -> dict[str, Any] | None:
     """兼容层：旧 manual-compat progress 仍可读，供迁移期工作台展示。"""
-    path = Path("runtime_data") / "tmp" / "rl_high_budget_training_progress_last.json"
+    path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_progress_last.json"
     obj = _try_read_json_dict(path)
+    if not isinstance(obj, dict):
+        legacy_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_progress_last.json"
+        obj = _try_read_json_dict(legacy_path)
+        if isinstance(obj, dict):
+            obj["_progress_path"] = str(legacy_path.as_posix())
+            return obj
     if isinstance(obj, dict):
         obj["_progress_path"] = str(path.as_posix())
     return obj if isinstance(obj, dict) else None
+
+
+def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
+    """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
+    return _load_latest_rl_manual_compat_training_progress()
 
 
 def _load_active_training_tasks() -> list[dict[str, Any]]:
@@ -574,7 +593,7 @@ def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str,
 def _build_rl_workspace_entry_summary(
     *,
     rl_latest: dict[str, dict[str, Any]],
-    rl_high_budget_last: dict[str, Any] | None,
+    rl_manual_compat_last: dict[str, Any] | None,
 ) -> dict[str, Any]:
     latest = rl_latest if isinstance(rl_latest, dict) else {}
     ready_count = sum(1 for item in latest.values() if isinstance(item, dict) and str(item.get("status") or "").strip())
@@ -585,7 +604,7 @@ def _build_rl_workspace_entry_summary(
     ]
     schema_versions = [item for item in schema_versions if item]
     latest_schema = max(schema_versions) if schema_versions else "-"
-    manual_training = rl_high_budget_last if isinstance(rl_high_budget_last, dict) else {}
+    manual_training = rl_manual_compat_last if isinstance(rl_manual_compat_last, dict) else {}
     acceptance = (
         manual_training.get("acceptance_summary")
         if isinstance(manual_training.get("acceptance_summary"), dict)
@@ -596,14 +615,15 @@ def _build_rl_workspace_entry_summary(
         "latest_ready_trader_count": int(ready_count),
         "latest_schema": latest_schema,
         "high_budget_status": str(manual_training.get("status") or "missing"),
+        "manual_compat_status": str(manual_training.get("status") or "missing"),
         "manual_training_status": str(manual_training.get("status") or "missing"),
         "promoted_count": int(len(promoted)),
         "promoted_traders": promoted,
         "manual_training_report_path": str(
-            manual_training.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"
+            manual_training.get("_report_path") or "runtime_data/tmp/rl_manual_compat_training_last.json"
         ),
         "report_path": str(
-            manual_training.get("_report_path") or "runtime_data/tmp/rl_high_budget_training_last.json"
+            manual_training.get("_report_path") or "runtime_data/tmp/rl_manual_compat_training_last.json"
         ),
     }
 
@@ -1159,8 +1179,8 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
 
 def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rl_latest = _load_latest_trader_rl_training_entries()
-    manual_training_report = _load_latest_rl_high_budget_training_report() or {}
-    manual_training_progress = _load_latest_rl_high_budget_training_progress() or {}
+    manual_training_report = _load_latest_rl_manual_compat_training_report() or {}
+    manual_training_progress = _load_latest_rl_manual_compat_training_progress() or {}
     active_training_tasks = _load_active_training_tasks()
     market_env_last = _load_latest_market_env_training_history_entry() or {}
     sector_env_last = _load_latest_sector_env_training_history_entry() or {}
@@ -1541,10 +1561,10 @@ class SystemOverviewPage(ZBasePage):
             st.rerun()
 
         rl_latest = _load_latest_trader_rl_training_entries()
-        rl_high_budget_last = _load_latest_rl_high_budget_training_report() or {}
+        rl_manual_compat_last = _load_latest_rl_manual_compat_training_report() or {}
         rl_workspace_summary = _build_rl_workspace_entry_summary(
             rl_latest=rl_latest,
-            rl_high_budget_last=rl_high_budget_last,
+            rl_manual_compat_last=rl_manual_compat_last,
         )
         st.markdown("### 🧠 RL 摘要入口")
         st.write(
@@ -2719,17 +2739,17 @@ class SystemOverviewPage(ZBasePage):
                 hide_index=True,
             )
 
-        high_budget_row = next((row for row in training_rows if str(row.get("job_key")) == "rl_high_budget_training"), None)
-        if isinstance(high_budget_row, dict) and str(high_budget_row.get("last_status") or "").lower() == "running":
+        manual_training_row = next((row for row in training_rows if str(row.get("job_key")) == "rl_high_budget_training"), None)
+        if isinstance(manual_training_row, dict) and str(manual_training_row.get("last_status") or "").lower() == "running":
             c1, c2, c3, c4 = st.columns(4)
             with c1:
-                st.metric("手工训练进度", str(high_budget_row.get("progress_pct") or "-"))
+                st.metric("手工训练进度", str(manual_training_row.get("progress_pct") or "-"))
             with c2:
-                st.metric("手工训练预计剩余时间", str(high_budget_row.get("eta") or "-"))
+                st.metric("手工训练预计剩余时间", str(manual_training_row.get("eta") or "-"))
             with c3:
-                st.metric("当前状态", _status_text(high_budget_row.get("last_status")))
+                st.metric("当前状态", _status_text(manual_training_row.get("last_status")))
             with c4:
-                st.metric("最近完成", str(high_budget_row.get("last_result_summary") or "-"))
+                st.metric("最近完成", str(manual_training_row.get("last_result_summary") or "-"))
 
         preferred = [
             "job_name_en",
@@ -2777,7 +2797,9 @@ class SystemOverviewPage(ZBasePage):
         else:
             st.info("暂无其他自动任务事实。")
         st.caption(
-            '注：手工正式训练的"整体进度/预计剩余时间"来自 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；'
+            '注：手工正式训练的"整体进度/预计剩余时间"优先来自 '
+            '`runtime_data/tmp/rl_manual_compat_training_progress_last.json`，'
+            '旧兼容别名仍是 `runtime_data/tmp/rl_high_budget_training_progress_last.json`；'
             "当前运行中训练来自 `runtime_data/tmp/active_training_tasks.json`；"
             "其他自动任务以 `data_cache/data_update_history/` 的最近一次真实落盘为准。"
         )

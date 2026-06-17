@@ -76,12 +76,12 @@ class TestStateManager:
     def register_singleton_resetter(self, name: str, resetter: SingletonResetter) -> None:
         """Register singleton resetter"""
         self._singleton_resetters[name] = resetter
-        self.logger.debug(f"Register singleton resetter: {name}")
+        self.logger.debug("Register singleton resetter: %s", name)
 
     def register_cache_clearer(self, name: str, clearer: Any) -> None:
         """Register cache clearer"""
         self._cache_clearers[name] = clearer
-        self.logger.debug(f"Register cache clearer: {name}")
+        self.logger.debug("Register cache clearer: %s", name)
 
     def reset_all_singletons(self) -> list[str]:
         """Reset all registered singletons"""
@@ -91,9 +91,9 @@ class TestStateManager:
             try:
                 resetter.reset_instance()
                 reset_list.append(name)
-                self.logger.debug(f"Reset singleton: {name}")
+                self.logger.debug("Reset singleton: %s", name)
             except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.warning(f"Failed to reset singleton {name}: {e}")
+                self.logger.warning("Failed to reset singleton %s: %s", name, e)
 
         # Reset known global singletons
         self._reset_known_singletons(reset_list)
@@ -114,9 +114,9 @@ class TestStateManager:
                     clearer()
 
                 cleared_list.append(name)
-                self.logger.debug(f"Clear cache: {name}")
+                self.logger.debug("Clear cache: %s", name)
             except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-                self.logger.warning(f"Failed to clear cache {name}: {e}")
+                self.logger.warning("Failed to clear cache %s: %s", name, e)
 
         return cleared_list
 
@@ -129,7 +129,7 @@ class TestStateManager:
             reset_app()
             reset_list.append("AppConfig")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset AppConfig: {e}")
+            self.logger.debug("Failed to reset AppConfig: %s", e)
 
         try:
             # Reset Container
@@ -138,7 +138,7 @@ class TestStateManager:
             reset_container()
             reset_list.append("Container")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset Container: {e}")
+            self.logger.debug("Failed to reset Container: %s", e)
 
         try:
             # Reset UnifiedDataManagerFactory
@@ -149,7 +149,7 @@ class TestStateManager:
             get_unified_data_manager_factory().clear_instances()
             reset_list.append("UnifiedDataManagerFactory")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset UnifiedDataManagerFactory: {e}")
+            self.logger.debug("Failed to reset UnifiedDataManagerFactory: %s", e)
 
         try:
             # Reset PathConfig
@@ -158,7 +158,7 @@ class TestStateManager:
             reset_path_manager()
             reset_list.append("PathConfig")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset PathConfig: {e}")
+            self.logger.debug("Failed to reset PathConfig: %s", e)
 
         # ServiceLocator 已退役；容器重置由 reset_container 负责。
 
@@ -169,7 +169,7 @@ class TestStateManager:
             ModelPersistenceFactory.clear_cache()
             reset_list.append("ModelPersistenceFactory")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset ModelPersistenceFactory: {e}")
+            self.logger.debug("Failed to reset ModelPersistenceFactory: %s", e)
 
         try:
             # Reset cache manager
@@ -179,7 +179,7 @@ class TestStateManager:
             cache_manager.clear()
             reset_list.append("UnifiedCacheEngine")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug(f"Failed to reset UnifiedCacheEngine: {e}")
+            self.logger.debug("Failed to reset UnifiedCacheEngine: %s", e)
 
     @contextmanager
     def isolate_test_environment(self, test_name: str):
@@ -187,7 +187,7 @@ class TestStateManager:
         test_id = f"{test_name}_{int(time.time() * 1000)}"
         start_time = time.time()
 
-        self.logger.info(f"Start test environment isolation: {test_name}")
+        self.logger.info("Start test environment isolation: %s", test_name)
 
         # Reset state
         singletons_reset = self.reset_all_singletons()
@@ -221,10 +221,12 @@ class TestStateManager:
         self.clear_all_caches()
 
         self.logger.info(
-            f"Test environment cleanup completed: {context.test_name}, "
-            f"Duration: {duration:.2f}s, "
-            f"Reset singletons: {len(context.singletons_reset)}, "
-            f"Clear caches: {len(context.caches_cleared)}"
+            "Test environment cleanup completed: %s, Duration: %.2fs, "
+            "Reset singletons: %d, Clear caches: %d",
+            context.test_name,
+            duration,
+            len(context.singletons_reset),
+            len(context.caches_cleared),
         )
 
     def get_active_contexts(self) -> dict[str, TestContext]:

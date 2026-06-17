@@ -98,12 +98,12 @@
 
 - 手工正式训练（兼容入口）
   - 正式主入口：`tools/run_rl_training_from_schedule.py`
-  - 兼容外壳：`tools/run_rl_high_budget_training.py`
+  - 兼容外壳：`tools/run_rl_manual_compat_training.py`
   - 默认训练量：`1000000 + 400000`
   - 默认 repeat：`formal_repeat_runs=1`
   - 默认行为：`disable_incumbent_continue=true`
   - 当前课程默认值：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
-  - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_high_budget_training.py` 与 `rl_high_budget_training_last.json` 仍沿用旧名字，但现在只是手工正式训练兼容外壳和兼容汇总，不代表第二条正式训练主链。
+  - 人话：默认从 0 起训，集中预算冲更强 challenger。`run_rl_manual_compat_training.py` 是当前规范入口；`run_rl_high_budget_training.py` 与 `rl_high_budget_training_last.json` 仅继续保留为兼容别名，不代表第二条正式训练主链。
 
 - 周期性 scratch challenger
   - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`

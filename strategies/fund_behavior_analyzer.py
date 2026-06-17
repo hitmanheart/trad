@@ -52,9 +52,9 @@ class FundBehaviorAnalyzer:
     def __init__(
         self,
         config: dict[str, Any] | None = None,
-        data_processor=None,
-        data_manager=None,
-    ):
+        data_processor: object | None = None,
+        data_manager: object | None = None,
+    ) -> None:
         """初始化资金行为分析官增强版
         :param config: 配置字典
         :param data_processor: 数据处理器实例
@@ -124,7 +124,7 @@ class FundBehaviorAnalyzer:
         else:
             transaction_data["net_flow"] = 0
 
-        def calculate_amount_ratio(row):
+        def calculate_amount_ratio(row: pd.Series) -> float:
             """计算成交额与市值比例，优先使用 amount 字段"""
             market_cap = row.get("market_cap", 0)
             if market_cap == 0:

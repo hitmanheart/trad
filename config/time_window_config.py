@@ -376,17 +376,17 @@ class TimeWindowConfigManager:
         """获取所有时间窗口配置"""
         return self._config_cache.copy()
 
-    def get_global_setting(self, key: str, default=None):
+    def get_global_setting(self, key: str, default: object | None = None) -> object | None:
         """获取全局设置"""
         return self._global_settings.get(key, default)
 
-    def add_config(self, name: str, config: TimeWindowConfig):
+    def add_config(self, name: str, config: TimeWindowConfig) -> None:
         """添加新的时间窗口配置"""
         self._config_cache[name] = config
         self.logger.info("添加时间窗口配置: %s", name)
         self._audit_config_change("ADD", name, None, config)
 
-    def update_config(self, name: str, config: TimeWindowConfig):
+    def update_config(self, name: str, config: TimeWindowConfig) -> None:
         """更新时间窗口配置"""
         if name in self._config_cache:
             old_config = self._config_cache[name]
@@ -627,12 +627,12 @@ class TimeWindowConfigManager:
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning("记录配置使用审计日志失败: %s", e)
 
-    def reload_config(self):
+    def reload_config(self) -> None:
         """重新加载配置"""
         self._load_config()
         logger.info("时间窗口配置已重新加载")
 
-    def save_config(self):
+    def save_config(self) -> None:
         """保存当前配置到文件"""
         try:
             config_data = {"time_windows": {}, "global_settings": self._global_settings}
@@ -655,7 +655,7 @@ class TimeWindowConfigManager:
         old_config: TimeWindowConfig | None,
         new_config: TimeWindowConfig | None,
         trace_id: str | None = None,
-    ):
+    ) -> None:
         """记录配置变更的审计日志
 
         Args:
@@ -786,17 +786,17 @@ def get_all_configs() -> dict[str, TimeWindowConfig]:
     return _time_window_config_manager.get_all_configs()
 
 
-def get_global_setting(key: str, default=None):
+def get_global_setting(key: str, default: object | None = None) -> object | None:
     """获取全局设置"""
     return _time_window_config_manager.get_global_setting(key, default)
 
 
-def reload_config():
+def reload_config() -> None:
     """重新加载配置"""
     _time_window_config_manager.reload_config()
 
 
-def save_config():
+def save_config() -> None:
     """保存配置"""
     _time_window_config_manager.save_config()
 

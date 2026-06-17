@@ -11,7 +11,8 @@ import datetime
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import Any, Protocol
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from share.types import TaskStatus
@@ -32,10 +33,31 @@ SCHEDULER_TRAINING_SCHEDULE_EXCEPTIONS = (
 )
 
 
+class _WorkflowFactoryHost(Protocol):
+    lock: Lock
+    pending_workflow_tasks: dict[str, DataUpdateTask]
+    completed_tasks: dict[str, DataUpdateTask]
+    running_tasks: dict[str, DataUpdateTask]
+    task_queues: dict[TaskPriority, list[DataUpdateTask]]
+
+    def queue_task(self, task: DataUpdateTask) -> None: ...
+
+    def _queue_task(self, task: DataUpdateTask) -> None: ...
+
+    def create_task(
+        self,
+        task_type: DataUpdateTaskType,
+        *,
+        priority: TaskPriority,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: object,
+    ) -> str: ...
+
+
 class SchedulerWorkflowFactory:
     """Workflow owner for DataUpdateScheduler."""
 
-    def __init__(self, *, host: Any) -> None:
+    def __init__(self, *, host: _WorkflowFactoryHost) -> None:
         self._host = host
 
     def _ensure_pending_workflow_tasks(self) -> dict[str, DataUpdateTask]:

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import pandas as pd
+import pytest
 
 from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 from share.contracts.evaluation_contracts import EvaluationConfig
@@ -307,7 +308,9 @@ def test_real_daily_backtest_ignores_empty_initial_account_snapshot() -> None:
     assert float(day1.get("portfolio_value") or 0.0) == 100000.0
 
 
-def test_real_daily_backtest_allows_multi_asset_market_data_min_bars_override(monkeypatch) -> None:
+def test_real_daily_backtest_allows_multi_asset_market_data_min_bars_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     engine = RealDailyBacktestEngine()
     captured: dict[str, object] = {}
 

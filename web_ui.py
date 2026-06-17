@@ -68,7 +68,7 @@ def _sync_web_service_state_to_session() -> dict[str, Any]:
     return snapshot
 
 
-def initialize_services():
+def initialize_services() -> bool:
     """初始化后台服务（优化版 - 使用更可靠的标志和后台启动）"""
     try:
         snapshot = _sync_web_service_state_to_session()

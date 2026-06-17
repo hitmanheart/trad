@@ -110,7 +110,7 @@ class CanaryManager(UnifiedBaseManager):
         self.logger.info("Evaluation complete. Decision: %s.", decision_details["decision"])
         return decision_details
 
-    def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]):
+    def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]) -> None:
         """Records the history of a canary decision.
 
         Args:

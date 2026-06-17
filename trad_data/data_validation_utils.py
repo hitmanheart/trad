@@ -6,7 +6,7 @@ import pandas as pd
 
 def postprocess_and_validate(
     df: pd.DataFrame,
-    config,
+    config: object,
     logger: Logger,
     data_type: str,
     symbol: str,

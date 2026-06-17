@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pandas import DataFrame
 
 RECOVERABLE_SIGNAL_GENERATION_EXCEPTIONS = (
     ImportError,
@@ -44,7 +47,7 @@ def generate_signals_dataframe(
     selected_symbols: list[str],
     analysis_date: str,
     config: SignalGenerationConfig | None = None,
-) -> Any:
+) -> DataFrame:
     """生成 signals DataFrame（供调度器落盘为 CSV）。
 
     说明（设计约束）：
@@ -89,7 +92,7 @@ def export_signals_dataframe_from_trading_plan(
     *,
     full_plan: dict[str, Any],
     analysis_date: str,
-) -> Any:
+) -> DataFrame:
     """从已落盘 TradingPlan（plan JSON）导出 signals DataFrame。"""
     if not analysis_date:
         raise ValueError("analysis_date is required")
@@ -172,7 +175,7 @@ def export_signals_dataframe_from_trading_plan_file(
     *,
     plan_path: str,
     analysis_date: str,
-) -> Any:
+) -> DataFrame:
     """从 plan 文件路径读取并导出 signals DataFrame。"""
     if not plan_path:
         raise ValueError("plan_path is required")

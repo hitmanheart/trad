@@ -5,17 +5,21 @@ Test data management interface definition and contract validation.
 
 from abc import ABC
 from datetime import datetime
+from typing import TypeAlias
 
 import pandas as pd
 import pytest
 
 from zinfra.interfaces.i_data_manager import IDataManager
 
+DateLike: TypeAlias = str | datetime
+TableLike: TypeAlias = pd.DataFrame | dict[str, object]
+
 
 class TestIDataManagerInterface:
     """Test IDataManager interface definition"""
 
-    def test_interface_is_abstract(self):
+    def test_interface_is_abstract(self) -> None:
         """Test interface is abstract class"""
         assert issubclass(IDataManager, ABC)
 
@@ -23,7 +27,7 @@ class TestIDataManagerInterface:
         with pytest.raises(TypeError):
             IDataManager()
 
-    def test_interface_has_required_methods(self):
+    def test_interface_has_required_methods(self) -> None:
         """Test interface contains required abstract methods"""
         required_methods = [
             "get_stock_data",
@@ -47,15 +51,23 @@ class TestIDataManagerInterface:
 class MockDataManager(IDataManager):
     """Mock implementation of IDataManager for testing"""
 
-    def __init__(self):
-        self._cache = {}
-        self._cache_stats = {"hits": 0, "misses": 0, "size": 0}
+    def __init__(self) -> None:
+        self._cache: dict[str, TableLike] = {}
+        self._cache_stats: dict[str, int] = {"hits": 0, "misses": 0, "size": 0}
 
-    def get_stock_data(self, symbol, start_date, end_date, frequency="daily", **kwargs):
+    def get_stock_data(
+        self,
+        symbol: str,
+        start_date: DateLike,
+        end_date: DateLike,
+        frequency: str = "daily",
+        **kwargs: object,
+    ) -> pd.DataFrame:
         # Mock return stock data
         from datetime import datetime
 
-        import pandas as pd
+        _ = frequency
+        _ = kwargs
 
         if isinstance(start_date, str):
             start_date = datetime.strptime(start_date, "%Y-%m-%d")
@@ -75,11 +87,19 @@ class MockDataManager(IDataManager):
             }
         )
 
-    def get_index_data(self, index_code, start_date, end_date, **kwargs):
+    def get_index_data(
+        self,
+        index_code: str,
+        start_date: DateLike,
+        end_date: DateLike,
+        frequency: str = "daily",
+        **kwargs: object,
+    ) -> pd.DataFrame:
         # Mock return index data
         from datetime import datetime
 
-        import pandas as pd
+        _ = frequency
+        _ = kwargs
 
         if isinstance(start_date, str):
             start_date = datetime.strptime(start_date, "%Y-%m-%d")
@@ -99,9 +119,14 @@ class MockDataManager(IDataManager):
             }
         )
 
-    def get_financial_data(self, symbol, report_type="annual", **kwargs):
+    def get_financial_data(
+        self,
+        symbol: str,
+        report_type: str = "annual",
+        **kwargs: object,
+    ) -> pd.DataFrame:
         # Mock return financial data
-        import pandas as pd
+        _ = kwargs
 
         return pd.DataFrame(
             {
@@ -113,8 +138,13 @@ class MockDataManager(IDataManager):
             }
         )
 
-    def get_stock_basic_info(self, symbol=None, **kwargs):
+    def get_stock_basic_info(
+        self,
+        symbol: str | None = None,
+        **kwargs: object,
+    ) -> dict[str, object] | pd.DataFrame:
         """Mock get stock basic info"""
+        _ = kwargs
         if symbol:
             return {
                 "symbol": symbol,
@@ -131,21 +161,35 @@ class MockDataManager(IDataManager):
                 ]
             )
 
-    def get_trade_calendar(self, start_date, end_date, **kwargs):
+    def get_trade_calendar(
+        self,
+        start_date: DateLike,
+        end_date: DateLike,
+        **kwargs: object,
+    ) -> pd.DataFrame:
         """Mock get trade calendar"""
+        _ = kwargs
         # Return business days as trading days
         dates = pd.date_range(start=start_date, end=end_date, freq="B")
         return pd.DataFrame({"cal_date": dates, "is_open": [1] * len(dates)})
 
-    def get_multiple_stocks_data(self, symbols, start_date, end_date, frequency="daily", **kwargs):
+    def get_multiple_stocks_data(
+        self,
+        symbols: list[str],
+        start_date: DateLike,
+        end_date: DateLike,
+        frequency: str = "daily",
+        **kwargs: object,
+    ) -> dict[str, pd.DataFrame]:
         # Batch get multiple stocks data
-        result = {}
+        result: dict[str, pd.DataFrame] = {}
         for symbol in symbols:
             result[symbol] = self.get_stock_data(symbol, start_date, end_date, frequency, **kwargs)
         return result
 
-    def validate_data(self, data, data_type="stock", **kwargs):
+    def validate_data(self, data: object, data_type: str = "stock", **kwargs: object) -> bool:
         # Simple data validation
+        _ = kwargs
         if data is None:
             return False
 
@@ -162,16 +206,16 @@ class MockDataManager(IDataManager):
             return all(col in data.columns for col in required_columns[data_type])
         return True
 
-    def clear_cache(self, cache_type=None):
+    def clear_cache(self, symbol: str | None = None, data_type: str | None = None) -> bool:
         """Mock clear cache"""
-        if cache_type is None:
+        if symbol is None and data_type is None:
             self._cache.clear()
             self._cache_stats["size"] = 0
         else:
             # Simplified cache clearing logic
-            keys_to_remove = []
-            for key in self._cache.keys():
-                if cache_type in key:
+            keys_to_remove: list[str] = []
+            for key in self._cache:
+                if (symbol and symbol in key) or (data_type and data_type in key):
                     keys_to_remove.append(key)
 
             for key in keys_to_remove:
@@ -181,19 +225,20 @@ class MockDataManager(IDataManager):
 
         return True
 
-    def get_cache_stats(self):
+    def get_cache_stats(self) -> dict[str, int]:
         return self._cache_stats.copy()
 
-    def get_validation_service(self):
+    def get_validation_service(self) -> object:
         """返回最小验证服务占位，满足接口契约"""
 
         class _ValidationService:
-            def validate(self, data, data_type="stock"):
+            def validate(self, data: object, data_type: str = "stock") -> bool:
+                _ = data_type
                 return True if data is not None else False
 
         return _ValidationService()
 
-    def health_check(self):
+    def health_check(self) -> dict[str, str | int]:
         return {"status": "healthy", "cache_size": len(self._cache), "last_check": "now"}
 
 
@@ -201,11 +246,11 @@ class TestIDataManagerContract:
     """Test IDataManager interface contract"""
 
     @pytest.fixture
-    def data_manager(self):
+    def data_manager(self) -> MockDataManager:
         """Provide data manager instance"""
         return MockDataManager()
 
-    def test_get_stock_data_contract(self, data_manager):
+    def test_get_stock_data_contract(self, data_manager: MockDataManager) -> None:
         """Test get stock data contract"""
         # Test basic call
         result = data_manager.get_stock_data(
@@ -229,7 +274,7 @@ class TestIDataManagerContract:
         )
         assert result_dt is not None
 
-    def test_get_index_data_contract(self, data_manager):
+    def test_get_index_data_contract(self, data_manager: MockDataManager) -> None:
         """Test get index data contract"""
         result = data_manager.get_index_data(
             index_code="000001.SH", start_date="2023-01-01", end_date="2023-01-10"
@@ -240,7 +285,7 @@ class TestIDataManagerContract:
         assert not result.empty
         assert all(col in result.columns for col in ["open", "high", "low", "close", "volume"])
 
-    def test_get_financial_data_contract(self, data_manager):
+    def test_get_financial_data_contract(self, data_manager: MockDataManager) -> None:
         """Test get financial data contract"""
         # Test annual report data
         result = data_manager.get_financial_data(symbol="000001.SZ", report_type="annual")
@@ -252,7 +297,7 @@ class TestIDataManagerContract:
         result_q = data_manager.get_financial_data(symbol="000001.SZ", report_type="quarterly")
         assert result_q is not None
 
-    def test_get_stock_basic_info_contract(self, data_manager):
+    def test_get_stock_basic_info_contract(self, data_manager: MockDataManager) -> None:
         """Test get stock basic info contract"""
         # Test single stock
         result = data_manager.get_stock_basic_info(symbol="000001.SZ")
@@ -268,7 +313,7 @@ class TestIDataManagerContract:
         assert "symbol" in result_all.columns
         assert "name" in result_all.columns
 
-    def test_get_trade_calendar_contract(self, data_manager):
+    def test_get_trade_calendar_contract(self, data_manager: MockDataManager) -> None:
         """Test get trade calendar contract"""
         result = data_manager.get_trade_calendar(start_date="2023-01-01", end_date="2023-01-31")
 
@@ -277,7 +322,7 @@ class TestIDataManagerContract:
         assert "cal_date" in result.columns
         assert "is_open" in result.columns
 
-    def test_validate_data_contract(self, data_manager):
+    def test_validate_data_contract(self, data_manager: MockDataManager) -> None:
         """Test data validation contract"""
         # Create valid data
         valid_data = pd.DataFrame(
@@ -297,21 +342,21 @@ class TestIDataManagerContract:
         # Test None
         assert data_manager.validate_data(None, "stock") is False
 
-    def test_clear_cache_contract(self, data_manager):
+    def test_clear_cache_contract(self, data_manager: MockDataManager) -> None:
         """Test clear cache contract"""
         # First get some data to populate cache
         data_manager.get_stock_data("000001.SZ", "2023-01-01", "2023-01-10")
         data_manager.get_index_data("000001.SH", "2023-01-01", "2023-01-10")
 
         # Test clear specific type cache
-        result = data_manager.clear_cache("stock")
+        result = data_manager.clear_cache(data_type="stock")
         assert result is True
 
         # Test clear all cache
         result_all = data_manager.clear_cache()
         assert result_all is True
 
-    def test_parameter_flexibility(self, data_manager):
+    def test_parameter_flexibility(self, data_manager: MockDataManager) -> None:
         """Test parameter flexibility"""
         # Test kwargs parameter passing
         result = data_manager.get_stock_data(

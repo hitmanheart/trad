@@ -3,6 +3,7 @@
 """
 
 from datetime import datetime, timedelta
+from typing import Protocol
 
 import pandas as pd
 
@@ -11,10 +12,35 @@ from zinfra.logging.log_config import get_logger
 logger = get_logger(__name__)
 
 
+class SupportsDailyApi(Protocol):
+    def daily(self, *, ts_code: str, start_date: str, end_date: str) -> pd.DataFrame: ...
+
+
+class SupportsRateLimit(Protocol):
+    def __call__(self) -> object: ...
+
+
+class SupportsFieldMapper(Protocol):
+    def map_general_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame: ...
+
+
+class SupportsSchemaValidator(Protocol):
+    def validate_standard_schema(self, df: pd.DataFrame, data_type: str) -> bool: ...
+
+
+class SupportsSymbolConverter(Protocol):
+    def __call__(self, symbol: str) -> str | None: ...
+
+
 class StockDataFetcher:
     """股票数据获取器 - 负责API调用和重试逻辑"""
 
-    def __init__(self, pro_api, rate_limiter, max_attempts: int = 3):
+    def __init__(
+        self,
+        pro_api: SupportsDailyApi,
+        rate_limiter: SupportsRateLimit,
+        max_attempts: int = 3,
+    ) -> None:
         self.pro_api = pro_api
         self.rate_limiter = rate_limiter
         self.max_attempts = max_attempts
@@ -129,7 +155,11 @@ class FallbackDataHandler:
 class DataProcessor:
     """数据处理器 - 负责数据映射和验证"""
 
-    def __init__(self, mapper, schema_validator):
+    def __init__(
+        self,
+        mapper: SupportsFieldMapper,
+        schema_validator: SupportsSchemaValidator,
+    ) -> None:
         self.mapper = mapper
         self.schema_validator = schema_validator
 
@@ -239,11 +269,11 @@ def _load_stock_daily_impl_kwargs(
     start_date: str,
     end_date: str,
     adjust: str,
-    pro_api,
-    rate_limiter,
-    mapper,
-    schema_validator,
-    symbol_converter,
+    pro_api: SupportsDailyApi,
+    rate_limiter: SupportsRateLimit,
+    mapper: SupportsFieldMapper,
+    schema_validator: SupportsSchemaValidator,
+    symbol_converter: SupportsSymbolConverter,
     rate_limit_retry_count: int,
     **kwargs,
 ) -> pd.DataFrame | None:

@@ -154,11 +154,13 @@ class BaseTestContainerManager:
                     elif service == "redis" and HAS_REDIS:
                         client = self.get_redis_client()
                         client.ping()
-                    self.logger.info(f"{service} service ready")
+                    self.logger.info("%s service ready", service)
                     break
                 except TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS as e:
                     if i == max_retries - 1:
-                        raise RuntimeError(f"Timeout waiting for {service} service: {e}") from e
+                        raise RuntimeError(
+                            f"Timeout waiting for {service} service: {e}"
+                        ) from e
                     time.sleep(1)
 
     def _start_test_containers(self) -> None:
@@ -193,7 +195,7 @@ class BaseTestContainerManager:
             self._wait_for_services()
 
         except DockerException as e:
-            self.logger.error(f"Failed to start test containers: {e}")
+            self.logger.error("Failed to start test containers: %s", e)
             raise
 
     def cleanup_test_environment(self) -> None:
@@ -215,9 +217,9 @@ class BaseTestContainerManager:
         for name, container in self._containers.items():
             try:
                 container.stop()
-                self.logger.info(f"Stopped {name} container")
+                self.logger.info("Stopped %s container", name)
             except TEST_CONTAINER_MANAGER_RUNTIME_EXCEPTIONS as e:
-                self.logger.warning(f"Failed to stop {name} container: {e}")
+                self.logger.warning("Failed to stop %s container: %s", name, e)
 
         self._containers.clear()
 

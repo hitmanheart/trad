@@ -22,7 +22,11 @@ def validate_symbol(symbol: str) -> bool:
     return bool(re.match(r"^\d{6}\.(SH|SZ)$", symbol.upper()))
 
 
-def format_date(date_str: str, input_format="%Y-%m-%d", output_format="%Y%m%d") -> str:
+def format_date(
+    date_str: str,
+    input_format: str = "%Y-%m-%d",
+    output_format: str = "%Y%m%d",
+) -> str:
     """格式化日期
 
     Args:

@@ -456,10 +456,16 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert manifest["train_window_months"] == 18
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True
-    assert manifest["feature_scope_by_trader"]["stable"] == "shared_scope_all_traders"
-    assert manifest["feature_scope_signature_by_trader"]["stable"] == "shared_scope_all_traders"
-    assert manifest["scope_evidence_run_ids"] == []
-    assert "shared_scope_all_traders" in str(manifest["scope_decision_note"])
+    assert manifest["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    assert manifest["feature_scope_signature_by_trader"]["stable"] != "shared_scope_all_traders"
+    assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == list(
+        runtime_mod.ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES
+    )
+    assert manifest["scope_evidence_run_ids"] == [
+        "selector_quality_repair__20260515T180157Z",
+        "selector_quality_repair__20260515T203719Z",
+    ]
+    assert "formal_v11_1" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
 
 
@@ -1318,7 +1324,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert res["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert "amplitude_mean_20d" in res["training_parameter_snapshot"]["resolved_excluded_feature_names"]
     assert res["training_parameter_snapshot"]["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"
-    assert "fgx_stock_behavior_daily_frame" in str(res["training_profile_id"])
+    assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1336,7 +1342,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
-    assert "fgx_stock_behavior_daily_frame" in str(payload["training_profile_id"])
+    assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
     assert res["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")

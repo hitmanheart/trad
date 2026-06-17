@@ -15,7 +15,7 @@ from zinfra.di.container import (
 class TestContainer:
     """Container tests"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Test setup"""
         # Create new container instance for each test
         self.container = Container()
@@ -24,7 +24,7 @@ class TestContainer:
         if hasattr(Container, "_instance"):
             Container._instance = None
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """Test cleanup"""
         # Clean up container
         self.container.clear()
@@ -33,7 +33,7 @@ class TestContainer:
         if hasattr(Container, "_instance"):
             Container._instance = None
 
-    def test_singleton_instance(self):
+    def test_singleton_instance(self) -> None:
         """Test singleton instance retrieval"""
         # Get singleton instance
         instance1 = Container.get_instance()
@@ -45,12 +45,12 @@ class TestContainer:
         # Verify it's Container type
         assert isinstance(instance1, Container)
 
-    def test_register_and_resolve_transient_service(self):
+    def test_register_and_resolve_transient_service(self) -> None:
         """Test register and resolve transient service"""
 
         # Define test service class
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # Register service
@@ -71,12 +71,12 @@ class TestContainer:
         assert service1.value == "default"
         assert service2.value == "default"
 
-    def test_register_and_resolve_singleton_service(self):
+    def test_register_and_resolve_singleton_service(self) -> None:
         """Test register and resolve singleton service"""
 
         # Define test service class
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # Register singleton service
@@ -97,12 +97,12 @@ class TestContainer:
         assert service1.value == "default"
         assert service2.value == "default"
 
-    def test_register_and_resolve_instance(self):
+    def test_register_and_resolve_instance(self) -> None:
         """Test register and resolve instance"""
 
         # Create test instance
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         instance = TestService("test_value")
@@ -119,16 +119,17 @@ class TestContainer:
         # Verify value
         assert service.value == "test_value"
 
-    def test_register_factory(self):
+    def test_register_factory(self) -> None:
         """Test register factory method"""
 
         # Create test instance
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # Create factory method
-        def factory(container):
+        def factory(container: Container) -> TestService:
+            _ = container
             return TestService("factory_value")
 
         # Register factory
@@ -141,7 +142,7 @@ class TestContainer:
         assert isinstance(service, TestService)
         assert service.value == "factory_value"
 
-    def test_is_registered(self):
+    def test_is_registered(self) -> None:
         """Test service registration check"""
 
         # Define test service class
@@ -157,7 +158,7 @@ class TestContainer:
         # Now should show as registered
         assert self.container.is_registered(TestService)
 
-    def test_get_registrations(self):
+    def test_get_registrations(self) -> None:
         """Test get registration information"""
 
         # Define test service classes
@@ -188,7 +189,7 @@ class TestContainer:
         assert service_a_registrations[0]["interface"] == "ServiceA"
         assert service_a_registrations[0]["scope"] == "singleton"
 
-    def test_get_diagnostics_and_registration_specs(self):
+    def test_get_diagnostics_and_registration_specs(self) -> None:
         """Test public diagnostics snapshot avoids private field access."""
 
         class ServiceA:
@@ -207,7 +208,7 @@ class TestContainer:
         assert (ServiceA, None) in registration_specs
         assert ("dummy_singleton", None) in registration_specs
 
-    def test_circular_dependency_detection(self):
+    def test_circular_dependency_detection(self) -> None:
         """Test circular dependency detection"""
 
         # Define mutually dependent service classes
@@ -230,7 +231,7 @@ class TestContainer:
         with pytest.raises(CircularDependencyError):
             self.container.resolve(ServiceA)
 
-    def test_dependency_resolution_error(self):
+    def test_dependency_resolution_error(self) -> None:
         """Test dependency resolution error"""
 
         # Define service with non-existent dependency
@@ -248,7 +249,7 @@ class TestContainer:
         with pytest.raises(DependencyResolutionError):
             self.container.resolve(ServiceA)
 
-    def test_clear_container(self):
+    def test_clear_container(self) -> None:
         """Test clear container"""
 
         # Define test service class
@@ -267,7 +268,7 @@ class TestContainer:
         # Verify service is cleared
         assert not self.container.is_registered(TestService)
 
-    def test_scope_validation(self):
+    def test_scope_validation(self) -> None:
         """Test scope validation"""
 
         # Define test service class
@@ -278,16 +279,17 @@ class TestContainer:
         with pytest.raises(ValueError):
             self.container.register(TestService, TestService, scope="invalid_scope")
 
-    def test_factory_resolution(self):
+    def test_factory_resolution(self) -> None:
         """Test factory resolution"""
 
         # Define test service class
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # Create factory method
-        def factory(container):
+        def factory(container: Container) -> TestService:
+            _ = container
             return TestService("factory_created")
 
         # Register factory
@@ -300,12 +302,12 @@ class TestContainer:
         assert isinstance(service, TestService)
         assert service.value == "factory_created"
 
-    def test_instance_registration(self):
+    def test_instance_registration(self) -> None:
         """Test instance registration"""
 
         # Define test service class
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # Create instance
@@ -321,12 +323,12 @@ class TestContainer:
         assert service is instance
         assert service.value == "custom_value"
 
-    def test_multiple_registrations(self):
+    def test_multiple_registrations(self) -> None:
         """Test multiple registrations"""
 
         # Define test service class
         class TestService:
-            def __init__(self, value="default"):
+            def __init__(self, value: str = "default") -> None:
                 self.value = value
 
         # First registration
@@ -341,12 +343,12 @@ class TestContainer:
         # Verify service type
         assert isinstance(service, TestService)
 
-    def test_nested_dependencies(self):
+    def test_nested_dependencies(self) -> None:
         """Test nested dependencies"""
 
         # Define nested dependent service classes
         class ServiceA:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.name = "ServiceA"
 
         class ServiceB:
@@ -371,14 +373,14 @@ class TestContainer:
         assert isinstance(service_c.service_b.service_a, ServiceA)
         assert service_c.service_b.service_a.name == "ServiceA"
 
-    def test_lifecycle_scope_behavior(self):
+    def test_lifecycle_scope_behavior(self) -> None:
         """Test lifecycle scope behavior"""
 
         # Define test service class
         class TestService:
             instance_count = 0
 
-            def __init__(self):
+            def __init__(self) -> None:
                 TestService.instance_count += 1
                 self.id = TestService.instance_count
 
@@ -408,7 +410,7 @@ class TestContainer:
         assert service1 is service2
         assert service1.id == service2.id
 
-    def test_container_as_singleton(self):
+    def test_container_as_singleton(self) -> None:
         """Test container as singleton"""
 
         # Get singleton instance
@@ -428,7 +430,7 @@ class TestContainer:
         # Verify service type
         assert isinstance(service, TestService)
 
-    def test_error_handling(self):
+    def test_error_handling(self) -> None:
         """Test error handling"""
 
         # Test unregistered service
@@ -442,7 +444,8 @@ class TestContainer:
         class TestService:
             pass
 
-        def invalid_factory(container):
+        def invalid_factory(container: Container) -> str:
+            _ = container
             return "not_a_service"
 
         # Register invalid factory and try to resolve
@@ -451,12 +454,12 @@ class TestContainer:
         with pytest.raises(ValueError):
             self.container.resolve(TestService)
 
-    def test_complex_dependency_scenario(self):
+    def test_complex_dependency_scenario(self) -> None:
         """Test complex dependency scenario"""
 
         # Define complex dependency relationships
         class Database:
-            def __init__(self):
+            def __init__(self) -> None:
                 self.connected = True
 
         class Repository:

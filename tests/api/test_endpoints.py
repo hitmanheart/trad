@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """API endpoints tests."""
 
+from __future__ import annotations
+
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
@@ -17,14 +19,14 @@ def _reset_db_singleton() -> None:
 class TestAPIEndpoints:
     """Test API endpoints functionality."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Set up test environment."""
         self.client = TestClient(app)
         self.mock_db = Mock()
         _reset_db_singleton()
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_all_runs_success(self, mock_get_db):
+    def test_get_all_runs_success(self, mock_get_db: Mock) -> None:
         """Test get all runs - success case."""
         # Prepare test data
         mock_runs = [
@@ -47,7 +49,7 @@ class TestAPIEndpoints:
         assert response.json() == mock_runs
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_all_runs_not_found(self, mock_get_db):
+    def test_get_all_runs_not_found(self, mock_get_db: Mock) -> None:
         """Test get all runs - not found case."""
         mock_get_db.return_value.get_all_runs.return_value = []
 
@@ -57,7 +59,7 @@ class TestAPIEndpoints:
         assert "No evolution runs found" in response.json()["detail"]
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_generations_for_run_success(self, mock_get_db):
+    def test_get_generations_for_run_success(self, mock_get_db: Mock) -> None:
         """Test get generations for run - success case."""
         run_id = "run_001"
         mock_generations = [
@@ -77,7 +79,7 @@ class TestAPIEndpoints:
         assert response.json() == mock_generations
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_generations_for_run_not_found(self, mock_get_db):
+    def test_get_generations_for_run_not_found(self, mock_get_db: Mock) -> None:
         """Test get generations for run - not found case."""
         run_id = "nonexistent_run"
         mock_get_db.return_value.get_generations_by_run_id.return_value = []
@@ -88,7 +90,7 @@ class TestAPIEndpoints:
         assert f"No generations found for run_id {run_id}" in response.json()["detail"]
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_best_strategy_for_generation_success(self, mock_get_db):
+    def test_get_best_strategy_for_generation_success(self, mock_get_db: Mock) -> None:
         """Test get best strategy for generation - success case."""
         generation_id = "gen_001"
         mock_strategy = {
@@ -106,7 +108,7 @@ class TestAPIEndpoints:
         assert response.json() == mock_strategy
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_get_best_strategy_for_generation_not_found(self, mock_get_db):
+    def test_get_best_strategy_for_generation_not_found(self, mock_get_db: Mock) -> None:
         """Test get best strategy for generation - not found case."""
         generation_id = "nonexistent_gen"
         mock_get_db.return_value.get_best_strategy_by_generation_id.return_value = None
@@ -115,7 +117,7 @@ class TestAPIEndpoints:
 
         assert response.status_code == 404
 
-    def test_root_endpoint(self):
+    def test_root_endpoint(self) -> None:
         """Test root endpoint."""
         response = self.client.get("/")
 
@@ -123,7 +125,7 @@ class TestAPIEndpoints:
         assert response.json() == {"message": "Welcome to the Trading System API"}
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_db_adapter_singleton(self, mock_get_db):
+    def test_db_adapter_singleton(self, mock_get_db: Mock) -> None:
         """Test database adapter singleton pattern."""
         # Multiple calls should return the same instance
         from zapi.endpoints.evolution import get_db_adapter
@@ -138,23 +140,23 @@ class TestAPIEndpoints:
 class TestAPIErrorHandling:
     """Test API error handling."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Set up test environment."""
-        self.client = TestClient(app)
+        self.client = TestClient(app, raise_server_exceptions=False)
         _reset_db_singleton()
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_database_connection_error(self, mock_get_db):
+    def test_database_connection_error(self, mock_get_db: Mock) -> None:
         """Test database connection error handling."""
         mock_get_db.side_effect = Exception("Database connection failed")
 
         response = self.client.get("/api/v1/runs")
 
-        # Should return 500 internal server error
+        # 使用 global exception handler 返回 HTTP 500，而不是让 TestClient 直接抛异常。
         assert response.status_code == 500
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
-    def test_invalid_run_id_format(self, mock_get_db):
+    def test_invalid_run_id_format(self, mock_get_db: Mock) -> None:
         """Test invalid run ID format."""
         invalid_run_id = "invalid@id#format"
         mock_get_db.return_value.get_generations_by_run_id.return_value = []
@@ -167,17 +169,17 @@ class TestAPIErrorHandling:
 class TestAPIIntegration:
     """Test API integration functionality."""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """Set up test environment."""
         self.client = TestClient(app)
         _reset_db_singleton()
 
-    def test_api_documentation_available(self):
+    def test_api_documentation_available(self) -> None:
         """Test API documentation availability."""
         response = self.client.get("/docs")
         assert response.status_code == 200
 
-    def test_openapi_schema_available(self):
+    def test_openapi_schema_available(self) -> None:
         """Test OpenAPI schema availability."""
         response = self.client.get("/openapi.json")
         assert response.status_code == 200

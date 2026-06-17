@@ -41,7 +41,7 @@ def test_workflow_creation() -> bool:
         scheduler = cast(Any, DataUpdateScheduler(config))
 
         # 手动调用工作流创建方法
-        scheduler._create_daily_workflow()
+        scheduler.create_daily_workflow()
 
         # 验证任务队列
         logger.info("\n检查任务队列状态：")
@@ -124,7 +124,7 @@ def test_dag_structure() -> bool:
 
         config = DataUpdateSchedulerConfig()
         scheduler = cast(Any, DataUpdateScheduler(config))
-        scheduler._create_daily_workflow()
+        scheduler.create_daily_workflow()
 
         # 验证DAG结构
         with scheduler.lock:

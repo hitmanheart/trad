@@ -393,7 +393,7 @@ class CommitAnalyzer:
         return "\n".join(lines)
 
 
-def main():
+def main() -> None:
     """测试函数"""
     logging.basicConfig(level=logging.INFO)
 

@@ -149,7 +149,12 @@ class ReplaySignalsStrategy:
         self._signals_by_date = signals_by_date
         self.name = name
 
-    def generate_signals(self, ts: datetime, market_snapshot: dict[str, Any], market_data: Any) -> list[dict[str, Any]]:
+    def generate_signals(
+        self,
+        ts: datetime,
+        market_snapshot: dict[str, Any],
+        market_data: object,
+    ) -> list[dict[str, Any]]:
         key = ts.date().isoformat()
         return list(self._signals_by_date.get(key, []))
 

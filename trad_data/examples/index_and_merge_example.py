@@ -29,7 +29,7 @@ except ImportError as e:
     exit(1)
 
 
-def demonstrate_index_features():
+def demonstrate_index_features() -> None:
     """演示索引管理器的主要功能"""
     logger.info("===== 演示索引管理器功能 =====")
 
@@ -69,7 +69,7 @@ def demonstrate_index_features():
         logger.error("演示索引管理器功能时出错: %s", e, exc_info=True)
 
 
-def demonstrate_file_analysis_and_merge():
+def demonstrate_file_analysis_and_merge() -> None:
     """演示文件分析和合并功能"""
     logger.info("\n===== 演示文件分析和合并功能 =====")
 
@@ -106,7 +106,7 @@ def demonstrate_file_analysis_and_merge():
         logger.error("演示文件分析和合并功能时出错: %s", e, exc_info=True)
 
 
-def demonstrate_data_manager_integration():
+def demonstrate_data_manager_integration() -> None:
     """演示数据管理器与索引功能的集成"""
     logger.info("\n===== 演示数据管理器与索引功能的集成 =====")
 
@@ -149,7 +149,7 @@ def demonstrate_data_manager_integration():
         logger.error("演示数据管理器与索引功能集成时出错: %s", e, exc_info=True)
 
 
-def main():
+def main() -> None:
     """主函数"""
     logger.info("开始演示索引管理和文件合并功能")
 

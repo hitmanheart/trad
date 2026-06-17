@@ -307,7 +307,7 @@ def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_t
     }
 
 
-def _summarize_backfill_result(*, result: Any, replay_mode: str, dry_run: bool) -> dict[str, Any]:
+def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: bool) -> dict[str, Any]:
     if result is None:
         return {
             "status": "skipped",
@@ -1572,7 +1572,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             pass
 
 
-def generate_production_aligned_replay_report(**kwargs: Any) -> dict[str, Any]:
+def generate_production_aligned_replay_report(**kwargs: object) -> dict[str, Any]:
     return run_production_aligned_replay(ProductionAlignedReplayRequest(**kwargs))
 
 

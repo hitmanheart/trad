@@ -117,7 +117,7 @@ class StockFileAnalyzer:
             for count, num_symbols in sorted(file_count_dist.items()):
                 logger.info("  %s个文件: %s只股票", count, num_symbols)
 
-    def batch_merge(self, stats: dict | None = None):
+    def batch_merge(self, stats: dict | None = None) -> int:
         """批量合并多文件股票"""
         if stats is None:
             stats = self.analyze()
@@ -154,7 +154,7 @@ class StockFileAnalyzer:
 
         return success_count
 
-    def validate_merge_result(self, stats: dict | None = None):
+    def validate_merge_result(self, stats: dict | None = None) -> int:
         """验证合并结果，检查股票文件是否保持了单一文件策略"""
         logger.info("开始验证合并结果...")
         new_stats = self.analyze()
@@ -225,7 +225,7 @@ class StockFileAnalyzer:
         logger.info("分析报告已保存到: %s", report_file)
         return str(report_file)
 
-    def suggest_index_file(self):
+    def suggest_index_file(self) -> None:
         """评估是否需要创建索引文件"""
         logger.info("===== 索引文件建议 =====")
         files = list(self.data_path.glob("*.csv"))
@@ -248,7 +248,7 @@ class StockFileAnalyzer:
             logger.info("建议在文件数量超过1000时考虑创建索引文件。")
 
 
-def parse_args():
+def parse_args() -> argparse.Namespace:
     """解析命令行参数"""
     parser = argparse.ArgumentParser(description="股票数据文件分析与批量合并工具")
     parser.add_argument(
@@ -264,7 +264,7 @@ def parse_args():
     return parser.parse_args()
 
 
-def main():
+def main() -> None:
     """主函数"""
     args = parse_args()
     analyzer = StockFileAnalyzer(data_type=args.type)

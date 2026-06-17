@@ -24,7 +24,7 @@ def _load_analyzer_class(module_name: str, class_name: str) -> type[Any]:
     return analyzer_class
 
 
-def get_news_policy_analyzer():
+def get_news_policy_analyzer() -> type[Any]:
     """懒加载 NewsPolicyAnalyzer，避免新闻分析重依赖拖慢普通启动。"""
     return _load_analyzer_class("news.analyzers.news_policy_analyzer", "NewsPolicyAnalyzer")
 

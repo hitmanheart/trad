@@ -3,6 +3,8 @@
 测试资金流行为模式识别的准确性和输出格式的正确性
 """
 
+from __future__ import annotations
+
 from datetime import datetime
 
 import pandas as pd
@@ -14,11 +16,11 @@ from strategies.fund_behavior_analyzer import FundBehaviorAnalyzer
 class TestFundBehaviorPatterns:
     """测试资金流行为模式识别"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """初始化测试环境"""
         self.analyzer = FundBehaviorAnalyzer()
 
-    def test_accumulation_pattern(self):
+    def test_accumulation_pattern(self) -> None:
         """测试吸筹模式检测（主力持续流入+价格横盘）"""
         # 模拟10天的主力流入数据，价格横盘（+3%）
         moneyflow_data = pd.DataFrame(
@@ -60,7 +62,7 @@ class TestFundBehaviorPatterns:
 
         print(f"✅ 吸筹模式检测通过：置信度{result['confidence']:.2f}，强度{result['intensity']}")
 
-    def test_washout_pattern(self):
+    def test_washout_pattern(self) -> None:
         """测试洗盘模式检测（价格下跌+主力未流出+V型反转）"""
         # 模拟10天的洗盘数据：前5天下跌但主力未流出，后5天反转
         moneyflow_data = pd.DataFrame(
@@ -96,7 +98,7 @@ class TestFundBehaviorPatterns:
 
         print(f"✅ 洗盘模式检测通过：模式{result['pattern']}，置信度{result['confidence']:.2f}")
 
-    def test_distribution_pattern(self):
+    def test_distribution_pattern(self) -> None:
         """测试出货模式检测（主力持续流出+价格下跌）"""
         # 模拟10天的主力流出数据，价格下跌
         moneyflow_data = pd.DataFrame(
@@ -137,7 +139,7 @@ class TestFundBehaviorPatterns:
 
         print(f"✅ 出货模式检测通过：置信度{result['confidence']:.2f}，强度{result['intensity']}")
 
-    def test_markup_pattern(self):
+    def test_markup_pattern(self) -> None:
         """测试拉升模式检测（主力流入+价格快速上涨）"""
         # 模拟主力拉升数据
         moneyflow_data = pd.DataFrame(
@@ -170,11 +172,11 @@ class TestFundBehaviorPatterns:
 class TestLHBAnalysis:
     """测试龙虎榜分析"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """初始化测试环境"""
         self.analyzer = FundBehaviorAnalyzer()
 
-    def test_lhb_aggregate_analysis(self):
+    def test_lhb_aggregate_analysis(self) -> None:
         """测试龙虎榜汇总数据分析（top_list格式）"""
         lhb_data = pd.DataFrame(
             {
@@ -198,7 +200,7 @@ class TestLHBAnalysis:
 
         print(f"✅ 龙虎榜汇总分析通过：{result['lhb_买入强度']}")
 
-    def test_lhb_seats_analysis(self):
+    def test_lhb_seats_analysis(self) -> None:
         """测试龙虎榜席位分析（top_inst格式）"""
         lhb_data = pd.DataFrame(
             {
@@ -232,11 +234,11 @@ class TestLHBAnalysis:
 class TestOutputFormat:
     """测试输出格式标准化"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """初始化测试环境"""
         self.analyzer = FundBehaviorAnalyzer()
 
-    def test_output_validation(self):
+    def test_output_validation(self) -> None:
         """测试输出格式验证"""
         # 构造符合契约的输出
         valid_output = {
@@ -264,7 +266,7 @@ class TestOutputFormat:
 
         print("✅ 输出格式验证通过")
 
-    def test_output_validation_invalid_pattern(self):
+    def test_output_validation_invalid_pattern(self) -> None:
         """测试无效模式的输出格式验证"""
         invalid_output = {
             "symbol": "000001.SZ",
@@ -290,7 +292,7 @@ class TestOutputFormat:
         print(f"✅ 无效模式检测通过：{error_msg}")
 
 
-def run_all_tests():
+def run_all_tests() -> None:
     """运行所有测试"""
     print("=" * 80)
     print("FundBehaviorAnalyzer 单元测试")

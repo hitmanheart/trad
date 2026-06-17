@@ -25,6 +25,7 @@ from zservices.trading.trading_plan_generation_shared import (
 )
 
 from .defaults import resolve_history_dir
+from .runner import TaskHandler
 from .runner import enqueue_task, get_runnable_tasks, start_task_execution
 from .scheduler_config import DataUpdateSchedulerConfig
 from .scheduler_settings_service import is_daily_scheduler_enabled
@@ -481,11 +482,11 @@ class DataUpdateSchedulerCoreMixin:
 
         return ThreadPoolExecutor(max_workers=max_workers)
 
-    def _build_task_handlers(self) -> dict[DataUpdateTaskType, Any]:
+    def _build_task_handlers(self) -> dict[DataUpdateTaskType, TaskHandler]:
         """构建任务类型到处理函数的映射。"""
         return self._get_task_registry().build_task_handlers()
 
-    def get_task_handler(self, task_type: DataUpdateTaskType) -> Any:
+    def get_task_handler(self, task_type: DataUpdateTaskType) -> TaskHandler | None:
         """返回指定任务类型的处理器，供拆分后的 runner 使用。"""
         return self._task_handlers.get(task_type)
 

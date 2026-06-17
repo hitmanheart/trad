@@ -15,11 +15,11 @@ class TestManager(TestSetupMixin):
     负责管理整个测试会话的生命周期，提供统一的测试环境管理功能
     """
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """初始化测试管理器 - 使用setup_method替代__init__"""
         self.logger = logging.getLogger(self.__class__.__name__)
         self.test_results: dict[str, Any] = {}
-        self.failed_tests: list = []
+        self.failed_tests: list[str] = []
         self.setup_complete = False
 
     def setup_test_environment(self) -> None:
@@ -51,7 +51,7 @@ class TestManager(TestSetupMixin):
             self.logger.info("测试环境清理完成")
 
         except RuntimeError as e:
-            self.logger.error(f"测试环境清理失败: {e}")
+            self.logger.error("测试环境清理失败: %s", e)
 
     def record_test_result(
         self, test_name: str, result: str, duration: float = 0.0, **kwargs
@@ -76,7 +76,7 @@ class TestManager(TestSetupMixin):
         if result == "failed":
             self.failed_tests.append(test_name)
 
-        self.logger.debug(f"记录测试结果: {test_name} - {result}")
+        self.logger.debug("记录测试结果: %s - %s", test_name, result)
 
     def handle_test_failure(self, test_name: str, error: Exception, traceback_info: str) -> None:
         """处理测试失败
@@ -87,9 +87,9 @@ class TestManager(TestSetupMixin):
             traceback_info: 异常堆栈信息
 
         """
-        self.logger.error(f"测试失败: {test_name}")
-        self.logger.error(f"错误信息: {error}")
-        self.logger.debug(f"堆栈信息: {traceback_info}")
+        self.logger.error("测试失败: %s", test_name)
+        self.logger.error("错误信息: %s", error)
+        self.logger.debug("堆栈信息: %s", traceback_info)
 
         # 记录失败信息
         self.record_test_result(
@@ -138,7 +138,7 @@ class TestManager(TestSetupMixin):
             # 目前返回基础测试实例
             return BaseTestCase()
         except (RuntimeError, TypeError, ValueError) as e:
-            self.logger.error(f"创建测试实例失败: {test_class_name}, 错误: {e}")
+            self.logger.error("创建测试实例失败: %s, 错误: %s", test_class_name, e)
             return None
 
     def is_setup_complete(self) -> bool:

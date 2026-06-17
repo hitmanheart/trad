@@ -27,7 +27,7 @@ class PerformanceRetriever:
         else:
             logger.warning("PerformanceRetriever 未提供数据库配置，将处于禁用状态。")
 
-    def _connect(self):
+    def _connect(self) -> None:
         """建立到MongoDB的连接。"""
         if not self.db_config:
             logger.error("无法连接，因为数据库配置缺失。")
@@ -51,7 +51,12 @@ class PerformanceRetriever:
             logger.error("连接性能数据库失败: %s", e, exc_info=True)
             self.client = None
 
-    def get_performance(self, strategy_id: str, start_date=None, end_date=None) -> pd.DataFrame:
+    def get_performance(
+        self,
+        strategy_id: str,
+        start_date: object | None = None,
+        end_date: object | None = None,
+    ) -> pd.DataFrame:
         """获取指定策略在特定时间范围内的每日表现数据。
 
         Args:
@@ -108,7 +113,7 @@ class PerformanceRetriever:
             )
             return pd.DataFrame()
 
-    def close(self):
+    def close(self) -> None:
         """关闭数据库连接。"""
         if self.client:
             self.client.close()

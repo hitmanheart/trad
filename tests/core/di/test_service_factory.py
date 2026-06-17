@@ -15,20 +15,20 @@ from zservices.governance.service_factory import ServiceGovernanceFactory
 class TestServiceGovernanceFactory:
     """ServiceGovernanceFactory测试类"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """测试前置设置"""
         # 创建服务工厂
         self.service_factory = ServiceGovernanceFactory()
 
-    def teardown_method(self):
+    def teardown_method(self) -> None:
         """测试后置清理"""
         pass
 
-    def test_implements_unified_interface(self):
+    def test_implements_unified_interface(self) -> None:
         """测试实现了统一服务工厂接口"""
         assert isinstance(self.service_factory, IUnifiedServiceFactory)
 
-    def test_create_service(self):
+    def test_create_service(self) -> None:
         """测试创建服务"""
         # Mock配置管理器
         with patch.object(self.service_factory, "config_manager") as mock_config:
@@ -36,7 +36,13 @@ class TestServiceGovernanceFactory:
 
             # 创建一个简单的Mock服务
             class MockService:
-                def __init__(self, service_name, config_manager=None, **kwargs):
+                def __init__(
+                    self,
+                    service_name: str,
+                    config_manager: object | None = None,
+                    **kwargs: object,
+                ) -> None:
+                    _ = kwargs
                     self.service_name = service_name
                     self.config_manager = config_manager
 
@@ -49,7 +55,7 @@ class TestServiceGovernanceFactory:
             assert result is not None
             assert result.service_name == "test_service"
 
-    def test_get_service_instance(self):
+    def test_get_service_instance(self) -> None:
         """测试获取服务实例"""
         service_name = "test_service"
 
@@ -59,7 +65,7 @@ class TestServiceGovernanceFactory:
         # 验证结果（可能为None，取决于实现）
         assert result is not None or result is None
 
-    def test_register_service(self):
+    def test_register_service(self) -> None:
         """测试注册服务"""
         service_instance = Mock()
         service_instance.service_name = "test_service"
@@ -71,7 +77,7 @@ class TestServiceGovernanceFactory:
         result = self.service_factory.get_service("test_service")
         assert result is service_instance
 
-    def test_list_services(self):
+    def test_list_services(self) -> None:
         """测试列出服务"""
         # 测试列出服务
         result = self.service_factory.list_services()
@@ -79,7 +85,7 @@ class TestServiceGovernanceFactory:
         # 验证返回列表
         assert isinstance(result, list)
 
-    def test_create_unified_data_downloader_adapter(self):
+    def test_create_unified_data_downloader_adapter(self) -> None:
         """测试创建统一数据下载器适配器（向后兼容）"""
         # Mock配置管理器以避免实际初始化
         with patch.object(self.service_factory, "config_manager") as mock_config:
@@ -98,11 +104,11 @@ class TestServiceGovernanceFactory:
 class TestBackwardCompatibility:
     """向后兼容性测试类"""
 
-    def setup_method(self):
+    def setup_method(self) -> None:
         """测试前置设置"""
         pass
 
-    def test_service_factory_compatibility(self):
+    def test_service_factory_compatibility(self) -> None:
         """测试服务工厂兼容性"""
         # 测试可以创建服务工厂实例
         factory = ServiceGovernanceFactory()
@@ -110,13 +116,19 @@ class TestBackwardCompatibility:
         # 验证实现了统一接口
         assert isinstance(factory, IUnifiedServiceFactory)
 
-    def test_service_creation_compatibility(self):
+    def test_service_creation_compatibility(self) -> None:
         """测试服务创建兼容性"""
         factory = ServiceGovernanceFactory()
 
         # 创建一个简单的Mock服务类
         class MockService:
-            def __init__(self, service_name, config_manager=None, **kwargs):
+            def __init__(
+                self,
+                service_name: str,
+                config_manager: object | None = None,
+                **kwargs: object,
+            ) -> None:
+                _ = kwargs
                 self.service_name = service_name
                 self.config_manager = config_manager
 
@@ -128,7 +140,7 @@ class TestBackwardCompatibility:
             assert result is not None
             assert result.service_name == "test_service"
 
-    def test_service_registration_compatibility(self):
+    def test_service_registration_compatibility(self) -> None:
         """测试服务注册兼容性"""
         factory = ServiceGovernanceFactory()
 

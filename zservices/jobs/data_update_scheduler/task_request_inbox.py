@@ -21,7 +21,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
@@ -82,8 +82,33 @@ TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
 )
 
 
+class _TaskRequestScheduler(Protocol):
+    def create_task(
+        self,
+        task_type: object,
+        *,
+        priority: object,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: object,
+    ) -> str: ...
+
+    def create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str: ...
+
+    def _create_daily_workflow(
+        self,
+        *,
+        as_of_date: str | None = None,
+        workflow_id: str | None = None,
+    ) -> str: ...
+
+
 def _create_daily_workflow(
-    scheduler: Any,
+    scheduler: _TaskRequestScheduler,
     *,
     as_of_date: str | None,
     workflow_id: str,
@@ -452,7 +477,7 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
 
 def process_task_request_inbox(
     *,
-    scheduler: Any,
+    scheduler: _TaskRequestScheduler,
     paths: TaskRequestPaths | None = None,
     max_per_tick: int = 20,
     dedupe_ttl_seconds: int = 600,

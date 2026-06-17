@@ -12,11 +12,11 @@ class TushareConfig:
     supported_frequencies: list[str] | None = field(default=None)
     default_frequency: str = "30min"
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.supported_frequencies is None:
             self.supported_frequencies = ["5min", "15min", "30min", "60min"]
 
-    def get(self, key: str, default=None):
+    def get(self, key: str, default: object | None = None) -> object | None:
         """提供字典式访问接口，兼容BaseDataLoader的get_config_value方法"""
         return getattr(self, key, default)
 

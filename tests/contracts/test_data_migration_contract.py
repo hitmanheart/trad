@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """数据迁移契约测试"""
 
+from __future__ import annotations
+
 from unittest.mock import Mock, patch
 
 import pytest
@@ -11,15 +13,15 @@ from tests.base.base_test_case import BaseTestCase
 class TestDataMigrationContract(BaseTestCase):
     """数据迁移契约测试类"""
 
-    def setup_method(self, method=None):
+    def setup_method(self, method: object | None = None) -> None:
         """测试前设置"""
         super().setup_method(method)
 
-    def teardown_method(self, method=None):
+    def teardown_method(self, method: object | None = None) -> None:
         """测试后清理"""
         super().teardown_method(method)
 
-    def test_data_operation_service_contract(self):
+    def test_data_operation_service_contract(self) -> None:
         """测试DataOperationService契约"""
         try:
             from zservices.data.data_operation_service import DataOperationService
@@ -36,7 +38,7 @@ class TestDataMigrationContract(BaseTestCase):
             # 如果模块不存在，跳过测试
             pytest.skip("DataOperationService not available")
 
-    def test_universe_resolver_contract(self):
+    def test_universe_resolver_contract(self) -> None:
         """测试UniverseResolver契约"""
         try:
             from zservices.trading.universe_resolver import UniverseResolver
@@ -53,7 +55,7 @@ class TestDataMigrationContract(BaseTestCase):
             # 如果模块不存在，跳过测试
             pytest.skip("UniverseResolver not available")
 
-    def test_stock_pool_manager_factory_contract(self):
+    def test_stock_pool_manager_factory_contract(self) -> None:
         """测试StockPoolManagerFactory契约"""
         try:
             from trad_data.stock_pool_factory import StockPoolManagerFactory
@@ -70,7 +72,7 @@ class TestDataMigrationContract(BaseTestCase):
             # 如果模块不存在，跳过测试
             pytest.skip("StockPoolManagerFactory not available")
 
-    def test_trader_opportunistic_contract(self):
+    def test_trader_opportunistic_contract(self) -> None:
         """测试OpportunisticTrader契约"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -88,7 +90,7 @@ class TestDataMigrationContract(BaseTestCase):
             # 如果模块不存在，跳过测试
             pytest.skip("OpportunisticTrader not available")
 
-    def test_unified_data_manager_injection_contract(self):
+    def test_unified_data_manager_injection_contract(self) -> None:
         """测试统一数据管理器注入契约（更新：trader 域禁止隐式依赖基础设施）"""
         with patch(
             "zinfra.persistence.unified_data_manager.get_unified_data_manager"
@@ -113,7 +115,7 @@ class TestDataMigrationContract(BaseTestCase):
             except ImportError:
                 pytest.skip("OpportunisticTrader not available")
 
-    def test_fallback_mechanism_contract(self):
+    def test_fallback_mechanism_contract(self) -> None:
         """测试降级机制契约（更新：不允许 trader 隐式回退到基础设施工厂）"""
         with patch(
             "zinfra.persistence.unified_data_manager.get_unified_data_manager"
@@ -145,7 +147,7 @@ class TestDataMigrationContract(BaseTestCase):
                 except ImportError:
                     pytest.skip("OpportunisticTrader not available")
 
-    def test_data_loader_interface_contract(self):
+    def test_data_loader_interface_contract(self) -> None:
         """测试数据加载器接口契约"""
         try:
             from zinfra.persistence.unified_data_manager_factory import (
@@ -168,7 +170,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("DataLoader not available")
 
-    def test_configuration_injection_contract(self):
+    def test_configuration_injection_contract(self) -> None:
         """测试配置注入契约"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -191,7 +193,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
-    def test_error_handling_contract(self):
+    def test_error_handling_contract(self) -> None:
         """测试错误处理契约"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -206,7 +208,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
-    def test_metadata_persistence_contract(self):
+    def test_metadata_persistence_contract(self) -> None:
         """测试元数据持久性契约"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -222,7 +224,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
-    def test_service_dependency_injection_contract(self):
+    def test_service_dependency_injection_contract(self) -> None:
         """测试服务依赖注入契约"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -239,7 +241,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
-    def test_backward_compatibility_interface(self):
+    def test_backward_compatibility_interface(self) -> None:
         """测试当前最小正式接口"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
@@ -258,7 +260,7 @@ class TestDataMigrationContract(BaseTestCase):
         except ImportError:
             pytest.skip("OpportunisticTrader not available")
 
-    def test_performance_monitoring_interface(self):
+    def test_performance_monitoring_interface(self) -> None:
         """测试性能监控接口"""
         try:
             from strategies.ai_traders.trader_opportunistic import OpportunisticTrader

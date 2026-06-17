@@ -5,6 +5,8 @@
 3. 统一训练配置的验证契约 4. 参数转换工具的契约验证 5. 向后兼容性验证
 """
 
+from __future__ import annotations
+
 import inspect
 from datetime import datetime
 
@@ -31,7 +33,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
     验证训练系统扩展后的契约完整性和正确性。
     """
 
-    def setup_method(self, method=None):
+    def setup_method(self, method: object | None = None) -> None:
         """测试前置设置"""
         super().setup_method(method)
 
@@ -54,7 +56,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             }
         )
 
-    def test_base_env_trader_enhanced_methods(self):
+    def test_base_env_trader_enhanced_methods(self) -> None:
         """测试 BaseEnvTrader 历史兼容边界契约"""
         # BaseEnvTrader 仅作为 legacy compatibility base，不再承载旧训练抽象壳。
         assert not inspect.isabstract(BaseEnvTrader), "BaseEnvTrader 不应再作为正式训练抽象基类"
@@ -70,7 +72,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             "BaseEnvTrader 不应再暴露 coordinate_training 历史协调壳"
         )
 
-    def test_unified_evaluator_enhanced_methods(self):
+    def test_unified_evaluator_enhanced_methods(self) -> None:
         """测试 UnifiedTrainingEvaluator 增强方法的契约"""
         # 创建评估器实例进行测试
         evaluator = UnifiedTrainingEvaluator()
@@ -97,7 +99,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             "get_supported_modes 应该返回可迭代的模式集合"
         )
 
-    def test_training_config_validation(self):
+    def test_training_config_validation(self) -> None:
         """测试统一训练配置的验证契约"""
         # 测试有效配置创建
         valid_config = TrainingConfig(
@@ -142,7 +144,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
                 validation_split=0.8,  # 无效值：应该 <= 0.5
             )
 
-    def test_parameter_conversion_contracts(self):
+    def test_parameter_conversion_contracts(self) -> None:
         """测试参数转换工具的契约"""
         # 测试 ParameterMigrationInfo 结构
         migration_info = ParameterMigrationInfo(
@@ -169,7 +171,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert isinstance(migration_info.migrated_at, datetime)
         assert migration_info.migrated_by == "parameter_converter"
 
-    def test_training_result_contract(self):
+    def test_training_result_contract(self) -> None:
         """测试训练结果契约"""
         # 创建评估指标
         evaluation = EvaluationMetrics(
@@ -203,7 +205,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert result.completed_at is not None
         assert isinstance(result.completed_at, datetime)
 
-    def test_evaluation_metrics_contract(self):
+    def test_evaluation_metrics_contract(self) -> None:
         """测试评估指标契约"""
         # 测试完整的评估指标
         metrics = EvaluationMetrics(
@@ -239,7 +241,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert metrics.evaluator_version is not None
         assert isinstance(metrics.evaluator_version, str)
 
-    def test_backward_compatibility_legacy_parameters(self):
+    def test_backward_compatibility_legacy_parameters(self) -> None:
         """验证遗留参数调用方式的兼容性"""
         # 测试遗留参数格式的兼容性
         legacy_params = {
@@ -266,7 +268,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert config_with_legacy.batch_size == 32
         assert config_with_legacy.learning_rate == 0.001
 
-    def test_algorithm_specific_parameter_defaults(self):
+    def test_algorithm_specific_parameter_defaults(self) -> None:
         """测试算法特定参数的默认值"""
         # 测试 PPO 算法的默认参数
         ppo_config = TrainingConfig(
@@ -283,7 +285,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert "gae_lambda" in ppo_config.rl_params
         assert "clip_range" in ppo_config.rl_params
 
-    def test_supervised_learning_parameter_defaults(self):
+    def test_supervised_learning_parameter_defaults(self) -> None:
         """测试监督学习参数的默认值"""
         # 测试监督学习模式的默认参数
         sl_config = TrainingConfig(
@@ -301,7 +303,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert "patience" in sl_config.sl_params
         assert "monitor" in sl_config.sl_params
 
-    def test_contract_field_completeness(self):
+    def test_contract_field_completeness(self) -> None:
         """测试契约字段完整性"""
         # 验证 TrainingConfig 的所有必需字段
         config_fields = set(TrainingConfig.model_fields.keys())
@@ -373,7 +375,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
             f"TrainingResult 缺少字段: {expected_result_fields - result_fields}"
         )
 
-    def test_existing_ai_trader_compatibility(self):
+    def test_existing_ai_trader_compatibility(self) -> None:
         """确保现有 AI 交易员子类功能不受影响"""
         # 这个测试验证现有的交易员实现仍然可以正常工作
         # 由于我们采用扩展而非破坏性修改的方式，现有功能应该保持不变
@@ -385,7 +387,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         # 验证已退役的 coordinate_training 没有以抽象方法形式残留
         assert "coordinate_training" not in BaseEnvTrader.__abstractmethods__
 
-    def test_configuration_service_integration(self):
+    def test_configuration_service_integration(self) -> None:
         """验证现有配置和服务注册正常工作"""
         # 测试配置系统集成
         config = TrainingConfig(
@@ -405,7 +407,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert rebuilt_config.algorithm == TrainingAlgorithm.PPO
         assert rebuilt_config.epochs == 50
 
-    def test_parameter_validation_edge_cases(self):
+    def test_parameter_validation_edge_cases(self) -> None:
         """测试参数验证的边界情况"""
         # 测试边界值
         edge_config = TrainingConfig(

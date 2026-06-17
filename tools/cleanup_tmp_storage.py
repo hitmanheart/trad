@@ -15,6 +15,7 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 DEFAULT_ALLOWED_DIRS: tuple[str, ...] = (
@@ -66,7 +67,11 @@ def _walk_latest_mtime_ns(path: Path) -> int:
 
 
 def _safe_rmtree(path: Path) -> None:
-    def _onerror(func, p, exc_info):  # type: ignore[no-untyped-def]
+    def _onerror(
+        func: Any,
+        p: str,
+        exc_info: tuple[type[BaseException], BaseException, TracebackType | None],
+    ) -> None:
         try:
             Path(p).chmod(0o666)
         except OSError:

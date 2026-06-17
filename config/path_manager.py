@@ -429,7 +429,7 @@ def get_path_manager() -> PathManager:
     return _path_manager
 
 
-def reset_path_manager():
+def reset_path_manager() -> None:
     """重置路径管理器（主要用于测试）"""
     global _path_manager
     _path_manager = None

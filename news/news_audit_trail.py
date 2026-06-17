@@ -25,7 +25,7 @@ NEWS_AUDIT_RECOVERABLE_EXCEPTIONS = (
 class NewsAuditTrail:
     """新闻审计追踪记录器"""
 
-    def __init__(self, trace_id: str, db_connection: Any | None = None):
+    def __init__(self, trace_id: str, db_connection: Any | None = None) -> None:
         """初始化审计追踪实例。
         Args:
             trace_id (str): 唯一的追踪ID，用于关联本次处理流程中的所有日志。
@@ -45,7 +45,7 @@ class NewsAuditTrail:
         status: str,
         details: dict[str, Any],
         event_time: datetime | None = None,
-    ):
+    ) -> None:
         """记录一个审计事件。
         Args:
             stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
@@ -76,7 +76,7 @@ class NewsAuditTrail:
         if self.db_connection:
             self._write_to_db(event)
 
-    def _write_to_db(self, event: dict[str, Any]):
+    def _write_to_db(self, event: dict[str, Any]) -> None:
         """将事件写入数据库（真实写入；不可用则 fail-fast）。
         Args:
             event (Dict[str, Any]): 要写入的事件。
@@ -109,7 +109,7 @@ class NewsAuditTrail:
         """
         return self.logs
 
-    def save_to_file(self, filepath: str):
+    def save_to_file(self, filepath: str) -> None:
         """将审计日志保存到文件。
         Args:
             filepath (str): 保存文件的路径。
@@ -131,7 +131,7 @@ class NewsAuditTrail:
 
 
 # 示例用法
-def run_audit_trail_example():
+def run_audit_trail_example() -> None:
     """运行审计追踪示例"""
     trace_id = f"trace_{datetime.now().strftime('%Y%m%d%H%M%S')}"
     audit_trail = NewsAuditTrail(trace_id)

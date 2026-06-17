@@ -147,7 +147,9 @@
     - 人话：现在正式 RL 主链默认已经是"当前统一正式版本"；具体值看版本总表，不要在这里重复背具体版本号。
     - 当前默认课程：`window_days=365`、`recent_adaptation_window_days=120`、`current_market_window_days=60`
     - 参考文档：`docs/architecture/RL_MAINLINE_GUIDE.md`
-  - `tools/run_rl_high_budget_training.py`
+- `tools/run_rl_manual_compat_training.py`
+- 兼容旧入口：`tools/run_rl_high_budget_training.py`
+  - 内部运行时脚手架：`tools/rl_manual_compat_runtime_helpers.py`（只承载报告/进度/回执 helper，不是第二入口）
     - 用途：手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
     - 当前默认口径：
         - `stage1_timesteps=1000000`

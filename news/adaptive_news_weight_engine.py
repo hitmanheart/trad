@@ -95,7 +95,7 @@ class AdaptiveNewsWeightEngine:
         weight = self.weights.get(source, self.config["default_weight"])
         return float(weight) if weight is not None else self.config["default_weight"]
 
-    def update_weights_from_performance(self, performance_data: pd.DataFrame):
+    def update_weights_from_performance(self, performance_data: pd.DataFrame) -> None:
         """根据策略表现数据更新权重
         performance_data: DataFrame, 包含 ['source', 'prediction_outcome', 'timestamp']
                           prediction_outcome: 1 for correct, 0 for incorrect
@@ -193,7 +193,11 @@ class AdaptiveNewsWeightEngine:
         except OSError as e:
             logger.error(f"记录权重更新历史失败: {e}")
 
-    def trigger_training(self, trigger_type: str, details: dict | None = None):
+    def trigger_training(
+        self,
+        trigger_type: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         """触发一次训练和评估"""
         trigger_record = TrainingTrigger(
             trigger_time=datetime.utcnow(),

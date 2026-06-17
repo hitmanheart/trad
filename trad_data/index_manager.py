@@ -69,7 +69,7 @@ class IndexManager(UnifiedBaseManager):
         self._load_symbol_aliases_safe()
         self.load_index()
 
-    def _load_symbol_aliases_safe(self):
+    def _load_symbol_aliases_safe(self) -> None:
         """Loads symbol aliases from a JSON file, ignoring errors."""
         try:
             if self.alias_file_path.exists():
@@ -97,7 +97,7 @@ class IndexManager(UnifiedBaseManager):
                     e,
                 )
 
-    def load_index(self):
+    def load_index(self) -> None:
         """Loads the index from the file into the memory cache."""
         with self.update_lock:
             try:
@@ -131,7 +131,7 @@ class IndexManager(UnifiedBaseManager):
                 self.logger.error("Index load failed; falling back to empty index. count=%d", count)
                 self.index_cache = {}
 
-    def save_index(self):
+    def save_index(self) -> None:
         """Saves the current index cache to the file."""
         with self.update_lock:
             try:
@@ -269,7 +269,7 @@ class IndexManager(UnifiedBaseManager):
             return upgraded
         return entry
 
-    def _merge_file_into_entry(self, entry: dict[str, Any], file_info: dict[str, Any]):
+    def _merge_file_into_entry(self, entry: dict[str, Any], file_info: dict[str, Any]) -> None:
         """Merges a single file's info into an aggregated entry."""
         files = entry.get("files", [])
         filename = file_info.get("filename")
@@ -300,7 +300,7 @@ class IndexManager(UnifiedBaseManager):
                 },
             )
 
-    def batch_update_index(self, data_type: str = "daily"):
+    def batch_update_index(self, data_type: str = "daily") -> None:
         """Batch updates the index by scanning the data directory."""
         from zinfra.persistence.unified_data_manager import (
             UnifiedDataManager,  # Local import to avoid circular dependency
