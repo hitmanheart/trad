@@ -278,7 +278,7 @@ def _build_trader_window_band_eval_metrics(
                 window_days=int(payload.get("window_days") or 0),
                 label=str(payload.get("label") or ""),
             )
-            for payload, metrics in zip(member_payloads, member_metrics)
+            for payload, metrics in zip(member_payloads, member_metrics, strict=False)
         ]
         aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
         for metric_key in numeric_metric_keys:

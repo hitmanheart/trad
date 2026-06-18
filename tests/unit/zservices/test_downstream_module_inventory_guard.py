@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 DOC_PATH = Path("docs/architecture/DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md")
 
 

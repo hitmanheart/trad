@@ -1309,15 +1309,15 @@ class _SeatPortfolioEnv(gym.Env):
         date_values = fast_view.get("date_values")
         volume_values = fast_view.get("volume_values")
         try:
-            setattr(env, "_seat_cached_open_values", open_values)
-            setattr(env, "_seat_cached_high_values", high_values)
-            setattr(env, "_seat_cached_low_values", low_values)
-            setattr(env, "_seat_cached_close_values", close_values)
-            setattr(env, "_seat_cached_date_values", date_values)
-            setattr(env, "_seat_cached_volume_values", volume_values)
-            setattr(env, "_seat_cached_market_state_matrix", market_state_payload.get("market_state_matrix"))
-            setattr(env, "_seat_cached_market_feature_names", market_state_payload.get("feature_names"))
-            setattr(env, "_seat_fast_views_ready", True)
+            env._seat_cached_open_values = open_values
+            env._seat_cached_high_values = high_values
+            env._seat_cached_low_values = low_values
+            env._seat_cached_close_values = close_values
+            env._seat_cached_date_values = date_values
+            env._seat_cached_volume_values = volume_values
+            env._seat_cached_market_state_matrix = market_state_payload.get("market_state_matrix")
+            env._seat_cached_market_feature_names = market_state_payload.get("feature_names")
+            env._seat_fast_views_ready = True
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             pass
         return env
@@ -2404,7 +2404,7 @@ def _detach_env(model: BaseAlgorithm) -> None:
         pass
     try:
         if hasattr(model, "_vec_normalize_env"):
-            setattr(model, "_vec_normalize_env", None)
+            model._vec_normalize_env = None
     except (TypeError, AttributeError):
         pass
 

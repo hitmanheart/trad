@@ -12,6 +12,7 @@ from typing import Any, cast
 
 import pandas as pd
 import pytest
+
 from share.types import DataType
 from zinfra.persistence.unified_data_manager_load_fund_index_mixin import (
     UnifiedDataManagerLoadFundIndexMixin,

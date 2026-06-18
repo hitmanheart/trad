@@ -10,15 +10,15 @@
 4. 性能优化: 避免重复初始化和资源浪费
 """
 
-from datetime import datetime
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any, Protocol, TypedDict, cast
 
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.service_base import (
-    _ConfigManagerLike,
     ServiceGovernanceBase,
     ServiceHealthStatus,
+    _ConfigManagerLike,
 )
 
 DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (

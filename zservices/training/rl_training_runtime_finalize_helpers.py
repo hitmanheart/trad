@@ -24,17 +24,17 @@ def _write_rl_training_prepared_cache_pickle(
 ) -> None:
     """Keep the historical rl_training_runtime patch surface for prepared-cache tests."""
 
-    original_prune = getattr(runtime_data_helpers, "_prune_rl_training_prepared_cache_dir")
-    setattr(runtime_data_helpers, "_prune_rl_training_prepared_cache_dir", prune_fn)
+    original_prune = runtime_data_helpers._prune_rl_training_prepared_cache_dir
+    runtime_data_helpers._prune_rl_training_prepared_cache_dir = prune_fn
     try:
-        write_pickle = getattr(runtime_data_helpers, "_write_rl_training_prepared_cache_pickle")
+        write_pickle = runtime_data_helpers._write_rl_training_prepared_cache_pickle
         write_pickle(
             cache_path=cache_path,
             payload=payload,
             kind=kind,
         )
     finally:
-        setattr(runtime_data_helpers, "_prune_rl_training_prepared_cache_dir", original_prune)
+        runtime_data_helpers._prune_rl_training_prepared_cache_dir = original_prune
 
 
 def _finalize_completed_training_run(

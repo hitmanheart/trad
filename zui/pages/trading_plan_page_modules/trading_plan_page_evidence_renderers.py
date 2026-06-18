@@ -2156,8 +2156,18 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
         "limited_preview": limited_seats[:5],
         "frozen_preview": frozen_seats[:5],
         "top_constraints": top_constraints,
-        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or budget.get("shared_symbol_count") or budget_summary.get("shared_symbol_count") or 0),
-        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or budget.get("legacy_unassigned_symbol_count") or budget_summary.get("legacy_unassigned_symbol_count") or 0),
+        "shared_symbol_count": int(
+            global_budget.get("shared_symbol_count")
+            or budget.get("shared_symbol_count")
+            or budget_summary.get("shared_symbol_count")
+            or 0
+        ),
+        "legacy_unassigned_symbol_count": int(
+            global_budget.get("legacy_unassigned_symbol_count")
+            or budget.get("legacy_unassigned_symbol_count")
+            or budget_summary.get("legacy_unassigned_symbol_count")
+            or 0
+        ),
         "evidence_status_line": evidence_status_line,
         "exposure_status": str(exposure.get("status") or ""),
         "budget_status": str(budget.get("status") or budget_summary.get("status") or ""),

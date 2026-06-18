@@ -28,6 +28,7 @@ from tools.diagnostics.build_raw_trader_plan_adapter_smoke import (
     build_formal_resolved_plan_sandbox,
     build_raw_trader_plan_sandbox,
 )
+from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.held_action_replay_sandbox_service import (
     build_isolated_account_snapshots_from_portfolio_history,
@@ -41,7 +42,6 @@ from zservices.trading.production_aligned_replay_service import (
 from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_paper_trading_last_report,
 )
-from zinfra.utils.process_lock import try_acquire_process_lock
 
 
 def _split_csv(raw: str) -> list[str]:
@@ -678,7 +678,6 @@ def _summarize_snapshot_build_monitor(
         if not day:
             continue
         checked_days += 1
-        snapshot_path = snapshot_root / f"{day}_account_snapshot.json"
         snapshot = _load_snapshot_payload(snapshot_root=snapshot_root, day=day)
         if not isinstance(snapshot, dict):
             missing_snapshot_days.append(day)

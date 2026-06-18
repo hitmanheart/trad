@@ -19,11 +19,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from tools.rl_formal_batch_runner import run_trader_batches
 from tools.export_rl_optuna_batch_algo_overrides import (
     build_algo_overrides_export,
     write_algo_overrides_export,
 )
+from tools.rl_formal_batch_runner import run_trader_batches
 
 _BATCH_MANIFEST_VERSION = "optuna_research_batch_manifest_v1"
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -462,7 +462,6 @@ def run_optuna_research_batch(
     unique_targets = sorted({str(item) for item in trader_target_by_trader.values() if str(item)})
     if len(unique_targets) != 1:
         raise ValueError(f"mixed_param_targets_not_supported:{','.join(unique_targets)}")
-    param_target = unique_targets[0]
     allowed_keys = list(trader_allowed_keys_by_trader.get(str(normalized_traders[0])) or allowed_keys)
     normalized_study_tag = _normalize_token(study_tag)
     batch_id = _build_batch_id(study_tag=normalized_study_tag)
@@ -901,12 +900,21 @@ def main() -> int:
     parser.add_argument(
         "--objective-mode",
         default=_DEFAULT_OBJECTIVE_MODE,
-        help="当前默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序",
+        help=(
+            "当前默认 formal_delta_anchor_v1；formal_gate_margin_v1 会把 model/release gate margin 与执行摩擦一起纳入排序；"
+            "formal_gate_margin_hold_v1 会进一步把 holding gap 计入排序；"
+            "formal_gate_margin_hold_quality_v2 会再把 recent/after-fee/RAR 的绝对质量短板前置扣分；"
+            "formal_gate_margin_hold_quality_v3 会继续把 partial_fill / lot_size_blocked 前置进执行摩擦排序"
+        ),
     )
     parser.add_argument(
         "--secondary-acceptance-mode",
         default=_DEFAULT_SECONDARY_ACCEPTANCE_MODE,
-        help="当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，或 formal_quality_guard_v1 / formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 作为更贴近正式 replace 目标的研究预筛",
+        help=(
+            "当前默认 holding_drawdown_guard_v1；也支持 holding_band_guard_v1 作为更宽松的 legacy 风格验收，"
+            "或 formal_quality_guard_v1 / formal_quality_guard_v2 / formal_quality_guard_v2_wide_v1 "
+            "作为更贴近正式 replace 目标的研究预筛"
+        ),
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 batch study tag，会写进 batch_id 与 child study_tag")

@@ -7,7 +7,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from share.types.business.data_types import ValidationIssue as ValidationIssue, ValidationLevel, ValidationReport
 

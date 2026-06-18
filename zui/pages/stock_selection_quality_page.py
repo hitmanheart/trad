@@ -15,7 +15,6 @@ from zui.base import ZBasePage
 from zui.pages.structure_intent_display import render_structure_intent_summary
 from zui.services.system_tools_data_service import build_stock_selection_quality_view_model
 
-
 DISPLAY_COLUMN_MAP = {
     "rank": "排名",
     "weighted_total_score": "综合得分",

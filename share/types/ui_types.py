@@ -7,6 +7,7 @@
 from dataclasses import dataclass, field
 from enum import Enum
 
+
 class ComponentStatus(Enum):
     """组件状态枚举"""
 

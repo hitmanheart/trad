@@ -14,7 +14,6 @@ import streamlit as st
 from zui.base import ZBasePage
 from zui.services.rl_training_data_service import build_rl_training_workspace_view_model
 
-
 _STATUS_LABELS = {
     "ok": "正常",
     "success": "成功",

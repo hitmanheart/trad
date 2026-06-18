@@ -11,11 +11,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Protocol, TypeVar
 
+from zinfra.web_performance.unified_performance_engine.performance_monitor import MetricType
+
 # 导入统一性能引擎组件
 from zinfra.web_performance.unified_performance_engine.unified_performance_engine import (
     get_unified_performance_engine,
 )
-from zinfra.web_performance.unified_performance_engine.performance_monitor import MetricType
 
 logger = logging.getLogger(__name__)
 F = TypeVar("F", bound=Callable[..., object])

@@ -14,8 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from zservices.training.rl_training_runtime_promotion import _apply_training_release_gate
 from zservices.training.rl_training_runtime_incumbent import _hydrate_incumbent_candidate
+from zservices.training.rl_training_runtime_promotion import _apply_training_release_gate
 
 
 def _read_json(path: Path) -> dict[str, Any]:

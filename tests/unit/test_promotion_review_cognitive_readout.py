@@ -19,8 +19,8 @@ from zui.pages.promotion_review_page import (
     _load_review_case_pack_snapshot,
     _load_review_memory_snapshot,
     _load_rl_attribution_snapshot,
-    _status_text,
     _load_strategy_quality_snapshot,
+    _status_text,
 )
 
 

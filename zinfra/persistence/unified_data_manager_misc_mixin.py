@@ -13,8 +13,7 @@
 4. 数据预处理和验证
 """
 
-from collections.abc import Callable
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from datetime import datetime
 from typing import TYPE_CHECKING
 

@@ -5,7 +5,6 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 from .models import StrategyConfig, StrategyMetadata, StrategyResult, StrategyStatus
 

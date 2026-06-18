@@ -35,8 +35,6 @@ class RlResearchPage(ZBasePage):
         s_card = _track_card(phase5_card, "s_track")
         r_result_cards = list(view.get("distribution_r_track_isolated_training_result_cards") or [])
         r_result_card = r_result_cards[0] if r_result_cards else {}
-        r_compare_cards = list(view.get("distribution_r_track_baseline_compare_cards") or [])
-        r_compare_card = r_compare_cards[0] if r_compare_cards else {}
         t_track_cards = list(view.get("distribution_t_track_pre_review_cards") or [])
         t_track_card = t_track_cards[0] if t_track_cards else {}
         d_track_cards = list(view.get("distribution_d_track_formal_pre_review_cards") or [])

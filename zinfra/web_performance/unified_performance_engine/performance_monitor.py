@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
+
 from share.interfaces.i_cache_manager import ICacheManager
 
 from ..contracts.i_optimizer import IOptimizer

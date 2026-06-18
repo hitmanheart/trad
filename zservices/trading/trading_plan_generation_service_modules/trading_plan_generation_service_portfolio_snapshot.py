@@ -60,8 +60,8 @@ def _build_portfolio_snapshot(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
-    try_get_last_close_price = getattr(svc, "_try_get_last_close_price")
+    get_unified_data_manager = svc._get_unified_data_manager
+    try_get_last_close_price = svc._try_get_last_close_price
 
     diag: dict[str, Any] = {
         "source": "default_empty",

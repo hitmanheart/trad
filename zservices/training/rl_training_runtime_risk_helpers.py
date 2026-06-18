@@ -99,13 +99,9 @@ def refresh_symbol_env_runtime_state(
         }
     env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
     env.risk_manager_runtime_state_error = runtime_diag.get("error")
-    setattr(
-        env,
-        "_seat_runtime_risk_meta",
-        build_runtime_risk_metadata_view_fn(
-            risk_params=dict(env.risk_params),
-            runtime_state_status=env.risk_manager_runtime_state_status,
-            runtime_state_error=env.risk_manager_runtime_state_error,
-        ),
+    env._seat_runtime_risk_meta = build_runtime_risk_metadata_view_fn(
+        risk_params=dict(env.risk_params),
+        runtime_state_status=env.risk_manager_runtime_state_status,
+        runtime_state_error=env.risk_manager_runtime_state_error,
     )
     return env

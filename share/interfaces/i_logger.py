@@ -8,6 +8,8 @@ Date: 2025-01-25
 """
 
 from abc import ABC, abstractmethod
+
+
 class ILogger(ABC):
     """日志记录接口
 

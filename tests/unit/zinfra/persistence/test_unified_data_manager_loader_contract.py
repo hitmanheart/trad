@@ -10,8 +10,7 @@ import inspect
 
 import pandas as pd
 
-from zinfra.persistence.unified_data_manager import FundDataLoader, IndexDataLoader, StockDataLoader
-from zinfra.persistence.unified_data_manager import get_unified_data_manager
+from zinfra.persistence.unified_data_manager import FundDataLoader, IndexDataLoader, StockDataLoader, get_unified_data_manager
 
 
 class _DataLoaderStub:

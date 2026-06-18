@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 from zservices.training.training_activity_runtime import list_active_training_tasks
+
 JsonDict = dict[str, object]
 
 _TERMINAL_STATUSES = {"finished", "failed", "blocked", "success", "completed"}

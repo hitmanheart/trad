@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 from types import ModuleType
 
-import pytest
 from _pytest.capture import CaptureFixture
 
 

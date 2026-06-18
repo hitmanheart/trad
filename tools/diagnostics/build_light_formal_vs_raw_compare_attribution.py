@@ -480,11 +480,11 @@ def generate_light_formal_vs_raw_compare_attribution(
     raw_root = Path(str(compare_plan_roots.get("raw_root") or "").strip())
     seat_ledger_history_dir = Path(
         str(
-            (
+            
                 ((compare_payload.get("round2") or {}).get("snapshot_build") or {})
                 .get("seat_ledger_history_dir")
                 or ""
-            )
+            
         ).strip()
     )
     sandbox_root = compare_last_path.parent
@@ -977,7 +977,7 @@ def generate_light_formal_vs_raw_compare_attribution(
         "formal_root": formal_root.as_posix(),
         "raw_root": raw_root.as_posix(),
         "plan_day_count": int(len(plan_days)),
-        "compare_headline": str(((compare_payload.get("compare") or {}).get("headline") or "")),
+        "compare_headline": str((compare_payload.get("compare") or {}).get("headline") or ""),
         "compare_metrics": {
             "formal_total_return": ((compare_payload.get("formal") or {}).get("metrics") or {}).get("total_return"),
             "raw_total_return": ((compare_payload.get("raw") or {}).get("metrics") or {}).get("total_return"),

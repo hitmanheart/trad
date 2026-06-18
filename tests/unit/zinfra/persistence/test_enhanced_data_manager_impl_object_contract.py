@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import inspect
 from datetime import datetime
 from typing import get_type_hints
 

@@ -18,9 +18,9 @@ from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zservices.data.download_facade import DataDownloadFacade
 from zservices.governance.service_base import (
-    _ConfigManagerLike,
     ServiceGovernanceBase,
     ServiceHealthStatus,
+    _ConfigManagerLike,
 )
 
 

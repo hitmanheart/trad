@@ -14,6 +14,8 @@ from tests.unit.zservices.market_env.validation_report_test_helpers import (
     _build_index_minute_30m,
     _write_pointer,
 )
+
+
 def _assert_no_team_gate_or_position_signal(review: dict[str, object]) -> None:
     assert "team_gate_or_position_sizing_signal" in (review.get("must_not_read_as") or [])
 globals().update(

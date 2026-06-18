@@ -12,7 +12,7 @@ from typing import get_type_hints
 import pytest
 
 from share.types import ServiceHealthStatus
-from zservices.governance.service_base import _ConfigManagerLike, ServiceGovernanceBase
+from zservices.governance.service_base import ServiceGovernanceBase, _ConfigManagerLike
 
 
 class _BrokenConfigManager:

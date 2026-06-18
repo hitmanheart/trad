@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType

@@ -35,57 +35,57 @@ def _verify_module() -> ModuleType:
 
 
 def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_load_team_learned_fields_verify_summary")
+    helper = _verify_module()._load_team_learned_fields_verify_summary
     return helper(*args, **kwargs)
 
 
 def _attach_phase25_observation_context(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_attach_phase25_observation_context")
+    helper = _verify_module()._attach_phase25_observation_context
     return helper(*args, **kwargs)
 
 
 def _extract_phase25_observation_note(*args: object, **kwargs: object) -> str:
-    helper = getattr(_verify_module(), "_extract_phase25_observation_note")
+    helper = _verify_module()._extract_phase25_observation_note
     return helper(*args, **kwargs)
 
 
 def _append_business_note(*args: object, **kwargs: object) -> str:
-    helper = getattr(_verify_module(), "_append_business_note")
+    helper = _verify_module()._append_business_note
     return helper(*args, **kwargs)
 
 
 def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_build_phase25_verify_business_readout")
+    helper = _verify_module()._build_phase25_verify_business_readout
     return helper(*args, **kwargs)
 
 
 def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_load_team_promotion_verify_summary")
+    helper = _verify_module()._load_team_promotion_verify_summary
     return helper(*args, **kwargs)
 
 
 def _build_promotion_verify_readout(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_build_promotion_verify_readout")
+    helper = _verify_module()._build_promotion_verify_readout
     return helper(*args, **kwargs)
 
 
 def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_load_team_training_sufficiency_summary")
+    helper = _verify_module()._load_team_training_sufficiency_summary
     return helper(*args, **kwargs)
 
 
 def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_build_training_sufficiency_readout")
+    helper = _verify_module()._build_training_sufficiency_readout
     return helper(*args, **kwargs)
 
 
 def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> dict[str, Any]:
-    helper = getattr(_verify_module(), "_build_verify_business_readout_from_counts")
+    helper = _verify_module()._build_verify_business_readout_from_counts
     return helper(*args, **kwargs)
 
 
 def _read_json_dict(*args: object, **kwargs: object) -> dict[str, Any] | None:
-    helper = getattr(_verify_module(), "_read_json_dict")
+    helper = _verify_module()._read_json_dict
     return helper(*args, **kwargs)
 
 
@@ -1384,15 +1384,12 @@ def _build_team_signals_from_trader_models(
     """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
-    _build_trader_signals_from_stock_selection_snapshot = getattr(
-        svc,
-        "_build_trader_signals_from_stock_selection_snapshot",
-    )
-    _load_trader_weights_from_offline_eval = getattr(svc, "_load_trader_weights_from_offline_eval")
-    _redistribute_target_positions = getattr(svc, "_redistribute_target_positions")
-    _compute_team_contribution_summary = getattr(svc, "_compute_team_contribution_summary")
-    _compute_team_signal_homogeneity = getattr(svc, "_compute_team_signal_homogeneity")
+    _get_unified_data_manager = svc._get_unified_data_manager
+    _build_trader_signals_from_stock_selection_snapshot = svc._build_trader_signals_from_stock_selection_snapshot
+    _load_trader_weights_from_offline_eval = svc._load_trader_weights_from_offline_eval
+    _redistribute_target_positions = svc._redistribute_target_positions
+    _compute_team_contribution_summary = svc._compute_team_contribution_summary
+    _compute_team_signal_homogeneity = svc._compute_team_signal_homogeneity
 
     by_trader = snapshot.get("stock_selection_by_trader") or {}
     if not isinstance(by_trader, dict) or not by_trader:

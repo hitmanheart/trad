@@ -27,8 +27,8 @@ def _build_trader_evidence_snapshot(
 
     import zservices.trading.trading_plan_generation_service as svc
 
-    extract_stock_selection_snapshot_path = getattr(svc, "_extract_stock_selection_snapshot_path")
-    build_plan_summary = getattr(svc, "_build_plan_summary")
+    extract_stock_selection_snapshot_path = svc._extract_stock_selection_snapshot_path
+    build_plan_summary = svc._build_plan_summary
 
 
     def _pick_keys(d: dict[str, Any], keys: list[str]) -> dict[str, Any]:

@@ -257,10 +257,10 @@ def _build_executable_orders_from_signals(
     # NOTE: runtime-bind helpers from the canonical module so tests can monkeypatch without drift.
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = getattr(svc, "_get_unified_data_manager")
-    try_get_last_close_price = getattr(svc, "_try_get_last_close_price")
-    dedup_keep_order = getattr(svc, "_dedup_keep_order")
-    build_executable_orders_summary = getattr(svc, "_build_executable_orders_summary")
+    get_unified_data_manager = svc._get_unified_data_manager
+    try_get_last_close_price = svc._try_get_last_close_price
+    dedup_keep_order = svc._dedup_keep_order
+    build_executable_orders_summary = svc._build_executable_orders_summary
 
     diag: dict[str, Any] = {
         "status": "skipped",

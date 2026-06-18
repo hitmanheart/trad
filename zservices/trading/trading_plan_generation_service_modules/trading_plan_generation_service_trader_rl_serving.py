@@ -186,7 +186,7 @@ def _apply_effective_scores_rank_based_formal_wiring(
 def predict_trader_rl_target_rows(**kwargs: object) -> dict[str, Any]:
     import zservices.trading.trading_plan_generation_service as svc
 
-    predict_rows = getattr(svc, "_predict_trader_rl_target_rows")
+    predict_rows = svc._predict_trader_rl_target_rows
     return predict_rows(**kwargs)
 
 

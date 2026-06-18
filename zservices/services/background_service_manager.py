@@ -12,10 +12,11 @@ Provides centralized management for background services including:
 import logging
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 # 向后兼容导入
 from share.types import ServiceLifecycleState

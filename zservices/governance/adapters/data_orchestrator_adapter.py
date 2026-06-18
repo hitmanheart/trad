@@ -18,9 +18,9 @@ from typing import Any, Protocol
 from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.service_base import (
-    _ConfigManagerLike,
     ServiceGovernanceBase,
     ServiceHealthStatus,
+    _ConfigManagerLike,
 )
 
 

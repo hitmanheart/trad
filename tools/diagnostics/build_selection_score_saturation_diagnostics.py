@@ -14,6 +14,7 @@ import math
 import statistics
 from datetime import datetime, timezone
 from pathlib import Path
+
 JsonDict = dict[str, object]
 JsonDictMap = dict[str, JsonDict]
 

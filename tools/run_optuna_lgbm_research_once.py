@@ -338,7 +338,7 @@ def run_optuna_lgbm_research_once(
 ) -> dict[str, Any]:
     config_payload = _load_optuna_config(config_path)
     param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
-    direction = str(((config_payload.get("hpo_settings") or {}).get("direction") or "maximize")).strip().lower()
+    direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")
     normalized_objective_mode = str(objective_mode or _DEFAULT_OBJECTIVE_MODE).strip().lower() or _DEFAULT_OBJECTIVE_MODE

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,8 +16,8 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
 def test_replay_signals_with_trading_policy_strategy_skips_policy_when_day_has_no_raw_signals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from zservices.trading.trading_plan_offline_evaluation_service import ReplaySignalsWithTradingPolicyStrategy
     from zservices.trading import trading_policy_service as policy_mod
+    from zservices.trading.trading_plan_offline_evaluation_service import ReplaySignalsWithTradingPolicyStrategy
 
     def _unexpected_apply_trading_policy(**kwargs):  # noqa: ANN001
         raise AssertionError("TradingPolicy must not run when replay day has no raw signals")
