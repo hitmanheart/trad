@@ -5,9 +5,14 @@ from pathlib import Path
 import tools.run_rl_periodic_scratch_challenger as m
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_periodic_scratch_challenger import (
+    _build_compare_baseline_completion_payload,
+    _build_compare_baseline_mismatch_payload,
     _build_periodic_scratch_challenger_schedule,
+    _build_selection_artifact_preflight_payload,
+    _resolve_effective_as_of_date,
     _resolve_algo_overrides_input,
     _resolve_compare_baseline_by_trader,
+    _resolve_explicit_compare_baseline_by_trader,
 )
 
 
@@ -209,6 +214,164 @@ def test_resolve_compare_baseline_by_trader_reads_registry_as_of_date_and_source
     assert artifact_map == {"stable": "artifact_stable_old"}
     assert as_of_date_map == {"stable": "2026-06-05"}
     assert source_map == {"stable": "registry"}
+
+
+def test_resolve_explicit_compare_baseline_by_trader_reads_manifest_identity(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day"
+    manifest_path = run_dir / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_same_day",
+                "trader_type": "stable",
+                "as_of_date": "2026-06-17",
+                "stages": {
+                    "artifact": {
+                        "artifact_id": "artifact_stable_same_day",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    run_map, manifest_map, artifact_map, as_of_date_map, source_map = _resolve_explicit_compare_baseline_by_trader(
+        raw_mapping="stable=rl_stable_same_day",
+        traders=["stable"],
+    )
+
+    assert run_map == {"stable": "rl_stable_same_day"}
+    assert manifest_map == {"stable": "/app/runtime_data/training_runs/rl_stable_same_day/manifest.json"}
+    assert artifact_map == {"stable": "artifact_stable_same_day"}
+    assert as_of_date_map == {"stable": "2026-06-17"}
+    assert source_map == {"stable": "explicit_run_id"}
+
+
+def test_resolve_effective_as_of_date_falls_back_to_receipt_snapshot(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "tools.run_rl_periodic_scratch_challenger._latest_snapshot_trade_date_ymd_from_receipts",
+        lambda *, receipts_dir: "20260617",
+    )
+    monkeypatch.setattr(
+        "tools.run_rl_periodic_scratch_challenger._ymd_to_iso",
+        lambda ymd: "2026-06-17",
+    )
+
+    out = _resolve_effective_as_of_date(raw_as_of_date="")
+
+    assert out == "2026-06-17"
+
+
+def test_build_compare_baseline_mismatch_payload_blocks_old_registry_baseline() -> None:
+    out = _build_compare_baseline_mismatch_payload(
+        as_of_date="2026-06-17",
+        traders=["stable", "trend"],
+        compare_baseline_run_id_by_trader={"stable": "rl_stable_old", "trend": "rl_trend_current"},
+        compare_baseline_as_of_date_by_trader={"stable": "2026-05-31", "trend": "2026-06-17"},
+        compare_baseline_source_by_trader={"stable": "registry", "trend": "registry"},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert out["current_as_of_date"] == "2026-06-17"
+    mismatches = out["mismatches"]
+    assert isinstance(mismatches, list)
+    assert mismatches == [
+        {
+            "trader_type": "stable",
+            "compare_baseline_run_id": "rl_stable_old",
+            "compare_baseline_as_of_date": "2026-05-31",
+            "current_as_of_date": "2026-06-17",
+            "compare_baseline_source": "registry",
+        }
+    ]
+
+
+def test_build_compare_baseline_completion_payload_blocks_running_explicit_baseline(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day"
+    manifest_path = run_dir / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_same_day",
+                "trader_type": "stable",
+                "as_of_date": "2026-06-17",
+                "status": "running",
+                "finished_at_utc": None,
+                "stages": {"artifact": {"artifact_id": "artifact_stable_same_day"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    out = _build_compare_baseline_completion_payload(
+        traders=["stable"],
+        compare_baseline_run_id_by_trader={"stable": "rl_stable_same_day"},
+        compare_baseline_manifest_path_by_trader={"stable": "/app/runtime_data/training_runs/rl_stable_same_day/manifest.json"},
+        compare_baseline_source_by_trader={"stable": "explicit_run_id"},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "compare_baseline_not_completed_preflight"
+    assert out["incomplete"] == [
+        {
+            "trader_type": "stable",
+            "compare_baseline_run_id": "rl_stable_same_day",
+            "compare_baseline_manifest_path": "/app/runtime_data/training_runs/rl_stable_same_day/manifest.json",
+            "compare_baseline_status": "running",
+            "compare_baseline_finished_at_utc": "",
+        }
+    ]
+
+
+def test_build_selection_artifact_preflight_payload_blocks_when_schedule_drops_artifact() -> None:
+    out = _build_selection_artifact_preflight_payload(
+        traders=["stable"],
+        derived_schedule={"stable": {"formal_repeat_runs": 2}},
+        selection_artifact_path_by_trader={"stable": "/app/runtime_data/experiments/selection_artifacts/demo/stable.json"},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "selection_artifact_schedule_mismatch_preflight"
+    assert out["mismatches"] == [
+        {
+            "trader_type": "stable",
+            "expected_selection_artifact_path": "/app/runtime_data/experiments/selection_artifacts/demo/stable.json",
+            "actual_selection_artifact_path": "",
+        }
+    ]
+
+
+def test_build_selection_artifact_preflight_payload_blocks_when_artifact_file_missing(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out = _build_selection_artifact_preflight_payload(
+        traders=["stable"],
+        derived_schedule={
+            "stable": {
+                "selection_artifact_path": "/app/runtime_data/experiments/selection_artifacts/demo/stable.json"
+            }
+        },
+        selection_artifact_path_by_trader={"stable": "/app/runtime_data/experiments/selection_artifacts/demo/stable.json"},
+    )
+
+    assert isinstance(out, dict)
+    assert out["reason"] == "selection_artifact_path_not_found_preflight"
+    missing = out["missing_files"]
+    assert isinstance(missing, list)
+    assert missing[0]["trader_type"] == "stable"
+    assert missing[0]["selection_artifact_path"] == "/app/runtime_data/experiments/selection_artifacts/demo/stable.json"
 
 
 def test_resolve_algo_overrides_input_supports_optuna_batch_summary(tmp_path: Path) -> None:
@@ -417,3 +580,200 @@ def test_main_real_run_sets_last_pointer_to_running_before_completion(tmp_path: 
     last_payload = json.loads(last_path.read_text(encoding="utf-8"))
     assert last_payload["status"] == "finished"
     assert last_payload["tool"] == "run_rl_periodic_scratch_challenger"
+
+
+def test_main_blocks_when_registry_baseline_as_of_date_mismatches(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    registry_path = repo_root / "runtime_data" / "trader_rl_incumbent_registry.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"stable": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "artifact_stable_old",
+                        "trader_type": "stable",
+                        "as_of_date": "2026-05-31",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_stable_old/manifest.json",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", registry_path)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "stable",
+            "--as-of-date",
+            "2026-06-17",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 2
+    report_files = list(tmp_root.glob("*.json"))
+    assert report_files
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    assert payload["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert payload["current_as_of_date"] == "2026-06-17"
+
+
+def test_main_uses_explicit_same_day_baseline_run_id_mapping_before_registry(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    registry_path = repo_root / "runtime_data" / "trader_rl_incumbent_registry.json"
+    same_day_manifest = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day" / "manifest.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    same_day_manifest.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"stable": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "artifact_stable_old",
+                        "trader_type": "stable",
+                        "as_of_date": "2026-05-31",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_stable_old/manifest.json",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    same_day_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_same_day",
+                "trader_type": "stable",
+                "as_of_date": "2026-06-17",
+                "status": "completed",
+                "finished_at_utc": "2026-06-17T00:49:58Z",
+                "stages": {"artifact": {"artifact_id": "artifact_stable_same_day"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(repo_root)
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(m, "_INCUMBENT_REGISTRY_PATH", registry_path)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "stable",
+            "--as-of-date",
+            "2026-06-17",
+            "--compare-baseline-run-id-by-trader",
+            "stable=rl_stable_same_day",
+            "--dry-run",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 0
+    report_files = list(tmp_root.glob("*.json"))
+    assert report_files
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    assert payload["status"] == "planned"
+    schedule_path = repo_root / payload["generated_schedule_path"]
+    schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+    stable = schedule["stable"]
+    assert stable["compare_baseline_run_id"] == "rl_stable_same_day"
+    assert stable["compare_baseline_as_of_date"] == "2026-06-17"
+    assert stable["compare_baseline_source"] == "explicit_run_id"
+
+
+def test_main_blocks_when_explicit_same_day_baseline_run_is_not_completed(tmp_path: Path, monkeypatch) -> None:
+    repo_root = tmp_path / "repo"
+    tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
+    base_schedule_path = repo_root / "config" / "training_schedule.json"
+    same_day_manifest = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day" / "manifest.json"
+    base_schedule_path.parent.mkdir(parents=True, exist_ok=True)
+    same_day_manifest.parent.mkdir(parents=True, exist_ok=True)
+    base_schedule_path.write_text(
+        json.dumps({"stable": {"formal_repeat_runs": 2, "disable_incumbent_continue": False}}, ensure_ascii=False, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    same_day_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_same_day",
+                "trader_type": "stable",
+                "as_of_date": "2026-06-17",
+                "status": "running",
+                "finished_at_utc": None,
+                "stages": {"artifact": {"artifact_id": "artifact_stable_same_day"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(repo_root)
+    monkeypatch.setattr(m, "_TMP_ROOT", tmp_root)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "run_rl_periodic_scratch_challenger.py",
+            "--base-schedule-path",
+            str(base_schedule_path),
+            "--trader-types",
+            "stable",
+            "--as-of-date",
+            "2026-06-17",
+            "--compare-baseline-run-id-by-trader",
+            "stable=rl_stable_same_day",
+            "--dry-run",
+        ],
+    )
+
+    rc = m.main()
+
+    assert rc == 2
+    report_files = list(tmp_root.glob("*.json"))
+    assert report_files
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    assert payload["reason"] == "compare_baseline_not_completed_preflight"

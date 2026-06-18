@@ -18,10 +18,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 from typing import Any
 
-from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths, submit_task_request
+from tools.submit_offline_compare_request_common import submit_offline_compare_request
 
 
 def submit_phase0_offline_compare_request(
@@ -77,11 +76,11 @@ def submit_phase0_offline_compare_request(
             payload[key] = str(value).strip()
     if not payload['window_end']:
         raise ValueError('window_end_required')
-    return submit_task_request(
+    return submit_offline_compare_request(
         request_type='phase0_offline_compare',
         payload=payload,
         source=str(source),
-        paths=TaskRequestPaths(base_dir=Path(str(base_dir))),
+        base_dir=str(base_dir),
     )
 
 

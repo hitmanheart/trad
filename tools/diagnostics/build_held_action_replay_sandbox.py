@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from zservices.trading.held_action_replay_sandbox_service import (
+from zservices.trading.replay.index_service import (
     DEFAULT_RUNTIME_INPUT_ROOT,
     DEFAULT_SANDBOX_ROOT,
     DEFAULT_TRADER_TYPES,

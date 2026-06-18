@@ -472,12 +472,6 @@ class AccountSnapshotService:
             return None
 
         evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
-        if (
-            reset_day is not None
-            and latest_day == reset_day
-            and isinstance(evidence.get("formal_seat_cash_seed"), dict)
-        ):
-            return None
 
         try:
             events = self.ledger.load_events()
@@ -536,15 +530,6 @@ class AccountSnapshotService:
             return None
 
         evidence = raw.get("evidence") if isinstance(raw.get("evidence"), dict) else {}
-        if (
-            reset_day is not None
-            and latest_day == reset_day
-            and (
-                isinstance(evidence.get("formal_seat_cash_seed"), dict)
-                or str(raw.get("purpose") or "").strip() == "formal_account_epoch_initial_state"
-            )
-        ):
-            return None
 
         try:
             events = self.ledger.load_events()
@@ -610,13 +595,13 @@ class AccountSnapshotService:
             and str(snap.get("status") or "").strip().lower() != "ok"
         ):
             if str(snap.get("status") or "").strip().lower() == "no_data":
-                paper_fallback = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
-                if isinstance(paper_fallback, dict):
-                    paper_status = str(paper_fallback.get("status") or "").strip().lower()
+                paper_seed_snapshot = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
+                if isinstance(paper_seed_snapshot, dict):
+                    paper_status = str(paper_seed_snapshot.get("status") or "").strip().lower()
                     if paper_status == "ok":
-                        snap = paper_fallback
-                    elif "account_epoch_cold_start_seed_expired" in list(paper_fallback.get("reasons") or []):
-                        snap = paper_fallback
+                        snap = paper_seed_snapshot
+                    elif "account_epoch_cold_start_seed_expired" in list(paper_seed_snapshot.get("reasons") or []):
+                        snap = paper_seed_snapshot
             carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
             if isinstance(carried, dict):
                 snap = carried

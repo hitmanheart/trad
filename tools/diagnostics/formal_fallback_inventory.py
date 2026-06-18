@@ -15,8 +15,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.formal_fallback_inventory_service import (
-    DEFAULT_SCAN_ROOTS,
+from zservices.preflight.governance_inventory.index_service import (
+    FALLBACK_DEFAULT_SCAN_ROOTS,
     generate_formal_fallback_inventory,
 )
 
@@ -36,10 +36,10 @@ def _as_dict(value: Any) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    scan_roots = tuple(args.scan_root) if args.scan_root else DEFAULT_SCAN_ROOTS
+    scan_roots = tuple(args.scan_root) if args.scan_root else FALLBACK_DEFAULT_SCAN_ROOTS
     report = _as_dict(
         generate_formal_fallback_inventory(
-            repo_root=Path(args.repo_root),
+            project_root=Path(args.repo_root),
             scan_roots=scan_roots,
             write=not bool(args.no_write),
         )

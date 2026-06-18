@@ -11,12 +11,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.preflight.cloud_review_payload_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    DEFAULT_PROMPT_PATH,
-    generate_cloud_review_payload,
+from zservices.preflight.readout.index_service import (
+    CLOUD_DEFAULT_INPUT_ROOT,
+    CLOUD_DEFAULT_OUTPUT_ROOT,
+    CLOUD_DEFAULT_PROMPT_PATH,
+    generate_review_readout_artifact,
 )
+
+# 兼容现有 CLI 测试与 monkeypatch 导入面。
+generate_cloud_review_payload = generate_review_readout_artifact
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -25,17 +28,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--input-root",
-        default=str(DEFAULT_INPUT_ROOT),
+        default=str(CLOUD_DEFAULT_INPUT_ROOT),
         help="输入根目录（默认：runtime_data；可改成 runtime_data/test 做临时链路验证）",
     )
     parser.add_argument(
         "--output-root",
-        default=str(DEFAULT_OUTPUT_ROOT),
+        default=str(CLOUD_DEFAULT_OUTPUT_ROOT),
         help="输出根目录（默认：runtime_data/test）",
     )
     parser.add_argument(
         "--prompt-path",
-        default=str(DEFAULT_PROMPT_PATH),
+        default=str(CLOUD_DEFAULT_PROMPT_PATH),
         help="提示词契约配置路径（默认：config/prompts/cloud_review_reasoning_v1.json）",
     )
     parser.add_argument(
@@ -57,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     output_root = Path(args.output_root)
     prompt_path = Path(args.prompt_path)
     payload = generate_cloud_review_payload(
+        artifact_kind="cloud_review_payload",
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,

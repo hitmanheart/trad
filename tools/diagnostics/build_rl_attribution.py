@@ -11,10 +11,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.preflight.rl_attribution_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
-    generate_rl_attribution,
+from zservices.preflight.readout.index_service import (
+    RL_ATTRIBUTION_DEFAULT_INPUT_ROOT,
+    RL_ATTRIBUTION_DEFAULT_OUTPUT_ROOT,
+    generate_review_readout_artifact,
 )
 
 
@@ -24,12 +24,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--input-root",
-        default=str(DEFAULT_INPUT_ROOT),
+        default=str(RL_ATTRIBUTION_DEFAULT_INPUT_ROOT),
         help="输入根目录（默认：runtime_data）",
     )
     parser.add_argument(
         "--output-root",
-        default=str(DEFAULT_OUTPUT_ROOT),
+        default=str(RL_ATTRIBUTION_DEFAULT_OUTPUT_ROOT),
         help="输出根目录（默认：runtime_data）",
     )
     return parser.parse_args(argv)
@@ -39,7 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     input_root = Path(args.input_root)
     output_root = Path(args.output_root)
-    payload = generate_rl_attribution(
+    payload = generate_review_readout_artifact(
+        artifact_kind="rl_attribution",
         input_root=input_root,
         output_root=output_root,
         write=True,

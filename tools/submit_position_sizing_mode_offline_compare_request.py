@@ -18,10 +18,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 from typing import Any
 
-from zservices.jobs.data_update_scheduler.task_request_inbox import TaskRequestPaths, submit_task_request
+from tools.submit_offline_compare_request_common import submit_offline_compare_request
 
 
 def submit_position_sizing_mode_offline_compare_request(
@@ -73,11 +72,11 @@ def submit_position_sizing_mode_offline_compare_request(
     if not any(payload.get(k) for k in ('window_end', 'window_ends', 'window_ends_file')):
         raise ValueError('one_of_window_end_window_ends_window_ends_file_required')
 
-    return submit_task_request(
+    return submit_offline_compare_request(
         request_type='position_sizing_mode_offline_compare',
         payload=payload,
         source=str(source),
-        paths=TaskRequestPaths(base_dir=Path(str(base_dir))),
+        base_dir=str(base_dir),
     )
 
 

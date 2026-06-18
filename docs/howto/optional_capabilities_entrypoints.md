@@ -223,8 +223,10 @@
   - `docker compose exec -T app sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --param-section schedule_overrides_execution_focus_v1 --param-section-by-trader stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1 --n-trials 2 --json"`
   - `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/export_rl_optuna_provisional_overrides.py --batch-id <batch_id> --json"`
 - 当前 objective / 结果解释：
-  - 当前默认 `objective_mode=formal_delta_anchor_v1`
-  - 当前默认 `secondary_acceptance_mode=holding_drawdown_guard_v1`
+  - 当前默认 `objective_mode=formal_money_primary_v1`
+  - 当前默认 `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
+  - 当前默认先按 `profitability_after_fee` 排序，再参考 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / risk_adjusted_return / max_drawdown / execution friction`
+  - 人话：当前默认先更宽覆盖地找“真钱 after-fee 更可能转正”的方向，再把更严 confirm 留到下一层
   - 若本轮目标是"更贴近正式 champion replace 门禁"，可显式改用 `--objective-mode formal_gate_margin_v1`
     - 读法：优先看 `model_gate_score - threshold` 与 `release_gate_total_score - threshold` 的综合 margin，再叠加轻量 `score_delta` 奖励，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分
     - 人话：先让 Optuna 排序更接近"离正式上岗还差几分"，而不是只盯单一 20d delta
@@ -237,10 +239,12 @@
   - 若本轮已确认"20d 偶尔能看，但 execution friction 与 holding 仍拖死 formal"，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v3`
     - 读法：在 `formal_gate_margin_hold_quality_v2` 的基础上，继续读取 `buy_partial_fill_count_mean`、`buy_lot_size_blocked_count_mean`，把 `zero_fill / lot_size_blocked / partial_fill` 比例更早前置到排序，并进一步收紧扣费后质量短板罚分
     - 人话：避免继续把"近窗看起来还行，但真实成交折损太重、扣费后还是不行"的 trial 送到前排
-  - 该口径优先读：
-    - `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
-    - 若缺失，再回退 `challenger_compare_summary` 与 `incumbent_compare_summary` 的 `rolling_20d_profitability_after_fee_p50 / mean`
-    - 人话：当前默认不再优先挑"challenger 自己看起来更赚钱"的 trial，而是优先挑"相对 incumbent 的 20d 滚动净收益差更好"的 trial
+  - 若本轮明确要做“相对 incumbent 的 gate margin / delta”研究，才显式切回：
+    - `formal_delta_anchor_v1`
+    - `formal_gate_margin_v1`
+    - `formal_gate_margin_hold_v1`
+    - `formal_gate_margin_hold_quality_v2 / v3`
+  - 人话：这些模式还保留，但不再是默认主线
   - 二级验收当前优先看：
     - `holding_alignment.status`
     - `holding_alignment.primary_style_band`
@@ -266,6 +270,11 @@
   - 重要边界补充：
     - `research-only` RL Optuna 只负责找"更值得正式重训/挑战冠军"的候选参数，不直接产出可替换 current 的正式冠军
     - 当前 Optuna trial 不会在内部自动消费 `formal_repeat_runs`；因此 `cross_seed=stable/unstable/insufficient_runs` 这类结论，仍应优先在后续 confirm / challenger 阶段确认
+    - 当前推荐把整条链拆成 3 层理解：
+      - `wide_search`：Optuna 更宽覆盖找方向
+      - `fair_confirm`：固定同日 baseline + 固定 selection artifact 的公平确认
+      - `formal_challenger`：正式挑战当前冠军
+      - 不得把 `wide_search` 的 best trial 直接误读成已经完成公平 confirm
     - 若要真正替换当前冠军，后续必须再走正式训练 / challenger 车道，例如 `tools/run_rl_training_from_schedule.py` 或 `tools/run_rl_periodic_scratch_challenger.py`
     - 已完成的 batch 目录会自动补 `algo_overrides_by_trader.json`；formal challenger 可直接用 `--algo-overrides-json` 指过去
     - 若该轮 Optuna 还搜了 holding / reward 平铺旋钮，batch 目录还会补 `research_overrides_by_trader.json`；formal challenger 继续用同一个 `--algo-overrides-json` 入口也能识别这种 richer JSON

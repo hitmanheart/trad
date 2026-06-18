@@ -35,11 +35,11 @@ def _safe_float(value: object) -> float | None:
 
 
 def generate_candidates_by_trader(
-    request: "CandidateGenerationRequest",
+    request: CandidateGenerationRequest,
     *,
-    stock_pool: "pd.DataFrame",
+    stock_pool: pd.DataFrame,
     config: dict[str, Any] | None = None,
-) -> "CandidateGenerationResult":
+) -> CandidateGenerationResult:
     from share.contracts.candidate_generation_contracts import (
         CandidateGenerationResult,
         CandidateScoreDict,
@@ -106,7 +106,7 @@ def generate_candidates_by_trader(
     for trader_type in list(getattr(request, "trader_types", []) or []):
         tt = str(trader_type).lower()
         try:
-            from zservices.trading.candidate_generation_config_registry import (
+            from zservices.trading.candidate_generation_config.index_service import (
                 resolve_candidate_generation_config_for_trader,
             )
 
@@ -214,7 +214,7 @@ def generate_candidates_by_trader(
     )
 
 
-def write_candidate_generation_snapshot(result: "CandidateGenerationResult", path: str) -> None:
+def write_candidate_generation_snapshot(result: CandidateGenerationResult, path: str) -> None:
     if not path:
         raise ValueError("path is required")
     data = result.to_dict() if hasattr(result, "to_dict") else asdict(result)

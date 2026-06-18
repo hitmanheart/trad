@@ -1106,8 +1106,10 @@
     - 要做正式研究，不要直接沿 runner 默认小预算；先显式提高预算，再对候选结果做后续正式证据复核
     - 要做更接近正式训练默认值的 RL Optuna 研究，建议显式传更宽的 `--allowed-keys`，例如：`learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps`
   - RL Optuna 结果读法：
-    - 当前 runner 默认 `objective_mode=formal_delta_anchor_v1`；优先读 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
-    - 若该主字段缺失，fallback 也会继续沿用正式 gate 的 `rolling_20d_profitability_after_fee_p50 -> rolling_20d_profitability_after_fee.mean` 读法，再不够才退到更弱口径；人话：research-only 搜索目标现在会尽量和正式晋级门看同一份 20d 费后收益事实
+    - 当前 runner 默认 `objective_mode=formal_money_primary_v1`
+    - 当前默认 `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
+    - 当前默认先看 `profitability_after_fee`，再看 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / risk_adjusted_return / max_drawdown / execution friction`
+    - 人话：research-only 搜索目标当前优先找“真钱 after-fee 更像转正”的方向，而不是继续把“相对 incumbent 的单一 delta”当默认主菜
     - 若本轮目标是"更贴近正式 champion replace 门禁"，可显式改用 `--objective-mode formal_gate_margin_v1`；它会综合 `model/release gate margin`、轻量 `score_delta`，并对 `buy_fill_ratio_total_mean` 偏低、`buy_zero_fill_count_mean / buy_request_count_mean` 偏高的 trial 做执行摩擦扣分
     - 若本轮还要把 holding 风格对齐更早前置，可显式改用 `--objective-mode formal_gate_margin_hold_v1`；它会在 `formal_gate_margin_v1` 基础上，再按 `holding_alignment` 的 gap days 扣分，gap 越大排序越靠后
     - 若本轮目标是"先筛掉 recent/扣费后/执行摩擦明显不行的组合"，推荐显式改用 `--objective-mode formal_gate_margin_hold_quality_v2`
@@ -1123,7 +1125,7 @@
       - 推荐值：`stable:schedule_overrides_stable_exec_focus_v1,trend:schedule_overrides_trend_exec_focus_v1,opportunistic:schedule_overrides_opportunistic_exec_focus_v1,explorer:schedule_overrides_explorer_exec_focus_v1`
       - 人话：一轮 batch 里仍是 4 trader 并行，但每个 trader 复用自己现成的 section，降低“想做分化却先被同一把尺子量平”的风险
     - 若本轮还要把"候选前排分化"一起纳入低风险搜索，可把 `--param-section` 切到 `schedule_overrides_diversify_v1`；它会在现有 holding / turnover 旋钮之外，再开放 `fine_selection_priority_mode / fine_selection_priority_ratio / fine_selection_min_ordered_count / fine_selection_backfill_shuffle`
-    - 当前 runner 也会固定落 `secondary_acceptance_mode=holding_drawdown_guard_v1`；若同一轮里存在"持仓风格对齐且回撤门通过"的 trial，会优先把它选成 `best_trial`
+    - 若本轮还想把 holding 风格更早前置，可显式改用 `formal_money_hold_primary_v1`
     - 若你想把 recent/扣费后/fill_ratio 也前置成研究预筛，可显式改用 `--secondary-acceptance-mode formal_quality_guard_v1`
       - 当前 guard 会要求：drawdown guard 通过、`rolling_20d_profitability_after_fee` 不过低、`profitability_after_fee` 不过低、`buy_fill_ratio_total_mean` 不过低、`buy_zero_fill_count_mean / buy_request_count_mean` 不过高；`holding_alignment` 只保留为软警告/解释字段
       - 人话：先把"看起来像能上岗，但其实成交打折或近窗赚钱质量太差"的组合排在后面
@@ -1136,6 +1138,11 @@
     - 若你只想先看持仓风格，不想让 drawdown guard 参与二级验收，才显式改回 `--secondary-acceptance-mode holding_band_guard_v1`
     - 当前 RL Optuna runner 的每个 trial 直接走底层单次 `run_scheduled_trader_rl_training_job`；即使 `schedule_mode=formal`，trial 内也不会自动展开 `formal_repeat_runs`
     - 人话：Optuna 这一步负责"更宽覆盖地找方向"；`cross_seed / repeat / confirm` 仍应放到后续中间确认阶段或最终 formal challenger
+    - 当前推荐把整条链拆成 3 层理解：
+      - `wide_search`：Optuna 更宽覆盖找方向
+      - `fair_confirm`：固定 selection artifact + same-day baseline 的公平确认
+      - `formal_challenger`：正式挑战当前冠军
+      - 不得把 Optuna best trial 直接当成已经公平超过 current 的正式结论
     - `periodic_scratch_challenger` 现在默认不再把 `formal_repeat_runs` 强压成 `1`；若 base schedule 已配多次 repeat，会沿用它，避免 challenger 自己制造 `cross_seed=insufficient_runs`
     - 当前 runner 会先从 `config/training_schedule.json` seed 对应 trader 的正式训练元数据，再叠加 Optuna research-only 覆盖项；重点是 `action_space_family / observation_schema_version / env_family` 默认跟正式训练一致，避免研究入口偷偷退回旧 bucketed 口径
     - 当前 runner 会先把 `runtime_data/trader_rl_incumbent_registry.json` seed 到每个 trial 的隔离 runtime，再让共享训练内核按兼容签名找 incumbent；若 metadata 里看到 `incumbent_candidate_source=registry_signature_mismatch_fallback_best_eligible`，表示"当前正式冠军存在，但和本轮训练签名不兼容，所以研究对照已自动回退到兼容 fallback incumbent"

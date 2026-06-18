@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from zservices.trading.production_aligned_replay_service import (
+from zservices.trading.replay.index_service import (
     generate_production_aligned_replay_report,
 )
 

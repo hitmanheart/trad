@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 if TYPE_CHECKING:
-    from zservices.trading.candidate_generation_config_registry import CandidateGenerationConfigRegistry
+    from zservices.trading.candidate_generation_config.index_service import CandidateGenerationConfigRegistry
 
 
 @dataclass
@@ -272,7 +272,7 @@ def evaluate_and_maybe_promote_candidate_generation(
     - 仅当 force_promote 或提供 min_avg_jaccard_to_promote 且满足阈值时，
       才会写入注册表交换 current/challenger。
     """
-    from zservices.trading.candidate_generation_config_registry import (
+    from zservices.trading.candidate_generation_config.index_service import (
         CandidateGenerationConfigRegistry,
         get_candidate_generation_config_registry,
     )
@@ -404,13 +404,13 @@ def evaluate_and_maybe_promote_candidate_generation(
         if vals:
             avg_jaccard = sum(vals) / len(vals)
 
-        metrics: dict[str, Any] = {
-            "sample_count": sample_count,
-            "avg_jaccard": avg_jaccard,
-            "window_start": start.isoformat(),
-            "window_end": as_of.isoformat(),
-            "per_day": per_day,
-        }
+    metrics: dict[str, Any] = {
+        "sample_count": sample_count,
+        "avg_jaccard": avg_jaccard,
+        "window_start": start.isoformat(),
+        "window_end": as_of.isoformat(),
+        "per_day": per_day,
+    }
     evidence: dict[str, Any] = {
         "env_tag": str(env_tag),
         "as_of_date": str(as_of_date),

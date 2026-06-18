@@ -21,6 +21,10 @@ from typing import Any
 
 from tools.export_rl_optuna_batch_algo_overrides import export_algo_overrides_from_batch_summary
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
+from tools.rl_training_schedule_batch_helpers import (
+    _latest_snapshot_trade_date_ymd_from_receipts,
+    _ymd_to_iso,
+)
 
 _TMP_ROOT = Path("runtime_data/tmp/rl_periodic_scratch_challenger")
 _LAST_PATH = Path("runtime_data/tmp/rl_periodic_scratch_challenger_last.json")
@@ -190,6 +194,216 @@ def _resolve_compare_baseline_by_trader(
     return run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map
 
 
+def _resolve_explicit_compare_baseline_by_trader(
+    *,
+    raw_mapping: str,
+    traders: list[str],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
+    text = str(raw_mapping or "").strip()
+    if not text:
+        return {}, {}, {}, {}, {}
+    items = [str(part).strip() for part in text.split(",") if str(part).strip()]
+    if not items:
+        return {}, {}, {}, {}, {}
+
+    if "=" not in text:
+        if len(traders) != 1:
+            raise ValueError("compare_baseline_run_id_by_trader_requires_mapping_for_multi_trader")
+        parsed = {str(traders[0]): text}
+    else:
+        parsed: dict[str, str] = {}
+        for item in items:
+            if "=" not in item:
+                raise ValueError(f"invalid_compare_baseline_run_id_by_trader_entry:{item}")
+            trader_raw, run_id_raw = item.split("=", 1)
+            trader = str(trader_raw).strip()
+            run_id = str(run_id_raw).strip()
+            if not trader or not run_id:
+                raise ValueError(f"invalid_compare_baseline_run_id_by_trader_entry:{item}")
+            parsed[trader] = run_id
+
+    run_id_map: dict[str, str] = {}
+    manifest_path_map: dict[str, str] = {}
+    artifact_id_map: dict[str, str] = {}
+    as_of_date_map: dict[str, str] = {}
+    source_map: dict[str, str] = {}
+    for trader in traders:
+        run_id = str(parsed.get(str(trader)) or "").strip()
+        if not run_id:
+            continue
+        manifest_path = Path("runtime_data") / "training_runs" / run_id / "manifest.json"
+        if not manifest_path.exists():
+            raise ValueError(f"compare_baseline_manifest_not_found:{trader}:{run_id}")
+        manifest = _read_json(manifest_path)
+        artifact_id = str((manifest.get("stages") or {}).get("artifact", {}).get("artifact_id") or "").strip()
+        as_of_date = str(manifest.get("as_of_date") or "").strip()
+        run_id_map[str(trader)] = run_id
+        manifest_path_map[str(trader)] = f"/app/{manifest_path.as_posix()}"
+        if artifact_id:
+            artifact_id_map[str(trader)] = artifact_id
+        if as_of_date:
+            as_of_date_map[str(trader)] = as_of_date
+        source_map[str(trader)] = "explicit_run_id"
+    return run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map
+
+
+def _resolve_effective_as_of_date(*, raw_as_of_date: str) -> str:
+    text = str(raw_as_of_date or "").strip()
+    if text:
+        return text
+    receipts_dir = Path("runtime_data/tmp/run_receipts")
+    auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
+    auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
+    return str(auto_iso or datetime.now(tz=timezone.utc).date().isoformat())
+
+
+def _build_compare_baseline_mismatch_payload(
+    *,
+    as_of_date: str,
+    traders: list[str],
+    compare_baseline_run_id_by_trader: dict[str, str],
+    compare_baseline_as_of_date_by_trader: dict[str, str],
+    compare_baseline_source_by_trader: dict[str, str],
+) -> dict[str, Any] | None:
+    mismatches: list[dict[str, str]] = []
+    for trader in traders:
+        baseline_run_id = str(compare_baseline_run_id_by_trader.get(str(trader)) or "").strip()
+        baseline_as_of_date = str(compare_baseline_as_of_date_by_trader.get(str(trader)) or "").strip()
+        if not baseline_run_id or not baseline_as_of_date or baseline_as_of_date == str(as_of_date):
+            continue
+        mismatches.append(
+            {
+                "trader_type": str(trader),
+                "compare_baseline_run_id": baseline_run_id,
+                "compare_baseline_as_of_date": baseline_as_of_date,
+                "current_as_of_date": str(as_of_date),
+                "compare_baseline_source": str(compare_baseline_source_by_trader.get(str(trader)) or "none"),
+            }
+        )
+    if not mismatches:
+        return None
+    return {
+        "status": "blocked",
+        "reason": "compare_baseline_as_of_date_mismatch_preflight",
+        "current_as_of_date": str(as_of_date),
+        "mismatches": mismatches,
+        "note": (
+            "periodic scratch challenger 需要 current as_of_date 对 current as_of_date baseline；"
+            "若 registry incumbent 仍是旧窗口，先补 current-formal baseline 对齐证据，再启动长跑。"
+        ),
+    }
+
+
+def _build_compare_baseline_completion_payload(
+    *,
+    traders: list[str],
+    compare_baseline_run_id_by_trader: dict[str, str],
+    compare_baseline_manifest_path_by_trader: dict[str, str],
+    compare_baseline_source_by_trader: dict[str, str],
+) -> dict[str, Any] | None:
+    incomplete: list[dict[str, str]] = []
+    for trader in traders:
+        source = str(compare_baseline_source_by_trader.get(str(trader)) or "").strip()
+        if source != "explicit_run_id":
+            continue
+        run_id = str(compare_baseline_run_id_by_trader.get(str(trader)) or "").strip()
+        manifest_path = str(compare_baseline_manifest_path_by_trader.get(str(trader)) or "").strip()
+        if not run_id or not manifest_path:
+            continue
+        normalized_path = manifest_path[len("/app/") :] if manifest_path.startswith("/app/") else manifest_path
+        resolved = Path(normalized_path)
+        if not resolved.is_absolute():
+            resolved = Path.cwd() / resolved
+        if not resolved.exists():
+            incomplete.append(
+                {
+                    "trader_type": str(trader),
+                    "compare_baseline_run_id": run_id,
+                    "compare_baseline_manifest_path": manifest_path,
+                    "compare_baseline_status": "missing_manifest",
+                    "compare_baseline_finished_at_utc": "",
+                }
+            )
+            continue
+        manifest = _read_json(resolved)
+        status = str(manifest.get("status") or "").strip()
+        finished_at_utc = str(manifest.get("finished_at_utc") or "").strip()
+        if status == "completed" and finished_at_utc:
+            continue
+        incomplete.append(
+            {
+                "trader_type": str(trader),
+                "compare_baseline_run_id": run_id,
+                "compare_baseline_manifest_path": manifest_path,
+                "compare_baseline_status": status or "unknown",
+                "compare_baseline_finished_at_utc": finished_at_utc,
+            }
+        )
+    if not incomplete:
+        return None
+    return {
+        "status": "blocked",
+        "reason": "compare_baseline_not_completed_preflight",
+        "incomplete": incomplete,
+        "note": (
+            "显式 same-day baseline 只能引用已完成 challenger/baseline run；"
+            "若 baseline 仍在 running，继续 compare 会把未收口样本误当正式对照。"
+        ),
+    }
+
+
+def _build_selection_artifact_preflight_payload(
+    *,
+    traders: list[str],
+    derived_schedule: dict[str, Any],
+    selection_artifact_path_by_trader: dict[str, str],
+) -> dict[str, Any] | None:
+    missing_in_schedule: list[dict[str, str]] = []
+    missing_files: list[dict[str, str]] = []
+    for trader in traders:
+        expected_path = str(selection_artifact_path_by_trader.get(str(trader)) or "").strip()
+        if not expected_path:
+            continue
+        node = derived_schedule.get(str(trader)) if isinstance(derived_schedule.get(str(trader)), dict) else {}
+        actual_path = str(node.get("selection_artifact_path") or "").strip() if isinstance(node, dict) else ""
+        if actual_path != expected_path:
+            missing_in_schedule.append(
+                {
+                    "trader_type": str(trader),
+                    "expected_selection_artifact_path": expected_path,
+                    "actual_selection_artifact_path": actual_path,
+                }
+            )
+            continue
+        normalized_path = expected_path[len("/app/") :] if expected_path.startswith("/app/") else expected_path
+        resolved = Path(normalized_path)
+        if not resolved.is_absolute():
+            resolved = Path.cwd() / resolved
+        if not resolved.exists():
+            missing_files.append(
+                {
+                    "trader_type": str(trader),
+                    "selection_artifact_path": expected_path,
+                    "resolved_local_path": str(resolved.as_posix()),
+                }
+            )
+    if missing_in_schedule:
+        return {
+            "status": "blocked",
+            "reason": "selection_artifact_schedule_mismatch_preflight",
+            "mismatches": missing_in_schedule,
+            "note": "本轮 challenger 计划未完整承接 Optuna 固定选股 artifact，继续长跑会污染结果解释。",
+        }
+    if missing_files:
+        return {
+            "status": "blocked",
+            "reason": "selection_artifact_path_not_found_preflight",
+            "missing_files": missing_files,
+            "note": "本轮 challenger 依赖的固定选股 artifact 本地不存在，继续长跑会退回独立采样或直接失真。",
+        }
+    return None
+
+
 def _build_periodic_scratch_challenger_schedule(
     *,
     base_schedule: dict[str, Any],
@@ -318,11 +532,17 @@ def main() -> int:
         default="",
         help="可选：直接传 RL Optuna batch summary.json；脚本会自动提炼 per-trader algo_overrides",
     )
+    parser.add_argument(
+        "--compare-baseline-run-id-by-trader",
+        default="",
+        help="可选：显式指定 same-day baseline run_id；支持单 run_id（仅单 trader）或 stable=run1,trend=run2 形式",
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     batch_id = uuid.uuid4().hex[:12]
     cycle_id = str(args.cycle_id or "").strip() or f"psc_{datetime.now(tz=timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    effective_as_of_date = _resolve_effective_as_of_date(raw_as_of_date=str(args.as_of_date or ""))
     run_dir = _TMP_ROOT / batch_id
     report_path = _TMP_ROOT / f"{batch_id}.json"
     base_schedule = _read_json(Path(str(args.base_schedule_path)))
@@ -343,6 +563,39 @@ def main() -> int:
         compare_baseline_as_of_date_by_trader,
         compare_baseline_source_by_trader,
     ) = _resolve_compare_baseline_by_trader(traders=traders)
+    explicit_baseline_raw = str(args.compare_baseline_run_id_by_trader or "").strip()
+    if explicit_baseline_raw:
+        (
+            compare_baseline_run_id_by_trader,
+            compare_baseline_manifest_path_by_trader,
+            compare_baseline_artifact_id_by_trader,
+            compare_baseline_as_of_date_by_trader,
+            compare_baseline_source_by_trader,
+        ) = _resolve_explicit_compare_baseline_by_trader(
+            raw_mapping=explicit_baseline_raw,
+            traders=traders,
+        )
+    compare_baseline_mismatch = _build_compare_baseline_mismatch_payload(
+        as_of_date=str(effective_as_of_date),
+        traders=traders,
+        compare_baseline_run_id_by_trader=compare_baseline_run_id_by_trader,
+        compare_baseline_as_of_date_by_trader=compare_baseline_as_of_date_by_trader,
+        compare_baseline_source_by_trader=compare_baseline_source_by_trader,
+    )
+    if isinstance(compare_baseline_mismatch, dict):
+        _write_json(report_path, compare_baseline_mismatch)
+        print(json.dumps(compare_baseline_mismatch, ensure_ascii=False, indent=2))
+        return 2
+    compare_baseline_completion = _build_compare_baseline_completion_payload(
+        traders=traders,
+        compare_baseline_run_id_by_trader=compare_baseline_run_id_by_trader,
+        compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,
+        compare_baseline_source_by_trader=compare_baseline_source_by_trader,
+    )
+    if isinstance(compare_baseline_completion, dict):
+        _write_json(report_path, compare_baseline_completion)
+        print(json.dumps(compare_baseline_completion, ensure_ascii=False, indent=2))
+        return 2
     derived_schedule = _build_periodic_scratch_challenger_schedule(
         base_schedule=base_schedule,
         traders=traders,
@@ -363,6 +616,15 @@ def main() -> int:
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
     )
+    selection_artifact_preflight = _build_selection_artifact_preflight_payload(
+        traders=traders,
+        derived_schedule=derived_schedule,
+        selection_artifact_path_by_trader=selection_artifact_path_by_trader,
+    )
+    if isinstance(selection_artifact_preflight, dict):
+        _write_json(report_path, selection_artifact_preflight)
+        print(json.dumps(selection_artifact_preflight, ensure_ascii=False, indent=2))
+        return 3
     schedule_path = run_dir / "periodic_scratch_challenger_schedule.json"
     _write_json(schedule_path, derived_schedule)
 
@@ -382,8 +644,8 @@ def main() -> int:
         "--max-parallel-traders",
         str(int(args.max_parallel_traders)),
     ]
-    if str(args.as_of_date or "").strip():
-        command.extend(["--as-of-date", str(args.as_of_date).strip()])
+    if str(effective_as_of_date or "").strip():
+        command.extend(["--as-of-date", str(effective_as_of_date).strip()])
     if str(args.observation_schema_version or "").strip():
         command.extend(["--observation-schema-version", str(args.observation_schema_version).strip()])
     command = _ensure_allow_diagnostic_schedule_flag(base_command=command)
@@ -398,6 +660,7 @@ def main() -> int:
         "generated_schedule_path": str(schedule_path.as_posix()),
         "command": list(command),
         "profile": {
+            "as_of_date": str(effective_as_of_date),
             "stage1_timesteps": int(args.stage1_timesteps or 0),
             "stage2_timesteps": int(args.stage2_timesteps or 0),
             "eval_episodes": int(args.eval_episodes or 0),

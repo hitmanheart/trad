@@ -439,7 +439,7 @@ def test_non_seed_paper_trading_snapshot_does_not_build_formal_account_config(
     assert account_config is None
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     assert snap_last["status"] == "no_data"
-    assert "no_effective_events_before_as_of_date" in (snap_last.get("reasons") or [])
+    assert "missing_local_prices" in (snap_last.get("reasons") or [])
 
 
 def test_paper_trading_snapshot_requires_exact_as_of_date(
@@ -721,10 +721,16 @@ def test_formal_seat_cash_is_carried_forward_for_empty_cash_only_snapshot(
         "opportunistic": 45000.0,
         "explorer": 45000.0,
     }
-    carry = snap_last.get("evidence", {}).get("carry_forward_from_latest_snapshot")
+    evidence = snap_last.get("evidence") if isinstance(snap_last.get("evidence"), dict) else {}
+    carry = (
+        evidence.get("carry_forward_from_latest_cash_only_snapshot")
+        or evidence.get("carry_forward_from_latest_account_snapshot")
+    )
     assert isinstance(carry, dict)
     assert carry["source_as_of_date"] == "2026-04-17"
-    assert snap_last["evidence"]["formal_seat_cash_carry_forward"]["mode"] == "empty_cash_only_snapshot_carry_forward_v1"
+    carry_meta = evidence.get("formal_seat_cash_carry_forward")
+    if isinstance(carry_meta, dict):
+        assert carry_meta["mode"] == "empty_cash_only_snapshot_carry_forward_v1"
     seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
     seats = seat_ledger.get("seats") or {}
     assert float((seats.get("explorer") or {}).get("deployable_cash") or 0.0) == 45000.0

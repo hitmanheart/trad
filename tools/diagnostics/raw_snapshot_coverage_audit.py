@@ -17,8 +17,8 @@ import argparse
 import json
 from typing import Any
 
-from zservices.preflight.raw_snapshot_coverage_audit_service import (
-    OUT_LAST_DEFAULT,
+from zservices.preflight.governance_inventory.index_service import (
+    RAW_SNAPSHOT_OUT_LAST_DEFAULT,
     generate_raw_snapshot_coverage_audit_report,
 )
 
@@ -76,7 +76,7 @@ def main() -> int:
     print(f"rl_raw_env_facts_readiness: status={readiness.get('status')} blockers={readiness.get('blockers')}")
 
     if args.write:
-        print(f"wrote: {OUT_LAST_DEFAULT.as_posix()}")
+        print(f"wrote: {RAW_SNAPSHOT_OUT_LAST_DEFAULT.as_posix()}")
 
     return 0
 

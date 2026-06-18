@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from zservices.trading.candidate_generation_config_registry import CandidateGenerationConfigRegistry
+from zservices.trading.candidate_generation_config.index_service import CandidateGenerationConfigRegistry
 from zservices.trading.candidate_generation_governance_service import (
     evaluate_and_maybe_promote_candidate_generation,
 )
@@ -133,3 +133,27 @@ def test_governance_rejects_invalid_as_of_date(tmp_path: Path) -> None:
             registry=reg,
             registry_base_dir=str(tmp_path),
         )
+
+
+def test_governance_returns_explicit_hold_when_history_is_empty(tmp_path: Path) -> None:
+    reg = CandidateGenerationConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+    _write_registry(
+        tmp_path, env_tag="global", current_version_id="v_cur", challenger_version_id="v_ch"
+    )
+
+    decision = evaluate_and_maybe_promote_candidate_generation(
+        as_of_date="2025-01-02",
+        env_tag="global",
+        lookback_calendar_days=5,
+        min_samples=1,
+        dry_run=False,
+        registry=reg,
+        registry_base_dir=str(tmp_path),
+    )
+
+    assert decision.action == "HOLD"
+    assert decision.reason == "insufficient_samples"
+    assert decision.promoted is False
+    assert decision.metrics["sample_count"] == 0
+    assert decision.metrics["per_day"] == []

@@ -10,9 +10,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
-from zservices.preflight.rl_step_c_system_review_service import (
-    ALLOWED_FIELDS,
-    generate_rl_step_c_system_review,
+from zservices.preflight.readout.index_service import (
+    RL_STEP_C_ALLOWED_FIELDS,
+    generate_review_readout_artifact,
 )
 
 
@@ -22,13 +22,14 @@ def _dict_or_empty(value: Any) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build RL Step C system review artifact.")
-    parser.add_argument("--field", choices=sorted(ALLOWED_FIELDS), required=True)
+    parser.add_argument("--field", choices=sorted(RL_STEP_C_ALLOWED_FIELDS), required=True)
     parser.add_argument("--input-root", default="runtime_data")
     parser.add_argument("--output-root", default="runtime_data")
     parser.add_argument("--history-keep", type=int, default=10)
     args = parser.parse_args()
 
-    payload = generate_rl_step_c_system_review(
+    payload = generate_review_readout_artifact(
+        artifact_kind="rl_step_c_system_review",
         field=str(args.field),
         input_root=Path(args.input_root),
         output_root=Path(args.output_root),

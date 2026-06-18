@@ -11,9 +11,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from zservices.preflight.evaluation_asset_manifest_service import (
-    DEFAULT_INPUT_ROOT,
-    DEFAULT_OUTPUT_ROOT,
+from zservices.preflight.asset_manifest.index_service import (
+    EVALUATION_DEFAULT_INPUT_ROOT,
+    EVALUATION_DEFAULT_OUTPUT_ROOT,
     generate_evaluation_asset_manifest,
 )
 
@@ -24,12 +24,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--input-root",
-        default=str(DEFAULT_INPUT_ROOT),
+        default=str(EVALUATION_DEFAULT_INPUT_ROOT),
         help="输入根目录（默认：runtime_data）",
     )
     parser.add_argument(
         "--output-root",
-        default=str(DEFAULT_OUTPUT_ROOT),
+        default=str(EVALUATION_DEFAULT_OUTPUT_ROOT),
         help="输出根目录（默认：runtime_data/test）",
     )
     return parser.parse_args(argv)

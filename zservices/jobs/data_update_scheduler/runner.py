@@ -10,7 +10,9 @@ from collections.abc import Callable
 from share.tasks.task_scheduler import TaskContext
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.alerting.alert_ssot import write_alert_fact
-from zservices.preflight.data_update_scheduler_preflight import run_data_update_task_preflight
+from zservices.preflight.scheduler_preflight_guard.index_service import (
+    run_data_update_task_preflight,
+)
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType

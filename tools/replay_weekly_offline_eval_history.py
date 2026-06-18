@@ -113,10 +113,11 @@ def _iter_iso_weeks_with_trading_days(sd: date, ed: date) -> list[tuple[int, int
     """
     try:
         from zinfra.utils.offline_mode import enforce_offline_env
-        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+        from zservices.preflight.coverage_readiness.index_service import ensure_coverage_readiness
 
         with enforce_offline_env(reason="replay_weekly_offline_eval_calendar", enabled=True):
-            cal_days = ensure_trading_calendar_ready(
+            cal_days = ensure_coverage_readiness(
+                kind="trading_calendar",
                 start_date=sd.isoformat(),
                 end_date=ed.isoformat(),
                 context={"tool": "replay_weekly_offline_eval_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},
@@ -213,10 +214,11 @@ def main() -> int:
     trading_day_set: set[str] | None = None
     try:
         from zinfra.utils.offline_mode import enforce_offline_env
-        from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+        from zservices.preflight.coverage_readiness.index_service import ensure_coverage_readiness
 
         with enforce_offline_env(reason="replay_weekly_offline_eval_calendar_filter", enabled=True):
-            trading_days = ensure_trading_calendar_ready(
+            trading_days = ensure_coverage_readiness(
+                kind="trading_calendar",
                 start_date=sd.isoformat(),
                 end_date=ed.isoformat(),
                 context={"tool": "replay_weekly_offline_eval_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},

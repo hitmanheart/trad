@@ -1,0 +1,47 @@
+"""
+文件路径：zservices/trading/replay/index_service.py
+文件名：index_service.py
+文件职责：
+- 作为 trading/replay 子域的 canonical 入口；
+- 统一收口 production_aligned_replay、held_action_replay_sandbox、trading_plan_backfill 的 import surface；
+- 不改变任何回放、补缺或 sandbox 的业务语义、产物路径与护栏。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from zservices.trading.held_action_replay_sandbox_service import (
+    DEFAULT_RUNTIME_INPUT_ROOT,
+    DEFAULT_SANDBOX_ROOT,
+    DEFAULT_TRADER_TYPES,
+    run_held_action_replay_sandbox,
+)
+from zservices.trading.production_aligned_replay_service import (
+    generate_production_aligned_replay_report,
+)
+from zservices.trading.trading_plan_backfill_service import (
+    backfill_missing_trader_plans,
+)
+
+
+def run_replay_tool(*, tool_kind: str, **kwargs: Any) -> Any:
+    kind = str(tool_kind or "").strip().lower()
+    if kind == "production_aligned_replay":
+        return generate_production_aligned_replay_report(**kwargs)
+    if kind == "held_action_replay_sandbox":
+        return run_held_action_replay_sandbox(**kwargs)
+    if kind == "trading_plan_backfill":
+        return backfill_missing_trader_plans(**kwargs)
+    raise ValueError(f"unsupported_replay_tool_kind:{tool_kind}")
+
+
+__all__ = [
+    "DEFAULT_RUNTIME_INPUT_ROOT",
+    "DEFAULT_SANDBOX_ROOT",
+    "DEFAULT_TRADER_TYPES",
+    "run_replay_tool",
+    "generate_production_aligned_replay_report",
+    "run_held_action_replay_sandbox",
+    "backfill_missing_trader_plans",
+]

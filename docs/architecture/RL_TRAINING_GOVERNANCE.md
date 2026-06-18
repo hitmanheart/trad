@@ -324,10 +324,11 @@
     - 只允许读取 `config/optuna_research_config.json::param_space.ppo_train_config`
     - 默认只开放 `learning_rate / batch_size / n_epochs`
     - 当前默认目标与二级验收：
-      - `objective_mode=formal_delta_anchor_v1`
-      - `secondary_acceptance_mode=holding_drawdown_guard_v1`
-      - 主目标优先读 `promotion_decision.model_gate_metric_breakdown.deltas.rolling_20d_profitability_after_fee`
-      - 若主字段缺失，fallback 继续沿用正式 gate 的 `rolling_20d_profitability_after_fee_p50 -> rolling_20d_profitability_after_fee.mean` 顺序，再不够才允许退到更弱口径
+      - 默认主线已切到：`objective_mode=formal_money_primary_v1`
+      - 宽覆盖阶段默认二级验收已切到：`secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
+      - 主目标先按 `profitability_after_fee` 排序，再参考 `recent_profitability_after_fee / rolling_20d_profitability_after_fee / risk_adjusted_return / max_drawdown / execution_friction`
+      - 若本轮明确还要把 holding 风格更早前置，可显式改用 `formal_money_hold_primary_v1`
+      - 人话：当前 research-only Optuna 默认不再先追“相对 incumbent 的 20d delta”，而是先更宽覆盖地找“真钱 after-fee 更像转正”的组合，再把更严 confirm 留到下一层
     - 默认研究隔离元数据固定包含：
       - `schedule_mode=smoke`
       - `registry_write_enabled=False`
@@ -339,6 +340,64 @@
     - `reports/research/optuna/...`
   - 人话：
     - 这是"研究态自动找候选训练参数"的外挂，不是正式周训，也不是新的 RL 正式训练家族。
+
+### 6.3A 当前推荐的 RL 训练主流程
+
+- 目标：
+  - 把“找方向 / 公平确认 / 正式挑战”拆成 3 个阶段，避免把 research-only 单 trial 结果误读成已经公平超过当前冠军。
+
+- 第 0 步：先定义本轮目的
+  - 只允许 3 类：
+    - `wide_search`：更宽覆盖找真钱方向
+    - `fair_confirm`：固定同日 baseline + 固定 selection artifact 做公平确认
+    - `formal_challenger`：正式挑战当前冠军
+  - 未说明本轮属于哪一类前，不得直接开高预算长跑。
+
+- 第 1 阶段：`wide_search`
+  - 默认入口：`Optuna research-only`
+  - 当前推荐口径：
+    - `objective_mode=formal_money_primary_v1`
+    - `secondary_acceptance_mode=formal_quality_guard_v2_wide_v1`
+  - 当前推荐职责：
+    - 更宽覆盖找真钱 after-fee 更可能转正的方向
+    - 提前淘汰执行摩擦太重、扣费后明显差、近窗明显差的组合
+    - 不回答“是否已公平超过 incumbent”
+  - 当前推荐训练量：
+    - 优先 `4 trader` 并行
+    - 每个 trader 先做 `8-12` trials
+    - 单 trial 继续用轻量预算（当前主线可从 `120000 + 40000` 起步）
+  - 停止条件：
+    - 若 `>=3` 个 trader 在前 `1-2` 个 trial 就出现 `profitability_after_fee_hard_pruned`
+    - 不得机械扩 trial；必须先回到 `objective / reward / observation / selection artifact / data reliability` 复盘
+
+- 第 2 阶段：`fair_confirm`
+  - 默认入口：复用 formal challenger / formal repeat 训练内核
+  - 当前硬前提：
+    - `selection_artifact_path` 明确固定
+    - `compare_baseline_run_id` 明确固定
+    - `compare_baseline_as_of_date` 与 challenger `as_of_date` 一致
+    - 第 2 轮 repeat 若是 confirm，必须明确说明 `same_pool` / artifact reuse 身份
+  - 当前推荐职责：
+    - 回答“同一批票、同一日 baseline、同一正式 compare 口径下，候选是否仍更优”
+    - 拆开 objective 改善与 fairness 假改善
+  - 当前禁止误读：
+    - 内部 repeat 的 `same_pool`，不等于已经对齐外部固定 selection artifact
+    - compare baseline 不是同日 current，不得写正式冠军链
+
+- 第 3 阶段：`formal_challenger`
+  - 默认入口：`tools/run_rl_periodic_scratch_challenger.py`
+  - 当前职责：
+    - 只在已经有方向证据、且 fairness confirm 不反对时，正式挑战当前冠军
+    - 允许进入统一 `model_gate / registry_write_gate`
+  - 当前默认训练量：
+    - 继续用接近正式预算：`1000000 + 400000`
+    - repeat 沿 base schedule；若正式配方要求 repeat，不得为省时直接砍掉 confirm 证据
+
+- 当前统一纪律：
+  - Optuna 负责“更宽覆盖找方向”
+  - fairness confirm 负责“把 compare 公平性钉死”
+  - formal challenger 负责“正式接班裁决”
+  - 三层问题不得混成一层
 
 <a id="6-3-1-new-standard-precheck"></a>
 
@@ -447,6 +506,14 @@
   - 不恢复旧 `market_environment / risk / trend` 强标签答案字段；
   - 不把 `sector_heat_*_code` 这类强语义答案重新接回正式 RL；
   - 不因为"想更全"继续堆很多同主题重复特征。
+- 当前新增提醒：
+  - 对 RL 输入项，不能只看“接没接入”，还要看是否对目标有正贡献。
+  - `CYQ` 当前只可理解为“默认开启、但有效性尚未完成正式验证”。
+  - 后续优先级应是：
+    - 先补更可靠的 eval 多样本/confirm 证据；
+    - 再做 feature importance / IC / ablation 一类只读分析；
+    - 用数据决定 `CYQ` 与其他输入是有效信号还是维度噪音；
+    - 在这之前，不建议继续无约束新增同类输入字段。
 
 ## 9）训练治理与代码边界（当前正式口径）
 
@@ -461,6 +528,13 @@
 - 当前业务解释：
   - 这是"减少明显白跑"的正式治理能力；
   - 不是为了追求激进早停，更不是第二套训练主线。
+- 当前额外提醒：
+  - 训练量不是越大越好，也不是越小越快越好；必须跟“本轮要回答什么问题”一起设计。
+  - 当前推荐读法：
+    - `wide_search`：轻量、重覆盖
+    - `fair_confirm`：中等预算、重公平可比
+    - `formal_challenger`：高预算、重正式证据
+  - 不得继续把“Optuna 太轻、formal 太重、中间没有 confirm 层”的结构性问题，误当成单纯 PPO 参数问题。
 
 ### 9.2 风险塑形
 

@@ -1640,7 +1640,7 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             raise RuntimeError(
                 f"account_config_missing: as_of_date={as_of_date}; "
                 "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
-                "paper_trading_last is fallback-only)"
+                "paper_trading_last is reset-seed/monitoring-only)"
             )
 
         plan_files = _collect_plan_files(

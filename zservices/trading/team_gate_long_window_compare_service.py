@@ -37,7 +37,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from zinfra.logging import get_logger
-from zservices.trading.team_gate_long_window_compare_summary_helpers import (
+from zservices.trading.team_gate_long_window_compare_summary.index_service import (
     UpdateSchedule,
     build_full_research_summary,
     compare_usage_contract,

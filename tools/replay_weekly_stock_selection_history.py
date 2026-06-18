@@ -75,10 +75,11 @@ def main() -> int:
 
     # --- Calendar (offline) ---
     from zinfra.utils.offline_mode import enforce_offline_env
-    from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
+    from zservices.preflight.coverage_readiness.index_service import ensure_coverage_readiness
 
     with enforce_offline_env(reason="replay_weekly_stock_selection_history_calendar", enabled=True):
-        trading_days = ensure_trading_calendar_ready(
+        trading_days = ensure_coverage_readiness(
+            kind="trading_calendar",
             start_date=sd.isoformat(),
             end_date=ed.isoformat(),
             context={"tool": "replay_weekly_stock_selection_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},

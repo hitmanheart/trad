@@ -18,9 +18,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 
-from zservices.trading.trading_plan_backfill_service import (
-    backfill_missing_trader_plans,
-)
+from zservices.trading.replay.index_service import run_replay_tool
 
 
 def main() -> None:
@@ -50,7 +48,8 @@ def main() -> None:
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
     started_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
-    res = backfill_missing_trader_plans(
+    res = run_replay_tool(
+        tool_kind="trading_plan_backfill",
         plan_root=str(args.plan_root),
         snapshot_root=str(args.snapshot_root),
         account_snapshot_root=str(args.account_snapshot_root) if args.account_snapshot_root else None,

@@ -107,6 +107,19 @@ def test_resolve_symbol_daily_dir_from_raw_root(tmp_path: Path) -> None:
     assert resolved == symbol_dir
 
 
+def test_resolve_symbol_daily_dir_accepts_positional_argument(tmp_path: Path) -> None:
+    raw_root = tmp_path / "raw"
+    symbol_dir = raw_root / "stock" / "stock_daily" / "symbol"
+    _write_csv(
+        symbol_dir / "000001.SZ_stock_daily.csv",
+        [{"trade_date": "2026-02-01", "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10}],
+    )
+
+    resolved = _resolve_symbol_daily_dir(raw_root)
+
+    assert resolved == symbol_dir
+
+
 def test_load_ohlcv_df_reuses_parsed_cache_without_rereading_csv(
     tmp_path: Path,
     monkeypatch,

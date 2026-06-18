@@ -685,7 +685,7 @@ def _filter_symbols_for_local_d1_features(
     return ready, diag
 
 
-def _resolve_symbol_daily_dir(*, raw_or_symbol_dir: Path) -> Path:
+def _resolve_symbol_daily_dir(raw_or_symbol_dir: Path) -> Path:
     p = raw_or_symbol_dir if isinstance(raw_or_symbol_dir, Path) else Path(str(raw_or_symbol_dir))
     if not p.exists():
         return p
