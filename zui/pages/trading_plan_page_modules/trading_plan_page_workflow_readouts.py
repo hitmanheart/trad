@@ -194,31 +194,7 @@ def _resolve_today_workflow_plan_source_dir(
     if expected_today_dir.exists() and expected_today_dir.is_dir():
         if resolve_existing_formal_team_plan_path(expected_today_dir, include_baseline=True) is not None:
             return today_str, expected_today_dir
-    candidates: list[tuple[str, Path, int, int, int]] = []
-    for date_str, date_dir in _iter_workflow_plan_date_dirs(plan_root):
-        if _resolve_next_trading_day_for_display(date_str) != today_str:
-            continue
-        baseline_exists = int((date_dir / FORMAL_BASELINE_PLAN_FILE).exists())
-        final_exists = int((date_dir / FORMAL_FINAL_PLAN_FILE).exists())
-        formal_exists = int(resolve_existing_formal_team_plan_path(date_dir, include_baseline=True) is not None)
-        if not (baseline_exists or final_exists or formal_exists):
-            continue
-        candidates.append((date_str, date_dir, formal_exists, final_exists, baseline_exists))
-
-    if not candidates:
-        return None, None
-
-    candidates.sort(
-        key=lambda item: (
-            int(item[2]),
-            int(item[3]),
-            int(item[4]),
-            str(item[0]),
-        ),
-        reverse=True,
-    )
-    source_date, source_dir, _, _, _ = candidates[0]
-    return source_date, source_dir
+    return None, None
 
 
 def _resolve_data_update_history_dir_for_ui() -> Path:

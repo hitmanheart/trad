@@ -1,0 +1,199 @@
+"""
+文件路径：tests/unit/zservices/test_scheduler_trader_plan_export_account_snapshot_priority.py
+文件名：test_scheduler_trader_plan_export_account_snapshot_priority.py
+文件职责：
+- 回归保护：当 TRADER_PLAN_EXPORT 已可直接从正式账户快照 SSOT 派生 account_config 时，
+  不得先刷新 paper_trading_last 再把 reset 当日空仓账户污染成旧持仓。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+class _Scheduler:
+    def __init__(self) -> None:
+        self.logger = logging.getLogger("test_scheduler_trader_plan_export_account_snapshot_priority")
+        self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.config = SimpleNamespace(history_dir="runtime_data/history")
+
+
+def test_execute_trader_plan_export_prefers_existing_account_snapshot_before_paper_refresh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    accounting_dir.mkdir(parents=True, exist_ok=True)
+    (accounting_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_20260618_090000",
+                "reset_at": "2026-06-18",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.paper_trading_feedback_service.generate_paper_trading_feedback_report",
+        lambda **kwargs: {"status": "ok"},
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._persist_trader_plan_summary_snapshot",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._write_summary_csv",
+        lambda **kwargs: "reports/trader_plans/2026-06-18/summary.csv",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_distribution_t_track_adjustment_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_score_shadow_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._refresh_held_action_formal_candidate_evidence_after_plan_export",
+        lambda *args, **kwargs: None,
+    )
+
+    captured: dict[str, Any] = {}
+
+    def _fake_collect_plan_files(**kwargs: Any) -> list[str]:
+        captured.update(kwargs)
+        plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-18"
+        plan_dir.mkdir(parents=True, exist_ok=True)
+        plan_path = plan_dir / "trading_plan_default.json"
+        plan_path.write_text(
+            json.dumps(
+                {
+                    "plan_metadata": {"trader_type": "default"},
+                    "trading_plan": {"status": "no_signals", "orders": [], "total_value": 200000.0},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return [str(plan_path)]
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
+        _fake_collect_plan_files,
+    )
+
+    account_config = {
+        "as_of_date": "2026-06-18",
+        "source": "ssot(runtime_data/accounting)",
+        "total_value": 200000.0,
+        "cash": 200000.0,
+        "available_cash": 200000.0,
+        "positions": {},
+    }
+    try_build_calls: list[str] = []
+
+    def _fake_try_build(self: object, *, as_of_date: str) -> dict[str, Any]:
+        try_build_calls.append(str(as_of_date))
+        return dict(account_config)
+
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        _fake_try_build,
+    )
+
+    def _unexpected_paper_refresh(**kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("should_not_refresh_paper_trading_when_account_snapshot_already_exists")
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.generate_paper_trading_last_report",
+        _unexpected_paper_refresh,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_account_snapshot_priority",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-18",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {},
+        },
+    )
+
+    ok = execute_trader_plan_export(_Scheduler(), task, "trace-account-snapshot-priority")
+
+    assert ok is True
+    assert try_build_calls == ["2026-06-18", "2026-06-18"]
+    assert captured["account_config"]["total_value"] == 200000.0
+    assert captured["account_config"]["positions"] == {}
+    assert task.metadata["account_config_resolution"] == {
+        "source": "existing_account_snapshot_ssot",
+        "as_of_date": "2026-06-18",
+    }
+    assert task.metadata["paper_trading_refresh_skipped"] == {
+        "reason": "reset_day_clean_account_seed",
+        "as_of_date": "2026-06-18",
+        "account_epoch_reset_at": "2026-06-18",
+    }
+
+
+def test_execute_trader_plan_export_fails_closed_when_formal_account_snapshot_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    monkeypatch.setattr(
+        "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
+        lambda **kwargs: {"status": "ok", "excluded_symbols": []},
+    )
+
+    def _missing_account_snapshot(self: object, *, as_of_date: str) -> None:
+        _ = as_of_date
+        return None
+
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        _missing_account_snapshot,
+    )
+
+    def _unexpected_paper_refresh(**kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("should_not_refresh_paper_trading_when_formal_account_snapshot_missing")
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.generate_paper_trading_last_report",
+        _unexpected_paper_refresh,
+    )
+
+    task = DataUpdateTask(
+        task_id="plan_account_snapshot_missing",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        metadata={
+            "as_of_date": "2026-06-19",
+            "plan_output_root": "reports/trader_plans",
+            "stock_selection_snapshot_paths": {},
+        },
+    )
+
+    ok = execute_trader_plan_export(_Scheduler(), task, "trace-account-snapshot-missing")
+
+    assert ok is False
+    assert "account_config_missing" in str(task.error_message or "")

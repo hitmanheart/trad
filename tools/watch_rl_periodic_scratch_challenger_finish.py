@@ -23,6 +23,7 @@ from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_LAST_REPORT_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger_last.json"
+_DEFAULT_REPORT_ROOT = _REPO_ROOT / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
 _DEFAULT_SUMMARY_OUT_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_summary.txt"
 _DEFAULT_LOG_PATH = _REPO_ROOT / "runtime_data" / "tmp" / "challenger_finish_watch.log"
 _RESULT_PATH_RE = re.compile(r'"result_path"\s*:\s*"(?P<path>[^"]+)"')
@@ -87,6 +88,13 @@ def _resolve_repo_path(repo_root: Path, raw_path: str) -> Path | None:
     return repo_root.joinpath(*[part for part in text.replace("\\", "/").split("/") if part])
 
 
+def _resolve_expected_report_path(*, repo_root: Path, expected_batch_id: str) -> Path | None:
+    batch_id = str(expected_batch_id or "").strip()
+    if not batch_id:
+        return None
+    return (repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger" / f"{batch_id}.json").resolve()
+
+
 def _infer_trader_count(payload: dict[str, Any]) -> int:
     trader_types = payload.get("trader_types")
     if isinstance(trader_types, list):
@@ -128,6 +136,33 @@ def resolve_batch_path_from_report_payload(*, report: dict[str, Any], repo_root:
     if isinstance(candidate, Path) and _is_final_formal_four_trader_batch(candidate):
         return candidate
     return None
+
+
+def _resolve_report_payload_for_watch(
+    *,
+    repo_root: Path,
+    report_path: Path,
+    expected_batch_id: str | None,
+) -> tuple[Path, dict[str, Any]]:
+    requested_report = _read_json_if_exists(report_path)
+    expected = str(expected_batch_id or "").strip()
+    if not expected:
+        return report_path, requested_report
+
+    requested_batch_id = str(requested_report.get("batch_id") or "").strip()
+    if requested_batch_id == expected:
+        return report_path, requested_report
+
+    expected_report_path = _resolve_expected_report_path(repo_root=repo_root, expected_batch_id=expected)
+    if expected_report_path is None:
+        return report_path, {}
+    expected_report = _read_json_if_exists(expected_report_path)
+    expected_report_batch_id = str(expected_report.get("batch_id") or "").strip()
+    if expected_report_batch_id == expected:
+        return expected_report_path, expected_report
+
+    # `last.json` 可能已经漂移到别的 challenger；在 expected report 出现前继续等待。
+    return expected_report_path, {}
 
 
 def _run_and_capture(*, repo_root: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -179,6 +214,7 @@ def watch_challenger_finish(
     *,
     repo_root: Path,
     report_path: Path,
+    expected_batch_id: str | None,
     summary_out_path: Path,
     log_path: Path | None,
     poll_sec: int,
@@ -187,12 +223,25 @@ def watch_challenger_finish(
     started_at = _utc_now()
     deadline = started_at + timedelta(seconds=max_wait_sec) if int(max_wait_sec or 0) > 0 else None
     last_status = ""
-    _write_log(log_path, f"watcher started report={report_path}")
+    last_effective_report_path = ""
+    _write_log(
+        log_path,
+        f"watcher started report={report_path}"
+        + (f" expected_batch_id={expected_batch_id}" if str(expected_batch_id or "").strip() else ""),
+    )
 
     while True:
-        report = _read_json_if_exists(report_path)
+        effective_report_path, report = _resolve_report_payload_for_watch(
+            repo_root=repo_root,
+            report_path=report_path,
+            expected_batch_id=expected_batch_id,
+        )
+        effective_report_path_text = str(effective_report_path)
+        if effective_report_path_text != last_effective_report_path:
+            _write_log(log_path, f"effective_report_path={effective_report_path_text}")
+            last_effective_report_path = effective_report_path_text
         if not report:
-            _write_log(log_path, "report missing or json parse failed")
+            _write_log(log_path, "expected report missing or json parse failed")
         else:
             status = str(report.get("status") or "").strip()
             if status != last_status:
@@ -212,7 +261,8 @@ def watch_challenger_finish(
                     )
                     payload = {
                         "status": "finished",
-                        "report_path": str(report_path),
+                        "report_path": str(effective_report_path),
+                        "requested_report_path": str(report_path),
                         "batch_path": str(batch_path),
                         "summary_out_path": str(summary_out_path),
                         "generated_at_utc": _utc_now_iso(),
@@ -226,7 +276,8 @@ def watch_challenger_finish(
                 return {
                     "status": "report_not_finished",
                     "report_status": status,
-                    "report_path": str(report_path),
+                    "report_path": str(effective_report_path),
+                    "requested_report_path": str(report_path),
                     "generated_at_utc": _utc_now_iso(),
                 }
 
@@ -234,7 +285,8 @@ def watch_challenger_finish(
             _write_log(log_path, "watcher timed out")
             return {
                 "status": "timeout",
-                "report_path": str(report_path),
+                "report_path": str(effective_report_path),
+                "requested_report_path": str(report_path),
                 "generated_at_utc": _utc_now_iso(),
                 "waited_sec": int((_utc_now() - started_at).total_seconds()),
             }
@@ -245,6 +297,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="等待 periodic scratch challenger 完成，并自动收口最终 4-trader formal batch")
     parser.add_argument("--repo-root", default=str(_REPO_ROOT))
     parser.add_argument("--report-path", default="", help="默认读取 runtime_data/tmp/rl_periodic_scratch_challenger_last.json")
+    parser.add_argument("--expected-batch-id", default="", help="可选：锁定指定 challenger batch_id，避免 last.json 漂移")
     parser.add_argument("--summary-out-path", default=str(_DEFAULT_SUMMARY_OUT_PATH))
     parser.add_argument("--log-path", default=str(_DEFAULT_LOG_PATH))
     parser.add_argument("--poll-sec", type=int, default=60)
@@ -263,6 +316,7 @@ def main() -> int:
     out = watch_challenger_finish(
         repo_root=repo_root,
         report_path=report_path,
+        expected_batch_id=str(args.expected_batch_id or "").strip() or None,
         summary_out_path=summary_out_path,
         log_path=log_path,
         poll_sec=int(args.poll_sec),

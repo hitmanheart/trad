@@ -369,7 +369,7 @@ def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_p
     assert float(holdings[0].get("locked_shares_today") or 0.0) == 0.0
 
 
-def test_build_account_config_from_paper_trading_augments_seat_holdings_from_ledger(
+def test_non_seed_paper_trading_snapshot_does_not_build_formal_account_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -436,23 +436,10 @@ def test_build_account_config_from_paper_trading_augments_seat_holdings_from_led
     )
     account_config = svc.try_build_account_config(as_of_date="2025-01-03")
 
-    assert isinstance(account_config, dict)
-    assert account_config["positions"]["AAA"]["shares"] == 100.0
-    seat_summary = account_config.get("seat_ownership_summary") if isinstance(account_config.get("seat_ownership_summary"), dict) else {}
-    assert seat_summary.get("owned_symbols") == ["AAA"]
-    assert seat_summary.get("legacy_unassigned_symbols") == []
-
+    assert account_config is None
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
-    evidence = snap_last.get("evidence") if isinstance(snap_last.get("evidence"), dict) else {}
-    holdings = ((((snap_last.get("positions") or {}).get("AAA") or {}).get("seat_holdings")) or [])
-    assert evidence.get("source") == "ssot(runtime_data/paper_trading_last.json)"
-    assert evidence.get("seat_holdings_source") == "ssot(runtime_data/accounting/account_events.jsonl)"
-    assert evidence.get("seat_holdings_symbols") == ["AAA"]
-    assert len(holdings) == 1
-    assert str(holdings[0].get("owner_trader") or "") == "stable"
-    assert str(holdings[0].get("seat_id") or "") == "stable"
-    assert float(holdings[0].get("shares_total") or 0.0) == 100.0
-    assert float(holdings[0].get("sellable_shares") or 0.0) == 100.0
+    assert snap_last["status"] == "no_data"
+    assert "no_effective_events_before_as_of_date" in (snap_last.get("reasons") or [])
 
 
 def test_paper_trading_snapshot_requires_exact_as_of_date(
@@ -734,6 +721,9 @@ def test_formal_seat_cash_is_carried_forward_for_empty_cash_only_snapshot(
         "opportunistic": 45000.0,
         "explorer": 45000.0,
     }
+    carry = snap_last.get("evidence", {}).get("carry_forward_from_latest_snapshot")
+    assert isinstance(carry, dict)
+    assert carry["source_as_of_date"] == "2026-04-17"
     assert snap_last["evidence"]["formal_seat_cash_carry_forward"]["mode"] == "empty_cash_only_snapshot_carry_forward_v1"
     seat_ledger = json.loads((accounting_dir / "seat_ledger_last.json").read_text(encoding="utf-8"))
     seats = seat_ledger.get("seats") or {}

@@ -25,6 +25,10 @@ __all__ = [
     '_acquire_outer_trader_locks',
     '_prepare_trader_plan_contexts',
     '_release_locks',
+    '_should_use_parallel_batch_runner',
+    '_build_batch_success_payload',
+    '_write_style_divergence_for_batch',
+    '_run_serial_trader_training_batches',
     '_build_child_batch_execution_record',
     '_build_initial_batch_results',
     '_initialize_training_batch_runtime',
@@ -156,6 +160,42 @@ def _acquire_trader_locks(*, traders: list[str]) -> tuple[list[Any], dict[str, s
     return [], {}, None
 
 
+def _build_compare_score_weight_audit(*, sched: dict[str, Any], traders: list[str]) -> dict[str, Any]:
+    return {}
+
+
+def _build_training_schedule_profile_audit(*, sched: dict[str, Any], traders: list[str]) -> dict[str, Any]:
+    return {}
+
+
+def _build_style_divergence_report(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+
+def build_continue_overrides_from_candidate_reports(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+    return {}
+
+
+def build_repeat_candidate_report_from_training_result(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+
+def build_repeat_search_reuse_diagnostics(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+
+def build_repeat_search_signature(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+
+def merge_best_repeat_candidate_reports(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+    return {}
+
+
+def run_scheduled_trader_rl_training_job(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    return {}
+
+
 def _proxy_main_callable(name: str) -> Callable[..., Any]:
     def _call(*args: Any, **kwargs: Any) -> Any:
         if _MAIN_MODULE is None:
@@ -177,7 +217,6 @@ def configure_main_module(main_module: object) -> None:
         '_RL_TRAINING_HOMOGENEITY_DIR',
         '_RL_TRAINING_HOMOGENEITY_LAST_PATH',
         '_build_training_repeat_plan',
-        '_summarize_training_repeat_results',
         '_derive_training_job_key',
         '_utc_now_iso',
         '_NEW_STANDARD_PRECHECK_DOC',
@@ -199,6 +238,16 @@ def configure_main_module(main_module: object) -> None:
         '_acquire_trader_locks',
         '_build_trader_plan_context',
         '_build_training_preflight_or_blocked',
+        '_summarize_training_repeat_results',
+        '_build_compare_score_weight_audit',
+        '_build_training_schedule_profile_audit',
+        '_build_style_divergence_report',
+        'build_continue_overrides_from_candidate_reports',
+        'build_repeat_candidate_report_from_training_result',
+        'build_repeat_search_reuse_diagnostics',
+        'build_repeat_search_signature',
+        'merge_best_repeat_candidate_reports',
+        'run_scheduled_trader_rl_training_job',
     ]:
         globals()[name] = _proxy_main_callable(name)
 
@@ -320,6 +369,173 @@ def _release_locks(locks: list[Any]) -> None:
             lock.release()
         except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
             pass
+
+
+def _should_use_parallel_batch_runner(*, args: argparse.Namespace, traders: list[str]) -> bool:
+    return (
+        not bool(args.inner_child_run)
+        and not bool(args.dry_run)
+        and len(traders) > 1
+        and int(args.max_parallel_traders) > 1
+    )
+
+
+def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> dict[str, Any]:
+    return _build_batch_status_payload(
+        status="success",
+        reason="",
+        extra_fields={
+            "batch_id": batch_id,
+            "result_path": results.get("result_path"),
+        },
+    )
+
+
+def _write_style_divergence_for_batch(
+    *,
+    sched: dict[str, Any],
+    traders: list[str],
+    batch_id: str,
+    mode: str,
+    as_of_date: str,
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+) -> None:
+    compare_score_weight_audit = _build_compare_score_weight_audit(
+        sched=sched if isinstance(sched, dict) else {},
+        traders=traders,
+    )
+    training_schedule_profile_audit = _build_training_schedule_profile_audit(
+        sched=sched if isinstance(sched, dict) else {},
+        traders=traders,
+    )
+    homo_report = _build_style_divergence_report(
+        batch_id=str(batch_id),
+        mode=str(mode),
+        as_of_date=str(as_of_date),
+        results_by_trader_type=results.get("results_by_trader_type") if isinstance(results, dict) else {},
+        compare_score_weight_audit=compare_score_weight_audit,
+        training_schedule_profile_audit=training_schedule_profile_audit,
+    )
+    homo_path = _persist_style_divergence_report(batch_id=str(batch_id), report=homo_report)
+    _write_style_divergence_manifest_metadata(
+        batch_id=str(batch_id),
+        as_of_date=str(as_of_date),
+        mode=str(mode),
+        homo_path=homo_path,
+        homo_report=homo_report,
+        training_schedule_profile_audit=training_schedule_profile_audit,
+        results=results,
+    )
+
+    _attach_style_divergence_result_paths(results=results, homo_path=homo_path)
+    write_results()
+
+
+def _run_serial_trader_training_batches(
+    *,
+    traders: list[str],
+    trader_plan_contexts: dict[str, dict[str, Any]],
+    args: argparse.Namespace,
+    results: dict[str, Any],
+    write_results: Callable[[], None],
+    publish_active_training_task_update: Callable[[str, int, list[str], str, dict[str, Any] | None], None] | None = None,
+) -> None:
+    completed_traders: list[str] = []
+    for tt in traders:
+        context = trader_plan_contexts.get(str(tt)) if isinstance(trader_plan_contexts.get(str(tt)), dict) else {}
+        planned = context.get("planned") if isinstance(context.get("planned"), dict) else {}
+        repeat_plan = context.get("repeat_plan") if isinstance(context.get("repeat_plan"), list) else []
+        if bool(args.dry_run):
+            continue
+        if callable(publish_active_training_task_update):
+            publish_active_training_task_update(
+                status="running",
+                completed_units=len(completed_traders),
+                active_traders=[str(tt)],
+                last_event="trader_started",
+                last_event_detail={
+                    "trader": str(tt),
+                    "repeat_runs_planned": int(len(repeat_plan)),
+                    "completed_traders": list(completed_traders),
+                    "remaining_traders": [str(x) for x in traders if str(x) not in completed_traders and str(x) != str(tt)],
+                },
+            )
+
+        repeat_results: list[dict[str, Any]] = []
+        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
+        primary_result: dict[str, Any] | None = None
+        for repeat_item in repeat_plan:
+            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
+            repeat_index = int(repeat_item.get("repeat_index") or 0)
+            continue_overrides: dict[str, dict[str, Any]] = {}
+            if repeat_index > 1:
+                continue_overrides = build_continue_overrides_from_candidate_reports(
+                    trader_reports=best_repeat_candidate_reports,
+                    repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+                )
+                repeat_meta.update(dict(continue_overrides.get(str(tt)) or {}))
+            repeat_search_signature = build_repeat_search_signature(
+                repeat_seed=int(repeat_item.get("seed") or 0),
+                continue_overrides=continue_overrides,
+                repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
+            )
+            res = run_scheduled_trader_rl_training_job(
+                trader_type=str(tt),
+                window_days=int(repeat_meta.get("window_days", 365)),
+                trigger_source="manual_batch.run_rl_training_from_schedule",
+                extra_metadata=repeat_meta,
+            )
+            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
+                current_best=best_repeat_candidate_reports,
+                candidate_reports={
+                    str(tt): build_repeat_candidate_report_from_training_result(
+                        trader_type=str(tt),
+                        result=res,
+                        continue_source_label="formal_repeat_previous_result",
+                    )
+                },
+                best_source_label="formal_repeat_best_so_far",
+            )
+            repeat_results.append(
+                _build_repeat_result_entry(
+                    repeat_item=repeat_item,
+                    continue_overrides=continue_overrides,
+                    trader_type=str(tt),
+                    repeat_search_signature=repeat_search_signature,
+                    result=res,
+                )
+            )
+            if primary_result is None and isinstance(res, dict):
+                primary_result = dict(res)
+            results["results_by_trader_type"][str(tt)] = {
+                "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
+                "planned": planned,
+                "result": dict(primary_result or {}),
+                "repeat_results": list(repeat_results),
+                "repeat_summary": _summarize_training_repeat_results(
+                    repeat_plan=repeat_plan,
+                    repeat_results=repeat_results,
+                ),
+                "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
+                    repeat_reports=repeat_results,
+                ),
+            }
+            write_results()
+        completed_traders.append(str(tt))
+        if callable(publish_active_training_task_update):
+            publish_active_training_task_update(
+                status="running",
+                completed_units=len(completed_traders),
+                active_traders=[str(x) for x in traders if str(x) not in completed_traders],
+                last_event="trader_completed",
+                last_event_detail={
+                    "trader": str(tt),
+                    "repeat_runs_completed": int(len(repeat_results)),
+                    "completed_traders": list(completed_traders),
+                    "remaining_traders": [str(x) for x in traders if str(x) not in completed_traders],
+                },
+            )
 
 
 def _build_initial_batch_results(

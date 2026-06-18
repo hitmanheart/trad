@@ -27,15 +27,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tools import rl_manual_compat_runtime_helpers as _runtime_helpers
 from tools.rl_evaluation_p1_facts import build_rl_evaluation_p1_facts
 from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 from tools.rl_manual_compat_runtime_helpers import (
-    _MANUAL_COMPAT_PROGRESS_LAST_PATH,
     _MANUAL_COMPAT_REPORT_LAST_PATH,
-    _PROGRESS_LAST_PATH,
     _REPORT_LAST_PATH,
     _REPORT_ROOT,
-    _build_progress_payload,
     _build_screening_failure_report,
     _exit_pass_failure,
     _exit_preflight_block,
@@ -48,11 +46,13 @@ from tools.rl_manual_compat_runtime_helpers import (
     _write_json,
     _write_json_with_aliases,
 )
+from tools.rl_training_schedule_audit_helpers import (
+    _selected_reward_candidate_traders_requiring_regression,
+)
 from tools.run_rl_training_from_schedule import (
     _build_stock_selection_quality_quickcheck,
     _build_training_schedule_profile_audit,
     _ensure_latest_trading_plan_input_consistency,
-    _selected_reward_candidate_traders_requiring_regression,
 )
 from zinfra.utils import run_receipts as _run_receipts
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
@@ -65,10 +65,10 @@ from zservices.training.rl_training_runtime_schedule import (
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
     remove_active_training_task,
-    upsert_active_training_task,
 )
 
 best_effort_write_run_receipt = _run_receipts.best_effort_write_run_receipt
+_build_progress_payload = _runtime_helpers._build_progress_payload
 
 _DEFAULT_TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _GENERATED_SCHEDULE_DIR = _REPORT_ROOT / "generated_schedules"
@@ -222,173 +222,16 @@ def _extract_profitability_after_fee(evalm: dict[str, Any]) -> float | None:
     return _coerce_float(profitability_after_fee.get("realistic_with_min_commission"))
 
 
-def _write_progress(payload: dict[str, Any]) -> None:
-    _write_json_with_aliases(
-        _MANUAL_COMPAT_PROGRESS_LAST_PATH,
-        payload,
-        _PROGRESS_LAST_PATH,
-    )
+def _publish_high_budget_progress_update(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    _runtime_helpers.remove_active_training_task = remove_active_training_task
+    _runtime_helpers.upsert_active_training_task = upsert_active_training_task
+    return _runtime_helpers._publish_high_budget_progress_update(*args, **kwargs)
 
 
-def _build_active_high_budget_training_task_payload(
-    *,
-    status: str,
-    bid: str,
-    traders: list[str],
-    payload: dict[str, Any],
-    args: argparse.Namespace,
-    effective_max_parallel_traders_override: int | None,
-    report_path: str,
-) -> dict[str, Any]:
-    return {
-        "status": str(status),
-        "training_kind": "high_budget",
-        "batch_id": str(bid),
-        "targets": list(traders),
-        "active_traders": list(payload.get("active_traders") or []),
-        "completed_units": int(payload.get("completed_units") or 0),
-        "total_units": int(payload.get("total_units") or 0),
-        "progress_pct": payload.get("progress_pct"),
-        "elapsed_seconds": payload.get("elapsed_seconds"),
-        "eta_seconds": payload.get("eta_seconds"),
-        "started_at_utc": str(payload.get("started_at_utc") or ""),
-        "finished_at_utc": str(payload.get("finished_at_utc") or ""),
-        "last_event": str(payload.get("last_event") or ""),
-        "last_event_detail": dict(payload.get("last_event_detail") or {}),
-        "requested_max_parallel_traders": int(args.max_parallel_traders),
-        "effective_max_parallel_traders": int(effective_max_parallel_traders_override or args.max_parallel_traders),
-        "sequential_passes": int(args.sequential_passes),
-        "current_pass_index": payload.get("current_pass_index"),
-        "observation_schema_version": str(args.observation_schema_version or ""),
-        "result_path": str(report_path or _PROGRESS_LAST_PATH.as_posix()),
-    }
-
-
-def _publish_high_budget_progress_update(
-    *,
-    bid: str,
-    status: str,
-    traders: list[str],
-    args: argparse.Namespace,
-    progress_state: dict[str, Any],
-    run_started_at: datetime,
-    run_started_at_utc: str,
-    total_units: int,
-    current_pass_index: int | None = None,
-    active_traders: list[str] | None = None,
-    last_completed_trader: str | None = None,
-    last_event: str | None = None,
-    last_event_detail: dict[str, Any] | None = None,
-    completed_units_override: int | None = None,
-    eta_seconds_override: float | None = None,
-    effective_max_parallel_traders_override: int | None = None,
-    report_path: str = "",
-    reason: str = "",
-    finished_at_utc: str = "",
-) -> dict[str, Any]:
-    if current_pass_index is not None:
-        progress_state["current_pass_index"] = int(current_pass_index)
-    if active_traders is not None:
-        progress_state["active_traders"] = list(active_traders)
-    if last_completed_trader is not None:
-        progress_state["last_completed_trader"] = str(last_completed_trader)
-    if last_event is not None:
-        progress_state["last_event"] = str(last_event)
-    if last_event_detail is not None:
-        progress_state["last_event_detail"] = dict(last_event_detail)
-
-    elapsed_seconds = time.time() - run_started_at.timestamp()
-    completed_units = int(progress_state["completed_units"] if completed_units_override is None else completed_units_override)
-    eta_seconds = None
-    if completed_units > 0 and completed_units < total_units and elapsed_seconds > 0:
-        eta_seconds = elapsed_seconds * (float(total_units - completed_units) / float(completed_units))
-    if eta_seconds_override is not None:
-        eta_seconds = float(eta_seconds_override)
-
-    payload = _build_progress_payload(
-        batch_id=bid,
-        status=status,
-        traders=traders,
-        sequential_passes=int(args.sequential_passes),
-        started_at_utc=run_started_at_utc,
-        current_pass_index=int(progress_state["current_pass_index"]) if progress_state.get("current_pass_index") else None,
-        completed_units=completed_units,
-        total_units=total_units,
-        active_traders=list(progress_state.get("active_traders") or []),
-        completed_traders=list(progress_state.get("completed_traders") or []),
-        last_completed_trader=str(progress_state.get("last_completed_trader") or ""),
-        last_event=str(progress_state.get("last_event") or ""),
-        last_event_detail=dict(progress_state.get("last_event_detail") or {}),
-        elapsed_seconds=float(elapsed_seconds),
-        estimated_remaining_seconds=eta_seconds if not finished_at_utc else 0.0,
-        max_parallel_traders=int(args.max_parallel_traders),
-        disable_shadow_reset=bool(args.disable_shadow_reset),
-        require_continue_source=bool(args.require_continue_source),
-        observation_schema_version=str(args.observation_schema_version or ""),
-        report_path=str(report_path or ""),
-        reason=str(reason or ""),
-        finished_at_utc=str(finished_at_utc or ""),
-    )
-    _write_progress(payload)
-    upsert_active_training_task(
-        job_key="rl_high_budget_training",
-        task_id=str(bid),
-        payload=_build_active_high_budget_training_task_payload(
-            status=status,
-            bid=bid,
-            traders=traders,
-            payload=payload,
-            args=args,
-            effective_max_parallel_traders_override=effective_max_parallel_traders_override,
-            report_path=report_path,
-        ),
-    )
-    if str(status).strip().lower() != "running":
-        remove_active_training_task(job_key="rl_high_budget_training", task_id=str(bid))
-    return payload
-
-
-def _finalize_stale_high_budget_progress(
-    *,
-    bid: str,
-    traders: list[str],
-    args: argparse.Namespace,
-    progress_state: dict[str, Any] | None,
-    run_started_at: datetime,
-    run_started_at_utc: str,
-    total_units: int,
-    status: str,
-    last_event: str,
-    reason: str,
-    last_event_detail: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    state = dict(progress_state or {})
-    return _publish_high_budget_progress_update(
-        bid=bid,
-        status=status,
-        traders=traders,
-        args=args,
-        progress_state={
-            "completed_units": int(state.get("completed_units") or 0),
-            "completed_traders": list(state.get("completed_traders") or []),
-            "active_traders": [],
-            "current_pass_index": state.get("current_pass_index"),
-            "last_completed_trader": str(state.get("last_completed_trader") or ""),
-            "last_event": str(last_event or state.get("last_event") or ""),
-            "last_event_detail": dict(last_event_detail or state.get("last_event_detail") or {}),
-        },
-        run_started_at=run_started_at,
-        run_started_at_utc=run_started_at_utc,
-        total_units=max(int(total_units), 1),
-        current_pass_index=int(state["current_pass_index"]) if state.get("current_pass_index") else None,
-        active_traders=[],
-        last_completed_trader=str(state.get("last_completed_trader") or ""),
-        last_event=str(last_event or state.get("last_event") or ""),
-        last_event_detail=dict(last_event_detail or state.get("last_event_detail") or {}),
-        report_path="",
-        reason=str(reason or ""),
-        finished_at_utc=_utc_now_iso(),
-    )
+def _finalize_stale_high_budget_progress(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    _runtime_helpers.remove_active_training_task = remove_active_training_task
+    _runtime_helpers.upsert_active_training_task = upsert_active_training_task
+    return _runtime_helpers._finalize_stale_high_budget_progress(*args, **kwargs)
 
 
 def _load_monthly_return_summary_for_trader(

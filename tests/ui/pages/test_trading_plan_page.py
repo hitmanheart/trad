@@ -589,7 +589,7 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
     assert status["final_status_text"] == "今日最终计划未生成"
 
 
-def test_build_today_workflow_plan_status_recognizes_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
+def test_build_today_workflow_plan_status_does_not_treat_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
     source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
     source_dir.mkdir(parents=True, exist_ok=True)
     write_json(
@@ -605,18 +605,18 @@ def test_build_today_workflow_plan_status_recognizes_previous_as_of_date_as_toda
             today=date(2026, 6, 2),
         )
 
-    assert status["baseline_exists"] is True
-    assert status["baseline_source_role"] == "default_alias"
-    assert status["baseline_generated_at"] == "2026-05-30T17:30:00+08:00"
+    assert status["today_dir_exists"] is False
+    assert status["baseline_exists"] is False
     assert status["final_exists"] is False
-    assert status["default_exists"] is True
-    assert status["current_formal_plan_role"] == "formal_default_entry"
-    assert status["resolved_source_as_of_date"] == "2026-06-01"
-    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
+    assert status["default_exists"] is False
+    assert status["current_formal_exists"] is False
+    assert status["current_formal_plan_role"] == "missing"
+    assert status["resolved_source_as_of_date"] == ""
+    assert status["resolved_plan_dir_path"] == ""
 
 
 def test_build_today_workflow_plan_status_detects_default_still_pointing_to_baseline(tmp_path: Path) -> None:
-    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
+    source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-02"
     source_dir.mkdir(parents=True, exist_ok=True)
     baseline_payload = {
         "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
@@ -631,11 +631,10 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
     write_text(source_dir / "trading_plan_default.json", raw_baseline)
     write_json(source_dir / "trading_plan_final.json", final_payload)
 
-    with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
-        status = _build_today_workflow_plan_status(
-            plan_root=tmp_path / "reports" / "trader_plans",
-            today=date(2026, 6, 2),
-        )
+    status = _build_today_workflow_plan_status(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        today=date(2026, 6, 2),
+    )
 
     assert status["baseline_exists"] is True
     assert status["final_exists"] is True

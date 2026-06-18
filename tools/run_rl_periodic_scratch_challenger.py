@@ -25,6 +25,7 @@ from tools.rl_formal_batch_runner import _ensure_allow_diagnostic_schedule_flag
 _TMP_ROOT = Path("runtime_data/tmp/rl_periodic_scratch_challenger")
 _LAST_PATH = Path("runtime_data/tmp/rl_periodic_scratch_challenger_last.json")
 _FORMAL_TRADERS = ("stable", "trend", "opportunistic", "explorer")
+_INCUMBENT_REGISTRY_PATH = Path("runtime_data/trader_rl_incumbent_registry.json")
 
 
 def _utc_now_iso() -> str:
@@ -131,6 +132,64 @@ def _resolve_algo_overrides_input(
     }
 
 
+def _resolve_selection_artifact_path_by_trader(
+    *,
+    optuna_batch_summary_path: str,
+    traders: list[str],
+) -> dict[str, str]:
+    batch_summary_path = (
+        Path(str(optuna_batch_summary_path)).resolve() if str(optuna_batch_summary_path or "").strip() else None
+    )
+    if batch_summary_path is None:
+        return {}
+    batch_summary = _read_json(batch_summary_path)
+    raw_map = (
+        batch_summary.get("selection_artifact_path_by_trader")
+        if isinstance(batch_summary.get("selection_artifact_path_by_trader"), dict)
+        else {}
+    )
+    out: dict[str, str] = {}
+    for trader in traders:
+        path_text = str(raw_map.get(str(trader)) or "").strip()
+        if path_text:
+            out[str(trader)] = path_text
+    return out
+
+
+def _resolve_compare_baseline_by_trader(
+    *,
+    traders: list[str],
+) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
+    if not _INCUMBENT_REGISTRY_PATH.exists():
+        return {}, {}, {}, {}, {}
+    payload = _read_json(_INCUMBENT_REGISTRY_PATH)
+    incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
+    run_id_map: dict[str, str] = {}
+    manifest_path_map: dict[str, str] = {}
+    artifact_id_map: dict[str, str] = {}
+    as_of_date_map: dict[str, str] = {}
+    source_map: dict[str, str] = {}
+    for trader in traders:
+        node = incumbents.get(str(trader))
+        if not isinstance(node, dict):
+            continue
+        manifest_path = str(node.get("manifest_path") or "").strip()
+        artifact_id = str(node.get("artifact_id") or "").strip()
+        as_of_date = str(node.get("as_of_date") or "").strip()
+        run_id = Path(manifest_path).parent.name if manifest_path else ""
+        if run_id:
+            run_id_map[str(trader)] = run_id
+        if manifest_path:
+            manifest_path_map[str(trader)] = manifest_path
+        if artifact_id:
+            artifact_id_map[str(trader)] = artifact_id
+        if as_of_date:
+            as_of_date_map[str(trader)] = as_of_date
+        if run_id or manifest_path or artifact_id or as_of_date:
+            source_map[str(trader)] = "registry"
+    return run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map
+
+
 def _build_periodic_scratch_challenger_schedule(
     *,
     base_schedule: dict[str, Any],
@@ -143,12 +202,24 @@ def _build_periodic_scratch_challenger_schedule(
     formal_repeat_runs: int | None = None,
     algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     schedule_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
+    selection_artifact_path_by_trader: dict[str, str] | None = None,
+    compare_baseline_run_id_by_trader: dict[str, str] | None = None,
+    compare_baseline_manifest_path_by_trader: dict[str, str] | None = None,
+    compare_baseline_artifact_id_by_trader: dict[str, str] | None = None,
+    compare_baseline_as_of_date_by_trader: dict[str, str] | None = None,
+    compare_baseline_source_by_trader: dict[str, str] | None = None,
     requested_max_parallel_traders: int,
     expected_container: str,
 ) -> dict[str, Any]:
     out = deepcopy(base_schedule)
     overrides_map = dict(algo_overrides_by_trader or {})
     schedule_map = dict(schedule_overrides_by_trader or {})
+    selection_artifact_map = dict(selection_artifact_path_by_trader or {})
+    baseline_run_map = dict(compare_baseline_run_id_by_trader or {})
+    baseline_manifest_map = dict(compare_baseline_manifest_path_by_trader or {})
+    baseline_artifact_map = dict(compare_baseline_artifact_id_by_trader or {})
+    baseline_as_of_date_map = dict(compare_baseline_as_of_date_by_trader or {})
+    baseline_source_map = dict(compare_baseline_source_by_trader or {})
     for trader in traders:
         node = out.get(str(trader))
         if not isinstance(node, dict):
@@ -186,6 +257,24 @@ def _build_periodic_scratch_challenger_schedule(
         if isinstance(trader_schedule_overrides, dict) and trader_schedule_overrides:
             for key, value in trader_schedule_overrides.items():
                 node[str(key)] = value
+        selection_artifact_path = str(selection_artifact_map.get(str(trader)) or "").strip()
+        if selection_artifact_path:
+            node["selection_artifact_path"] = selection_artifact_path
+        compare_baseline_run_id = str(baseline_run_map.get(str(trader)) or "").strip()
+        if compare_baseline_run_id:
+            node["compare_baseline_run_id"] = compare_baseline_run_id
+        compare_baseline_manifest_path = str(baseline_manifest_map.get(str(trader)) or "").strip()
+        if compare_baseline_manifest_path:
+            node["compare_baseline_manifest_path"] = compare_baseline_manifest_path
+        compare_baseline_artifact_id = str(baseline_artifact_map.get(str(trader)) or "").strip()
+        if compare_baseline_artifact_id:
+            node["compare_baseline_artifact_id"] = compare_baseline_artifact_id
+        compare_baseline_as_of_date = str(baseline_as_of_date_map.get(str(trader)) or "").strip()
+        if compare_baseline_as_of_date:
+            node["compare_baseline_as_of_date"] = compare_baseline_as_of_date
+        compare_baseline_source = str(baseline_source_map.get(str(trader)) or "").strip()
+        if compare_baseline_source:
+            node["compare_baseline_source"] = compare_baseline_source
     out["__schedule_meta__"] = {
         "tool": "run_rl_periodic_scratch_challenger",
         "training_release_lane": "periodic_scratch_challenger",
@@ -194,6 +283,8 @@ def _build_periodic_scratch_challenger_schedule(
         "expected_container": str(expected_container),
         "algo_overrides_trader_count": int(len([x for x in overrides_map.values() if isinstance(x, dict) and x])),
         "schedule_overrides_trader_count": int(len([x for x in schedule_map.values() if isinstance(x, dict) and x])),
+        "selection_artifact_trader_count": int(len([x for x in selection_artifact_map.values() if str(x).strip()])),
+        "compare_baseline_trader_count": int(len([x for x in baseline_run_map.values() if str(x).strip()])),
         "note": "正式 scratch challenger：从零训练后与 incumbent 比较，是否替换取决于 release gate，不单看 compare score。",
     }
     out["__periodic_scratch_challenger__"] = {
@@ -241,6 +332,17 @@ def main() -> int:
         optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
         traders=traders,
     )
+    selection_artifact_path_by_trader = _resolve_selection_artifact_path_by_trader(
+        optuna_batch_summary_path=str(args.optuna_batch_summary_path or ""),
+        traders=traders,
+    )
+    (
+        compare_baseline_run_id_by_trader,
+        compare_baseline_manifest_path_by_trader,
+        compare_baseline_artifact_id_by_trader,
+        compare_baseline_as_of_date_by_trader,
+        compare_baseline_source_by_trader,
+    ) = _resolve_compare_baseline_by_trader(traders=traders)
     derived_schedule = _build_periodic_scratch_challenger_schedule(
         base_schedule=base_schedule,
         traders=traders,
@@ -252,6 +354,12 @@ def main() -> int:
         formal_repeat_runs=(int(args.formal_repeat_runs) if int(args.formal_repeat_runs or 0) > 0 else None),
         algo_overrides_by_trader=algo_overrides_by_trader,
         schedule_overrides_by_trader=schedule_overrides_by_trader,
+        selection_artifact_path_by_trader=selection_artifact_path_by_trader,
+        compare_baseline_run_id_by_trader=compare_baseline_run_id_by_trader,
+        compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,
+        compare_baseline_artifact_id_by_trader=compare_baseline_artifact_id_by_trader,
+        compare_baseline_as_of_date_by_trader=compare_baseline_as_of_date_by_trader,
+        compare_baseline_source_by_trader=compare_baseline_source_by_trader,
         requested_max_parallel_traders=int(args.max_parallel_traders),
         expected_container=str(args.expected_container),
     )
@@ -307,10 +415,13 @@ def main() -> int:
             "optuna_source_study_tag": str(algo_overrides_source.get("optuna_source_study_tag") or ""),
             "algo_overrides_trader_count": int(len([x for x in algo_overrides_by_trader.values() if isinstance(x, dict) and x])),
             "schedule_overrides_trader_count": int(len([x for x in schedule_overrides_by_trader.values() if isinstance(x, dict) and x])),
+            "selection_artifact_trader_count": int(len([x for x in selection_artifact_path_by_trader.values() if str(x).strip()])),
+            "compare_baseline_trader_count": int(len([x for x in compare_baseline_run_id_by_trader.values() if str(x).strip()])),
         },
     }
     _write_json(report_path, report)
-    _write_json(_LAST_PATH, report)
+    if not bool(args.dry_run):
+        _write_json(_LAST_PATH, report)
     if bool(args.dry_run):
         print(json.dumps({"status": "planned", "report_path": str(report_path.as_posix())}, ensure_ascii=False, indent=2))
         return 0

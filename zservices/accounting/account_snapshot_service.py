@@ -600,17 +600,23 @@ class AccountSnapshotService:
             _write_json_atomic(self.paths.snapshot_last_path, snap)
             return None
 
-        # PaperTrading SSOT path (preferred when available): it is the canonical replayable
-        # account state in this repo's current phase. Ledger remains supported as a
-        # secondary source (manual fills + deposits/withdraws).
-        snap = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
-        if not isinstance(snap, dict):
-            snap = self._try_build_snapshot(as_of_date=str(as_of_date))
+        # Formal account SSOT priority:
+        # 1. accounting ledger / existing accounting snapshots
+        # 2. reset-day seed metadata from paper_trading_last (narrow, controlled use only)
+        snap = self._try_build_snapshot(as_of_date=str(as_of_date))
         original_snap = snap if isinstance(snap, dict) else None
         if (
             isinstance(snap, dict)
             and str(snap.get("status") or "").strip().lower() != "ok"
         ):
+            if str(snap.get("status") or "").strip().lower() == "no_data":
+                paper_fallback = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
+                if isinstance(paper_fallback, dict):
+                    paper_status = str(paper_fallback.get("status") or "").strip().lower()
+                    if paper_status == "ok":
+                        snap = paper_fallback
+                    elif "account_epoch_cold_start_seed_expired" in list(paper_fallback.get("reasons") or []):
+                        snap = paper_fallback
             carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
             if isinstance(carried, dict):
                 snap = carried
@@ -744,7 +750,10 @@ class AccountSnapshotService:
                 },
             }
 
-        # PaperTrading account state is date-specific. Missing exact day should
+        if not is_reset_seed:
+            return None
+
+        # Reset seed account state is date-specific. Missing exact day should
         # fall through to ledger SSOT or no_data, not reuse a stale portfolio row.
         picked: dict[str, Any] | None = None
         for row in portfolio_history:
@@ -873,7 +882,9 @@ class AccountSnapshotService:
             "peak_portfolio_value": 0.0,
             "day_start_portfolio_value": 0.0,
             "intraday_peak_portfolio_value": 0.0,
-            "evidence": {},
+            "evidence": {
+                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+            },
         }
 
         d = _try_parse_date(str(as_of_date))

@@ -4,6 +4,7 @@ import csv
 import json
 import os
 from collections.abc import Iterable
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -86,6 +87,22 @@ def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, 
 
 def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
+
+
+def _resolve_account_epoch_reset_day() -> date | None:
+    try:
+        raw_path = Path("runtime_data") / "accounting" / "account_epoch.json"
+        if not raw_path.exists():
+            return None
+        raw = json.loads(raw_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return None
+        reset_at = str(raw.get("reset_at") or "").strip()
+        if not reset_at:
+            return None
+        return date.fromisoformat(reset_at[:10])
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return None
 
 
 def _resolve_trade_executability_snapshot_gate_required_keys(
@@ -1593,21 +1610,6 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
             account_config = None
         if account_config is None:
             try:
-                # Ensure paper-trading SSOT is refreshed for this as_of_date BEFORE building account_config.
-                # This prevents "always 100000" sizing caused by missing account snapshot.
-                from zservices.trading.trading_plan_offline_evaluation_service import (
-                    generate_paper_trading_last_report,
-                )
-
-                _ = generate_paper_trading_last_report(
-                    plan_root="reports/trader_plans",
-                    trader_type="default",
-                    window_end=str(as_of_date),
-                    horizon=260,
-                    retention_days=90,
-                    write=True,
-                )
-
                 from zservices.accounting.account_snapshot_service import (
                     AccountSnapshotService,
                 )
@@ -1616,8 +1618,12 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 account_config = svc.try_build_account_config(as_of_date=str(as_of_date))
                 if isinstance(account_config, dict):
                     task.metadata["account_config"] = account_config
+                    task.metadata["account_config_resolution"] = {
+                        "source": "existing_account_snapshot_ssot",
+                        "as_of_date": str(as_of_date),
+                    }
                     logger.info(
-                        "[%s] 已从本地 SSOT 账户快照派生 account_config, source=%s",
+                        "[%s] 已直接复用本地 SSOT 账户快照派生 account_config, source=%s",
                         trace_id,
                         str(account_config.get("source") or ""),
                     )
@@ -1633,8 +1639,8 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
         if account_config is None:
             raise RuntimeError(
                 f"account_config_missing: as_of_date={as_of_date}; "
-                "paper_trading/account_snapshot unavailable (check runtime_data/paper_trading_last.json "
-                "and runtime_data/accounting/account_snapshot_last.json)"
+                "formal_account_snapshot unavailable (check runtime_data/accounting/account_snapshot_last.json; "
+                "paper_trading_last is fallback-only)"
             )
 
         plan_files = _collect_plan_files(
@@ -1704,6 +1710,7 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
         try:
             from pathlib import Path
 
+            from zservices.accounting.account_snapshot_service import AccountSnapshotService
             from zservices.preflight.paper_trading_feedback_service import (
                 OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
                 generate_paper_trading_feedback_report,
@@ -1726,7 +1733,15 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                 except (OSError, json.JSONDecodeError):
                     should_run = True
 
-            if should_run:
+            reset_day = _resolve_account_epoch_reset_day()
+            skip_paper_refresh_for_reset_seed = (
+                reset_day is not None
+                and str(as_of_date) == reset_day.isoformat()
+                and isinstance(account_config, dict)
+                and not bool(account_config.get("positions"))
+            )
+
+            if should_run and not skip_paper_refresh_for_reset_seed:
                 _ = generate_paper_trading_last_report(
                     plan_root="reports/trader_plans",
                     trader_type="default",
@@ -1735,6 +1750,38 @@ def execute_trader_plan_export(scheduler: object, task: DataUpdateTask, trace_id
                     retention_days=90,
                     write=True,
                 )
+            if skip_paper_refresh_for_reset_seed:
+                task.metadata["paper_trading_refresh_skipped"] = {
+                    "reason": "reset_day_clean_account_seed",
+                    "as_of_date": str(as_of_date),
+                    "account_epoch_reset_at": reset_day.isoformat(),
+                }
+            try:
+                materialized_account_config = AccountSnapshotService().try_build_account_config(
+                    as_of_date=str(as_of_date)
+                )
+                task.metadata["account_snapshot_materialization"] = {
+                    "generated": isinstance(materialized_account_config, dict),
+                    "as_of_date": str(as_of_date),
+                    "source": (
+                        str(materialized_account_config.get("source") or "")
+                        if isinstance(materialized_account_config, dict)
+                        else ""
+                    ),
+                    "output_path": "runtime_data/accounting/account_snapshot_last.json",
+                }
+            except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as snapshot_exc:  # pragma: no cover - best-effort only
+                logger.warning(
+                    "[%s] 同日账户快照固化失败（将忽略，不影响主流程）: %s",
+                    trace_id,
+                    snapshot_exc,
+                    exc_info=True,
+                )
+                task.metadata["account_snapshot_materialization"] = {
+                    "generated": False,
+                    "as_of_date": str(as_of_date),
+                    "error": str(snapshot_exc),
+                }
             # Always (re)write a small feedback summary SSOT for governance consumption.
             _ = generate_paper_trading_feedback_report(write=True)
             try:

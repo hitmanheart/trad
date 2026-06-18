@@ -715,7 +715,7 @@ def _build_prewarm_trader_symbol_inputs(
     )
     runtime_dir = Path(str(meta.get("runtime_dir") or runtime_dir_default))
     data_root = Path(str(meta.get("data_root") or default_symbol_dir))
-    data_root = resolve_symbol_daily_dir(data_root)
+    data_root = resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
     seed = int(meta.get("seed") or args_seed)
     window_days = int(meta.get("window_days") or 365)
     window_size = int(meta.get("window_size") or 30)

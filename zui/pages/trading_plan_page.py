@@ -1372,7 +1372,7 @@ class TradingPlanPage(ZBasePage):
         """展示/管理账户资金 SSOT（PaperTrading 模拟盘）。
 
         关键语义（长期方案，避免"100000 假资金"误导）：
-        - 计划生成的资金/持仓以 SSOT 为准：paper_trading_last.json -> accounting/account_snapshot_*.json
+        - 计划生成的资金/持仓以 accounting SSOT 为准：accounting/account_snapshot_*.json / seat_ledger_*.json
         - UI 不再提供"手填总资产/现金/持仓明细"的入口；只允许通过"出入金事件/初始化重置"改变 SSOT。
         """
         from zoneinfo import ZoneInfo
