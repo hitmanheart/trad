@@ -13,7 +13,14 @@ from types import ModuleType
 from typing import Any, cast
 
 import pytest
+
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_ISOLATED_OUTPUT_ROOT,
+)
+from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
+)
 
 
 def _load_module() -> ModuleType:
@@ -52,6 +59,14 @@ def _ready_spec_review(*, output_root: str) -> dict[str, Any]:
             "blocking_reasons": [],
         },
     }
+
+
+def _isolated_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _completed_manifest(*, trader_type: str) -> dict[str, Any]:
@@ -150,7 +165,7 @@ def test_run_distribution_r_track_isolated_training_writes_report_under_isolated
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = cast(Any, _load_module())
-    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = _isolated_root_under(tmp_path / "runtime_data")
     candidate_history_path = (
         tmp_path
         / "runtime_data"
@@ -243,17 +258,11 @@ def test_run_distribution_r_track_isolated_training_writes_report_under_isolated
     assert payload["results_by_trader"]["stable"]["success"] is True
     assert payload["results_by_trader"]["trend"]["success"] is True
     readout_path = (
-        tmp_path
-        / "runtime_data"
-        / "research"
-        / "distribution_r_track"
+        _research_root_under(tmp_path / "runtime_data")
         / "distribution_r_track_isolated_training_result_readout_last.json"
     )
     spec_review_path = (
-        tmp_path
-        / "runtime_data"
-        / "research"
-        / "distribution_r_track"
+        _research_root_under(tmp_path / "runtime_data")
         / "distribution_r_track_isolated_training_spec_review_last.json"
     )
     assert spec_review_path.exists()
@@ -273,7 +282,7 @@ def test_run_distribution_r_track_isolated_training_rejects_non_first_pass_trade
     monkeypatch.setattr(
         module,
         "generate_distribution_r_track_isolated_training_spec_review",
-        lambda **kwargs: _ready_spec_review(output_root="runtime_data/tmp/rl_distribution_risk_isolated_training"),
+        lambda **kwargs: _ready_spec_review(output_root=DEFAULT_ISOLATED_OUTPUT_ROOT.as_posix()),
     )
 
     exit_code = module.main(["--as-of-date", "2026-05-30", "--trader-types", "stable,opportunistic"])
@@ -289,14 +298,14 @@ def test_run_distribution_r_track_isolated_training_supports_expansion_and_repea
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = cast(Any, _load_module())
-    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = _isolated_root_under(tmp_path / "runtime_data")
     runtime_root = tmp_path / "runtime_data"
     captured_calls: list[dict[str, Any]] = []
 
     monkeypatch.setattr(
         module,
         "generate_distribution_r_track_isolated_training_spec_review",
-        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+        lambda **kwargs: _ready_spec_review(output_root=isolated_root.as_posix()),
     )
     monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
     (
@@ -385,14 +394,14 @@ def test_run_distribution_r_track_isolated_training_allows_repeat_runs_after_mul
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = cast(Any, _load_module())
-    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = _isolated_root_under(tmp_path / "runtime_data")
     runtime_root = tmp_path / "runtime_data"
     captured_calls: list[dict[str, Any]] = []
 
     monkeypatch.setattr(
         module,
         "generate_distribution_r_track_isolated_training_spec_review",
-        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+        lambda **kwargs: _ready_spec_review(output_root=isolated_root.as_posix()),
     )
     monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
     (
@@ -477,14 +486,14 @@ def test_run_distribution_r_track_isolated_training_allows_incremental_subset_af
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = cast(Any, _load_module())
-    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = _isolated_root_under(tmp_path / "runtime_data")
     runtime_root = tmp_path / "runtime_data"
     captured_calls: list[dict[str, Any]] = []
 
     monkeypatch.setattr(
         module,
         "generate_distribution_r_track_isolated_training_spec_review",
-        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+        lambda **kwargs: _ready_spec_review(output_root=isolated_root.as_posix()),
     )
     monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
     (
@@ -569,13 +578,13 @@ def test_run_distribution_r_track_isolated_training_parallel_parent_merges_child
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = cast(Any, _load_module())
-    isolated_root = tmp_path / "runtime_data" / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = _isolated_root_under(tmp_path / "runtime_data")
     runtime_root = tmp_path / "runtime_data"
 
     monkeypatch.setattr(
         module,
         "generate_distribution_r_track_isolated_training_spec_review",
-        lambda **kwargs: _ready_spec_review(output_root=str(isolated_root).replace("\\", "/")),
+        lambda **kwargs: _ready_spec_review(output_root=isolated_root.as_posix()),
     )
     monkeypatch.setattr(module, "best_effort_write_run_receipt", lambda **kwargs: None)
     (

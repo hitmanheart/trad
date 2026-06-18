@@ -586,12 +586,12 @@ class StrategySelector:
             logger.error("选择最佳策略时发生错误: %s", e)
             return {"status": "error", "error": str(e)}
 
-    def update_strategy_config(self, strategy_name: str, config: dict[str, Any]):
+    def update_strategy_config(self, strategy_name: str, config: dict[str, Any]) -> None:
         """更新策略配置"""
         self.strategy_configs[strategy_name] = config
         logger.info("策略 %s 配置已更新", strategy_name)
 
-    def update_selection_criteria(self, criteria: dict[str, float]):
+    def update_selection_criteria(self, criteria: dict[str, float]) -> None:
         """更新选择标准权重"""
         self.selection_criteria.update(criteria)
 

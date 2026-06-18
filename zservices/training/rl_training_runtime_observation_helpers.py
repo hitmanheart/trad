@@ -1,0 +1,226 @@
+"""
+文件路径：zservices/training/rl_training_runtime_observation_helpers.py
+文件名：rl_training_runtime_observation_helpers.py
+文件职责：承接 rl_training_runtime 中 SeatPortfolioEnv 的 symbol block 与 slot position context 观察构建逻辑。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+
+def build_slot_position_context_features_from_view(
+    *,
+    symbol_view: dict[str, Any],
+    total_portfolio_value: float,
+    slot_position_context_feature_count: int,
+) -> np.ndarray:
+    view = dict(symbol_view or {})
+    shares = float(view.get("shares") or 0.0)
+    if shares <= 0.0:
+        return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
+    current_price = float(view.get("current_price") or 0.0)
+    if current_price <= 0.0:
+        return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
+    sellable_shares = float(view.get("sellable_shares") or 0.0)
+    locked_shares = float(view.get("locked_shares") or 0.0)
+    pv = float(max(0.0, float(total_portfolio_value or 0.0)))
+    sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
+    locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
+    unrealized_pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+    signal = str(view.get("signal") or "hold")
+    stop_loss_progress_ratio = float(view.get("stop_loss_progress_ratio") or 0.0)
+    take_profit_progress_ratio = float(view.get("take_profit_progress_ratio") or 0.0)
+    return np.asarray(
+        [
+            float(max(0.0, min(1.0, sellable_position_ratio))),
+            float(max(0.0, min(1.0, locked_position_ratio))),
+            float(unrealized_pnl_ratio),
+            float(1.0 if str(signal) == "stop_loss" else 0.0),
+            float(1.0 if str(signal) == "take_profit" else 0.0),
+            float(stop_loss_progress_ratio),
+            float(take_profit_progress_ratio),
+        ],
+        dtype=np.float32,
+    )
+
+
+def build_slot_position_context_features(
+    *,
+    symbol: str,
+    current_step: int,
+    total_portfolio_value: float,
+    for_trade: bool,
+    positions: dict[str, float],
+    avg_costs: dict[str, float],
+    get_or_create_symbol_env_fn: Any,
+    get_step_price_fn: Any,
+    get_step_date_fn: Any,
+    get_sellable_shares_fn: Any,
+    risk_manager: Any,
+    resolve_symbol_risk_threshold_fn: Any,
+    slot_position_context_feature_count: int,
+) -> np.ndarray:
+    sym = str(symbol)
+    shares = float(positions.get(sym, 0.0) or 0.0)
+    if shares <= 0.0:
+        return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
+    env = get_or_create_symbol_env_fn(sym)
+    current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+    current_date = get_step_date_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+    if current_price <= 0.0:
+        return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
+    sellable_shares = get_sellable_shares_fn(
+        symbol=sym,
+        current_date=pd.Timestamp(current_date) if current_date is not None else None,
+    )
+    locked_shares = float(max(0.0, shares - sellable_shares))
+    pv = float(max(0.0, float(total_portfolio_value or 0.0)))
+    sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
+    locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
+    avg_cost = float(avg_costs.get(sym, 0.0) or 0.0)
+    unrealized_pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
+    signal = "hold"
+    stop_loss_progress_ratio = 0.0
+    take_profit_progress_ratio = 0.0
+    if avg_cost > 0.0:
+        signal, _ = risk_manager.check_stop_loss_take_profit(
+            asset_id=str(sym),
+            entry_price=float(avg_cost),
+            current_price=float(current_price),
+        )
+        env_risk_params = dict(getattr(env, "risk_params", {}) or {})
+        stop_loss_threshold = resolve_symbol_risk_threshold_fn(
+            symbol=str(sym),
+            env_risk_params=env_risk_params,
+            key="stop_loss_threshold",
+            default=0.06,
+        )
+        take_profit_threshold = resolve_symbol_risk_threshold_fn(
+            symbol=str(sym),
+            env_risk_params=env_risk_params,
+            key="take_profit_threshold",
+            default=0.15,
+        )
+        if stop_loss_threshold > 0.0:
+            stop_loss_progress_ratio = float(
+                max(0.0, min(2.0, max(0.0, -float(unrealized_pnl_ratio)) / float(stop_loss_threshold)))
+            )
+        if take_profit_threshold > 0.0:
+            take_profit_progress_ratio = float(
+                max(0.0, min(2.0, max(0.0, float(unrealized_pnl_ratio)) / float(take_profit_threshold)))
+            )
+    return np.asarray(
+        [
+            float(max(0.0, min(1.0, sellable_position_ratio))),
+            float(max(0.0, min(1.0, locked_position_ratio))),
+            float(unrealized_pnl_ratio),
+            float(1.0 if str(signal) == "stop_loss" else 0.0),
+            float(1.0 if str(signal) == "take_profit" else 0.0),
+            float(stop_loss_progress_ratio),
+            float(take_profit_progress_ratio),
+        ],
+        dtype=np.float32,
+    )
+
+
+def build_symbol_block(
+    *,
+    symbol: str,
+    env: Any,
+    current_step: int,
+    cash: float,
+    total_portfolio_value: float,
+    symbol_view: dict[str, Any] | None,
+    market_state_cache: dict[tuple[str, int], np.ndarray],
+    window_size: int,
+    symbol_to_df: dict[str, pd.DataFrame],
+    get_symbol_env_fundamental_values_fn: Any,
+    build_symbol_market_observation_view_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+    enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool,
+    enable_sector_raw_facts: bool,
+    enable_cyq_features: bool,
+    enable_market_env_features: bool,
+    enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool,
+    enable_market_env_raw_breadth: bool,
+    enable_stock_behavior_features: bool,
+    enable_distribution_risk_candidate_features: bool,
+    state_standardization_mode: str,
+    extract_runtime_risk_meta_from_env_fn: Any,
+    build_portfolio_observation_features_fn: Any,
+    build_slot_position_context_features_from_view_fn: Any,
+    build_slot_position_context_features_fn: Any,
+    positions: dict[str, float],
+    get_step_price_fn: Any,
+) -> np.ndarray:
+    cache_key = (str(symbol), int(max(0, current_step)))
+    market_state = market_state_cache.get(cache_key)
+    if market_state is None:
+        try:
+            row_idx = int(max(0, current_step)) + int(window_size) - 1
+            fundamental_values = get_symbol_env_fundamental_values_fn(env, row_idx)
+            market_view = build_symbol_market_observation_view_fn(
+                data=getattr(env, "data", symbol_to_df.get(str(symbol), pd.DataFrame())),
+                current_step=int(max(0, current_step)),
+                window_size=int(window_size),
+                fundamental_features=list(getattr(env, "fundamental_features", []) or []),
+                fundamental_values=fundamental_values,
+                enable_sector_features=bool(enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(enable_sector_raw_facts),
+                enable_cyq_features=bool(enable_cyq_features),
+                enable_market_env_features=bool(enable_market_env_features),
+                enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+                enable_stock_behavior_features=bool(enable_stock_behavior_features),
+                enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+                state_standardization_mode=str(state_standardization_mode),
+                precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
+            )
+            market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
+        except diagnostic_exceptions as exc:
+            raise RuntimeError(f"rl_market_observation_build_failed:{symbol}:{exc}") from exc
+        market_state_cache[cache_key] = market_state.copy()
+    view = dict(symbol_view or {})
+    close0 = (
+        float(view.get("current_price") or 0.0)
+        if view
+        else float(get_step_price_fn(env=env, current_step=int(current_step), for_trade=False))
+    )
+    shares = float(view.get("shares") or 0.0) if view else float(positions.get(str(symbol), 0.0) or 0.0)
+    runtime_risk_meta = dict(view.get("runtime_risk_meta") or {}) if view else extract_runtime_risk_meta_from_env_fn(env)
+    max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
+    portfolio_state = build_portfolio_observation_features_fn(
+        cash=float(cash),
+        shares_held=float(shares),
+        close0=float(close0),
+        max_position_size=float(max_position_size),
+        total_portfolio_value=float(total_portfolio_value),
+    )
+    slot_position_context = (
+        build_slot_position_context_features_from_view_fn(
+            symbol_view=view,
+            total_portfolio_value=float(total_portfolio_value),
+        )
+        if view
+        else build_slot_position_context_features_fn(
+            symbol=str(symbol),
+            current_step=int(current_step),
+            total_portfolio_value=float(total_portfolio_value),
+            for_trade=False,
+        )
+    )
+    return np.concatenate(
+        [
+            market_state,
+            np.asarray(portfolio_state, dtype=np.float32),
+            np.asarray(slot_position_context, dtype=np.float32),
+        ]
+    ).astype(np.float32)

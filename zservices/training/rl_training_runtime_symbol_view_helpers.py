@@ -1,0 +1,123 @@
+"""
+文件路径：zservices/training/rl_training_runtime_symbol_view_helpers.py
+文件名：rl_training_runtime_symbol_view_helpers.py
+文件职责：承接 rl_training_runtime 中 seat symbol 级 runtime view 及其基本面缓存逻辑。
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+
+class _SeatSymbolRuntimeView:
+    """Seat-native per-symbol view used by _SeatPortfolioEnv."""
+
+    def __init__(
+        self,
+        *,
+        symbol: str,
+        data: pd.DataFrame,
+        window_size: int,
+        enable_fundamental: bool,
+        fundamental_analyzer: Any | None,
+        fundamental_feature_names: list[str],
+        diagnostic_exceptions: tuple[type[BaseException], ...],
+        logger: Any,
+    ) -> None:
+        self.symbol = str(symbol)
+        self.data = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
+        self.window_size = int(window_size)
+        self.enable_fundamental = bool(enable_fundamental)
+        self.fundamental_analyzer = fundamental_analyzer
+        self.fundamental_features = (
+            list(fundamental_feature_names)
+            if self.enable_fundamental and self.fundamental_analyzer is not None
+            else []
+        )
+        self.risk_manager = None
+        self.risk_params: dict[str, Any] = {}
+        self.risk_manager_runtime_state_status = "unknown"
+        self.risk_manager_runtime_state_error = None
+        self._fundamental_cache: dict[str, tuple[np.ndarray, float]] = {}
+        self._diagnostic_exceptions = diagnostic_exceptions
+        self._logger = logger
+
+    def _get_cached_trade_date(self, row_idx: int) -> pd.Timestamp:
+        data = self.data
+        if "date" in getattr(data, "columns", []):
+            try:
+                idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
+                return pd.Timestamp(data.iloc[idx]["date"])
+            except (IndexError, TypeError, ValueError):
+                return pd.Timestamp.min
+        try:
+            idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
+            return pd.Timestamp(data.index[idx])
+        except (IndexError, TypeError, ValueError):
+            return pd.Timestamp.min
+
+    def _get_fundamental_analysis_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> dict[str, Any] | None:
+        if not self.enable_fundamental or self.fundamental_analyzer is None:
+            return None
+        try:
+            if trade_date is not None:
+                return self.fundamental_analyzer.comprehensive_analysis(
+                    self.symbol,
+                    pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
+                )
+            return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+        except self._diagnostic_exceptions as exc:
+            self._logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
+            return None
+
+    def _get_fundamental_features_for_trade_date(
+        self,
+        trade_date: Any | None = None,
+    ) -> np.ndarray:
+        if not self.enable_fundamental:
+            return np.zeros(len(self.fundamental_features), dtype=float)
+        cache_date = "latest"
+        if trade_date is not None:
+            try:
+                cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
+            except (TypeError, ValueError):
+                cache_date = "latest"
+        cache_key = f"fundamental_{self.symbol}_{cache_date}"
+        now = time.time()
+        cached = self._fundamental_cache.get(cache_key)
+        if cached is not None and now - float(cached[1]) < 300:
+            return np.asarray(cached[0], dtype=float)
+
+        analysis = self._get_fundamental_analysis_for_trade_date(trade_date)
+        if analysis and isinstance(analysis, dict):
+            raw_daily_basic = (
+                analysis.get("raw_daily_basic")
+                if isinstance(analysis.get("raw_daily_basic"), dict)
+                else {}
+            )
+            features = np.asarray(
+                [
+                    float(raw_daily_basic.get("pe") or 0.0),
+                    float(raw_daily_basic.get("pb") or 0.0),
+                    float(raw_daily_basic.get("ps") or 0.0),
+                    float(
+                        analysis.get(
+                            "comprehensive_score",
+                            analysis.get("overall_score", 0.0),
+                        )
+                        or 0.0
+                    ),
+                ],
+                dtype=float,
+            )
+        else:
+            features = np.zeros(len(self.fundamental_features), dtype=float)
+        self._fundamental_cache[cache_key] = (features, now)
+        return features

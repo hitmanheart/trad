@@ -22,6 +22,8 @@ from zservices.preflight.review_case_pack_service import (
 )
 
 SCHEMA_VERSION = "review_memory_v1"
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TEST_DIR = "test"
 _LANE_PRIORITY = {"real": 4, "paper": 3, "backfill": 2, "replay": 1}
 _RESEARCH_ONLY_LANES = {"backfill", "replay"}
 _CODE_SUMMARY = {
@@ -40,8 +42,8 @@ def _utc_now_iso() -> str:
 
 def _default_output_root() -> Path:
     if os.environ.get("PYTEST_CURRENT_TEST"):
-        return Path("runtime_data") / "test"
-    return Path("runtime_data")
+        return _RUNTIME_ROOT / _RUNTIME_TEST_DIR
+    return _RUNTIME_ROOT
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:

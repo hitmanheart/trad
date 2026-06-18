@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""
+文件路径：tools/optuna_research_runtime_helpers.py
+文件名：optuna_research_runtime_helpers.py
+文件职责：承载 Optuna research runner 的纯 IO / runtime 收口 helper，供主脚本薄壳调用。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import signal
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+
+class OptunaResearchAbort(RuntimeError):
+    """内部用：把 SIGTERM/SIGINT 转成可收口的 research-only 中止。"""
+
+
+def utc_now_iso() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def normalize_path(path: Path) -> str:
+    return str(path).replace("\\", "/")
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, payload: dict[str, Any] | list[Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def normalize_abort_reason(raw: str | None) -> str:
+    text = re.sub(r"[^a-z0-9_.-]+", "_", str(raw or "").strip().lower()).strip("._-")
+    return text
+
+
+def derive_abort_status(abort_reason: str | None) -> str:
+    normalized = normalize_abort_reason(abort_reason)
+    return f"aborted_{normalized}" if normalized else "aborted"
+
+
+def install_abort_signal_handlers(*, abort_reason: str) -> tuple[Any, Any]:
+    status = derive_abort_status(abort_reason)
+
+    def _handler(signum: int, _frame: object) -> None:
+        signame = signal.Signals(signum).name if signum in signal.Signals._value2member_map_ else str(signum)
+        raise OptunaResearchAbort(f"{status}:{signame}")
+
+    prev_term = signal.getsignal(signal.SIGTERM)
+    prev_int = signal.getsignal(signal.SIGINT)
+    signal.signal(signal.SIGTERM, _handler)
+    signal.signal(signal.SIGINT, _handler)
+    return prev_term, prev_int
+
+
+def restore_abort_signal_handlers(previous: tuple[Any, Any]) -> None:
+    prev_term, prev_int = previous
+    signal.signal(signal.SIGTERM, prev_term)
+    signal.signal(signal.SIGINT, prev_int)
+
+
+def mark_running_trials_pruned(*, storage_path: Path, completed_at_utc: str) -> None:
+    if not storage_path.exists():
+        return
+    conn = sqlite3.connect(str(storage_path))
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "update trials set state='PRUNED', datetime_complete=? where state='RUNNING'",
+            (completed_at_utc,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def mark_latest_runtime_artifacts_aborted(
+    *,
+    experiment_root: Path,
+    abort_status: str,
+    abort_reason: str,
+    stopped_at_utc: str,
+) -> None:
+    progress_files = sorted(experiment_root.glob("trial_runtime/trial_*/tmp/rl_training_progress/*.json"))
+    if progress_files:
+        latest_progress = max(progress_files, key=lambda path: path.stat().st_mtime)
+        payload = read_json(latest_progress)
+        if isinstance(payload, dict):
+            payload["status"] = abort_status
+            payload["stop_reason"] = abort_reason
+            payload["stopped_at_utc"] = stopped_at_utc
+            write_json(latest_progress, payload)
+    manifest_files = sorted(experiment_root.glob("trial_runtime/trial_*/training_runs/*/manifest.json"))
+    if manifest_files:
+        latest_manifest = max(manifest_files, key=lambda path: path.stat().st_mtime)
+        payload = read_json(latest_manifest)
+        if isinstance(payload, dict) and str(payload.get("status") or "").strip().lower() == "running":
+            payload["status"] = abort_status
+            payload["finished_at_utc"] = stopped_at_utc
+            payload["stop_reason"] = abort_reason
+            write_json(latest_manifest, payload)
+
+
+def copy_base_candidate_file(*, base_runtime_root: Path, trial_runtime_root: Path) -> str | None:
+    source = base_runtime_root / "candidate_symbols_by_trader.json"
+    if not source.exists():
+        return None
+    dest = trial_runtime_root / "candidate_symbols_by_trader.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+    return normalize_path(dest)
+
+
+def copy_explicit_candidate_file(*, candidate_file: Path, trial_runtime_root: Path) -> str:
+    dest = trial_runtime_root / "candidate_symbols_by_trader.json"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(candidate_file, dest)
+    return normalize_path(dest)
+
+
+def write_candidate_symbols_file(
+    *,
+    trial_runtime_root: Path,
+    trader_type: str,
+    symbols: list[str],
+) -> str:
+    dest = trial_runtime_root / "candidate_symbols_by_trader.json"
+    payload = {
+        "candidate_symbols_by_trader": {
+            str(trader_type): list(symbols),
+        }
+    }
+    write_json(dest, payload)
+    return normalize_path(dest)
+
+
+def seed_trial_runtime_registry_files(*, base_runtime_root: Path, trial_runtime_root: Path) -> dict[str, str]:
+    copied: dict[str, str] = {}
+    for filename in ("trader_rl_incumbent_registry.json", "trader_rl_bootstrap_incumbent_registry.json"):
+        source = base_runtime_root / filename
+        if not source.exists():
+            continue
+        dest = trial_runtime_root / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        copied[str(filename)] = normalize_path(dest)
+    return copied
+
+
+def build_trial_runtime_root(experiment_root: Path, trial_number: int) -> Path:
+    return experiment_root / "trial_runtime" / f"trial_{int(trial_number):03d}"
+
+
+def parse_extra_metadata(path_str: str) -> dict[str, Any]:
+    raw = str(path_str or "").strip()
+    if not raw:
+        return {}
+    payload = read_json(Path(raw))
+    if not isinstance(payload, dict):
+        raise ValueError("extra_metadata_json_must_be_object")
+    return payload
+
+
+def load_optuna_config(config_path: Path) -> dict[str, Any]:
+    payload = read_json(config_path)
+    if not isinstance(payload, dict):
+        raise ValueError("hpo_config_must_be_json_object")
+    return payload
+
+
+def load_trader_schedule_defaults(*, training_schedule_path: Path, trader_type: str) -> dict[str, Any]:
+    try:
+        payload = read_json(training_schedule_path)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return {}
+    trader_key = str(trader_type or "").strip()
+    node = payload.get(trader_key) if isinstance(payload, dict) else None
+    if not isinstance(node, dict):
+        return {}
+    return dict(node)
+
+
+def normalize_study_tag(raw: str | None) -> str:
+    text = str(raw or "").strip().lower()
+    if not text:
+        return ""
+    return re.sub(r"[^a-z0-9_.-]+", "_", text).strip("._")
+
+
+def normalize_allowed_keys(default_allowed_keys: tuple[str, ...], raw: str | None) -> list[str]:
+    if not str(raw or "").strip():
+        return list(default_allowed_keys)
+    out: list[str] = []
+    for token in str(raw or "").split(","):
+        key = str(token or "").strip()
+        if key and key not in out:
+            out.append(key)
+    return out
+
+
+def resolve_param_target(
+    config_payload: dict[str, Any],
+    section: str,
+    param_target_algo_overrides: str = "",
+    supported_param_targets: set[str] | None = None,
+) -> str:
+    supported_param_targets = supported_param_targets or {"algo_overrides", "schedule_overrides"}
+    section_targets = config_payload.get("section_targets") if isinstance(config_payload.get("section_targets"), dict) else {}
+    raw_target = str(section_targets.get(section) or param_target_algo_overrides).strip().lower()
+    if raw_target not in supported_param_targets:
+        raise ValueError(f"unsupported_param_target:{section}:{raw_target}")
+    return raw_target
+
+
+def resolve_allowed_keys_for_section(
+    config_payload: dict[str, Any],
+    section: str,
+    allowed_keys: list[str],
+    param_target: str = "",
+    param_target_schedule_overrides: str = "schedule_overrides",
+    default_allowed_keys: tuple[str, ...] = (),
+    schedule_override_allowed_keys: tuple[str, ...] = (),
+) -> list[str]:
+    if str(param_target) != param_target_schedule_overrides:
+        return list(allowed_keys)
+    if list(allowed_keys) != list(default_allowed_keys):
+        return list(allowed_keys)
+    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
+    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    out: list[str] = []
+    for key in section_payload.keys():
+        key_str = str(key)
+        if key_str in schedule_override_allowed_keys and key_str not in out:
+            out.append(key_str)
+    return out or list(allowed_keys)
+
+
+def resolve_param_specs(
+    config_payload: dict[str, Any],
+    section: str,
+    allowed_keys: list[str],
+    param_target: str = "",
+    param_target_schedule_overrides: str = "schedule_overrides",
+    schedule_override_allowed_keys: tuple[str, ...] = (),
+) -> dict[str, dict[str, Any]]:
+    param_space = config_payload.get("param_space") if isinstance(config_payload.get("param_space"), dict) else {}
+    section_payload = param_space.get(section) if isinstance(param_space.get(section), dict) else {}
+    if not section_payload:
+        raise ValueError(f"missing_param_space_section:{section}")
+    if str(param_target) == param_target_schedule_overrides and schedule_override_allowed_keys:
+        invalid_schedule_keys = [key for key in allowed_keys if key not in schedule_override_allowed_keys]
+        if invalid_schedule_keys:
+            raise ValueError(f"unsupported_schedule_override_keys:{','.join(invalid_schedule_keys)}")
+    specs: dict[str, dict[str, Any]] = {}
+    missing: list[str] = []
+    for key in allowed_keys:
+        node = section_payload.get(key)
+        if not isinstance(node, dict):
+            missing.append(key)
+            continue
+        specs[str(key)] = dict(node)
+    if missing:
+        raise ValueError(f"missing_allowed_param_specs:{','.join(missing)}")
+    return specs
+
+
+def suggest_value(trial: object, name: str, spec: dict[str, Any]) -> object:
+    kind = str(spec.get("type") or "").strip().lower()
+    if kind == "int":
+        low = int(spec["low"])
+        high = int(spec["high"])
+        step = int(spec.get("step") or 1)
+        return int(trial.suggest_int(name, low, high, step=step))  # type: ignore[attr-defined]
+    if kind == "float":
+        low = float(spec["low"])
+        high = float(spec["high"])
+        log = bool(spec.get("log", False))
+        step = spec.get("step")
+        if step is None:
+            return float(trial.suggest_float(name, low, high, log=log))  # type: ignore[attr-defined]
+        return float(trial.suggest_float(name, low, high, step=float(step), log=log))  # type: ignore[attr-defined]
+    if kind == "categorical":
+        values = list(spec.get("values") or [])
+        if not values:
+            raise ValueError(f"categorical_values_required:{name}")
+        return trial.suggest_categorical(name, values)  # type: ignore[attr-defined]
+    raise ValueError(f"unsupported_param_type:{name}:{kind}")
+
+
+def normalize_schedule_override_sampled_params(sampled_params: dict[str, Any]) -> dict[str, Any]:
+    out = dict(sampled_params)
+    raw_buckets = out.get("seat_target_position_buckets")
+    if isinstance(raw_buckets, str):
+        try:
+            parsed = json.loads(raw_buckets)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, list):
+            bucket_values: list[float] = []
+            for item in parsed:
+                try:
+                    bucket_values.append(float(item))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            if bucket_values:
+                out["seat_target_position_buckets"] = bucket_values
+    return out

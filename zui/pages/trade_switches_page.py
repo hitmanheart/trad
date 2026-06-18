@@ -168,7 +168,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
 
 def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
     """Load latest reports/trader_plans/<day>/formal team plan (facts-only)."""
-    from zservices.trading.trading_plan_generation_shared import _resolve_existing_formal_team_plan_path
+    from zservices.trading.trading_plan_generation_shared import resolve_existing_formal_team_plan_path
 
     root = Path("reports") / "trader_plans"
     if not root.exists():
@@ -177,7 +177,7 @@ def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None, dict
     if not days:
         return None, None, None
     latest = days[-1]
-    plan_path = _resolve_existing_formal_team_plan_path(latest, include_baseline=True)
+    plan_path = resolve_existing_formal_team_plan_path(latest, include_baseline=True)
     payload = _try_read_json_dict(plan_path) if plan_path is not None else None
     plan_status = _build_formal_plan_status_for_as_of_date(
         plan_root=root,

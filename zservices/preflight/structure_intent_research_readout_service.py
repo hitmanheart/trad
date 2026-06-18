@@ -11,9 +11,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-DEFAULT_INPUT_ROOT = Path("runtime_data")
-DEFAULT_OUTPUT_ROOT = Path("runtime_data")
+from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
+
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TMP_DIR = "tmp"
+DEFAULT_INPUT_ROOT = _RUNTIME_ROOT
+DEFAULT_OUTPUT_ROOT = _RUNTIME_ROOT
 DEFAULT_HISTORY_KEEP = 10
+OUT_LAST_RELATIVE_PATH = Path(_RUNTIME_TMP_DIR) / "structure_intent_research_readout_last.json"
+OUT_HISTORY_DIR_RELATIVE_PATH = Path(_RUNTIME_TMP_DIR) / "structure_intent_research_readout_history"
 
 READOUT_LABELS = {
     "pullback_confirmed": "高质量回踩候选",
@@ -145,14 +152,17 @@ def generate_structure_intent_research_readout(
     *,
     input_root: Path = DEFAULT_INPUT_ROOT,
     output_root: Path = DEFAULT_OUTPUT_ROOT,
-    write: bool = True,
+    write: bool = False,
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
-    structure_path = input_root / "tmp" / "structure_intent_report_last.json"
-    style_fit_path = input_root / "tmp" / "style_fit_shadow_report_last.json"
-    structure = _try_read_json(structure_path)
+    structure_live_latest = load_structure_intent_live_latest(input_root=input_root)
+    style_fit_path = input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH
     style_fit = _try_read_json(style_fit_path)
-    score_rows = _score_rows_from_structure(structure)
+    score_rows = {
+        str(key): dict(value)
+        for key, value in dict(structure_live_latest.get("score_rows") or {}).items()
+        if isinstance(value, dict)
+    }
     current_readout = _current_candidate_readout(style_fit)
     recommendation = _score_recommendation(score_rows)
     payload = {
@@ -162,7 +172,7 @@ def generate_structure_intent_research_readout(
         "research_only": True,
         "formal_use_allowed": False,
         "inputs": {
-            "structure_intent_report_last": structure_path.as_posix(),
+            "structure_intent_report_last": str(structure_live_latest.get("source_path") or ""),
             "style_fit_shadow_report_last": style_fit_path.as_posix(),
         },
         "score_rows": score_rows,
@@ -170,8 +180,8 @@ def generate_structure_intent_research_readout(
         "deeper_candidate_recommendation": recommendation,
     }
     if write:
-        out_last = output_root / "tmp" / "structure_intent_research_readout_last.json"
-        history_dir = output_root / "tmp" / "structure_intent_research_readout_history"
+        out_last = output_root / OUT_LAST_RELATIVE_PATH
+        history_dir = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
         _safe_write_json(out_last, payload)
         history_name = f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}_structure_intent_research_readout.json"
         _safe_write_json(history_dir / history_name, payload)
@@ -187,5 +197,7 @@ __all__ = [
     "DEFAULT_HISTORY_KEEP",
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
+    "OUT_HISTORY_DIR_RELATIVE_PATH",
+    "OUT_LAST_RELATIVE_PATH",
     "generate_structure_intent_research_readout",
 ]

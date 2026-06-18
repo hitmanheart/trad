@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from zservices.preflight.structure_intent_phase1a_probe_service import (
+    DEFAULT_OUTPUT_ROOT,
     _acceptance_read,
     _build_window_report,
     _score_acceptance_read,
@@ -105,6 +106,7 @@ def test_structure_intent_stock_daily_symbol_scope_expands_beyond_snapshot_candi
         stock_behavior_root=tmp_path / "stock_behavior",
         daily_days=daily_days,
         horizons=[5],
+        symbol_scope="snapshot_candidates",
     )
     expanded_window = _build_window_report(
         snapshot_path=snapshot_path,
@@ -458,3 +460,103 @@ def test_generate_structure_intent_window_uses_stock_behavior_dataframe_as_ready
     assert report["quality_status"] == "ready"
     assert report["missing_required_features"] == []
     assert report["row_degraded_count_preview"] == 0
+
+
+def test_generate_structure_intent_defaults_to_fullscope_output_and_symbol_scope(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dummy_snapshot = tmp_path / "dummy_snapshot.json"
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",
+        lambda **kwargs: [dummy_snapshot],
+    )
+    captured: dict[str, Any] = {}
+
+    def _fake_build_window_report(**kwargs: Any) -> dict[str, Any]:
+        captured["symbol_scope"] = kwargs.get("symbol_scope")
+        return {
+            "status": "ready",
+            "trade_date": "2026-05-12",
+            "candidate_symbol_count": 1,
+            "trader_hit_symbol_count": 1,
+            "rows_built": 1,
+            "core_rows_built": 1,
+            "coverage_ratio": 1.0,
+            "missing_required_features": [],
+            "score_bucket_stats_core": {},
+            "forward_stats_core": {},
+            "sample_rows_preview": [],
+        }
+
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._build_window_report",
+        _fake_build_window_report,
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._available_stock_daily_days",
+        lambda root: ["20260512"],
+    )
+    monkeypatch.chdir(tmp_path)
+
+    report = generate_structure_intent_phase1a_probe_report(
+        snapshot_root=tmp_path / "snapshots",
+        stock_daily_root=tmp_path / "stock_daily",
+        stock_behavior_root=tmp_path / "stock_behavior",
+        mode="phase1b_scores",
+        write=True,
+    )
+
+    assert captured["symbol_scope"] == "stock_daily_symbols"
+    assert report["inputs"]["symbol_scope"] == "stock_daily_symbols"
+    assert Path(report["artifacts"]["report_last"]) == DEFAULT_OUTPUT_ROOT / "structure_intent_report_last.json"
+
+
+def test_generate_structure_intent_write_blocks_legacy_snapshot_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",
+        lambda **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._available_stock_daily_days",
+        lambda root: [],
+    )
+
+    with pytest.raises(ValueError, match="legacy_structure_intent_write_retired"):
+        generate_structure_intent_phase1a_probe_report(
+            snapshot_root=tmp_path / "snapshots",
+            stock_daily_root=tmp_path / "stock_daily",
+            stock_behavior_root=tmp_path / "stock_behavior",
+            mode="phase1b_scores",
+            symbol_scope="snapshot_candidates",
+            output_root=tmp_path / "runtime_tmp",
+            write=True,
+        )
+
+
+def test_generate_structure_intent_write_blocks_legacy_runtime_tmp_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",
+        lambda **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.structure_intent_phase1a_probe_service._available_stock_daily_days",
+        lambda root: [],
+    )
+
+    with pytest.raises(ValueError, match="legacy_structure_intent_output_root_retired"):
+        generate_structure_intent_phase1a_probe_report(
+            snapshot_root=tmp_path / "snapshots",
+            stock_daily_root=tmp_path / "stock_daily",
+            stock_behavior_root=tmp_path / "stock_behavior",
+            mode="phase1b_scores",
+            symbol_scope="stock_daily_symbols",
+            output_root="runtime_data/tmp",
+            write=True,
+        )

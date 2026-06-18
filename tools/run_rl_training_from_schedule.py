@@ -22,18 +22,71 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 import uuid
 from collections.abc import Callable
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
 from config.path_manager import get_path_manager
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from tools import rl_training_schedule_batch_helpers as _rl_training_schedule_batch_helpers
 from tools.rl_formal_batch_runner import ResidualTrainingProcessesError, run_trader_batches
+from tools.rl_training_schedule_audit_helpers import (
+    _build_active_task_payload_from_parallel_event,
+    _build_compare_score_weight_audit,
+    _build_index_daily_preflight,
+    _build_selection_reuse_summary_line,
+    _build_stock_selection_quality_quickcheck,
+    _build_style_divergence_report,
+    _build_training_preflight_bundle,
+    _build_training_preflight_summary,
+    _build_training_schedule_profile_audit,
+    _collect_local_index_daily_coverage,
+    _collect_market_env_cache_targets,
+    _latest_snapshot_trade_date_ymd_from_receipts as _latest_snapshot_trade_date_ymd_from_receipts_audit,
+    _normalized_trader_list,
+    _parse_reuse_selection_mapping as _parse_reuse_selection_mapping_audit,
+    _parse_run_id_mapping as _parse_run_id_mapping_audit,
+    _resolve_regression_baseline_path,
+    _schedule_requires_explicit_allow as _schedule_requires_explicit_allow_audit,
+    _split_csv as _split_csv_audit,
+    _ymd_to_iso as _ymd_to_iso_audit,
+)
+from tools.rl_training_schedule_batch_helpers import (
+    _attach_style_divergence_result_paths,
+    _build_already_running_payload,
+    _build_batch_started_active_event_detail,
+    _build_batch_status_payload,
+    _build_parallel_execution_record,
+    _build_planned_repeat_view,
+    _build_regression_console_lines,
+    _build_regression_finish_receipt_payload,
+    _build_regression_mode_artifacts,
+    _build_regression_start_receipt_payload,
+    _build_regression_success_payload,
+    _build_repeat_result_entry,
+    _build_residual_training_execution_record,
+    _build_selected_schedule_validation_payload,
+    _extract_regression_metrics_from_result,
+    _extract_regression_summary_by_trader,
+    _finalize_failed_parallel_child_batch,
+    _finalize_successful_training_batch,
+    _fmt_pct,
+    _fmt_ratio,
+    _load_regression_baseline_summary,
+    _mark_batch_terminal,
+    _merge_parallel_child_batch_results,
+    _persist_style_divergence_report,
+    _print_json_payload,
+    _publish_active_training_task_update,
+    _start_training_batch_runtime,
+    _write_batch_results,
+    _write_finish_receipt_for_batch,
+    _write_style_divergence_manifest_metadata,
+)
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.market_env.daily_facts_runtime import ensure_active_market_env_daily_facts_ready
@@ -407,78 +460,37 @@ def _safe_float(v: object) -> float | None:
 from tools import rl_training_schedule_audit_helpers as _rl_training_schedule_audit_helpers
 
 _rl_training_schedule_audit_helpers.configure_main_module(sys.modules[__name__])
-globals().update({name: getattr(_rl_training_schedule_audit_helpers, name) for name in _rl_training_schedule_audit_helpers.__all__})
-
-
-def _extract_regression_metrics_from_result(res: dict[str, Any]) -> dict[str, Any]:
-    """Extract a small, stable set of key metrics for reward regression (facts-only)."""
-    out: dict[str, Any] = {
-        "run_id": res.get("run_id"),
-        "manifest_path": res.get("manifest_path"),
-        "evidence_gate_passed": None,
-        "profitability_mean": None,
-        "profitability_after_fee_estimate": {"net0": None, "net5": None},
-        "buy_rate": None,
-        "sell_rate": None,
-        "executed_buy": None,
-        "executed_sell": None,
-        "executed_total": None,
-    }
-    try:
-        eg = res.get("evidence_gate") if isinstance(res.get("evidence_gate"), dict) else {}
-        out["evidence_gate_passed"] = eg.get("passed") if isinstance(eg.get("passed"), bool) else None
-    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-        pass
-
-    m = res.get("metrics") if isinstance(res.get("metrics"), dict) else {}
-    evalm = m.get("eval") if isinstance(m.get("eval"), dict) else {}
-
-    out["profitability_mean"] = _safe_float(evalm.get("profitability_mean"))
-    try:
-        pae = evalm.get("profitability_after_fee_estimate") if isinstance(evalm.get("profitability_after_fee_estimate"), dict) else {}
-        out["profitability_after_fee_estimate"] = {
-            "net0": _safe_float(pae.get("rate_only_min0")),
-            "net5": _safe_float(pae.get("realistic_with_min_commission")),
-        }
-    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-        pass
-
-    ad = evalm.get("action_diagnostics") if isinstance(evalm.get("action_diagnostics"), dict) else {}
-    ar = ad.get("action_rates") if isinstance(ad.get("action_rates"), dict) else {}
-    out["buy_rate"] = _safe_float(ar.get("buy"))
-    out["sell_rate"] = _safe_float(ar.get("sell"))
-
-    te = ad.get("trade_execution") if isinstance(ad.get("trade_execution"), dict) else {}
-    buy = te.get("buy") if isinstance(te.get("buy"), dict) else {}
-    sell = te.get("sell") if isinstance(te.get("sell"), dict) else {}
-    try:
-        eb = int(buy.get("executed") or 0)
-        es = int(sell.get("executed") or 0)
-        out["executed_buy"] = eb
-        out["executed_sell"] = es
-        out["executed_total"] = int(eb + es)
-    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-        pass
-
-    return out
-
-
-def _fmt_pct(v: float | None, *, digits: int = 2) -> str:
-    if v is None:
-        return "-"
-    try:
-        return f"{(float(v) * 100.0):+.{digits}f}%"
-    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-        return "-"
-
-
-def _fmt_ratio(v: float | None, *, digits: int = 2) -> str:
-    if v is None:
-        return "-"
-    try:
-        return f"{(float(v) * 100.0):.{digits}f}%"
-    except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-        return "-"
+_apply_style_divergence_manifest_metadata = _rl_training_schedule_audit_helpers._apply_style_divergence_manifest_metadata
+_build_behavior_profile_from_style_metrics = _rl_training_schedule_audit_helpers._build_behavior_profile_from_style_metrics
+_build_behavior_profile_summary_line = _rl_training_schedule_audit_helpers._build_behavior_profile_summary_line
+_apply_plan_input_consistency_refresh_outcome = (
+    _rl_training_schedule_audit_helpers._apply_plan_input_consistency_refresh_outcome
+)
+_build_backfill_refresh_diag = _rl_training_schedule_audit_helpers._build_backfill_refresh_diag
+_build_prewarm_symbol_plan = _rl_training_schedule_audit_helpers._build_prewarm_symbol_plan
+_build_prewarm_trader_symbol_inputs = _rl_training_schedule_audit_helpers._build_prewarm_trader_symbol_inputs
+_build_prewarm_trader_result = _rl_training_schedule_audit_helpers._build_prewarm_trader_result
+_build_plan_input_consistency_diag_base = _rl_training_schedule_audit_helpers._build_plan_input_consistency_diag_base
+_build_plan_input_consistency_missing_window_payload = (
+    _rl_training_schedule_audit_helpers._build_plan_input_consistency_missing_window_payload
+)
+_build_reward_candidate_pack_summary = _rl_training_schedule_audit_helpers._build_reward_candidate_pack_summary
+_count_loaded_vs_missing_symbols = _rl_training_schedule_audit_helpers._count_loaded_vs_missing_symbols
+_dedupe_keep_order = _rl_training_schedule_audit_helpers._dedupe_keep_order
+_ensure_latest_trading_plan_input_consistency = (
+    _rl_training_schedule_audit_helpers._ensure_latest_trading_plan_input_consistency
+)
+_load_plan_inputs_for_refresh = _rl_training_schedule_audit_helpers._load_plan_inputs_for_refresh
+_normalize_refresh_trader_order = _rl_training_schedule_audit_helpers._normalize_refresh_trader_order
+_refresh_training_plan_inputs_for_window_end = (
+    _rl_training_schedule_audit_helpers._refresh_training_plan_inputs_for_window_end
+)
+_role_contract_fields_for_trader = _rl_training_schedule_audit_helpers._role_contract_fields_for_trader
+_sample_symbols_for_prewarm = _rl_training_schedule_audit_helpers._sample_symbols_for_prewarm
+_training_plan_path_for = _rl_training_schedule_audit_helpers._training_plan_path_for
+_trigger_training_post_eval_cloud_review_for_batch = (
+    _rl_training_schedule_audit_helpers._trigger_training_post_eval_cloud_review_for_batch
+)
 
 
 def _diff_num(a: float | None, b: float | None) -> float | None:
@@ -488,138 +500,6 @@ def _diff_num(a: float | None, b: float | None) -> float | None:
         return float(a) - float(b)
     except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
         return None
-
-
-def _build_planned_repeat_view(repeat_plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for item in repeat_plan:
-        if not isinstance(item, dict):
-            continue
-        out.append(
-            {
-                "repeat_index": int(item.get("repeat_index") or 0),
-                "repeat_total": int(item.get("repeat_total") or 0),
-                "seed": int(item.get("seed") or 0),
-                "repeat_seed_offset": int(item.get("repeat_seed_offset") or 0),
-                "repeat_seed_stride": int(item.get("repeat_seed_stride") or 0),
-                "repeat_selection_mode": str(item.get("repeat_selection_mode") or ""),
-                "repeat_group_id": str(item.get("repeat_group_id") or ""),
-                "schedule_execution_context": str(item.get("schedule_execution_context") or ""),
-            }
-        )
-    return out
-
-
-def _parse_batch_stdout(stdout: str) -> dict[str, Any]:
-    raw = str(stdout or "").strip()
-    if not raw:
-        raise ValueError("empty_child_stdout")
-    try:
-        obj = json.loads(raw)
-        if isinstance(obj, dict):
-            return obj
-    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
-        pass
-
-    decoder = json.JSONDecoder()
-    candidates: list[dict[str, Any]] = []
-    index = 0
-    while index < len(raw):
-        ch = raw[index]
-        if ch != "{":
-            index += 1
-            continue
-        try:
-            parsed, end = decoder.raw_decode(raw[index:])
-        except json.JSONDecodeError:
-            index += 1
-            continue
-        if isinstance(parsed, dict):
-            candidates.append(dict(parsed))
-        index += max(int(end), 1)
-
-    if not candidates:
-        raise ValueError("child_stdout_json_not_found")
-
-    preferred_keys = ("result_path", "batch_id", "results_by_trader_type", "status")
-    for item in reversed(candidates):
-        if any(key in item for key in preferred_keys):
-            return item
-    return candidates[-1]
-
-
-def _extract_child_batch_payload(child_node: dict[str, Any]) -> tuple[dict[str, Any], Path | None]:
-    stdout_json = _parse_batch_stdout(str(child_node.get("stdout") or ""))
-    batch_result_path_raw = str(stdout_json.get("result_path") or "").strip()
-    batch_result_path = Path(batch_result_path_raw) if batch_result_path_raw else None
-    batch_obj = _read_json(batch_result_path) if isinstance(batch_result_path, Path) and batch_result_path.exists() else dict(stdout_json)
-    return batch_obj, batch_result_path
-
-
-def _build_child_batch_execution_record(
-    *,
-    trader_type: str,
-    child_node: dict[str, Any],
-) -> dict[str, Any]:
-    child_record: dict[str, Any] = {
-        "trader": str(trader_type),
-        "returncode": int(child_node.get("returncode") or 0),
-        "wall_seconds": float(child_node.get("wall_seconds") or 0.0),
-        "command": list(child_node.get("command") or []),
-    }
-    if int(child_record["returncode"]) != 0:
-        child_record["stderr"] = str(child_node.get("stderr") or "").strip()
-    return child_record
-
-
-def _merge_parallel_child_batch_results(
-    *,
-    traders: list[str],
-    execution: dict[str, Any],
-    results: dict[str, Any],
-    write_results: Callable[[], None],
-) -> dict[str, dict[str, Any]]:
-    failed_children: dict[str, dict[str, Any]] = {}
-    results_by_trader = results.get("results_by_trader_type")
-    results_by_trader = results_by_trader if isinstance(results_by_trader, dict) else {}
-    execution_results_by_trader = execution.get("results_by_trader") or {}
-    execution_results_by_trader = execution_results_by_trader if isinstance(execution_results_by_trader, dict) else {}
-    execution_node = results.get("execution") if isinstance(results.get("execution"), dict) else {}
-    child_batches = execution_node.get("child_batches") if isinstance(execution_node.get("child_batches"), list) else []
-    execution_node["child_batches"] = child_batches
-    results["execution"] = execution_node
-
-    for tt in traders:
-        child_node = execution_results_by_trader.get(str(tt)) or {}
-        child_node = child_node if isinstance(child_node, dict) else {}
-        child_record = _build_child_batch_execution_record(
-            trader_type=str(tt),
-            child_node=child_node,
-        )
-        if int(child_record["returncode"]) != 0:
-            failed_children[str(tt)] = dict(child_node)
-        try:
-            batch_obj, batch_result_path = _extract_child_batch_payload(child_node)
-            batch_nodes = (
-                batch_obj.get("results_by_trader_type")
-                if isinstance(batch_obj.get("results_by_trader_type"), dict)
-                else {}
-            )
-            child_record["child_batch_id"] = str(batch_obj.get("batch_id") or "")
-            child_record["child_result_path"] = (
-                str(batch_result_path.as_posix()) if isinstance(batch_result_path, Path) else ""
-            )
-            results_by_trader[str(tt)] = (
-                batch_nodes.get(str(tt))
-                if isinstance(batch_nodes.get(str(tt)), dict)
-                else results_by_trader.get(str(tt), {})
-            )
-        except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS as exc:
-            child_record["extract_error"] = str(exc)
-        child_batches.append(child_record)
-        write_results()
-    results["results_by_trader_type"] = results_by_trader
-    return failed_children
 
 
 def _build_trader_plan_context(
@@ -791,414 +671,20 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-from tools import rl_training_schedule_batch_helpers as _rl_training_schedule_batch_helpers
-
+_latest_snapshot_trade_date_ymd_from_receipts = _latest_snapshot_trade_date_ymd_from_receipts_audit
+_parse_reuse_selection_mapping = _parse_reuse_selection_mapping_audit
+_parse_run_id_mapping = _parse_run_id_mapping_audit
+_schedule_requires_explicit_allow = _schedule_requires_explicit_allow_audit
+_split_csv = _split_csv_audit
+_ymd_to_iso = _ymd_to_iso_audit
 _rl_training_schedule_batch_helpers.configure_main_module(sys.modules[__name__])
-globals().update({name: getattr(_rl_training_schedule_batch_helpers, name) for name in _rl_training_schedule_batch_helpers.__all__})
-
-
-def _collect_local_index_daily_coverage(*, dataset_dir: Path) -> dict[str, Any]:
-    pat = re.compile(r"^(\d{8})_index_daily\.csv$")
-    dates: list[str] = []
-    if dataset_dir.exists():
-        for item in dataset_dir.glob("*.csv"):
-            m = pat.match(item.name)
-            if m:
-                dates.append(m.group(1))
-    dates = sorted(set(dates))
-    latest = dates[-1] if dates else ""
-    oldest = dates[0] if dates else ""
-    return {
-        "dataset_dir": str(dataset_dir.as_posix()),
-        "exists": bool(dataset_dir.exists()),
-        "snapshot_file_count": int(len(dates)),
-        "oldest_trade_date": oldest,
-        "latest_trade_date": latest,
-    }
-
-
-def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -> dict[str, Any]:
-    latest = str(coverage.get("latest_trade_date") or "").strip()
-    gap_days: int | None = None
-    if latest and str(as_of_date or "").strip():
-        try:
-            latest_dt = datetime.strptime(latest, "%Y%m%d").date()
-            target_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
-            gap_days = int((target_dt - latest_dt).days)
-        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-            gap_days = None
-    ready = bool(latest)
-    if gap_days is not None:
-        ready = ready and gap_days <= 7
-    return {
-        "status": "ready" if ready else "attention",
-        "local_index_daily": dict(coverage),
-        "requested_as_of_date": str(as_of_date or ""),
-        "calendar_gap_days_vs_as_of_date": gap_days,
-        "note": "facts-only：训练前先看本地 index_daily 是否足够新，减少拿旧指数数据白跑长训。",
-    }
-
-
-def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list[str]) -> dict[str, Any]:
-    index_symbols: list[str] = []
-    lookback_days = 120
-    for trader in list(traders or []):
-        node = schedule.get(str(trader)) if isinstance(schedule.get(str(trader)), dict) else {}
-        index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
-        if index_symbol not in index_symbols:
-            index_symbols.append(index_symbol)
-        try:
-            lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
-        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
-            lookback_days = max(int(lookback_days), 120)
-    return {
-        "index_symbols": list(index_symbols or ["000001.SH"]),
-        "lookback_days": int(max(20, lookback_days)),
-    }
-
-
-def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, Any]:
-    raw = preflight if isinstance(preflight, dict) else {}
-    index_daily = raw.get("index_daily") if isinstance(raw.get("index_daily"), dict) else {}
-    market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
-    targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
-    ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
-    market_env_status = str(market_env.get("status") or "").strip()
-    market_env_ready = bool(market_env.get("ready"))
-    if "ready" not in market_env:
-        market_env_ready = bool(market_env.get("success")) or market_env_status == "ready"
-    market_env_effective_source = str(
-        market_env.get("effective_source") or market_env.get("source") or ""
-    ).strip()
-    return {
-        "index_daily_status": str(index_daily.get("status") or ""),
-        "index_daily_gap_days": index_daily.get("calendar_gap_days_vs_as_of_date"),
-        "market_env_ready": bool(market_env_ready),
-        "market_env_status": market_env_status,
-        "market_env_effective_source": market_env_effective_source,
-        "market_env_index_symbols": list(targets.get("index_symbols") or []),
-        "market_env_lookback_days": int(targets.get("lookback_days") or 0),
-        **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
-        **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
-        **_build_ohlcv_prewarm_summary_fields(ohlcv_prewarm),
-    }
-
-
-def _build_plan_input_consistency_summary_fields(payload: object) -> dict[str, Any]:
-    plan_input_consistency = payload if isinstance(payload, dict) else {}
-    return {
-        "plan_input_consistency_status": str(plan_input_consistency.get("status") or ""),
-        "plan_input_consistency_window_end": str(plan_input_consistency.get("latest_plan_window_end") or ""),
-        "plan_input_consistency_stale": bool(plan_input_consistency.get("stale_plan_inputs")),
-        "plan_input_consistency_refresh_status": str(plan_input_consistency.get("refresh_status") or ""),
-        "plan_input_consistency_stale_trader_count": int(
-            len(plan_input_consistency.get("stale_traders") or [])
-        ),
-    }
-
-
-def _build_selector_quality_quickcheck_summary_fields(payload: object) -> dict[str, Any]:
-    selector_quality_quickcheck = payload if isinstance(payload, dict) else {}
-    return {
-        "selector_quality_quickcheck_status": str(selector_quality_quickcheck.get("status") or ""),
-        "selector_quality_quickcheck_recommended_action": str(
-            selector_quality_quickcheck.get("recommended_action") or ""
-        ),
-        "selector_quality_quickcheck_stop_training_recommended": bool(
-            selector_quality_quickcheck.get("stop_training_recommended")
-        ),
-        "selector_quality_quickcheck_severe_trader_count": int(
-            len(selector_quality_quickcheck.get("severe_traders") or [])
-        ),
-        "selector_quality_quickcheck_warning_trader_count": int(
-            len(selector_quality_quickcheck.get("warning_traders") or [])
-        ),
-        "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
-    }
-
-
-def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
-    ohlcv_prewarm = payload if isinstance(payload, dict) else {}
-    return {
-        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
-        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
-        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
-        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
-    }
-
-
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
-    try:
-        if not path.exists():
-            return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: str) -> Path:
-    day_dir = Path(plan_root) / str(as_of_date)
-    if str(trader_type or "").strip() == "default":
-        return day_dir / "trading_plan_default.json"
-    return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
-
-
-def _clone_jsonable_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
-    node = payload if isinstance(payload, dict) else {}
-    return json.loads(json.dumps(node, ensure_ascii=False)) if node else {}
-
-
-def _load_plan_inputs_for_refresh(
-    *,
-    plan_root: Path,
-    as_of_date: str,
-    trader_type: str,
-) -> dict[str, Any]:
-    plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader_type)
-    payload = _try_read_json_dict(plan_path) or {}
-    raw_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
-    default_inputs = raw_inputs.get("default") if isinstance(raw_inputs.get("default"), dict) else {}
-    trader_inputs = raw_inputs.get(str(trader_type)) if isinstance(raw_inputs.get(str(trader_type)), dict) else {}
-
-    if str(trader_type) == "default":
-        return {"default": _clone_jsonable_dict(default_inputs)} if default_inputs else {}
-
-    out: dict[str, Any] = {}
-    if default_inputs:
-        out["default"] = _clone_jsonable_dict(default_inputs)
-    if trader_inputs:
-        out[str(trader_type)] = _clone_jsonable_dict(trader_inputs)
-    return out
-
-
-def _refresh_training_plan_inputs_for_window_end(
-    *,
-    plan_root: Path,
-    snapshot_root: Path,
-    as_of_date: str,
-    stale_traders: list[str],
-) -> dict[str, Any]:
-    from zservices.trading.trading_plan_backfill_service import backfill_missing_trader_plans
-    from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
-
-    normalized_traders = [
-        str(item).strip()
-        for item in list(stale_traders or [])
-        if str(item).strip()
-    ]
-    ordered_traders = []
-    for trader in ["default", *normalized_traders]:
-        if trader in normalized_traders and trader not in ordered_traders:
-            ordered_traders.append(trader)
-    if not ordered_traders:
-        return {
-            "status": "skipped",
-            "reason": "no_stale_traders",
-            "refreshed_traders": [],
-            "failed_traders": [],
-            "missing_traders_before_refresh": [],
-            "backfill": {},
-        }
-
-    missing_traders = [
-        trader
-        for trader in ordered_traders
-        if not _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader).exists()
-    ]
-    backfill_diag: dict[str, Any] = {}
-    if missing_traders:
-        result = backfill_missing_trader_plans(
-            plan_root=str(plan_root).replace("\\", "/"),
-            snapshot_root=str(snapshot_root).replace("\\", "/"),
-            end_date=str(as_of_date),
-            horizon_trading_days=1,
-            trader_types=list(missing_traders),
-            dry_run=False,
-        )
-        backfill_diag = {
-            "status": "ok" if int(result.errors) == 0 else "error",
-            "missing_traders_requested": list(missing_traders),
-            "files_written": int(result.files_written),
-            "errors": int(result.errors),
-            "missing_files_total": int(result.missing_files_total),
-        }
-
-    refreshed_traders: list[str] = []
-    failed_traders: list[str] = []
-    skipped_traders: dict[str, str] = {}
-    for trader in ordered_traders:
-        plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader)
-        if not plan_path.exists():
-            failed_traders.append(str(trader))
-            skipped_traders[str(trader)] = "plan_missing_after_backfill"
-            continue
-        refresh_inputs = _load_plan_inputs_for_refresh(
-            plan_root=plan_root,
-            as_of_date=str(as_of_date),
-            trader_type=str(trader),
-        )
-        if not refresh_inputs:
-            failed_traders.append(str(trader))
-            skipped_traders[str(trader)] = "missing_plan_inputs_for_refresh"
-            continue
-        try:
-            generate_trading_plan_for_date(
-                as_of_date=str(as_of_date),
-                trader_types=None if str(trader) == "default" else [str(trader)],
-                account_config=None,
-                output_dir=str(plan_path.parent).replace("\\", "/"),
-                plan_inputs=refresh_inputs,
-                prefer_governed_output=False,
-            )
-        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
-            failed_traders.append(str(trader))
-            skipped_traders[str(trader)] = f"refresh_failed:{exc}"
-            continue
-        if plan_path.exists():
-            refreshed_traders.append(str(trader))
-        else:
-            failed_traders.append(str(trader))
-            skipped_traders[str(trader)] = "plan_missing_after_refresh"
-
-    status = "ok" if not failed_traders else ("partial" if refreshed_traders else "error")
-    return {
-        "status": status,
-        "reason": "" if status == "ok" else "refresh_failed_for_some_traders",
-        "refreshed_traders": list(refreshed_traders),
-        "failed_traders": list(failed_traders),
-        "skipped_trader_reasons": dict(skipped_traders),
-        "missing_traders_before_refresh": list(missing_traders),
-        "backfill": dict(backfill_diag),
-    }
-
-
-def _ensure_latest_trading_plan_input_consistency(
-    *,
-    trader_types: list[str],
-    allow_refresh: bool,
-    plan_root: Path | None = None,
-    snapshot_root: Path | None = None,
-) -> dict[str, Any]:
-    from datetime import date as _date
-
-    from zservices.trading.trading_plan_offline_evaluation_service import (
-        _build_window_end_plan_input_consistency_snapshot,
-        get_latest_plan_window_end,
-    )
-
-    resolved_plan_root = Path(plan_root) if plan_root is not None else (Path("reports") / "trader_plans")
-    resolved_snapshot_root = (
-        Path(snapshot_root) if snapshot_root is not None else (Path("runtime_data") / "stock_selection_history")
-    )
-    effective_traders: list[str] = []
-    for trader in ["default", *list(trader_types or [])]:
-        trader_key = str(trader).strip()
-        if trader_key and trader_key not in effective_traders:
-            effective_traders.append(trader_key)
-
-    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
-    if not latest_window_end:
-        return {
-            "facts_only": True,
-            "status": "missing_plan_window",
-            "latest_plan_window_end": "",
-            "stale_plan_inputs": False,
-            "stale_traders": [],
-            "refresh_attempted": False,
-            "refresh_status": "not_needed",
-            "blocked": False,
-            "summary_line": "当前没有可检查的最新 trader plan 窗口，暂不做 plan_input_consistency 预检。",
-        }
-
-    before = _build_window_end_plan_input_consistency_snapshot(
-        plan_root=resolved_plan_root,
-        window_end_day=_date.fromisoformat(latest_window_end),
-        trader_types=list(effective_traders),
-    )
-    stale_before = bool(before.get("stale_plan_inputs"))
-    diag: dict[str, Any] = {
-        "facts_only": True,
-        "status": "ready" if not stale_before else "attention",
-        "latest_plan_window_end": str(latest_window_end),
-        "stale_plan_inputs": bool(stale_before),
-        "stale_traders": list(before.get("stale_traders") or []),
-        "refresh_attempted": False,
-        "refresh_status": "not_needed",
-        "blocked": False,
-        "before": dict(before),
-    }
-    if not stale_before:
-        diag["summary_line"] = f"最新 trader plan({latest_window_end}) 与当前主链一致，无需刷新。"
-        return diag
-
-    if not bool(allow_refresh):
-        diag["refresh_status"] = "skipped_refresh_disabled"
-        diag["summary_line"] = (
-            f"最新 trader plan({latest_window_end}) 存在 stale_plan_inputs，但当前不允许自动刷新。"
-        )
-        return diag
-
-    refresh_diag = _refresh_training_plan_inputs_for_window_end(
-        plan_root=resolved_plan_root,
-        snapshot_root=resolved_snapshot_root,
-        as_of_date=str(latest_window_end),
-        stale_traders=list(before.get("stale_traders") or []),
-    )
-    after = _build_window_end_plan_input_consistency_snapshot(
-        plan_root=resolved_plan_root,
-        window_end_day=_date.fromisoformat(latest_window_end),
-        trader_types=list(effective_traders),
-    )
-    stale_after = bool(after.get("stale_plan_inputs"))
-    diag.update(
-        {
-            "status": "ready" if not stale_after else "blocked",
-            "stale_plan_inputs": bool(stale_after),
-            "stale_traders": list(after.get("stale_traders") or []),
-            "refresh_attempted": True,
-            "refresh_status": "refreshed_ok" if not stale_after else str(refresh_diag.get("status") or "error"),
-            "blocked": bool(stale_after),
-            "refresh": dict(refresh_diag),
-            "after": dict(after),
-        }
-    )
-    if stale_after:
-        diag["summary_line"] = (
-            f"最新 trader plan({latest_window_end}) 已尝试自动刷新，但仍存在 stale_plan_inputs，正式训练需 fail-fast。"
-        )
-        diag["reason"] = "stale_plan_inputs_after_refresh"
-    else:
-        diag["summary_line"] = (
-            f"最新 trader plan({latest_window_end}) 原先 stale，现已自动刷新并与当前主链一致。"
-        )
-    return diag
-
-
-def _dedupe_keep_order(symbols: list[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in list(symbols or []):
-        sym = str(item or "").strip()
-        if not sym or sym in seen:
-            continue
-        seen.add(sym)
-        out.append(sym)
-    return out
-
-
-def _sample_symbols_for_prewarm(*, symbols: list[str], limit: int, seed: int, preserve_order: bool) -> list[str]:
-    ordered = _dedupe_keep_order(symbols)
-    if limit <= 0 or len(ordered) <= int(limit):
-        return ordered
-    if preserve_order:
-        return ordered[: int(limit)]
-    import numpy as _np
-
-    rng = _np.random.default_rng(int(seed))
-    perm = list(rng.permutation(len(ordered)))
-    picked = [ordered[int(i)] for i in perm[: int(limit)]]
-    return _dedupe_keep_order(picked)
+_resolve_batch_input_context = _rl_training_schedule_batch_helpers._resolve_batch_input_context
+_load_schedule_and_selected_traders = _rl_training_schedule_batch_helpers._load_schedule_and_selected_traders
+_acquire_outer_trader_locks = _rl_training_schedule_batch_helpers._acquire_outer_trader_locks
+_prepare_trader_plan_contexts = _rl_training_schedule_batch_helpers._prepare_trader_plan_contexts
+_release_locks = _rl_training_schedule_batch_helpers._release_locks
+_extract_child_batch_payload = _rl_training_schedule_batch_helpers._extract_child_batch_payload
+_parse_batch_stdout = _rl_training_schedule_batch_helpers._parse_batch_stdout
 
 
 def _prewarm_ohlcv_cache_for_batch(
@@ -1271,103 +757,66 @@ def _prewarm_ohlcv_cache_for_batch(
             reuse_selection_map=reuse_selection_map,
             compare_baseline_map=compare_baseline_map,
         )
-        observation_profile_diag = _resolve_observation_profile(meta)
-        enable_cyq_features = bool(
-            (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
-        )
-        runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
-        data_root = Path(str(meta.get("data_root") or default_symbol_dir))
-        data_root = _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
-        seed = int(meta.get("seed") or args.seed)
-        window_days = int(meta.get("window_days") or 365)
-        window_size = int(meta.get("window_size") or 30)
-        min_rows_required = int(meta.get("min_rows_required") or max(window_size + 2, 70))
-        max_broad = int(meta.get("max_broad_symbols") or 200)
-        max_fine = int(meta.get("max_fine_symbols") or 300)
-
-        universe_symbols: list[str] = []
-        if isinstance(meta.get("universe_symbols"), list):
-            universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
-        if not universe_symbols and stock_pool_symbols:
-            universe_symbols = list(stock_pool_symbols)
-        if not universe_symbols:
-            universe_symbols = _load_universe_symbols_from_local_daily_dir(data_root=data_root)
-
-        candidate_symbols = _load_candidate_pool(
-            runtime_dir=runtime_dir,
-            trader_type=str(trader),
-            explicit_path=meta.get("candidate_snapshot_path"),
-        )
-
-        if stock_pool_symbols:
-            universe_symbols, _ = _restrict_symbols_to_formal_universe(
-                symbols=universe_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="prewarm_universe_formal_stock_pool",
-            )
-            candidate_symbols, _ = _restrict_symbols_to_formal_universe(
-                symbols=candidate_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="prewarm_candidate_formal_stock_pool",
-            )
-
-        universe_symbols, _ = _filter_symbols_for_local_d1_features(
-            symbols=universe_symbols,
+        symbol_inputs = _build_prewarm_trader_symbol_inputs(
+            meta=meta,
+            trader=str(trader),
+            args_seed=int(args.seed),
+            default_symbol_dir=default_symbol_dir,
             raw_root=raw_root,
-            enable_cyq_features=bool(enable_cyq_features),
-            label="prewarm_universe",
+            stock_pool_symbols=list(stock_pool_symbols),
+            runtime_dir_default=pm.get_runtime_dir(),
+            resolve_observation_profile=_resolve_observation_profile,
+            resolve_symbol_daily_dir=_resolve_symbol_daily_dir,
+            load_universe_symbols_from_local_daily_dir=_load_universe_symbols_from_local_daily_dir,
+            load_candidate_pool=_load_candidate_pool,
+            restrict_symbols_to_formal_universe=_restrict_symbols_to_formal_universe,
+            filter_symbols_for_local_d1_features=_filter_symbols_for_local_d1_features,
         )
-        candidate_symbols, _ = _filter_symbols_for_local_d1_features(
-            symbols=candidate_symbols,
-            raw_root=raw_root,
-            enable_cyq_features=bool(enable_cyq_features),
-            label="prewarm_candidate",
-        )
+        enable_cyq_features = bool(symbol_inputs.get("enable_cyq_features"))
+        data_root = Path(str(symbol_inputs.get("data_root") or default_symbol_dir))
+        seed = int(symbol_inputs.get("seed") or args.seed)
+        window_days = int(symbol_inputs.get("window_days") or 365)
+        min_rows_required = int(symbol_inputs.get("min_rows_required") or 70)
+        max_broad = int(symbol_inputs.get("max_broad") or 200)
+        max_fine = int(symbol_inputs.get("max_fine") or 300)
+        universe_symbols = list(symbol_inputs.get("universe_symbols") or [])
+        candidate_symbols = list(symbol_inputs.get("candidate_symbols") or [])
 
-        broad_target = min(len(universe_symbols), max(int(max_broad), min(int(max_broad) * 2, 400)))
-        fine_target = min(len(candidate_symbols), max(int(max_fine), min(int(max_fine) * 2, 600)))
-        broad_symbols = _sample_symbols_for_prewarm(
-            symbols=universe_symbols,
-            limit=int(broad_target),
+        symbol_plan = _build_prewarm_symbol_plan(
+            universe_symbols=universe_symbols,
+            candidate_symbols=candidate_symbols,
+            max_broad=int(max_broad),
+            max_fine=int(max_fine),
             seed=int(seed),
-            preserve_order=False,
         )
-        fine_symbols = _sample_symbols_for_prewarm(
-            symbols=candidate_symbols,
-            limit=int(fine_target),
-            seed=int(seed) + 1,
-            preserve_order=True,
-        )
-        requested_symbols = _dedupe_keep_order(list(broad_symbols) + list(fine_symbols))
-        loaded_count = 0
-        missing_count = 0
+        broad_symbols = list(symbol_plan.get("broad_symbols") or [])
+        fine_symbols = list(symbol_plan.get("fine_symbols") or [])
+        requested_symbols = list(symbol_plan.get("requested_symbols") or [])
         trader_started = time.perf_counter()
-        for sym in requested_symbols:
-            df = _load_ohlcv_df(
+        loaded_count, missing_count = _count_loaded_vs_missing_symbols(
+            requested_symbols=requested_symbols,
+            load_symbol_window=lambda sym, data_root=data_root, window_days=window_days, min_rows_required=min_rows_required: _load_ohlcv_df(
                 data_root=data_root,
                 symbol=str(sym),
                 window_days=int(window_days),
                 as_of_date=str(as_of_date),
                 min_rows_required=int(min_rows_required),
-            )
-            if df is None or getattr(df, "empty", True):
-                missing_count += 1
-            else:
-                loaded_count += 1
+            ),
+        )
         total_requested += int(len(requested_symbols))
         total_loaded += int(loaded_count)
         total_missing += int(missing_count)
-        per_trader[str(trader)] = {
-            "window_days": int(window_days),
-            "min_rows_required": int(min_rows_required),
-            "requested_symbols": int(len(requested_symbols)),
-            "loaded_symbols": int(loaded_count),
-            "missing_symbols": int(missing_count),
-            "broad_symbols_sampled": int(len(broad_symbols)),
-            "candidate_symbols_sampled": int(len(fine_symbols)),
-            "enable_cyq_features": bool(enable_cyq_features),
-            "wall_seconds": round(max(time.perf_counter() - trader_started, 0.0), 3),
-        }
+        per_trader[str(trader)] = _build_prewarm_trader_result(
+            window_days=int(window_days),
+            min_rows_required=int(min_rows_required),
+            requested_symbols=requested_symbols,
+            broad_symbols=broad_symbols,
+            fine_symbols=fine_symbols,
+            loaded_count=int(loaded_count),
+            missing_count=int(missing_count),
+            enable_cyq_features=bool(enable_cyq_features),
+            started_at=trader_started,
+        )
 
     status = "ready" if not errors else ("partial" if total_loaded > 0 else "error")
     return {
@@ -1633,30 +1082,16 @@ def _build_training_preflight_or_blocked(
             dry_run=bool(args.dry_run),
             inner_child_run=bool(args.inner_child_run),
         )
-        summary_source = {
-            "index_daily": dict(index_daily_preflight),
-            "market_env_cache_targets": dict(market_env_cache_targets),
-            "market_env_daily_facts": dict(market_env_daily_facts_preflight),
-            "plan_input_consistency": dict(plan_input_consistency_preflight),
-            "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
-            "ohlcv_prewarm": dict(ohlcv_prewarm),
-        }
-        training_preflight: dict[str, Any] = {
-            "facts_only": True,
-            **summary_source,
-            "summary": _build_training_preflight_summary(summary_source),
-            "note": "训练前默认只做留痕和预热；但若最新 trader plan 与当前主链仍存在 stale_plan_inputs 且自动刷新失败，则正式训练会 fail-fast 阻断。",
-        }
-        if bool(plan_input_consistency_preflight.get("blocked")):
-            return training_preflight, {
-                "status": "blocked",
-                "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
-                "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
-                "schedule_path": str(sched_path.as_posix()),
-                "trader_types": list(traders),
-                "training_preflight": dict(training_preflight),
-            }
-        return training_preflight, None
+        return _build_training_preflight_bundle(
+            index_daily_preflight=index_daily_preflight,
+            market_env_cache_targets=market_env_cache_targets,
+            market_env_daily_facts_preflight=market_env_daily_facts_preflight,
+            plan_input_consistency_preflight=plan_input_consistency_preflight,
+            stock_selection_quality_quickcheck=stock_selection_quality_quickcheck,
+            ohlcv_prewarm=ohlcv_prewarm,
+            sched_path=sched_path,
+            traders=traders,
+        )
     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
         return {
             "facts_only": True,
@@ -1685,156 +1120,6 @@ def _build_training_preflight_or_blocked(
         }, None
 
 
-def _resolve_batch_input_context(
-    *,
-    args: argparse.Namespace,
-    sched: dict[str, Any],
-    sched_path: Path,
-    traders: list[str],
-    batch_id: str,
-) -> dict[str, Any]:
-    receipts_dir = Path("runtime_data/tmp/run_receipts")
-    auto_ymd = _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir)
-    auto_iso = _ymd_to_iso(auto_ymd) if auto_ymd else None
-    as_of_date = str(args.as_of_date or "").strip() or str(auto_iso or date.today().isoformat())
-    reuse_selection_map = _parse_reuse_selection_mapping(str(args.reuse_selection_from_run_id or ""), traders)
-    compare_baseline_map = _parse_run_id_mapping(
-        str(args.compare_baseline_run_id or ""),
-        traders,
-        arg_name="compare_baseline_run_id",
-    )
-    training_preflight, blocked_preflight_payload = _build_training_preflight_or_blocked(
-        args=args,
-        sched=sched,
-        sched_path=sched_path,
-        traders=traders,
-        batch_id=batch_id,
-        as_of_date=str(as_of_date),
-        reuse_selection_map=reuse_selection_map,
-        compare_baseline_map=compare_baseline_map,
-    )
-    return {
-        "auto_ymd": auto_ymd,
-        "as_of_date": str(as_of_date),
-        "reuse_selection_map": reuse_selection_map,
-        "compare_baseline_map": compare_baseline_map,
-        "training_preflight": training_preflight,
-        "blocked_preflight_payload": blocked_preflight_payload,
-    }
-
-
-def _build_regression_report_payload(
-    *,
-    reg_id: str,
-    as_of_date: str,
-    args: argparse.Namespace,
-    traders: list[str],
-    base_path: Path,
-    baseline_ok: bool,
-    baseline_notes: list[str],
-    smoke_id: str,
-    smoke_res: dict[str, Any],
-    formal_id: str,
-    formal_res: dict[str, Any],
-    new_sum: dict[str, Any],
-    deltas: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "status": "finished",
-        "schema_version": 1,
-        "regression_id": reg_id,
-        "as_of_date": str(as_of_date),
-        "device": str(args.device),
-        "seed": int(args.seed),
-        "trader_types": list(traders),
-        "baseline_path": str(base_path.as_posix()),
-        "baseline_comparable": bool(baseline_ok),
-        "baseline_mismatch_notes": ([] if baseline_ok else (baseline_notes or ["baseline_missing_or_not_comparable"])),
-        "smoke_batch_id": smoke_id,
-        "smoke_result_path": smoke_res.get("result_path"),
-        "formal_batch_id": formal_id,
-        "formal_result_path": formal_res.get("result_path"),
-        "summary_by_trader_type": new_sum,
-        "deltas_vs_baseline": deltas,
-    }
-
-
-def _build_regression_baseline_payload(
-    *,
-    as_of_date: str,
-    args: argparse.Namespace,
-    traders: list[str],
-    formal_id: str,
-    formal_res: dict[str, Any],
-    new_sum: dict[str, Any],
-) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "as_of_date": str(as_of_date),
-        "device": str(args.device),
-        "seed": int(args.seed),
-        "trader_types": list(traders),
-        "formal_batch_id": formal_id,
-        "formal_result_path": formal_res.get("result_path"),
-        "summary_by_trader_type": new_sum,
-    }
-
-
-def _write_regression_report_outputs(*, reg_out: Path, report: dict[str, Any]) -> None:
-    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
-    tmp = reg_out.with_suffix(reg_out.suffix + ".tmp")
-    tmp.write_text(payload, encoding="utf-8", newline="\n")
-    tmp.replace(reg_out)
-    Path("runtime_data/tmp/rl_reward_regression_last.json").write_text(
-        payload, encoding="utf-8", newline="\n"
-    )
-
-
-def _load_regression_baseline_summary(
-    *,
-    base_path: Path,
-    as_of_date: str,
-    seed: int,
-    traders: list[str],
-) -> tuple[dict[str, Any] | None, bool, list[str]]:
-    baseline_sum: dict[str, Any] | None = None
-    baseline_ok = False
-    baseline_notes: list[str] = []
-    if not base_path.exists():
-        return baseline_sum, baseline_ok, baseline_notes
-    try:
-        baseline_obj = _read_json(base_path)
-        if not isinstance(baseline_obj, dict):
-            baseline_notes.append("baseline_invalid_shape")
-            return baseline_sum, baseline_ok, baseline_notes
-        baseline_sum = (
-            baseline_obj.get("summary_by_trader_type")
-            if isinstance(baseline_obj.get("summary_by_trader_type"), dict)
-            else None
-        )
-        if not isinstance(baseline_sum, dict):
-            baseline_notes.append("baseline_invalid_shape")
-            return baseline_sum, baseline_ok, baseline_notes
-        if baseline_obj.get("as_of_date") != str(as_of_date):
-            baseline_notes.append("as_of_date_mismatch")
-        if int(baseline_obj.get("seed") or -1) != int(seed):
-            baseline_notes.append("seed_mismatch")
-        baseline_traders = baseline_obj.get("trader_types")
-        baseline_traders = baseline_traders if isinstance(baseline_traders, list) else []
-        baseline_trader_set = {str(x) for x in baseline_traders if str(x).strip()}
-        current_trader_set = {str(x) for x in traders if str(x).strip()}
-        if baseline_trader_set and baseline_trader_set != current_trader_set:
-            baseline_notes.append("trader_types_mismatch")
-        if not baseline_trader_set:
-            baseline_notes.append("baseline_missing_trader_types")
-        baseline_ok = bool(not baseline_notes)
-    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
-        baseline_sum = None
-        baseline_ok = False
-        baseline_notes.append("baseline_read_failed")
-    return baseline_sum, baseline_ok, baseline_notes
-
-
 def _run_regression_mode(
     *,
     args: argparse.Namespace,
@@ -1858,14 +1143,13 @@ def _run_regression_mode(
         kind="rl_reward_regression",
         stage="start",
         receipt_id=reg_id,
-        payload={
-            "regression_id": reg_id,
-            "as_of_date": str(as_of_date),
-            "device": str(args.device),
-            "seed": int(args.seed),
-            "trader_types": list(traders),
-            "baseline_path": str(base_path.as_posix()),
-        },
+        payload=_build_regression_start_receipt_payload(
+            reg_id=reg_id,
+            as_of_date=str(as_of_date),
+            args=args,
+            traders=traders,
+            base_path=base_path,
+        ),
     )
 
     smoke_id = uuid.uuid4().hex[:12]
@@ -1873,12 +1157,11 @@ def _run_regression_mode(
     smoke_res = run_one_batch(mode="smoke", bid=smoke_id)
     formal_res = run_one_batch(mode="formal", bid=formal_id)
 
-    new_sum: dict[str, Any] = {}
-    for tt in traders:
-        node = (formal_res.get("results_by_trader_type") or {}).get(str(tt), {})
-        node = node if isinstance(node, dict) else {}
-        r = node.get("result") if isinstance(node.get("result"), dict) else {}
-        new_sum[str(tt)] = _extract_regression_metrics_from_result(r if isinstance(r, dict) else {})
+    new_sum = _extract_regression_summary_by_trader(
+        traders=traders,
+        formal_res=formal_res,
+        extract_regression_metrics_from_result=_extract_regression_metrics_from_result,
+    )
 
     baseline_sum, baseline_ok, baseline_notes = _load_regression_baseline_summary(
         base_path=base_path,
@@ -1887,384 +1170,61 @@ def _run_regression_mode(
         traders=traders,
     )
 
-    deltas = _build_regression_delta_summary_by_trader(
-        traders=traders,
-        new_sum=new_sum,
-        baseline_sum=baseline_sum,
-        baseline_ok=bool(baseline_ok),
-    )
-
-    report = _build_regression_report_payload(
+    deltas, report = _build_regression_mode_artifacts(
         reg_id=reg_id,
         as_of_date=str(as_of_date),
         args=args,
         traders=traders,
         base_path=base_path,
-        baseline_ok=baseline_ok,
-        baseline_notes=baseline_notes,
         smoke_id=smoke_id,
         smoke_res=smoke_res,
         formal_id=formal_id,
         formal_res=formal_res,
         new_sum=new_sum,
+        baseline_sum=baseline_sum,
+        baseline_ok=bool(baseline_ok),
+        baseline_notes=baseline_notes,
+        reg_out=reg_out,
+    )
+
+    for line in _build_regression_console_lines(
+        as_of_date=str(as_of_date),
+        seed=int(args.seed),
+        baseline_ok=bool(baseline_ok),
+        baseline_updated=bool(report.get("baseline_updated")),
+        traders=traders,
+        new_sum=new_sum,
         deltas=deltas,
-    )
-
-    if bool(args.update_baseline) or (not base_path.exists()):
-        baseline_payload = _build_regression_baseline_payload(
-            as_of_date=str(as_of_date),
-            args=args,
-            traders=traders,
-            formal_id=formal_id,
-            formal_res=formal_res,
-            new_sum=new_sum,
-        )
-        base_path.write_text(json.dumps(baseline_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-        report["baseline_updated"] = True
-    else:
-        report["baseline_updated"] = False
-
-    _write_regression_report_outputs(reg_out=reg_out, report=report)
-
-    print(
-        f"[REGRESSION] as_of_date={as_of_date} seed={int(args.seed)} "
-        f"comparable={bool(baseline_ok)} baseline_updated={bool(report.get('baseline_updated'))}"
-    )
-    for tt in traders:
-        cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
-        d = deltas.get(str(tt), {}) if isinstance(deltas.get(str(tt)), dict) else {}
-        prof = cur.get("profitability_mean")
-        net0 = (
-            (cur.get("profitability_after_fee_estimate") or {}).get("net0")
-            if isinstance(cur.get("profitability_after_fee_estimate"), dict)
-            else None
-        )
-        net5 = (
-            (cur.get("profitability_after_fee_estimate") or {}).get("net5")
-            if isinstance(cur.get("profitability_after_fee_estimate"), dict)
-            else None
-        )
-        br = cur.get("buy_rate")
-        ex = cur.get("executed_total")
-        print(
-            f"[REGRESSION] {tt}: prof={_fmt_pct(prof)} (Δ{_fmt_pct(d.get('profitability_mean'))}) "  # type: ignore[arg-type]
-            f"net0={_fmt_pct(net0)} (Δ{_fmt_pct(d.get('net0')) if isinstance(d.get('net0'), (int, float)) else '-'}) "  # noqa: E501
-            f"net5={_fmt_pct(net5)} (Δ{_fmt_pct(d.get('net5')) if isinstance(d.get('net5'), (int, float)) else '-'}) "  # noqa: E501
-            f"buy_rate={_fmt_ratio(br)} (Δ{_fmt_ratio(d.get('buy_rate')) if isinstance(d.get('buy_rate'), (int, float)) else '-'}) "  # noqa: E501
-            f"executed={ex if ex is not None else '-'} (Δ{d.get('executed_total') if d.get('executed_total') is not None else '-'})"
-        )
+        fmt_pct=_fmt_pct,
+        fmt_ratio=_fmt_ratio,
+    ):
+        print(line)
 
     best_effort_write_run_receipt(
         tool="run_rl_training_from_schedule",
         kind="rl_reward_regression",
         stage="finish",
         receipt_id=reg_id,
-        payload={
-            "regression_id": reg_id,
-            "status": "finished",
-            "as_of_date": str(as_of_date),
-            "device": str(args.device),
-            "seed": int(args.seed),
-            "trader_types": list(traders),
-            "baseline_path": str(base_path.as_posix()),
-            "baseline_comparable": bool(baseline_ok),
-            "regression_result_path": str(reg_out.as_posix()),
-            "regression_last_path": "runtime_data/tmp/rl_reward_regression_last.json",
-            "smoke_batch_id": smoke_id,
-            "formal_batch_id": formal_id,
-        },
+        payload=_build_regression_finish_receipt_payload(
+            reg_id=reg_id,
+            as_of_date=str(as_of_date),
+            args=args,
+            traders=traders,
+            base_path=base_path,
+            baseline_ok=bool(baseline_ok),
+            reg_out=reg_out,
+            smoke_id=smoke_id,
+            formal_id=formal_id,
+        ),
     )
     print(
         json.dumps(
-            {
-                "status": "success",
-                "mode": "regression",
-                "regression_id": reg_id,
-                "result_path": str(reg_out.as_posix()),
-                "last_path": "runtime_data/tmp/rl_reward_regression_last.json",
-            },
+            _build_regression_success_payload(reg_id=reg_id, reg_out=reg_out),
             ensure_ascii=False,
             indent=2,
         )
     )
     return 0
-
-
-def _print_json_payload(payload: dict[str, Any]) -> None:
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
-
-
-def _build_batch_status_payload(
-    *,
-    status: str,
-    reason: str,
-    extra_fields: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload = {
-        "status": str(status),
-        "reason": str(reason),
-    }
-    if isinstance(extra_fields, dict):
-        payload.update(dict(extra_fields))
-    return payload
-
-
-def _build_diagnostic_schedule_block_payload(
-    *,
-    sched_path: Path,
-    schedule_warning_flags: dict[str, Any],
-) -> dict[str, Any]:
-    return _build_batch_status_payload(
-        status="blocked",
-        reason="diagnostic_schedule_requires_allow_flag",
-        extra_fields={
-            "schedule_path": str(sched_path.as_posix()),
-            "schedule_warning_flags": dict(schedule_warning_flags),
-            "hint": "如确实要运行临时诊断 schedule，请显式加 --allow-diagnostic-schedule",
-        },
-    )
-
-
-def _build_already_running_payload(
-    *,
-    busy_trader: str,
-    lock_paths: dict[str, str],
-) -> dict[str, Any]:
-    return _build_batch_status_payload(
-        status="skipped",
-        reason="already_running",
-        extra_fields={
-            "busy_trader": str(busy_trader),
-            "lock_path": str((lock_paths or {}).get(str(busy_trader)) or ""),
-            "lock_paths": dict(lock_paths),
-        },
-    )
-
-
-def _build_schedule_validation_block_payload(
-    *,
-    exc: ValueError,
-    sched_path: Path,
-    traders: list[str],
-) -> dict[str, Any]:
-    reason = str(exc).split(":", 1)[0] if str(exc) else "schedule_validation_failed"
-    return _build_batch_status_payload(
-        status="blocked",
-        reason=str(reason),
-        extra_fields={
-            "message": str(exc),
-            "schedule_path": str(sched_path.as_posix()),
-            "trader_types": list(traders),
-        },
-    )
-
-
-def _build_selected_schedule_validation_payload(
-    *,
-    args: argparse.Namespace,
-    sched: dict[str, Any],
-    sched_path: Path,
-    traders: list[str],
-) -> dict[str, Any] | None:
-    try:
-        _validate_selected_schedule_entries_for_mode(
-            sched=sched,
-            traders=traders,
-            mode=str(args.mode),
-            dry_run=bool(args.dry_run),
-            inner_child_run=bool(args.inner_child_run),
-        )
-    except ValueError as exc:
-        return _build_schedule_validation_block_payload(
-            exc=exc,
-            sched_path=sched_path,
-            traders=traders,
-        )
-    return None
-
-
-def _build_finish_receipt_results_by_trader(
-    *,
-    results: dict[str, Any],
-    traders: list[str],
-) -> dict[str, Any]:
-    receipt_results: dict[str, Any] = {}
-    try:
-        rb = results.get("results_by_trader_type", {})
-        rb = rb if isinstance(rb, dict) else {}
-        for tt in traders:
-            node = rb.get(str(tt), {})
-            node = node if isinstance(node, dict) else {}
-            if node.get("status") != "done":
-                continue
-            r = node.get("result") if isinstance(node.get("result"), dict) else {}
-            eg = r.get("evidence_gate") if isinstance(r.get("evidence_gate"), dict) else {}
-            receipt_results[str(tt)] = {
-                "run_id": r.get("run_id"),
-                "manifest_path": r.get("manifest_path"),
-                "success": r.get("success"),
-                "evidence_gate_passed": eg.get("passed"),
-                "repeat_summary": node.get("repeat_summary") if isinstance(node.get("repeat_summary"), dict) else {},
-            }
-    except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-        return {}
-    return receipt_results
-
-
-def _write_finish_receipt_for_batch(
-    *,
-    args: argparse.Namespace,
-    bid: str,
-    as_of_date: str,
-    out_path: Path,
-    results: dict[str, Any],
-    traders: list[str],
-) -> None:
-    payload = {
-        "batch_id": bid,
-        "status": "finished",
-        "mode": str(args.mode),
-        "as_of_date": str(as_of_date),
-        "device": str(args.device),
-        "seed": int(args.seed),
-        "trader_types": list(traders),
-        "result_path": str(out_path.as_posix()),
-        "last_path": str(_RL_TRAINING_BATCH_LAST_PATH.as_posix()),
-        "homogeneity_report_last_path": results.get("homogeneity_report_last_path"),
-        "training_preflight_summary": dict(
-            ((results.get("training_preflight") or {}).get("summary") or {})
-            if isinstance(results.get("training_preflight"), dict)
-            else {}
-        ),
-        "results_by_trader_type": _build_finish_receipt_results_by_trader(
-            results=results,
-            traders=traders,
-        ),
-        "cloud_review_training_post_eval": (
-            dict(results.get("cloud_review_training_post_eval"))
-            if isinstance(results.get("cloud_review_training_post_eval"), dict)
-            else {}
-        ),
-    }
-    best_effort_write_run_receipt(
-        tool="run_rl_training_from_schedule",
-        kind="rl_training_batch",
-        stage="finish",
-        receipt_id=bid,
-        payload=payload,
-    )
-
-
-def _build_regression_delta_summary_by_trader(
-    *,
-    traders: list[str],
-    new_sum: dict[str, Any],
-    baseline_sum: dict[str, Any] | None,
-    baseline_ok: bool,
-) -> dict[str, Any]:
-    deltas: dict[str, Any] = {}
-    for tt in traders:
-        cur = new_sum.get(str(tt), {}) if isinstance(new_sum.get(str(tt)), dict) else {}
-        base = (baseline_sum or {}).get(str(tt), {}) if baseline_ok else {}
-        base = base if isinstance(base, dict) else {}
-        cur_fee = cur.get("profitability_after_fee_estimate") if isinstance(cur.get("profitability_after_fee_estimate"), dict) else {}
-        base_fee = (
-            base.get("profitability_after_fee_estimate")
-            if isinstance(base.get("profitability_after_fee_estimate"), dict)
-            else {}
-        )
-        deltas[str(tt)] = {
-            "profitability_mean": _diff_num(
-                cur.get("profitability_mean"),
-                base.get("profitability_mean") if baseline_ok else None,
-            ),
-            "net0": _diff_num(cur_fee.get("net0"), base_fee.get("net0") if baseline_ok else None)
-            if baseline_ok
-            else None,
-            "net5": _diff_num(cur_fee.get("net5"), base_fee.get("net5") if baseline_ok else None)
-            if baseline_ok
-            else None,
-            "buy_rate": _diff_num(cur.get("buy_rate"), base.get("buy_rate") if baseline_ok else None),
-            "executed_total": (
-                int(cur.get("executed_total") or 0) - int(base.get("executed_total") or 0)
-                if baseline_ok and cur.get("executed_total") is not None and base.get("executed_total") is not None
-                else None
-            ),
-        }
-    return deltas
-
-
-def _load_schedule_and_selected_traders(
-    args: argparse.Namespace,
-) -> tuple[Path, dict[str, Any], list[str], dict[str, Any] | None]:
-    sched_path = Path(str(args.schedule_path or "config/training_schedule.json"))
-    sched = _read_json(sched_path)
-    schedule_requires_allow, schedule_warning_flags = _schedule_requires_explicit_allow(
-        sched_path=sched_path,
-        sched=sched,
-    )
-    if schedule_requires_allow and not bool(args.allow_diagnostic_schedule):
-        return sched_path, sched, [], _build_diagnostic_schedule_block_payload(
-            sched_path=sched_path,
-            schedule_warning_flags=schedule_warning_flags,
-        )
-
-    traders = _split_csv(str(args.trader_types))
-    if not traders:
-        traders = list(_DEFAULT_TRADERS)
-    return sched_path, sched, traders, None
-
-
-def _acquire_outer_trader_locks(
-    *,
-    args: argparse.Namespace,
-    traders: list[str],
-) -> tuple[list[Any], dict[str, str], str | None]:
-    if bool(args.inner_child_run):
-        return [], {}, None
-    return _acquire_trader_locks(traders=traders)
-
-
-def _prepare_trader_plan_contexts(
-    *,
-    sched: dict[str, Any],
-    args: argparse.Namespace,
-    mode: str,
-    bid: str,
-    as_of_date: str,
-    traders: list[str],
-    reuse_selection_map: dict[str, str],
-    compare_baseline_map: dict[str, str],
-    results: dict[str, Any],
-) -> dict[str, dict[str, Any]]:
-    trader_plan_contexts: dict[str, dict[str, Any]] = {}
-    for tt in traders:
-        cfg = sched.get(tt, {})
-        cfg = cfg if isinstance(cfg, dict) else {}
-        meta, planned, repeat_plan = _build_trader_plan_context(
-            trader_type=str(tt),
-            cfg=cfg,
-            args=args,
-            mode=str(mode),
-            batch_id=bid,
-            as_of_date=str(as_of_date),
-            reuse_selection_map=reuse_selection_map,
-            compare_baseline_map=compare_baseline_map,
-        )
-        trader_plan_contexts[str(tt)] = {
-            "meta": dict(meta),
-            "planned": dict(planned),
-            "repeat_plan": list(repeat_plan),
-        }
-        results["results_by_trader_type"][str(tt)] = {
-            "status": "planned",
-            "planned": planned,
-            "repeat_summary": _summarize_training_repeat_results(
-                repeat_plan=repeat_plan,
-                repeat_results=[],
-            ),
-        }
-    return trader_plan_contexts
 
 
 def _should_use_parallel_batch_runner(*, args: argparse.Namespace, traders: list[str]) -> bool:
@@ -2432,14 +1392,6 @@ def _run_serial_trader_training_batches(
                     "remaining_traders": [str(x) for x in traders if str(x) not in completed_traders],
                 },
             )
-
-
-def _release_locks(locks: list[Any]) -> None:
-    for lock in reversed(locks):
-        try:
-            lock.release()
-        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
-            pass
 
 
 def main() -> int:

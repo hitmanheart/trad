@@ -10,9 +10,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.preflight.structure_intent_research_readout_service import (
+    OUT_LAST_RELATIVE_PATH,
     generate_structure_intent_research_readout,
 )
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -25,7 +28,7 @@ def test_generate_structure_intent_research_readout_marks_deeper_candidate_when_
 ) -> None:
     input_root = tmp_path / "runtime_data"
     _write_json(
-        input_root / "tmp" / "structure_intent_report_last.json",
+        input_root / FULLSCOPE_RELATIVE_PATH,
         {
             "results": {
                 "score_acceptance_read": {
@@ -44,7 +47,7 @@ def test_generate_structure_intent_research_readout_marks_deeper_candidate_when_
         },
     )
     _write_json(
-        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {
             "per_trader": {
                 "stable": {
@@ -77,4 +80,29 @@ def test_generate_structure_intent_research_readout_marks_deeper_candidate_when_
     assert out["current_candidate_readout"]["readout_counts"]["pullback_confirmed"] == 1
     assert out["deeper_candidate_recommendation"]["status"] == "worth_lgbm_stock_selection_research_candidate"
     assert "formal_lgbm_feature_enabled" in out["deeper_candidate_recommendation"]["must_not_read_as"]
-    assert (input_root / "tmp" / "structure_intent_research_readout_last.json").exists()
+    assert (input_root / OUT_LAST_RELATIVE_PATH).exists()
+
+
+def test_generate_structure_intent_research_readout_default_no_write(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    _write_json(
+        input_root / FULLSCOPE_RELATIVE_PATH,
+        {
+            "results": {
+                "score_acceptance_read": {
+                    "score_rows": {
+                        "pullback_quality": {
+                            "high_minus_low_return_diff": 0.01,
+                            "path_stat_confidence": 0.7,
+                        }
+                    }
+                }
+            }
+        },
+    )
+
+    out = generate_structure_intent_research_readout(input_root=input_root, output_root=input_root)
+
+    assert out["status"] == "ready"
+    assert "artifacts" not in out
+    assert not (input_root / OUT_LAST_RELATIVE_PATH).exists()

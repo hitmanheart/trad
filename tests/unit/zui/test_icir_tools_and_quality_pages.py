@@ -7,8 +7,11 @@
 """
 
 import json
+from pathlib import Path
 
 import zui.services.system_tools_data_service as data_service
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
 from zui.page_factory import PageFactory
 from zui.pages.profit_path_diagnostics_page import _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS
 
@@ -57,7 +60,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     snapshot_path = tmp_path / "runtime_data" / "stock_selection_quality_last.json"
     weekly_rollup_path = tmp_path / "runtime_data" / "stock_selection_quality_weekly_rollup_last.json"
     regime_slice_path = tmp_path / "runtime_data" / "stock_selection_quality_regime_slice_last.json"
-    structure_intent_path = tmp_path / "runtime_data" / "tmp" / "structure_intent_report_last.json"
+    structure_intent_path = tmp_path / "runtime_data" / FULLSCOPE_RELATIVE_PATH
     factor_governance_path = tmp_path / "runtime_data" / "stock_selection_factor_governance_last.json"
     selector_quality_repair_path = tmp_path / "runtime_data" / "stock_selector_quality_repair_last.json"
     fix_jiaqiang_rootcause_path = tmp_path / "runtime_data" / "review" / "fix_jiaqiang_stage1_rootcause_last.json"
@@ -189,8 +192,8 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
                 "producer_task_type": "structure_intent_report_refresh",
                 "producer_trace_id": "trace-icir-1",
                 "artifacts": {
-                    "report_last": "runtime_data/tmp/structure_intent_report_last.json",
-                    "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+                    "report_last": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
+                    "manifest_last": OUT_MANIFEST_LAST.as_posix(),
                 },
                 "results": {
                     "window_count_requested": 8,
@@ -401,7 +404,7 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
         lambda _path: selector_quality_repair_path
         if "stock_selector_quality_repair" in str(_path)
         else structure_intent_path
-        if "structure_intent_report_last" in str(_path)
+        if FULLSCOPE_RELATIVE_PATH.as_posix() in str(_path).replace("\\", "/")
         else fix_jiaqiang_rootcause_path
         if "fix_jiaqiang_stage1_rootcause_last" in str(_path)
         else factor_governance_path

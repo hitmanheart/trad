@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_d_track_backfill_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_d_track_backfill,
@@ -20,6 +21,10 @@ from zservices.preflight.distribution_d_track_backfill_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _write_stock_daily_csv(root: Path, trade_date: str, rows: list[str]) -> None:
@@ -134,7 +139,7 @@ def test_generate_distribution_d_track_backfill_builds_research_chain(tmp_path: 
     out = generate_distribution_d_track_backfill(
         runtime_root=runtime_root,
         repo_root=tmp_path,
-        output_root=runtime_root / "research" / "distribution_d_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date="2026-05-29",
         max_windows=2,
         write=True,
@@ -152,7 +157,7 @@ def test_generate_distribution_d_track_backfill_builds_research_chain(tmp_path: 
     assert float(out["summary"]["delta_future_return_5d_mean"] or 0.0) < 0.0
     fact_last = json.loads((runtime_root / "distribution_risk_fact_last.json").read_text(encoding="utf-8"))
     assert fact_last["l2_second_stage_candidate_evidence"]["status"] != "skipped_in_backfill_light_mode"
-    assert (runtime_root / "research" / "distribution_d_track" / "distribution_d_track_backfill_last.json").exists()
+    assert (_research_root_under(runtime_root) / "distribution_d_track_backfill_last.json").exists()
     assert (
         runtime_root
         / "research"

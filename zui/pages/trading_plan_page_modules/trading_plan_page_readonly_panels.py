@@ -1,7 +1,7 @@
 """
 文件路径：zui/pages/trading_plan_page_modules/trading_plan_page_readonly_panels.py
 文件名：trading_plan_page_readonly_panels.py
-文件职责：承接 TradingPlan 页面中 TradeGate / StockSelection 两块只读摘要渲染，减少主页面文件体积。
+文件职责：承接 TradingPlan 页面中的只读摘要面板渲染，减少主页面文件体积。
 """
 
 from __future__ import annotations
@@ -12,6 +12,363 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+
+def render_market_overview_panel(
+    *,
+    st: Any,
+    envs: list[tuple[str, dict[str, Any]]],
+) -> None:
+    """展示当前大盘/市场环境状态（真实数据优先；无数据则空态）。"""
+    st.subheader("📌 大盘状态（市场环境官）")
+
+    st.caption(
+        "说明：本区基于本地落盘指数数据（SSOT）推导市场环境标签/趋势/波动；"
+        '不展示非事实性的"建议/置信度"。'
+    )
+
+    if not envs:
+        st.info("当前未接入可用的大盘状态数据源（MarketEnvJudge 不可用或指数数据不可得）。")
+        st.caption("如需展示板块/热点/主升板块等，需要先接入可回放的板块识别数据源（本页不会生成模拟数据）。")
+        return
+
+    features: dict[str, Any] | None = None
+    for title, env in envs:
+        st.markdown(f"#### {title}")
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.metric("环境类型", str(env.get("environment", "未知")))
+        with col2:
+            st.metric("波动率", str(env.get("volatility", "未知")))
+        with col3:
+            st.metric("趋势", str(env.get("trend", "未知")))
+
+        raw_features = env.get("features")
+        features = raw_features if isinstance(raw_features, dict) else None
+        if features:
+            with st.expander("查看环境特征（原始）", expanded=False):
+                st.json(features)
+
+    sector_keys = [
+        "hot_sectors",
+        "leading_sectors",
+        "ranging_sectors",
+        "falling_sectors",
+        "sector_states",
+    ]
+    sector_payload = None
+    if isinstance(features, dict):
+        for key in sector_keys:
+            if key in features:
+                sector_payload = {key: features.get(key)}
+                break
+    if sector_payload is not None:
+        st.markdown("#### 板块/热点")
+        st.json(sector_payload)
+    else:
+        st.caption("板块/热点信息：当前未接入（不展示）。")
+
+
+def render_today_workflow_plan_status(
+    *,
+    st: Any,
+    status: dict[str, Any],
+) -> None:
+    st.markdown("### 🗂️ 今日计划状态")
+    st.caption("业务主读法只保留两层：基础计划(baseline)=前夜计划；最终计划(final)=今日正式计划。")
+
+    banner_text = str(status.get("today_formal_plan_banner_text") or "").strip()
+    banner_level = str(status.get("today_formal_plan_banner_level") or "").strip().lower()
+    if banner_text:
+        if banner_level == "error":
+            st.error(banner_text)
+        elif banner_level == "warning":
+            st.warning(banner_text)
+        else:
+            st.success(banner_text)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.metric("基础计划(baseline)", "已生成" if status.get("baseline_exists") else "未生成")
+        st.caption(f"生成时间：{status.get('baseline_generated_at') or '未生成'}")
+    with col2:
+        st.metric("最终计划(final)", "已生成" if status.get("final_exists") else "未生成")
+        st.caption(f"生成时间：{status.get('final_generated_at') or '未生成'}")
+
+    if status.get("baseline_exists"):
+        st.success(str(status.get("baseline_status_text") or "今日基础计划已生成"))
+    else:
+        st.error(str(status.get("baseline_status_text") or "今日基础计划未生成"))
+
+    if status.get("final_exists"):
+        st.success(str(status.get("final_status_text") or "今日最终计划已生成"))
+    else:
+        st.error(str(status.get("final_status_text") or "今日最终计划未生成"))
+
+    st.caption(
+        "当前正式计划读取结果："
+        + str(status.get("current_formal_plan_role_label") or "未知")
+        + (
+            f"；文件=`{status.get('current_formal_plan_file')}`"
+            if str(status.get("current_formal_plan_file") or "").strip()
+            else ""
+        )
+    )
+    resolved_plan_dir_path = str(status.get("resolved_plan_dir_path") or "").strip()
+    resolved_source_as_of_date = str(status.get("resolved_source_as_of_date") or "").strip()
+    if resolved_plan_dir_path:
+        st.caption(
+            "今日计划来源："
+            + (f"快照日 `{resolved_source_as_of_date}`；" if resolved_source_as_of_date else "")
+            + f"目录=`{resolved_plan_dir_path}`"
+        )
+    else:
+        st.caption(f"今日目录锚点：`{status.get('today_dir_path') or ''}`")
+
+
+def render_distribution_plan_adjustment_summary(
+    *,
+    st: Any,
+    readout: dict[str, Any],
+    payload: dict[str, Any] | None,
+    compare_readout: dict[str, Any],
+    humanize_distribution_usage_boundary: Callable[[object], str],
+    lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str],
+    load_stock_name_map_for_ui: Callable[[], dict[str, str]],
+    format_money_metric: Callable[[object], str],
+    format_ratio_metric: Callable[[object], str],
+) -> None:
+    st.markdown("### 🔁 盘前修订差异（T轨，只读）")
+    if not bool(readout.get("available")):
+        st.info(str(readout.get("status_reason") or "该日期暂无盘前修订留痕。"))
+        return
+    st.caption("这里只显示当天真正发生过的盘前修订；没有修订留痕，不代表当天计划有问题。")
+
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("修订状态", str(readout.get("status_label") or "未知"))
+    with col2:
+        st.metric("调整股票数", int(readout.get("adjusted_count") or 0))
+    with col3:
+        st.metric("新买阻断数", int(readout.get("blocked_count") or 0))
+    with col4:
+        st.metric("持仓下调数", int(readout.get("reduced_held_count") or 0))
+
+    st.caption(f"生成时间：{readout.get('generated_at') or '生成时间缺失'}")
+    st.caption(f"原因摘要：{readout.get('status_reason') or '无'}")
+    st.caption(
+        "边界："
+        + humanize_distribution_usage_boundary(
+            readout.get("usage_boundary") or ("research_only" if bool(readout.get("research_only", True)) else "formal")
+        )
+        + ("；允许正式生效=是" if bool(readout.get("formal_use_allowed")) else "；允许正式生效=否")
+    )
+    st.caption(
+        "相关计划文件："
+        f"基础计划=`{readout.get('baseline_plan_path') or ''}`；"
+        f"最终计划=`{readout.get('final_plan_path') or ''}`；"
+        f"正式入口文件(default)=`{readout.get('default_plan_file_path') or ''}`；"
+        f"修订后正式入口指向=`{readout.get('default_plan_path_after_apply') or ''}`"
+    )
+
+    blocked_rows = readout.get("blocked_rows") if isinstance(readout.get("blocked_rows"), list) else []
+    reduced_rows = readout.get("reduced_rows") if isinstance(readout.get("reduced_rows"), list) else []
+    if blocked_rows:
+        st.markdown("#### 被阻断的新买票")
+        st.dataframe(blocked_rows, use_container_width=True)
+    if reduced_rows:
+        st.markdown("#### 被下调的持仓票")
+        st.dataframe(reduced_rows, use_container_width=True)
+    removed_order_symbols = (
+        readout.get("removed_order_symbols")
+        if isinstance(readout.get("removed_order_symbols"), list)
+        else []
+    )
+    if removed_order_symbols:
+        st.caption("被移除的买入订单：" + ", ".join(str(item) for item in removed_order_symbols))
+    snapshot_path = str(readout.get("snapshot_path") or "").strip()
+    if snapshot_path:
+        st.caption(f"来源：`{snapshot_path}`")
+
+    plan_rows = compare_readout.get("plan_rows") if isinstance(compare_readout.get("plan_rows"), list) else []
+    diff_rows = compare_readout.get("diff_rows") if isinstance(compare_readout.get("diff_rows"), list) else []
+    compare_target_label = str(compare_readout.get("compare_target_label") or "final")
+    name_map = load_stock_name_map_for_ui()
+    if plan_rows:
+        if compare_target_label == "final":
+            st.markdown("#### 同日基础/修订/正式对照")
+        else:
+            st.markdown("#### 同日基础/正式对照")
+            st.caption("该日期未发现最终计划(final)文件，下面的差异改用正式入口文件(default)做兼容对照。")
+        st.table(
+            [
+                {
+                    "计划角色": str(row.get("display_label") or ""),
+                    "生成时间": str(row.get("generated_at") or ""),
+                    "信号数": int(row.get("signal_count") or 0),
+                    "正向信号数": int(row.get("positive_signal_count") or 0),
+                    "订单数": int(row.get("order_count") or 0),
+                    "计划金额": format_money_metric(row.get("total_order_value")),
+                }
+                for row in plan_rows
+                if isinstance(row, dict)
+            ]
+        )
+    if diff_rows:
+        st.markdown("#### 逐条差异（只读）")
+        st.table(
+            [
+                {
+                    "变化类型": str(row.get("变化类型") or ""),
+                    "symbol": str(row.get("symbol") or ""),
+                    "名称": lookup_stock_name_for_ui(row.get("symbol"), name_map),
+                    "调整前目标仓位": format_ratio_metric(row.get("调整前目标仓位")),
+                    "调整后目标仓位": format_ratio_metric(row.get("调整后目标仓位")),
+                    "变化幅度": format_ratio_metric(row.get("变化幅度")),
+                    "来源": str(row.get("来源") or ""),
+                }
+                for row in diff_rows
+                if isinstance(row, dict)
+            ]
+        )
+
+
+def render_paper_lane_status_panel(
+    *,
+    st: Any,
+    paper_auto_evolution_payload: dict[str, Any],
+    humanize_common_status: Callable[[object], str],
+) -> None:
+    with st.expander("🧬 Paper 通道状态（只读事实）", expanded=False):
+        c1 = st.columns(1)[0]
+        with c1:
+            st.metric("Paper 自动进化状态", humanize_common_status(paper_auto_evolution_payload.get("status")))
+            if paper_auto_evolution_payload.get("window_end"):
+                st.caption(f"窗口终点：`{paper_auto_evolution_payload.get('window_end')}`")
+
+        st.caption(
+            "说明：Paper 通道（paper lane）的自动演进只影响 runtime_data/paper_active/；"
+            "不改写 git 跟踪配置，也不影响生产 enforce。"
+        )
+
+
+def render_distribution_t_track_manual_entry_panel(
+    *,
+    st: Any,
+    plan_date: date,
+    humanize_distribution_usage_boundary: Callable[[object], str],
+    humanize_t_track_review_status: Callable[[object], str],
+    humanize_yes_no: Callable[[object], str],
+    load_distribution_t_track_formal_pre_review_snapshot: Callable[..., dict[str, Any] | None],
+    build_distribution_t_track_formal_pre_review_readout: Callable[..., dict[str, Any]],
+) -> None:
+    with st.expander("出货风险盘前修订（T轨；页面手动补跑入口）", expanded=False):
+        st.caption("09:00 自动正式修订已在生产链固定运行；这里仅用于从页面手动补跑，或查看手动入口边界。")
+        adjustment_enabled = st.checkbox(
+            "本次生成后补跑 T轨 盘前修订",
+            key="distribution_t_track_adjustment_enabled_ui",
+            value=bool(st.session_state.get("distribution_t_track_adjustment_enabled_ui", False)),
+            help="09:00 自动正式修订已在生产链固定运行；这里只影响你这次从页面发起的补跑请求。",
+        )
+        st.selectbox(
+            "本次手动补跑边界",
+            options=["research_only", "formal_candidate", "formal_active"],
+            index=["research_only", "formal_candidate", "formal_active"].index(
+                str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only")
+                if str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only")
+                in {"research_only", "formal_candidate", "formal_active"}
+                else "research_only"
+            ),
+            key="distribution_t_track_usage_boundary_ui",
+            disabled=not adjustment_enabled,
+            format_func=humanize_distribution_usage_boundary,
+            help="如果选 formal_active，仍要满足预检(pre-review)和手动签出；否则执行端会自动降级为 formal_candidate。",
+        )
+        st.caption(
+            "边界说明：只做研究对照=只生成研究对照，不动正式入口；"
+            "手动候选入口=允许生成 formal_candidate 结果继续复核；"
+            "正式入口=允许请求 formal_active，但仍要过签出与执行端检查。"
+        )
+        c1, c2 = st.columns(2)
+        with c1:
+            st.checkbox(
+                "修订后刷新交易计划摘要(trading_plan_brief)",
+                key="distribution_t_track_refresh_trading_plan_brief_ui",
+                value=bool(st.session_state.get("distribution_t_track_refresh_trading_plan_brief_ui", False)),
+                disabled=not adjustment_enabled,
+            )
+        with c2:
+            st.checkbox(
+                "修订后刷新每日信号(daily_signals)",
+                key="distribution_t_track_refresh_daily_signals_ui",
+                value=bool(st.session_state.get("distribution_t_track_refresh_daily_signals_ui", False)),
+                disabled=not adjustment_enabled,
+            )
+        if adjustment_enabled:
+            selected_boundary = str(st.session_state.get("distribution_t_track_usage_boundary_ui") or "research_only")
+            st.caption(
+                "这次页面请求会复用既有交易计划导出主链(trader_plan_export)，不会重跑全链。"
+                "formal_candidate 只生成手动候选结果；formal_active 若缺预检(pre-review)或手动签出，会被执行端自动降级。"
+            )
+            if selected_boundary in {"formal_candidate", "formal_active"}:
+                pre_review_payload = load_distribution_t_track_formal_pre_review_snapshot(as_of_date=str(plan_date))
+                pre_review = build_distribution_t_track_formal_pre_review_readout(
+                    plan_date=str(plan_date),
+                    payload=pre_review_payload,
+                )
+                st.caption("T轨手动入口预检卡（只读）：09:00 自动正式修订已在生产链固定运行；这里仅判断页面手动补跑边界。")
+                if bool(pre_review.get("available")):
+                    pc1, pc2, pc3, pc4 = st.columns(4)
+                    with pc1:
+                        st.metric("复核状态", humanize_t_track_review_status(pre_review.get("review_status")))
+                    with pc2:
+                        st.metric(
+                            "推荐边界",
+                            humanize_distribution_usage_boundary(pre_review.get("recommended_usage_boundary") or "未知"),
+                        )
+                    with pc3:
+                        st.metric(
+                            "正式候选可用",
+                            humanize_yes_no(pre_review.get("formal_candidate_ready")),
+                        )
+                    with pc4:
+                        st.metric(
+                            "自动入口护栏满足",
+                            humanize_yes_no(pre_review.get("formal_active_ready")),
+                        )
+                    st.caption(str(pre_review.get("human_read_focus") or ""))
+                    st.caption(f"摘要：{pre_review.get('summary_line') or '无'}")
+                    st.caption(str(pre_review.get("human_read_boundary") or ""))
+                    st.caption(
+                        "执行预演："
+                        f"candidate=`{pre_review.get('candidate_preview_status') or '-'}`"
+                        f"/`{pre_review.get('candidate_preview_adjustment_status') or '-'}`；"
+                        f"active=`{pre_review.get('active_preview_status') or '-'}`"
+                        f"/`{pre_review.get('active_preview_adjustment_status') or '-'}`"
+                    )
+                    st.caption(
+                        f"手动入口需要签出：{humanize_yes_no(pre_review.get('manual_signoff_required'))}；"
+                        f"阻断原因：{pre_review.get('blocking_reasons_text') or '无'}"
+                    )
+                    st.caption(
+                        f"生成时间：{pre_review.get('generated_at') or '生成时间缺失'}；"
+                        f"来源文件：`{pre_review.get('snapshot_path') or ''}`"
+                    )
+                else:
+                    st.info(str(pre_review.get("status_reason") or "当前未读到 T轨 手动入口预检(pre-review)。"))
+            if selected_boundary == "formal_active":
+                st.checkbox(
+                    "确认本次手动补跑已完成 formal_active 签出",
+                    key="distribution_t_track_formal_active_manual_signoff_approved_ui",
+                    value=bool(
+                        st.session_state.get(
+                            "distribution_t_track_formal_active_manual_signoff_approved_ui",
+                            False,
+                        )
+                    ),
+                    help="这里只提交本次页面手动补跑的签出字段；09:00 自动入口不需要你手工签字，执行端仍会继续检查预检(pre-review)。",
+                )
+                st.warning("当前选择正式入口（formal_active）：执行端仍会检查预检(pre-review)和手动签出；缺失时会自动降级为 formal_candidate。")
 
 
 def render_trade_gate_pre_execution_summary(

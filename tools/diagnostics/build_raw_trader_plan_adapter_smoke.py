@@ -15,15 +15,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from zservices.trading.trading_plan_generation_shared import (
+    describe_workflow_plan_file,
+    resolve_existing_formal_team_plan_path,
+)
 from zservices.trading.trading_plan_offline_evaluation_service import (
     _list_plan_days,
     _plan_path_for,
     _try_read_json_dict,
     generate_paper_trading_last_report,
-)
-from zservices.trading.trading_plan_generation_shared import (
-    _describe_workflow_plan_file,
-    _resolve_existing_formal_team_plan_path,
 )
 
 
@@ -193,7 +193,7 @@ def build_formal_resolved_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = _resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        src_path = resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
         if src_path is None:
             counts["missing_source"] += 1
             continue
@@ -201,7 +201,7 @@ def build_formal_resolved_plan_sandbox(
         if not isinstance(payload, dict):
             counts["missing_source"] += 1
             continue
-        source_role = str(_describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role = str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
         source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
         formal_payload = _copy_formal_plan_row(
             payload=payload,
@@ -254,7 +254,7 @@ def build_raw_trader_plan_sandbox(
 
     for cur in source_days:
         src_dir = src_root / cur.isoformat()
-        src_path = _resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
+        src_path = resolve_existing_formal_team_plan_path(src_dir, include_baseline=True)
         if src_path is None:
             counts["missing_source"] += 1
             continue
@@ -262,7 +262,7 @@ def build_raw_trader_plan_sandbox(
         if not isinstance(payload, dict):
             counts["missing_source"] += 1
             continue
-        source_role = str(_describe_workflow_plan_file(src_path.name).get("role") or "unknown")
+        source_role = str(describe_workflow_plan_file(src_path.name).get("role") or "unknown")
         source_role_counts[source_role] = int(source_role_counts.get(source_role, 0)) + 1
         converted = _convert_one_plan(payload)
         converted_metadata = _dict_or_empty(converted.get("plan_metadata"))

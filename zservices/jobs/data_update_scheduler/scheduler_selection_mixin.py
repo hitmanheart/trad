@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     from pandas import DataFrame
 
 from zservices.trading.trading_plan_generation_shared import (
-    _formal_team_plan_file_candidates,
-    _resolve_existing_formal_team_plan_path,
+    formal_team_plan_file_candidates,
+    resolve_existing_formal_team_plan_path,
 )
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
@@ -281,7 +281,7 @@ class DataUpdateSchedulerSelectionMixin:
                 pass
             plan_output_root = task.metadata.get("plan_output_root") or "reports/trader_plans"
             plan_dir = os.path.join(str(plan_output_root), str(as_of_date))
-            formal_plan_path = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            formal_plan_path = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
             if formal_plan_path is None:
                 msg = f"missing formal_team_plan: {plan_dir}"
                 logger.error("[%s] %s", trace_id, msg)
@@ -352,7 +352,7 @@ class DataUpdateSchedulerSelectionMixin:
                 for name in sorted(os.listdir(plan_dir)):
                     if not (name.startswith("trading_plan_") and name.endswith(".json")):
                         continue
-                    if name in _formal_team_plan_file_candidates(include_baseline=True):
+                    if name in formal_team_plan_file_candidates(include_baseline=True):
                         continue
                     if name.startswith("trading_plan_baseline_") or name.startswith(
                         "trading_plan_governed_"

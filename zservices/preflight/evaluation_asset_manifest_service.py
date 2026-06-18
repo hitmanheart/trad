@@ -14,6 +14,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
+
 SCHEMA_VERSION = "evaluation_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -77,14 +82,14 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
     },
     {
         "key": "style_fit_shadow_report",
-        "snapshot_path": Path("tmp") / "style_fit_shadow_report_last.json",
+        "snapshot_path": STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         "required": False,
         "category": "training_explainer",
         "summary": "候选风格适配影子读板；先看股票有没有开始按 trader 风格分人。",
     },
     {
         "key": "held_action_score_report",
-        "snapshot_path": Path("tmp") / "held_action_score_report_last.json",
+        "snapshot_path": HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         "required": False,
         "category": "training_explainer",
         "summary": "已持仓动作影子读板；看老仓更像继续拿、减仓、退出还是候选加仓。",

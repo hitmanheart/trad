@@ -1636,19 +1636,6 @@ def _persist_stock_selection_snapshots(
                 generate_style_fit_shadow_report,
             )
 
-            structure_report = generate_structure_intent_phase1a_probe_report(
-                snapshot_root=runtime_dir / "stock_selection_history",
-                output_root=runtime_dir / "tmp",
-                latest_n=12,
-                horizons=[5, 10],
-                mode="phase1b_scores",
-                symbol_scope="snapshot_candidates",
-                write=True,
-                producer_task_type="stock_selection",
-                producer_trace_id=str(trace_id or ""),
-            )
-            structure_summary = build_structure_intent_refresh_summary(structure_report)
-            structure_summary["trigger_reason"] = "canonical_stock_selection_snapshot_persisted"
             fullscope_report = generate_structure_intent_phase1a_probe_report(
                 snapshot_root=runtime_dir / "stock_selection_history",
                 output_root=runtime_dir / "tmp" / "structure_intent_fullscope",
@@ -1662,12 +1649,13 @@ def _persist_stock_selection_snapshots(
             )
             fullscope_summary = build_structure_intent_refresh_summary(fullscope_report)
             fullscope_artifacts = fullscope_report.get("artifacts") if isinstance(fullscope_report.get("artifacts"), dict) else {}
-            structure_summary["fullscope"] = {
+            structure_summary = {
                 **fullscope_summary,
                 "trigger_reason": "canonical_stock_selection_snapshot_persisted",
                 "symbol_scope": "stock_daily_symbols",
                 "report_last": str(fullscope_artifacts.get("report_last") or ""),
                 "manifest_last": str(fullscope_artifacts.get("manifest_last") or ""),
+                "legacy_snapshot_candidates_refresh_retired": True,
             }
             task.metadata["structure_intent_refresh"] = structure_summary
         except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - defensive

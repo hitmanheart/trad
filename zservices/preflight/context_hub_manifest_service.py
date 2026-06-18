@@ -14,6 +14,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.held_action_score_report_service import (
+    OUT_HISTORY_DIR_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_HISTORY_DIR_RELATIVE_PATH,
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import (
+    OUT_HISTORY_DIR_RELATIVE_PATH as STYLE_FIT_OUT_HISTORY_DIR_RELATIVE_PATH,
+    OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+)
+
 SCHEMA_VERSION = "context_hub_manifest_v1"
 TOPIC_SCHEMA_VERSION = "context_hub_topic_index_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -390,8 +399,8 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
     {
         "key": "style_fit_shadow_report",
         "topic": "selector",
-        "snapshot_path": Path("tmp") / "style_fit_shadow_report_last.json",
-        "history_dir": Path("tmp") / "style_fit_shadow_report_history",
+        "snapshot_path": STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+        "history_dir": STYLE_FIT_OUT_HISTORY_DIR_RELATIVE_PATH,
         "required": False,
         "priority": 15,
         "summary": "候选风格适配影子读板快照。",
@@ -402,8 +411,8 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
     {
         "key": "held_action_score_report",
         "topic": "selector",
-        "snapshot_path": Path("tmp") / "held_action_score_report_last.json",
-        "history_dir": Path("tmp") / "held_action_score_report_history",
+        "snapshot_path": HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+        "history_dir": HELD_ACTION_SCORE_OUT_HISTORY_DIR_RELATIVE_PATH,
         "required": False,
         "priority": 16,
         "summary": "已持仓动作影子读板快照。",
@@ -414,8 +423,8 @@ _ASSET_SPECS: tuple[dict[str, Any], ...] = (
     {
         "key": "structure_intent_report",
         "topic": "selector",
-        "snapshot_path": Path("tmp") / "structure_intent_manifest_last.json",
-        "history_dir": Path("tmp") / "structure_intent_report_history",
+        "snapshot_path": Path("tmp") / "structure_intent_fullscope" / "structure_intent_manifest_last.json",
+        "history_dir": Path("tmp") / "structure_intent_fullscope" / "structure_intent_report_history",
         "required": False,
         "priority": 17,
         "summary": "结构意图 research-only 读板快照。",

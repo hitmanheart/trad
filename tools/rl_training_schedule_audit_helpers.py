@@ -6,6 +6,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import time
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +49,29 @@ __all__ = [
     '_select_stock_selection_quality_weekly_row',
     '_build_stock_selection_quality_quickcheck_trader_row',
     '_build_stock_selection_quality_quickcheck',
+    '_collect_local_index_daily_coverage',
+    '_build_index_daily_preflight',
+    '_collect_market_env_cache_targets',
+    '_build_training_preflight_summary',
+    '_build_training_preflight_bundle',
+    '_build_plan_input_consistency_summary_fields',
+    '_build_plan_input_consistency_missing_window_payload',
+    '_build_plan_input_consistency_diag_base',
+    '_apply_plan_input_consistency_refresh_outcome',
+    '_dedupe_keep_order',
+    '_sample_symbols_for_prewarm',
+    '_build_prewarm_symbol_plan',
+    '_count_loaded_vs_missing_symbols',
+    '_build_prewarm_trader_result',
+    '_build_prewarm_trader_symbol_inputs',
+    '_build_selector_quality_quickcheck_summary_fields',
+    '_build_ohlcv_prewarm_summary_fields',
+    '_try_read_json_dict',
+    '_training_plan_path_for',
+    '_clone_jsonable_dict',
+    '_load_plan_inputs_for_refresh',
+    '_normalize_refresh_trader_order',
+    '_build_backfill_refresh_diag',
     '_trigger_training_post_eval_cloud_review_for_batch',
     '_cosine_sim_3',
     '_jaccard',
@@ -61,6 +88,33 @@ __all__ = [
     '_build_style_divergence_report',
     '_apply_style_divergence_manifest_metadata',
 ]
+
+
+# Placeholder bindings for static analysis; configure_main_module() overwrites them at runtime.
+RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError)
+RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS = (RuntimeError, OSError, TypeError, ValueError, AttributeError)
+RL_OBSERVATION_SCHEMA_VERSION_FORMAL = ""
+_CLOUD_REVIEW_ACCEPTED_STATUSES: set[str] = set()
+_FORMALIZED_REWARD_CANDIDATE_PACK_IDS: set[str] = set()
+_OPTIMIZATION_LANES: set[str] = set()
+_REWARD_CANDIDATE_PACK_PRESETS: dict[str, dict[str, Any]] = {}
+_ROLE_CONTRACT_FIELDS: dict[str, dict[str, Any]] = {}
+_ROLE_CONTRACT_SOURCE_DOC = ""
+_ROLE_OBSERVATION_FIT_RULES: dict[str, dict[str, Any]] = {}
+_STOCK_SELECTION_QUALITY_WEEKLY_ROLLUP_LAST_PATH = Path("runtime_data/stock_selection_quality_weekly_rollup_last.json")
+_STYLE_DIVERGENCE_SUMMARY_KEYS: tuple[str, ...] = ()
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return {}
+
+
+def _safe_float(v: object) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def configure_main_module(main_module: object) -> None:
@@ -82,6 +136,645 @@ def configure_main_module(main_module: object) -> None:
         '_safe_float',
     ]:
         globals()[name] = getattr(main_module, name)
+
+
+def _collect_local_index_daily_coverage(*, dataset_dir: Path) -> dict[str, Any]:
+    pat = re.compile(r"^(\d{8})_index_daily\.csv$")
+    dates: list[str] = []
+    if dataset_dir.exists():
+        for item in dataset_dir.glob("*.csv"):
+            m = pat.match(item.name)
+            if m:
+                dates.append(m.group(1))
+    dates = sorted(set(dates))
+    latest = dates[-1] if dates else ""
+    oldest = dates[0] if dates else ""
+    return {
+        "dataset_dir": str(dataset_dir.as_posix()),
+        "exists": bool(dataset_dir.exists()),
+        "snapshot_file_count": int(len(dates)),
+        "oldest_trade_date": oldest,
+        "latest_trade_date": latest,
+    }
+
+
+def _build_index_daily_preflight(*, coverage: dict[str, Any], as_of_date: str) -> dict[str, Any]:
+    latest = str(coverage.get("latest_trade_date") or "").strip()
+    gap_days: int | None = None
+    if latest and str(as_of_date or "").strip():
+        try:
+            latest_dt = datetime.strptime(latest, "%Y%m%d").date()
+            target_dt = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
+            gap_days = int((target_dt - latest_dt).days)
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+            gap_days = None
+    ready = bool(latest)
+    if gap_days is not None:
+        ready = ready and gap_days <= 7
+    return {
+        "status": "ready" if ready else "attention",
+        "local_index_daily": dict(coverage),
+        "requested_as_of_date": str(as_of_date or ""),
+        "calendar_gap_days_vs_as_of_date": gap_days,
+        "note": "facts-only：训练前先看本地 index_daily 是否足够新，减少拿旧指数数据白跑长训。",
+    }
+
+
+def _collect_market_env_cache_targets(*, schedule: dict[str, Any], traders: list[str]) -> dict[str, Any]:
+    index_symbols: list[str] = []
+    lookback_days = 120
+    for trader in list(traders or []):
+        node = schedule.get(str(trader)) if isinstance(schedule.get(str(trader)), dict) else {}
+        index_symbol = str(node.get("market_env_index_symbol") or "000001.SH").strip() or "000001.SH"
+        if index_symbol not in index_symbols:
+            index_symbols.append(index_symbol)
+        try:
+            lookback_days = max(int(lookback_days), int(node.get("market_env_lookback_days") or 120))
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+            lookback_days = max(int(lookback_days), 120)
+    return {
+        "index_symbols": list(index_symbols or ["000001.SH"]),
+        "lookback_days": int(max(20, lookback_days)),
+    }
+
+
+def _build_training_preflight_summary(preflight: dict[str, Any]) -> dict[str, Any]:
+    raw = preflight if isinstance(preflight, dict) else {}
+    index_daily = raw.get("index_daily") if isinstance(raw.get("index_daily"), dict) else {}
+    market_env = raw.get("market_env_daily_facts") if isinstance(raw.get("market_env_daily_facts"), dict) else {}
+    targets = raw.get("market_env_cache_targets") if isinstance(raw.get("market_env_cache_targets"), dict) else {}
+    ohlcv_prewarm = raw.get("ohlcv_prewarm") if isinstance(raw.get("ohlcv_prewarm"), dict) else {}
+    market_env_status = str(market_env.get("status") or "").strip()
+    market_env_ready = bool(market_env.get("ready"))
+    if "ready" not in market_env:
+        market_env_ready = bool(market_env.get("success")) or market_env_status == "ready"
+    market_env_effective_source = str(
+        market_env.get("effective_source") or market_env.get("source") or ""
+    ).strip()
+    return {
+        "index_daily_status": str(index_daily.get("status") or ""),
+        "index_daily_gap_days": index_daily.get("calendar_gap_days_vs_as_of_date"),
+        "market_env_ready": bool(market_env_ready),
+        "market_env_status": market_env_status,
+        "market_env_effective_source": market_env_effective_source,
+        "market_env_index_symbols": list(targets.get("index_symbols") or []),
+        "market_env_lookback_days": int(targets.get("lookback_days") or 0),
+        **_build_plan_input_consistency_summary_fields(raw.get("plan_input_consistency")),
+        **_build_selector_quality_quickcheck_summary_fields(raw.get("stock_selection_quality_quickcheck")),
+        **_build_ohlcv_prewarm_summary_fields(ohlcv_prewarm),
+    }
+
+
+def _build_training_preflight_bundle(
+    *,
+    index_daily_preflight: dict[str, Any],
+    market_env_cache_targets: dict[str, Any],
+    market_env_daily_facts_preflight: dict[str, Any],
+    plan_input_consistency_preflight: dict[str, Any],
+    stock_selection_quality_quickcheck: dict[str, Any],
+    ohlcv_prewarm: dict[str, Any],
+    sched_path: Path,
+    traders: list[str],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    summary_source = {
+        "index_daily": dict(index_daily_preflight),
+        "market_env_cache_targets": dict(market_env_cache_targets),
+        "market_env_daily_facts": dict(market_env_daily_facts_preflight),
+        "plan_input_consistency": dict(plan_input_consistency_preflight),
+        "stock_selection_quality_quickcheck": dict(stock_selection_quality_quickcheck),
+        "ohlcv_prewarm": dict(ohlcv_prewarm),
+    }
+    training_preflight: dict[str, Any] = {
+        "facts_only": True,
+        **summary_source,
+        "summary": _build_training_preflight_summary(summary_source),
+        "note": "训练前默认只做留痕和预热；但若最新 trader plan 与当前主链仍存在 stale_plan_inputs 且自动刷新失败，则正式训练会 fail-fast 阻断。",
+    }
+    if bool(plan_input_consistency_preflight.get("blocked")):
+        return training_preflight, {
+            "status": "blocked",
+            "reason": str(plan_input_consistency_preflight.get("reason") or "stale_plan_inputs_after_refresh"),
+            "message": str(plan_input_consistency_preflight.get("summary_line") or ""),
+            "schedule_path": str(sched_path.as_posix()),
+            "trader_types": list(traders),
+            "training_preflight": dict(training_preflight),
+        }
+    return training_preflight, None
+
+
+def _build_plan_input_consistency_summary_fields(payload: object) -> dict[str, Any]:
+    plan_input_consistency = payload if isinstance(payload, dict) else {}
+    return {
+        "plan_input_consistency_status": str(plan_input_consistency.get("status") or ""),
+        "plan_input_consistency_window_end": str(plan_input_consistency.get("latest_plan_window_end") or ""),
+        "plan_input_consistency_stale": bool(plan_input_consistency.get("stale_plan_inputs")),
+        "plan_input_consistency_refresh_status": str(plan_input_consistency.get("refresh_status") or ""),
+        "plan_input_consistency_stale_trader_count": int(
+            len(plan_input_consistency.get("stale_traders") or [])
+        ),
+    }
+
+
+def _build_selector_quality_quickcheck_summary_fields(payload: object) -> dict[str, Any]:
+    selector_quality_quickcheck = payload if isinstance(payload, dict) else {}
+    return {
+        "selector_quality_quickcheck_status": str(selector_quality_quickcheck.get("status") or ""),
+        "selector_quality_quickcheck_recommended_action": str(
+            selector_quality_quickcheck.get("recommended_action") or ""
+        ),
+        "selector_quality_quickcheck_stop_training_recommended": bool(
+            selector_quality_quickcheck.get("stop_training_recommended")
+        ),
+        "selector_quality_quickcheck_severe_trader_count": int(
+            len(selector_quality_quickcheck.get("severe_traders") or [])
+        ),
+        "selector_quality_quickcheck_warning_trader_count": int(
+            len(selector_quality_quickcheck.get("warning_traders") or [])
+        ),
+        "selector_quality_quickcheck_summary_line": str(selector_quality_quickcheck.get("summary_line") or ""),
+    }
+
+
+def _build_ohlcv_prewarm_summary_fields(payload: object) -> dict[str, Any]:
+    ohlcv_prewarm = payload if isinstance(payload, dict) else {}
+    return {
+        "ohlcv_prewarm_status": str(ohlcv_prewarm.get("status") or ""),
+        "ohlcv_prewarm_requested_symbols": int(ohlcv_prewarm.get("requested_symbols") or 0),
+        "ohlcv_prewarm_loaded_symbols": int(ohlcv_prewarm.get("loaded_symbols") or 0),
+        "ohlcv_prewarm_wall_seconds": float(ohlcv_prewarm.get("wall_seconds") or 0.0),
+    }
+
+
+def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except RECOVERABLE_TRAINING_SCHEDULE_JSON_EXCEPTIONS:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: str) -> Path:
+    day_dir = Path(plan_root) / str(as_of_date)
+    if str(trader_type or "").strip() == "default":
+        return day_dir / "trading_plan_default.json"
+    return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
+
+
+def _clone_jsonable_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
+    node = payload if isinstance(payload, dict) else {}
+    return json.loads(json.dumps(node, ensure_ascii=False)) if node else {}
+
+
+def _load_plan_inputs_for_refresh(
+    *,
+    plan_root: Path,
+    as_of_date: str,
+    trader_type: str,
+) -> dict[str, Any]:
+    plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader_type)
+    payload = _try_read_json_dict(plan_path) or {}
+    raw_inputs = payload.get("plan_inputs") if isinstance(payload.get("plan_inputs"), dict) else {}
+    default_inputs = raw_inputs.get("default") if isinstance(raw_inputs.get("default"), dict) else {}
+    trader_inputs = raw_inputs.get(str(trader_type)) if isinstance(raw_inputs.get(str(trader_type)), dict) else {}
+
+    if str(trader_type) == "default":
+        return {"default": _clone_jsonable_dict(default_inputs)} if default_inputs else {}
+
+    out: dict[str, Any] = {}
+    if default_inputs:
+        out["default"] = _clone_jsonable_dict(default_inputs)
+    if trader_inputs:
+        out[str(trader_type)] = _clone_jsonable_dict(trader_inputs)
+    return out
+
+
+def _normalize_refresh_trader_order(stale_traders: list[str]) -> list[str]:
+    normalized_traders = [
+        str(item).strip()
+        for item in list(stale_traders or [])
+        if str(item).strip()
+    ]
+    ordered_traders: list[str] = []
+    for trader in ["default", *normalized_traders]:
+        if trader in normalized_traders and trader not in ordered_traders:
+            ordered_traders.append(trader)
+    return ordered_traders
+
+
+def _build_backfill_refresh_diag(*, result: Any, missing_traders: list[str]) -> dict[str, Any]:
+    return {
+        "status": "ok" if int(getattr(result, "errors", 0) or 0) == 0 else "error",
+        "missing_traders_requested": list(missing_traders),
+        "files_written": int(getattr(result, "files_written", 0) or 0),
+        "errors": int(getattr(result, "errors", 0) or 0),
+        "missing_files_total": int(getattr(result, "missing_files_total", 0) or 0),
+    }
+
+
+def _refresh_training_plan_inputs_for_window_end(
+    *,
+    plan_root: Path,
+    snapshot_root: Path,
+    as_of_date: str,
+    stale_traders: list[str],
+) -> dict[str, Any]:
+    from zservices.trading.trading_plan_backfill_service import backfill_missing_trader_plans
+    from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+
+    ordered_traders = _normalize_refresh_trader_order(stale_traders)
+    if not ordered_traders:
+        return {
+            "status": "skipped",
+            "reason": "no_stale_traders",
+            "refreshed_traders": [],
+            "failed_traders": [],
+            "missing_traders_before_refresh": [],
+            "backfill": {},
+        }
+
+    missing_traders = [
+        trader
+        for trader in ordered_traders
+        if not _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader).exists()
+    ]
+    backfill_diag: dict[str, Any] = {}
+    if missing_traders:
+        result = backfill_missing_trader_plans(
+            plan_root=str(plan_root).replace("\\", "/"),
+            snapshot_root=str(snapshot_root).replace("\\", "/"),
+            end_date=str(as_of_date),
+            horizon_trading_days=1,
+            trader_types=list(missing_traders),
+            dry_run=False,
+        )
+        backfill_diag = _build_backfill_refresh_diag(result=result, missing_traders=missing_traders)
+
+    refreshed_traders: list[str] = []
+    failed_traders: list[str] = []
+    skipped_traders: dict[str, str] = {}
+    for trader in ordered_traders:
+        plan_path = _training_plan_path_for(plan_root=plan_root, as_of_date=as_of_date, trader_type=trader)
+        if not plan_path.exists():
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "plan_missing_after_backfill"
+            continue
+        refresh_inputs = _load_plan_inputs_for_refresh(
+            plan_root=plan_root,
+            as_of_date=str(as_of_date),
+            trader_type=str(trader),
+        )
+        if not refresh_inputs:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "missing_plan_inputs_for_refresh"
+            continue
+        try:
+            generate_trading_plan_for_date(
+                as_of_date=str(as_of_date),
+                trader_types=None if str(trader) == "default" else [str(trader)],
+                account_config=None,
+                output_dir=str(plan_path.parent).replace("\\", "/"),
+                plan_inputs=refresh_inputs,
+                prefer_governed_output=False,
+            )
+        except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS as exc:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = f"refresh_failed:{exc}"
+            continue
+        if plan_path.exists():
+            refreshed_traders.append(str(trader))
+        else:
+            failed_traders.append(str(trader))
+            skipped_traders[str(trader)] = "plan_missing_after_refresh"
+
+    status = "ok" if not failed_traders else ("partial" if refreshed_traders else "error")
+    return {
+        "status": status,
+        "reason": "" if status == "ok" else "refresh_failed_for_some_traders",
+        "refreshed_traders": list(refreshed_traders),
+        "failed_traders": list(failed_traders),
+        "skipped_trader_reasons": dict(skipped_traders),
+        "missing_traders_before_refresh": list(missing_traders),
+        "backfill": dict(backfill_diag),
+    }
+
+
+def _ensure_latest_trading_plan_input_consistency(
+    *,
+    trader_types: list[str],
+    allow_refresh: bool,
+    plan_root: Path | None = None,
+    snapshot_root: Path | None = None,
+) -> dict[str, Any]:
+    from datetime import date as _date
+
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _build_window_end_plan_input_consistency_snapshot,
+        get_latest_plan_window_end,
+    )
+
+    resolved_plan_root = Path(plan_root) if plan_root is not None else (Path("reports") / "trader_plans")
+    resolved_snapshot_root = (
+        Path(snapshot_root) if snapshot_root is not None else (Path("runtime_data") / "stock_selection_history")
+    )
+    effective_traders: list[str] = []
+    for trader in ["default", *list(trader_types or [])]:
+        trader_key = str(trader).strip()
+        if trader_key and trader_key not in effective_traders:
+            effective_traders.append(trader_key)
+
+    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
+    if not latest_window_end:
+        return _build_plan_input_consistency_missing_window_payload()
+
+    before = _build_window_end_plan_input_consistency_snapshot(
+        plan_root=resolved_plan_root,
+        window_end_day=_date.fromisoformat(latest_window_end),
+        trader_types=list(effective_traders),
+    )
+    stale_before = bool(before.get("stale_plan_inputs"))
+    diag: dict[str, Any] = _build_plan_input_consistency_diag_base(
+        latest_window_end=str(latest_window_end),
+        before=before,
+    )
+    if not stale_before:
+        diag["summary_line"] = f"最新 trader plan({latest_window_end}) 与当前主链一致，无需刷新。"
+        return diag
+
+    if not bool(allow_refresh):
+        diag["refresh_status"] = "skipped_refresh_disabled"
+        diag["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 存在 stale_plan_inputs，但当前不允许自动刷新。"
+        )
+        return diag
+
+    refresh_diag = _refresh_training_plan_inputs_for_window_end(
+        plan_root=resolved_plan_root,
+        snapshot_root=resolved_snapshot_root,
+        as_of_date=str(latest_window_end),
+        stale_traders=list(before.get("stale_traders") or []),
+    )
+    after = _build_window_end_plan_input_consistency_snapshot(
+        plan_root=resolved_plan_root,
+        window_end_day=_date.fromisoformat(latest_window_end),
+        trader_types=list(effective_traders),
+    )
+    return _apply_plan_input_consistency_refresh_outcome(
+        diag=diag,
+        latest_window_end=str(latest_window_end),
+        refresh_diag=refresh_diag,
+        after=after,
+    )
+
+
+def _build_plan_input_consistency_missing_window_payload() -> dict[str, Any]:
+    return {
+        "facts_only": True,
+        "status": "missing_plan_window",
+        "latest_plan_window_end": "",
+        "stale_plan_inputs": False,
+        "stale_traders": [],
+        "refresh_attempted": False,
+        "refresh_status": "not_needed",
+        "blocked": False,
+        "summary_line": "当前没有可检查的最新 trader plan 窗口，暂不做 plan_input_consistency 预检。",
+    }
+
+
+def _build_plan_input_consistency_diag_base(
+    *,
+    latest_window_end: str,
+    before: dict[str, Any],
+) -> dict[str, Any]:
+    stale_before = bool(before.get("stale_plan_inputs"))
+    return {
+        "facts_only": True,
+        "status": "ready" if not stale_before else "attention",
+        "latest_plan_window_end": str(latest_window_end),
+        "stale_plan_inputs": bool(stale_before),
+        "stale_traders": list(before.get("stale_traders") or []),
+        "refresh_attempted": False,
+        "refresh_status": "not_needed",
+        "blocked": False,
+        "before": dict(before),
+    }
+
+
+def _apply_plan_input_consistency_refresh_outcome(
+    *,
+    diag: dict[str, Any],
+    latest_window_end: str,
+    refresh_diag: dict[str, Any],
+    after: dict[str, Any],
+) -> dict[str, Any]:
+    stale_after = bool(after.get("stale_plan_inputs"))
+    updated = dict(diag)
+    updated.update(
+        {
+            "status": "ready" if not stale_after else "blocked",
+            "stale_plan_inputs": bool(stale_after),
+            "stale_traders": list(after.get("stale_traders") or []),
+            "refresh_attempted": True,
+            "refresh_status": "refreshed_ok" if not stale_after else str(refresh_diag.get("status") or "error"),
+            "blocked": bool(stale_after),
+            "refresh": dict(refresh_diag),
+            "after": dict(after),
+        }
+    )
+    if stale_after:
+        updated["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 已尝试自动刷新，但仍存在 stale_plan_inputs，正式训练需 fail-fast。"
+        )
+        updated["reason"] = "stale_plan_inputs_after_refresh"
+    else:
+        updated["summary_line"] = (
+            f"最新 trader plan({latest_window_end}) 原先 stale，现已自动刷新并与当前主链一致。"
+        )
+    return updated
+
+
+def _dedupe_keep_order(symbols: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in list(symbols or []):
+        sym = str(item or "").strip()
+        if not sym or sym in seen:
+            continue
+        seen.add(sym)
+        out.append(sym)
+    return out
+
+
+def _sample_symbols_for_prewarm(*, symbols: list[str], limit: int, seed: int, preserve_order: bool) -> list[str]:
+    ordered = _dedupe_keep_order(symbols)
+    if limit <= 0 or len(ordered) <= int(limit):
+        return ordered
+    if preserve_order:
+        return ordered[: int(limit)]
+    import numpy as _np
+
+    rng = _np.random.default_rng(int(seed))
+    perm = list(rng.permutation(len(ordered)))
+    picked = [ordered[int(i)] for i in perm[: int(limit)]]
+    return _dedupe_keep_order(picked)
+
+
+def _build_prewarm_symbol_plan(
+    *,
+    universe_symbols: list[str],
+    candidate_symbols: list[str],
+    max_broad: int,
+    max_fine: int,
+    seed: int,
+) -> dict[str, Any]:
+    broad_target = min(len(universe_symbols), max(int(max_broad), min(int(max_broad) * 2, 400)))
+    fine_target = min(len(candidate_symbols), max(int(max_fine), min(int(max_fine) * 2, 600)))
+    broad_symbols = _sample_symbols_for_prewarm(
+        symbols=universe_symbols,
+        limit=int(broad_target),
+        seed=int(seed),
+        preserve_order=False,
+    )
+    fine_symbols = _sample_symbols_for_prewarm(
+        symbols=candidate_symbols,
+        limit=int(fine_target),
+        seed=int(seed) + 1,
+        preserve_order=True,
+    )
+    requested_symbols = _dedupe_keep_order(list(broad_symbols) + list(fine_symbols))
+    return {
+        "broad_target": int(broad_target),
+        "fine_target": int(fine_target),
+        "broad_symbols": list(broad_symbols),
+        "fine_symbols": list(fine_symbols),
+        "requested_symbols": list(requested_symbols),
+    }
+
+
+def _count_loaded_vs_missing_symbols(
+    *,
+    requested_symbols: list[str],
+    load_symbol_window: Callable[[str], object],
+) -> tuple[int, int]:
+    loaded_count = 0
+    missing_count = 0
+    for sym in list(requested_symbols or []):
+        df = load_symbol_window(str(sym))
+        if df is None or getattr(df, "empty", True):
+            missing_count += 1
+        else:
+            loaded_count += 1
+    return int(loaded_count), int(missing_count)
+
+
+def _build_prewarm_trader_result(
+    *,
+    window_days: int,
+    min_rows_required: int,
+    requested_symbols: list[str],
+    broad_symbols: list[str],
+    fine_symbols: list[str],
+    loaded_count: int,
+    missing_count: int,
+    enable_cyq_features: bool,
+    started_at: float,
+) -> dict[str, Any]:
+    return {
+        "window_days": int(window_days),
+        "min_rows_required": int(min_rows_required),
+        "requested_symbols": int(len(requested_symbols)),
+        "loaded_symbols": int(loaded_count),
+        "missing_symbols": int(missing_count),
+        "broad_symbols_sampled": int(len(broad_symbols)),
+        "candidate_symbols_sampled": int(len(fine_symbols)),
+        "enable_cyq_features": bool(enable_cyq_features),
+        "wall_seconds": round(max(time.perf_counter() - started_at, 0.0), 3),
+    }
+
+
+def _build_prewarm_trader_symbol_inputs(
+    *,
+    meta: dict[str, Any],
+    trader: str,
+    args_seed: int,
+    default_symbol_dir: Path,
+    raw_root: Path,
+    stock_pool_symbols: list[str],
+    runtime_dir_default: Path,
+    resolve_observation_profile: Callable[[dict[str, Any]], dict[str, Any]],
+    resolve_symbol_daily_dir: Callable[[Path], Path],
+    load_universe_symbols_from_local_daily_dir: Callable[[Path], list[str]],
+    load_candidate_pool: Callable[[Path, str, object], list[str]],
+    restrict_symbols_to_formal_universe: Callable[[list[str], list[str], str], tuple[list[str], object]],
+    filter_symbols_for_local_d1_features: Callable[[list[str], Path, bool, str], tuple[list[str], object]],
+) -> dict[str, Any]:
+    observation_profile_diag = resolve_observation_profile(meta)
+    enable_cyq_features = bool(
+        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
+    )
+    runtime_dir = Path(str(meta.get("runtime_dir") or runtime_dir_default))
+    data_root = Path(str(meta.get("data_root") or default_symbol_dir))
+    data_root = resolve_symbol_daily_dir(data_root)
+    seed = int(meta.get("seed") or args_seed)
+    window_days = int(meta.get("window_days") or 365)
+    window_size = int(meta.get("window_size") or 30)
+    min_rows_required = int(meta.get("min_rows_required") or max(window_size + 2, 70))
+    max_broad = int(meta.get("max_broad_symbols") or 200)
+    max_fine = int(meta.get("max_fine_symbols") or 300)
+
+    universe_symbols: list[str] = []
+    if isinstance(meta.get("universe_symbols"), list):
+        universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
+    if not universe_symbols and stock_pool_symbols:
+        universe_symbols = list(stock_pool_symbols)
+    if not universe_symbols:
+        universe_symbols = load_universe_symbols_from_local_daily_dir(data_root)
+
+    candidate_symbols = load_candidate_pool(
+        runtime_dir,
+        str(trader),
+        meta.get("candidate_snapshot_path"),
+    )
+
+    if stock_pool_symbols:
+        universe_symbols, _ = restrict_symbols_to_formal_universe(
+            universe_symbols,
+            stock_pool_symbols,
+            "prewarm_universe_formal_stock_pool",
+        )
+        candidate_symbols, _ = restrict_symbols_to_formal_universe(
+            candidate_symbols,
+            stock_pool_symbols,
+            "prewarm_candidate_formal_stock_pool",
+        )
+
+    universe_symbols, _ = filter_symbols_for_local_d1_features(
+        universe_symbols,
+        raw_root,
+        bool(enable_cyq_features),
+        "prewarm_universe",
+    )
+    candidate_symbols, _ = filter_symbols_for_local_d1_features(
+        candidate_symbols,
+        raw_root,
+        bool(enable_cyq_features),
+        "prewarm_candidate",
+    )
+
+    return {
+        "enable_cyq_features": bool(enable_cyq_features),
+        "runtime_dir": runtime_dir,
+        "data_root": data_root,
+        "seed": int(seed),
+        "window_days": int(window_days),
+        "window_size": int(window_size),
+        "min_rows_required": int(min_rows_required),
+        "max_broad": int(max_broad),
+        "max_fine": int(max_fine),
+        "universe_symbols": list(universe_symbols),
+        "candidate_symbols": list(candidate_symbols),
+    }
 
 
 def _role_contract_fields_for_trader(trader_type: str) -> dict[str, Any]:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.theme_structure_research_readout_service import (
+    OUT_LAST_RELATIVE_PATH,
     generate_theme_structure_research_readout,
 )
 
@@ -112,7 +113,7 @@ def test_generate_theme_structure_research_readout_builds_localized_resilience_p
     assert len(out["selected_themes"]) == 3
     assert out["selected_themes"][0]["theme_name"] == "黄金概念"
     assert "orders" in out["must_not_read_as"]
-    assert (runtime_root / "tmp" / "theme_structure_research_readout_last.json").exists()
+    assert (runtime_root / OUT_LAST_RELATIVE_PATH).exists()
 
 
 def test_generate_theme_structure_research_readout_returns_missing_when_required_facts_absent(

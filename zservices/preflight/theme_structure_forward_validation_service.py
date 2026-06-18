@@ -31,6 +31,8 @@ DEFAULT_STATUS_PAIRS = (
 )
 SCHEMA_VERSION = "theme_structure_forward_validation_v1"
 USAGE_BOUNDARY = "theme_structure_forward_validation_research_only"
+OUT_LAST_RELATIVE_PATH = Path("tmp") / "theme_structure_forward_validation_last.json"
+OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "theme_structure_forward_validation_history"
 MUST_NOT_READ_AS = [
     "formal_trading_signal",
     "trading_plan_generation",
@@ -473,13 +475,13 @@ def generate_theme_structure_forward_validation(
         },
         "input_sources": {
             "index_daily": index_daily_path.as_posix(),
-            "theme_structure_readout": "runtime_data/tmp/theme_structure_research_readout_last.json (no-write replay by as_of_date)",
+            "theme_structure_readout": f"{(Path('runtime_data') / OUT_LAST_RELATIVE_PATH).as_posix()} (no-write replay by as_of_date)",
         },
     }
 
     if write:
-        out_last = output_root / "tmp" / "theme_structure_forward_validation_last.json"
-        history_dir = output_root / "tmp" / "theme_structure_forward_validation_history"
+        out_last = output_root / OUT_LAST_RELATIVE_PATH
+        history_dir = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
         history_name = (
             f"{payload['as_of_end'] or datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
             "_theme_structure_forward_validation.json"
@@ -499,6 +501,8 @@ __all__ = [
     "DEFAULT_HORIZONS",
     "DEFAULT_INDEX_DAILY_PATH",
     "DEFAULT_STATUS_PAIRS",
+    "OUT_HISTORY_DIR_RELATIVE_PATH",
+    "OUT_LAST_RELATIVE_PATH",
     "SCHEMA_VERSION",
     "generate_theme_structure_forward_validation",
 ]

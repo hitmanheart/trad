@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zservices.preflight.distribution_d_track_formal_pre_review_service import (
     build_distribution_d_track_formal_pre_review_summary,
 )
@@ -44,22 +45,33 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
-from zservices.preflight.review_case_pack_service import (
-    resolve_cognitive_evidence_mode,
-    resolve_cognitive_issue_contract,
-)
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
+from zservices.preflight.trading_plan_briefing_helpers import (
+    RL_STEP_C_SYSTEM_REVIEW_FIELDS as _RL_STEP_C_SYSTEM_REVIEW_FIELDS,
+    STOCK_SELECTION_HISTORY_DIR as _STOCK_SELECTION_HISTORY_DIR,
+    build_active_experience_warnings as _build_active_experience_warnings,
+    build_market_breadth_crosscheck_brief as _build_market_breadth_crosscheck_brief,
+    build_orders_summary as _build_orders_summary,
+    build_position_sizing_posterior_brief as _build_position_sizing_posterior_brief,
+    build_structure_intent_research_summary as _build_structure_intent_research_summary,
+    build_team_weights as _build_team_weights,
+    build_theme_structure_brief as _build_theme_structure_brief,
+    build_top_picks as _build_top_picks,
+    build_upstream_selection_repair_priority_summary as _build_upstream_selection_repair_priority_summary,
+    load_runtime_artifact_snapshot as _load_runtime_artifact_snapshot,
+    summarize_rl_step_c_system_review as _summarize_rl_step_c_system_review,
+    try_read_runtime_json as _try_read_runtime_json,
+)
 from zservices.trading.trading_plan_generation_shared import (
-    _describe_workflow_plan_file,
-    _resolve_existing_formal_team_plan_path,
+    describe_workflow_plan_file,
+    resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
-_RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
-    "selection_scores_raw",
-    "effective_scores",
-    "ranked_symbols",
-)
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TEST_DIR = "test"
+_RUNTIME_TMP_DIR = "tmp"
+_RUNTIME_REVIEW_DIR = "review"
 
 
 def _utc_now_iso() -> str:
@@ -68,8 +80,8 @@ def _utc_now_iso() -> str:
 
 def _default_output_root() -> Path:
     if os.environ.get("PYTEST_CURRENT_TEST"):
-        return Path("runtime_data") / "test"
-    return Path("runtime_data")
+        return _RUNTIME_ROOT / _RUNTIME_TEST_DIR
+    return _RUNTIME_ROOT
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -87,285 +99,6 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
-    quality_section = rootcause.get("quality_section") if isinstance(rootcause, dict) and isinstance(rootcause.get("quality_section"), dict) else {}
-    priority = (
-        quality_section.get("upstream_selection_repair_priority")
-        if isinstance(quality_section.get("upstream_selection_repair_priority"), dict)
-        else {}
-    )
-    if priority:
-        rows = priority.get("priority_rows") if isinstance(priority.get("priority_rows"), list) else []
-        return {
-            "status": str(priority.get("status") or "ready"),
-            "summary_line": str(priority.get("summary_line") or ""),
-            "priority_rule": str(priority.get("priority_rule") or ""),
-            "priority_rows": [
-                {
-                    "trader_type": str(row.get("trader_type") or ""),
-                    "priority_tier": str(row.get("priority_tier") or ""),
-                    "blocking_horizons": list(row.get("blocking_horizons") or []),
-                    "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
-                    "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
-                    "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
-                    "weighted_top10_avg_return": row.get("weighted_top10_avg_return"),
-                    "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
-                    "money_first_status": str(row.get("money_first_status") or ""),
-                    "reason": str(row.get("reason") or ""),
-                    "next_focus": str(row.get("next_focus") or ""),
-                    "best_regime_hint": (
-                        dict(row.get("best_regime_hint") or {})
-                        if isinstance(row.get("best_regime_hint"), dict)
-                        else {}
-                    ),
-                }
-                for row in rows[:4]
-                if isinstance(row, dict)
-            ],
-        }
-    return {
-        "status": "missing",
-        "summary_line": "缺少 upstream selection repair priority。",
-        "priority_rule": "",
-        "priority_rows": [],
-    }
-
-
-def _summarize_rl_step_c_system_review(
-    raw: dict[str, Any] | None,
-    *,
-    field: str,
-) -> dict[str, Any]:
-    if isinstance(raw, dict):
-        apply_path = str(raw.get("apply_path") or "")
-        if not apply_path:
-            if bool(raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))):
-                apply_path = "readonly_or_zero_behavior"
-            elif bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion"))):
-                apply_path = "capital_behavior_change"
-            elif bool(raw.get("capability_migration_ready", raw.get("ready_for_deletion_discussion"))):
-                apply_path = "bounded_responsibility_transfer"
-            else:
-                apply_path = "readonly_or_zero_behavior"
-        path_blockers = [str(item) for item in (raw.get("path_blockers") or []) if str(item or "").strip()]
-        if not path_blockers:
-            if apply_path == "readonly_or_zero_behavior":
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or []
-                    )
-                    if str(item or "").strip()
-                ]
-            else:
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("formal_behavior_blockers")
-                        or raw.get("money_gate_blockers")
-                        or raw.get("compare_failures")
-                        or []
-                    )
-                    if str(item or "").strip()
-                ]
-        apply_path_status = str(raw.get("apply_path_status") or "")
-        if not apply_path_status:
-            if apply_path == "readonly_or_zero_behavior" and bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ):
-                apply_path_status = "ready_for_zero_behavior_cleanup"
-            elif apply_path == "bounded_responsibility_transfer":
-                apply_path_status = "blocked_by_system_evidence" if path_blockers else "ready_for_bounded_transfer_review"
-            elif apply_path == "capital_behavior_change":
-                apply_path_status = (
-                    "ready_for_capital_behavior_review"
-                    if bool(raw.get("formal_behavior_apply_allowed", raw.get("ready_for_formal_deletion")))
-                    else "blocked_by_money_gate"
-                )
-            else:
-                apply_path_status = str(raw.get("system_review_status") or "pending")
-        return {
-            "status": str(raw.get("status") or ""),
-            "field": str(raw.get("field") or field),
-            "apply_path": apply_path,
-            "apply_path_status": apply_path_status,
-            "path_blockers": path_blockers,
-            "capability_scope": str(raw.get("capability_scope") or ""),
-            "replacement_owner_module": str(raw.get("replacement_owner_module") or ""),
-            "field_weight": str(raw.get("field_weight") or ""),
-            "system_review_status": str(raw.get("system_review_status") or ""),
-            "zero_behavior_cleanup_allowed": bool(
-                raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
-            ),
-            "zero_behavior_cleanup_blockers": [
-                str(item)
-                for item in (raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or [])
-                if str(item or "").strip()
-            ],
-            "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
-            "formal_behavior_blockers": [
-                str(item)
-                for item in (raw.get("formal_behavior_blockers") or [])
-                if str(item or "").strip()
-            ],
-            "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
-            "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
-            "blocking_reason": str(raw.get("blocking_reason") or ""),
-            "blocking_scope": str(raw.get("blocking_scope") or ""),
-            "headline": str(raw.get("headline") or ""),
-            "hard_blockers": [
-                str(item)
-                for item in (raw.get("hard_blockers") or [])
-                if str(item or "").strip()
-            ],
-            "compare_failures": [
-                str(item)
-                for item in (raw.get("compare_failures") or [])
-                if str(item or "").strip()
-            ],
-            "soft_warnings": [
-                str(item)
-                for item in (raw.get("soft_warnings") or [])
-                if str(item or "").strip()
-            ],
-            "local_shadow": dict(raw.get("local_shadow") or {})
-            if isinstance(raw.get("local_shadow"), dict)
-            else {},
-            "replacement_source_shadow": dict(raw.get("replacement_source_shadow") or {})
-            if isinstance(raw.get("replacement_source_shadow"), dict)
-            else {},
-            "bounded_transfer_review": dict(raw.get("bounded_transfer_review") or {})
-            if isinstance(raw.get("bounded_transfer_review"), dict)
-            else {},
-            "ranked_symbols_blocking_review": dict(raw.get("ranked_symbols_blocking_review") or {})
-            if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
-            else {},
-            "system_review_gate": dict(raw.get("system_review_gate") or {})
-            if isinstance(raw.get("system_review_gate"), dict)
-            else {},
-        }
-    return {
-        "status": "missing",
-        "field": str(field),
-        "apply_path": "readonly_or_zero_behavior",
-        "apply_path_status": "pending",
-        "path_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "capability_scope": "",
-        "replacement_owner_module": "",
-        "field_weight": "",
-        "system_review_status": "pending",
-        "zero_behavior_cleanup_allowed": False,
-        "zero_behavior_cleanup_blockers": [f"rl_step_c_{field}_system_review_not_run"],
-        "formal_behavior_apply_allowed": False,
-        "formal_behavior_blockers": [],
-        "ready_for_deletion_discussion": False,
-        "ready_for_formal_deletion": False,
-        "blocking_reason": f"rl_step_c_{field}_system_review_not_run",
-        "blocking_scope": "zero_behavior",
-        "compare_failures": [],
-        "local_shadow": {},
-        "replacement_source_shadow": {},
-        "bounded_transfer_review": {},
-        "system_review_gate": {},
-    }
-
-
-def _load_runtime_artifact_snapshot(
-    *,
-    relative_last_path: Path,
-    history_dir_name: str,
-    as_of_date: str | None,
-    preferred_root: Path,
-) -> tuple[dict[str, Any] | None, str | None]:
-    candidate_roots = [preferred_root]
-    runtime_root = Path("runtime_data")
-    if runtime_root not in candidate_roots:
-        candidate_roots.append(runtime_root)
-
-    if as_of_date:
-        for root in candidate_roots:
-            hist_dir = root / history_dir_name
-            history_files: list[Path] = []
-            if hist_dir.exists():
-                for pattern in (f"{str(as_of_date)}__*.json", f"{str(as_of_date)}_*.json"):
-                    history_files.extend(sorted(hist_dir.glob(pattern)))
-            if history_files:
-                chosen = history_files[-1]
-                payload = _try_read_json(chosen)
-                if isinstance(payload, dict):
-                    return payload, chosen.as_posix()
-
-    for root in candidate_roots:
-        path = root / relative_last_path
-        payload = _try_read_json(path)
-        if isinstance(payload, dict):
-            return payload, path.as_posix()
-    return None, None
-
-
-def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> dict[str, Any] | None:
-    candidates = [preferred_root / relative_path]
-    runtime_root = Path("runtime_data")
-    fallback = runtime_root / relative_path
-    if fallback not in candidates:
-        candidates.append(fallback)
-    for path in candidates:
-        payload = _try_read_json(path)
-        if isinstance(payload, dict):
-            return payload
-    return None
-
-
-def _build_market_breadth_crosscheck_brief(
-    market_breadth: dict[str, Any] | None,
-    *,
-    source_path: str | None,
-) -> dict[str, Any]:
-    if not isinstance(market_breadth, dict):
-        return {
-            "status": "missing",
-            "reason": "market_breadth_daily_missing",
-            "source_path": None,
-            "no_behavior_change": True,
-            "usage_boundary": "trading_plan_brief_readonly_display_only",
-        }
-
-    crosscheck = (
-        market_breadth.get("market_state_crosscheck")
-        if isinstance(market_breadth.get("market_state_crosscheck"), dict)
-        else {}
-    )
-    return {
-        "status": str(crosscheck.get("status") or market_breadth.get("status") or ""),
-        "reason": str(market_breadth.get("reason") or ""),
-        "as_of_date": str(market_breadth.get("as_of_date") or ""),
-        "source_trade_date": str(market_breadth.get("source_trade_date") or ""),
-        "source_path": str(source_path or ""),
-        "breadth": market_breadth.get("breadth"),
-        "down_breadth": market_breadth.get("down_breadth"),
-        "net_breadth": market_breadth.get("net_breadth"),
-        "health_state": str(market_breadth.get("health_state") or ""),
-        "crosscheck_signal": str(crosscheck.get("signal") or ""),
-        "risk_note": str(crosscheck.get("risk_note") or ""),
-        "index_direction": str(crosscheck.get("index_direction") or ""),
-        "sector_direction": str(crosscheck.get("sector_direction") or ""),
-        "stock_direction": str(crosscheck.get("stock_direction") or ""),
-        "stock_breadth": crosscheck.get("stock_breadth"),
-        "sector_breadth_ratio": crosscheck.get("sector_breadth_ratio"),
-        "no_behavior_change": bool(market_breadth.get("no_behavior_change", True))
-        and bool(crosscheck.get("no_behavior_change", True)),
-        "usage_boundary": "trading_plan_brief_readonly_display_only",
-        "forbidden_uses": [
-            "orders",
-            "positions",
-            "cap_factor",
-            "arbitration_weights",
-            "selector_registry",
-            "rl_reward_observation_action_label_serving",
-        ],
-    }
-
-
 def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
     if as_of_date:
         return str(as_of_date)
@@ -374,7 +107,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and _resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
+                if p.is_dir() and resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
             ]
         )
         if plan_root.exists()
@@ -388,341 +121,14 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> Path:
     plan_dir = plan_root / str(as_of_date)
     if governed:
-        resolved = _resolve_existing_formal_team_plan_path(plan_dir, governed=True)
+        resolved = resolve_existing_formal_team_plan_path(plan_dir, governed=True)
         return resolved if resolved is not None else plan_dir / "trading_plan_governed_final.json"
-    resolved = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
 def _load_selection_snapshot(as_of_date: str) -> dict[str, Any] | None:
-    return _try_read_json(Path("runtime_data") / "stock_selection_history" / f"{as_of_date}_stock_selection_by_trader.json")
-
-
-def _build_orders_summary(orders: list[dict[str, Any]], trading_plan: dict[str, Any]) -> dict[str, Any]:
-    symbols: list[str] = []
-    for order in orders:
-        if not isinstance(order, dict):
-            continue
-        for key in ("symbol", "ts_code", "stock_code"):
-            val = order.get(key)
-            if isinstance(val, str) and val:
-                symbols.append(val)
-                break
-    return {
-        "status": str(trading_plan.get("status") or ""),
-        "reason": str(trading_plan.get("reason") or ""),
-        "order_count": int(len(orders)),
-        "total_value": float(trading_plan.get("total_value") or 0.0),
-        "symbols_preview": symbols[:5],
-    }
-
-
-def _build_team_weights(plan_payload: dict[str, Any]) -> dict[str, Any]:
-    diagnostics = plan_payload.get("diagnostics") if isinstance(plan_payload.get("diagnostics"), dict) else {}
-    seat_budget = diagnostics.get("team_seat_budget") if isinstance(diagnostics.get("team_seat_budget"), dict) else {}
-    seats = seat_budget.get("seats") if isinstance(seat_budget.get("seats"), dict) else {}
-    market_suggestion = diagnostics.get("market_env_trader_suggestion") if isinstance(diagnostics.get("market_env_trader_suggestion"), dict) else {}
-    suggestions = market_suggestion.get("suggestions") if isinstance(market_suggestion.get("suggestions"), dict) else {}
-    team_gate = diagnostics.get("team_gate") if isinstance(diagnostics.get("team_gate"), dict) else {}
-    market_env_bias = team_gate.get("market_env_bias") if isinstance(team_gate.get("market_env_bias"), dict) else {}
-    weights_by_trader = team_gate.get("weights_by_trader") if isinstance(team_gate.get("weights_by_trader"), dict) else {}
-    out: dict[str, Any] = {}
-    for trader, seat in seats.items():
-        seat_dict = seat if isinstance(seat, dict) else {}
-        sug = suggestions.get(trader) if isinstance(suggestions.get(trader), dict) else {}
-        out[str(trader)] = {
-            "nav_target_ratio": float(seat_dict.get("nav_target_ratio") or 0.0),
-            "max_gross_exposure": float(seat_dict.get("max_gross_exposure") or 0.0),
-            "max_new_risk_this_cycle": float(seat_dict.get("max_new_risk_this_cycle") or 0.0),
-            "market_env_suggestion": sug,
-            "weight_source_summary": {
-                "facts_only": bool(team_gate.get("facts_only", True)),
-                "scope": str(team_gate.get("scope") or "default_team_only"),
-                "weights_source_mode": str(team_gate.get("weights_source_mode") or ""),
-                "team_gate_weight": weights_by_trader.get(trader),
-                "market_env_bias_mode": str(market_env_bias.get("mode") or ""),
-                "market_env_bias_status": str(market_env_bias.get("status") or ""),
-                "market_env_bias_reason": str(market_env_bias.get("reason") or ""),
-            },
-        }
-    return out
-
-
-def _order_target_by_symbol(orders: list[dict[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for order in orders:
-        if not isinstance(order, dict):
-            continue
-        symbol = None
-        for key in ("symbol", "ts_code", "stock_code"):
-            if isinstance(order.get(key), str) and order.get(key):
-                symbol = str(order.get(key))
-                break
-        if not symbol:
-            continue
-        target = None
-        for key in ("target_position", "target_ratio", "target_weight"):
-            if order.get(key) is not None:
-                target = order.get(key)
-                break
-        out[symbol] = {
-            "target_position": target,
-        }
-    return out
-
-
-def _build_top_picks(*, selection_snapshot: dict[str, Any] | None, orders: list[dict[str, Any]], top_n: int) -> list[dict[str, Any]]:
-    if not isinstance(selection_snapshot, dict):
-        return []
-    root = selection_snapshot.get("stock_selection_by_trader") if isinstance(selection_snapshot.get("stock_selection_by_trader"), dict) else {}
-    aggregated: dict[str, dict[str, Any]] = {}
-    order_targets = _order_target_by_symbol(orders)
-    for trader, info in root.items():
-        if not isinstance(info, dict):
-            continue
-        symbols = info.get("selected_symbols") if isinstance(info.get("selected_symbols"), list) else []
-        selection_count = max(1, int(len(symbols)))
-        for idx, symbol in enumerate(symbols[: max(top_n * 3, 10)]):
-            if not isinstance(symbol, str) or not symbol:
-                continue
-            rank_score = float((selection_count - idx) / selection_count)
-            item = aggregated.setdefault(
-                symbol,
-                {
-                    "symbol": symbol,
-                    "source_traders": [],
-                    "team_score": 0.0,
-                    "signal_strength": 0.0,
-                    "target_position": None,
-                    "local_intended_target_position_before_position_sizing": None,
-                    "target_position_source": "order_target_snapshot",
-                    "local_intended_target_position_source": "order_target_snapshot",
-                    "compat_order_target_snapshot_source": "legacy_alias_order_target_snapshot",
-                    "training_evidence_ready": None,
-                },
-            )
-            item["source_traders"].append(str(trader))
-            item["team_score"] = float(item["team_score"]) + rank_score
-            item["signal_strength"] = max(float(item["signal_strength"]), rank_score)
-            target_info = order_targets.get(symbol) if isinstance(order_targets.get(symbol), dict) else {}
-            if item.get("target_position") is None and target_info.get("target_position") is not None:
-                item["target_position"] = target_info.get("target_position")
-                item["local_intended_target_position_before_position_sizing"] = target_info.get("target_position")
-                item["target_position_source"] = "order_target_snapshot"
-                item["local_intended_target_position_source"] = "order_target_snapshot"
-                item["compat_order_target_snapshot_source"] = "legacy_alias_order_target_snapshot"
-    ranked = sorted(
-        aggregated.values(),
-        key=lambda item: (-float(item.get("team_score") or 0.0), str(item.get("symbol") or "")),
-    )
-    return ranked[: max(1, int(top_n))]
-
-
-def _build_active_experience_warnings(review_memory: dict[str, Any] | None) -> list[dict[str, Any]]:
-    if not isinstance(review_memory, dict):
-        return []
-    rows = review_memory.get("active_experience_warnings")
-    if not isinstance(rows, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for row in rows[:3]:
-        if not isinstance(row, dict):
-            continue
-        contract = resolve_cognitive_issue_contract(str(row.get("code") or ""))
-        source_lanes = row.get("source_lanes") if isinstance(row.get("source_lanes"), list) else []
-        dominant_source_lane = str(row.get("source_lane") or "")
-        item = dict(row)
-        item["responsibility_layer"] = str(
-            row.get("responsibility_layer")
-            or contract.get("responsibility_layer")
-            or "cognitive_review"
-        )
-        item["owner_module"] = str(
-            row.get("owner_module")
-            or contract.get("owner_module")
-            or "zservices/preflight/review_case_pack_service.py"
-        )
-        item["evidence_mode"] = str(
-            row.get("evidence_mode")
-            or resolve_cognitive_evidence_mode(
-                source_lanes=source_lanes,
-                dominant_source_lane=dominant_source_lane,
-            )
-        )
-        out.append(item)
-    return out
-
-
-def _build_position_sizing_posterior_brief(posterior: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(posterior, dict):
-        return {"status": "missing"}
-    diagnostics = posterior.get("diagnostics") if isinstance(posterior.get("diagnostics"), dict) else {}
-    governed = posterior.get("governed") if isinstance(posterior.get("governed"), dict) else {}
-    trader_credibility = (
-        governed.get("trader_credibility_summary")
-        if isinstance(governed.get("trader_credibility_summary"), dict)
-        else {}
-    )
-    regime_credibility = (
-        governed.get("regime_conditional_credibility")
-        if isinstance(governed.get("regime_conditional_credibility"), dict)
-        else {}
-    )
-    rebalance_thresholds = (
-        governed.get("rebalance_evidence_thresholds")
-        if isinstance(governed.get("rebalance_evidence_thresholds"), dict)
-        else {}
-    )
-    return {
-        "status": str(diagnostics.get("status") or ""),
-        "reason": str(diagnostics.get("reason") or ""),
-        "window_end_latest": str(governed.get("window_end_latest") or ""),
-        "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
-        "windows_used": int(diagnostics.get("windows_used") or 0),
-        "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
-        "min_windows_per_trader": (
-            int(trader_credibility.get("min_windows_per_trader") or 0)
-            if isinstance(trader_credibility, dict)
-            else 0
-        ),
-        "insufficient_windows_sample": [
-            str(item or "")
-            for item in ((governed.get("diagnostics") or {}).get("insufficient_windows") or [])[:8]
-            if str(item or "")
-        ]
-        if isinstance(governed.get("diagnostics"), dict)
-        else [],
-        "trader_credibility_summary": trader_credibility,
-        "regime_conditional_credibility": {
-            "status": str(regime_credibility.get("status") or ""),
-            "regime_count": len(regime_credibility.get("by_regime") or {})
-            if isinstance(regime_credibility.get("by_regime"), dict)
-            else 0,
-            "policy": str(regime_credibility.get("policy") or ""),
-        },
-        "rebalance_evidence_thresholds": {
-            "status": str(rebalance_thresholds.get("status") or ""),
-            "threshold_source": str(rebalance_thresholds.get("threshold_source") or ""),
-            "policy": str(rebalance_thresholds.get("policy") or ""),
-        },
-    }
-
-
-def _build_structure_intent_research_summary(report: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(report, dict):
-        return {
-            "status": "missing",
-            "research_only": True,
-            "formal_use_allowed": False,
-            "usage_boundary": "trading_plan_brief_readonly_display_only",
-        }
-
-    results = report.get("results") if isinstance(report.get("results"), dict) else {}
-    score_acceptance = (
-        results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
-    )
-    score_rows = (
-        score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
-    )
-    artifacts = report.get("artifacts") if isinstance(report.get("artifacts"), dict) else {}
-    summary_rows: dict[str, dict[str, Any]] = {}
-    for score_name in (
-        "pullback_quality",
-        "startup_strength",
-        "distribution_risk_score",
-        "breakdown_risk_score",
-    ):
-        row = score_rows.get(score_name) if isinstance(score_rows.get(score_name), dict) else {}
-        summary_rows[score_name] = {
-            "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
-            "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
-            "mean_return_spread_5d_pct": row.get("mean_return_spread_5d_pct"),
-            "path_stat_confidence": row.get("path_stat_confidence"),
-            "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
-        }
-    return {
-        "status": str(report.get("status") or ""),
-        "mode": str(report.get("mode") or ""),
-        "research_only": bool(report.get("research_only", True)),
-        "formal_use_allowed": bool(report.get("formal_use_allowed", False)),
-        "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
-        "score_acceptance_status": str(score_acceptance.get("status") or ""),
-        "window_count_ready": int(results.get("window_count_ready") or 0),
-        "window_count_requested": int(results.get("window_count_requested") or 0),
-        "coverage_ratio": report.get("coverage_ratio"),
-        "missing_required_features": list(report.get("missing_required_features") or []),
-        "quality_status": str(report.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
-        "producer_task_type": str(report.get("producer_task_type") or ""),
-        "producer_trace_id": str(report.get("producer_trace_id") or ""),
-        "report_last": str(artifacts.get("report_last") or ""),
-        "manifest_last": str(artifacts.get("manifest_last") or ""),
-        "score_rows": summary_rows,
-        "usage_boundary": "trading_plan_brief_readonly_display_only",
-        "forbidden_uses": [
-            "orders",
-            "positions",
-            "trading_policy",
-            "position_sizing",
-            "rebalance_scheduler",
-            "rl_reward_observation_action_label_serving",
-        ],
-    }
-
-
-def _build_theme_structure_brief(report: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(report, dict):
-        return {
-            "status": "missing",
-            "research_only": True,
-            "formal_use_allowed": False,
-            "usage_boundary": "trading_plan_brief_readonly_display_only",
-        }
-
-    preview = (
-        report.get("theme_structure_brief_preview")
-        if isinstance(report.get("theme_structure_brief_preview"), dict)
-        else {}
-    )
-    themes = list(preview.get("themes") or [])
-    return {
-        "schema_version": str(preview.get("schema_version") or ""),
-        "status": str(preview.get("status") or str(report.get("status") or "")),
-        "as_of_date": str(preview.get("as_of_date") or str(report.get("as_of_date") or "")),
-        "theme_structure_status": str(
-            preview.get("theme_structure_status") or report.get("theme_structure_status") or ""
-        ),
-        "theme_structure_reason": str(
-            preview.get("theme_structure_reason") or report.get("theme_structure_reason") or ""
-        ),
-        "theme_structure_confidence": str(
-            preview.get("theme_structure_confidence") or report.get("theme_structure_confidence") or ""
-        ),
-        "themes": themes,
-        "theme_count": int(len(themes)),
-        "confidence": str(preview.get("confidence") or report.get("theme_structure_confidence") or ""),
-        "evidence": dict(preview.get("evidence") or {}) if isinstance(preview.get("evidence"), dict) else {},
-        "risk_flags": [str(x) for x in list(preview.get("risk_flags") or []) if str(x or "").strip()],
-        "input_data_freshness": (
-            dict(preview.get("input_data_freshness") or {})
-            if isinstance(preview.get("input_data_freshness"), dict)
-            else {}
-        ),
-        "member_window_segment": str(report.get("member_window_segment") or ""),
-        "member_snapshot_anchor_date": str(report.get("member_snapshot_anchor_date") or ""),
-        "member_lookahead_risk": str(report.get("member_lookahead_risk") or ""),
-        "research_only": bool(report.get("research_only", True)),
-        "formal_use_allowed": bool(report.get("formal_use_allowed", False)),
-        "usage_boundary": "trading_plan_brief_readonly_display_only",
-        "forbidden_uses": [
-            "orders",
-            "positions",
-            "trading_policy",
-            "position_sizing",
-            "team_gate_apply",
-            "selector_registry",
-            "rl_reward_observation_action_label_serving",
-        ],
-    }
+    return _try_read_json(_RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_DIR / f"{as_of_date}_stock_selection_by_trader.json")
 
 
 def generate_trading_plan_briefing_report(
@@ -745,8 +151,8 @@ def generate_trading_plan_briefing_report(
     if not isinstance(formal_plan, dict):
         raise FileNotFoundError(f"formal_team_plan_missing:{formal_plan_path}")
     governed_plan = _try_read_json(governed_plan_path)
-    formal_plan_desc = _describe_workflow_plan_file(formal_plan_path.name)
-    governed_plan_desc = _describe_workflow_plan_file(governed_plan_path.name)
+    formal_plan_desc = describe_workflow_plan_file(formal_plan_path.name)
+    governed_plan_desc = describe_workflow_plan_file(governed_plan_path.name)
 
     trading_plan = formal_plan.get("trading_plan") if isinstance(formal_plan.get("trading_plan"), dict) else {}
     diagnostics = formal_plan.get("diagnostics") if isinstance(formal_plan.get("diagnostics"), dict) else {}
@@ -757,107 +163,131 @@ def generate_trading_plan_briefing_report(
         history_dir_name="market_env_regime_similarity_history",
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     market_breadth, market_breadth_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("market_breadth_daily_last.json"),
         history_dir_name="market_breadth_daily_history",
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     sector_env_validation, sector_env_validation_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("sector_env_validation_last.json"),
         history_dir_name="sector_env_validation_history",
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     review_memory, review_memory_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("review") / "review_memory_last.json",
         history_dir_name=str(Path("review") / "review_memory_history"),
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     posterior_evidence, posterior_evidence_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("position_sizing_posterior_last.json"),
         history_dir_name="position_sizing_posterior_history",
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     distribution_t_track_formal_pre_review, distribution_t_track_formal_pre_review_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
         history_dir_name=str(Path("research") / "distribution_t_track" / "distribution_t_track_formal_pre_review_history"),
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     distribution_d_track_formal_pre_review, distribution_d_track_formal_pre_review_path = _load_runtime_artifact_snapshot(
         relative_last_path=Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
         history_dir_name=str(Path("research") / "distribution_d_track" / "distribution_d_track_formal_pre_review_history"),
         as_of_date=resolved_as_of,
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     offline_eval = _try_read_runtime_json(
         relative_path=Path("trading_plan_offline_eval_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     promotion_evidence = _try_read_runtime_json(
         relative_path=Path("promotion_evidence_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     profit_path_diagnostics = _try_read_runtime_json(
         relative_path=Path("profit_path_diagnostics_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     stock_selection_quality = _try_read_runtime_json(
         relative_path=Path("stock_selection_quality_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     stock_selector_factor_matrix = _try_read_runtime_json(
         relative_path=Path("stock_selector_factor_matrix.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     market_env_trader_weight_policy = _try_read_runtime_json(
         relative_path=Path("market_env_trader_weight_policy_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     team_seat_budget = _try_read_runtime_json(
         relative_path=Path("team_seat_budget_last.json"),
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     rootcause_report = _try_read_runtime_json(
         relative_path=Path("review") / "fix_jiaqiang_stage1_rootcause_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     held_action_score_report = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_score_report_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
-    structure_intent_report = _try_read_runtime_json(
-        relative_path=Path("tmp") / "structure_intent_report_last.json",
-        preferred_root=out_root,
+    structure_intent_live_latest = load_structure_intent_live_latest(input_root=out_root)
+    structure_intent_report = (
+        structure_intent_live_latest.get("payload")
+        if isinstance(structure_intent_live_latest.get("payload"), dict) and structure_intent_live_latest.get("payload")
+        else None
     )
     theme_structure_research_readout = _try_read_runtime_json(
         relative_path=Path("tmp") / "theme_structure_research_readout_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     held_action_formal_candidate_evidence = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_formal_candidate_evidence_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     held_action_same_direction_assist_apply_candidate_compare = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     held_action_h3_independent_override_readiness_raw = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_action_h3_independent_override_readiness_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     held_quality_for_team_gate_shadow_raw = _try_read_runtime_json(
         relative_path=Path("tmp") / "held_quality_for_team_gate_shadow_last.json",
         preferred_root=out_root,
+        try_read_json=_try_read_json,
     )
     rl_step_c_system_review_raw_by_field = {
         field: _try_read_runtime_json(
             relative_path=Path("tmp") / f"rl_step_c_{field}_system_review_last.json",
             preferred_root=out_root,
+            try_read_json=_try_read_json,
         )
         for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS
     }
@@ -927,6 +357,7 @@ def generate_trading_plan_briefing_report(
         style_fit_shadow_report=_try_read_runtime_json(
             relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
             preferred_root=out_root,
+            try_read_json=_try_read_json,
         ),
         upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
     )
@@ -935,6 +366,7 @@ def generate_trading_plan_briefing_report(
         style_fit_shadow_report=_try_read_runtime_json(
             relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
             preferred_root=out_root,
+            try_read_json=_try_read_json,
         ),
         upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
         responsibility_layer_1_completion=responsibility_layer_1_completion,
@@ -943,12 +375,14 @@ def generate_trading_plan_briefing_report(
         manual_review_ack=_try_read_runtime_json(
             relative_path=Path("manual_review_ack.json"),
             preferred_root=out_root,
+            try_read_json=_try_read_json,
         ),
     )
     responsibility_layer_2_completion = build_responsibility_layer_2_completion_summary(
         style_fit_shadow_report=_try_read_runtime_json(
             relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
             preferred_root=out_root,
+            try_read_json=_try_read_json,
         ),
         held_action_score_report=held_action_score_report,
         held_action_formal_candidate_evidence=held_action_formal_candidate_evidence,
@@ -1021,7 +455,7 @@ def generate_trading_plan_briefing_report(
             ),
             "trading_plan_governed_default": governed_plan_path.as_posix() if governed_plan_path.exists() else None,
             "stock_selection_by_trader": (
-                (Path("runtime_data") / "stock_selection_history" / f"{resolved_as_of}_stock_selection_by_trader.json").as_posix()
+                (_RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_DIR / f"{resolved_as_of}_stock_selection_by_trader.json").as_posix()
                 if selection_snapshot is not None
                 else None
             ),
@@ -1061,64 +495,64 @@ def generate_trading_plan_briefing_report(
                 else None
             ),
             "trading_plan_offline_eval": (
-                (Path("runtime_data") / "trading_plan_offline_eval_last.json").as_posix()
+                (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix()
                 if isinstance(offline_eval, dict)
                 else None
             ),
             "promotion_evidence": (
-                (Path("runtime_data") / "promotion_evidence_last.json").as_posix()
+                (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix()
                 if isinstance(promotion_evidence, dict)
                 else None
             ),
             "profit_path_diagnostics": (
-                (Path("runtime_data") / "profit_path_diagnostics_last.json").as_posix()
+                (_RUNTIME_ROOT / "profit_path_diagnostics_last.json").as_posix()
                 if isinstance(profit_path_diagnostics, dict)
                 else None
             ),
             "stock_selection_quality": (
-                (Path("runtime_data") / "stock_selection_quality_last.json").as_posix()
+                (_RUNTIME_ROOT / "stock_selection_quality_last.json").as_posix()
                 if isinstance(stock_selection_quality, dict)
                 else None
             ),
             "stock_selector_factor_matrix": (
-                (Path("runtime_data") / "stock_selector_factor_matrix.json").as_posix()
+                (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
                 if isinstance(stock_selector_factor_matrix, dict)
                 else None
             ),
             "market_env_trader_weight_policy": (
-                (Path("runtime_data") / "market_env_trader_weight_policy_last.json").as_posix()
+                (_RUNTIME_ROOT / "market_env_trader_weight_policy_last.json").as_posix()
                 if isinstance(market_env_trader_weight_policy, dict)
                 else None
             ),
             "team_seat_budget": (
-                (Path("runtime_data") / "team_seat_budget_last.json").as_posix()
+                (_RUNTIME_ROOT / "team_seat_budget_last.json").as_posix()
                 if isinstance(team_seat_budget, dict)
                 else None
             ),
             "fix_jiaqiang_stage1_rootcause": (
-                (Path("runtime_data") / "review" / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
+                (_RUNTIME_ROOT / _RUNTIME_REVIEW_DIR / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
                 if isinstance(rootcause_report, dict)
                 else None
             ),
             "held_action_formal_candidate_evidence": (
-                (Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+                (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if isinstance(held_action_formal_candidate_evidence, dict)
                 else None
             ),
             "structure_intent_report": (
-                (Path("runtime_data") / "tmp" / "structure_intent_report_last.json").as_posix()
+                str(structure_intent_live_latest.get("source_path") or "")
                 if isinstance(structure_intent_report, dict)
                 else None
             ),
             "theme_structure_research_readout": (
-                (Path("runtime_data") / "tmp" / "theme_structure_research_readout_last.json").as_posix()
+                (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / "theme_structure_research_readout_last.json").as_posix()
                 if isinstance(theme_structure_research_readout, dict)
                 else None
             ),
             "held_action_same_direction_assist_apply_candidate_compare": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_action_same_direction_assist_apply_candidate_compare_last.json"
                 ).as_posix()
                 if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
@@ -1126,8 +560,8 @@ def generate_trading_plan_briefing_report(
             ),
             "held_action_h3_independent_override_readiness": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_action_h3_independent_override_readiness_last.json"
                 ).as_posix()
                 if isinstance(held_action_h3_independent_override_readiness_raw, dict)
@@ -1135,8 +569,8 @@ def generate_trading_plan_briefing_report(
             ),
             "held_quality_for_team_gate_shadow": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_quality_for_team_gate_shadow_last.json"
                 ).as_posix()
                 if isinstance(held_quality_for_team_gate_shadow_raw, dict)
@@ -1144,7 +578,7 @@ def generate_trading_plan_briefing_report(
             ),
             **{
                 f"rl_step_c_{field}_system_review": (
-                    (Path("runtime_data") / "tmp" / f"rl_step_c_{field}_system_review_last.json").as_posix()
+                    (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / f"rl_step_c_{field}_system_review_last.json").as_posix()
                     if isinstance(rl_step_c_system_review_raw_by_field.get(field), dict)
                     else None
                 )

@@ -19,6 +19,11 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from share.utils.structure_intent_runtime_resolver import (
+    FULLSCOPE_RELATIVE_PATH,
+    load_structure_intent_live_latest,
+    resolve_structure_intent_input_root_from_report_path,
+)
 
 
 class ServiceStatusRow(TypedDict, total=False):
@@ -1188,13 +1193,20 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     path = _resolve_project_file("runtime_data/stock_selection_quality_last.json")
     weekly_rollup_path = _resolve_project_file("runtime_data/stock_selection_quality_weekly_rollup_last.json")
     regime_slice_path = _resolve_project_file("runtime_data/stock_selection_quality_regime_slice_last.json")
-    structure_intent_path = _resolve_project_file("runtime_data/tmp/structure_intent_report_last.json")
+    structure_intent_path = _resolve_project_file((Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix())
     factor_governance_path = _resolve_project_file("runtime_data/stock_selection_factor_governance_last.json")
     selector_quality_repair_path = _resolve_project_file("runtime_data/stock_selector_quality_repair_last.json")
     payload = _read_json_file(path)
     weekly_rollup_payload = _read_json_file(weekly_rollup_path)
     regime_slice_payload = _read_json_file(regime_slice_path)
-    structure_intent_payload = _read_json_file(structure_intent_path)
+    structure_intent_live_latest = load_structure_intent_live_latest(
+        input_root=resolve_structure_intent_input_root_from_report_path(structure_intent_path)
+    )
+    structure_intent_payload = (
+        structure_intent_live_latest.get("payload")
+        if isinstance(structure_intent_live_latest.get("payload"), dict) and structure_intent_live_latest.get("payload")
+        else None
+    )
     factor_governance_payload = _read_json_file(factor_governance_path)
     selector_quality_repair_payload = _read_json_file(selector_quality_repair_path)
     fix_jiaqiang_rootcause_path = _resolve_project_file("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
@@ -1377,7 +1389,12 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
 
     def _build_structure_intent_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
         if not isinstance(raw, dict):
-            return {"status": "missing", "research_only": True, "formal_use_allowed": False}
+            return {
+                "status": "missing",
+                "research_only": True,
+                "formal_use_allowed": False,
+                "path": str(structure_intent_live_latest.get("source_path") or structure_intent_path.as_posix()),
+            }
         results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
         score_acceptance = (
             results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
@@ -1402,7 +1419,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
                 "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
             }
         return {
-            "status": str(raw.get("status") or ""),
+            "status": str(structure_intent_live_latest.get("status") or raw.get("status") or ""),
             "mode": str(raw.get("mode") or ""),
             "research_only": bool(raw.get("research_only", True)),
             "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
@@ -1418,7 +1435,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "report_last": str(artifacts.get("report_last") or ""),
             "manifest_last": str(artifacts.get("manifest_last") or ""),
             "score_rows": summary_rows,
-            "path": str(structure_intent_path.as_posix()),
+            "path": str(structure_intent_live_latest.get("source_path") or structure_intent_path.as_posix()),
         }
 
     structure_intent_summary = _build_structure_intent_summary(structure_intent_payload)

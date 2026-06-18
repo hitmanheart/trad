@@ -24,22 +24,22 @@ from zservices.trading.trading_plan_generation_service_modules import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
-    _attach_contract_validation,
-    _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-    _build_cost_model_snapshot,
-    _build_plan_summary,
-    _build_signals_summary,
-    _date_minus_days,
-    _dedup_keep_order,
-    _ensure_dir,
-    _extract_excluded_symbols_from_plan_inputs_payload,
-    _extract_stock_selection_snapshot_path,
-    _filter_stock_selection_snapshot_excluding_symbols,
-    _governed_plan_path_for,
-    _held_add_experiment_plan_path_for,
-    _plan_path_for,
-    _to_jsonable,
-    _try_load_json,
+    attach_contract_validation,
+    attach_snapshot_universe_exclusions_to_plan_diagnostics,
+    build_cost_model_snapshot,
+    build_plan_summary,
+    build_signals_summary,
+    date_minus_days,
+    dedup_keep_order,
+    ensure_dir,
+    extract_excluded_symbols_from_plan_inputs_payload,
+    extract_stock_selection_snapshot_path,
+    filter_stock_selection_snapshot_excluding_symbols,
+    governed_plan_path_for,
+    held_add_experiment_plan_path_for,
+    plan_path_for,
+    to_jsonable,
+    try_load_json,
 )
 
 _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
@@ -805,7 +805,7 @@ def _build_plan_metadata(
         "generated_at": str(generated_at),
         "plan_type": str(plan_type),
         "generator_id": str(generator_id),
-        "cost_model": _build_cost_model_snapshot(cfg),
+        "cost_model": build_cost_model_snapshot(cfg),
         "market_env": dict(market_env_metadata or {}),
         "stock_selection": dict(stock_selection_metadata or {}),
         "rl_runtime": dict(rl_runtime_metadata or {}),
@@ -823,15 +823,15 @@ def _resolve_generation_runtime_helpers(runtime: object) -> _GenerationRuntimeHe
         coordinator_cls=runtime.coordinator_cls,
         apply_inverse_vol_governance_to_signals=runtime.apply_inverse_vol_governance,
         apply_position_sizing_to_signals=runtime.apply_position_sizing,
-        attach_contract_validation=_attach_contract_validation,
+        attach_contract_validation=attach_contract_validation,
         attach_snapshot_universe_exclusions_to_plan_diagnostics=(
-            _attach_snapshot_universe_exclusions_to_plan_diagnostics
+            attach_snapshot_universe_exclusions_to_plan_diagnostics
         ),
         build_executable_orders_from_signals=runtime.build_executable_orders,
         build_executable_orders_summary=runtime.build_executable_orders_summary,
-        build_plan_summary=_build_plan_summary,
+        build_plan_summary=build_plan_summary,
         build_portfolio_snapshot=runtime.build_portfolio_snapshot,
-        build_signals_summary=_build_signals_summary,
+        build_signals_summary=build_signals_summary,
         build_trade_gate_fact=runtime.build_trade_gate_fact,
         build_trader_evidence_snapshot=runtime.build_trader_evidence_snapshot,
         build_trader_signals_from_stock_selection_snapshot=(
@@ -841,33 +841,33 @@ def _resolve_generation_runtime_helpers(runtime: object) -> _GenerationRuntimeHe
         compute_effective_generation_config_for_day=runtime.compute_effective_generation_config_for_day,
         compute_local_ohlcv_freshness=runtime.compute_local_ohlcv_freshness,
         compute_local_volatility_evidence=runtime.compute_local_volatility_evidence,
-        date_minus_days=_date_minus_days,
-        dedup_keep_order=_dedup_keep_order,
+        date_minus_days=date_minus_days,
+        dedup_keep_order=dedup_keep_order,
         derive_market_env_trader_suggestions_from_evidence=(
             runtime.derive_market_env_trader_suggestions_from_evidence
         ),
-        ensure_dir=_ensure_dir,
+        ensure_dir=ensure_dir,
         extract_candidate_symbols_from_stock_selection_snapshot=(
             runtime.extract_candidate_symbols_from_stock_selection_snapshot
         ),
         extract_excluded_symbols_from_plan_inputs_payload=(
-            _extract_excluded_symbols_from_plan_inputs_payload
+            extract_excluded_symbols_from_plan_inputs_payload
         ),
-        extract_stock_selection_snapshot_path=_extract_stock_selection_snapshot_path,
-        filter_stock_selection_snapshot_excluding_symbols=_filter_stock_selection_snapshot_excluding_symbols,
+        extract_stock_selection_snapshot_path=extract_stock_selection_snapshot_path,
+        filter_stock_selection_snapshot_excluding_symbols=filter_stock_selection_snapshot_excluding_symbols,
         get_unified_data_manager=runtime.get_unified_data_manager,
-        governed_plan_path_for=_governed_plan_path_for,
-        held_add_experiment_plan_path_for=_held_add_experiment_plan_path_for,
+        governed_plan_path_for=governed_plan_path_for,
+        held_add_experiment_plan_path_for=held_add_experiment_plan_path_for,
         merge_cap_factor=runtime.merge_cap_factor,
-        plan_path_for=_plan_path_for,
+        plan_path_for=plan_path_for,
         risk_thresholds_from_ssot=runtime.risk_thresholds_from_ssot,
         suggest_cap_factor_from_market_env_evidence=runtime.suggest_cap_factor_from_market_env_evidence,
-        to_jsonable=_to_jsonable,
+        to_jsonable=to_jsonable,
         try_build_trading_plan_generation_config_from_ssot=(
             runtime.try_build_trading_plan_generation_config_from_ssot
         ),
         try_get_market_env_evidence=runtime.try_get_market_env_evidence,
-        try_load_json=_try_load_json,
+        try_load_json=try_load_json,
         try_load_local_ohlcv=runtime.try_load_local_ohlcv,
         try_load_paper_active_trading_policy_override=(
             runtime.try_load_paper_active_trading_policy_override
@@ -1010,7 +1010,7 @@ def _try_build_policy_closes_by_symbol(
     if data_manager is None:
         return closes_by_symbol
     try:
-        start_date = _date_minus_days(str(as_of_date), days=120)
+        start_date = date_minus_days(str(as_of_date), days=120)
         for symbol in list((shares_by_symbol or {}).keys()):
             if not symbol:
                 continue
@@ -1397,15 +1397,15 @@ def generate_trading_plan_for_date(
     TeamDecisionCoordinator = helpers.coordinator_cls
     _apply_inverse_vol_governance_to_signals = helpers.apply_inverse_vol_governance_to_signals
     _apply_position_sizing_to_signals = helpers.apply_position_sizing_to_signals
-    _attach_contract_validation = helpers.attach_contract_validation
-    _attach_snapshot_universe_exclusions_to_plan_diagnostics = (
+    attach_contract_validation = helpers.attach_contract_validation
+    attach_snapshot_universe_exclusions_to_plan_diagnostics = (
         helpers.attach_snapshot_universe_exclusions_to_plan_diagnostics
     )
     _build_executable_orders_from_signals = helpers.build_executable_orders_from_signals
     _build_executable_orders_summary = helpers.build_executable_orders_summary
-    _build_plan_summary = helpers.build_plan_summary
+    build_plan_summary = helpers.build_plan_summary
     _build_portfolio_snapshot = helpers.build_portfolio_snapshot
-    _build_signals_summary = helpers.build_signals_summary
+    build_signals_summary = helpers.build_signals_summary
     _build_trade_gate_fact = helpers.build_trade_gate_fact
     _build_trader_evidence_snapshot = helpers.build_trader_evidence_snapshot
     _build_trader_signals_from_stock_selection_snapshot = (
@@ -1415,29 +1415,28 @@ def generate_trading_plan_for_date(
     _compute_effective_generation_config_for_day = helpers.compute_effective_generation_config_for_day
     _compute_local_ohlcv_freshness = helpers.compute_local_ohlcv_freshness
     _compute_local_volatility_evidence = helpers.compute_local_volatility_evidence
-    _date_minus_days = helpers.date_minus_days
-    _dedup_keep_order = helpers.dedup_keep_order
+    dedup_keep_order = helpers.dedup_keep_order
     _derive_market_env_trader_suggestions_from_evidence = (
         helpers.derive_market_env_trader_suggestions_from_evidence
     )
-    _ensure_dir = helpers.ensure_dir
+    ensure_dir = helpers.ensure_dir
     _extract_candidate_symbols_from_stock_selection_snapshot = (
         helpers.extract_candidate_symbols_from_stock_selection_snapshot
     )
-    _extract_excluded_symbols_from_plan_inputs_payload = helpers.extract_excluded_symbols_from_plan_inputs_payload
-    _extract_stock_selection_snapshot_path = helpers.extract_stock_selection_snapshot_path
-    _filter_stock_selection_snapshot_excluding_symbols = helpers.filter_stock_selection_snapshot_excluding_symbols
+    extract_excluded_symbols_from_plan_inputs_payload = helpers.extract_excluded_symbols_from_plan_inputs_payload
+    extract_stock_selection_snapshot_path = helpers.extract_stock_selection_snapshot_path
+    filter_stock_selection_snapshot_excluding_symbols = helpers.filter_stock_selection_snapshot_excluding_symbols
     _get_unified_data_manager = helpers.get_unified_data_manager
-    _governed_plan_path_for = helpers.governed_plan_path_for
-    _held_add_experiment_plan_path_for = helpers.held_add_experiment_plan_path_for
+    governed_plan_path_for = helpers.governed_plan_path_for
+    held_add_experiment_plan_path_for = helpers.held_add_experiment_plan_path_for
     _merge_cap_factor = helpers.merge_cap_factor
-    _plan_path_for = helpers.plan_path_for
+    plan_path_for = helpers.plan_path_for
     _risk_thresholds_from_ssot = helpers.risk_thresholds_from_ssot
     _suggest_cap_factor_from_market_env_evidence = helpers.suggest_cap_factor_from_market_env_evidence
-    _to_jsonable = helpers.to_jsonable
+    to_jsonable = helpers.to_jsonable
     _try_build_trading_plan_generation_config_from_ssot = helpers.try_build_trading_plan_generation_config_from_ssot
     _try_get_market_env_evidence = helpers.try_get_market_env_evidence
-    _try_load_json = helpers.try_load_json
+    try_load_json = helpers.try_load_json
     _try_load_local_ohlcv = helpers.try_load_local_ohlcv
     _try_load_paper_active_trading_policy_override = helpers.try_load_paper_active_trading_policy_override
 
@@ -1446,7 +1445,7 @@ def generate_trading_plan_for_date(
     if not output_dir:
         raise ValueError("output_dir is required")
 
-    _ensure_dir(output_dir)
+    ensure_dir(output_dir)
     cfg = config if config is not None else _try_build_trading_plan_generation_config_from_ssot()
 
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
@@ -1532,10 +1531,10 @@ def generate_trading_plan_for_date(
                     as_of_date=str(as_of_date),
                     cfg=cfg,
                     data_manager=dm_for_fresh,
-                    extract_excluded_symbols_from_plan_inputs_payload=_extract_excluded_symbols_from_plan_inputs_payload,
-                    extract_stock_selection_snapshot_path=_extract_stock_selection_snapshot_path,
-                    try_load_json=_try_load_json,
-                    filter_stock_selection_snapshot_excluding_symbols=_filter_stock_selection_snapshot_excluding_symbols,
+                    extract_excluded_symbols_from_plan_inputs_payload=extract_excluded_symbols_from_plan_inputs_payload,
+                    extract_stock_selection_snapshot_path=extract_stock_selection_snapshot_path,
+                    try_load_json=try_load_json,
+                    filter_stock_selection_snapshot_excluding_symbols=filter_stock_selection_snapshot_excluding_symbols,
                     compute_auto_exclusions_for_snapshot=_compute_auto_exclusions_for_snapshot,
                 )
                 snapshot_path = str(payload_context.get("snapshot_path") or "")
@@ -1576,7 +1575,7 @@ def generate_trading_plan_for_date(
                     account_config=account_config if isinstance(account_config, dict) else None,
                     cfg=cfg_effective,
                     risk_hard_limits=dict(team_generation_risk_hard_limits or {}),
-                    load_json=_try_load_json,
+                    load_json=try_load_json,
                 )
 
                 if tr_type is None:
@@ -1639,7 +1638,7 @@ def generate_trading_plan_for_date(
             account_config=account_config if isinstance(account_config, dict) else None,
             cfg=cfg_effective,
             risk_hard_limits=dict(risk_hard_limits or {}),
-            load_json=_try_load_json,
+            load_json=try_load_json,
         )
 
         # Phase B: CandidatePool is NOT an order list.
@@ -1720,7 +1719,7 @@ def generate_trading_plan_for_date(
                         account_config=account_config if isinstance(account_config, dict) else None,
                         cfg_effective=cfg_effective,
                         risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
-                        load_json=_try_load_json,
+                        load_json=try_load_json,
                     )
                     seat_state_snapshot = _plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                         plan_inputs_payload=order_builder_plan_inputs,
@@ -1728,7 +1727,7 @@ def generate_trading_plan_for_date(
                         trader_type=str(tr_type) if tr_type else "default",
                         account_config=account_config if isinstance(account_config, dict) else None,
                         diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                        load_json=_try_load_json,
+                        load_json=try_load_json,
                     )
                     plan_diagnostics = _attach_mainline_execution_diagnostics(
                         plan_diagnostics=plan_diagnostics,
@@ -1897,7 +1896,7 @@ def generate_trading_plan_for_date(
                         account_config=account_config if isinstance(account_config, dict) else None,
                         cfg_effective=cfg_effective,
                         risk_hard_limits=risk_hard_limits if isinstance(risk_hard_limits, dict) else None,
-                        load_json=_try_load_json,
+                        load_json=try_load_json,
                     )
                     seat_state_snapshot = _plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
                         plan_inputs_payload=order_builder_plan_inputs,
@@ -1905,7 +1904,7 @@ def generate_trading_plan_for_date(
                         trader_type=str(tr_type) if tr_type else "default",
                         account_config=account_config if isinstance(account_config, dict) else None,
                         diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                        load_json=_try_load_json,
+                        load_json=try_load_json,
                     )
                     if _is_canonical_default_team_plan(tr_type):
                         plan_diagnostics = _attach_mainline_execution_diagnostics(
@@ -1957,7 +1956,7 @@ def generate_trading_plan_for_date(
         # Evidence: snapshot-level universe_exclusions (non-tradable/stale) for explainability.
         # Attach it at a late point so it cannot be accidentally skipped when early diagnostics is None.
         if isinstance(plan_diagnostics, dict):
-            plan_diagnostics = _attach_snapshot_universe_exclusions_to_plan_diagnostics(
+            plan_diagnostics = attach_snapshot_universe_exclusions_to_plan_diagnostics(
                 plan_diagnostics=dict(plan_diagnostics),
                 snapshot_universe_exclusions=dict(snapshot_universe_exclusions)
                 if isinstance(snapshot_universe_exclusions, dict)
@@ -2083,8 +2082,8 @@ def generate_trading_plan_for_date(
             as_of_date=str(as_of_date),
             trader_type=str(tr_type) if tr_type else "default",
             selected_symbols=list((signals or {}).keys()),
-            signals_summary=_build_signals_summary(signals),
-            plan_summary=_build_plan_summary(trading_plan),
+            signals_summary=build_signals_summary(signals),
+            plan_summary=build_plan_summary(trading_plan),
         )
         if trade_gate is not None and plan_diagnostics is not None:
             plan_diagnostics = dict(plan_diagnostics)
@@ -2171,14 +2170,14 @@ def generate_trading_plan_for_date(
         try:
             orders = (trading_plan or {}).get("orders") or []
             if isinstance(orders, list):
-                order_symbols = _dedup_keep_order(
+                order_symbols = dedup_keep_order(
                     [str(o.get("symbol") or "") for o in orders if isinstance(o, dict) and str(o.get("symbol") or "")]
                 )
         except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
             order_symbols = []
         # Strengthen evidence coverage: include symbols from signals / candidate pool / holdings,
         # so "no_orders/no_signals" cases still surface local SSOT freshness deterministically.
-        fresh_symbols = _dedup_keep_order(
+        fresh_symbols = dedup_keep_order(
             [str(s) for s in (order_symbols or []) if str(s)]
             + [str(s) for s in list((signals or {}).keys()) if str(s)]
             + [str(s) for s in list((shares_by_symbol or {}).keys()) if str(s)]
@@ -2231,7 +2230,7 @@ def generate_trading_plan_for_date(
             trader_type=str(tr_type) if tr_type else "default",
             account_config=account_config if isinstance(account_config, dict) else None,
             diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-            load_json=_try_load_json,
+            load_json=try_load_json,
         )
         plan_generated_at = _utc_now_iso()
         trader_type_label = str(tr_type) if tr_type else "default"
@@ -2274,11 +2273,11 @@ def generate_trading_plan_for_date(
             "diagnostics": plan_diagnostics,
             "plan_inputs": plan_inputs_effective,
         }
-        full_plan = _to_jsonable(full_plan)
-        _attach_contract_validation(full_plan)
+        full_plan = to_jsonable(full_plan)
+        attach_contract_validation(full_plan)
 
-        canonical_path = _plan_path_for(output_dir, tr_type)
-        governed_path = _governed_plan_path_for(output_dir, tr_type)
+        canonical_path = plan_path_for(output_dir, tr_type)
+        governed_path = governed_plan_path_for(output_dir, tr_type)
         formal_baseline_path = str(Path(output_dir) / FORMAL_BASELINE_PLAN_FILE) if not tr_type else ""
         formal_default_entry_path = str(Path(output_dir) / FORMAL_DEFAULT_PLAN_FILE) if not tr_type else ""
 
@@ -2306,7 +2305,7 @@ def generate_trading_plan_for_date(
             )
         )
         if should_build_held_add_experiment and snapshot is not None and dm is not None:
-            held_add_experiment_path = _held_add_experiment_plan_path_for(output_dir, tr_type_label)
+            held_add_experiment_path = held_add_experiment_plan_path_for(output_dir, tr_type_label)
             exp_plan_inputs = dict(canonical_plan_inputs) if isinstance(canonical_plan_inputs, dict) else {}
             exp_default = dict(exp_plan_inputs.get("default") or {}) if isinstance(exp_plan_inputs.get("default"), dict) else {}
             exp_portfolio_context = dict(exp_default.get("portfolio_context") or {}) if isinstance(exp_default.get("portfolio_context"), dict) else {}
@@ -2362,7 +2361,7 @@ def generate_trading_plan_for_date(
                         trader_type=str(tr_type_label or "default"),
                         account_config=account_config if isinstance(account_config, dict) else None,
                         diagnostics=exp_plan_diagnostics if isinstance(exp_plan_diagnostics, dict) else None,
-                        load_json=_try_load_json,
+                        load_json=try_load_json,
                     ),
                     risk_hard_limits=risk_hard_limits,
                     enable_rebalance=False,
@@ -2469,14 +2468,14 @@ def generate_trading_plan_for_date(
                     as_of_date=str(as_of_date),
                     trader_type=tr_type_label,
                     selected_symbols=list((exp_signals or {}).keys()),
-                    signals_summary=_build_signals_summary(exp_signals),
-                    plan_summary=_build_plan_summary(exp_trading_plan),
+                    signals_summary=build_signals_summary(exp_signals),
+                    plan_summary=build_plan_summary(exp_trading_plan),
                 ),
                 "diagnostics": exp_plan_diagnostics,
                 "plan_inputs": exp_plan_inputs,
             }
-            held_add_experiment_full_plan = _to_jsonable(held_add_experiment_full_plan)
-            _attach_contract_validation(held_add_experiment_full_plan)
+            held_add_experiment_full_plan = to_jsonable(held_add_experiment_full_plan)
+            attach_contract_validation(held_add_experiment_full_plan)
 
         governed_full_plan: dict[str, Any] | None = None
         if should_govern:
@@ -2571,7 +2570,7 @@ def generate_trading_plan_for_date(
                             trader_type=str(tr_type) if tr_type else "default",
                             account_config=account_config if isinstance(account_config, dict) else None,
                             diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                            load_json=_try_load_json,
+                            load_json=try_load_json,
                         ),
                         risk_hard_limits=risk_hard_limits,
                         enable_rebalance=(tr_type is None),
@@ -2654,15 +2653,15 @@ def generate_trading_plan_for_date(
                     as_of_date=str(as_of_date),
                     trader_type=str(tr_type) if tr_type else "default",
                     selected_symbols=list((gov_signals or {}).keys()),
-                    signals_summary=_build_signals_summary(gov_signals),
-                    plan_summary=_build_plan_summary(gov_plan),
+                    signals_summary=build_signals_summary(gov_signals),
+                    plan_summary=build_plan_summary(gov_plan),
                 ),
                 "diagnostics": gov_plan_diagnostics,
                 "governance": governance,
                 "plan_inputs": plan_inputs_effective,
             }
-            governed_full_plan = _to_jsonable(governed_full_plan)
-            _attach_contract_validation(governed_full_plan)
+            governed_full_plan = to_jsonable(governed_full_plan)
+            attach_contract_validation(governed_full_plan)
             with open(governed_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
@@ -2689,3 +2688,5 @@ def generate_trading_plan_for_date(
         if held_add_experiment_full_plan is not None and held_add_experiment_path:
             with open(held_add_experiment_path, "w", encoding="utf-8") as f:
                 json.dump(held_add_experiment_full_plan, f, ensure_ascii=False, indent=2)
+
+

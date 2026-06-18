@@ -24,7 +24,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--input-root", default=str(DEFAULT_INPUT_ROOT), help="输入根目录（默认：runtime_data）")
     parser.add_argument("--output-root", default=str(DEFAULT_OUTPUT_ROOT), help="输出根目录（默认：runtime_data）")
     parser.add_argument("--history-keep", type=int, default=DEFAULT_HISTORY_KEEP, help="历史最多保留多少份")
-    parser.add_argument("--no-write", action="store_true", help="只打印摘要，不写 latest/history")
+    write_group = parser.add_mutually_exclusive_group()
+    write_group.add_argument("--write", action="store_true", help="显式写出 research-only latest/history")
+    write_group.add_argument("--no-write", action="store_false", dest="write", help="只打印摘要，不写 latest/history")
+    parser.set_defaults(write=False)
     return parser.parse_args(argv)
 
 
@@ -37,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = generate_structure_intent_research_readout(
         input_root=Path(args.input_root),
         output_root=Path(args.output_root),
-        write=not bool(args.no_write),
+        write=bool(args.write),
         history_keep=int(args.history_keep),
     )
     current = _as_dict(payload.get("current_candidate_readout"))

@@ -319,7 +319,7 @@ class StockSelector:
 
         return {"rsi": rsi, "macd_signal": macd_signal, "ma_trend": ma_trend}
 
-    def set_stock_pool(self, stock_pool: list[str]):
+    def set_stock_pool(self, stock_pool: list[str]) -> None:
         """设置股票池
 
         Args:
@@ -1025,7 +1025,7 @@ class StockSelector:
             },
         }
 
-    def update_config(self, new_config: dict[str, Any]):
+    def update_config(self, new_config: dict[str, Any]) -> None:
         """更新配置参数"""
         self.config.update(new_config)
         self.config.pop("use_moe", None)

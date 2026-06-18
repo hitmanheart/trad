@@ -28,7 +28,7 @@ from zservices.trading.trade_gate_offline_compare_service import (
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_TEAM_PLAN_FILE,
     FORMAL_TEAM_PLAN_FILE,
-    _resolve_existing_formal_team_plan_path,
+    resolve_existing_formal_team_plan_path,
 )
 
 from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_policy_tuning_support import (
@@ -1193,7 +1193,7 @@ def should_generate_new_offline_eval(
 def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        resolved = _resolve_existing_formal_team_plan_path(dirname, include_baseline=True)
+        resolved = resolve_existing_formal_team_plan_path(dirname, include_baseline=True)
         return resolved if resolved is not None else dirname / FORMAL_TEAM_PLAN_FILE
     return dirname / f"trading_plan_{trader_type}.json"
 
@@ -1201,7 +1201,7 @@ def _plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
 def _governed_plan_path_for(*, plan_root: Path, as_of: date, trader_type: str) -> Path:
     dirname = plan_root / as_of.isoformat()
     if trader_type == "default":
-        resolved = _resolve_existing_formal_team_plan_path(dirname, governed=True)
+        resolved = resolve_existing_formal_team_plan_path(dirname, governed=True)
         return resolved if resolved is not None else dirname / FORMAL_GOVERNED_TEAM_PLAN_FILE
     return dirname / f"trading_plan_governed_{trader_type}.json"
 

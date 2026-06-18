@@ -12,9 +12,11 @@ from typing import Any
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_ISOLATED_OUTPUT_ROOT,
     generate_distribution_r_track_isolated_training_runtime,
 )
 from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_r_track_isolated_training_spec_review,
@@ -24,6 +26,10 @@ from zservices.preflight.distribution_r_track_isolated_training_spec_review_serv
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def test_generate_distribution_r_track_isolated_training_spec_review_builds_spec_only_payload(
@@ -78,7 +84,7 @@ def test_generate_distribution_r_track_isolated_training_spec_review_builds_spec
 
     out = generate_distribution_r_track_isolated_training_spec_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=True,
     )
@@ -162,7 +168,7 @@ def test_generate_distribution_r_track_isolated_training_spec_review_blocks_when
 
     out = generate_distribution_r_track_isolated_training_spec_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=False,
     )
@@ -229,7 +235,7 @@ def test_generate_distribution_r_track_isolated_training_spec_review_reads_runti
 
     initial = generate_distribution_r_track_isolated_training_spec_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=True,
     )
@@ -273,14 +279,14 @@ def test_generate_distribution_r_track_isolated_training_spec_review_reads_runti
     )
     generate_distribution_r_track_isolated_training_runtime(
         runtime_root=runtime_root,
-        output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data"),
         as_of_date=as_of,
         write=True,
     )
 
     out = generate_distribution_r_track_isolated_training_spec_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=False,
     )
@@ -313,4 +319,4 @@ def test_generate_distribution_r_track_isolated_training_spec_review_reads_runti
     assert command_draft["future_entrypoint_options"] == [
         "tools/run_distribution_r_track_isolated_training.py"
     ]
-    assert "--isolated-output-root runtime_data/tmp/rl_distribution_risk_isolated_training" in command_draft["required_future_flags"]
+    assert f"--isolated-output-root {DEFAULT_ISOLATED_OUTPUT_ROOT.as_posix()}" in command_draft["required_future_flags"]

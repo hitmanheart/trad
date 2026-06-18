@@ -15,15 +15,15 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_FINAL_PLAN_FILE,
     FORMAL_GOVERNED_DEFAULT_PLAN_FILE,
     FORMAL_GOVERNED_FINAL_PLAN_FILE,
-    _describe_workflow_plan_file,
-    _resolve_existing_formal_team_plan_path,
+    describe_workflow_plan_file,
+    resolve_existing_formal_team_plan_path,
 )
 
 
 def test_describe_workflow_plan_file_prioritizes_formal_three_file_semantics() -> None:
-    default_desc = _describe_workflow_plan_file(FORMAL_DEFAULT_PLAN_FILE)
-    final_desc = _describe_workflow_plan_file(FORMAL_FINAL_PLAN_FILE)
-    baseline_desc = _describe_workflow_plan_file(FORMAL_BASELINE_PLAN_FILE)
+    default_desc = describe_workflow_plan_file(FORMAL_DEFAULT_PLAN_FILE)
+    final_desc = describe_workflow_plan_file(FORMAL_FINAL_PLAN_FILE)
+    baseline_desc = describe_workflow_plan_file(FORMAL_BASELINE_PLAN_FILE)
 
     assert default_desc["role"] == "formal_default_entry"
     assert default_desc["sort_priority"] == 2
@@ -39,10 +39,10 @@ def test_describe_workflow_plan_file_prioritizes_formal_three_file_semantics() -
 
 
 def test_describe_workflow_plan_file_keeps_legacy_and_shadow_roles_distinct() -> None:
-    governed_desc = _describe_workflow_plan_file(FORMAL_GOVERNED_FINAL_PLAN_FILE)
-    legacy_governed_desc = _describe_workflow_plan_file(FORMAL_GOVERNED_DEFAULT_PLAN_FILE)
-    legacy_desc = _describe_workflow_plan_file("trading_plan_baseline_stable.json")
-    trader_desc = _describe_workflow_plan_file("trading_plan_stable.json")
+    governed_desc = describe_workflow_plan_file(FORMAL_GOVERNED_FINAL_PLAN_FILE)
+    legacy_governed_desc = describe_workflow_plan_file(FORMAL_GOVERNED_DEFAULT_PLAN_FILE)
+    legacy_desc = describe_workflow_plan_file("trading_plan_baseline_stable.json")
+    trader_desc = describe_workflow_plan_file("trading_plan_stable.json")
 
     assert governed_desc["role"] == "governed_final_shadow"
     assert governed_desc["sort_priority"] == 3
@@ -66,7 +66,7 @@ def test_resolve_existing_formal_team_plan_path_prefers_default_entry(tmp_path: 
     (plan_dir / FORMAL_DEFAULT_PLAN_FILE).write_text(json.dumps({"kind": "default"}), encoding="utf-8")
     (plan_dir / FORMAL_BASELINE_PLAN_FILE).write_text(json.dumps({"kind": "baseline"}), encoding="utf-8")
 
-    resolved = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
 
     assert resolved is not None
     assert resolved.name == FORMAL_DEFAULT_PLAN_FILE

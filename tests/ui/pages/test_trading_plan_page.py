@@ -6,6 +6,13 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.ui.pages.trading_plan_page_test_helpers import (
+    FakeSessionState,
+    configure_generate_page_streamlit,
+    prepare_generation_case,
+    write_json,
+    write_text,
+)
 from zui.pages.trading_plan_page import (
     TradingPlanPage,
     _build_distribution_plan_adjustment_readout,
@@ -24,19 +31,6 @@ from zui.pages.trading_plan_page import (
     _load_current_holdings_readout,
     _resolve_next_trading_day_for_display,
 )
-
-
-class _FakeSessionState(dict):
-    """Streamlit SessionState-lite: supports both dict-style and attribute-style access."""
-
-    def __getattr__(self, key: str):  # noqa: ANN204
-        try:
-            return self[key]
-        except KeyError as e:  # pragma: no cover - parity with streamlit behavior isn't critical
-            raise AttributeError(key) from e
-
-    def __setattr__(self, key: str, value):  # noqa: ANN001, ANN204
-        self[key] = value
 
 
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
@@ -137,30 +131,27 @@ def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
     monkeypatch.chdir(tmp_path)
     snap = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
     snap.parent.mkdir(parents=True, exist_ok=True)
-    snap.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-05-28",
-                "status": "ok",
-                "cash": 59214.26,
-                "current_portfolio_value": 100050.26,
-                "positions": {
-                    "601991.SH": {
-                        "shares": 3400.0,
-                        "seat_holdings": [
-                            {
-                                "owner_trader": "stable",
-                                "shares_total": 3400.0,
-                                "sellable_shares": 3400.0,
-                                "avg_cost": 7.0014,
-                            }
-                        ],
-                    }
-                },
+    write_json(
+        snap,
+        {
+            "as_of_date": "2026-05-28",
+            "status": "ok",
+            "cash": 59214.26,
+            "current_portfolio_value": 100050.26,
+            "positions": {
+                "601991.SH": {
+                    "shares": 3400.0,
+                    "seat_holdings": [
+                        {
+                            "owner_trader": "stable",
+                            "shares_total": 3400.0,
+                            "sellable_shares": 3400.0,
+                            "avg_cost": 7.0014,
+                        }
+                    ],
+                }
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     out = _load_current_holdings_readout()
@@ -180,23 +171,20 @@ def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
     monkeypatch.chdir(tmp_path)
     snap = tmp_path / "runtime_data" / "accounting" / "account_snapshot_last.json"
     snap.parent.mkdir(parents=True, exist_ok=True)
-    snap.write_text(
-        json.dumps(
-            {
-                "as_of_date": "2026-06-04",
-                "status": "ok",
-                "cash": 0.0,
-                "current_portfolio_value": 0.0,
-                "positions": {},
-                "evidence": {
-                    "paper_trading_status": "partial_data",
-                    "paper_window_end": "2026-06-03",
-                    "seat_holdings_symbols": ["000938.SZ", "600089.SH"],
-                },
+    write_json(
+        snap,
+        {
+            "as_of_date": "2026-06-04",
+            "status": "ok",
+            "cash": 0.0,
+            "current_portfolio_value": 0.0,
+            "positions": {},
+            "evidence": {
+                "paper_trading_status": "partial_data",
+                "paper_window_end": "2026-06-03",
+                "seat_holdings_symbols": ["000938.SZ", "600089.SH"],
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     out = _load_account_snapshot_summary_readout()
@@ -368,42 +356,10 @@ def test_trading_plan_page_market_env_multi_uses_local_index_data() -> None:
 def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Path) -> None:
     """Plan B: UI only writes inbox request; scheduler is the only executor."""
 
-    plan_root = tmp_path / "reports" / "trader_plans"
-    snapshot_path = (
-        tmp_path
-        / "runtime_data"
-        / "stock_selection_history"
-        / "2026-01-07_stock_selection_by_trader.json"
-    )
-    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text("{}", encoding="utf-8")
-
-    # Pre-create a plan file to simulate "scheduler already generated output".
-    out = plan_root / "2026-01-07"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "trading_plan_default.json").write_text(
-        json.dumps(
-            {
-                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
-                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
-                "signals": [],
-                "diagnostics": {"test": True},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
     with patch("zui.pages.trading_plan_page.st") as mock_st:
-        mock_st.session_state = _FakeSessionState()
-        mock_st.spinner.return_value = nullcontext()
-        mock_st.error.return_value = None
-        mock_st.success.return_value = None
-        mock_st.caption.return_value = None
-        mock_st.markdown.return_value = None
-        mock_st.subheader.return_value = None
-        mock_st.info.return_value = None
-        mock_st.write.return_value = None
+        configure_generate_page_streamlit(mock_st)
 
         with patch(
             "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
@@ -447,46 +403,18 @@ def test_trading_plan_page_generate_submits_request_and_reads_plan(tmp_path: Pat
 
 
 def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp_path: Path) -> None:
-    plan_root = tmp_path / "reports" / "trader_plans"
-    snapshot_path = (
-        tmp_path
-        / "runtime_data"
-        / "stock_selection_history"
-        / "2026-01-07_stock_selection_by_trader.json"
-    )
-    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text("{}", encoding="utf-8")
-
-    out = plan_root / "2026-01-07"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "trading_plan_default.json").write_text(
-        json.dumps(
-            {
-                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
-                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
-                "signals": [],
-                "diagnostics": {"test": True},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
     with patch("zui.pages.trading_plan_page.st") as mock_st:
-        mock_st.session_state = _FakeSessionState(
-            distribution_t_track_adjustment_enabled_ui=True,
-            distribution_t_track_usage_boundary_ui="formal_candidate",
-            distribution_t_track_refresh_trading_plan_brief_ui=True,
-            distribution_t_track_refresh_daily_signals_ui=False,
+        configure_generate_page_streamlit(
+            mock_st,
+            session_state=FakeSessionState(
+                distribution_t_track_adjustment_enabled_ui=True,
+                distribution_t_track_usage_boundary_ui="formal_candidate",
+                distribution_t_track_refresh_trading_plan_brief_ui=True,
+                distribution_t_track_refresh_daily_signals_ui=False,
+            ),
         )
-        mock_st.spinner.return_value = nullcontext()
-        mock_st.error.return_value = None
-        mock_st.success.return_value = None
-        mock_st.caption.return_value = None
-        mock_st.markdown.return_value = None
-        mock_st.subheader.return_value = None
-        mock_st.info.return_value = None
-        mock_st.write.return_value = None
 
         with patch(
             "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
@@ -529,47 +457,19 @@ def test_trading_plan_page_generate_can_submit_distribution_t_track_controls(tmp
 def test_trading_plan_page_generate_can_submit_distribution_t_track_formal_active_signoff(
     tmp_path: Path,
 ) -> None:
-    plan_root = tmp_path / "reports" / "trader_plans"
-    snapshot_path = (
-        tmp_path
-        / "runtime_data"
-        / "stock_selection_history"
-        / "2026-01-07_stock_selection_by_trader.json"
-    )
-    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-    snapshot_path.write_text("{}", encoding="utf-8")
-
-    out = plan_root / "2026-01-07"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "trading_plan_default.json").write_text(
-        json.dumps(
-            {
-                "plan_metadata": {"as_of_date": "2026-01-07", "trader_type": "default"},
-                "trading_plan": {"orders": [], "status": "no_signals", "reason": "test"},
-                "signals": [],
-                "diagnostics": {"test": True},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
+    plan_root, snapshot_path = prepare_generation_case(tmp_path)
 
     with patch("zui.pages.trading_plan_page.st") as mock_st:
-        mock_st.session_state = _FakeSessionState(
-            distribution_t_track_adjustment_enabled_ui=True,
-            distribution_t_track_usage_boundary_ui="formal_active",
-            distribution_t_track_formal_active_manual_signoff_approved_ui=True,
-            distribution_t_track_refresh_trading_plan_brief_ui=False,
-            distribution_t_track_refresh_daily_signals_ui=False,
+        configure_generate_page_streamlit(
+            mock_st,
+            session_state=FakeSessionState(
+                distribution_t_track_adjustment_enabled_ui=True,
+                distribution_t_track_usage_boundary_ui="formal_active",
+                distribution_t_track_formal_active_manual_signoff_approved_ui=True,
+                distribution_t_track_refresh_trading_plan_brief_ui=False,
+                distribution_t_track_refresh_daily_signals_ui=False,
+            ),
         )
-        mock_st.spinner.return_value = nullcontext()
-        mock_st.error.return_value = None
-        mock_st.success.return_value = None
-        mock_st.caption.return_value = None
-        mock_st.markdown.return_value = None
-        mock_st.subheader.return_value = None
-        mock_st.info.return_value = None
-        mock_st.write.return_value = None
 
         with patch(
             "zui.pages.trading_plan_page._load_latest_stock_selection_snapshot",
@@ -619,7 +519,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_default_final_base
         "trading_plan_default.json",
         "trading_plan_baseline.json",
     ]:
-        (plan_root / file_name).write_text("{}", encoding="utf-8")
+        write_text(plan_root / file_name, "{}")
 
     page = TradingPlanPage()
     page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]
@@ -667,14 +567,11 @@ def test_trading_plan_page_pending_research_sections_use_readonly_label_and_redi
 def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_path: Path) -> None:
     yesterday_dir = tmp_path / "reports" / "trader_plans" / "2026-05-29"
     yesterday_dir.mkdir(parents=True, exist_ok=True)
-    (yesterday_dir / "trading_plan_default.json").write_text(
-        json.dumps(
-            {
-                "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    write_json(
+        yesterday_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {"generated_at": "2026-05-29T17:30:00+08:00"},
+        },
     )
 
     status = _build_today_workflow_plan_status(
@@ -695,14 +592,11 @@ def test_build_today_workflow_plan_status_does_not_fallback_to_previous_day(tmp_
 def test_build_today_workflow_plan_status_recognizes_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
     source_dir = tmp_path / "reports" / "trader_plans" / "2026-06-01"
     source_dir.mkdir(parents=True, exist_ok=True)
-    (source_dir / "trading_plan_default.json").write_text(
-        json.dumps(
-            {
-                "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    write_json(
+        source_dir / "trading_plan_default.json",
+        {
+            "plan_metadata": {"generated_at": "2026-05-30T17:30:00+08:00"},
+        },
     )
 
     with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
@@ -733,12 +627,9 @@ def test_build_today_workflow_plan_status_detects_default_still_pointing_to_base
         "signals": [],
     }
     raw_baseline = json.dumps(baseline_payload, ensure_ascii=False)
-    (source_dir / "trading_plan_baseline.json").write_text(raw_baseline, encoding="utf-8")
-    (source_dir / "trading_plan_default.json").write_text(raw_baseline, encoding="utf-8")
-    (source_dir / "trading_plan_final.json").write_text(
-        json.dumps(final_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_text(source_dir / "trading_plan_baseline.json", raw_baseline)
+    write_text(source_dir / "trading_plan_default.json", raw_baseline)
+    write_json(source_dir / "trading_plan_final.json", final_payload)
 
     with patch("zui.pages.trading_plan_page._resolve_next_trading_day_for_display", return_value="2026-06-02"):
         status = _build_today_workflow_plan_status(
@@ -757,44 +648,35 @@ def test_build_today_workflow_plan_status_marks_recovered_after_failed_daily_wor
 ) -> None:
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-16"
     plan_dir.mkdir(parents=True, exist_ok=True)
-    (plan_dir / "trading_plan_default.json").write_text(
-        json.dumps({"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json(plan_dir / "trading_plan_default.json", {"plan_metadata": {"generated_at": "2026-06-16T21:10:00+08:00"}})
     history_dir = tmp_path / "data_cache" / "data_update_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    (history_dir / "daily_failed.json").write_text(
-        json.dumps(
-            {
-                "task_id": "daily_workflow_20260616_173000_trader_plan_export",
-                "task_type": "trader_plan_export",
-                "status": "failed",
-                "completed_at": "2026-06-16T17:35:00+08:00",
-                "error_message": "account_config_missing",
-                "metadata": {
-                    "as_of_date": "2026-06-16",
-                    "workflow_id": "daily_workflow_20260616_173000",
-                },
+    write_json(
+        history_dir / "daily_failed.json",
+        {
+            "task_id": "daily_workflow_20260616_173000_trader_plan_export",
+            "task_type": "trader_plan_export",
+            "status": "failed",
+            "completed_at": "2026-06-16T17:35:00+08:00",
+            "error_message": "account_config_missing",
+            "metadata": {
+                "as_of_date": "2026-06-16",
+                "workflow_id": "daily_workflow_20260616_173000",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
-    (history_dir / "manual_success.json").write_text(
-        json.dumps(
-            {
-                "task_id": "manual_trader_plan_export_1",
-                "task_type": "trader_plan_export",
-                "status": "completed",
-                "completed_at": "2026-06-16T21:10:00+08:00",
-                "metadata": {
-                    "as_of_date": "2026-06-16",
-                    "workflow_id": "manual_trader_plan_export_1",
-                },
+    write_json(
+        history_dir / "manual_success.json",
+        {
+            "task_id": "manual_trader_plan_export_1",
+            "task_type": "trader_plan_export",
+            "status": "completed",
+            "completed_at": "2026-06-16T21:10:00+08:00",
+            "metadata": {
+                "as_of_date": "2026-06-16",
+                "workflow_id": "manual_trader_plan_export_1",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     with patch("zservices.jobs.data_update_scheduler.defaults.resolve_history_dir", return_value=str(history_dir)):
@@ -815,22 +697,19 @@ def test_build_today_workflow_plan_status_marks_missing_when_no_formal_plan_even
 ) -> None:
     history_dir = tmp_path / "data_cache" / "data_update_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    (history_dir / "daily_failed.json").write_text(
-        json.dumps(
-            {
-                "task_id": "daily_workflow_20260617_173000_trader_plan_export",
-                "task_type": "trader_plan_export",
-                "status": "failed",
-                "completed_at": "2026-06-17T17:35:00+08:00",
-                "error_message": "account_config_missing",
-                "metadata": {
-                    "as_of_date": "2026-06-17",
-                    "workflow_id": "daily_workflow_20260617_173000",
-                },
+    write_json(
+        history_dir / "daily_failed.json",
+        {
+            "task_id": "daily_workflow_20260617_173000_trader_plan_export",
+            "task_type": "trader_plan_export",
+            "status": "failed",
+            "completed_at": "2026-06-17T17:35:00+08:00",
+            "error_message": "account_config_missing",
+            "metadata": {
+                "as_of_date": "2026-06-17",
+                "workflow_id": "daily_workflow_20260617_173000",
             },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        },
     )
 
     with patch("zservices.jobs.data_update_scheduler.defaults.resolve_history_dir", return_value=str(history_dir)):
@@ -1014,18 +893,9 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
         "signals": baseline_payload["signals"],
         "trading_plan": baseline_payload["trading_plan"],
     }
-    (date_dir / "trading_plan_baseline.json").write_text(
-        json.dumps(baseline_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (date_dir / "trading_plan_final.json").write_text(
-        json.dumps(final_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (date_dir / "trading_plan_default.json").write_text(
-        json.dumps(default_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json(date_dir / "trading_plan_baseline.json", baseline_payload)
+    write_json(date_dir / "trading_plan_final.json", final_payload)
+    write_json(date_dir / "trading_plan_default.json", default_payload)
 
     adjustment_payload = {
         "distribution_plan_adjustment": {
@@ -1076,14 +946,8 @@ def test_build_same_day_workflow_plan_compare_readout_uses_default_as_formal_ent
         "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
         "trading_plan": {"orders": [], "total_value": 0.0},
     }
-    (date_dir / "trading_plan_default.json").write_text(
-        json.dumps(default_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (date_dir / "trading_plan_final.json").write_text(
-        json.dumps(final_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json(date_dir / "trading_plan_default.json", default_payload)
+    write_json(date_dir / "trading_plan_final.json", final_payload)
 
     out = _build_same_day_workflow_plan_compare_readout(
         plan_root=tmp_path / "reports" / "trader_plans",
@@ -1114,14 +978,8 @@ def test_build_same_day_workflow_plan_compare_readout_marks_default_compare_when
         "signals": [{"symbol": "002407.SZ", "target_position": 0.0}],
         "trading_plan": {"orders": [], "total_value": 0.0},
     }
-    (date_dir / "trading_plan_baseline.json").write_text(
-        json.dumps(baseline_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    (date_dir / "trading_plan_default.json").write_text(
-        json.dumps(default_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    write_json(date_dir / "trading_plan_baseline.json", baseline_payload)
+    write_json(date_dir / "trading_plan_default.json", default_payload)
 
     out = _build_same_day_workflow_plan_compare_readout(
         plan_root=tmp_path / "reports" / "trader_plans",
@@ -1146,8 +1004,8 @@ def test_build_same_day_workflow_plan_compare_readout_does_not_treat_default_equ
         "trading_plan": {"orders": [], "total_value": 0.0},
     }
     raw_final = json.dumps(final_payload, ensure_ascii=False)
-    (date_dir / "trading_plan_default.json").write_text(raw_final, encoding="utf-8")
-    (date_dir / "trading_plan_final.json").write_text(raw_final, encoding="utf-8")
+    write_text(date_dir / "trading_plan_default.json", raw_final)
+    write_text(date_dir / "trading_plan_final.json", raw_final)
 
     out = _build_same_day_workflow_plan_compare_readout(
         plan_root=tmp_path / "reports" / "trader_plans",
@@ -1177,7 +1035,7 @@ def test_trading_plan_page_new_plan_tab_renders_today_workflow_status() -> None:
         mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
         mock_st.date_input.return_value = date(2026, 5, 30)
         mock_st.button.return_value = False
-        mock_st.session_state = _FakeSessionState()
+        mock_st.session_state = FakeSessionState()
         page._render_new_plan_tab()
 
     mock_status.assert_called_once()
@@ -1219,7 +1077,7 @@ def test_trading_plan_page_new_plan_tab_reads_t_track_formal_pre_review_for_form
         mock_st.button.return_value = False
         mock_st.checkbox.side_effect = [True, False, False]
         mock_st.selectbox.return_value = "formal_candidate"
-        mock_st.session_state = _FakeSessionState(
+        mock_st.session_state = FakeSessionState(
             distribution_t_track_adjustment_enabled_ui=True,
             distribution_t_track_usage_boundary_ui="formal_candidate",
             distribution_t_track_refresh_trading_plan_brief_ui=False,
@@ -1238,8 +1096,8 @@ def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(tmp_p
     recent_dir = tmp_path / "reports" / "trader_plans" / "2026-05-30"
     old_dir.mkdir(parents=True, exist_ok=True)
     recent_dir.mkdir(parents=True, exist_ok=True)
-    (old_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
-    (recent_dir / "trading_plan_default.json").write_text("{}", encoding="utf-8")
+    write_text(old_dir / "trading_plan_default.json", "{}")
+    write_text(recent_dir / "trading_plan_default.json", "{}")
 
     page = TradingPlanPage()
     page._workflow_plan_root = lambda: tmp_path / "reports" / "trader_plans"  # type: ignore[method-assign]

@@ -20,10 +20,15 @@ SCHEMA_VERSION = "structure_intent_phase1a_probe_v2"
 LABEL_SPEC_VERSION = "structure_intent_rules_phase1a_v0"
 SCORE_SPEC_VERSION = "structure_intent_scores_phase1b_v2"
 TRADERS = ("stable", "trend", "opportunistic", "explorer")
-DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "tmp"
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TMP_DIR = "tmp"
+_STRUCTURE_INTENT_FULLSCOPE_DIR = "structure_intent_fullscope"
+_STOCK_SELECTION_HISTORY_RELATIVE_PATH = Path("stock_selection_history")
+DEFAULT_OUTPUT_ROOT = _RUNTIME_ROOT / _RUNTIME_TMP_DIR / _STRUCTURE_INTENT_FULLSCOPE_DIR
 OUT_LAST = DEFAULT_OUTPUT_ROOT / "structure_intent_report_last.json"
 OUT_HIST_DIR = DEFAULT_OUTPUT_ROOT / "structure_intent_report_history"
 OUT_MANIFEST_LAST = DEFAULT_OUTPUT_ROOT / "structure_intent_manifest_last.json"
+LEGACY_OUTPUT_ROOT = _RUNTIME_ROOT / _RUNTIME_TMP_DIR
 DEFAULT_PRODUCER_TASK_TYPE = "structure_intent_report_refresh"
 SYMBOL_SCOPE_SNAPSHOT_CANDIDATES = "snapshot_candidates"
 SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS = "stock_daily_symbols"
@@ -188,6 +193,10 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_same_path(left: Path, right: Path) -> bool:
+    return left.as_posix().rstrip("/") == right.as_posix().rstrip("/")
 
 
 def _list_snapshot_paths(snapshot_root: Path) -> list[Path]:
@@ -903,7 +912,7 @@ def _build_window_report(
     stock_behavior_root: Path,
     daily_days: list[str],
     horizons: list[int],
-    symbol_scope: str = SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
+    symbol_scope: str = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
 ) -> dict[str, Any]:
     snapshot = _read_json(snapshot_path)
     if not isinstance(snapshot, dict):
@@ -923,11 +932,9 @@ def _build_window_report(
         }
 
     symbols_payload = _extract_snapshot_symbols(snapshot)
-    resolved_symbol_scope = (
-        str(symbol_scope or SYMBOL_SCOPE_SNAPSHOT_CANDIDATES).strip() or SYMBOL_SCOPE_SNAPSHOT_CANDIDATES
-    )
+    resolved_symbol_scope = str(symbol_scope or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS).strip() or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
     if resolved_symbol_scope not in SYMBOL_SCOPES:
-        resolved_symbol_scope = SYMBOL_SCOPE_SNAPSHOT_CANDIDATES
+        resolved_symbol_scope = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
     symbols = set(symbols_payload["candidate_symbols"])
     if resolved_symbol_scope == SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS:
         symbols.update(_anchor_stock_daily_symbols(stock_daily_root, trade_ymd))
@@ -1387,14 +1394,14 @@ def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
 
 def generate_structure_intent_phase1a_probe_report(
     *,
-    snapshot_root: str | Path = "runtime_data/stock_selection_history",
+    snapshot_root: str | Path = _RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_RELATIVE_PATH,
     stock_daily_root: str | Path = "trad_data/unified/raw/stock/stock_daily/daily",
     stock_behavior_root: str | Path = "trad_data/unified/derived/stock_behavior/daily",
     window_ends: list[str] | None = None,
     latest_n: int = 3,
     horizons: list[int] | None = None,
     mode: str = "phase1a_labels",
-    symbol_scope: str = SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
+    symbol_scope: str = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
     output_root: str | Path | None = None,
     write: bool = False,
     producer_task_type: str | None = None,
@@ -1412,9 +1419,13 @@ def generate_structure_intent_phase1a_probe_report(
     stock_daily_root_path = Path(stock_daily_root)
     stock_behavior_root_path = Path(stock_behavior_root)
     output_root_path = Path(output_root) if output_root is not None else DEFAULT_OUTPUT_ROOT
-    resolved_symbol_scope = str(symbol_scope or SYMBOL_SCOPE_SNAPSHOT_CANDIDATES).strip() or SYMBOL_SCOPE_SNAPSHOT_CANDIDATES
+    resolved_symbol_scope = str(symbol_scope or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS).strip() or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
     if resolved_symbol_scope not in SYMBOL_SCOPES:
-        resolved_symbol_scope = SYMBOL_SCOPE_SNAPSHOT_CANDIDATES
+        resolved_symbol_scope = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
+    if write and resolved_symbol_scope != SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS:
+        raise ValueError("legacy_structure_intent_write_retired:use_symbol_scope_stock_daily_symbols")
+    if write and _is_same_path(output_root_path, LEGACY_OUTPUT_ROOT):
+        raise ValueError("legacy_structure_intent_output_root_retired:use_runtime_data/tmp/structure_intent_fullscope")
     out_last = output_root_path / "structure_intent_report_last.json"
     out_hist_dir = output_root_path / "structure_intent_report_history"
     out_manifest_last = output_root_path / "structure_intent_manifest_last.json"

@@ -68,7 +68,7 @@ def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_
     assert out["2026-05-12"]["000001.SZ"]["structure_scores"]["distribution_risk_score"] == 0.22
 
 
-def test_load_structure_intent_symbol_readout_prefers_fullscope_for_lgbm(monkeypatch, tmp_path: Path) -> None:
+def test_load_structure_intent_symbol_readout_ignores_legacy_root_for_lgbm(monkeypatch, tmp_path: Path) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
     runtime_tmp = tmp_path / "runtime_data" / "tmp"
@@ -87,6 +87,7 @@ def test_load_structure_intent_symbol_readout_prefers_fullscope_for_lgbm(monkeyp
                             "trade_date": "2026-05-12",
                             "symbol_readout_map": {
                                 "000001.SZ": {"structure_scores": {"pullback_quality": 0.11}},
+                                "000003.SZ": {"structure_scores": {"pullback_quality": 0.19}},
                             },
                         }
                     ]
@@ -128,6 +129,7 @@ def test_load_structure_intent_symbol_readout_prefers_fullscope_for_lgbm(monkeyp
 
     assert out["2026-05-12"]["000001.SZ"]["structure_scores"]["pullback_quality"] == 0.71
     assert out["2026-05-12"]["000002.SZ"]["structure_scores"]["pullback_quality"] == 0.64
+    assert "000003.SZ" not in out["2026-05-12"]
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:

@@ -11,6 +11,7 @@ import json
 import sys
 from pathlib import Path
 
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tools.run_rl_training_from_schedule import (
     _acquire_trader_locks,
     _build_style_divergence_report,
@@ -188,7 +189,7 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
         json.dumps(
             {
                 "stable": {
-                    "observation_schema_version": "d1_observation_v1",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     "window_days": 90,
                     "stage1_timesteps": 50000,
                     "stage2_timesteps": 20000,
@@ -243,8 +244,8 @@ def test_regression_dry_run_keeps_formal_schedule_meta(tmp_path, monkeypatch) ->
     assert int(meta.get("min_rows_required") or 0) == 120
     assert str(meta.get("mode") or "") == "formal"
     assert str(meta.get("schedule_mode") or "") == "formal"
-    assert str(meta.get("observation_schema_version") or "") == "d1_observation_v1"
-    assert str(meta.get("observation_profile") or "") == "d1_observation_v1"
+    assert str(meta.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert str(meta.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 
 
 def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> None:
@@ -257,7 +258,7 @@ def test_smoke_dry_run_applies_small_pool_guardrails(tmp_path, monkeypatch) -> N
         json.dumps(
             {
                 "stable": {
-                    "observation_schema_version": "d1_observation_v1",
+                    "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
                     "window_days": 90,
                     "stage1_timesteps": 50000,
                     "stage2_timesteps": 20000,

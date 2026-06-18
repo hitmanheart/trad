@@ -13,6 +13,9 @@ from typing import Any
 import pytest
 
 from zservices.preflight.evidence_chain_freshness_service import generate_evidence_chain_freshness_report
+from zservices.preflight.profit_path_diagnostics_service import (
+    OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
+)
 
 
 def _write_json(path: Path, payload: object) -> None:
@@ -42,7 +45,7 @@ def _write_required_evidence(path: Path, window_end: str) -> None:
         path / "runtime_data" / "promotion_evidence_last.json",
         {"inputs": {"offline_eval_window_end": window_end}, "generated_at": "2026-04-24T10:00:00+00:00"},
     )
-    _write_json(path / "runtime_data" / "profit_path_diagnostics_last.json", {"window_end": window_end})
+    _write_json(path / "runtime_data" / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, {"window_end": window_end})
 
 
 def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_path: Path) -> None:

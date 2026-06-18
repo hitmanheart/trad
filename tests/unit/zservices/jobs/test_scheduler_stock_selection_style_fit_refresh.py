@@ -12,6 +12,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     SCORE_RETURN_BLEND_FAIL_FAST_PREFIX,
     SCORE_RETURN_BLEND_VERSION,
@@ -21,6 +22,8 @@ from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -322,16 +325,8 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
                 "score_acceptance_read": {"status": "passed", "phase1c_allowed": True},
             },
             "artifacts": {
-                "report_last": (
-                    "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json"
-                    if kwargs.get("symbol_scope") == "stock_daily_symbols"
-                    else "runtime_data/tmp/structure_intent_report_last.json"
-                ),
-                "manifest_last": (
-                    "runtime_data/tmp/structure_intent_fullscope/structure_intent_manifest_last.json"
-                    if kwargs.get("symbol_scope") == "stock_daily_symbols"
-                    else "runtime_data/tmp/structure_intent_manifest_last.json"
-                ),
+                "report_last": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
+                "manifest_last": OUT_MANIFEST_LAST.as_posix(),
             },
         },
     )
@@ -352,7 +347,7 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
                     "style_fit_source_mode": "supervised",
                     "style_fit_shadow_version_id": "supervised_shadow::selector_v20260417",
                     "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
-                    "style_fit_shadow_artifact_path": "runtime_data/tmp/style_fit_shadow_report_last.json",
+                    "style_fit_shadow_artifact_path": (Path("runtime_data") / STYLE_FIT_OUT_LAST_RELATIVE_PATH).as_posix(),
                     "style_fit_shadow_trained_at": "2026-04-17T07:59:00+08:00",
                     "style_fit_shadow_status": "supervised_shadow_trained",
                     "style_fit_shadow_refreshed_at": "2026-04-17T07:59:00+08:00",
@@ -398,9 +393,9 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     assert structure_refresh.get("producer_task_type") == "stock_selection"
     assert structure_refresh.get("producer_trace_id") == "trace-stock-selection-1"
     assert structure_refresh.get("phase1c_allowed") is True
-    assert (structure_refresh.get("fullscope") or {}).get("phase1c_allowed") is True
-    assert (structure_refresh.get("fullscope") or {}).get("symbol_scope") == "stock_daily_symbols"
-    assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
+    assert structure_refresh.get("symbol_scope") == "stock_daily_symbols"
+    assert structure_refresh.get("legacy_snapshot_candidates_refresh_retired") is True
+    assert (runtime_dir / STYLE_FIT_OUT_LAST_RELATIVE_PATH).exists()
     snapshot = json.loads(
         (runtime_dir / "stock_selection_history" / "2026-04-17_stock_selection_by_trader.json").read_text(
             encoding="utf-8"
@@ -453,7 +448,7 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
     assert refresh.get("latest_update_allowed") is False
     assert structure_refresh.get("status") == "skipped_partial_stock_selection_snapshot"
     assert structure_refresh.get("latest_update_allowed") is False
-    assert not (tmp_path / "runtime_data" / "tmp" / "style_fit_shadow_report_last.json").exists()
+    assert not (tmp_path / "runtime_data" / STYLE_FIT_OUT_LAST_RELATIVE_PATH).exists()
 
 
 def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow_metadata(tmp_path: Path, monkeypatch) -> None:
@@ -540,7 +535,7 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
     assert refresh.get("style_fit_shadow_status") == "supervised_shadow_trained"
     assert refresh.get("producer_task_type") == "stock_selection"
     assert refresh.get("producer_trace_id") == "trace-stock-selection-supervised-1"
-    assert (runtime_dir / "tmp" / "style_fit_shadow_report_last.json").exists()
+    assert (runtime_dir / STYLE_FIT_OUT_LAST_RELATIVE_PATH).exists()
 
 
 def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_explorer(tmp_path: Path, monkeypatch) -> None:

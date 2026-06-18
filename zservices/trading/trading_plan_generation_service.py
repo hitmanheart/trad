@@ -31,25 +31,47 @@ import pandas as pd
 
 from zservices.trading.trading_plan_generation_runtime import TradingPlanGenerationRuntime
 from zservices.trading.trading_plan_generation_shared import (
-    _attach_contract_validation as _attach_contract_validation,
-    _attach_snapshot_universe_exclusions_to_plan_diagnostics as _attach_snapshot_universe_exclusions_to_plan_diagnostics,
-    _build_cost_model_snapshot as _build_cost_model_snapshot,
-    _build_plan_summary as _build_plan_summary,
-    _build_signals_summary as _build_signals_summary,
-    _date_minus_days as _date_minus_days,
-    _dedup_keep_order as _dedup_keep_order,
-    _ensure_dir as _ensure_dir,
-    _extract_excluded_symbols_from_plan_inputs_payload as _extract_excluded_symbols_from_plan_inputs_payload,
-    _extract_stock_selection_snapshot_path as _extract_stock_selection_snapshot_path,
-    _filter_stock_selection_snapshot_excluding_symbols as _filter_stock_selection_snapshot_excluding_symbols,
-    _governed_plan_path_for as _governed_plan_path_for,
-    _held_add_experiment_plan_path_for as _held_add_experiment_plan_path_for,
-    _plan_path_for as _plan_path_for,
-    _resolve_cost_model as _resolve_cost_model,
-    _to_jsonable as _to_jsonable,
-    _try_load_json as _try_load_json,
-    _try_read_json_dict as _try_read_json_dict,
+    attach_contract_validation,
+    attach_snapshot_universe_exclusions_to_plan_diagnostics,
+    build_cost_model_snapshot,
+    build_plan_summary,
+    build_signals_summary,
+    date_minus_days,
+    dedup_keep_order,
+    ensure_dir,
+    extract_excluded_symbols_from_plan_inputs_payload,
+    extract_stock_selection_snapshot_path,
+    filter_stock_selection_snapshot_excluding_symbols,
+    governed_plan_path_for,
+    held_add_experiment_plan_path_for,
+    plan_path_for,
+    resolve_cost_model,
+    to_jsonable,
+    try_load_json,
+    try_read_json_dict,
 )
+
+# 兼容旧 patch / getattr(svc, "_helper") 调用面；后续子模块迁完再删。
+_attach_contract_validation = attach_contract_validation
+_attach_snapshot_universe_exclusions_to_plan_diagnostics = (
+    attach_snapshot_universe_exclusions_to_plan_diagnostics
+)
+_build_cost_model_snapshot = build_cost_model_snapshot
+_build_plan_summary = build_plan_summary
+_build_signals_summary = build_signals_summary
+_date_minus_days = date_minus_days
+_dedup_keep_order = dedup_keep_order
+_ensure_dir = ensure_dir
+_extract_excluded_symbols_from_plan_inputs_payload = extract_excluded_symbols_from_plan_inputs_payload
+_extract_stock_selection_snapshot_path = extract_stock_selection_snapshot_path
+_filter_stock_selection_snapshot_excluding_symbols = filter_stock_selection_snapshot_excluding_symbols
+_governed_plan_path_for = governed_plan_path_for
+_held_add_experiment_plan_path_for = held_add_experiment_plan_path_for
+_plan_path_for = plan_path_for
+_resolve_cost_model = resolve_cost_model
+_to_jsonable = to_jsonable
+_try_load_json = try_load_json
+_try_read_json_dict = try_read_json_dict
 
 _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
     AttributeError,
@@ -153,7 +175,7 @@ class TradingPlanGenerationConfig:
 
     def transaction_cost_rate(self) -> float:
         """Trading-plan combined cost rate (facts only; does not change semantics)."""
-        commission, slippage, _ = _resolve_cost_model(self)
+        commission, slippage, _ = resolve_cost_model(self)
         return float(commission) + float(slippage)
 
 
@@ -545,7 +567,7 @@ def _compute_auto_exclusions_for_snapshot(
         trading_plan_generation_service_auto_exclusions as _m,
     )
 
-    compute_auto_exclusions = getattr(_m, "_compute_auto_exclusions_for_snapshot")
+    compute_auto_exclusions = _m._compute_auto_exclusions_for_snapshot
     return compute_auto_exclusions(
         snapshot=dict(snapshot or {}),
         as_of_date=str(as_of_date),
@@ -565,7 +587,7 @@ def _select_eval_candidates(
         trading_plan_generation_service_auto_exclusions as _m,
     )
 
-    select_eval_candidates = getattr(_m, "_select_eval_candidates")
+    select_eval_candidates = _m._select_eval_candidates
     return select_eval_candidates(symbols=list(symbols or []), scores_by_symbol=dict(scores_by_symbol or {}), cap=int(cap))
 
 
@@ -582,7 +604,7 @@ def _compute_auto_exclusions_for_symbol_list(
         trading_plan_generation_service_auto_exclusions as _m,
     )
 
-    compute_auto_exclusions = getattr(_m, "_compute_auto_exclusions_for_symbol_list")
+    compute_auto_exclusions = _m._compute_auto_exclusions_for_symbol_list
     return compute_auto_exclusions(
         symbols=list(symbols or []),
         as_of_date=str(as_of_date),
@@ -688,7 +710,7 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
         trading_plan_generation_service_effective_limits as _m,
     )
 
-    load_override = getattr(_m, "_try_load_paper_active_trading_policy_override")
+    load_override = _m._try_load_paper_active_trading_policy_override
     return load_override()
 
 
@@ -714,7 +736,7 @@ def _build_trader_evidence_snapshot(
         trading_plan_generation_service_trader_evidence_snapshot as _m,
     )
 
-    build_snapshot = getattr(_m, "_build_trader_evidence_snapshot")
+    build_snapshot = _m._build_trader_evidence_snapshot
     return build_snapshot(
         as_of_date=str(as_of_date),
         trader_type=str(trader_type),
@@ -756,7 +778,7 @@ def _build_signals_from_candidates(
     scores_by_symbol: dict[str, float],
     cfg: TradingPlanGenerationConfig,
 ) -> dict[str, dict[str, Any]]:
-    symbols = _dedup_keep_order([str(s) for s in symbols_for_orders if str(s)])
+    symbols = dedup_keep_order([str(s) for s in symbols_for_orders if str(s)])
     if not symbols:
         return {}
 
@@ -828,7 +850,7 @@ def build_order_builder_seat_state_snapshot(
         trading_plan_generation_service_generate_plan_inputs as _m,
     )
 
-    build_snapshot = getattr(_m, "_build_order_builder_seat_state_snapshot")
+    build_snapshot = _m._build_order_builder_seat_state_snapshot
     return build_snapshot(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
@@ -1038,7 +1060,7 @@ def _try_get_last_close_price(
     if data_manager is None:
         return None
     try:
-        start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+        start_date = date_minus_days(str(as_of_date), days=int(lookback_days))
         df = _try_load_local_ohlcv(
             data_manager=data_manager,
             symbol=str(symbol),
@@ -1070,7 +1092,7 @@ def _build_portfolio_snapshot(
         trading_plan_generation_service_portfolio_snapshot as _m,
     )
 
-    build_snapshot = getattr(_m, "_build_portfolio_snapshot")
+    build_snapshot = _m._build_portfolio_snapshot
     return build_snapshot(cfg=cfg, as_of_date=str(as_of_date), account_config=account_config)
 
 
@@ -1167,13 +1189,13 @@ def _compute_local_ohlcv_freshness(
         out["reason"] = "data_manager_missing"
         return out
 
-    syms = _dedup_keep_order([str(s) for s in (symbols or []) if str(s)])
+    syms = dedup_keep_order([str(s) for s in (symbols or []) if str(s)])
     if not syms:
         out["status"] = "skipped"
         out["reason"] = "no_symbols"
         return out
 
-    start_date = _date_minus_days(str(as_of_date), days=int(lookback_days))
+    start_date = date_minus_days(str(as_of_date), days=int(lookback_days))
     out["start_date"] = str(start_date)
 
     max_dates: dict[str, str] = {}
@@ -1209,7 +1231,7 @@ def _estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, dic
         trading_plan_generation_service_volatility_evidence as _m,
     )
 
-    estimate_days = getattr(_m, "_estimate_trading_days_per_year")
+    estimate_days = _m._estimate_trading_days_per_year
     return estimate_days(as_of_date=str(as_of_date))
 
 
@@ -1226,7 +1248,7 @@ def _compute_local_volatility_evidence(
         trading_plan_generation_service_volatility_evidence as _m,
     )
 
-    compute_evidence = getattr(_m, "_compute_local_volatility_evidence")
+    compute_evidence = _m._compute_local_volatility_evidence
     return compute_evidence(
         data_manager=data_manager,
         symbols=list(symbols or []),
@@ -1248,7 +1270,7 @@ def _apply_inverse_vol_governance_to_signals(
         trading_plan_generation_service_inverse_vol_governance as _m,
     )
 
-    apply_governance = getattr(_m, "_apply_inverse_vol_governance_to_signals")
+    apply_governance = _m._apply_inverse_vol_governance_to_signals
     return apply_governance(
         signals=dict(signals or {}),
         vol_evidence=dict(vol_evidence or {}),
@@ -1279,7 +1301,7 @@ def _apply_position_sizing_to_signals(
         trading_plan_generation_service_position_sizing as _m,
     )
 
-    apply_position_sizing = getattr(_m, "_apply_position_sizing_to_signals")
+    apply_position_sizing = _m._apply_position_sizing_to_signals
     return apply_position_sizing(
         as_of_date=str(as_of_date),
         cfg=cfg,
@@ -1304,7 +1326,7 @@ def _try_get_market_env_evidence(
         trading_plan_generation_service_market_env as _m,
     )
 
-    get_evidence = getattr(_m, "_try_get_market_env_evidence")
+    get_evidence = _m._try_get_market_env_evidence
     return get_evidence(as_of_date=str(as_of_date), index_symbol=str(index_symbol), lookback_days=int(lookback_days))
 
 
@@ -1330,7 +1352,7 @@ def _suggest_cap_factor_from_market_env_evidence(evidence: dict[str, Any] | None
         trading_plan_generation_service_market_env as _m,
     )
 
-    suggest_cap_factor = getattr(_m, "_suggest_cap_factor_from_market_env_evidence")
+    suggest_cap_factor = _m._suggest_cap_factor_from_market_env_evidence
     return suggest_cap_factor(evidence=dict(evidence or {}) if evidence is not None else None)
 
 
@@ -1340,7 +1362,7 @@ def _merge_cap_factor(*, base: float, extra: float) -> float:
         trading_plan_generation_service_market_env as _m,
     )
 
-    merge_cap_factor = getattr(_m, "_merge_cap_factor")
+    merge_cap_factor = _m._merge_cap_factor
     return merge_cap_factor(base=float(base), extra=float(extra))
 
 
@@ -1358,7 +1380,7 @@ def _compute_effective_generation_config_for_day(
         trading_plan_generation_service_effective_limits as _m,
     )
 
-    compute_config = getattr(_m, "_compute_effective_generation_config_for_day")
+    compute_config = _m._compute_effective_generation_config_for_day
     return compute_config(
         cfg=cfg,
         as_of_date=str(as_of_date),
@@ -1380,7 +1402,7 @@ def _derive_market_env_trader_suggestions_from_evidence(
         trading_plan_generation_service_market_env as _m,
     )
 
-    derive_suggestions = getattr(_m, "_derive_market_env_trader_suggestions_from_evidence")
+    derive_suggestions = _m._derive_market_env_trader_suggestions_from_evidence
     return derive_suggestions(
         as_of_date=str(as_of_date),
         evidence=dict(evidence or {}) if evidence is not None else None,
@@ -1444,7 +1466,7 @@ def _compute_team_signal_homogeneity(
         trading_plan_generation_service_team_diagnostics as _m,
     )
 
-    compute_homogeneity = getattr(_m, "_compute_team_signal_homogeneity")
+    compute_homogeneity = _m._compute_team_signal_homogeneity
     return compute_homogeneity(per_trader_signals=dict(per_trader_signals or {}), ranked=list(ranked or []), chosen=list(chosen or []))
 
 
@@ -1460,7 +1482,7 @@ def _compute_team_contribution_summary(
         trading_plan_generation_service_team_diagnostics as _m,
     )
 
-    compute_summary = getattr(_m, "_compute_team_contribution_summary")
+    compute_summary = _m._compute_team_contribution_summary
     return compute_summary(contribs=dict(contribs or {}), chosen=list(chosen or []), weights_by_trader=dict(weights_by_trader or {}))
 
 
@@ -1479,7 +1501,7 @@ def _build_team_signals_from_trader_models(
         trading_plan_generation_service_team_signals as _m,
     )
 
-    build_team_signals = getattr(_m, "_build_team_signals_from_trader_models")
+    build_team_signals = _m._build_team_signals_from_trader_models
     return build_team_signals(
         snapshot=dict(snapshot or {}),
         as_of_date=str(as_of_date),
@@ -1500,7 +1522,7 @@ def _load_team_offline_eval_verify_summary(
         trading_plan_generation_service_team_signals as _m,
     )
 
-    load_summary = getattr(_m, "_load_team_offline_eval_verify_summary")
+    load_summary = _m._load_team_offline_eval_verify_summary
     return load_summary(
         cfg=cfg,
         per_trader_diag=dict(per_trader_diag or {}),
@@ -1513,7 +1535,7 @@ def _load_team_promotion_verify_summary() -> dict[str, Any]:
         trading_plan_generation_service_team_signals as _m,
     )
 
-    load_summary = getattr(_m, "_load_team_promotion_verify_summary")
+    load_summary = _m._load_team_promotion_verify_summary
     return load_summary()
 
 
@@ -1534,7 +1556,7 @@ def _extract_candidate_symbols_from_stock_selection_snapshot(
             syms = payload.get("selected_symbols") or []
             if isinstance(syms, list) and syms:
                 merged.extend([str(s) for s in syms if str(s)])
-        return _dedup_keep_order(merged)
+        return dedup_keep_order(merged)
 
     payload = by_trader.get(trader_type) or {}
     if not isinstance(payload, dict):
@@ -1605,8 +1627,8 @@ def _resolve_candidate_pool_for_trader(
     *,
     trader_type: str,
 ) -> tuple[list[str], dict[str, float]]:
-    snapshot_path = _extract_stock_selection_snapshot_path(payload)
-    snapshot = _try_load_json(snapshot_path)
+    snapshot_path = extract_stock_selection_snapshot_path(payload)
+    snapshot = try_load_json(snapshot_path)
     if snapshot is None:
         return [], {}
 
@@ -1749,3 +1771,5 @@ __all__ = [
     "build_default_trading_plan_generation_runtime",
     "generate_trading_plan_for_date",
 ]
+
+

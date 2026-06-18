@@ -30,7 +30,11 @@ from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.preflight.distribution_r_track_isolated_training_result_readout_service import (
     generate_distribution_r_track_isolated_training_result_readout,
 )
+from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_ISOLATED_OUTPUT_ROOT,
+)
 from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     generate_distribution_r_track_isolated_training_spec_review,
 )
 
@@ -39,11 +43,16 @@ run_scheduled_trader_rl_training_job = rl_training_runtime_module.run_scheduled_
 SCHEMA_VERSION = "distribution_r_track_isolated_training_run_v1"
 PRODUCER_VERSION = "run_distribution_r_track_isolated_training_v1"
 DEFAULT_RUNTIME_ROOT = Path("runtime_data")
-DEFAULT_OUTPUT_ROOT = DEFAULT_RUNTIME_ROOT / "tmp" / "rl_distribution_risk_isolated_training"
+DEFAULT_OUTPUT_ROOT = DEFAULT_ISOLATED_OUTPUT_ROOT
 DEFAULT_FIRST_PASS_TRADERS = ("stable", "trend")
 DEFAULT_REPEAT_RUNS = 1
 DEFAULT_REPEAT_SEED_STRIDE = 1000
 _HISTORY_KEEP = 30
+_DEFAULT_OUTPUT_ROOT_TEXT = DEFAULT_OUTPUT_ROOT.as_posix()
+
+
+def _research_output_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to(DEFAULT_RUNTIME_ROOT)
 
 
 def _utc_now_iso() -> str:
@@ -68,8 +77,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--isolated-output-root",
-        default="runtime_data/tmp/rl_distribution_risk_isolated_training",
-        help="隔离输出根目录（默认：runtime_data/tmp/rl_distribution_risk_isolated_training）。",
+        default=_DEFAULT_OUTPUT_ROOT_TEXT,
+        help=f"隔离输出根目录（默认：{_DEFAULT_OUTPUT_ROOT_TEXT}）。",
     )
     parser.add_argument(
         "--trader-types",
@@ -606,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
 
     runtime_root = Path(str(args.runtime_root))
     isolated_output_root = Path(str(args.isolated_output_root))
-    spec_review_output_root = runtime_root / "research" / "distribution_r_track"
+    spec_review_output_root = _research_output_root_under(runtime_root)
     spec_review = generate_distribution_r_track_isolated_training_spec_review(
         runtime_root=runtime_root,
         output_root=spec_review_output_root,

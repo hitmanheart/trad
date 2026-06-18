@@ -29,6 +29,12 @@ def _parse_csv_strings(value: str | None) -> list[str] | None:
 
 
 def _parse_args() -> argparse.Namespace:
+    from zservices.preflight.structure_intent_phase1a_probe_service import (
+        DEFAULT_OUTPUT_ROOT,
+        SYMBOL_SCOPE_SNAPSHOT_CANDIDATES,
+        SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
+    )
+
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
     ap.add_argument("--stock-daily-root", default="trad_data/unified/raw/stock/stock_daily/daily")
@@ -39,11 +45,15 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--horizons", default="5,10", help="逗号分隔未来交易日长度，例如 5,10")
     ap.add_argument(
         "--symbol-scope",
-        default="snapshot_candidates",
-        choices=["snapshot_candidates", "stock_daily_symbols"],
+        default=SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
+        choices=[SYMBOL_SCOPE_SNAPSHOT_CANDIDATES, SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS],
         help="结构意图打分股票范围；stock_daily_symbols 用于 LGBM research-only 覆盖率补齐。",
     )
-    ap.add_argument("--output-root", default="runtime_data/tmp", help="research-only 写盘输出根目录")
+    ap.add_argument(
+        "--output-root",
+        default=str(DEFAULT_OUTPUT_ROOT),
+        help="research-only 写盘输出根目录",
+    )
     ap.add_argument("--no-write", action="store_true", help="Phase 1a 固定 no-write；该参数用于显式声明边界")
     ap.add_argument("--write", action="store_true", help="Phase 1c research-only tmp 写盘")
     return ap.parse_args()

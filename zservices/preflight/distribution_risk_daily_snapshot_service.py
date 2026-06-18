@@ -14,12 +14,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+
 SCHEMA_VERSION = "distribution_risk_daily_snapshot_v1"
 PRODUCER_VERSION = "distribution_risk_daily_snapshot_service_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 30
-FULLSCOPE_REQUIRED_FROM = "2026-05-15"
+SOURCE_SELECTION_POLICY = "fullscope_only_live_and_history"
+FULLSCOPE_SOURCE_MODE = "structure_intent_fullscope"
+OUT_LAST_NAME = "distribution_risk_daily_snapshot_last.json"
+OUT_HISTORY_DIR_NAME = "distribution_risk_daily_snapshot_history"
 
 
 def _utc_now_iso() -> str:
@@ -88,15 +93,12 @@ def _risk_level_from_score(score: float | None) -> str:
 
 
 def _resolve_source_roots(input_root: Path) -> list[tuple[str, Path]]:
-    tmp_root = input_root / "tmp"
-    fullscope_root = tmp_root / "structure_intent_fullscope"
+    fullscope_root = input_root / FULLSCOPE_RELATIVE_PATH.parent
     roots: list[tuple[str, Path]] = []
     if (fullscope_root / "structure_intent_report_last.json").exists() or (
         fullscope_root / "structure_intent_report_history"
     ).exists():
-        roots.append(("structure_intent_fullscope", fullscope_root))
-    if (tmp_root / "structure_intent_report_last.json").exists() or (tmp_root / "structure_intent_report_history").exists():
-        roots.append(("structure_intent_legacy_tmp", tmp_root))
+        roots.append((FULLSCOPE_SOURCE_MODE, fullscope_root))
     return roots
 
 
@@ -111,33 +113,15 @@ def _iter_report_candidates(root: Path) -> list[Path]:
     return paths
 
 
-def _source_mode_allowed_for_trade_date(*, source_mode: str, trade_date: str) -> bool:
-    normalized_trade_date = _normalize_iso_date(trade_date)
-    if source_mode != "structure_intent_legacy_tmp":
-        return True
-    return bool(normalized_trade_date) and normalized_trade_date < FULLSCOPE_REQUIRED_FROM
-
-
 def _extract_symbol_rows(window: dict[str, Any]) -> dict[str, dict[str, Any]]:
     symbol_map = window.get("symbol_readout_map")
-    if isinstance(symbol_map, dict):
-        return {
-            str(symbol): dict(row)
-            for symbol, row in symbol_map.items()
-            if str(symbol or "").strip() and isinstance(row, dict)
-        }
-    sample_rows = window.get("sample_rows_preview")
-    if not isinstance(sample_rows, list):
+    if not isinstance(symbol_map, dict):
         return {}
-    out: dict[str, dict[str, Any]] = {}
-    for row in sample_rows:
-        if not isinstance(row, dict):
-            continue
-        symbol = str(row.get("symbol") or "").strip()
-        if not symbol:
-            continue
-        out[symbol] = dict(row)
-    return out
+    return {
+        str(symbol): dict(row)
+        for symbol, row in symbol_map.items()
+        if str(symbol or "").strip() and isinstance(row, dict)
+    }
 
 
 def _select_best_window(
@@ -163,11 +147,6 @@ def _select_best_window(
                 if not trade_date:
                     continue
                 if target_date and trade_date != target_date:
-                    continue
-                if not _source_mode_allowed_for_trade_date(
-                    source_mode=str(source_mode),
-                    trade_date=trade_date,
-                ):
                     continue
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
@@ -232,7 +211,7 @@ def _load_existing_snapshot_payload(
     target_date = _normalize_iso_date(as_of_date)
     if not target_date:
         return None
-    hist_dir = output_root / "distribution_risk_daily_snapshot_history"
+    hist_dir = output_root / OUT_HISTORY_DIR_NAME
     if hist_dir.exists():
         candidates = sorted(hist_dir.glob(f"{target_date}__*.json"), key=lambda item: item.stat().st_mtime, reverse=True)
         for path in candidates:
@@ -244,7 +223,7 @@ def _load_existing_snapshot_payload(
             if _normalize_iso_date(payload.get("as_of_date")) != target_date:
                 continue
             return payload
-    last_path = output_root / "distribution_risk_daily_snapshot_last.json"
+    last_path = output_root / OUT_LAST_NAME
     payload = _try_read_json(last_path)
     if isinstance(payload, dict) and str(payload.get("status") or "") == "ready":
         if _normalize_iso_date(payload.get("as_of_date")) == target_date:
@@ -275,11 +254,6 @@ def _select_best_windows(
                     continue
                 trade_date = _normalize_iso_date(window.get("trade_date"))
                 if not trade_date or trade_date not in target_dates:
-                    continue
-                if not _source_mode_allowed_for_trade_date(
-                    source_mode=str(source_mode),
-                    trade_date=trade_date,
-                ):
                     continue
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
@@ -353,7 +327,7 @@ def _build_snapshot_payload(
             "research_only": True,
             "formal_use_allowed": False,
             "usage_boundary": "research_only",
-            "source_selection_policy": f"prefer_fullscope_and_block_legacy_from_{FULLSCOPE_REQUIRED_FROM}",
+            "source_selection_policy": SOURCE_SELECTION_POLICY,
             "source_report": {},
             "summary": {
                 "symbol_count": 0,
@@ -389,7 +363,7 @@ def _build_snapshot_payload(
         "research_only": True,
         "formal_use_allowed": False,
         "usage_boundary": "research_only",
-        "source_selection_policy": f"prefer_fullscope_and_block_legacy_from_{FULLSCOPE_REQUIRED_FROM}",
+        "source_selection_policy": SOURCE_SELECTION_POLICY,
         "source_report": {
             "source_mode": str(selected.get("source_mode") or ""),
             "report_path": str(Path(selected.get("report_path"))).replace("\\", "/"),
@@ -417,8 +391,8 @@ def generate_distribution_risk_daily_snapshot_batch(
 ) -> dict[str, Any]:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
-    out_last = output_root_path / "distribution_risk_daily_snapshot_last.json"
-    out_hist_dir = output_root_path / "distribution_risk_daily_snapshot_history"
+    out_last = output_root_path / OUT_LAST_NAME
+    out_hist_dir = output_root_path / OUT_HISTORY_DIR_NAME
     normalized_dates = []
     seen: set[str] = set()
     for raw in as_of_dates:
@@ -482,8 +456,8 @@ def generate_distribution_risk_daily_snapshot(
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     selected = _select_best_window(input_root=input_root_path, as_of_date=as_of_date)
-    out_last = output_root_path / "distribution_risk_daily_snapshot_last.json"
-    out_hist_dir = output_root_path / "distribution_risk_daily_snapshot_history"
+    out_last = output_root_path / OUT_LAST_NAME
+    out_hist_dir = output_root_path / OUT_HISTORY_DIR_NAME
 
     payload = _build_snapshot_payload(selected=selected, requested_as_of_date=as_of_date)
     if write:
@@ -502,8 +476,12 @@ __all__ = [
     "DEFAULT_HISTORY_KEEP",
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
+    "FULLSCOPE_SOURCE_MODE",
+    "OUT_HISTORY_DIR_NAME",
+    "OUT_LAST_NAME",
     "PRODUCER_VERSION",
     "SCHEMA_VERSION",
+    "SOURCE_SELECTION_POLICY",
     "generate_distribution_risk_daily_snapshot_batch",
     "generate_distribution_risk_daily_snapshot",
 ]

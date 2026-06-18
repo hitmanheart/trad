@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from pathlib import Path
 
 import zui.pages.stock_selection_info_page as page
 import zui.pages.structure_intent_display as structure_display
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 
 
 class _FakeStreamlit:
@@ -171,7 +173,7 @@ def test_stock_selection_info_page_renders_formal_selector_facts(monkeypatch) ->
         page,
         "_load_structure_intent_summary",
         lambda: {
-            "path": "runtime_data/tmp/structure_intent_report_last.json",
+            "path": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
             "status": "ready",
             "mode": "phase1b_scores",
             "generated_at": "2026-05-13T10:00:00+08:00",

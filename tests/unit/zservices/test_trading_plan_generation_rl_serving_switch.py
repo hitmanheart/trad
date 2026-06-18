@@ -9,36 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 
-import pandas as pd
-
-RANKED_SYMBOLS_PROTECTED_SIGNAL_FIELDS = (
-    "target_position",
-    "action_hint",
-    "signal_action",
-    "seat_action_mode",
-    "policy_entry_score",
-    "signal_strength",
-    "orders",
-    "positions",
-    "reward",
-    "observation",
-    "action_space",
-    "training_label",
-)
-
-
-def _build_df() -> pd.DataFrame:
-    idx = pd.date_range("2026-01-01", periods=90, freq="B")
-    return pd.DataFrame(
-        {
-            "date": idx,
-            "open": [10.0] * len(idx),
-            "high": [10.0] * len(idx),
-            "low": [10.0] * len(idx),
-            "close": [10.0] * len(idx),
-            "volume": [1_000_000] * len(idx),
-        }
-    )
+from tests.unit.zservices.trading_plan_generation_rl_serving_switch_test_helpers import build_df
 
 
 def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypatch) -> None:
@@ -51,7 +22,7 @@ def test_trader_rl_serving_formal_path_bypasses_legacy_rule_prediction(monkeypat
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot"
     )
 
-    df = _build_df()
+    df = build_df()
     monkeypatch.setattr(svc, "_extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
     monkeypatch.setattr(svc, "_extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
     monkeypatch.setattr(svc, "_select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
@@ -100,7 +71,7 @@ def test_trader_rl_serving_incumbent_failure_blocks_rule_fallback(monkeypatch) -
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot"
     )
 
-    df = _build_df()
+    df = build_df()
     monkeypatch.setattr(svc, "_extract_candidate_symbols_from_stock_selection_snapshot", lambda *args, **kwargs: ["AAA.SZ"])
     monkeypatch.setattr(svc, "_extract_scores_from_stock_selection_snapshot", lambda *args, **kwargs: {"AAA.SZ": 0.9})
     monkeypatch.setattr(svc, "_select_eval_candidates", lambda symbols, *_args, **_kwargs: list(symbols))
@@ -212,7 +183,7 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -329,7 +300,7 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
         "ranked_symbols": ["AAA.SZ"],
         "effective_scores": {"AAA.SZ": 0.8},
         "selection_scores_raw": {},
-        "symbol_to_df": {"AAA.SZ": _build_df()},
+        "symbol_to_df": {"AAA.SZ": build_df()},
         "portfolio_context": {"seat_state_snapshot": {"seats": {"explorer": {}}}},
         "owned_symbol_positions": {},
         "registry_path": registry_path,
@@ -397,7 +368,7 @@ def test_trader_rl_serving_drops_selection_scores_raw_before_runtime_but_preserv
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -475,7 +446,7 @@ def test_trader_rl_serving_responsibility_handoff_io_contract(monkeypatch) -> No
         ranked_symbols=["AAA.SZ", "BBB.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2, "BBB.SZ": 0.1},
         effective_scores={"AAA.SZ": 0.8, "BBB.SZ": 0.4},
-        symbol_to_df={"AAA.SZ": _build_df(), "BBB.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df(), "BBB.SZ": build_df()},
         portfolio_context={
             "seat_state_snapshot": {"seats": {"explorer": {"deployable_cash": 1.0}}},
             "team_gate": {"market_env_bias": {"mode": "apply"}},
@@ -651,7 +622,7 @@ def test_trader_rl_serving_keeps_independent_learning_intent_source_labels_when_
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -697,7 +668,7 @@ def test_trader_rl_serving_strips_terminal_fields_before_runtime_call(monkeypatc
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={
             "seat_state_snapshot": {"seats": {"explorer": {"deployable_cash": 1.0}}},
             "team_gate": {"market_env_bias": {"mode": "apply"}},
@@ -754,7 +725,7 @@ def test_trader_rl_serving_surfaces_portfolio_context_guard_summary(monkeypatch)
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -836,7 +807,7 @@ def test_trader_rl_serving_can_attach_selection_scores_raw_step_c_shadow_summary
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df() },
+        symbol_to_df={"AAA.SZ": build_df() },
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -923,7 +894,7 @@ def test_trader_rl_serving_can_attach_effective_scores_step_c_shadow_summary(mon
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -1010,7 +981,7 @@ def test_trader_rl_serving_can_attach_rank_based_effective_scores_shadow_summary
         ranked_symbols=["AAA.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2},
         effective_scores={"AAA.SZ": 0.8},
-        symbol_to_df={"AAA.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -1099,7 +1070,7 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
         ranked_symbols=["AAA.SZ", "BBB.SZ"],
         selection_scores_raw={"AAA.SZ": 0.2, "BBB.SZ": 0.9},
         effective_scores={"AAA.SZ": 0.2, "BBB.SZ": 0.9},
-        symbol_to_df={"AAA.SZ": _build_df(), "BBB.SZ": _build_df()},
+        symbol_to_df={"AAA.SZ": build_df(), "BBB.SZ": build_df()},
         portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
         owned_symbol_positions={},
     )
@@ -1230,308 +1201,3 @@ def test_rank_based_effective_scores_formal_wiring_updates_only_allowed_strength
     assert float(signals["AAA.SZ"]["signal_strength"]) == 0.2
     assert signals["AAA.SZ"]["signal_action"] == "buy"
     assert signals["AAA.SZ"]["seat_action_mode"] == "active_buy"
-
-
-def test_rank_based_effective_scores_shadow_uses_existing_shadow_config_without_formal_switch() -> None:
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
-
-    cfg = TradingPlanGenerationConfig()
-    attrs = set(vars(cfg).keys())
-    forbidden_attrs = {
-        "enable_effective_scores_rank_based_formal",
-        "use_rank_based_effective_scores",
-        "formal_effective_scores_source",
-        "effective_scores_source",
-    }
-
-    assert not (attrs & forbidden_attrs)
-    assert cfg.rl_serving_readonly_candidate_shadow_field == "off"
-    assert hasattr(cfg, "rl_serving_readonly_candidate_shadow_field")
-    assert cfg.h3_formal_apply_mode == "off"
-
-
-def test_trader_rl_serving_can_attach_ranked_symbols_step_c_shadow_summary(monkeypatch) -> None:
-    rl_mod = importlib.import_module(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
-    )
-
-    captured: dict[str, object] = {}
-
-    def _predict(**kwargs):
-        captured["formal_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
-        return {
-            "status": "ready",
-            "rows": [
-                {
-                    "symbol": "AAA.SZ",
-                    "action_hint": "buy",
-                    "target_position": 0.05,
-                    "raw_strength": 0.3,
-                    "confidence": 0.7,
-                    "effective_selection_score": 0.8,
-                    "selection_score_raw": 0.2,
-                    "seat_action_mode": "active_buy",
-                    "seat_state_applied": True,
-                    "seat_budget_ok": True,
-                    "approved_buying_power": 100000.0,
-                    "deployable_cash": 80000.0,
-                    "current_position": 0.0,
-                    "delta_target_position": 0.05,
-                    "sellable_shares": 0.0,
-                    "locked_shares_today": 0.0,
-                    "avg_cost": 0.0,
-                    "has_position": False,
-                    "local_urgency_before_rebalance_scheduler": 0.6,
-                    "local_urgency_source": "rl_target_gap_v1",
-                    "reasoning": "demo",
-                    "training_run_id": "rl_demo_001",
-                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                }
-            ],
-            "diagnostics": {
-                "status": "ready",
-                "decision_source": "trader_rl_incumbent_serving",
-                "training_run_id": "rl_demo_001",
-                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                "artifact_id": "artifact-demo-001",
-                "rl_artifact_id": "artifact-demo-001",
-                "signature_summary": {},
-                "rl_signature_summary": {},
-            },
-        }
-
-    def _shadow_summary(**kwargs):
-        captured["shadow_builder_ranked_symbols"] = list(kwargs.get("ranked_symbols") or [])
-        captured["shadow_builder_baseline"] = dict(kwargs.get("baseline_result") or {})
-        return {
-            "status": "ready",
-            "field_under_test": "ranked_symbols",
-            "local_shadow_passed": True,
-            "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
-        }
-
-    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
-    monkeypatch.setattr(rl_mod, "build_ranked_symbols_shadow_summary", _shadow_summary)
-
-    class _Cfg:
-        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
-        max_orders_per_trader = 3
-        rl_serving_readonly_candidate_shadow_field = "ranked_symbols"
-
-    _signals, diag = rl_mod.build_trader_signals_from_rl_serving(
-        trader_type="explorer",
-        as_of_date="2026-04-03",
-        cfg=_Cfg(),
-        ranked_symbols=["ZZZ.SZ", "AAA.SZ"],
-        selection_scores_raw={"AAA.SZ": 0.2, "ZZZ.SZ": 0.1},
-        effective_scores={"AAA.SZ": 0.8, "ZZZ.SZ": 0.3},
-        symbol_to_df={"AAA.SZ": _build_df(), "ZZZ.SZ": _build_df()},
-        portfolio_context={"seat_state_snapshot": {"seats": {"explorer": {}}}},
-        owned_symbol_positions={},
-    )
-
-    assert captured["formal_ranked_symbols"] == ["AAA.SZ", "ZZZ.SZ"]
-    assert captured["shadow_builder_ranked_symbols"] == ["ZZZ.SZ", "AAA.SZ"]
-    baseline_rows = list(dict(captured["shadow_builder_baseline"]).get("rows") or [])
-    assert [str(row.get("symbol") or "") for row in baseline_rows] == ["AAA.SZ"]
-    top_level = diag.get("rl_step_c_shadow_summary") if isinstance(diag.get("rl_step_c_shadow_summary"), dict) else {}
-    nested = ((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary")) if isinstance((diag.get("rl_serving_summary") or {}).get("step_c_shadow_summary"), dict) else {}
-    assert str(top_level.get("field_under_test") or "") == "ranked_symbols"
-    assert top_level.get("local_shadow_passed") is True
-    assert str(top_level.get("shadow_ranked_symbols_source") or "") == "effective_scores_then_selection_scores_raw_then_symbol"
-    assert str(nested.get("field_under_test") or "") == "ranked_symbols"
-    rl_summary = diag.get("rl_serving_summary") if isinstance(diag.get("rl_serving_summary"), dict) else {}
-    assert rl_summary["ranked_symbols_candidate_order_owner"] == "deterministic_candidate_order_successor"
-    assert rl_summary["ranked_symbols_candidate_order_owner_status"] == (
-        "formal_owner_handoff_applied_zero_behavior_guarded"
-    )
-    assert rl_summary["ranked_symbols_formal_owner_handoff_applied"] is True
-    assert rl_summary["ranked_symbols_successor_order_source"] == (
-        "effective_scores_then_selection_scores_raw_then_symbol"
-    )
-    assert rl_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
-    assert rl_summary["ranked_symbols_runtime_input_symbol_count"] == 2
-    ranked_contract = rl_summary["ranked_symbols_runtime_input_contract"]
-    assert ranked_contract["status"] == "shared_contract_keep_for_candidate_order_context"
-    assert ranked_contract["runtime_input_symbol_count"] == 2
-    assert ranked_contract["original_input_symbol_count"] == 2
-    assert ranked_contract["responsibility_owner_for_candidate_order"] == (
-        "deterministic_candidate_order_successor"
-    )
-    assert ranked_contract["responsibility_owner_status"] == (
-        "formal_owner_handoff_applied_zero_behavior_guarded"
-    )
-    assert ranked_contract["runtime_input_role"] == "candidate_order_context_and_trace_not_deletable_field"
-    assert ranked_contract["delete_or_stop_allowed_now"] is False
-    assert ranked_contract["formal_behavior_change_allowed"] is False
-    assert ranked_contract["must_not_read_as"] == "field_can_be_deleted_or_blank"
-
-
-def test_ranked_symbols_owner_handoff_fixture_diff_keeps_protected_signal_fields(monkeypatch) -> None:
-    rl_mod = importlib.import_module(
-        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
-    )
-
-    captured_ranked_orders: list[list[str]] = []
-
-    def _predict(**kwargs):
-        captured_ranked_orders.append(list(kwargs.get("ranked_symbols") or []))
-        return {
-            "status": "ready",
-            "rows": [
-                {
-                    "symbol": "AAA.SZ",
-                    "action_hint": "buy",
-                    "target_position": 0.05,
-                    "raw_strength": 0.3,
-                    "confidence": 0.7,
-                    "effective_selection_score": 0.8,
-                    "selection_score_raw": 0.2,
-                    "seat_action_mode": "active_buy",
-                    "seat_state_applied": True,
-                    "seat_budget_ok": True,
-                    "approved_buying_power": 100000.0,
-                    "deployable_cash": 80000.0,
-                    "current_position": 0.0,
-                    "delta_target_position": 0.05,
-                    "sellable_shares": 0.0,
-                    "locked_shares_today": 0.0,
-                    "avg_cost": 0.0,
-                    "has_position": False,
-                    "local_urgency_before_rebalance_scheduler": 0.6,
-                    "local_urgency_source": "rl_target_gap_v1",
-                    "reasoning": "demo",
-                    "training_run_id": "rl_demo_001",
-                    "training_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                }
-            ],
-            "diagnostics": {
-                "status": "ready",
-                "decision_source": "trader_rl_incumbent_serving",
-                "training_run_id": "rl_demo_001",
-                "manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                "rl_manifest_path": "runtime_data/training_runs/rl_demo_001/manifest.json",
-                "artifact_id": "artifact-demo-001",
-                "rl_artifact_id": "artifact-demo-001",
-                "signature_summary": {},
-                "rl_signature_summary": {},
-            },
-        }
-
-    def _shadow_summary(**_kwargs):
-        return {
-            "status": "ready",
-            "field_under_test": "ranked_symbols",
-            "local_shadow_passed": True,
-            "shadow_ranked_symbols_source": "effective_scores_then_selection_scores_raw_then_symbol",
-        }
-
-    monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
-    monkeypatch.setattr(rl_mod, "build_ranked_symbols_shadow_summary", _shadow_summary)
-
-    class _CfgOff:
-        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
-        max_orders_per_trader = 3
-        rl_serving_readonly_candidate_shadow_field = "off"
-
-    class _CfgRanked:
-        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
-        max_orders_per_trader = 3
-        rl_serving_readonly_candidate_shadow_field = "ranked_symbols"
-
-    common_kwargs = {
-        "trader_type": "explorer",
-        "as_of_date": "2026-04-03",
-        "ranked_symbols": ["ZZZ.SZ", "AAA.SZ"],
-        "selection_scores_raw": {"AAA.SZ": 0.2, "ZZZ.SZ": 0.1},
-        "effective_scores": {"AAA.SZ": 0.8, "ZZZ.SZ": 0.3},
-        "symbol_to_df": {"AAA.SZ": _build_df(), "ZZZ.SZ": _build_df()},
-        "portfolio_context": {"seat_state_snapshot": {"seats": {"explorer": {}}}},
-        "owned_symbol_positions": {},
-    }
-    baseline_signals, baseline_diag = rl_mod.build_trader_signals_from_rl_serving(
-        cfg=_CfgOff(),
-        **common_kwargs,
-    )
-    candidate_signals, candidate_diag = rl_mod.build_trader_signals_from_rl_serving(
-        cfg=_CfgRanked(),
-        **common_kwargs,
-    )
-
-    assert captured_ranked_orders[0] == ["ZZZ.SZ", "AAA.SZ"]
-    assert captured_ranked_orders[1] == ["AAA.SZ", "ZZZ.SZ"]
-    for field in RANKED_SYMBOLS_PROTECTED_SIGNAL_FIELDS:
-        assert candidate_signals["AAA.SZ"].get(field) == baseline_signals["AAA.SZ"].get(field)
-    baseline_summary = baseline_diag["rl_serving_summary"]
-    candidate_summary = candidate_diag["rl_serving_summary"]
-    assert baseline_summary["ranked_symbols_formal_owner_handoff_applied"] is False
-    assert candidate_summary["ranked_symbols_formal_owner_handoff_applied"] is True
-    assert candidate_summary["ranked_symbols_candidate_order_owner"] == (
-        "deterministic_candidate_order_successor"
-    )
-    assert candidate_summary["ranked_symbols_original_runtime_input_symbol_count"] == 2
-
-
-def test_generate_trading_plan_explicit_default_target_uses_team_semantics(tmp_path, monkeypatch) -> None:
-    import zservices.trading.trading_plan_generation_service as svc
-
-    monkeypatch.chdir(tmp_path)
-    snapshot_path = tmp_path / "snapshot.json"
-    snapshot_path.write_text(
-        json.dumps(
-            {
-                "candidate_generation_version_id": "cg_demo_v1",
-                "stock_selection_by_trader": {
-                    "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
-                },
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
-
-    class _FakeCoordinator:
-        def __init__(self, cfg):
-            self.cfg = cfg
-
-        def build_team_signals(self, *args, **kwargs):
-            return {}, {"reason": "team_demo_no_signals", "per_trader": {"stable": {"reason": "ok"}}}
-
-    monkeypatch.setattr(svc, "TeamDecisionCoordinator", _FakeCoordinator)
-    monkeypatch.setattr(
-        svc,
-        "_build_trader_signals_from_stock_selection_snapshot",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("显式 default 目标不应走 per-trader RL serving")
-        ),
-    )
-
-    out_dir = tmp_path / "plans"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = svc.TradingPlanGenerationConfig(
-        enable_offline_eval_weights=False,
-        enable_local_market_data_preflight=False,
-    )
-
-    svc.generate_trading_plan_for_date(
-        as_of_date="2026-04-03",
-        trader_types=["default"],
-        account_config=None,
-        output_dir=str(out_dir),
-        plan_inputs={
-            "default": {
-                "candidate_pool": {
-                    "stock_selection_snapshot_paths": {"runtime_latest": str(snapshot_path)}
-                }
-            }
-        },
-        config=cfg,
-        prefer_governed_output=False,
-    )
-
-    payload = json.loads((out_dir / "trading_plan_default.json").read_text(encoding="utf-8"))
-    assert payload["trading_plan"]["status"] == "no_signals"
-    assert "team_demo_no_signals" in str(payload["trading_plan"]["reason"])
-    assert "missing_incumbent:default" not in json.dumps(payload, ensure_ascii=False)

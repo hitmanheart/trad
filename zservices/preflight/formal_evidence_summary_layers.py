@@ -10,6 +10,10 @@ from typing import Any
 
 _SOURCE = r'''\
 \
+from zservices.preflight.style_fit_shadow_report_service import (
+    OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+)
+
 def build_responsibility_layer_1_completion_summary(
     *,
     stock_selection_quality: dict[str, Any] | None,
@@ -512,7 +516,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "formal_selector_money_claim_allowed": False,
         "source_of_truth": [
             "runtime_data/stock_selection_quality_last.json",
-            "runtime_data/tmp/style_fit_shadow_report_last.json",
+            f"runtime_data/{STYLE_FIT_OUT_LAST_RELATIVE_PATH.as_posix()}",
             "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json::quality_section.upstream_selection_repair_priority",
             "runtime_data/stock_selector_factor_matrix.json::experiment_records",
             "formal_evidence_summary.responsibility_layer_1_completion",

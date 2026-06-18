@@ -14,6 +14,12 @@ from typing import Any
 from zservices.preflight.formal_evidence_summary_service import (
     build_responsibility_layer_1_capability_handoff_summary,
 )
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import (
+    OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+)
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -23,14 +29,14 @@ def write_json(path: Path, payload: dict[str, Any]) -> None:
 
 def write_h3_independent_override_runtime_prerequisites(runtime: Path) -> None:
     write_json(
-        runtime / "tmp" / "style_fit_shadow_report_last.json",
+        runtime / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {
             "evidence_mode": "supervised",
             "summary": {"available_trader_count": 4},
         },
     )
     write_json(
-        runtime / "tmp" / "held_action_score_report_last.json",
+        runtime / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {
             "evidence_mode": "supervised_shadow",
             "formal_use_allowed": False,

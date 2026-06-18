@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from strategies.stock_selector import StockSelector
 
 logger = logging.getLogger(__name__)
 LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS = (
@@ -266,7 +269,7 @@ def _normalize_local_market_features(local_feats: pd.DataFrame) -> pd.DataFrame:
 
 
 def _finalize_traditional_lane_selection(
-    self,
+    self: StockSelector,
     *,
     stock_scores: list[dict[str, Any]],
     selection_kind: str,
@@ -316,7 +319,7 @@ def _build_stable_lane_score_row(
 
 
 def _build_trend_lane_score_row(
-    self,
+    self: StockSelector,
     *,
     symbol: str,
     analysis: dict[str, Any],
@@ -369,7 +372,7 @@ def _build_trend_lane_score_row(
 
 
 def _build_explorer_soft_fundamental_entry(
-    self,
+    self: StockSelector,
     *,
     symbol: str,
     market_data: pd.DataFrame,
@@ -412,7 +415,7 @@ def _build_explorer_soft_fundamental_entry(
 
 
 def _select_explorer_stocks(
-    self,
+    self: StockSelector,
     *,
     market_env: dict[str, Any],
     market_data: pd.DataFrame,
@@ -598,7 +601,7 @@ def _select_explorer_stocks(
 
 
 def _select_stable_stocks(
-    self,
+    self: StockSelector,
     market_env: dict[str, Any],
     trace_id: str | None = None,
 ) -> list[str]:
@@ -709,7 +712,7 @@ def _select_stable_stocks(
 
 
 def _select_trend_stocks(
-    self,
+    self: StockSelector,
     market_env: dict[str, Any],
     trace_id: str | None = None,
 ) -> list[str]:
@@ -802,7 +805,7 @@ def _select_trend_stocks(
 
 
 def _select_opportunistic_stocks(
-    self,
+    self: StockSelector,
     market_env: dict[str, Any],
     trace_id: str | None = None,
 ) -> list[str]:

@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zui.base import ZBasePage
 from zui.pages.structure_intent_display import render_structure_intent_summary
 from zui.pages.system_overview_page import (
@@ -75,18 +76,18 @@ def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, 
 
 
 def _load_structure_intent_summary() -> dict[str, Any]:
-    path = Path("runtime_data") / "tmp" / "structure_intent_report_last.json"
-    payload = _try_read_json_dict(path)
+    live_latest = load_structure_intent_live_latest()
+    payload = live_latest.get("payload") if isinstance(live_latest.get("payload"), dict) else {}
     if not isinstance(payload, dict) or not payload:
-        return {}
+        return {"path": str(live_latest.get("source_path") or "")}
     results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
     score_acceptance = (
         results.get("score_acceptance_read") if isinstance(results.get("score_acceptance_read"), dict) else {}
     )
-    score_rows = score_acceptance.get("score_rows") if isinstance(score_acceptance.get("score_rows"), dict) else {}
+    score_rows = live_latest.get("score_rows") if isinstance(live_latest.get("score_rows"), dict) else {}
     return {
-        "path": path.as_posix(),
-        "status": str(payload.get("status") or ""),
+        "path": str(live_latest.get("source_path") or ""),
+        "status": str(live_latest.get("status") or payload.get("status") or ""),
         "mode": str(payload.get("mode") or ""),
         "generated_at": str(payload.get("generated_at") or ""),
         "research_only": bool(payload.get("research_only", True)),

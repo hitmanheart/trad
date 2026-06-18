@@ -1013,8 +1013,7 @@ _LGBM_V9_STRUCTURE_INTENT_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFe
         consumers=("lgbm", "research"),
         local_source_hint=(
             "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
-            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
-            "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
         ),
         business_purpose="候选结构意图特征，用于 paired-control 验证高质量回踩和派发风险读数是否改善选股前排质量。",
         notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),
@@ -1052,8 +1051,7 @@ _LGBM_V10_1_MARKET_HEAT_PLUS_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[Sto
             if str(feature_name) in {"relative_strength_20d", "volume_ratio_10d"}
             else (
                 "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
-                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
-                "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+                "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
             )
         ),
         business_purpose=(
@@ -1101,8 +1099,7 @@ _LGBM_V10_2B_STRUCTURE_CANDIDATE_FEATURE_SUPPLY_SPECS: tuple[StockSelectionFeatu
         consumers=("lgbm", "research"),
         local_source_hint=(
             "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json + "
-            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json; "
-            "fallback runtime_data/tmp/structure_intent_report_last.json + history"
+            "runtime_data/tmp/structure_intent_fullscope/structure_intent_report_history/*.json"
         ),
         business_purpose="候选结构质量字段，用于 paired-control 单独验证回踩质量和派发风险读数是否改善选股前排质量。",
         notes=("candidate_only", "research_only", "no_formal_registry_adopt_without_paired_control"),

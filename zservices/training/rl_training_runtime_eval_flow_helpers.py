@@ -1,0 +1,807 @@
+"""
+文件路径：zservices/training/rl_training_runtime_eval_flow_helpers.py
+文件名：rl_training_runtime_eval_flow_helpers.py
+文件职责：承接 rl_training_runtime 中训练后评估、晋升判定、工件保存与 shadow 产物编排。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from stable_baselines3.common.base_class import BaseAlgorithm
+
+from zservices.training.rl_training_runtime_eval import (
+    _build_eval_diagnostics_contexts,
+    _build_eval_result_payload_from_context,
+    _build_eval_summary_payload,
+    _build_eval_symbol_maps,
+    _extract_eval_reset_symbol_and_update_touched,
+    _merge_eval_step_diagnostics_outcome,
+    _record_eval_episode_completion,
+    _record_eval_runtime_timing_metadata,
+    _record_eval_step_info_diagnostics,
+)
+from zservices.training.rl_training_runtime_eval_diagnostics import (
+    _apply_post_eval_reward_diagnostics_metadata,
+    _build_learning_fields_shadow_error_summary,
+    _build_promotion_compare_window_payload,
+    _log_post_eval_gate_warnings,
+    _raise_if_learning_fields_shadow_failed,
+    _resolve_learning_fields_shadow_readiness,
+)
+from zservices.training.rl_training_runtime_feature_runtime_helpers import (
+    _build_post_eval_gate_and_compare_payloads,
+)
+from zservices.training.rl_training_runtime_metadata import (
+    _build_artifact_save_metadata_payload,
+    _build_completed_manifest_metrics,
+    _build_completed_manifest_stages,
+    _build_env_cost_proxy_notes,
+    _update_observation_and_vector_env_consistency,
+)
+from zservices.training.rl_training_runtime_observation import (
+    _CONTINUOUS_ACTION_EDGE_EPSILON,
+    _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+    _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+    _SEAT_ENV_FAMILY_ID,
+    _assert_env_matches_action_space_identity,
+    _assert_env_matches_observation_contract,
+    _build_action_space_identity,
+)
+from zservices.training.rl_training_runtime_promotion import (
+    _apply_observation_schema_lifecycle_promotion_guard,
+    _build_compare_formula_payload,
+    _evaluate_promotion_decision,
+)
+
+
+def _resolve_eval_symbol_map(
+    *,
+    eval_symbol_map: dict[str, Any] | None,
+    holdout_map_effective: dict[str, Any],
+    fine_map_effective: dict[str, Any],
+) -> dict[str, Any]:
+    if isinstance(eval_symbol_map, dict) and eval_symbol_map:
+        return dict(eval_symbol_map)
+    if isinstance(holdout_map_effective, dict) and holdout_map_effective:
+        return dict(holdout_map_effective)
+    return dict(fine_map_effective)
+
+
+def run_eval_once(
+    *,
+    seed0: int,
+    eval_symbol_map: dict[str, Any] | None,
+    holdout_map_effective: dict[str, Any],
+    fine_map_effective: dict[str, Any],
+    build_training_env_fn: Any,
+    training_env_common_kwargs: dict[str, Any],
+    normalize_action_ids_fn: Any,
+    observation_contract: dict[str, Any],
+    action_space_identity: dict[str, Any],
+    env_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets_eff: list[int],
+    meta: dict[str, Any],
+    action_space_family: str,
+    reward_mode_eff: str,
+    turnover_penalty_coef_eff: float,
+    invalid_action_penalty_eff: float,
+    eval_episodes: int,
+    model: BaseAlgorithm,
+    initial_balance: float,
+    reward_mode_uses_rate_only_fee_reward_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    resolved_eval_symbol_map = _resolve_eval_symbol_map(
+        eval_symbol_map=eval_symbol_map,
+        holdout_map_effective=holdout_map_effective,
+        fine_map_effective=fine_map_effective,
+    )
+    env_eval = build_training_env_fn(
+        symbol_to_df=resolved_eval_symbol_map,
+        seed=seed0,
+        **training_env_common_kwargs,
+    )
+    env_eval_consistency = _assert_env_matches_observation_contract(
+        stage="eval_env",
+        observation_contract=observation_contract,
+        env=env_eval,
+    )
+    env_eval_action_consistency = _assert_env_matches_action_space_identity(
+        stage="eval_env",
+        action_space_identity=action_space_identity,
+        env=env_eval,
+        env_family=str(env_family),
+        seat_symbol_count=int(seat_symbol_count),
+        seat_target_position_buckets=list(seat_target_position_buckets_eff),
+    )
+    _update_observation_and_vector_env_consistency(
+        meta=meta,
+        env_consistency=env_eval_consistency,
+        env_action_consistency=env_eval_action_consistency,
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+    )
+    eval_diagnostics_contexts = _build_eval_diagnostics_contexts(
+        seat_target_position_buckets=list(seat_target_position_buckets_eff),
+        reward_mode_effective=str(reward_mode_eff),
+        turnover_penalty_coef=float(turnover_penalty_coef_eff),
+        invalid_action_penalty=float(invalid_action_penalty_eff),
+        env_cost_proxy_notes=_build_env_cost_proxy_notes(
+            reward_mode=str(reward_mode_eff)
+        ),
+        env_family=str(env_family),
+        action_space_family=str(action_space_family),
+        seat_env_family_id=_SEAT_ENV_FAMILY_ID,
+        bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
+        continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
+        continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
+        build_action_space_identity_fn=_build_action_space_identity,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+    metrics_list = eval_diagnostics_contexts["metrics_list"]
+    eval_action_max_id = int(eval_diagnostics_contexts["eval_action_max_id"])
+    action_counts = eval_diagnostics_contexts["action_counts"]
+    bucket_action_state = eval_diagnostics_contexts["bucket_action_state"]
+    continuous_action_state = eval_diagnostics_contexts["continuous_action_state"]
+    trade_diag = eval_diagnostics_contexts["trade_diag"]
+    fee_diag = eval_diagnostics_contexts["fee_diag"]
+    action_diag_context = eval_diagnostics_contexts["action_diag_context"]
+    result_action_diag_context = eval_diagnostics_contexts["result_action_diag_context"]
+    step_info_diagnostics_context = eval_diagnostics_contexts["step_info_diagnostics_context"]
+    episodes_with_non_hold = int(eval_diagnostics_contexts["episodes_with_non_hold"])
+    symbols_touched = eval_diagnostics_contexts["symbols_touched"]
+    symbols_traded = eval_diagnostics_contexts["symbols_traded"]
+    episodes_with_executed_trade = int(eval_diagnostics_contexts["episodes_with_executed_trade"])
+
+    for i in range(int(eval_episodes)):
+        obs, info0 = env_eval.reset(seed=seed0 + i)
+        sym = _extract_eval_reset_symbol_and_update_touched(
+            info=info0,
+            symbols_touched=symbols_touched,
+        )
+        done = False
+        ep_non_hold = False
+        ep_executed_trade = False
+        while not done:
+            action, _ = model.predict(obs, deterministic=True)
+            action_ids = normalize_action_ids_fn(
+                action,
+                max_action_id=int(eval_action_max_id),
+            )
+            obs, _reward, terminated, truncated, info = env_eval.step(action)
+            if isinstance(info, dict):
+                step_non_hold, step_executed_trade, step_traded_symbols = _record_eval_step_info_diagnostics(
+                    info=info,
+                    action_ids=list(action_ids),
+                    fallback_symbol=str(sym),
+                    symbols_touched=symbols_touched,
+                    action_counts=action_counts,
+                    bucket_action_state=bucket_action_state,
+                    continuous_action_state=continuous_action_state,
+                    trade_diag=trade_diag,
+                    fee_diag=fee_diag,
+                    action_space_family=str(step_info_diagnostics_context["action_space_family"]),
+                    bucket_action_space_family_id=str(
+                        step_info_diagnostics_context["bucket_action_space_family_id"]
+                    ),
+                    continuous_action_space_family_id=str(
+                        step_info_diagnostics_context["continuous_action_space_family_id"]
+                    ),
+                    seat_target_position_buckets=list(
+                        step_info_diagnostics_context["seat_target_position_buckets"]
+                    ),
+                    continuous_action_edge_epsilon=float(
+                        step_info_diagnostics_context["continuous_action_edge_epsilon"]
+                    ),
+                    fee_model_rate_only=step_info_diagnostics_context["fee_model_rate_only"],
+                    fee_model_with_min=step_info_diagnostics_context["fee_model_with_min"],
+                    order_cls=step_info_diagnostics_context["order_cls"],
+                    trade_cls=step_info_diagnostics_context["trade_cls"],
+                    dt_module=step_info_diagnostics_context["dt_module"],
+                )
+                ep_non_hold, ep_executed_trade = _merge_eval_step_diagnostics_outcome(
+                    episode_non_hold=bool(ep_non_hold),
+                    episode_executed_trade=bool(ep_executed_trade),
+                    symbols_traded=symbols_traded,
+                    step_non_hold=bool(step_non_hold),
+                    step_executed_trade=bool(step_executed_trade),
+                    step_traded_symbols=list(step_traded_symbols),
+                )
+            done = bool(terminated) or bool(truncated)
+            if done:
+                non_hold_inc, executed_trade_inc = _record_eval_episode_completion(
+                    metrics_list=metrics_list,
+                    info=info if isinstance(info, dict) else {},
+                    symbol=str(sym),
+                    episode_non_hold=bool(ep_non_hold),
+                    episode_executed_trade=bool(ep_executed_trade),
+                )
+                episodes_with_non_hold += int(non_hold_inc)
+                episodes_with_executed_trade += int(executed_trade_inc)
+    return _build_eval_result_payload_from_context(
+        action_diag_context=action_diag_context,
+        result_action_diag_context=result_action_diag_context,
+        env_eval=env_eval,
+        eval_episodes=int(eval_episodes),
+        metrics_list=list(metrics_list),
+        initial_balance=float(initial_balance or 0.0),
+        fee_diag=dict(fee_diag),
+        action_counts=dict(action_counts),
+        bucket_action_state=dict(bucket_action_state),
+        continuous_action_state=dict(continuous_action_state),
+        trade_diag=dict(trade_diag),
+        symbols_touched=set(symbols_touched),
+        symbols_traded=set(symbols_traded),
+        episodes_with_executed_trade=int(episodes_with_executed_trade),
+        episodes_with_non_hold=int(episodes_with_non_hold),
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+
+
+def _build_trader_window_band_eval_metrics(
+    *,
+    trader_window_eval_metrics: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    trader_window_band_eval_metrics: dict[str, dict[str, Any]] = {}
+    numeric_metric_keys = (
+        "profitability_mean",
+        "profitability_after_fee",
+        "risk_adjusted_return_mean",
+        "max_drawdown_mean",
+        "win_rate_mean",
+        "trade_win_rate_mean",
+        "turnover_cost_ratio",
+    )
+    for band_key, band_label, member_days in (
+        ("band_5d", "approx5d", (4, 5, 6)),
+        ("band_10d", "approx10d", (8, 9, 10, 11, 12)),
+        ("band_20d", "approx20d", (18, 19, 20, 21, 22)),
+        ("band_60d", "approx60d", (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65)),
+    ):
+        member_payloads = [
+            trader_window_eval_metrics.get(f"window_{int(day)}d")
+            for day in member_days
+            if isinstance(trader_window_eval_metrics.get(f"window_{int(day)}d"), dict)
+        ]
+        member_metrics = [
+            dict(item.get("metrics") or {})
+            for item in member_payloads
+            if isinstance(item.get("metrics"), dict)
+        ]
+        member_summaries = [
+            _build_eval_summary_payload(
+                eval_metrics=dict(metrics),
+                window_days=int(payload.get("window_days") or 0),
+                label=str(payload.get("label") or ""),
+            )
+            for payload, metrics in zip(member_payloads, member_metrics)
+        ]
+        aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
+        for metric_key in numeric_metric_keys:
+            values = [
+                float(summary.get(metric_key))
+                for summary in member_summaries
+                if isinstance(summary.get(metric_key), (int, float))
+            ]
+            if values:
+                aggregated_metrics[metric_key] = float(sum(values) / float(len(values)))
+        profitability_sources = [
+            str(summary.get("profitability_after_fee_source") or "").strip()
+            for summary in member_summaries
+            if str(summary.get("profitability_after_fee_source") or "").strip()
+        ]
+        if profitability_sources:
+            aggregated_metrics["profitability_after_fee_source"] = (
+                f"band_mean[{','.join(str(int(day)) + 'd' for day in member_days)}]"
+            )
+        aggregated_metrics["notes"] = [
+            f"band_member_window_days={','.join(str(int(day)) for day in member_days)}",
+            "aggregation=mean",
+        ]
+        trader_window_band_eval_metrics[band_key] = {
+            "label": band_label,
+            "window_days": int(member_days[len(member_days) // 2]),
+            "min_window_days": int(member_days[0]),
+            "max_window_days": int(member_days[-1]),
+            "member_window_days": list(member_days),
+            "metrics": dict(aggregated_metrics),
+        }
+    return trader_window_band_eval_metrics
+
+
+def run_post_training_eval_flow(
+    *,
+    seed: int,
+    holdout_map: dict[str, Any],
+    holdout_map_effective: dict[str, Any],
+    broad_train_map_effective: dict[str, Any],
+    fine_map_effective: dict[str, Any],
+    fine_map: dict[str, Any],
+    broad_train_map: dict[str, Any],
+    build_training_env_fn: Any,
+    clip_symbol_map_to_recent_window_fn: Any,
+    training_env_common_kwargs: dict[str, Any],
+    normalize_action_ids_fn: Any,
+    observation_contract: dict[str, Any],
+    action_space_identity: dict[str, Any],
+    meta: dict[str, Any],
+    manifest: Any,
+    model: BaseAlgorithm,
+    env_family: str,
+    action_space_family: str,
+    seat_symbol_count: int,
+    seat_target_position_buckets_eff: list[int],
+    reward_mode_eff: str,
+    turnover_penalty_coef_eff: float,
+    invalid_action_penalty_eff: float,
+    eval_episodes: int,
+    initial_balance: float,
+    selection_mode: str,
+    min_rows_required: int,
+    vector_env_config: dict[str, Any],
+    runtime_timing: dict[str, Any],
+    compare_cfg: dict[str, Any],
+    tt: str,
+    curriculum_plan: dict[str, Any],
+    logger: Any,
+    training_mode: str,
+    as_of_date: str,
+    window: int,
+    incumbent_candidate: dict[str, Any] | None,
+    incumbent_source: str,
+    compare_incumbent_candidate: dict[str, Any] | None,
+    artifact_store: Any,
+    run_id: str,
+    run_dir: Path,
+    stage1_actual_steps: int,
+    stage2_actual_steps: int,
+    stage1_budget_steps: int,
+    stage2_budget_steps: int,
+    broad_stats: dict[str, Any],
+    fine_stats: dict[str, Any],
+    algo_cls: Any,
+    algo_cfg_effective: dict[str, Any],
+    parent_artifact_id: str | None,
+    parent_trader_type: str | None,
+    optimization_context: dict[str, Any],
+    compatibility_signature: dict[str, Any],
+    shadow_reset_policy: dict[str, Any],
+    disable_incumbent_resolution: bool,
+    enable_fundamental: bool,
+    enable_sector_features: bool,
+    enable_sector_weak_moneyflow_features: bool,
+    enable_sector_raw_facts: bool,
+    enable_cyq_features: bool,
+    enable_market_env_features: bool,
+    enable_market_env_probe_features: bool,
+    enable_market_env_raw_facts: bool,
+    enable_market_env_raw_breadth: bool,
+    enable_stock_behavior_features: bool,
+    enable_distribution_risk_candidate_features: bool,
+    fundamental_analyzer: Any | None,
+    fundamental_config: dict[str, Any] | None,
+    state_std_eff: str,
+    risk_params_override: dict[str, Any],
+    window_size: int,
+    disable_dynamic_risk_scaling: bool,
+    record_timing: Any,
+    append_vector_env_note: Any,
+    write_progress: Any,
+    utc_now_iso_fn: Any,
+    detach_env_fn: Any,
+    build_learning_fields_shadow_artifact_fn: Any,
+    evaluate_bootstrap_incumbent_decision_fn: Any,
+    reward_mode_uses_rate_only_fee_reward_fn: Any,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> dict[str, Any]:
+    write_progress({"status": "running", "stage": "eval", "updated_at_utc": utc_now_iso_fn()})
+    long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(
+        holdout_map=holdout_map,
+        holdout_map_effective=holdout_map_effective,
+        broad_train_map_effective=broad_train_map_effective,
+        fine_map_effective=fine_map_effective,
+    )
+    eval_once_kwargs = {
+        "holdout_map_effective": dict(holdout_map_effective),
+        "fine_map_effective": dict(fine_map_effective),
+        "build_training_env_fn": build_training_env_fn,
+        "training_env_common_kwargs": dict(training_env_common_kwargs),
+        "normalize_action_ids_fn": normalize_action_ids_fn,
+        "observation_contract": dict(observation_contract),
+        "action_space_identity": dict(action_space_identity),
+        "env_family": str(env_family),
+        "seat_symbol_count": int(seat_symbol_count),
+        "seat_target_position_buckets_eff": list(seat_target_position_buckets_eff),
+        "meta": meta,
+        "action_space_family": str(action_space_family),
+        "reward_mode_eff": str(reward_mode_eff),
+        "turnover_penalty_coef_eff": float(turnover_penalty_coef_eff),
+        "invalid_action_penalty_eff": float(invalid_action_penalty_eff),
+        "eval_episodes": int(eval_episodes),
+        "model": model,
+        "initial_balance": float(initial_balance),
+        "reward_mode_uses_rate_only_fee_reward_fn": reward_mode_uses_rate_only_fee_reward_fn,
+        "diagnostic_exceptions": diagnostic_exceptions,
+    }
+    trader_window_eval_metrics: dict[str, dict[str, Any]] = {}
+    eval_started = time.perf_counter()
+    long_eval_started = time.perf_counter()
+    eval_metrics = run_eval_once(
+        seed0=seed + 99,
+        eval_symbol_map=long_eval_symbol_map,
+        **eval_once_kwargs,
+    )
+    long_eval_total_sec = float(max(0.0, time.perf_counter() - long_eval_started))
+    record_timing(
+        "eval_long_horizon_total",
+        long_eval_started,
+        episodes=int(eval_episodes),
+        selection_mode=str(selection_mode),
+    )
+    recent_eval_started = time.perf_counter()
+    recent_eval_metrics = run_eval_once(
+        seed0=seed + 199,
+        eval_symbol_map=recent_eval_symbol_map,
+        **eval_once_kwargs,
+    )
+    recent_eval_total_sec = float(max(0.0, time.perf_counter() - recent_eval_started))
+    record_timing(
+        "eval_recent_horizon_total",
+        recent_eval_started,
+        episodes=int(eval_episodes),
+        selection_mode=str(selection_mode),
+    )
+    trader_window_keep_days = (
+        4, 5, 6,
+        8, 9, 10, 11, 12,
+        18, 19, 20, 21, 22,
+        55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
+    )
+    for idx, keep_days in enumerate(trader_window_keep_days, start=1):
+        eval_map_window, _window_stats = clip_symbol_map_to_recent_window_fn(
+            holdout_map if holdout_map else fine_map_effective,
+            keep_days=int(keep_days),
+            min_rows_required=int(min_rows_required),
+        )
+        if not eval_map_window:
+            eval_map_window = dict(holdout_map_effective if holdout_map_effective else fine_map_effective)
+        window_metrics = run_eval_once(
+            seed0=seed + 199 + idx,
+            eval_symbol_map=eval_map_window,
+            **eval_once_kwargs,
+        )
+        trader_window_eval_metrics[f"window_{int(keep_days)}d"] = {
+            "label": f"{int(keep_days)}d",
+            "window_days": int(keep_days),
+            "metrics": dict(window_metrics),
+        }
+    trader_window_band_eval_metrics = _build_trader_window_band_eval_metrics(
+        trader_window_eval_metrics=trader_window_eval_metrics
+    )
+    eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
+    record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
+    _record_eval_runtime_timing_metadata(
+        runtime_timing=runtime_timing,
+        meta=meta,
+        eval_total_sec=float(eval_total_sec),
+        long_eval_total_sec=float(long_eval_total_sec),
+        recent_eval_total_sec=float(recent_eval_total_sec),
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+    if bool(vector_env_config.get("enabled_effective")):
+        append_vector_env_note("eval_env_kept_single_env_for_contract_stability")
+
+    reward_decomposition_report, reward_knob_influence_audit = _apply_post_eval_reward_diagnostics_metadata(
+        manifest_metadata=manifest.metadata,
+        eval_metrics=eval_metrics,
+        reward_mode_effective=str(reward_mode_eff),
+        state_standardization_mode_effective=str(state_std_eff),
+        turnover_penalty_coef=float(turnover_penalty_coef_eff),
+        invalid_action_penalty=float(invalid_action_penalty_eff),
+        reward_params_effective=dict(meta.get("reward_params_effective") or {}),
+        algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
+        utc_now_iso_fn=utc_now_iso_fn,
+        reward_mode_uses_rate_only_fee_reward_fn=reward_mode_uses_rate_only_fee_reward_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+
+    quality_passed, quality_reasons, quality_gate_payload, evidence_gate, member_snapshot_fallback_used, (
+        member_snapshot_earliest_anchor_used
+    ), challenger_compare_summary, challenger_compare_score = _build_post_eval_gate_and_compare_payloads(
+        eval_metrics=eval_metrics,
+        recent_eval_metrics=recent_eval_metrics,
+        trader_window_eval_metrics=trader_window_eval_metrics,
+        trader_window_band_eval_metrics=trader_window_band_eval_metrics,
+        trader_type=str(tt),
+        meta=meta,
+        compare_cfg=compare_cfg,
+        min_profitability=0.001,
+        min_win_rate=0.01,
+        build_eval_summary_payload_fn=_build_eval_summary_payload,
+        curriculum_plan=curriculum_plan,
+    )
+    _log_post_eval_gate_warnings(
+        logger=logger,
+        member_snapshot_fallback_used=bool(member_snapshot_fallback_used),
+        member_snapshot_earliest_anchor_used=bool(member_snapshot_earliest_anchor_used),
+        quality_passed=bool(quality_passed),
+        quality_gate_payload=dict(quality_gate_payload),
+    )
+
+    model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
+    promotion_decision = _evaluate_promotion_decision(
+        challenger_artifact_id=str(model_key),
+        challenger_summary=challenger_compare_summary,
+        incumbent_candidate=compare_incumbent_candidate,
+        compare_cfg=compare_cfg,
+        training_release_lane=str(meta.get("training_release_lane") or ""),
+        release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+    )
+    if str(training_mode) == "shadow_reset_candidate":
+        shadow_would_promote = bool(promotion_decision.get("promoted"))
+        shadow_original = dict(promotion_decision)
+        promotion_decision = {
+            **dict(promotion_decision),
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "shadow_reset_candidate_observation_only",
+            "decision_reasons": ["shadow_reset_candidate_observation_only"],
+            "shadow_candidate_would_promote": bool(shadow_would_promote),
+            "shadow_candidate_original_decision": dict(shadow_original),
+        }
+    promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
+        promotion_decision=dict(promotion_decision),
+        observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
+    )
+    bootstrap_incumbent_decision = evaluate_bootstrap_incumbent_decision_fn(
+        incumbent_candidate=incumbent_candidate,
+        incumbent_source=str(incumbent_source or ""),
+        promotion_decision=promotion_decision,
+        challenger_summary=challenger_compare_summary,
+        evidence_gate=dict(evidence_gate),
+        training_mode=str(training_mode),
+        meta=meta,
+    )
+    promotion_decision["compare_window"] = _build_promotion_compare_window_payload(
+        as_of_date=as_of_date,
+        window_days=int(window),
+        selection_mode=str(selection_mode),
+        curriculum_plan=dict(curriculum_plan),
+    )
+    detach_env_fn(model)
+    artifact_save_started = time.perf_counter()
+    artifact_id = artifact_store.save_model(
+        model_key=model_key,
+        model_obj=model,
+        metadata=_build_artifact_save_metadata_payload(
+            trainer="trader_rl_runtime",
+            trader_type=tt,
+            run_id=run_id,
+            as_of_date=as_of_date,
+            window_days=int(window),
+            seed=int(seed),
+            stage="broad_then_fine",
+            algo=algo_cls.__name__,
+            algo_cfg=dict(algo_cfg_effective),
+            broad_stats=broad_stats,
+            fine_stats=fine_stats,
+            manifest_path=run_dir / "manifest.json",
+            training_mode=str(training_mode),
+            parent_artifact_id=parent_artifact_id,
+            parent_trader_type=parent_trader_type,
+            incumbent_artifact_id_before_run=str(meta.get("incumbent_artifact_id_before_run") or ""),
+            optimization_context=dict(optimization_context),
+            compatibility_signature=dict(compatibility_signature),
+            shadow_reset_policy=dict(shadow_reset_policy),
+            training_budget_effective=dict(meta.get("training_budget_effective") or {}),
+            curriculum_window_plan=dict(curriculum_plan),
+            challenger_compare_summary=dict(challenger_compare_summary),
+            challenger_compare_score=float(challenger_compare_score),
+            compare_score_formula=dict(_build_compare_formula_payload(compare_cfg)),
+            promotion_decision=dict(promotion_decision),
+            quality_gate=dict(quality_gate_payload),
+            evidence_gate=dict(evidence_gate),
+            warm_start=dict(getattr(manifest, "warm_start", {}) or {}),
+            disable_incumbent_resolution=bool(disable_incumbent_resolution),
+        ),
+    )
+    record_timing("artifact_save", artifact_save_started)
+    promotion_decision["challenger_artifact_id"] = str(artifact_id)
+    bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
+
+    learning_fields_shadow_path = run_dir / "learning_fields_shadow.json"
+    shadow_started = time.perf_counter()
+    try:
+        shadow_symbol_map = fine_map if fine_map else (holdout_map if holdout_map else broad_train_map)
+        ready_for_learned_fields, blocked_reasons = _resolve_learning_fields_shadow_readiness(
+            quality_passed=bool(quality_passed),
+            evidence_gate=dict(evidence_gate),
+        )
+        learning_fields_shadow_summary = build_learning_fields_shadow_artifact_fn(
+            model=model,
+            symbol_to_df=dict(fine_map_effective if fine_map_effective else shadow_symbol_map or {}),
+            trader_type=str(tt),
+            run_id=str(run_id),
+            as_of_date=as_of_date,
+            manifest_path=run_dir / "manifest.json",
+            out_path=learning_fields_shadow_path,
+            artifact_id=str(artifact_id),
+            initial_balance=float(initial_balance),
+            window_size=int(window_size),
+            risk_params_override=dict(risk_params_override or {}),
+            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+            enable_fundamental=bool(enable_fundamental),
+            enable_sector_features=bool(enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(enable_sector_raw_facts),
+            enable_cyq_features=bool(enable_cyq_features),
+            enable_market_env_features=bool(enable_market_env_features),
+            enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+            enable_stock_behavior_features=bool(enable_stock_behavior_features),
+            enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+            fundamental_analyzer=fundamental_analyzer,
+            fundamental_config=fundamental_config,
+            state_standardization_mode=str(state_std_eff),
+            ready_for_learned_fields=bool(ready_for_learned_fields),
+            blocked_reasons=list(blocked_reasons),
+            env_family=str(env_family),
+            seat_symbol_count=int(seat_symbol_count),
+            action_space_family=str(action_space_family),
+            seat_target_position_buckets=list(seat_target_position_buckets_eff),
+        )
+    except diagnostic_exceptions as exc:
+        learning_fields_shadow_summary = _build_learning_fields_shadow_error_summary(
+            out_path=learning_fields_shadow_path,
+            error=exc,
+        )
+    record_timing(
+        "learning_fields_shadow",
+        shadow_started,
+        status=str((learning_fields_shadow_summary or {}).get("status") or "unknown"),
+    )
+    _raise_if_learning_fields_shadow_failed(
+        meta=meta,
+        manifest=manifest,
+        learning_fields_shadow_summary=dict(learning_fields_shadow_summary or {}),
+    )
+    completed_manifest_stages = _build_completed_manifest_stages(
+        stage1_steps=int(stage1_actual_steps),
+        stage2_steps=int(stage2_actual_steps),
+        stage1_budget_steps=int(stage1_budget_steps),
+        stage2_budget_steps=int(stage2_budget_steps),
+        broad_stats=broad_stats,
+        fine_stats=fine_stats,
+        model_key=model_key,
+        artifact_id=str(artifact_id),
+    )
+    completed_manifest_metrics = _build_completed_manifest_metrics(
+        eval_metrics=eval_metrics,
+        quality_gate_payload=dict(quality_gate_payload),
+        evidence_gate=dict(evidence_gate),
+        challenger_compare_summary=dict(challenger_compare_summary),
+        challenger_compare_score=float(challenger_compare_score),
+        incumbent_candidate=(
+            dict(compare_incumbent_candidate or {}) if isinstance(compare_incumbent_candidate, dict) else None
+        ),
+        optimization_context=dict(optimization_context),
+        promotion_decision=dict(promotion_decision),
+    )
+    return {
+        "meta": dict(meta),
+        "eval_metrics": dict(eval_metrics),
+        "recent_eval_metrics": dict(recent_eval_metrics),
+        "trader_window_eval_metrics": dict(trader_window_eval_metrics),
+        "trader_window_band_eval_metrics": dict(trader_window_band_eval_metrics),
+        "reward_decomposition_report": reward_decomposition_report,
+        "reward_knob_influence_audit": reward_knob_influence_audit,
+        "quality_passed": bool(quality_passed),
+        "quality_reasons": list(quality_reasons),
+        "quality_gate_payload": dict(quality_gate_payload),
+        "evidence_gate": dict(evidence_gate),
+        "member_snapshot_fallback_used": bool(member_snapshot_fallback_used),
+        "member_snapshot_earliest_anchor_used": bool(member_snapshot_earliest_anchor_used),
+        "challenger_compare_summary": dict(challenger_compare_summary),
+        "challenger_compare_score": float(challenger_compare_score),
+        "promotion_decision": dict(promotion_decision),
+        "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
+        "artifact_id": str(artifact_id),
+        "learning_fields_shadow_path": learning_fields_shadow_path,
+        "learning_fields_shadow_summary": dict(learning_fields_shadow_summary or {}),
+        "completed_manifest_stages": completed_manifest_stages,
+        "completed_manifest_metrics": completed_manifest_metrics,
+    }
+
+
+def run_post_training_eval_flow_from_runtime_context(*, runtime_context: dict[str, Any]) -> dict[str, Any]:
+    return run_post_training_eval_flow(
+        seed=int(runtime_context["seed"]),
+        holdout_map=dict(runtime_context["holdout_map"]),
+        holdout_map_effective=dict(runtime_context["holdout_map_effective"]),
+        broad_train_map_effective=dict(runtime_context["broad_train_map_effective"]),
+        fine_map_effective=dict(runtime_context["fine_map_effective"]),
+        fine_map=dict(runtime_context["fine_map"]),
+        broad_train_map=dict(runtime_context["broad_train_map"]),
+        build_training_env_fn=runtime_context["_build_training_env"],
+        clip_symbol_map_to_recent_window_fn=runtime_context["_clip_symbol_map_to_recent_window"],
+        training_env_common_kwargs=dict(runtime_context["training_env_common_kwargs"]),
+        normalize_action_ids_fn=runtime_context["_normalize_action_ids"],
+        observation_contract=dict(runtime_context["observation_contract"]),
+        action_space_identity=dict(runtime_context["action_space_identity"]),
+        meta=runtime_context["meta"],
+        manifest=runtime_context["manifest"],
+        model=runtime_context["model"],
+        env_family=str(runtime_context["env_family"]),
+        action_space_family=str(runtime_context["action_space_family"]),
+        seat_symbol_count=int(runtime_context["seat_symbol_count"]),
+        seat_target_position_buckets_eff=list(runtime_context["seat_target_position_buckets_eff"]),
+        reward_mode_eff=str(runtime_context["reward_mode_eff"]),
+        turnover_penalty_coef_eff=float(runtime_context["turnover_penalty_coef_eff"]),
+        invalid_action_penalty_eff=float(runtime_context["invalid_action_penalty_eff"]),
+        eval_episodes=int(runtime_context["eval_episodes"]),
+        initial_balance=float(runtime_context["initial_balance"]),
+        selection_mode=str(runtime_context["selection_mode"]),
+        min_rows_required=int(runtime_context["min_rows_required"]),
+        vector_env_config=dict(runtime_context["vector_env_config"]),
+        runtime_timing=runtime_context["runtime_timing"],
+        compare_cfg=dict(runtime_context["compare_cfg"]),
+        tt=str(runtime_context["tt"]),
+        curriculum_plan=dict(runtime_context["curriculum_plan"]),
+        logger=runtime_context["logger"],
+        training_mode=str(runtime_context["training_mode"]),
+        as_of_date=str(runtime_context["as_of_date"]),
+        window=int(runtime_context["window"]),
+        incumbent_candidate=runtime_context["incumbent_candidate"],
+        incumbent_source=str(runtime_context["incumbent_source"] or ""),
+        compare_incumbent_candidate=runtime_context["compare_incumbent_candidate"],
+        artifact_store=runtime_context["store"],
+        run_id=str(runtime_context["run_id"]),
+        run_dir=runtime_context["run_dir"],
+        stage1_actual_steps=int(runtime_context["stage1_actual_steps"]),
+        stage2_actual_steps=int(runtime_context["stage2_actual_steps"]),
+        stage1_budget_steps=int(runtime_context["stage1_budget_steps"]),
+        stage2_budget_steps=int(runtime_context["stage2_budget_steps"]),
+        broad_stats=dict(runtime_context["broad_stats"]),
+        fine_stats=dict(runtime_context["fine_stats"]),
+        algo_cls=runtime_context["algo_cls"],
+        algo_cfg_effective=dict(runtime_context["algo_cfg_effective"]),
+        parent_artifact_id=runtime_context["parent_artifact_id"],
+        parent_trader_type=runtime_context["parent_trader_type"],
+        optimization_context=dict(runtime_context["optimization_context"]),
+        compatibility_signature=dict(runtime_context["compatibility_signature"]),
+        shadow_reset_policy=dict(runtime_context["shadow_reset_policy"]),
+        disable_incumbent_resolution=bool(runtime_context["disable_incumbent_resolution"]),
+        enable_fundamental=bool(runtime_context["enable_fundamental"]),
+        enable_sector_features=bool(runtime_context["enable_sector_features"]),
+        enable_sector_weak_moneyflow_features=bool(runtime_context["enable_sector_weak_moneyflow_features"]),
+        enable_sector_raw_facts=bool(runtime_context["enable_sector_raw_facts"]),
+        enable_cyq_features=bool(runtime_context["enable_cyq_features"]),
+        enable_market_env_features=bool(runtime_context["enable_market_env_features"]),
+        enable_market_env_probe_features=bool(runtime_context["enable_market_env_probe_features"]),
+        enable_market_env_raw_facts=bool(runtime_context["enable_market_env_raw_facts"]),
+        enable_market_env_raw_breadth=bool(runtime_context["enable_market_env_raw_breadth"]),
+        enable_stock_behavior_features=bool(runtime_context["enable_stock_behavior_features"]),
+        enable_distribution_risk_candidate_features=bool(
+            runtime_context["enable_distribution_risk_candidate_features"]
+        ),
+        fundamental_analyzer=runtime_context["fundamental_analyzer"],
+        fundamental_config=runtime_context["fundamental_config"],
+        state_std_eff=str(runtime_context["state_std_eff"]),
+        risk_params_override=dict(runtime_context["risk_params_override"] or {}),
+        window_size=int(runtime_context["window_size"]),
+        disable_dynamic_risk_scaling=bool(runtime_context["disable_dynamic_risk_scaling"]),
+        record_timing=runtime_context["_record_timing"],
+        append_vector_env_note=runtime_context["_append_vector_env_note"],
+        write_progress=runtime_context["_best_effort_write_progress"],
+        utc_now_iso_fn=runtime_context["_utc_now_iso"],
+        detach_env_fn=runtime_context["_detach_env"],
+        build_learning_fields_shadow_artifact_fn=runtime_context["_build_learning_fields_shadow_artifact"],
+        evaluate_bootstrap_incumbent_decision_fn=runtime_context["_evaluate_bootstrap_incumbent_decision"],
+        reward_mode_uses_rate_only_fee_reward_fn=runtime_context["_reward_mode_uses_rate_only_fee_reward"],
+        diagnostic_exceptions=runtime_context["RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"],
+    )

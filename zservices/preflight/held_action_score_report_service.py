@@ -42,6 +42,8 @@ DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_PRODUCER_TASK_TYPE = "held_action_score_report_refresh"
 DEFAULT_HELD_ACTION_SHADOW_LABEL_VERSION = HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION
+OUT_LAST_RELATIVE_PATH = Path("tmp") / "held_action_score_report_last.json"
+OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "held_action_score_report_history"
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _ACTION_HINT_BY_REASON = {
     "held_keep_minimal": "keep",
@@ -1041,12 +1043,12 @@ def generate_held_action_score_report(
         "artifacts": {},
     }
     if write:
-        out_last = output_root / "tmp" / "held_action_score_report_last.json"
-        out_history = output_root / "tmp" / "held_action_score_report_history"
+        out_last = output_root / OUT_LAST_RELATIVE_PATH
+        out_history = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
         history_name = f"{resolved_as_of_date or 'unknown'}_held_action_score_report.json"
         report["artifacts"] = {
-            "last_path": (Path("runtime_data") / "tmp" / "held_action_score_report_last.json").as_posix(),
-            "history_dir": (Path("runtime_data") / "tmp" / "held_action_score_report_history").as_posix(),
+            "last_path": (Path("runtime_data") / OUT_LAST_RELATIVE_PATH).as_posix(),
+            "history_dir": (Path("runtime_data") / OUT_HISTORY_DIR_RELATIVE_PATH).as_posix(),
         }
         _safe_write_json(out_last, report)
         _safe_write_json(out_history / history_name, report)
@@ -1058,6 +1060,8 @@ __all__ = [
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
     "DEFAULT_REPORTS_ROOT",
+    "OUT_HISTORY_DIR_RELATIVE_PATH",
+    "OUT_LAST_RELATIVE_PATH",
     "build_held_action_score_refresh_summary",
     "generate_held_action_score_report",
 ]

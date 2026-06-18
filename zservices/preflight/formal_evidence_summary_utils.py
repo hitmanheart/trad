@@ -10,6 +10,13 @@ from typing import Any
 
 _SOURCE = r'''\
 \
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import (
+    OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+)
+
 def _try_read_json(path: Path) -> dict[str, Any] | None:
     try:
         if not path.exists():
@@ -26,8 +33,8 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
         "promotion_evidence": input_root / "promotion_evidence_last.json",
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
         "stock_selector_factor_matrix": input_root / "stock_selector_factor_matrix.json",
-        "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
-        "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
+        "style_fit_shadow_report": input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+        "held_action_score_report": input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         "held_action_formal_candidate_evidence": input_root
         / "tmp"
         / "held_action_formal_candidate_evidence_last.json",

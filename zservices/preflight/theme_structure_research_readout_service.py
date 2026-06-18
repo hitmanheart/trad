@@ -20,6 +20,8 @@ DEFAULT_HISTORY_KEEP = 10
 SCHEMA_VERSION = "theme_structure_research_readout_v1"
 BRIEF_PREVIEW_SCHEMA_VERSION = "theme_structure_brief_preview_v1"
 USAGE_BOUNDARY = "theme_structure_research_readonly"
+OUT_LAST_RELATIVE_PATH = Path("tmp") / "theme_structure_research_readout_last.json"
+OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "theme_structure_research_readout_history"
 MUST_NOT_READ_AS = [
     "formal_trading_signal",
     "trading_plan_generation",
@@ -474,8 +476,8 @@ def generate_theme_structure_research_readout(
         },
     }
     if write:
-        out_last = output_root / "tmp" / "theme_structure_research_readout_last.json"
-        history_dir = output_root / "tmp" / "theme_structure_research_readout_history"
+        out_last = output_root / OUT_LAST_RELATIVE_PATH
+        history_dir = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
         history_name = f"{payload['as_of_date'] or datetime.now(timezone.utc).strftime('%Y-%m-%d')}_theme_structure_research_readout.json"
         _safe_write_json(out_last, payload)
         _safe_write_json(history_dir / history_name, payload)
@@ -492,5 +494,7 @@ __all__ = [
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
     "DEFAULT_RAW_ROOT",
+    "OUT_HISTORY_DIR_RELATIVE_PATH",
+    "OUT_LAST_RELATIVE_PATH",
     "generate_theme_structure_research_readout",
 ]

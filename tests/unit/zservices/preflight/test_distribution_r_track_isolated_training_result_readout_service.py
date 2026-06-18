@@ -11,15 +11,23 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_r_track_isolated_training_result_readout_service import (
+    DEFAULT_ISOLATED_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_r_track_isolated_training_result_readout,
+)
+from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
 )
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _completed_manifest(*, trader: str, isolated_root: Path, quality_gate_passed: bool) -> dict[str, Any]:
@@ -103,8 +111,8 @@ def test_generate_distribution_r_track_isolated_training_result_readout_waits_fo
 
     out = generate_distribution_r_track_isolated_training_result_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
-        isolated_output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=_research_root_under(runtime_root),
+        isolated_output_root=runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data"),
         as_of_date="2026-05-30",
         write=False,
     )
@@ -121,7 +129,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_reads_co
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
-    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data")
     _write_json(
         runtime_root
         / "research"
@@ -173,7 +181,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_reads_co
 
     out = generate_distribution_r_track_isolated_training_result_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         isolated_output_root=isolated_root,
         as_of_date="2026-05-30",
         write=True,
@@ -208,7 +216,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_summariz
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
-    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data")
     _write_json(
         runtime_root
         / "research"
@@ -273,7 +281,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_summariz
 
     out = generate_distribution_r_track_isolated_training_result_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         isolated_output_root=isolated_root,
         as_of_date="2026-05-30",
         write=False,
@@ -291,7 +299,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_merges_c
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
-    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data")
     history_dir = isolated_root / "distribution_r_track_isolated_training_run_history"
     shard_root = isolated_root / "shards" / "seed1042_bundle"
     shard_history_dir = shard_root / "distribution_r_track_isolated_training_run_history"
@@ -389,7 +397,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_merges_c
 
     out = generate_distribution_r_track_isolated_training_result_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         isolated_output_root=isolated_root,
         as_of_date="2026-05-30",
         write=False,
@@ -415,7 +423,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_blocks_w
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
-    isolated_root = runtime_root / "tmp" / "rl_distribution_risk_isolated_training"
+    isolated_root = runtime_root / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to("runtime_data")
     _write_json(
         runtime_root
         / "research"
@@ -467,7 +475,7 @@ def test_generate_distribution_r_track_isolated_training_result_readout_blocks_w
 
     out = generate_distribution_r_track_isolated_training_result_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         isolated_output_root=isolated_root,
         as_of_date="2026-05-30",
         write=False,

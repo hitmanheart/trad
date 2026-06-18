@@ -349,13 +349,7 @@ def _structure_intent_lgbm_roots(tmp_dir: Path | None = None) -> list[Path]:
         return [Path(tmp_dir)]
 
     tmp_root = _resolve_structure_intent_tmp_dir()
-    fullscope_root = tmp_root / "structure_intent_fullscope"
-    roots = [tmp_root]
-    if (fullscope_root / "structure_intent_report_last.json").exists() or (
-        fullscope_root / "structure_intent_report_history"
-    ).exists():
-        roots.append(fullscope_root)
-    return roots
+    return [tmp_root / "structure_intent_fullscope"]
 
 
 def _resolve_stock_basic_dir() -> Path:

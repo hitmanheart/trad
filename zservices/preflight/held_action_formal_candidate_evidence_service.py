@@ -29,6 +29,7 @@ DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_MAX_DATES_PER_ROOT = 60
 DEFAULT_INCLUDE_REPLAY_ROOTS = False
+_RUNTIME_TMP_DIR = "tmp"
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
 _READINESS_PRIORITY = (
     HELD_ACTION_MODEL_READINESS_TRAINED,
@@ -606,15 +607,15 @@ def generate_held_action_formal_candidate_evidence(
         },
     }
     if write:
-        last_path = output_root / "tmp" / "held_action_formal_candidate_evidence_last.json"
-        history_dir = output_root / "tmp" / "held_action_formal_candidate_evidence_history"
+        last_path = output_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json"
+        history_dir = output_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_history"
         history_name = f"{generated_at.replace(':', '').replace('+', '_')}_held_action_formal_candidate_evidence.json"
         _safe_write_json(last_path, payload)
         _safe_write_json(history_dir / history_name, payload)
         _prune_history(history_dir, int(history_keep))
         payload["artifacts"] = {
-            "last_path": (output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix(),
-            "history_dir": (output_root / "tmp" / "held_action_formal_candidate_evidence_history").as_posix(),
+            "last_path": (output_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix(),
+            "history_dir": (output_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_history").as_posix(),
         }
     return payload
 

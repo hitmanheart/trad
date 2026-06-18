@@ -21,6 +21,7 @@ from typing import Any
 from zservices.trading.calendar_service import get_calendar_service
 
 RUNTIME_DIR = Path("runtime_data")
+_STOCK_SELECTION_HISTORY_DIR = "stock_selection_history"
 OUT_LAST = RUNTIME_DIR / "d1d2_evidence_chain_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "d1d2_evidence_chain_history"
 
@@ -204,7 +205,7 @@ def generate_d1d2_evidence_chain_report(
         return payload
 
     # --- selection snapshot ---
-    snap_path = Path("runtime_data") / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json"
+    snap_path = RUNTIME_DIR / _STOCK_SELECTION_HISTORY_DIR / f"{as_of}_stock_selection_by_trader.json"
     snap = _try_read_json_dict(snap_path)
     if isinstance(snap, dict):
         ue = snap.get("universe_exclusions") if isinstance(snap.get("universe_exclusions"), dict) else None

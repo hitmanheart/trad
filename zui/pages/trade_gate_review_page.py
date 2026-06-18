@@ -20,7 +20,7 @@ import streamlit as st
 
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
-    _resolve_existing_formal_team_plan_path,
+    resolve_existing_formal_team_plan_path,
 )
 from zui.base import ZBasePage
 from zui.services.manual_review_data_service import TRADE_GATE_OFFLINE_COMPARE_LAST, acknowledge
@@ -136,7 +136,7 @@ class TradeGateReviewPage(ZBasePage):
             root = Path("reports") / "trader_plans" / latest_date
             canonical_path = root / _plan_file_name_for(trader)
             baseline_path = root / _baseline_plan_file_name_for(trader)
-            formal_team_plan_path = _resolve_existing_formal_team_plan_path(root)
+            formal_team_plan_path = resolve_existing_formal_team_plan_path(root)
 
             canonical = _read_workflow_plan(canonical_path)
             governed_flag = None

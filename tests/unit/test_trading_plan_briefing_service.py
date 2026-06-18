@@ -6,192 +6,17 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from zservices.preflight.distribution_t_track_plan_adjustment_service import (
-    generate_distribution_t_track_plan_adjustment,
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
+from tests.unit.trading_plan_briefing_test_helpers import (
+    effective_scores_bounded_transfer_review_payload,
+    write_json,
 )
+from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIFEST_LAST
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def _write_distribution_adjustment_calendar(repo_root: Path) -> None:
-    path = repo_root / "trad_data" / "unified" / "trading_calendar.csv"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("cal_date,is_open\n20260529,1\n20260530,1\n", encoding="utf-8")
-
-
-def _write_distribution_adjustment_dragon_tiger(repo_root: Path) -> None:
-    path = repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / "20260529_dragon_tiger.csv"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        (
-            "trade_date,ts_code,name,close,pct_change,turnover_rate,amount,l_sell,l_buy,l_amount,"
-            "net_amount,net_rate,amount_rate,float_values,reason\n"
-            "2026-05-29,002407.SZ,多氟多,20.0,1.0,2.0,1000000,800000,100000,900000,700000,0.7,0.9,3000000,net_sell\n"
-        ),
-        encoding="utf-8",
-    )
-
-
-def _write_distribution_adjustment_fact(runtime_root: Path) -> None:
-    _write_json(
-        runtime_root / "distribution_risk_fact_last.json",
-        {
-            "status": "ready",
-            "fact_map": {
-                "688347.SH": {
-                    "schema_version": "distribution_risk_fact_v1",
-                    "as_of_date": "2026-05-29",
-                    "ts_code": "688347.SH",
-                    "risk_score": 78.0,
-                    "risk_level": "high",
-                    "confidence_score": 0.8,
-                    "confidence_level": "high",
-                    "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
-                    "usage_boundary": "research_only",
-                },
-                "002407.SZ": {
-                    "schema_version": "distribution_risk_fact_v1",
-                    "as_of_date": "2026-05-29",
-                    "ts_code": "002407.SZ",
-                    "risk_score": 92.0,
-                    "risk_level": "critical",
-                    "confidence_score": 0.9,
-                    "confidence_level": "high",
-                    "source_dates": {"structure_trade_date": "2026-05-29", "fact_generated_at": "2026-05-30T00:30:00Z"},
-                    "usage_boundary": "research_only",
-                },
-            },
-        },
-    )
-
-
-def _write_distribution_adjustment_default_plan(plan_dir: Path) -> None:
-    _write_json(
-        plan_dir / "trading_plan_default.json",
-        {
-            "plan_metadata": {
-                "as_of_date": "2026-05-30",
-                "trader_type": "default",
-                "generated_at": "2026-05-29T17:30:00+08:00",
-                "generator_id": "demo:baseline",
-                "plan_type": "official",
-            },
-            "trading_plan": {
-                "orders": [
-                    {
-                        "symbol": "002407.SZ",
-                        "action": "buy",
-                        "action_type": "buy",
-                        "quantity": 100,
-                        "price": 20.0,
-                        "value": 2000.0,
-                    },
-                    {
-                        "symbol": "300001.SZ",
-                        "action": "buy",
-                        "action_type": "buy",
-                        "quantity": 100,
-                        "price": 10.0,
-                        "value": 1000.0,
-                    },
-                ],
-                "status": "success",
-                "total_value": 3000.0,
-            },
-            "signals": [
-                {
-                    "symbol": "688347.SH",
-                    "target_position": 0.5,
-                    "current_position": 0.5,
-                    "delta_target_position": 0.0,
-                    "has_position": True,
-                    "current_symbol_position": {"shares_total": 100.0, "has_position": True},
-                },
-                {
-                    "symbol": "002407.SZ",
-                    "target_position": 0.3,
-                    "current_position": 0.0,
-                    "delta_target_position": 0.3,
-                    "has_position": False,
-                },
-                {
-                    "symbol": "300001.SZ",
-                    "target_position": 0.2,
-                    "current_position": 0.0,
-                    "delta_target_position": 0.2,
-                    "has_position": False,
-                },
-            ],
-            "diagnostics": {},
-        },
-    )
-
-
-def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "field": "effective_scores",
-        "apply_path": "bounded_responsibility_transfer",
-        "apply_path_status": "ready_for_bounded_transfer_review",
-        "system_review_status": "blocked",
-        "ready_for_deletion_discussion": True,
-        "ready_for_formal_deletion": False,
-        "formal_behavior_apply_allowed": False,
-        "blocking_reason": "formal_behavior_blocked_but_bounded_transfer_review_allowed",
-        "headline": "Step C 系统级复核：effective_scores 当前为 blocked，ready_for_deletion_discussion=yes，ready_for_formal_deletion=no",
-        "hard_blockers": ["rl_closure_readiness_not_ready"],
-        "path_blockers": [],
-        "soft_warnings": [
-            "effective_scores_replacement_source_shadow_ready",
-            "effective_scores_explicit_bounded_transfer_contract_ready",
-        ],
-        "bounded_transfer_review": {
-            "owner_module": "StockSelector effective scoring + RL post-processing diagnostics",
-            "source_of_truth": "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json",
-            "replacement_source": "effective_scores_rank_based",
-            "replacement_policy": "rank_based_effective_score_v1",
-            "behavior_delta_scope": {
-                "allowed_changes": [
-                    "confidence",
-                    "raw_strength",
-                    "effective_selection_score",
-                ],
-                "forbidden_changes": [
-                    "target_position",
-                    "action_hint",
-                    "projection",
-                    "seat_action_mode",
-                    "orders",
-                    "positions",
-                    "reward",
-                    "observation",
-                    "action_space",
-                    "rl_training_label",
-                ],
-            },
-            "risk_bounds": [
-                "no_order_or_position_change",
-                "formal_rl_mainline_change_allowed_must_remain_false",
-                "ready_for_formal_deletion_must_remain_false",
-            ],
-            "rollback_plan": "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only",
-            "system_evidence_status": "review_ready_but_formal_behavior_blocked",
-            "manual_review_required": True,
-            "formal_deletion_allowed": False,
-            "formal_behavior_apply_allowed": False,
-            "ready_for_formal_deletion": False,
-        },
-    }
 
 
 def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
@@ -200,7 +25,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     as_of = "2026-03-03"
-    _write_json(
+    write_json(
         tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
         {
             "trading_plan": {
@@ -233,7 +58,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "stock_selection_history" / f"{as_of}_stock_selection_by_trader.json",
         {
             "stock_selection_by_trader": {
@@ -242,7 +67,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             }
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "market_env_regime_similarity_last.json",
         {
             "status": "ok",
@@ -256,7 +81,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             ],
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "market_breadth_daily_last.json",
         {
             "status": "ready",
@@ -280,7 +105,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "sector_env_validation_last.json",
         {
             "status": "research_only",
@@ -294,7 +119,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
         {
             "status": "ok",
@@ -310,7 +135,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             ],
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "position_sizing_posterior_last.json",
         {
             "generated_at": "2026-03-03T01:00:00+00:00",
@@ -347,7 +172,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "trading_plan_offline_eval_last.json",
         {
             "window_end": as_of,
@@ -361,7 +186,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "market_env_trader_weight_policy_last.json",
         {
             "generated_at": "2026-03-03T01:05:00+00:00",
@@ -381,7 +206,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "team_seat_budget_last.json",
         {
             "generated_at": "2026-03-03T01:06:00+00:00",
@@ -403,7 +228,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "promotion_evidence_last.json",
         {
             "recommendation": {"decision": "continue_observe", "reason": "baseline_watch", "blockers": []},
@@ -411,7 +236,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "execution_sanity": {"status": "pass"},
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "profit_path_diagnostics_last.json",
         {
             "scene_type": "official_offline_eval_latest",
@@ -419,7 +244,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "results": {"loss_layer_summary": {"dominant_loss_layers": []}},
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
         {
             "quality_section": {
@@ -456,7 +281,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "style_fit_shadow_report_last.json",
         {
             "as_of_date": as_of,
@@ -471,8 +296,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "tmp" / "structure_intent_report_last.json",
+    write_json(
+        tmp_path / "runtime_data" / "test" / FULLSCOPE_RELATIVE_PATH,
         {
             "status": "ready",
             "mode": "phase1b_scores",
@@ -484,8 +309,8 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "producer_task_type": "structure_intent_report_refresh",
             "producer_trace_id": "trace-structure-1",
             "artifacts": {
-                "report_last": "runtime_data/tmp/structure_intent_report_last.json",
-                "manifest_last": "runtime_data/tmp/structure_intent_manifest_last.json",
+                "report_last": (Path("runtime_data") / FULLSCOPE_RELATIVE_PATH).as_posix(),
+                "manifest_last": OUT_MANIFEST_LAST.as_posix(),
             },
             "results": {
                 "window_count_requested": 8,
@@ -527,7 +352,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "theme_structure_research_readout_last.json",
         {
             "status": "ready",
@@ -564,7 +389,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "stock_selection_quality_last.json",
         {
             "quality_run_id": "selector_quality_demo",
@@ -578,7 +403,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "by_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}},
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "held_action_score_report_last.json",
         {
             "as_of_date": as_of,
@@ -588,7 +413,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "summary": {"held_action_count": 8},
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "held_action_formal_candidate_evidence_last.json",
         {
             "as_of_date": as_of,
@@ -648,7 +473,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             ],
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json",
         {
             "generated_at": "2026-03-03T02:00:00+00:00",
@@ -689,7 +514,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "held_action_h3_independent_override_readiness_last.json",
         {
             "status": "blocked_h3_frozen",
@@ -717,7 +542,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "held_quality_for_team_gate_shadow_last.json",
         {
             "status": "shadow_ready",
@@ -734,7 +559,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "by_trader": {"stable": {"held_action_count": 8, "same_direction_count": 5, "conflict_count": 3}},
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json",
         {
             "status": "ok",
@@ -758,11 +583,11 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             "soft_warnings": [],
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "rl_step_c_effective_scores_system_review_last.json",
-        _effective_scores_bounded_transfer_review_payload(),
+        effective_scores_bounded_transfer_review_payload(),
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "tmp" / "rl_step_c_ranked_symbols_system_review_last.json",
         {
             "status": "ok",
@@ -826,7 +651,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json",
         {
             "status": "ready",
@@ -856,7 +681,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
             },
         },
     )
-    _write_json(
+    write_json(
         tmp_path / "runtime_data" / "test" / "research" / "distribution_d_track" / "distribution_d_track_formal_pre_review_last.json",
         {
             "status": "ready",
@@ -948,7 +773,7 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert structure_intent["score_rows"]["breakdown_risk_score"]["path_stat_confidence_bucket"] == "low"
     assert "orders" in structure_intent["forbidden_uses"]
     assert str(out["input_sources"]["structure_intent_report"]).endswith(
-        "runtime_data/tmp/structure_intent_report_last.json"
+        (Path("runtime_data") / "test" / FULLSCOPE_RELATIVE_PATH).as_posix()
     )
     theme_structure = out["theme_structure_brief"]
     assert theme_structure["status"] == "ready"
@@ -1305,220 +1130,3 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     )
     assert (tmp_path / "runtime_data" / "test" / "trading_plan_brief_last.json").exists()
     assert not (tmp_path / "runtime_data" / "trading_plan_brief_last.json").exists()
-
-
-def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    as_of = "2026-03-03"
-    _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
-        {
-            "trading_plan": {"orders": [], "total_value": 0, "status": "ok", "reason": "ready"},
-            "trade_gate": {"trade_enabled": True, "decision": "allow", "reason": "ok"},
-            "diagnostics": {
-                "market_env": {"environment": "bull", "confidence": 0.8},
-                "market_env_trader_suggestion": {"suggestions": {}},
-                "team_seat_budget": {"seats": {}},
-                "trade_gate": {"trade_enabled": True},
-                "executable_orders": {"status": "ok"},
-                "team_account_exposure": {"status": "ok"},
-            },
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json",
-        {
-            "status": "ok",
-            "as_of_date": "2026-03-05",
-            "similar_days": [{"trade_date": "2026-03-04", "probability_market_top1": "wrong_latest"}],
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_history" / f"{as_of}__000001.SH__demo.json",
-        {
-            "status": "ok",
-            "as_of_date": as_of,
-            "similar_days": [{"trade_date": "2026-02-25", "probability_market_top1": "history_match"}],
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "market_breadth_daily_last.json",
-        {
-            "status": "ready",
-            "as_of_date": "2026-03-05",
-            "market_state_crosscheck": {"signal": "wrong_latest"},
-            "no_behavior_change": True,
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "market_breadth_daily_history" / f"{as_of}_demo_market_breadth_daily.json",
-        {
-            "status": "ready",
-            "as_of_date": as_of,
-            "source_trade_date": as_of,
-            "breadth": 0.41,
-            "health_state": "weak",
-            "no_behavior_change": True,
-            "market_state_crosscheck": {
-                "status": "ready",
-                "signal": "RED",
-                "risk_note": "index_up_but_sector_and_stock_down",
-                "index_direction": "up",
-                "sector_direction": "down",
-                "stock_direction": "down",
-                "no_behavior_change": True,
-            },
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "sector_env_validation_history" / f"{as_of}_demo_sector_env_validation.json",
-        {
-            "status": "research_only",
-            "resonance_shadow_summary": {
-                "status": "ready",
-                "latest": {
-                    "sector_heat_resonance_score": -0.7,
-                },
-                "no_behavior_change": True,
-            },
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
-        {
-            "status": "ok",
-            "active_experience_warnings": [{"code": "wrong_latest", "summary": "不应读取 latest"}],
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "review" / "review_memory_history" / f"{as_of}__demo.json",
-        {
-            "status": "ok",
-            "active_experience_warnings": [
-                {
-                    "code": "history_match",
-                    "summary": "应该优先读取同日 history。",
-                    "scope": "probability_market_top1=trend_up",
-                    "source_lane": "real",
-                    "hit_count": 1,
-                    "last_hit_date": as_of,
-                }
-            ],
-        },
-    )
-
-    out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
-
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "history_match"
-    assert out["market_breadth_crosscheck"]["crosscheck_signal"] == "RED"
-    assert out["market_breadth_crosscheck"]["health_state"] == "weak"
-    assert out["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "risk_off_confirmed"
-    assert out["active_experience_warnings"][0]["code"] == "history_match"
-    assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
-    assert "market_env_regime_similarity_history" in str(out["input_sources"]["market_env_regime_similarity"])
-    assert "market_breadth_daily_history" in str(out["input_sources"]["market_breadth_daily"])
-    assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
-    assert out["structure_intent_research_summary"]["status"] == "missing"
-    assert out["theme_structure_brief"]["status"] == "missing"
-
-
-def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    as_of = "2026-03-03"
-    _write_json(
-        tmp_path / "reports" / "trader_plans" / as_of / "trading_plan_default.json",
-        {
-            "trading_plan": {"orders": [], "total_value": 0, "status": "ok", "reason": "ready"},
-            "trade_gate": {"trade_enabled": True, "decision": "allow", "reason": "ok"},
-            "diagnostics": {
-                "market_env": {"environment": "bull", "confidence": 0.8},
-                "market_env_trader_suggestion": {"suggestions": {}},
-                "team_seat_budget": {"seats": {}},
-                "trade_gate": {"trade_enabled": True},
-                "executable_orders": {"status": "ok"},
-                "team_account_exposure": {"status": "ok"},
-            },
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json",
-        {
-            "status": "ok",
-            "as_of_date": "2026-03-05",
-            "similar_days": [{"trade_date": "2026-03-04", "probability_market_top1": "latest_only"}],
-        },
-    )
-    _write_json(
-        tmp_path / "runtime_data" / "test" / "review" / "review_memory_last.json",
-        {
-            "status": "ok",
-            "active_experience_warnings": [
-                {
-                    "code": "latest_only",
-                    "summary": "没有同日 history 时应回退到 latest。",
-                    "scope": "probability_market_top1=trend_up",
-                    "source_lane": "real",
-                    "hit_count": 1,
-                    "last_hit_date": "2026-03-05",
-                }
-            ],
-        },
-    )
-
-    out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
-
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "latest_only"
-    assert out["active_experience_warnings"][0]["code"] == "latest_only"
-    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
-    assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
-    assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")
-    assert out["structure_intent_research_summary"]["status"] == "missing"
-    assert out["theme_structure_brief"]["status"] == "missing"
-
-
-def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustment(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    as_of = "2026-05-30"
-    plan_root = tmp_path / "reports" / "trader_plans"
-    runtime_root = tmp_path / "runtime_data"
-
-    _write_distribution_adjustment_calendar(tmp_path)
-    _write_distribution_adjustment_dragon_tiger(tmp_path)
-    _write_distribution_adjustment_fact(runtime_root)
-    _write_distribution_adjustment_default_plan(plan_root / as_of)
-
-    adjusted = generate_distribution_t_track_plan_adjustment(
-        as_of_date=as_of,
-        runtime_root=runtime_root,
-        plan_root=plan_root,
-        repo_root=tmp_path,
-        usage_boundary="formal_active",
-        write=True,
-    )
-    assert adjusted["distribution_plan_adjustment"]["adjustment_status"] == "final_applied_formal"
-
-    out = generate_trading_plan_briefing_report(
-        as_of_date=as_of,
-        write=False,
-        plan_root=plan_root,
-        output_root=runtime_root / "test",
-    )
-
-    assert out["status"] == "ok"
-    assert str(out["input_sources"]["formal_team_plan"]).endswith(
-        "reports/trader_plans/2026-05-30/trading_plan_default.json"
-    )
-    assert str(out["input_sources"]["trading_plan_default"]).endswith(
-        "reports/trader_plans/2026-05-30/trading_plan_default.json"
-    )
-    assert out["orders_summary"]["order_count"] == 1
-    assert out["orders_summary"]["symbols_preview"] == ["300001.SZ"]

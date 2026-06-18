@@ -22,6 +22,8 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
+_RUNTIME_TMP_DIR = "tmp"
+_RUNTIME_REVIEW_DIR = "review"
 _FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 _TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
     "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
@@ -1096,7 +1098,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
     repo_root = input_root.parent
-    review_root = output_root / "review"
+    review_root = output_root / _RUNTIME_REVIEW_DIR
     out_last = review_root / "fix_jiaqiang_stage1_rootcause_last.json"
     hist_dir = review_root / "fix_jiaqiang_stage1_rootcause_history"
 
@@ -1334,7 +1336,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
             "stock_selection_quality_last": (input_root / "stock_selection_quality_last.json").as_posix() if quality else None,
             "stock_selection_quality_weekly_rollup_last": (input_root / "stock_selection_quality_weekly_rollup_last.json").as_posix() if weekly_rollup else None,
             "stock_selection_quality_regime_slice_last": (input_root / "stock_selection_quality_regime_slice_last.json").as_posix() if regime_slice else None,
-            "rl_training_homogeneity_last": (input_root / "tmp" / "rl_training_homogeneity_last.json").as_posix() if homogeneity else None,
+            "rl_training_homogeneity_last": (input_root / _RUNTIME_TMP_DIR / "rl_training_homogeneity_last.json").as_posix() if homogeneity else None,
             "trading_plan_offline_eval_last": (input_root / "trading_plan_offline_eval_last.json").as_posix() if offline_eval else None,
             "promotion_evidence_last": (input_root / "promotion_evidence_last.json").as_posix() if promotion else None,
             "profit_path_diagnostics_last": (input_root / "profit_path_diagnostics_last.json").as_posix() if profit_path else None,

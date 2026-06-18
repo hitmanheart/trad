@@ -12,7 +12,16 @@ from typing import Any
 
 import pytest
 
-from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.profit_path_diagnostics_service import (
+    OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
+    generate_profit_path_diagnostics,
+)
+from zservices.preflight.style_fit_shadow_report_service import (
+    OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -136,7 +145,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         },
     )
     _write_json(
-        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {
             "as_of_date": window_end,
             "summary": {
@@ -155,7 +164,7 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
         },
     )
     _write_json(
-        input_root / "tmp" / "held_action_score_report_last.json",
+        input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {
             "as_of_date": window_end,
             "evidence_mode": "shadow",
@@ -279,9 +288,13 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     assert payload["results"]["held_action_shadow_watch"]["aggregate"]["reduce_exit_count"] == 2
     assert payload["results"]["held_action_shadow_watch"]["aggregate"]["pressured_traders"] == ["stable"]
     assert payload["aggregate"]["execution_constraint_loss"]["held_reduce_exit_count"] == 2
-    assert payload["source_refs"]["style_fit_shadow_report"].endswith("runtime_data/tmp/style_fit_shadow_report_last.json")
-    assert payload["source_refs"]["held_action_score_report"].endswith("runtime_data/tmp/held_action_score_report_last.json")
-    assert (input_root / "profit_path_diagnostics_last.json").exists()
+    assert payload["source_refs"]["style_fit_shadow_report"].endswith(
+        (Path("runtime_data") / STYLE_FIT_OUT_LAST_RELATIVE_PATH).as_posix()
+    )
+    assert payload["source_refs"]["held_action_score_report"].endswith(
+        (Path("runtime_data") / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH).as_posix()
+    )
+    assert (input_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).exists()
     assert (
         input_root / "profit_path_diagnostics_scene_last" / "official_offline_eval_latest.json"
     ).exists()
@@ -303,7 +316,7 @@ def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: P
 
     assert payload["artifacts"]["global_last_written"] is False
     assert payload["artifacts"]["last_path"] is None
-    assert not (input_root / "profit_path_diagnostics_last.json").exists()
+    assert not (input_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).exists()
     assert (
         input_root / "profit_path_diagnostics_scene_last" / "production_aligned_replay.json"
     ).exists()
@@ -464,7 +477,7 @@ def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_project
     )
     _write_json(input_root / "promotion_evidence_last.json", {"as_of_date": window_end})
     _write_json(
-        input_root / "tmp" / "held_action_score_report_last.json",
+        input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {
             "as_of_date": window_end,
             "summary": {"held_action_count": 0},

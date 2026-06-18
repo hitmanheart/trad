@@ -12,7 +12,11 @@ from typing import Any
 
 import pytest
 
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
 from zservices.preflight.review_case_pack_service import generate_review_case_pack_report
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -190,7 +194,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_training_homogeneity_last.json", {"batch_as_of_date": as_of, "status": "ok"})
     _write_json(tmp_path / "runtime_data" / "tmp" / "rl_learning_fields_shadow_report_last.json", {"as_of_date": as_of, "status": "ok"})
     _write_json(
-        tmp_path / "runtime_data" / "tmp" / "style_fit_shadow_report_last.json",
+        tmp_path / "runtime_data" / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {
             "as_of_date": as_of,
             "status": "ok",
@@ -320,7 +324,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         },
     )
     _write_json(
-        tmp_path / "runtime_data" / "tmp" / "held_action_score_report_last.json",
+        tmp_path / "runtime_data" / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {
             "as_of_date": as_of,
             "status": "ok",

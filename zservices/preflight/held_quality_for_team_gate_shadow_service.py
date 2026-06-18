@@ -20,6 +20,7 @@ SCHEMA_VERSION = "held_quality_for_team_gate_shadow_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
+_RUNTIME_TMP_DIR = "tmp"
 TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 
 
@@ -164,8 +165,8 @@ def generate_held_quality_for_team_gate_shadow(
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
     generated_at = _utc_now_iso()
-    formal_evidence = _try_read_json(input_root / "tmp" / "held_action_formal_candidate_evidence_last.json") or {}
-    h3_readiness = _try_read_json(input_root / "tmp" / "held_action_h3_independent_override_readiness_last.json") or {}
+    formal_evidence = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json") or {}
+    h3_readiness = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json") or {}
     formal_by_trader = formal_evidence.get("by_trader") if isinstance(formal_evidence.get("by_trader"), dict) else {}
     h3_by_trader = h3_readiness.get("by_trader") if isinstance(h3_readiness.get("by_trader"), dict) else {}
     sample_counts = [
@@ -254,12 +255,12 @@ def generate_held_quality_for_team_gate_shadow(
         ],
         "evidence_refs": {
             "held_action_formal_candidate_evidence": (
-                (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+                (input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if formal_evidence
                 else ""
             ),
             "held_action_h3_independent_override_readiness": (
-                (input_root / "tmp" / "held_action_h3_independent_override_readiness_last.json").as_posix()
+                (input_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json").as_posix()
                 if h3_readiness
                 else ""
             ),
@@ -270,8 +271,8 @@ def generate_held_quality_for_team_gate_shadow(
         },
     }
     if write:
-        last_path = output_root / "tmp" / "held_quality_for_team_gate_shadow_last.json"
-        history_dir = output_root / "tmp" / "held_quality_for_team_gate_shadow_history"
+        last_path = output_root / _RUNTIME_TMP_DIR / "held_quality_for_team_gate_shadow_last.json"
+        history_dir = output_root / _RUNTIME_TMP_DIR / "held_quality_for_team_gate_shadow_history"
         history_name = f"{generated_at.replace(':', '').replace('+', '_')}_held_quality_for_team_gate_shadow.json"
         payload["artifacts"] = {
             "last_path": last_path.as_posix(),

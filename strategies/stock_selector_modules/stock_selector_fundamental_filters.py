@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+
+if TYPE_CHECKING:
+    from strategies.stock_selector import StockSelector
 
 logger = logging.getLogger(__name__)
 FUNDAMENTAL_FILTER_EXCEPTIONS = (
@@ -22,7 +25,7 @@ FUNDAMENTAL_FILTER_EXCEPTIONS = (
 )
 
 def _fundamental_filter(
-    self,
+    self: StockSelector,
     symbol: str,
     min_score: float = 60.0,
     min_rating: str = "C",

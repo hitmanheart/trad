@@ -36,7 +36,7 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
-    _resolve_existing_formal_team_plan_path,
+    resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "distribution_t_track_adjustment_report_v1"
@@ -94,7 +94,7 @@ def _resolve_baseline_paths(plan_dir: Path) -> tuple[Path | None, Path | None]:
     baseline = plan_dir / FORMAL_BASELINE_PLAN_FILE
     if baseline.exists():
         return baseline, None
-    legacy_formal = _resolve_existing_formal_team_plan_path(plan_dir)
+    legacy_formal = resolve_existing_formal_team_plan_path(plan_dir)
     if legacy_formal is not None:
         return legacy_formal, baseline
     return None, baseline

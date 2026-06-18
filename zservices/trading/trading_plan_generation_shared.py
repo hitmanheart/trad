@@ -33,7 +33,7 @@ class _CostModelConfigLike(Protocol):
     cost_model_id: str | None
 
 
-def _resolve_cost_model(cfg: _CostModelConfigLike) -> tuple[float, float, str]:
+def resolve_cost_model(cfg: _CostModelConfigLike) -> tuple[float, float, str]:
     """
     Resolve (commission, slippage) with SSOT fallback.
 
@@ -62,9 +62,9 @@ def _resolve_cost_model(cfg: _CostModelConfigLike) -> tuple[float, float, str]:
     return commission, slippage, "ssot(config.backtest)"
 
 
-def _build_cost_model_snapshot(cfg: _CostModelConfigLike) -> dict[str, Any]:
+def build_cost_model_snapshot(cfg: _CostModelConfigLike) -> dict[str, Any]:
     """Return a JSON-able snapshot for plan_metadata.cost_model."""
-    commission, slippage, source = _resolve_cost_model(cfg)
+    commission, slippage, source = resolve_cost_model(cfg)
     return {
         "model_id": str(getattr(cfg, "cost_model_id", "") or "cn_a_stock_v0"),
         "commission": float(commission),
@@ -74,11 +74,11 @@ def _build_cost_model_snapshot(cfg: _CostModelConfigLike) -> dict[str, Any]:
     }
 
 
-def _ensure_dir(path: str) -> None:
+def ensure_dir(path: str) -> None:
     os.makedirs(path, exist_ok=True)
 
 
-def _date_minus_days(date_str: str, *, days: int) -> str:
+def date_minus_days(date_str: str, *, days: int) -> str:
     try:
         dt = datetime.strptime(str(date_str), "%Y-%m-%d")
         return (dt - timedelta(days=int(days))).strftime("%Y-%m-%d")
@@ -86,7 +86,7 @@ def _date_minus_days(date_str: str, *, days: int) -> str:
         return str(date_str)
 
 
-def _formal_team_plan_file_candidates(*, governed: bool = False, include_baseline: bool = False) -> list[str]:
+def formal_team_plan_file_candidates(*, governed: bool = False, include_baseline: bool = False) -> list[str]:
     names = (
         [FORMAL_GOVERNED_DEFAULT_PLAN_FILE, FORMAL_GOVERNED_TEAM_PLAN_FILE]
         if governed
@@ -103,43 +103,44 @@ def _formal_team_plan_file_candidates(*, governed: bool = False, include_baselin
     return out
 
 
-def _formal_team_plan_path(path: str | Path, *, governed: bool = False) -> Path:
+def formal_team_plan_path(path: str | Path, *, governed: bool = False) -> Path:
     root = Path(str(path))
     name = FORMAL_GOVERNED_DEFAULT_PLAN_FILE if governed else FORMAL_DEFAULT_PLAN_FILE
     return root / name
 
 
-def _resolve_existing_formal_team_plan_path(
+def resolve_existing_formal_team_plan_path(
     path: str | Path,
     *,
     governed: bool = False,
     include_baseline: bool = False,
 ) -> Path | None:
     root = Path(str(path))
-    for name in _formal_team_plan_file_candidates(governed=governed, include_baseline=include_baseline):
+    for name in formal_team_plan_file_candidates(governed=governed, include_baseline=include_baseline):
         candidate = root / name
         if candidate.exists():
             return candidate
     return None
 
 
-def _plan_path_for(output_dir: str, trader_type: str | None) -> str:
+def plan_path_for(output_dir: str, trader_type: str | None) -> str:
     name = f"trading_plan_{trader_type}.json" if trader_type else FORMAL_TEAM_PLAN_FILE
     return os.path.join(output_dir, name)
 
-def _governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+
+def governed_plan_path_for(output_dir: str, trader_type: str | None) -> str:
     if trader_type:
         return os.path.join(output_dir, f"trading_plan_governed_{trader_type}.json")
     return os.path.join(output_dir, FORMAL_GOVERNED_TEAM_PLAN_FILE)
 
 
-def _held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None) -> str:
+def held_add_experiment_plan_path_for(output_dir: str, trader_type: str | None) -> str:
     """Trader held_add experiment artifact path: minimal compare plan (facts-only)."""
     label = trader_type if trader_type else "default"
     return os.path.join(output_dir, f"trading_plan_held_add_experiment_{label}.json")
 
 
-def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
+def describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     name = Path(str(file_name or "")).name
     if name == FORMAL_FINAL_PLAN_FILE:
         return {
@@ -210,7 +211,7 @@ def _describe_workflow_plan_file(file_name: str) -> dict[str, Any]:
     }
 
 
-def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+def try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
     try:
         p = Path(str(path))
         if not p.exists():
@@ -224,7 +225,7 @@ def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
         return None
 
 
-def _dedup_keep_order(symbols: list[str]) -> list[str]:
+def dedup_keep_order(symbols: list[str]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for s in symbols:
@@ -235,30 +236,30 @@ def _dedup_keep_order(symbols: list[str]) -> list[str]:
     return out
 
 
-def _to_jsonable(obj: object) -> object:
+def to_jsonable(obj: object) -> object:
     if obj is None or isinstance(obj, (str, int, float, bool)):
         return obj
 
     if isinstance(obj, Enum):
-        return _to_jsonable(obj.value)
+        return to_jsonable(obj.value)
 
     item = getattr(obj, "item", None)
     if callable(item):
         try:
-            return _to_jsonable(item())
+                return to_jsonable(item())
         except (TypeError, ValueError, OverflowError, AttributeError):
             pass
 
     if isinstance(obj, dict):
-        return {str(k): _to_jsonable(v) for k, v in obj.items()}
+        return {str(k): to_jsonable(v) for k, v in obj.items()}
 
     if isinstance(obj, (list, tuple, set)):
-        return [_to_jsonable(v) for v in obj]
+        return [to_jsonable(v) for v in obj]
 
     return str(obj)
 
 
-def _try_load_json(path: str) -> dict[str, Any] | None:
+def try_load_json(path: str) -> dict[str, Any] | None:
     try:
         if not path:
             return None
@@ -271,7 +272,7 @@ def _try_load_json(path: str) -> dict[str, Any] | None:
         return None
 
 
-def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+def build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
     """Summarize signals for evidence/trade gate (facts-only)."""
     sigs = signals or {}
     count = 0
@@ -300,7 +301,7 @@ def _build_signals_summary(signals: dict[str, dict[str, Any]] | None) -> dict[st
     }
 
 
-def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
+def build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
     p = plan or {}
     orders = p.get("orders") or []
     try:
@@ -314,7 +315,7 @@ def _build_plan_summary(plan: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
+def extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
     candidate_pool = payload.get("candidate_pool") or {}
     if not isinstance(candidate_pool, dict):
         return ""
@@ -324,7 +325,7 @@ def _extract_stock_selection_snapshot_path(payload: dict[str, Any]) -> str:
     return str(sp.get("runtime_history") or sp.get("runtime_latest") or "")
 
 
-def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
+def extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) -> set[str]:
     """Extract symbol exclusions from plan_inputs.candidate_pool (facts-only)."""
     cp = payload.get("candidate_pool") or {}
     if not isinstance(cp, dict):
@@ -340,7 +341,7 @@ def _extract_excluded_symbols_from_plan_inputs_payload(payload: dict[str, Any]) 
     return out
 
 
-def _attach_contract_validation(plan: dict[str, Any]) -> None:
+def attach_contract_validation(plan: dict[str, Any]) -> None:
     """Attach minimal contract validation issues into plan.diagnostics (facts-only)."""
     diag = plan.get("diagnostics")
     gov = plan.get("governance")
@@ -368,7 +369,7 @@ def _attach_contract_validation(plan: dict[str, Any]) -> None:
         c["contract_validation"] = payload
 
 
-def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
+def attach_snapshot_universe_exclusions_to_plan_diagnostics(
     *,
     plan_diagnostics: dict[str, Any],
     snapshot_universe_exclusions: dict[str, Any] | None,
@@ -381,7 +382,7 @@ def _attach_snapshot_universe_exclusions_to_plan_diagnostics(
     return plan_diagnostics
 
 
-def _filter_stock_selection_snapshot_excluding_symbols(
+def filter_stock_selection_snapshot_excluding_symbols(
     snapshot: dict[str, Any],
     *,
     excluded_symbols: set[str],
@@ -434,7 +435,49 @@ def _filter_stock_selection_snapshot_excluding_symbols(
     return new_snapshot
 
 
+# 兼容旧调用面；后续消费者迁完再移除。
+_resolve_cost_model = resolve_cost_model
+_build_cost_model_snapshot = build_cost_model_snapshot
+_ensure_dir = ensure_dir
+_date_minus_days = date_minus_days
+_try_read_json_dict = try_read_json_dict
+_dedup_keep_order = dedup_keep_order
+_to_jsonable = to_jsonable
+_try_load_json = try_load_json
+_build_signals_summary = build_signals_summary
+_build_plan_summary = build_plan_summary
+_extract_stock_selection_snapshot_path = extract_stock_selection_snapshot_path
+_extract_excluded_symbols_from_plan_inputs_payload = extract_excluded_symbols_from_plan_inputs_payload
+_attach_contract_validation = attach_contract_validation
+_attach_snapshot_universe_exclusions_to_plan_diagnostics = (
+    attach_snapshot_universe_exclusions_to_plan_diagnostics
+)
+_filter_stock_selection_snapshot_excluding_symbols = filter_stock_selection_snapshot_excluding_symbols
+
+
 __all__ = [
+    "attach_contract_validation",
+    "attach_snapshot_universe_exclusions_to_plan_diagnostics",
+    "build_cost_model_snapshot",
+    "build_plan_summary",
+    "build_signals_summary",
+    "date_minus_days",
+    "dedup_keep_order",
+    "ensure_dir",
+    "extract_excluded_symbols_from_plan_inputs_payload",
+    "extract_stock_selection_snapshot_path",
+    "filter_stock_selection_snapshot_excluding_symbols",
+    "describe_workflow_plan_file",
+    "formal_team_plan_file_candidates",
+    "formal_team_plan_path",
+    "governed_plan_path_for",
+    "held_add_experiment_plan_path_for",
+    "plan_path_for",
+    "resolve_existing_formal_team_plan_path",
+    "resolve_cost_model",
+    "to_jsonable",
+    "try_load_json",
+    "try_read_json_dict",
     "_attach_contract_validation",
     "_attach_snapshot_universe_exclusions_to_plan_diagnostics",
     "_build_cost_model_snapshot",
@@ -446,9 +489,6 @@ __all__ = [
     "_extract_excluded_symbols_from_plan_inputs_payload",
     "_extract_stock_selection_snapshot_path",
     "_filter_stock_selection_snapshot_excluding_symbols",
-    "_governed_plan_path_for",
-    "_held_add_experiment_plan_path_for",
-    "_plan_path_for",
     "_resolve_cost_model",
     "_to_jsonable",
     "_try_load_json",

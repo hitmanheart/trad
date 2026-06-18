@@ -145,7 +145,7 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
         {"as_of_date": "2026-04-16", "generated_at": "2026-04-16T22:00:00+00:00", "status": "ok"},
     )
     _write_json(
-        input_root / "tmp" / "structure_intent_report_last.json",
+        input_root / "tmp" / "structure_intent_fullscope" / "structure_intent_report_last.json",
         {
             "status": "ready",
             "mode": "phase1b_scores",
@@ -188,42 +188,6 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
                                 },
                             },
                         },
-                        "sample_rows_preview": [
-                            {
-                                "trade_date": "2026-04-16",
-                                "symbol": "600001.SH",
-                                "structure_label": "pullback_continuation",
-                                "risk_flags": [],
-                                "context_tags": ["trend_resume"],
-                                "label_confidence": 0.81,
-                                "score_confidence": 0.76,
-                                "rule_support_count": 3,
-                                "rule_conflict_count": 0,
-                                "structure_scores": {
-                                    "pullback_quality": 0.72,
-                                    "startup_strength": 0.41,
-                                    "distribution_risk_score": 0.18,
-                                    "breakdown_risk_score": 0.09,
-                                },
-                            },
-                            {
-                                "trade_date": "2026-04-16",
-                                "symbol": "300002.SZ",
-                                "structure_label": "distribution_risk",
-                                "risk_flags": ["distribution_risk"],
-                                "context_tags": ["high_position"],
-                                "label_confidence": 0.74,
-                                "score_confidence": 0.71,
-                                "rule_support_count": 2,
-                                "rule_conflict_count": 1,
-                                "structure_scores": {
-                                    "pullback_quality": 0.22,
-                                    "startup_strength": 0.16,
-                                    "distribution_risk_score": 0.69,
-                                    "breakdown_risk_score": 0.33,
-                                },
-                            },
-                        ],
                     }
                 ]
             },

@@ -15,10 +15,18 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 SCHEMA_VERSION = "cloud_review_payload_v1"
-DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
-DEFAULT_INPUT_ROOT = Path("runtime_data")
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TEST_DIR = "test"
+_RUNTIME_TMP_DIR = "tmp"
+_RUNTIME_REVIEW_DIR = "review"
+DEFAULT_OUTPUT_ROOT = _RUNTIME_ROOT / _RUNTIME_TEST_DIR
+DEFAULT_INPUT_ROOT = _RUNTIME_ROOT
 DEFAULT_PROMPT_PATH = Path("config") / "prompts" / "cloud_review_reasoning_v1.json"
 _SCENE_CATALOG: tuple[dict[str, str], ...] = (
     {
@@ -108,12 +116,12 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 
 def _artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
-        "review_case_pack": input_root / "review" / "review_case_pack_last.json",
-        "review_memory": input_root / "review" / "review_memory_last.json",
-        "strategy_quality": input_root / "review" / "strategy_quality_last.json",
+        "review_case_pack": input_root / _RUNTIME_REVIEW_DIR / "review_case_pack_last.json",
+        "review_memory": input_root / _RUNTIME_REVIEW_DIR / "review_memory_last.json",
+        "strategy_quality": input_root / _RUNTIME_REVIEW_DIR / "strategy_quality_last.json",
         "stock_selection_quality": input_root / "stock_selection_quality_last.json",
-        "style_fit_shadow_report": input_root / "tmp" / "style_fit_shadow_report_last.json",
-        "held_action_score_report": input_root / "tmp" / "held_action_score_report_last.json",
+        "style_fit_shadow_report": input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
+        "held_action_score_report": input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         "stock_selection_quality_weekly_rollup": input_root / "stock_selection_quality_weekly_rollup_last.json",
         "stock_selection_quality_regime_slice": input_root / "stock_selection_quality_regime_slice_last.json",
         "stock_selection_factor_governance": input_root / "stock_selection_factor_governance_last.json",
@@ -131,9 +139,9 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
 
 def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     return {
-        "rl_high_budget_training_last": input_root / "tmp" / "rl_high_budget_training_last.json",
-        "rl_manual_compat_training_last": input_root / "tmp" / "rl_manual_compat_training_last.json",
-        "rl_training_batch_last": input_root / "tmp" / "rl_training_batch_last.json",
+        "rl_high_budget_training_last": input_root / _RUNTIME_TMP_DIR / "rl_high_budget_training_last.json",
+        "rl_manual_compat_training_last": input_root / _RUNTIME_TMP_DIR / "rl_manual_compat_training_last.json",
+        "rl_training_batch_last": input_root / _RUNTIME_TMP_DIR / "rl_training_batch_last.json",
         "distribution_r_track_isolated_training_result_readout_last": input_root
         / "research"
         / "distribution_r_track"
@@ -789,8 +797,8 @@ def generate_cloud_review_payload(
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     prompt_path_obj = Path(prompt_path)
-    out_last = output_root_path / "review" / "cloud_review_payload_last.json"
-    out_hist_dir = output_root_path / "review" / "cloud_review_payload_history"
+    out_last = output_root_path / _RUNTIME_REVIEW_DIR / "cloud_review_payload_last.json"
+    out_hist_dir = output_root_path / _RUNTIME_REVIEW_DIR / "cloud_review_payload_history"
 
     artifact_paths = _artifact_paths(input_root_path)
     scene_paths = _scene_artifact_paths(input_root_path)

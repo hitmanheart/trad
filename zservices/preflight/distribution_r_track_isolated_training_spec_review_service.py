@@ -14,6 +14,7 @@ from typing import Any
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_ISOLATED_OUTPUT_ROOT,
     read_distribution_r_track_isolated_runtime_readiness,
 )
 from zservices.preflight.distribution_risk_shared_loader import (
@@ -36,6 +37,7 @@ _DEFAULT_STAGE1_TIMESTEPS = 1_000_000
 _DEFAULT_STAGE2_TIMESTEPS = 400_000
 _DEFAULT_EVAL_EPISODES = 20
 _MIN_RECOMMENDED_FEATURE_COUNT = 3
+_DEFAULT_ISOLATED_OUTPUT_ROOT_TEXT = DEFAULT_ISOLATED_OUTPUT_ROOT.as_posix()
 
 
 def _safe_dict(value: object) -> dict[str, Any]:
@@ -147,7 +149,7 @@ def _build_preflight_readiness(
         {
             "check_id": "isolated_artifact_root_defined",
             "passed": isolated_root_defined,
-            "root": "runtime_data/tmp/rl_distribution_risk_isolated_training/",
+            "root": f"{_DEFAULT_ISOLATED_OUTPUT_ROOT_TEXT}/",
         },
         {
             "check_id": "formal_boundary_preserved",
@@ -254,7 +256,7 @@ def _build_preflight_readiness(
             "required_future_flags": [
                 f"--trader-types {','.join(_DEFAULT_FIRST_PASS_TRADERS)}",
                 "--as-of-date <selection_window_end>",
-                "--isolated-output-root runtime_data/tmp/rl_distribution_risk_isolated_training",
+                f"--isolated-output-root {_DEFAULT_ISOLATED_OUTPUT_ROOT_TEXT}",
             ],
         },
         "required_before_any_isolated_run": [
@@ -329,7 +331,7 @@ def generate_distribution_r_track_isolated_training_spec_review(
     status = "isolated_training_spec_ready" if design_ready else "isolated_training_spec_blocked"
     runtime_state = read_distribution_r_track_isolated_runtime_readiness(
         runtime_root=runtime_root_path,
-        output_root=runtime_root_path / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=runtime_root_path / DEFAULT_ISOLATED_OUTPUT_ROOT.relative_to(DEFAULT_RUNTIME_ROOT),
         as_of_date=target_date,
     )
     preflight = _build_preflight_readiness(
@@ -426,7 +428,7 @@ def generate_distribution_r_track_isolated_training_spec_review(
         },
         "data_isolation_policy": {
             "write_policy": "no_write_in_spec_review",
-            "research_or_shadow_only_root_draft": "runtime_data/tmp/rl_distribution_risk_isolated_training/",
+            "research_or_shadow_only_root_draft": f"{_DEFAULT_ISOLATED_OUTPUT_ROOT_TEXT}/",
             "must_not_write_paths": [
                 "runtime_data/trader_rl_incumbent_registry.json",
                 "runtime_data/training_history.json",
@@ -440,23 +442,25 @@ def generate_distribution_r_track_isolated_training_spec_review(
         },
         "candidate_artifact_contract": {
             "candidate_latest_path_draft": (
-                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
-                "distribution_r_track_isolated_training_manifest_last.json"
+                (
+                    DEFAULT_ISOLATED_OUTPUT_ROOT
+                    / "distribution_r_track_isolated_training_manifest_last.json"
+                ).as_posix()
             ),
             "candidate_history_dir_draft": (
-                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
-                "distribution_r_track_isolated_training_manifest_history/"
+                f"{(DEFAULT_ISOLATED_OUTPUT_ROOT / 'distribution_r_track_isolated_training_manifest_history').as_posix()}/"
             ),
             "candidate_observation_runtime_last_path_draft": (
-                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
-                "distribution_r_track_observation_runtime_last.json"
+                (
+                    DEFAULT_ISOLATED_OUTPUT_ROOT
+                    / "distribution_r_track_observation_runtime_last.json"
+                ).as_posix()
             ),
             "candidate_observation_runtime_history_dir_draft": (
-                "runtime_data/tmp/rl_distribution_risk_isolated_training/"
-                "distribution_r_track_observation_runtime_history/"
+                f"{(DEFAULT_ISOLATED_OUTPUT_ROOT / 'distribution_r_track_observation_runtime_history').as_posix()}/"
             ),
             "candidate_model_dir_draft": (
-                "runtime_data/tmp/rl_distribution_risk_isolated_training/models/{run_id}/"
+                f"{(DEFAULT_ISOLATED_OUTPUT_ROOT / 'models').as_posix()}/{{run_id}}/"
             ),
             "candidate_manifest_required_fields": [
                 "run_id",

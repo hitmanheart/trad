@@ -748,7 +748,7 @@ TradingPlan 里最危险的不是字段太多，而是不同阶段的“目标�
 
 | 数据族 | 主要产物 | 典型消费者 | 置信度 |
 |---|---|---|---|
-| `structure_intent` | `runtime_data/tmp/structure_intent_report_last.json`、`manifest_last.json`、`research_readout_last.json` | `StockSelectionInfoPage`、结构研究读板 | 低到中；fullscope 内 `structure_pullback_quality / structure_distribution_risk_score` 已单独晋级为 LGBM v11.1 正式共享特征 |
+| `structure_intent` | `runtime_data/tmp/structure_intent_fullscope/structure_intent_report_last.json`、`structure_intent_manifest_last.json`；`structure_intent_research_readout_last.json` 仅保留手工 no-default 写盘留痕 | `StockSelectionInfoPage`、结构研究读板 | 低到中；fullscope 内 `structure_pullback_quality / structure_distribution_risk_score` 已单独晋级为 LGBM v11.1 正式共享特征 |
 | `style_fit_shadow` | `runtime_data/tmp/style_fit_shadow_report_last.json` | 选股解释页、研究读板 | 中 |
 | `held_action_score` | `runtime_data/tmp/held_action_score_report_last.json`、`held_action_formal_candidate_evidence_last.json` | held 研究、H2/H3 证据链 | 中 |
 | `market_fact_shadow_advice*` | `TradingPolicy diagnostics` 中的 shadow 建议 | 只读诊断、研究对比 | 中 |

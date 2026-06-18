@@ -18,8 +18,8 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
     FORMAL_FINAL_PLAN_FILE,
-    _describe_workflow_plan_file,
-    _resolve_existing_formal_team_plan_path,
+    describe_workflow_plan_file,
+    resolve_existing_formal_team_plan_path,
 )
 
 
@@ -192,7 +192,7 @@ def _resolve_today_workflow_plan_source_dir(
 ) -> tuple[str | None, Path | None]:
     expected_today_dir = plan_root / today_str
     if expected_today_dir.exists() and expected_today_dir.is_dir():
-        if _resolve_existing_formal_team_plan_path(expected_today_dir, include_baseline=True) is not None:
+        if resolve_existing_formal_team_plan_path(expected_today_dir, include_baseline=True) is not None:
             return today_str, expected_today_dir
     candidates: list[tuple[str, Path, int, int, int]] = []
     for date_str, date_dir in _iter_workflow_plan_date_dirs(plan_root):
@@ -200,7 +200,7 @@ def _resolve_today_workflow_plan_source_dir(
             continue
         baseline_exists = int((date_dir / FORMAL_BASELINE_PLAN_FILE).exists())
         final_exists = int((date_dir / FORMAL_FINAL_PLAN_FILE).exists())
-        formal_exists = int(_resolve_existing_formal_team_plan_path(date_dir, include_baseline=True) is not None)
+        formal_exists = int(resolve_existing_formal_team_plan_path(date_dir, include_baseline=True) is not None)
         if not (baseline_exists or final_exists or formal_exists):
             continue
         candidates.append((date_str, date_dir, formal_exists, final_exists, baseline_exists))
@@ -372,7 +372,7 @@ def _build_formal_plan_status_for_as_of_date(
         }
     plan_dir = plan_root / day
     formal_plan_path = (
-        _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+        resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
         if plan_dir.exists() and plan_dir.is_dir()
         else None
     )
@@ -396,7 +396,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     status_dir = resolved_plan_dir if resolved_plan_dir is not None else (plan_root / "__missing_today_plan__")
     baseline_path = status_dir / FORMAL_BASELINE_PLAN_FILE
     final_path = status_dir / FORMAL_FINAL_PLAN_FILE
-    formal_plan_path = _resolve_existing_formal_team_plan_path(status_dir, include_baseline=True)
+    formal_plan_path = resolve_existing_formal_team_plan_path(status_dir, include_baseline=True)
 
     baseline_exists = baseline_path.exists()
     final_exists = final_path.exists()
@@ -407,7 +407,7 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
     )
     effective_role = "missing"
     if formal_plan_path is not None:
-        described_role = str(_describe_workflow_plan_file(formal_plan_path.name).get("role") or "missing")
+        described_role = str(describe_workflow_plan_file(formal_plan_path.name).get("role") or "missing")
         if formal_plan_path.name == FORMAL_DEFAULT_PLAN_FILE:
             resolved_default_role = _resolve_default_effective_role(
                 baseline_path=baseline_path,
@@ -791,7 +791,7 @@ def _build_same_day_plan_file_row(
     path: Path,
     raw_plan: dict[str, Any],
 ) -> dict[str, Any]:
-    desc = _describe_workflow_plan_file(file_name)
+    desc = describe_workflow_plan_file(file_name)
     plan_metadata = raw_plan.get("plan_metadata") if isinstance(raw_plan.get("plan_metadata"), dict) else {}
     signals = raw_plan.get("signals") if isinstance(raw_plan.get("signals"), list) else []
     trading_plan = raw_plan.get("trading_plan") if isinstance(raw_plan.get("trading_plan"), dict) else {}
@@ -935,8 +935,8 @@ def _build_same_day_workflow_plan_compare_readout(
     file_rows.sort(
         key=lambda item: (
             int(
-                _describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority")
-                if _describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority") is not None
+                describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority")
+                if describe_workflow_plan_file(str(item.get("file_name") or "")).get("sort_priority") is not None
                 else 99
             ),
             str(item.get("file_name") or ""),

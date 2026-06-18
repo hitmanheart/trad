@@ -11,6 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.profit_path_diagnostics_service import (
+    OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
+)
+
 SCHEMA_VERSION = "evidence_chain_freshness_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
@@ -333,7 +337,7 @@ def generate_evidence_chain_freshness_report(
     asset_specs = [
         ("trading_plan_offline_eval", input_root_path / "trading_plan_offline_eval_last.json", True),
         ("promotion_evidence", input_root_path / "promotion_evidence_last.json", True),
-        ("profit_path_diagnostics", input_root_path / "profit_path_diagnostics_last.json", True),
+        ("profit_path_diagnostics", input_root_path / PROFIT_PATH_OUT_LAST_RELATIVE_PATH, True),
         ("trading_plan_brief", input_root_path / "trading_plan_brief_last.json", False),
         ("review_case_pack", input_root_path / "review" / "review_case_pack_last.json", False),
         ("team_seat_budget", input_root_path / "team_seat_budget_last.json", False),

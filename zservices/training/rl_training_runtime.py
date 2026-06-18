@@ -25,7 +25,6 @@ import logging
 import os
 import subprocess
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -61,7 +60,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_LOG_RETURN,
     RL_REWARD_MODE_NET_FEE,
 )
-from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float, safe_str
+from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict, safe_float
 from share.utils.tradability_checks import check_tradability_from_snapshot
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from strategies.ai_traders.trader_stable_observation import (
@@ -74,28 +73,26 @@ from strategies.ai_traders.trader_stable_observation import (
 )
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
-from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
+from zinfra.persistence.model_artifact_utils import find_best_incumbent_model  # noqa: F401 - legacy monkeypatch surface
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
 from zservices.training import rl_training_runtime_data as _runtime_data_helpers
+from zservices.training.rl_training_runtime_broad_attach_helpers import (
+    attach_broad_feature_layers as _helper_attach_broad_feature_layers,
+)
 from zservices.training.rl_training_runtime_data import (
     _RL_TRAINING_PREPARED_CACHE_LAST_PRUNE_AT,  # noqa: F401
     _append_history,
     _build_curriculum_window_plan,
     _build_session_ohlcv_window_loader,
     _clip_symbol_map_to_recent_window,
-    _compute_symbol_set_overlap_ratio,
-    _count_recent_streak,
-    _filter_history_by_trader,
     _filter_symbols_for_local_d1_features,  # noqa: F401
     _get_rl_training_prepared_cache_dir,  # noqa: F401
     _is_rl_training_prepared_cache_on_slow_filesystem,  # noqa: F401
     _load_candidate_pool,  # noqa: F401
     _load_candidate_snapshot_facts,  # noqa: F401
     _load_fixed_symbols_with_data,
-    _load_history_entries,
     _load_ohlcv_df,  # noqa: F401
     _load_ohlcv_df_via_session_cache,  # noqa: F401
-    _load_selection_symbols_from_artifact,
     _load_universe_symbols_from_local_daily_dir,  # noqa: F401
     _load_universe_symbols_from_stock_pool,  # noqa: F401
     _pick_symbols_with_data,
@@ -104,6 +101,16 @@ from zservices.training.rl_training_runtime_data import (
     _resolve_symbol_daily_dir,  # noqa: F401
     _resolve_training_selection_pools,
     _restrict_symbols_to_formal_universe,
+)
+from zservices.training.rl_training_runtime_diagnostics_helpers import (
+    new_bucket_action_summary as _helper_new_bucket_action_summary,
+    record_bucket_action_diagnostic as _helper_record_bucket_action_diagnostic,
+    record_buy_execution_first_pass as _helper_record_buy_execution_first_pass,
+    record_buy_execution_reallocation as _helper_record_buy_execution_reallocation,
+    record_buy_execution_request as _helper_record_buy_execution_request,
+    record_cash_reserve_diagnostic as _helper_record_cash_reserve_diagnostic,
+    record_risk_response_diagnostic as _helper_record_risk_response_diagnostic,
+    record_sell_execution_diagnostic as _helper_record_sell_execution_diagnostic,
 )
 from zservices.training.rl_training_runtime_env import (
     _build_learning_env as _env_build_learning_env,
@@ -121,28 +128,15 @@ from zservices.training.rl_training_runtime_env import (
     _try_predict_action_probs_for_slot,
 )
 from zservices.training.rl_training_runtime_eval import (
-    _build_eval_diagnostics_contexts,
-    _build_eval_result_payload_from_context,
-    _build_eval_summary_payload,
-    _build_eval_symbol_maps,
     _estimate_executed_trade_fees_reward as _eval_estimate_executed_trade_fees_reward,
-    _extract_eval_reset_symbol_and_update_touched,
-    _merge_eval_step_diagnostics_outcome,
-    _record_eval_episode_completion,
-    _record_eval_runtime_timing_metadata,
-    _record_eval_step_info_diagnostics,
 )
 from zservices.training.rl_training_runtime_eval_diagnostics import (
-    _apply_post_eval_reward_diagnostics_metadata as _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata,
     _build_learning_fields_shadow_artifact as _eval_diagnostics_build_learning_fields_shadow_artifact,
-    _build_learning_fields_shadow_error_summary as _eval_diagnostics_build_learning_fields_shadow_error_summary,
-    _build_promotion_compare_window_payload as _eval_diagnostics_build_promotion_compare_window_payload,
-    _log_post_eval_gate_warnings as _eval_diagnostics_log_post_eval_gate_warnings,
-    _raise_if_learning_fields_shadow_failed as _eval_diagnostics_raise_if_learning_fields_shadow_failed,
-    _resolve_learning_fields_shadow_readiness as _eval_diagnostics_resolve_learning_fields_shadow_readiness,
+)
+from zservices.training.rl_training_runtime_eval_flow_helpers import (
+    run_post_training_eval_flow_from_runtime_context as _helper_run_post_training_eval_flow_from_runtime_context,
 )
 from zservices.training.rl_training_runtime_feature_runtime_helpers import (
-    _build_post_eval_gate_and_compare_payloads,
     _initialize_market_env_feature_runtime,
     _initialize_sector_feature_runtime,
 )
@@ -154,9 +148,19 @@ from zservices.training.rl_training_runtime_finalization import (
     _resolve_training_finish_timing as _finalization_resolve_training_finish_timing,
     _write_training_run_manifest as _finalization_write_training_run_manifest,
 )
+from zservices.training.rl_training_runtime_finalize_helpers import (
+    _finalize_completed_training_run as _helper_finalize_completed_training_run,
+    _finalize_failed_training_run as _helper_finalize_failed_training_run,
+    _write_rl_training_prepared_cache_pickle as _helper_write_rl_training_prepared_cache_pickle,
+    close_training_envs as _helper_close_training_envs,
+    finalize_completed_run_from_runtime_context as _helper_finalize_completed_run_from_runtime_context,
+    finalize_failed_run_from_runtime_context as _helper_finalize_failed_run_from_runtime_context,
+)
+from zservices.training.rl_training_runtime_fine_attach_helpers import (
+    attach_fine_feature_layers as _helper_attach_fine_feature_layers,
+)
 from zservices.training.rl_training_runtime_helpers import (
-    _acquire_runtime_process_lock_with_retry,
-    _clamp_unit_float,
+    _acquire_runtime_process_lock_with_retry,  # noqa: F401 - indirectly passed via runtime_context
     _extract_runtime_risk_meta_from_env,
     _get_symbol_env_fundamental_values,
     _init_cyq_feature_provider,
@@ -172,13 +176,17 @@ from zservices.training.rl_training_runtime_helpers import (
     _utc_now_iso,
 )
 from zservices.training.rl_training_runtime_incumbent import (
-    _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
     _evaluate_fallback_incumbent_continue_guard as _incumbent_evaluate_fallback_incumbent_continue_guard,
-    _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
-    _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
-    _resolve_shadow_reset_policy as _incumbent_resolve_shadow_reset_policy,
     _should_exclude_fallback_incumbent_from_compare as _incumbent_should_exclude_fallback_incumbent_from_compare,
-    _should_replace_bootstrap_incumbent as _incumbent_should_replace_bootstrap_incumbent,
+)
+from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
+    _copy_policy_state,
+    _evaluate_bootstrap_incumbent_decision,  # noqa: F401 - indirectly passed via runtime_context
+    _resolve_forced_continue_candidate,
+    _resolve_incumbent_candidate as _helper_resolve_incumbent_candidate,
+    _resolve_shadow_reset_policy,
+    _should_replace_bootstrap_incumbent,  # noqa: F401 - legacy test/import surface
+    resolve_training_mode_and_budget as _helper_resolve_training_mode_and_budget,
 )
 from zservices.training.rl_training_runtime_market_env import (
     _attach_market_env_feature_frame_to_symbol_map,
@@ -189,25 +197,23 @@ from zservices.training.rl_training_runtime_market_env import (
 )
 from zservices.training.rl_training_runtime_metadata import (
     _apply_algo_overrides as _metadata_apply_algo_overrides,
-    _apply_completed_manifest_metadata,
-    _apply_completed_vector_runtime_timing_metadata,
+    _apply_completed_manifest_metadata,  # noqa: F401 - indirectly passed via runtime_context
+    _apply_completed_vector_runtime_timing_metadata,  # noqa: F401 - indirectly passed via runtime_context
     _apply_observation_profile_effective_metadata as _metadata_apply_observation_profile_effective_metadata,
     _apply_optimization_context_metadata,
     _apply_reward_candidate_pack_overrides as _metadata_apply_reward_candidate_pack_overrides,
-    _apply_serving_model_snapshots_metadata,
+    _apply_serving_model_snapshots_metadata,  # noqa: F401 - indirectly passed via runtime_context
     _assert_formal_schedule_does_not_use_legacy_env_family as _metadata_assert_formal_schedule_does_not_use_legacy_env_family,
     _attach_cyq_features_to_fine_map as _metadata_attach_cyq_features_to_fine_map,
     _attach_sector_features_to_fine_map as _metadata_attach_sector_features_to_fine_map,
-    _build_artifact_save_metadata_payload,
-    _build_completed_manifest_metrics,
-    _build_completed_manifest_stages,
+    _build_completed_manifest_metrics,  # noqa: F401 - indirectly passed via runtime_context
+    _build_completed_manifest_stages,  # noqa: F401 - indirectly passed via runtime_context
     _build_completed_training_history_entry,
     _build_completed_training_result_payload,
-    _build_env_cost_proxy_notes as _metadata_build_env_cost_proxy_notes,
     _build_failed_training_history_entry,
     _build_failed_training_result_payload,
     _build_fundamental_runtime_metadata,  # noqa: F401 - legacy test/import surface
-    _build_incumbent_registry_entry_payload,
+    _build_incumbent_registry_entry_payload,  # noqa: F401 - indirectly passed via runtime_context
     _build_initial_progress_payload,
     _build_model_compatibility_signature as _metadata_build_model_compatibility_signature,
     _build_nonnull_coverage_payload as _metadata_build_nonnull_coverage_payload,
@@ -215,14 +221,12 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
     _build_runtime_risk_metadata_view as _metadata_build_runtime_risk_metadata_view,
-    _build_serving_model_snapshots_metadata,
-    _build_trader_style_profile as _metadata_build_trader_style_profile,
+    _build_serving_model_snapshots_metadata,  # noqa: F401 - indirectly passed via runtime_context
     _build_training_budget_effective_metadata,
     _build_training_progress_exception_payload,
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
     _build_vector_env_consistency_metadata,
-    _build_warm_start_metadata,
     _hash_symbols as _metadata_hash_symbols,
     _initialize_cyq_feature_runtime as _metadata_initialize_cyq_feature_runtime,
     _initialize_fundamental_runtime as _metadata_initialize_fundamental_runtime,
@@ -234,10 +238,8 @@ from zservices.training.rl_training_runtime_metadata import (
     _resolve_optimization_context,
     _resolve_trader_rl_training_basic_params as _metadata_resolve_trader_rl_training_basic_params,
     _resolve_trader_rl_training_runtime_paths as _metadata_resolve_trader_rl_training_runtime_paths,
-    _update_observation_and_vector_env_consistency as _metadata_update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_observation import (
-    _CONTINUOUS_ACTION_EDGE_EPSILON,
     _DEFAULT_SEAT_SYMBOL_COUNT,
     _LEGACY_ENV_FAMILY_ID,
     _OBS_BUILDER_ID,
@@ -246,8 +248,7 @@ from zservices.training.rl_training_runtime_observation import (
     _SEAT_ENV_FAMILY_ID,
     _SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES,
     _SEAT_SUMMARY_FEATURE_NAMES,
-    _assert_env_matches_action_space_identity,
-    _assert_env_matches_observation_contract,
+    _assert_env_matches_observation_contract,  # noqa: F401 - legacy test/import surface
     _assert_observation_vector_matches_contract,
     _build_action_space_identity,
     _build_observation_profile_effective_id,
@@ -257,29 +258,46 @@ from zservices.training.rl_training_runtime_observation import (
     _normalize_seat_target_position_buckets,
     _resolve_observation_profile,  # noqa: F401 - legacy test/import surface
 )
-from zservices.training.rl_training_runtime_progress import (
-    _build_progress_callback_factory,
-    _build_training_runtime_progress_helpers,
-    _run_training_stage_with_progress,
-)
+from zservices.training.rl_training_runtime_progress import _build_training_runtime_progress_helpers
 from zservices.training.rl_training_runtime_promotion import (
-    _apply_observation_schema_lifecycle_promotion_guard,
+    _apply_observation_schema_lifecycle_promotion_guard,  # noqa: F401 - legacy test/import surface
     _build_compare_formula_payload,
-    _evaluate_promotion_decision,
-    _evaluate_registry_write_gate,
+    _build_eval_compare_summary,  # noqa: F401 - legacy test/import surface
+    _compute_compare_score,  # noqa: F401 - legacy test/import surface
+    _evaluate_promotion_decision,  # noqa: F401 - legacy test/import surface
+    _evaluate_registry_write_gate,  # noqa: F401 - indirectly passed via runtime_context
     _resolve_compare_config,
 )
 from zservices.training.rl_training_runtime_registry import (
-    _build_bootstrap_incumbent_registry_lock_path,
-    _build_bootstrap_incumbent_registry_path,
-    _build_incumbent_registry_lock_path,
-    _build_incumbent_registry_path,
+    _build_bootstrap_incumbent_registry_lock_path,  # noqa: F401 - indirectly passed via runtime_context
+    _build_bootstrap_incumbent_registry_path,  # noqa: F401 - indirectly passed via runtime_context
+    _build_incumbent_registry_lock_path,  # noqa: F401 - indirectly passed via runtime_context
+    _build_incumbent_registry_path,  # noqa: F401 - indirectly passed via runtime_context
     _emit_registry_write_gate_audit as _registry_emit_registry_write_gate_audit,
-    _load_bootstrap_incumbent_registry,
-    _load_incumbent_registry,
-    _publish_completed_incumbent_and_serving_snapshots as _registry_publish_completed_incumbent_and_serving_snapshots,
-    _write_bootstrap_incumbent_registry,
-    _write_incumbent_registry,
+    _load_bootstrap_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
+    _load_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
+    _publish_completed_incumbent_and_serving_snapshots as _registry_publish_completed_incumbent_and_serving_snapshots,  # noqa: F401 - indirectly passed via runtime_context
+    _write_bootstrap_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
+    _write_incumbent_registry,  # noqa: F401 - indirectly passed via runtime_context
+)
+from zservices.training.rl_training_runtime_reset_helpers import (
+    clear_runtime_observation_caches as _helper_clear_runtime_observation_caches,
+    reset_runtime_episode_state as _helper_reset_runtime_episode_state,
+)
+from zservices.training.rl_training_runtime_reward_shaping_helpers import (
+    build_reward_candidate_shaping as _helper_build_reward_candidate_shaping,
+)
+from zservices.training.rl_training_runtime_risk_helpers import (
+    refresh_symbol_env_runtime_state as _helper_refresh_symbol_env_runtime_state,
+    resolve_runtime_risk_params as _helper_resolve_runtime_risk_params,
+    resolve_symbol_risk_threshold as _helper_resolve_symbol_risk_threshold,
+)
+from zservices.training.rl_training_runtime_risk_pressure_helpers import (
+    build_risk_pressure_summary as _helper_build_risk_pressure_summary,
+)
+from zservices.training.rl_training_runtime_run_context_helpers import (
+    collect_strategy_snapshot as _helper_collect_strategy_snapshot,
+    initialize_training_run_context as _helper_initialize_training_run_context,
 )
 from zservices.training.rl_training_runtime_schedule import (
     build_training_repeat_plan as _build_training_repeat_plan,  # noqa: F401 - legacy test/import surface
@@ -299,7 +317,41 @@ from zservices.training.rl_training_runtime_seat_env_support import (
     _build_risk_response_summary_payload,
     _build_sell_execution_summary_payload,
 )
-from zservices.training.serving_model_snapshots import sync_rl_serving_model_snapshots_for_trader
+from zservices.training.rl_training_runtime_selection_helpers import (
+    resolve_selection_and_broad_load as _helper_resolve_selection_and_broad_load,
+)
+from zservices.training.rl_training_runtime_shadow_helpers import (
+    _build_latest_seat_shadow_observation as _helper_build_latest_seat_shadow_observation,
+    _build_learning_fields_shadow_artifact as _helper_build_learning_fields_shadow_artifact,
+)
+from zservices.training.rl_training_runtime_state_helpers import (
+    build_holding_style_summary_from_symbol_views as _helper_build_holding_style_summary_from_symbol_views,
+    build_live_risk_pressure_summary as _helper_build_live_risk_pressure_summary,
+    build_state_vector as _helper_build_state_vector,
+    collect_state_symbol_views as _helper_collect_state_symbol_views,
+)
+from zservices.training.rl_training_runtime_step_helpers import (
+    build_buy_side_risk_controls as _helper_build_buy_side_risk_controls,
+    build_sell_priority_sort_key as _helper_build_sell_priority_sort_key,
+    build_step_info_payload as _helper_build_step_info_payload,
+    execute_buy_requests as _helper_execute_buy_requests,
+    execute_sell_requests as _helper_execute_sell_requests,
+)
+from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
+from zservices.training.rl_training_runtime_tradability_helpers import (
+    build_tradability_market_snapshot as _helper_build_tradability_market_snapshot,
+    check_symbol_tradability as _helper_check_symbol_tradability,
+    get_tradability_snapshot_bundle as _helper_get_tradability_snapshot_bundle,
+)
+from zservices.training.rl_training_runtime_training_flow_helpers import (
+    run_training_flow as _helper_run_training_flow,
+)
+from zservices.training.rl_training_runtime_training_setup_helpers import (
+    build_training_setup_context as _helper_build_training_setup_context,
+)
+from zservices.training.serving_model_snapshots import (
+    sync_rl_serving_model_snapshots_for_trader,  # noqa: F401 - indirectly passed via runtime_context
+)
 
 logger = logging.getLogger(__name__)
 
@@ -310,23 +362,13 @@ def _write_rl_training_prepared_cache_pickle(
     payload: pd.DataFrame,
     kind: str,
 ) -> None:
-    """Keep the historical rl_training_runtime patch surface for prepared-cache tests."""
-
-    original_prune = getattr(_runtime_data_helpers, "_prune_rl_training_prepared_cache_dir")
-    setattr(
-        _runtime_data_helpers,
-        "_prune_rl_training_prepared_cache_dir",
-        _prune_rl_training_prepared_cache_dir,
+    _helper_write_rl_training_prepared_cache_pickle(
+        cache_path=cache_path,
+        payload=payload,
+        kind=kind,
+        runtime_data_helpers=_runtime_data_helpers,
+        prune_fn=_prune_rl_training_prepared_cache_dir,
     )
-    try:
-        write_pickle = getattr(_runtime_data_helpers, "_write_rl_training_prepared_cache_pickle")
-        write_pickle(
-            cache_path=cache_path,
-            payload=payload,
-            kind=kind,
-        )
-    finally:
-        setattr(_runtime_data_helpers, "_prune_rl_training_prepared_cache_dir", original_prune)
 
 
 _FORMAL_RISK_PRESSURE_REWARD_SCALE_CAP = 0.30
@@ -342,6 +384,12 @@ _ALGO_OVERRIDE_ALLOWED_KEYS = (
     "batch_size",
     "clip_range",
 )
+from zservices.training.rl_training_runtime_observation_helpers import (
+    build_slot_position_context_features as _helper_build_slot_position_context_features,
+    build_slot_position_context_features_from_view as _helper_build_slot_position_context_features_from_view,
+    build_symbol_block as _helper_build_symbol_block,
+)
+
 _BROAD_HOLDOUT_RATIO = 0.2
 _BROAD_HOLDOUT_STRATEGY = "seeded_ratio_split_v1"
 _FORMAL_HOLDING_COUNT_PENALTY_COEF_CAP = 0.01
@@ -377,77 +425,43 @@ def _finalize_completed_training_run(
     eval_episodes: int,
     quality_passed: bool,
 ) -> dict[str, Any]:
-    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
-
-    hist_entry = _finalization_build_completed_history_entry_from_finalize_context(
+    return _helper_finalize_completed_training_run(
         manifest=manifest,
         runtime_metadata=runtime_metadata,
+        started_at_dt=started_at_dt,
+        started_at_utc=started_at_utc,
         run_id=run_id,
         trader_type=trader_type,
-        window_days=int(window_days),
+        window_days=window_days,
         as_of_date=as_of_date,
         run_dir=run_dir,
         manifest_path=manifest_path,
-        artifact_id=str(artifact_id),
-        eval_metrics=eval_metrics,
-        promotion_decision=dict(promotion_decision),
-        selection_fact=selection_fact,
-        build_completed_training_history_entry_fn=_build_completed_training_history_entry,
-    )
-    _append_history(history_path=history_path, entry=hist_entry)
-
-    finished_at_utc, duration_sec = _finalization_resolve_training_finish_timing(
-        manifest=manifest,
-        started_at_dt=started_at_dt,
-        elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-    )
-
-    best_effort_write_run_receipt(
-        tool="rl_training_runtime",
-        kind="trader_rl_training",
-        stage="finish",
-        receipt_id=receipt_id,
-        payload=_build_run_receipt_finish_payload(
-            run_id=run_id,
-            trader_type=trader_type,
-            started_at_utc=started_at_utc,
-            finished_at_utc=finished_at_utc,
-            duration_sec=duration_sec,
-            manifest_path=manifest_path,
-            artifact_id=str(artifact_id),
-            quality_gate_passed=bool(quality_passed),
-            evidence_gate=dict(evidence_gate),
-            eval_metrics=dict(eval_metrics or {}),
-            promotion_decision=dict(promotion_decision),
-            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-            progress_path=progress_path,
-        ),
-    )
-    write_progress(
-        _build_training_progress_finish_payload(
-            started_at_utc=started_at_utc,
-            finished_at_utc=finished_at_utc,
-            duration_sec=duration_sec,
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
-            eval_episodes=int(eval_episodes),
-            artifact_id=str(artifact_id),
-            quality_gate_passed=bool(quality_passed),
-            evidence_gate=dict(evidence_gate),
-            promotion_decision=dict(promotion_decision),
-            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-        )
-    )
-    return _build_completed_training_result_payload(
-        run_id=run_id,
-        trader_type=trader_type,
-        artifact_id=str(artifact_id),
-        manifest_path=manifest_path,
         history_path=history_path,
+        artifact_id=artifact_id,
         eval_metrics=eval_metrics,
         evidence_gate=dict(evidence_gate),
         promotion_decision=dict(promotion_decision),
         bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
+        selection_fact=selection_fact,
+        receipt_id=receipt_id,
+        progress_path=progress_path,
+        write_progress=write_progress,
+        stage1_steps=stage1_steps,
+        stage2_steps=stage2_steps,
+        eval_episodes=eval_episodes,
+        quality_passed=quality_passed,
+        write_manifest_fn=_finalization_write_training_run_manifest,
+        build_completed_history_entry_from_context_fn=_finalization_build_completed_history_entry_from_finalize_context,
+        append_history_fn=_append_history,
+        resolve_training_finish_timing_fn=lambda **kwargs: _finalization_resolve_training_finish_timing(
+            **kwargs,
+            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
+        ),
+        best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
+        build_run_receipt_finish_payload_fn=_build_run_receipt_finish_payload,
+        build_training_progress_finish_payload_fn=_build_training_progress_finish_payload,
+        build_completed_training_result_payload_fn=_build_completed_training_result_payload,
+        build_completed_training_history_entry_fn=_build_completed_training_history_entry,
     )
 
 
@@ -474,79 +488,42 @@ def _finalize_failed_training_run(
     stage1_steps: int,
     stage2_steps: int,
 ) -> dict[str, Any]:
-    manifest_path = _finalization_apply_failed_manifest_state(
+    return _helper_finalize_failed_training_run(
         exc=exc,
         manifest=manifest,
         runtime_metadata=runtime_metadata,
         runtime_timing=runtime_timing,
-        record_timing_fn=record_timing,
-        run_total_started=float(run_total_started),
-        utc_now_iso_fn=_utc_now_iso,
-        run_dir=run_dir,
-    )
-    _finalization_write_training_run_manifest(manifest=manifest, manifest_path=manifest_path)
-    hist_entry = _finalization_build_failed_history_entry_from_finalize_context(
-        exc=exc,
-        manifest=manifest,
-        runtime_metadata=runtime_metadata,
+        record_timing=record_timing,
+        run_total_started=run_total_started,
+        started_at_dt=started_at_dt,
+        started_at_utc=started_at_utc,
         run_id=run_id,
         trader_type=trader_type,
-        window_days=int(window_days),
+        window_days=window_days,
         as_of_date=as_of_date,
         run_dir=run_dir,
-        manifest_path=manifest_path,
-        selection_fact=selection_fact,
-        build_failed_training_history_entry_fn=_build_failed_training_history_entry,
-    )
-    try:
-        _append_history(history_path=history_path, entry=hist_entry)
-    except (OSError, TypeError, ValueError):
-        pass
-    finished_at_utc, duration_sec = _finalization_resolve_training_finish_timing(
-        manifest=manifest,
-        started_at_dt=started_at_dt,
-        elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
-    )
-
-    best_effort_write_run_receipt(
-        tool="rl_training_runtime",
-        kind="trader_rl_training",
-        stage="exception",
-        receipt_id=receipt_id,
-        payload=_build_run_receipt_exception_payload(
-            run_id=run_id,
-            trader_type=trader_type,
-            started_at_utc=started_at_utc,
-            finished_at_utc=finished_at_utc,
-            duration_sec=duration_sec,
-            error=str(exc),
-            manifest_path=manifest_path,
-            progress_path=progress_path,
-        ),
-    )
-    write_progress(
-        _build_training_progress_exception_payload(
-            started_at_utc=started_at_utc,
-            finished_at_utc=finished_at_utc,
-            duration_sec=duration_sec,
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
-            error=str(exc),
-        )
-    )
-    return _build_failed_training_result_payload(
-        error=str(exc),
-        run_id=run_id,
-        trader_type=trader_type,
-        manifest_path=manifest_path,
         history_path=history_path,
+        selection_fact=selection_fact,
+        receipt_id=receipt_id,
+        progress_path=progress_path,
+        write_progress=write_progress,
+        stage1_steps=stage1_steps,
+        stage2_steps=stage2_steps,
+        apply_failed_manifest_state_fn=_finalization_apply_failed_manifest_state,
+        write_manifest_fn=_finalization_write_training_run_manifest,
+        build_failed_history_entry_from_context_fn=_finalization_build_failed_history_entry_from_finalize_context,
+        append_history_fn=_append_history,
+        resolve_training_finish_timing_fn=lambda **kwargs: _finalization_resolve_training_finish_timing(
+            **kwargs,
+            elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
+        ),
+        best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
+        build_run_receipt_exception_payload_fn=_build_run_receipt_exception_payload,
+        build_training_progress_exception_payload_fn=_build_training_progress_exception_payload,
+        build_failed_training_result_payload_fn=_build_failed_training_result_payload,
+        build_failed_training_history_entry_fn=_build_failed_training_history_entry,
+        utc_now_iso_fn=_utc_now_iso,
     )
-
-
-def _copy_policy_state(src_model: BaseAlgorithm, dst_model: BaseAlgorithm) -> None:
-    if not hasattr(src_model, "policy") or not hasattr(dst_model, "policy"):
-        raise RuntimeError("policy_state_copy_not_supported")
-    dst_model.policy.load_state_dict(src_model.policy.state_dict())
 
 
 def _resolve_incumbent_candidate(
@@ -557,96 +534,18 @@ def _resolve_incumbent_candidate(
     required_signature: dict[str, Any],
     compare_cfg: dict[str, Any],
 ) -> tuple[dict[str, Any] | None, str]:
-    return _incumbent_resolve_incumbent_candidate(
+    return _helper_resolve_incumbent_candidate(
         store=store,
         runtime_dir=runtime_dir,
         trader_type=trader_type,
         required_signature=required_signature,
         compare_cfg=compare_cfg,
-        build_incumbent_registry_path_fn=_build_incumbent_registry_path,
-        load_incumbent_registry_fn=_load_incumbent_registry,
         find_best_incumbent_model_fn=find_best_incumbent_model,
-        read_json_dict_fn=read_json_dict,
-        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-    )
-
-
-def _resolve_forced_continue_candidate(
-    *,
-    meta: dict[str, Any],
-    required_signature: dict[str, Any],
-) -> tuple[dict[str, Any] | None, str]:
-    return _incumbent_resolve_forced_continue_candidate(
-        meta=meta,
-        required_signature=required_signature,
-        safe_str_fn=safe_str,
-        read_json_dict_fn=read_json_dict,
-    )
-
-
-def _evaluate_bootstrap_incumbent_decision(
-    *,
-    incumbent_candidate: dict[str, Any] | None,
-    incumbent_source: str,
-    promotion_decision: dict[str, Any],
-    challenger_summary: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    training_mode: str,
-    meta: dict[str, Any],
-) -> dict[str, Any]:
-    return _incumbent_evaluate_bootstrap_incumbent_decision(
-        incumbent_candidate=incumbent_candidate,
-        incumbent_source=incumbent_source,
-        promotion_decision=promotion_decision,
-        challenger_summary=challenger_summary,
-        evidence_gate=evidence_gate,
-        training_mode=training_mode,
-        meta=meta,
-        safe_float_fn=_safe_float,
-    )
-
-
-def _should_replace_bootstrap_incumbent(
-    *,
-    existing_bootstrap_candidate: dict[str, Any] | None,
-    required_signature: dict[str, Any],
-    challenger_compare_score: float,
-) -> bool:
-    return _incumbent_should_replace_bootstrap_incumbent(
-        existing_bootstrap_candidate=existing_bootstrap_candidate,
-        required_signature=required_signature,
-        challenger_compare_score=float(challenger_compare_score),
     )
 
 
 _ACTION_STR_TO_ID = {"hold": 0, "buy": 1, "sell": 2}
 _A_SHARE_BUY_LOT_SIZE = 100
-
-
-def _resolve_shadow_reset_policy(
-    *,
-    history_path: Path,
-    trader_type: str,
-    incumbent_candidate: dict[str, Any] | None,
-    current_fine_symbols: list[str],
-    meta: dict[str, Any],
-) -> dict[str, Any]:
-    return _incumbent_resolve_shadow_reset_policy(
-        history_path=history_path,
-        trader_type=trader_type,
-        incumbent_candidate=incumbent_candidate,
-        current_fine_symbols=current_fine_symbols,
-        meta=meta,
-        safe_int_fn=_safe_int,
-        safe_float_fn=_safe_float,
-        clamp_unit_float_fn=_clamp_unit_float,
-        filter_history_by_trader_fn=_filter_history_by_trader,
-        load_history_entries_fn=_load_history_entries,
-        count_recent_streak_fn=_count_recent_streak,
-        read_json_dict_fn=read_json_dict,
-        load_selection_symbols_from_artifact_fn=_load_selection_symbols_from_artifact,
-        compute_symbol_set_overlap_ratio_fn=_compute_symbol_set_overlap_ratio,
-    )
 
 
 def _build_latest_seat_shadow_observation(
@@ -676,42 +575,33 @@ def _build_latest_seat_shadow_observation(
     fundamental_config: dict[str, Any] | None,
     state_standardization_mode: str,
 ) -> tuple[np.ndarray | None, dict[str, float], list[str]]:
-    peers = [str(x) for x in sorted(symbol_to_df.keys()) if str(x) != str(target_symbol)]
-    active_symbols = [str(target_symbol), *peers[: max(0, int(seat_symbol_count) - 1)]]
-    env = _SeatPortfolioEnv(
-        symbol_to_df=dict(symbol_to_df or {}),
-        window_size=int(window_size),
-        initial_balance=float(initial_balance),
-        trader_id=str(trader_id),
-        seed=0,
-        seat_symbol_count=max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT)),
+    return _helper_build_latest_seat_shadow_observation(
+        symbol_to_df=symbol_to_df,
+        target_symbol=target_symbol,
+        seat_symbol_count=seat_symbol_count,
         action_space_family=action_space_family,
         target_position_buckets=target_position_buckets,
-        risk_params_override=dict(risk_params_override or {}),
-        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_sector_raw_facts=bool(enable_sector_raw_facts),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
-        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id=trader_id,
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
+        enable_fundamental=enable_fundamental,
+        enable_sector_features=enable_sector_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
+        enable_cyq_features=enable_cyq_features,
+        enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+        enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
-        state_standardization_mode=str(state_standardization_mode or "window"),
+        state_standardization_mode=state_standardization_mode,
+        seat_portfolio_env_cls=_SeatPortfolioEnv,
     )
-    env.reset(seed=0, options={"fixed_active_symbols": active_symbols})
-    try:
-        obs, runtime_meta, active_symbols = env.build_latest_observation_sample(
-            target_symbol=str(target_symbol)
-        )
-    except (TypeError, ValueError, AttributeError, KeyError, IndexError):
-        return None, {}, []
-    return obs, dict(runtime_meta), list(active_symbols)
 
 
 def _build_learning_fields_shadow_artifact(
@@ -749,39 +639,40 @@ def _build_learning_fields_shadow_artifact(
     action_space_family: str | None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None,
 ) -> dict[str, Any]:
-    return _eval_diagnostics_build_learning_fields_shadow_artifact(
+    return _helper_build_learning_fields_shadow_artifact(
         model=model,
         symbol_to_df=symbol_to_df,
-        trader_type=str(trader_type),
-        run_id=str(run_id),
+        trader_type=trader_type,
+        run_id=run_id,
         as_of_date=as_of_date,
         manifest_path=manifest_path,
         out_path=out_path,
-        artifact_id=str(artifact_id),
-        initial_balance=float(initial_balance),
-        window_size=int(window_size),
+        artifact_id=artifact_id,
+        initial_balance=initial_balance,
+        window_size=window_size,
         risk_params_override=risk_params_override,
-        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_sector_raw_facts=bool(enable_sector_raw_facts),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
-        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+        disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
+        enable_fundamental=enable_fundamental,
+        enable_sector_features=enable_sector_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
+        enable_cyq_features=enable_cyq_features,
+        enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+        enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
         fundamental_analyzer=fundamental_analyzer,
         fundamental_config=fundamental_config,
-        state_standardization_mode=str(state_standardization_mode),
-        ready_for_learned_fields=bool(ready_for_learned_fields),
-        blocked_reasons=list(blocked_reasons or []),
-        env_family=str(env_family),
-        seat_symbol_count=int(seat_symbol_count),
+        state_standardization_mode=state_standardization_mode,
+        ready_for_learned_fields=ready_for_learned_fields,
+        blocked_reasons=blocked_reasons,
+        env_family=env_family,
+        seat_symbol_count=seat_symbol_count,
         action_space_family=action_space_family,
         seat_target_position_buckets=seat_target_position_buckets,
+        build_learning_fields_shadow_artifact_fn=_eval_diagnostics_build_learning_fields_shadow_artifact,
         normalize_seat_target_position_buckets_fn=_normalize_seat_target_position_buckets,
         build_runtime_observation_contract_fn=_build_runtime_observation_contract,
         normalize_env_family_id_fn=_normalize_env_family_id,
@@ -798,111 +689,6 @@ def _build_learning_fields_shadow_artifact(
         seat_env_family_id=_SEAT_ENV_FAMILY_ID,
         seat_continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
     )
-
-
-class _SeatSymbolRuntimeView:
-    """Seat-native per-symbol view used by _SeatPortfolioEnv."""
-
-    def __init__(
-        self,
-        *,
-        symbol: str,
-        data: pd.DataFrame,
-        window_size: int,
-        enable_fundamental: bool,
-        fundamental_analyzer: Any | None,
-    ) -> None:
-        self.symbol = str(symbol)
-        self.data = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
-        self.window_size = int(window_size)
-        self.enable_fundamental = bool(enable_fundamental)
-        self.fundamental_analyzer = fundamental_analyzer
-        self.fundamental_features = (
-            list(FUNDAMENTAL_FEATURE_NAMES)
-            if self.enable_fundamental and self.fundamental_analyzer is not None
-            else []
-        )
-        self.risk_manager = None
-        self.risk_params: dict[str, Any] = {}
-        self.risk_manager_runtime_state_status = "unknown"
-        self.risk_manager_runtime_state_error = None
-        self._fundamental_cache: dict[str, tuple[np.ndarray, float]] = {}
-
-    def _get_cached_trade_date(self, row_idx: int) -> pd.Timestamp:
-        data = self.data
-        if "date" in getattr(data, "columns", []):
-            try:
-                idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
-                return pd.Timestamp(data.iloc[idx]["date"])
-            except (IndexError, TypeError, ValueError):
-                return pd.Timestamp.min
-        try:
-            idx = max(0, min(int(row_idx), int(len(data.index)) - 1))
-            return pd.Timestamp(data.index[idx])
-        except (IndexError, TypeError, ValueError):
-            return pd.Timestamp.min
-
-    def _get_fundamental_analysis_for_trade_date(
-        self,
-        trade_date: Any | None = None,
-    ) -> dict[str, Any] | None:
-        if not self.enable_fundamental or self.fundamental_analyzer is None:
-            return None
-        try:
-            if trade_date is not None:
-                return self.fundamental_analyzer.comprehensive_analysis(
-                    self.symbol,
-                    pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
-                )
-            return self.fundamental_analyzer.comprehensive_analysis(self.symbol)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
-            return None
-
-    def _get_fundamental_features_for_trade_date(
-        self,
-        trade_date: Any | None = None,
-    ) -> np.ndarray:
-        if not self.enable_fundamental:
-            return np.zeros(len(self.fundamental_features), dtype=float)
-        cache_date = "latest"
-        if trade_date is not None:
-            try:
-                cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
-            except (TypeError, ValueError):
-                cache_date = "latest"
-        cache_key = f"fundamental_{self.symbol}_{cache_date}"
-        now = time.time()
-        cached = self._fundamental_cache.get(cache_key)
-        if cached is not None and now - float(cached[1]) < 300:
-            return np.asarray(cached[0], dtype=float)
-
-        analysis = self._get_fundamental_analysis_for_trade_date(trade_date)
-        if analysis and isinstance(analysis, dict):
-            raw_daily_basic = (
-                analysis.get("raw_daily_basic")
-                if isinstance(analysis.get("raw_daily_basic"), dict)
-                else {}
-            )
-            features = np.asarray(
-                [
-                    float(raw_daily_basic.get("pe") or 0.0),
-                    float(raw_daily_basic.get("pb") or 0.0),
-                    float(raw_daily_basic.get("ps") or 0.0),
-                    float(
-                        analysis.get(
-                            "comprehensive_score",
-                            analysis.get("overall_score", 0.0),
-                        )
-                        or 0.0
-                    ),
-                ],
-                dtype=float,
-            )
-        else:
-            features = np.zeros(len(self.fundamental_features), dtype=float)
-        self._fundamental_cache[cache_key] = (features, now)
-        return features
 
 
 class _SeatPortfolioEnv(gym.Env):
@@ -1226,191 +1012,29 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         symbol_views: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        cfg = dict(self._reward_shaping_config or {})
-        if not bool(cfg.get("enabled")):
-            return {"enabled": False, "reward_adjustment": 0.0, "components": {}}
-        weights = dict(cfg.get("multi_horizon_return_weights") or {})
-        h5_w = float(weights.get("h5") or 0.0)
-        h10_w = float(weights.get("h10") or 0.0)
-        h20_w = float(weights.get("h20") or 0.0)
-        h60_w = float(weights.get("h60") or 0.0)
-        retrace_penalty_coef = float(max(0.0, float(cfg.get("retrace_penalty_coef") or 0.0)))
-        extension_gate = dict(cfg.get("extension_gate") or {})
-        early_peak_decay_guard = dict(cfg.get("early_peak_decay_guard") or {})
-        false_repair_penalty = dict(cfg.get("false_repair_penalty") or {})
-        false_breakout_penalty = dict(cfg.get("false_breakout_penalty") or {})
-        weighted_return_sum = 0.0
-        retrace_penalty_sum = 0.0
-        extension_bonus_sum = 0.0
-        early_peak_decay_penalty_sum = 0.0
-        false_reversal_penalty_sum = 0.0
-        active_count = 0
-        per_symbol: list[dict[str, Any]] = []
-        for view in list(symbol_views or []):
-            shares = float(view.get("shares") or 0.0)
-            current_price = float(view.get("current_price") or 0.0)
-            pnl_ratio = float(view.get("pnl_ratio") or 0.0)
-            symbol = str(view.get("symbol") or "")
-            if shares <= 0.0 or current_price <= 0.0 or not symbol:
-                continue
-            future_5 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=5)
-            future_10 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=10)
-            future_20 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=20)
-            future_60 = self._lookup_future_price(symbol=symbol, current_step=int(current_step), horizon_days=60)
-            ret5 = ((float(future_5) - current_price) / current_price) if future_5 and future_5 > 0.0 else 0.0
-            ret10 = ((float(future_10) - current_price) / current_price) if future_10 and future_10 > 0.0 else 0.0
-            ret20 = ((float(future_20) - current_price) / current_price) if future_20 and future_20 > 0.0 else 0.0
-            ret60 = ((float(future_60) - current_price) / current_price) if future_60 and future_60 > 0.0 else 0.0
-            weighted_return = float(h5_w * ret5 + h10_w * ret10 + h20_w * ret20 + h60_w * ret60)
-            future_candidates = [
-                float(x)
-                for x in (future_5, future_10, future_20, future_60)
-                if isinstance(x, (int, float)) and float(x) > 0.0
-            ]
-            peak_price = max([current_price] + future_candidates) if future_candidates else current_price
-            peak_pnl_ratio = float((peak_price - current_price) / current_price) if current_price > 0.0 else 0.0
-            retrace_from_peak_ratio = 0.0
-            if peak_price > 0.0 and future_candidates:
-                tail_price = future_candidates[-1]
-                retrace_from_peak_ratio = float(max(0.0, (peak_price - float(tail_price)) / peak_price))
-            retrace_penalty = float(max(0.0, pnl_ratio) * retrace_from_peak_ratio * retrace_penalty_coef)
-            extension_bonus = 0.0
-            if (
-                pnl_ratio >= float(extension_gate.get("min_unrealized_pnl_ratio") or 0.0)
-                and float(view.get("take_profit_progress_ratio") or 0.0) >= float(extension_gate.get("min_take_profit_progress_ratio") or 0.0)
-                and retrace_from_peak_ratio <= float(extension_gate.get("max_retrace_from_peak_ratio") or 0.0)
-            ):
-                extension_bonus = float(extension_gate.get("bonus") or 0.0)
-            early_peak_decay_penalty = 0.0
-            if (
-                peak_pnl_ratio >= float(early_peak_decay_guard.get("min_peak_pnl_ratio") or 0.0)
-                and retrace_from_peak_ratio >= float(early_peak_decay_guard.get("min_drawdown_from_peak_ratio") or 0.0)
-                and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
-            ):
-                early_peak_decay_penalty = float(early_peak_decay_guard.get("penalty") or 0.0)
-            false_reversal_penalty = 0.0
-            reversal_cfg = false_repair_penalty if false_repair_penalty else false_breakout_penalty
-            if reversal_cfg:
-                min_peak_pnl_ratio = float(reversal_cfg.get("min_peak_pnl_ratio") or 0.0)
-                min_drawdown_from_peak_ratio = float(
-                    reversal_cfg.get("min_drawdown_from_peak_ratio")
-                    or reversal_cfg.get("min_retrace_from_peak_ratio")
-                    or 0.0
-                )
-                if min_drawdown_from_peak_ratio <= 0.0:
-                    decay_confirm_window = str(reversal_cfg.get("decay_confirm_window") or "").strip().lower()
-                    if decay_confirm_window == "short":
-                        min_drawdown_from_peak_ratio = 0.03
-                if (
-                    peak_pnl_ratio >= min_peak_pnl_ratio
-                    and retrace_from_peak_ratio >= min_drawdown_from_peak_ratio
-                    and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
-                ):
-                    false_reversal_penalty = float(reversal_cfg.get("penalty") or 0.0)
-            weighted_return_sum += float(weighted_return)
-            retrace_penalty_sum += float(retrace_penalty)
-            extension_bonus_sum += float(extension_bonus)
-            early_peak_decay_penalty_sum += float(early_peak_decay_penalty)
-            false_reversal_penalty_sum += float(false_reversal_penalty)
-            active_count += 1
-            per_symbol.append(
-                {
-                    "symbol": symbol,
-                    "ret5": float(ret5),
-                    "ret10": float(ret10),
-                    "ret20": float(ret20),
-                    "ret60": float(ret60),
-                    "weighted_return": float(weighted_return),
-                    "peak_pnl_ratio": float(peak_pnl_ratio),
-                    "retrace_from_peak_ratio": float(retrace_from_peak_ratio),
-                    "retrace_penalty": float(retrace_penalty),
-                    "extension_bonus": float(extension_bonus),
-                    "early_peak_decay_penalty": float(early_peak_decay_penalty),
-                    "false_reversal_penalty": float(false_reversal_penalty),
-                }
-            )
-        divisor = float(max(1, active_count))
-        multi_horizon_return = float(weighted_return_sum / divisor)
-        retrace_penalty_mean = float(retrace_penalty_sum / divisor)
-        extension_bonus_mean = float(extension_bonus_sum / divisor)
-        early_peak_decay_penalty_mean = float(early_peak_decay_penalty_sum / divisor)
-        false_reversal_penalty_mean = float(false_reversal_penalty_sum / divisor)
-        reward_adjustment = float(
-            multi_horizon_return
-            - retrace_penalty_mean
-            + extension_bonus_mean
-            - early_peak_decay_penalty_mean
-            - false_reversal_penalty_mean
+        return _helper_build_reward_candidate_shaping(
+            reward_shaping_config=self._reward_shaping_config,
+            current_step=current_step,
+            symbol_views=symbol_views,
+            lookup_future_price_fn=self._lookup_future_price,
         )
-        return {
-            "enabled": True,
-            "pack_id": str(cfg.get("pack_id") or ""),
-            "active_symbol_count": int(active_count),
-            "reward_adjustment": float(reward_adjustment),
-            "components": {
-                "multi_horizon_return": float(multi_horizon_return),
-                "retrace_penalty": float(retrace_penalty_mean),
-                "extension_bonus": float(extension_bonus_mean),
-                "early_peak_decay_penalty": float(early_peak_decay_penalty_mean),
-                "false_reversal_penalty": float(false_reversal_penalty_mean),
-            },
-            "per_symbol": per_symbol,
-        }
 
     def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
-        env.risk_manager = self._risk_manager
-        latest_risk_params, runtime_diag = self._resolve_runtime_risk_params()
-        env.risk_params = dict(latest_risk_params)
-        env.risk_params.update(self._risk_params_override)
-        required_threshold_keys = ("stop_loss_threshold", "take_profit_threshold")
-        missing_threshold_keys = [
-            str(key)
-            for key in required_threshold_keys
-            if float(env.risk_params.get(str(key)) or 0.0) <= 0.0
-        ]
-        if missing_threshold_keys:
-            prev_error = runtime_diag.get("error")
-            missing_error = f"missing_required_risk_thresholds:{','.join(missing_threshold_keys)}"
-            merged_error = (
-                f"{prev_error};{missing_error}" if prev_error else missing_error
-            )
-            runtime_diag = {
-                "status": "error",
-                "error": str(merged_error),
-            }
-        env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
-        env.risk_manager_runtime_state_error = runtime_diag.get("error")
-        setattr(
-            env,
-            "_seat_runtime_risk_meta",
-            _metadata_build_runtime_risk_metadata_view(
-                risk_params=dict(env.risk_params),
-                runtime_state_status=env.risk_manager_runtime_state_status,
-                runtime_state_error=env.risk_manager_runtime_state_error,
-            ),
+        return _helper_refresh_symbol_env_runtime_state(
+            env=env,
+            risk_manager=self._risk_manager,
+            trader_id=self._trader_id,
+            risk_params_override=self._risk_params_override,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            build_runtime_risk_metadata_view_fn=_metadata_build_runtime_risk_metadata_view,
         )
-        return env
 
     def _resolve_runtime_risk_params(self) -> tuple[dict[str, Any], dict[str, Any]]:
-        getter = getattr(self._risk_manager, "get_trader_risk_params", None)
-        if not callable(getter):
-            return {}, {
-                "status": "error",
-                "error": "missing_get_trader_risk_params",
-            }
-        try:
-            latest_risk_params = getter(self._trader_id)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            return {}, {
-                "status": "error",
-                "error": str(exc),
-            }
-        if not isinstance(latest_risk_params, dict):
-            return {}, {
-                "status": "error",
-                "error": "invalid_risk_params_payload",
-            }
-        return dict(latest_risk_params), {"status": "updated", "error": None}
+        return _helper_resolve_runtime_risk_params(
+            risk_manager=self._risk_manager,
+            trader_id=self._trader_id,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
 
     def _get_symbol_asset_risk_params(self, symbol: str) -> dict[str, Any]:
         raw_asset_specific_risk = getattr(self._risk_manager, "asset_specific_risk", {})
@@ -1427,18 +1051,13 @@ class _SeatPortfolioEnv(gym.Env):
         key: str,
         default: float,
     ) -> float:
-        asset_risk_params = self._get_symbol_asset_risk_params(symbol)
-        raw_config = getattr(self._risk_manager, "config", {})
-        config_map = raw_config if isinstance(raw_config, dict) else {}
-        raw_value = asset_risk_params.get(
-            key,
-            config_map.get(key, env_risk_params.get(key, default)),
+        return _helper_resolve_symbol_risk_threshold(
+            risk_manager=self._risk_manager,
+            symbol=symbol,
+            env_risk_params=env_risk_params,
+            key=key,
+            default=default,
         )
-        try:
-            value = float(raw_value or default)
-        except (TypeError, ValueError, OverflowError):
-            value = float(default)
-        return float(value if value > 0.0 else default)
 
     def _new_sell_execution_summary(self) -> dict[str, Any]:
         return _build_empty_sell_execution_summary()
@@ -1450,9 +1069,11 @@ class _SeatPortfolioEnv(gym.Env):
         return bool(self._action_space_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID)
 
     def _new_bucket_action_summary(self) -> dict[str, Any]:
-        if not self._uses_bucket_action_space():
-            return {}
-        return _build_empty_bucket_action_summary(bucket_count=int(len(self._target_buckets)))
+        return _helper_new_bucket_action_summary(
+            uses_bucket_action_space=self._uses_bucket_action_space(),
+            target_bucket_count=int(len(self._target_buckets)),
+            build_empty_fn=_build_empty_bucket_action_summary,
+        )
 
     def _new_risk_response_summary(self) -> dict[str, Any]:
         return _build_empty_risk_response_summary()
@@ -1461,22 +1082,11 @@ class _SeatPortfolioEnv(gym.Env):
         return _build_empty_cash_reserve_summary()
 
     def _record_cash_reserve_diagnostic(self, controls: dict[str, Any] | None) -> None:
-        raw = controls if isinstance(controls, dict) else {}
-        stats = self._episode_cash_reserve_diagnostics if isinstance(self._episode_cash_reserve_diagnostics, dict) else {}
-        if not stats:
-            stats = self._new_cash_reserve_summary()
-            self._episode_cash_reserve_diagnostics = stats
-        cash_reserve_ratio = float(max(0.0, float(raw.get("cash_reserve_ratio") or 0.0)))
-        reserved_cash_target = float(max(0.0, float(raw.get("reserved_cash_target") or 0.0)))
-        deployable_cash_target_hint = float(max(0.0, float(raw.get("deployable_cash_target_hint") or 0.0)))
-        stop_loss_count = int(raw.get("stop_loss_count") or 0)
-        take_profit_count = int(raw.get("take_profit_count") or 0)
-        stats["step_count"] = int(stats.get("step_count") or 0) + 1
-        if cash_reserve_ratio > 0.0 or stop_loss_count > 0 or take_profit_count > 0:
-            stats["pressured_step_count"] = int(stats.get("pressured_step_count") or 0) + 1
-            stats["cash_reserve_ratio_sum"] = float(stats.get("cash_reserve_ratio_sum") or 0.0) + float(cash_reserve_ratio)
-            stats["reserved_cash_target_sum"] = float(stats.get("reserved_cash_target_sum") or 0.0) + float(reserved_cash_target)
-            stats["deployable_cash_target_hint_sum"] = float(stats.get("deployable_cash_target_hint_sum") or 0.0) + float(deployable_cash_target_hint)
+        self._episode_cash_reserve_diagnostics = _helper_record_cash_reserve_diagnostic(
+            current_stats=self._episode_cash_reserve_diagnostics,
+            controls=controls,
+            new_cash_reserve_summary_fn=self._new_cash_reserve_summary,
+        )
 
     def _record_risk_response_diagnostic(
         self,
@@ -1485,28 +1095,13 @@ class _SeatPortfolioEnv(gym.Env):
         response_quality: str,
         de_risk_ratio: float,
     ) -> None:
-        stats = self._episode_risk_response_diagnostics if isinstance(self._episode_risk_response_diagnostics, dict) else {}
-        if not stats:
-            stats = self._new_risk_response_summary()
-            self._episode_risk_response_diagnostics = stats
-        signal0 = str(signal or "").strip().lower()
-        if signal0 not in {"stop_loss", "take_profit"}:
-            return
-        node = stats.get(signal0) if isinstance(stats.get(signal0), dict) else {}
-        if not node:
-            node = self._new_risk_response_summary().get(signal0) or {}
-        node["seen_count"] = int(node.get("seen_count") or 0) + 1
-        response0 = str(response_quality or "").strip().lower()
-        if response0 == "de_risking":
-            node["de_risking_count"] = int(node.get("de_risking_count") or 0) + 1
-        elif response0 == "adding_risk":
-            node["adding_risk_count"] = int(node.get("adding_risk_count") or 0) + 1
-        else:
-            node["holding_risk_count"] = int(node.get("holding_risk_count") or 0) + 1
-        ratio = float(max(0.0, min(1.0, float(de_risk_ratio or 0.0))))
-        node["de_risk_ratio_sum"] = float(node.get("de_risk_ratio_sum") or 0.0) + float(ratio)
-        node["de_risk_ratio_count"] = int(node.get("de_risk_ratio_count") or 0) + 1
-        stats[signal0] = dict(node)
+        self._episode_risk_response_diagnostics = _helper_record_risk_response_diagnostic(
+            current_stats=self._episode_risk_response_diagnostics,
+            signal=signal,
+            response_quality=response_quality,
+            de_risk_ratio=de_risk_ratio,
+            new_risk_response_summary_fn=self._new_risk_response_summary,
+        )
 
     def _record_risk_response_from_pressure_summary(self, risk_pressure_summary: dict[str, Any]) -> None:
         payload = risk_pressure_summary if isinstance(risk_pressure_summary, dict) else {}
@@ -1539,28 +1134,12 @@ class _SeatPortfolioEnv(gym.Env):
         )
 
     def _record_buy_execution_request(self, *, requested_value: float) -> int:
-        stats = self._episode_buy_diagnostics if isinstance(self._episode_buy_diagnostics, dict) else {}
-        if not stats:
-            stats = self._new_buy_execution_summary()
-            self._episode_buy_diagnostics = stats
-        requested = float(max(0.0, float(requested_value or 0.0)))
-        rows = stats.get("requests") if isinstance(stats.get("requests"), list) else None
-        if rows is None:
-            rows = []
-            stats["requests"] = rows
-        rows.append(
-            {
-                "requested_value": float(requested),
-                "executed_value": 0.0,
-                "first_pass_requested_shares": 0.0,
-                "first_pass_executed_shares": 0.0,
-                "lot_size_adjusted": False,
-                "lot_size_blocked": False,
-                "reallocation_fill_count": 0,
-                "reallocated_value": 0.0,
-            }
+        self._episode_buy_diagnostics, request_index = _helper_record_buy_execution_request(
+            current_stats=self._episode_buy_diagnostics,
+            requested_value=requested_value,
+            new_buy_execution_summary_fn=self._new_buy_execution_summary,
         )
-        return int(len(rows) - 1)
+        return int(request_index)
 
     def _record_buy_execution_first_pass(
         self,
@@ -1570,23 +1149,14 @@ class _SeatPortfolioEnv(gym.Env):
         executed_shares: float,
         executed_value: float,
     ) -> None:
-        stats = self._episode_buy_diagnostics if isinstance(self._episode_buy_diagnostics, dict) else {}
-        rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
-        if not (0 <= int(request_index) < len(rows)):
-            return
-        row = rows[int(request_index)] if isinstance(rows[int(request_index)], dict) else {}
-        requested = float(max(0.0, float(requested_shares or 0.0)))
-        executed_qty = float(max(0.0, float(executed_shares or 0.0)))
-        executed_amt = float(max(0.0, float(executed_value or 0.0)))
-        row["executed_value"] = float(row.get("executed_value") or 0.0) + float(executed_amt)
-        row["first_pass_requested_shares"] = float(requested)
-        row["first_pass_executed_shares"] = float(executed_qty)
-        if requested > 0.0 and executed_qty > 0.0 and abs(executed_qty - requested) > 1e-9:
-            row["lot_size_adjusted"] = True
-        lot = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
-        if requested > 0.0 and executed_qty <= 0.0 and requested < float(lot):
-            row["lot_size_blocked"] = True
-        rows[int(request_index)] = dict(row)
+        self._episode_buy_diagnostics = _helper_record_buy_execution_first_pass(
+            current_stats=self._episode_buy_diagnostics,
+            request_index=request_index,
+            requested_shares=requested_shares,
+            executed_shares=executed_shares,
+            executed_value=executed_value,
+            buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
+        )
 
     def _record_buy_execution_reallocation(
         self,
@@ -1595,20 +1165,12 @@ class _SeatPortfolioEnv(gym.Env):
         executed_shares: float,
         executed_value: float,
     ) -> None:
-        stats = self._episode_buy_diagnostics if isinstance(self._episode_buy_diagnostics, dict) else {}
-        rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
-        if not (0 <= int(request_index) < len(rows)):
-            return
-        row = rows[int(request_index)] if isinstance(rows[int(request_index)], dict) else {}
-        executed_qty = float(max(0.0, float(executed_shares or 0.0)))
-        executed_amt = float(max(0.0, float(executed_value or 0.0)))
-        if executed_qty <= 0.0 or executed_amt <= 0.0:
-            return
-        row["executed_value"] = float(row.get("executed_value") or 0.0) + float(executed_amt)
-        row["reallocation_fill_count"] = int(row.get("reallocation_fill_count") or 0) + 1
-        row["reallocated_value"] = float(row.get("reallocated_value") or 0.0) + float(executed_amt)
-        row["lot_size_blocked"] = False
-        rows[int(request_index)] = dict(row)
+        self._episode_buy_diagnostics = _helper_record_buy_execution_reallocation(
+            current_stats=self._episode_buy_diagnostics,
+            request_index=request_index,
+            executed_shares=executed_shares,
+            executed_value=executed_value,
+        )
 
     def _record_bucket_action_diagnostic(
         self,
@@ -1616,26 +1178,13 @@ class _SeatPortfolioEnv(gym.Env):
         bucket_id: int,
         target_position_ratio: float,
     ) -> None:
-        if not self._uses_bucket_action_space():
-            return
-        stats = self._episode_bucket_diagnostics if isinstance(self._episode_bucket_diagnostics, dict) else {}
-        if not stats:
-            stats = self._new_bucket_action_summary()
-            self._episode_bucket_diagnostics = stats
-        bucket_idx = int(max(0, min(int(bucket_id or 0), int(len(self._target_buckets) - 1))))
-        counts = stats.get("bucket_action_counts") if isinstance(stats.get("bucket_action_counts"), dict) else {}
-        if not counts:
-            counts = {
-                f"bucket_{idx}": 0
-                for idx in range(int(len(self._target_buckets)))
-            }
-            stats["bucket_action_counts"] = counts
-        key = f"bucket_{bucket_idx}"
-        counts[key] = int(counts.get(key, 0) or 0) + 1
-        stats["bucket_action_total"] = int(stats.get("bucket_action_total") or 0) + 1
-        stats["target_bucket_id_sum"] = float(stats.get("target_bucket_id_sum") or 0.0) + float(bucket_idx)
-        stats["target_position_ratio_sum"] = float(stats.get("target_position_ratio_sum") or 0.0) + float(
-            max(0.0, float(target_position_ratio or 0.0))
+        self._episode_bucket_diagnostics = _helper_record_bucket_action_diagnostic(
+            current_stats=self._episode_bucket_diagnostics,
+            uses_bucket_action_space=self._uses_bucket_action_space(),
+            bucket_id=bucket_id,
+            target_position_ratio=target_position_ratio,
+            target_buckets=self._target_buckets,
+            new_bucket_action_summary_fn=self._new_bucket_action_summary,
         )
 
     def _round_down_buy_shares_to_lot_size(self, raw_shares: float) -> float:
@@ -1669,54 +1218,15 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         for_trade: bool,
     ) -> pd.DataFrame:
-        sym = str(symbol)
-        env = self._get_or_create_symbol_env(sym)
-        data = getattr(env, "data", None)
-        if data is None or len(getattr(data, "index", [])) <= 0:
-            return pd.DataFrame()
-        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
-        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
-        bar_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
-        try:
-            open_values = getattr(env, "_seat_cached_open_values", None)
-            high_values = getattr(env, "_seat_cached_high_values", None)
-            low_values = getattr(env, "_seat_cached_low_values", None)
-            close_values = getattr(env, "_seat_cached_close_values", None)
-            volume_values = getattr(env, "_seat_cached_volume_values", None)
-            if (
-                isinstance(open_values, np.ndarray)
-                and isinstance(high_values, np.ndarray)
-                and isinstance(low_values, np.ndarray)
-                and isinstance(close_values, np.ndarray)
-                and isinstance(volume_values, np.ndarray)
-                and int(idx) < int(len(close_values))
-            ):
-                payload = {
-                    "symbol": sym,
-                    "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
-                    "open": float(open_values[int(idx)] or 0.0),
-                    "high": float(high_values[int(idx)] or 0.0),
-                    "low": float(low_values[int(idx)] or 0.0),
-                    "close": float(close_values[int(idx)] or 0.0),
-                    "volume": float(volume_values[int(idx)] or 0.0),
-                }
-                return pd.DataFrame([payload]).set_index("symbol")
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-        try:
-            row = data.iloc[idx]
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            return pd.DataFrame()
-        payload = {
-            "symbol": sym,
-            "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
-            "open": float(row.get("open", 0.0) or 0.0),
-            "high": float(row.get("high", 0.0) or 0.0),
-            "low": float(row.get("low", 0.0) or 0.0),
-            "close": float(row.get("close", 0.0) or 0.0),
-            "volume": float(row.get("volume", 0.0) or 0.0),
-        }
-        return pd.DataFrame([payload]).set_index("symbol")
+        return _helper_build_tradability_market_snapshot(
+            symbol=symbol,
+            current_step=current_step,
+            for_trade=for_trade,
+            window_size=self._window_size,
+            get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
+            get_step_date_fn=self._get_step_date,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
 
     def _check_symbol_tradability(
         self,
@@ -1727,58 +1237,27 @@ class _SeatPortfolioEnv(gym.Env):
         current_date: pd.Timestamp | None,
         for_trade: bool,
     ) -> dict[str, Any]:
-        snapshot = self._build_tradability_market_snapshot(
-            symbol=str(symbol),
-            current_step=int(current_step),
-            for_trade=bool(for_trade),
+        return _helper_check_symbol_tradability(
+            symbol=symbol,
+            side=side,
+            current_step=current_step,
+            current_date=current_date,
+            for_trade=for_trade,
+            build_tradability_market_snapshot_fn=self._build_tradability_market_snapshot,
+            get_tradability_snapshot_bundle_fn=self._get_tradability_snapshot_bundle,
+            check_tradability_from_snapshot_fn=check_tradability_from_snapshot,
         )
-        tradability_bundle = self._get_tradability_snapshot_bundle(current_date=current_date)
-        dt = str(tradability_bundle.get("as_of_date") or "")
-        result = check_tradability_from_snapshot(
-            symbol=str(symbol),
-            as_of_date=str(dt),
-            market_snapshot=snapshot,
-            suspended=tradability_bundle.get("suspended"),
-            stk_limit=tradability_bundle.get("stk_limit"),
-            side=str(side),
-            price_field="close",
-            require_bar_date_match=True,
-        )
-        return {
-            "is_tradable": bool(getattr(result, "is_tradable", True)),
-            "reasons": list(getattr(result, "reasons", []) or []),
-            "details": dict(getattr(result, "details", {}) or {}),
-        }
 
     def _build_sell_execution_summary(self) -> dict[str, Any]:
         return _build_sell_execution_summary_payload(self._episode_sell_diagnostics)
 
     def _record_sell_execution_diagnostic(self, *, signal: str, pnl_ratio: float) -> None:
-        stats = self._episode_sell_diagnostics if isinstance(self._episode_sell_diagnostics, dict) else {}
-        if not stats:
-            stats = self._new_sell_execution_summary()
-            self._episode_sell_diagnostics = stats
-        signal0 = str(signal or "hold").strip().lower()
-        bucket = "rebalance"
-        if signal0 == "stop_loss":
-            bucket = "stop_loss"
-        elif signal0 == "take_profit":
-            bucket = "take_profit"
-        stats["sell_trade_count"] = int(stats.get("sell_trade_count") or 0) + 1
-        if float(pnl_ratio) > 0.0:
-            stats["sell_profit_trade_count"] = int(stats.get("sell_profit_trade_count") or 0) + 1
-        elif float(pnl_ratio) < 0.0:
-            stats["sell_loss_trade_count"] = int(stats.get("sell_loss_trade_count") or 0) + 1
-        else:
-            stats["sell_flat_trade_count"] = int(stats.get("sell_flat_trade_count") or 0) + 1
-        stats["sell_realized_pnl_ratio_sum"] = float(stats.get("sell_realized_pnl_ratio_sum") or 0.0) + float(pnl_ratio)
-        stats["sell_realized_pnl_ratio_count"] = int(stats.get("sell_realized_pnl_ratio_count") or 0) + 1
-        count_key = f"sell_{bucket}_count"
-        sum_key = f"sell_{bucket}_realized_pnl_ratio_sum"
-        ratio_count_key = f"sell_{bucket}_realized_pnl_ratio_count"
-        stats[count_key] = int(stats.get(count_key) or 0) + 1
-        stats[sum_key] = float(stats.get(sum_key) or 0.0) + float(pnl_ratio)
-        stats[ratio_count_key] = int(stats.get(ratio_count_key) or 0) + 1
+        self._episode_sell_diagnostics = _helper_record_sell_execution_diagnostic(
+            current_stats=self._episode_sell_diagnostics,
+            signal=signal,
+            pnl_ratio=pnl_ratio,
+            new_sell_execution_summary_fn=self._new_sell_execution_summary,
+        )
 
     def _build_symbol_env(self, symbol: str) -> Any:
         env = _SeatSymbolRuntimeView(
@@ -1787,6 +1266,9 @@ class _SeatPortfolioEnv(gym.Env):
             window_size=self._window_size,
             enable_fundamental=bool(self._enable_fundamental),
             fundamental_analyzer=self._fundamental_analyzer if self._enable_fundamental else None,
+            fundamental_feature_names=list(FUNDAMENTAL_FEATURE_NAMES),
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            logger=logger,
         )
         env = self._refresh_symbol_env_runtime_state(env)
         return self._prepare_symbol_env_fast_views(env)
@@ -1841,31 +1323,21 @@ class _SeatPortfolioEnv(gym.Env):
         return env
 
     def _clear_runtime_observation_caches(self) -> None:
-        self._market_state_cache.clear()
-        self._step_price_cache.clear()
-        self._step_date_cache.clear()
-        self._step_symbol_views_cache.clear()
+        _helper_clear_runtime_observation_caches(
+            market_state_cache=self._market_state_cache,
+            step_price_cache=self._step_price_cache,
+            step_date_cache=self._step_date_cache,
+            step_symbol_views_cache=self._step_symbol_views_cache,
+        )
 
     def _get_tradability_snapshot_bundle(self, *, current_date: pd.Timestamp | None) -> dict[str, Any]:
-        dt = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
-        if not dt:
-            return {"as_of_date": "", "suspended": None, "stk_limit": None}
-        cached = self._tradability_snapshot_cache.get(dt)
-        if cached is not None:
-            return dict(cached)
-        suspended: set[str] | None = None
-        stk_limit: dict[str, dict[str, float]] | None = None
-        try:
-            suspended = load_suspend_snapshot(dt)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            suspended = None
-        try:
-            stk_limit = load_stk_limit_snapshot(dt)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            stk_limit = None
-        payload = {"as_of_date": str(dt), "suspended": suspended, "stk_limit": stk_limit}
-        self._tradability_snapshot_cache[dt] = dict(payload)
-        return dict(payload)
+        return _helper_get_tradability_snapshot_bundle(
+            current_date=current_date,
+            tradability_snapshot_cache=self._tradability_snapshot_cache,
+            load_suspend_snapshot_fn=load_suspend_snapshot,
+            load_stk_limit_snapshot_fn=load_stk_limit_snapshot,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        )
 
     def _select_active_symbols(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> list[str]:
         options = options if isinstance(options, dict) else {}
@@ -1948,71 +1420,37 @@ class _SeatPortfolioEnv(gym.Env):
         total_portfolio_value: float,
         symbol_view: dict[str, Any] | None = None,
     ) -> np.ndarray:
-        cache_key = (str(symbol), int(max(0, current_step)))
-        market_state = self._market_state_cache.get(cache_key)
-        if market_state is None:
-            try:
-                row_idx = int(max(0, current_step)) + int(self._window_size) - 1
-                fundamental_values = _get_symbol_env_fundamental_values(env, row_idx)
-                market_view = build_symbol_market_observation_view(
-                    data=getattr(env, "data", self._symbol_to_df.get(str(symbol), pd.DataFrame())),
-                    current_step=int(max(0, current_step)),
-                    window_size=int(self._window_size),
-                    fundamental_features=list(getattr(env, "fundamental_features", []) or []),
-                    fundamental_values=fundamental_values,
-                    enable_sector_features=bool(self._enable_sector_features),
-                    enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
-                    enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
-                    enable_cyq_features=bool(self._enable_cyq_features),
-                    enable_market_env_features=bool(self._enable_market_env_features),
-                    enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
-                    enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
-                    enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
-                    enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
-                    enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
-                    state_standardization_mode=str(self._state_standardization_mode),
-                    precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
-                )
-                market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-                raise RuntimeError(f"rl_market_observation_build_failed:{symbol}:{exc}") from exc
-            self._market_state_cache[cache_key] = market_state.copy()
-        view = dict(symbol_view or {})
-        close0 = float(view.get("current_price") or 0.0) if view else self._get_step_price(env=env, current_step=current_step, for_trade=False)
-        shares = float(view.get("shares") or 0.0) if view else float(self._positions.get(str(symbol), 0.0) or 0.0)
-        runtime_risk_meta = (
-            dict(view.get("runtime_risk_meta") or {})
-            if view
-            else _extract_runtime_risk_meta_from_env(env)
-        )
-        max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
-        portfolio_state = self._build_portfolio_observation_features(
+        return _helper_build_symbol_block(
+            symbol=str(symbol),
+            env=env,
+            current_step=int(current_step),
             cash=float(cash),
-            shares_held=float(shares),
-            close0=float(close0),
-            max_position_size=float(max_position_size),
             total_portfolio_value=float(total_portfolio_value),
+            symbol_view=symbol_view,
+            market_state_cache=self._market_state_cache,
+            window_size=int(self._window_size),
+            symbol_to_df=self._symbol_to_df,
+            get_symbol_env_fundamental_values_fn=_get_symbol_env_fundamental_values,
+            build_symbol_market_observation_view_fn=build_symbol_market_observation_view,
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            enable_sector_features=bool(self._enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
+            enable_cyq_features=bool(self._enable_cyq_features),
+            enable_market_env_features=bool(self._enable_market_env_features),
+            enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
+            enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+            enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
+            state_standardization_mode=str(self._state_standardization_mode),
+            extract_runtime_risk_meta_from_env_fn=_extract_runtime_risk_meta_from_env,
+            build_portfolio_observation_features_fn=self._build_portfolio_observation_features,
+            build_slot_position_context_features_from_view_fn=self._build_slot_position_context_features_from_view,
+            build_slot_position_context_features_fn=self._build_slot_position_context_features,
+            positions=self._positions,
+            get_step_price_fn=self._get_step_price,
         )
-        slot_position_context = (
-            self._build_slot_position_context_features_from_view(
-                symbol_view=view,
-                total_portfolio_value=float(total_portfolio_value),
-            )
-            if view
-            else self._build_slot_position_context_features(
-                symbol=str(symbol),
-                current_step=int(current_step),
-                total_portfolio_value=float(total_portfolio_value),
-                for_trade=False,
-            )
-        )
-        return np.concatenate(
-            [
-                market_state,
-                np.asarray(portfolio_state, dtype=np.float32),
-                np.asarray(slot_position_context, dtype=np.float32),
-            ]
-        ).astype(np.float32)
 
     def _build_slot_position_context_features_from_view(
         self,
@@ -2020,33 +1458,10 @@ class _SeatPortfolioEnv(gym.Env):
         symbol_view: dict[str, Any],
         total_portfolio_value: float,
     ) -> np.ndarray:
-        view = dict(symbol_view or {})
-        shares = float(view.get("shares") or 0.0)
-        if shares <= 0.0:
-            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
-        current_price = float(view.get("current_price") or 0.0)
-        if current_price <= 0.0:
-            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
-        sellable_shares = float(view.get("sellable_shares") or 0.0)
-        locked_shares = float(view.get("locked_shares") or 0.0)
-        pv = float(max(0.0, float(total_portfolio_value or 0.0)))
-        sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
-        locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
-        unrealized_pnl_ratio = float(view.get("pnl_ratio") or 0.0)
-        signal = str(view.get("signal") or "hold")
-        stop_loss_progress_ratio = float(view.get("stop_loss_progress_ratio") or 0.0)
-        take_profit_progress_ratio = float(view.get("take_profit_progress_ratio") or 0.0)
-        return np.asarray(
-            [
-                float(max(0.0, min(1.0, sellable_position_ratio))),
-                float(max(0.0, min(1.0, locked_position_ratio))),
-                float(unrealized_pnl_ratio),
-                float(1.0 if str(signal) == "stop_loss" else 0.0),
-                float(1.0 if str(signal) == "take_profit" else 0.0),
-                float(stop_loss_progress_ratio),
-                float(take_profit_progress_ratio),
-            ],
-            dtype=np.float32,
+        return _helper_build_slot_position_context_features_from_view(
+            symbol_view=symbol_view,
+            total_portfolio_value=float(total_portfolio_value),
+            slot_position_context_feature_count=len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
         )
 
     def _build_slot_position_context_features(
@@ -2057,66 +1472,20 @@ class _SeatPortfolioEnv(gym.Env):
         total_portfolio_value: float,
         for_trade: bool,
     ) -> np.ndarray:
-        sym = str(symbol)
-        shares = float(self._positions.get(sym, 0.0) or 0.0)
-        if shares <= 0.0:
-            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
-        env = self._get_or_create_symbol_env(sym)
-        current_price = self._get_step_price(env=env, current_step=int(current_step), for_trade=bool(for_trade))
-        current_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
-        if current_price <= 0.0:
-            return np.zeros(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES), dtype=np.float32)
-        sellable_shares = self._get_sellable_shares(
-            symbol=sym,
-            current_date=pd.Timestamp(current_date) if current_date is not None else None,
-        )
-        locked_shares = float(max(0.0, shares - sellable_shares))
-        pv = float(max(0.0, float(total_portfolio_value or 0.0)))
-        sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
-        locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
-        avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
-        unrealized_pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
-        signal = "hold"
-        stop_loss_progress_ratio = 0.0
-        take_profit_progress_ratio = 0.0
-        if avg_cost > 0.0:
-            signal, _ = self._risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
-            env_risk_params = dict(getattr(env, "risk_params", {}) or {})
-            stop_loss_threshold = self._resolve_symbol_risk_threshold(
-                symbol=str(sym),
-                env_risk_params=env_risk_params,
-                key="stop_loss_threshold",
-                default=0.06,
-            )
-            take_profit_threshold = self._resolve_symbol_risk_threshold(
-                symbol=str(sym),
-                env_risk_params=env_risk_params,
-                key="take_profit_threshold",
-                default=0.15,
-            )
-            if stop_loss_threshold > 0.0:
-                stop_loss_progress_ratio = float(
-                    max(0.0, min(2.0, max(0.0, -float(unrealized_pnl_ratio)) / float(stop_loss_threshold)))
-                )
-            if take_profit_threshold > 0.0:
-                take_profit_progress_ratio = float(
-                    max(0.0, min(2.0, max(0.0, float(unrealized_pnl_ratio)) / float(take_profit_threshold)))
-                )
-        return np.asarray(
-            [
-                float(max(0.0, min(1.0, sellable_position_ratio))),
-                float(max(0.0, min(1.0, locked_position_ratio))),
-                float(unrealized_pnl_ratio),
-                float(1.0 if str(signal) == "stop_loss" else 0.0),
-                float(1.0 if str(signal) == "take_profit" else 0.0),
-                float(stop_loss_progress_ratio),
-                float(take_profit_progress_ratio),
-            ],
-            dtype=np.float32,
+        return _helper_build_slot_position_context_features(
+            symbol=str(symbol),
+            current_step=int(current_step),
+            total_portfolio_value=float(total_portfolio_value),
+            for_trade=bool(for_trade),
+            positions=self._positions,
+            avg_costs=self._avg_costs,
+            get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
+            get_step_price_fn=self._get_step_price,
+            get_step_date_fn=self._get_step_date,
+            get_sellable_shares_fn=self._get_sellable_shares,
+            risk_manager=self._risk_manager,
+            resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
+            slot_position_context_feature_count=len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES),
         )
 
     def _build_live_risk_pressure_summary(
@@ -2125,11 +1494,11 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         for_trade: bool,
     ) -> dict[str, Any]:
-        return self._build_live_risk_pressure_summary_from_symbol_views(
-            self._collect_state_symbol_views(
-                current_step=int(current_step),
-                for_trade=bool(for_trade),
-            )
+        return _helper_build_live_risk_pressure_summary(
+            current_step=int(current_step),
+            for_trade=bool(for_trade),
+            collect_state_symbol_views_fn=self._collect_state_symbol_views,
+            build_live_risk_pressure_summary_from_symbol_views_fn=self._build_live_risk_pressure_summary_from_symbol_views,
         )
 
     def _collect_state_symbol_views(
@@ -2138,89 +1507,24 @@ class _SeatPortfolioEnv(gym.Env):
         current_step: int,
         for_trade: bool,
     ) -> list[dict[str, Any]]:
-        cache_key = (int(current_step), bool(for_trade))
-        cached = self._step_symbol_views_cache.get(cache_key)
-        live_balance = float(self._balance)
-        if cached is not None:
-            cached_balance, cached_views = cached
-            if abs(float(cached_balance) - live_balance) <= 1e-9:
-                return [dict(view) for view in cached_views]
-        total_pv = self._get_total_portfolio_value(current_step=int(current_step), for_trade=bool(for_trade))
-        views: list[dict[str, Any]] = []
-        for sym in self._active_symbols[: int(self._seat_symbol_count)]:
-            env = self._get_or_create_symbol_env(sym)
-            current_price = self._get_step_price(env=env, current_step=int(current_step), for_trade=bool(for_trade))
-            current_date = self._get_step_date(env=env, current_step=int(current_step), for_trade=bool(for_trade))
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
-            runtime_risk_meta = dict(_extract_runtime_risk_meta_from_env(env) or {})
-            current_position_value = float(max(0.0, shares * current_price)) if current_price > 0.0 else 0.0
-            sellable_shares = 0.0
-            locked_shares = 0.0
-            signal = "hold"
-            pnl_ratio = 0.0
-            stop_loss_progress_ratio = 0.0
-            take_profit_progress_ratio = 0.0
-            if shares > 0.0 and current_price > 0.0:
-                sellable_shares = self._get_sellable_shares(
-                    symbol=str(sym),
-                    current_date=pd.Timestamp(current_date) if current_date is not None else None,
-                )
-                locked_shares = float(max(0.0, shares - sellable_shares))
-            if shares > 0.0 and avg_cost > 0.0 and current_price > 0.0:
-                signal, _signal_price = self._risk_manager.check_stop_loss_take_profit(
-                    asset_id=str(sym),
-                    entry_price=float(avg_cost),
-                    current_price=float(current_price),
-                )
-                pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
-                env_risk_params = dict(getattr(env, "risk_params", {}) or {})
-                stop_loss_threshold = self._resolve_symbol_risk_threshold(
-                    symbol=str(sym),
-                    env_risk_params=env_risk_params,
-                    key="stop_loss_threshold",
-                    default=0.06,
-                )
-                take_profit_threshold = self._resolve_symbol_risk_threshold(
-                    symbol=str(sym),
-                    env_risk_params=env_risk_params,
-                    key="take_profit_threshold",
-                    default=0.15,
-                )
-                if stop_loss_threshold > 0.0:
-                    stop_loss_progress_ratio = float(
-                        max(0.0, min(2.0, max(0.0, -float(pnl_ratio)) / float(stop_loss_threshold)))
-                    )
-                if take_profit_threshold > 0.0:
-                    take_profit_progress_ratio = float(
-                        max(0.0, min(2.0, max(0.0, float(pnl_ratio)) / float(take_profit_threshold)))
-                    )
-            views.append(
-                {
-                    "symbol": str(sym),
-                    "env": env,
-                    "current_step": int(current_step),
-                    "for_trade": bool(for_trade),
-                    "total_portfolio_value": float(total_pv),
-                    "current_price": float(current_price),
-                    "current_date": current_date,
-                    "shares": float(shares),
-                    "avg_cost": float(avg_cost),
-                    "current_position_value": float(current_position_value),
-                    "sellable_shares": float(sellable_shares),
-                    "locked_shares": float(locked_shares),
-                    "signal": str(signal),
-                    "pnl_ratio": float(pnl_ratio),
-                    "stop_loss_progress_ratio": float(stop_loss_progress_ratio),
-                    "take_profit_progress_ratio": float(take_profit_progress_ratio),
-                    "runtime_risk_meta": dict(runtime_risk_meta),
-                }
-            )
-        self._step_symbol_views_cache[cache_key] = (
-            float(live_balance),
-            [dict(view) for view in views],
+        return _helper_collect_state_symbol_views(
+            current_step=int(current_step),
+            for_trade=bool(for_trade),
+            step_symbol_views_cache=self._step_symbol_views_cache,
+            live_balance=float(self._balance),
+            seat_symbol_count=int(self._seat_symbol_count),
+            active_symbols=list(self._active_symbols),
+            get_total_portfolio_value_fn=self._get_total_portfolio_value,
+            get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
+            get_step_price_fn=self._get_step_price,
+            get_step_date_fn=self._get_step_date,
+            positions=self._positions,
+            avg_costs=self._avg_costs,
+            extract_runtime_risk_meta_from_env_fn=_extract_runtime_risk_meta_from_env,
+            get_sellable_shares_fn=self._get_sellable_shares,
+            risk_manager=self._risk_manager,
+            resolve_symbol_risk_threshold_fn=self._resolve_symbol_risk_threshold,
         )
-        return views
 
     def _build_live_risk_pressure_summary_from_symbol_views(
         self,
@@ -2233,97 +1537,28 @@ class _SeatPortfolioEnv(gym.Env):
             current_step=int(self._current_step),
             for_trade=False,
         )
-        total_pv = float(symbol_views[0].get("total_portfolio_value") or 0.0) if symbol_views else 0.0
-        blocks: list[np.ndarray] = []
-        for view in symbol_views:
-            sym = str(view.get("symbol") or "")
-            env = view.get("env")
-            blocks.append(
-                self._build_symbol_block(
-                    symbol=sym,
-                    env=env,
-                    current_step=int(self._current_step),
-                    cash=float(self._balance),
-                    total_portfolio_value=float(total_pv),
-                    symbol_view=view,
-                )
-            )
-        zero_block = np.zeros(int(self._per_symbol_obs_dim), dtype=np.float32)
-        while len(blocks) < int(self._seat_symbol_count):
-            blocks.append(zero_block.copy())
-        position_value = float(max(0.0, total_pv - float(self._balance)))
-        cash_ratio = float(self._balance / total_pv) if total_pv > 0.0 else 1.0
-        total_position_ratio = float(position_value / total_pv) if total_pv > 0.0 else 0.0
-        holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
-        tradable_slots = int(sum(1 for view in symbol_views if float(view.get("current_price") or 0.0) > 0.0))
-        seat_sellable_value = 0.0
-        seat_locked_value = 0.0
-        seat_position_values = [
-            float(view.get("current_position_value") or 0.0)
-            for view in symbol_views
-            if float(view.get("current_position_value") or 0.0) > 0.0
-        ]
-        for view in symbol_views:
-            current_price = float(view.get("current_price") or 0.0)
-            if current_price <= 0.0:
-                continue
-            seat_sellable_value += float(max(0.0, float(view.get("sellable_shares") or 0.0) * current_price))
-            seat_locked_value += float(max(0.0, float(view.get("locked_shares") or 0.0) * current_price))
-        seat_sellable_position_ratio = float(seat_sellable_value / total_pv) if total_pv > 0.0 else 0.0
-        seat_locked_position_ratio = float(seat_locked_value / total_pv) if total_pv > 0.0 else 0.0
-        seat_top_position_ratio = float(max(seat_position_values) / total_pv) if total_pv > 0.0 and seat_position_values else 0.0
-        if position_value > 0.0 and seat_position_values:
-            seat_position_concentration_hhi = float(
-                sum((float(v) / float(position_value)) ** 2 for v in seat_position_values if float(v) > 0.0)
-            )
-        else:
-            seat_position_concentration_hhi = 0.0
-        live_risk_pressure_summary = self._build_live_risk_pressure_summary_from_symbol_views(
-            symbol_views
+        return _helper_build_state_vector(
+            symbol_views=symbol_views,
+            current_step=int(self._current_step),
+            cash_balance=float(self._balance),
+            per_symbol_obs_dim=int(self._per_symbol_obs_dim),
+            seat_symbol_count=int(self._seat_symbol_count),
+            build_symbol_block_fn=self._build_symbol_block,
+            build_live_risk_pressure_summary_from_symbol_views_fn=self._build_live_risk_pressure_summary_from_symbol_views,
+            build_buy_side_risk_controls_fn=self._build_buy_side_risk_controls,
         )
-        live_buy_side_risk_controls = self._build_buy_side_risk_controls(
-            risk_pressure_summary=dict(live_risk_pressure_summary),
-            buy_request_count=int(self._seat_symbol_count),
-        )
-        stop_loss_pressure_ratio = float(
-            min(1.0, float(live_risk_pressure_summary.get("stop_loss_count") or 0) / float(max(1, self._seat_symbol_count)))
-        )
-        take_profit_pressure_ratio = float(
-            min(1.0, float(live_risk_pressure_summary.get("take_profit_count") or 0) / float(max(1, self._seat_symbol_count)))
-        )
-        cash_reserve_hint_ratio = float(min(1.0, max(0.0, float(live_buy_side_risk_controls.get("cash_reserve_ratio") or 0.0))))
-        cash_reserve_surplus_ratio = float(max(0.0, min(1.0, cash_ratio - cash_reserve_hint_ratio)))
-        cash_reserve_gap_ratio = float(max(0.0, min(1.0, cash_reserve_hint_ratio - cash_ratio)))
-        seat_summary = np.asarray(
-            [
-                float(max(0.0, min(1.0, cash_ratio))),
-                float(max(0.0, min(1.0, total_position_ratio))),
-                float(max(0.0, min(1.0, float(holding_count) / float(max(1, self._seat_symbol_count))))),
-                float(max(0.0, min(1.0, float(tradable_slots) / float(max(1, self._seat_symbol_count))))),
-                float(max(0.0, min(1.0, seat_sellable_position_ratio))),
-                float(max(0.0, min(1.0, seat_locked_position_ratio))),
-                float(max(0.0, min(1.0, seat_top_position_ratio))),
-                float(max(0.0, min(1.0, seat_position_concentration_hhi))),
-                float(stop_loss_pressure_ratio),
-                float(take_profit_pressure_ratio),
-                float(cash_reserve_hint_ratio),
-                float(cash_reserve_surplus_ratio),
-                float(cash_reserve_gap_ratio),
-            ],
-            dtype=np.float32,
-        )
-        return np.concatenate([*blocks, seat_summary]).astype(np.float32)
 
     def _build_holding_style_summary_from_symbol_views(
         self,
         symbol_views: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        return _build_holding_style_summary_from_symbol_views_payload(
+        return _helper_build_holding_style_summary_from_symbol_views(
             symbol_views=symbol_views,
             preferred_holding_count_min=self._preferred_holding_count_min,
             preferred_holding_count_max=self._preferred_holding_count_max,
             holding_count_penalty_coef=float(self._holding_count_penalty_coef),
             seat_symbol_count=int(self._seat_symbol_count),
+            build_payload_fn=_build_holding_style_summary_from_symbol_views_payload,
         )
 
     def reset(self, seed: int | None = None, options: dict[str, Any] | None = None):
@@ -2332,22 +1567,16 @@ class _SeatPortfolioEnv(gym.Env):
         self._clear_runtime_observation_caches()
         self._active_symbols = self._select_active_symbols(seed=seed, options=options)
         self._last_active_symbols_snapshot = list(self._active_symbols)
-        self._balance = float(self._initial_balance)
-        self._positions = {sym: 0.0 for sym in self._active_symbols}
-        self._avg_costs = {sym: 0.0 for sym in self._active_symbols}
-        self._purchase_dates = {sym: [] for sym in self._active_symbols}
-        self._current_step = 0
-        self._performance_history = []
-        self._episode_holding_periods_days = []
-        self._episode_buy_diagnostics = self._new_buy_execution_summary()
-        self._episode_bucket_diagnostics = self._new_bucket_action_summary()
-        self._episode_sell_diagnostics = self._new_sell_execution_summary()
-        self._episode_risk_response_diagnostics = self._new_risk_response_summary()
-        self._episode_cash_reserve_diagnostics = self._new_cash_reserve_summary()
-        self._last_holding_style_summary = {}
-        self._last_risk_pressure_summary = {}
-        self._last_risk_pressure_reward_adjustment_raw = 0.0
-        self._last_risk_pressure_reward_adjustment = 0.0
+        _helper_reset_runtime_episode_state(
+            env=self,
+            active_symbols=self._active_symbols,
+            initial_balance=float(self._initial_balance),
+            new_buy_execution_summary_fn=self._new_buy_execution_summary,
+            new_bucket_action_summary_fn=self._new_bucket_action_summary,
+            new_sell_execution_summary_fn=self._new_sell_execution_summary,
+            new_risk_response_summary_fn=self._new_risk_response_summary,
+            new_cash_reserve_summary_fn=self._new_cash_reserve_summary,
+        )
         self._episode_max_steps = max(
             1,
             min(
@@ -2372,84 +1601,16 @@ class _SeatPortfolioEnv(gym.Env):
         *,
         slot_action_plans: list[dict[str, Any]],
     ) -> tuple[dict[str, Any], float]:
-        per_symbol: dict[str, Any] = {}
-        stop_loss_count = 0
-        take_profit_count = 0
-        reward_adjustment = 0.0
-        for slot_idx, sym in enumerate(self._active_symbols[: int(self._seat_symbol_count)]):
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
-            if shares <= 0.0 or avg_cost <= 0.0:
-                continue
-            env = self._get_or_create_symbol_env(sym)
-            current_price = self._get_step_price(env=env, current_step=int(self._current_step), for_trade=True)
-            if current_price <= 0.0:
-                continue
-            signal, _signal_price = self._risk_manager.check_stop_loss_take_profit(
-                asset_id=str(sym),
-                entry_price=float(avg_cost),
-                current_price=float(current_price),
-            )
-            pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
-            action_plan = dict(slot_action_plans[slot_idx] or {}) if slot_idx < len(slot_action_plans) else {}
-            slot_kind = str(action_plan.get("slot_action_kind") or "hold")
-            current_position_ratio_raw = action_plan.get("current_position_ratio")
-            current_position_ratio = float(
-                0.0 if current_position_ratio_raw is None else current_position_ratio_raw
-            )
-            target_position_ratio_raw = action_plan.get("target_position_ratio")
-            target_position_ratio = float(
-                current_position_ratio if target_position_ratio_raw is None else target_position_ratio_raw
-            )
-            if current_position_ratio > 0.0:
-                de_risk_ratio = float(
-                    max(
-                        0.0,
-                        min(1.0, (float(current_position_ratio) - float(target_position_ratio)) / float(current_position_ratio)),
-                    )
-                )
-            else:
-                de_risk_ratio = 0.0
-            if slot_kind == "sell":
-                response_quality = "de_risking"
-            elif slot_kind == "hold":
-                response_quality = "holding_risk"
-            else:
-                response_quality = "adding_risk"
-            per_symbol[str(sym)] = {
-                "signal": str(signal),
-                "avg_cost": float(avg_cost),
-                "current_price": float(current_price),
-                "pnl_ratio": float(pnl_ratio),
-                "slot_action_kind": str(slot_kind),
-                "current_position_ratio": float(current_position_ratio),
-                "target_position_ratio": float(target_position_ratio),
-                "de_risk_ratio": float(de_risk_ratio),
-                "response_quality": str(response_quality),
-            }
-            if str(signal) == "stop_loss":
-                stop_loss_count += 1
-                if slot_kind == "sell":
-                    reward_adjustment += float(0.0004 + 0.0011 * de_risk_ratio)
-                elif slot_kind == "hold":
-                    reward_adjustment -= 0.0012
-                else:
-                    reward_adjustment -= 0.0018
-            elif str(signal) == "take_profit":
-                take_profit_count += 1
-                if slot_kind == "sell":
-                    reward_adjustment += float(0.0001 + 0.00035 * de_risk_ratio)
-                elif slot_kind == "hold":
-                    reward_adjustment -= 0.00015
-                else:
-                    reward_adjustment -= 0.00035
-        return (
-            {
-                "stop_loss_count": int(stop_loss_count),
-                "take_profit_count": int(take_profit_count),
-                "per_symbol": dict(per_symbol),
-            },
-            float(reward_adjustment),
+        return _helper_build_risk_pressure_summary(
+            active_symbols=list(self._active_symbols),
+            seat_symbol_count=int(self._seat_symbol_count),
+            positions=self._positions,
+            avg_costs=self._avg_costs,
+            current_step=int(self._current_step),
+            slot_action_plans=slot_action_plans,
+            get_or_create_symbol_env_fn=self._get_or_create_symbol_env,
+            get_step_price_fn=self._get_step_price,
+            risk_manager=self._risk_manager,
         )
 
     def _build_sell_priority_sort_key(
@@ -2459,12 +1620,11 @@ class _SeatPortfolioEnv(gym.Env):
         pnl_ratio: float,
         desired_sell_value: float,
     ) -> tuple[int, float, float]:
-        signal0 = str(signal or "hold")
-        if signal0 == "stop_loss":
-            return (0, float(pnl_ratio), -float(desired_sell_value))
-        if signal0 == "take_profit":
-            return (1, -float(pnl_ratio), -float(desired_sell_value))
-        return (2, -abs(float(pnl_ratio)), -float(desired_sell_value))
+        return _helper_build_sell_priority_sort_key(
+            signal=str(signal),
+            pnl_ratio=float(pnl_ratio),
+            desired_sell_value=float(desired_sell_value),
+        )
 
     def _build_buy_side_risk_controls(
         self,
@@ -2472,29 +1632,11 @@ class _SeatPortfolioEnv(gym.Env):
         risk_pressure_summary: dict[str, Any],
         buy_request_count: int,
     ) -> dict[str, float]:
-        if int(buy_request_count) <= 0:
-            return {
-                "stop_loss_count": float(int((risk_pressure_summary or {}).get("stop_loss_count") or 0)),
-                "take_profit_count": float(int((risk_pressure_summary or {}).get("take_profit_count") or 0)),
-                "cash_reserve_ratio": 0.0,
-                "buy_scale_cap_hint": 1.0,
-            }
-        seat_n = float(max(1, int(self._seat_symbol_count)))
-        stop_loss_count = float(int((risk_pressure_summary or {}).get("stop_loss_count") or 0))
-        take_profit_count = float(int((risk_pressure_summary or {}).get("take_profit_count") or 0))
-        stop_loss_ratio = float(stop_loss_count / seat_n)
-        take_profit_ratio = float(take_profit_count / seat_n)
-        cash_reserve_ratio = float(min(0.75, 0.50 * stop_loss_ratio + 0.20 * take_profit_ratio))
-        if stop_loss_count > 0.0:
-            cash_reserve_ratio = float(max(cash_reserve_ratio, 0.20))
-        elif take_profit_count > 0.0:
-            cash_reserve_ratio = float(max(cash_reserve_ratio, 0.05))
-        return {
-            "stop_loss_count": float(stop_loss_count),
-            "take_profit_count": float(take_profit_count),
-            "cash_reserve_ratio": float(cash_reserve_ratio),
-            "buy_scale_cap_hint": float(max(0.0, 1.0 - cash_reserve_ratio)),
-        }
+        return _helper_build_buy_side_risk_controls(
+            seat_symbol_count=int(self._seat_symbol_count),
+            risk_pressure_summary=dict(risk_pressure_summary),
+            buy_request_count=int(buy_request_count),
+        )
 
     def step(self, action: Any):
         bucket_actions: list[int] = []
@@ -2762,252 +1904,32 @@ class _SeatPortfolioEnv(gym.Env):
             list(sell_requests),
             key=lambda item: tuple(item.get("priority_key") or (9, 0.0, 0.0)),
         )
-        for sell_rank, req in enumerate(sell_requests_sorted):
-            sym = str(req.get("symbol") or "")
-            current_price = float(req.get("current_price") or 0.0)
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            sellable_shares = float(req.get("sellable_shares") or 0.0)
-            current_date = req.get("current_date")
-            trade_value = float(
-                min(float(req.get("trade_value") or 0.0), float(shares * current_price), float(sellable_shares * current_price))
-            )
-            if current_price <= 0.0 or shares <= 0.0 or trade_value <= 0.0 or sellable_shares <= 0.0:
-                continue
-            requested_shares_to_sell = float(min(shares, sellable_shares, trade_value / current_price))
-            shares_to_sell = self._consume_sellable_lots(
-                symbol=str(sym),
-                shares_to_sell=float(requested_shares_to_sell),
-                current_date=pd.Timestamp(current_date) if current_date is not None else None,
-            )
-            if shares_to_sell <= 0.0:
-                continue
-            trade_value = float(shares_to_sell * current_price)
-            self._balance += trade_value
-            turnover_value += abs(trade_value)
-            self._positions[sym] = float(max(0.0, shares - shares_to_sell))
-            if float(self._positions.get(sym, 0.0) or 0.0) <= 1e-12:
-                self._positions[sym] = 0.0
-                self._avg_costs[sym] = 0.0
-                self._purchase_dates[sym] = []
-            self._record_trade(
-                trades=trades,
-                side="sell",
-                symbol=sym,
-                executed=True,
-                shares=float(shares_to_sell),
-                price=float(current_price),
-                value=float(trade_value),
-                slot_index=int(req.get("slot_index") or 0),
-                target_bucket_id=req.get("target_bucket_id"),
-                target_position_ratio=float(req.get("target_position_ratio") or 0.0),
-                sellable_shares=float(sellable_shares),
-                sell_priority_signal=str(req.get("signal") or "hold"),
-                sell_priority_rank=int(sell_rank),
-                sell_priority_key=list(req.get("priority_key") or []),
-                realized_pnl_ratio=float(req.get("pnl_ratio") or 0.0),
-            )
-            self._record_sell_execution_diagnostic(
-                signal=str(req.get("signal") or "hold"),
-                pnl_ratio=float(req.get("pnl_ratio") or 0.0),
-            )
-
-        total_requested_buy_value = float(
-            sum(float(item.get("requested_value") or 0.0) for item in buy_requests)
+        turnover_value = _helper_execute_sell_requests(
+            env=self,
+            sell_requests_sorted=sell_requests_sorted,
+            trades=trades,
+            turnover_value=float(turnover_value),
         )
-        base_allocation_scale = (
-            float(min(1.0, float(self._balance) / total_requested_buy_value))
-            if total_requested_buy_value > 0.0
-            else 0.0
-        )
-        pre_buy_risk_pressure_summary, _pre_buy_reward_adjustment = self._build_risk_pressure_summary(
-            slot_action_plans=list(slot_action_plans),
-        )
-        buy_side_risk_controls = self._build_buy_side_risk_controls(
-            risk_pressure_summary=dict(pre_buy_risk_pressure_summary),
-            buy_request_count=int(len(buy_requests)),
-        )
-        self._record_cash_reserve_diagnostic(buy_side_risk_controls if isinstance(buy_side_risk_controls, dict) else {})
-        risk_cash_reserve_ratio = float(buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)
-        risk_buy_scale_cap_hint = float(buy_side_risk_controls.get("buy_scale_cap_hint") or 1.0)
-        allocation_scale = float(base_allocation_scale)
-        pre_buy_balance = float(self._balance)
-        reserved_cash_target = float(pre_buy_balance * risk_cash_reserve_ratio)
-        for req in buy_requests:
-            sym = str(req.get("symbol") or "")
-            current_price = float(req.get("current_price") or 0.0)
-            requested_value = float(req.get("requested_value") or 0.0)
-            buy_diag_index = int(req.get("buy_diag_index") or 0)
-            value_to_buy = float(min(self._balance, requested_value * allocation_scale))
-            requested_shares = float(value_to_buy / current_price) if current_price > 0.0 else 0.0
-            shares_to_buy = self._round_down_buy_shares_to_lot_size(requested_shares)
-            executed_buy_value = float(shares_to_buy * current_price) if shares_to_buy > 0.0 and current_price > 0.0 else 0.0
-            if current_price <= 0.0 or value_to_buy <= 0.0:
-                self._record_buy_execution_first_pass(
-                    request_index=int(buy_diag_index),
-                    requested_shares=float(requested_shares),
-                    executed_shares=0.0,
-                    executed_value=0.0,
-                )
-                invalid_count += 1
-                self._record_trade(
-                    trades=trades,
-                    side="buy",
-                    symbol=sym,
-                    executed=False,
-                    reason="no_cash" if value_to_buy <= 0.0 else "invalid_price",
-                    slot_index=int(req.get("slot_index") or 0),
-                    target_bucket_id=req.get("target_bucket_id"),
-                    target_position_ratio=float(req.get("target_position_ratio") or 0.0),
-                    requested_buy_value=float(requested_value),
-                    base_allocation_scale=float(base_allocation_scale),
-                    allocation_scale=float(allocation_scale),
-                    risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
-                )
-                continue
-            if shares_to_buy <= 0.0 or executed_buy_value <= 0.0:
-                self._record_buy_execution_first_pass(
-                    request_index=int(buy_diag_index),
-                    requested_shares=float(requested_shares),
-                    executed_shares=0.0,
-                    executed_value=0.0,
-                )
-                invalid_count += 1
-                self._record_trade(
-                    trades=trades,
-                    side="buy",
-                    symbol=sym,
-                    executed=False,
-                    reason="lot_size_blocked",
-                    slot_index=int(req.get("slot_index") or 0),
-                    target_bucket_id=req.get("target_bucket_id"),
-                    target_position_ratio=float(req.get("target_position_ratio") or 0.0),
-                    requested_buy_value=float(requested_value),
-                    requested_buy_shares=float(requested_shares),
-                    buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
-                    base_allocation_scale=float(base_allocation_scale),
-                    allocation_scale=float(allocation_scale),
-                    risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
-                )
-                continue
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            self._balance -= float(executed_buy_value)
-            old_position_value = float(shares * float(self._avg_costs.get(sym, 0.0) or 0.0))
-            self._positions[sym] = float(shares + shares_to_buy)
-            total_shares = float(self._positions[sym] or 0.0)
-            if total_shares > 0.0:
-                self._avg_costs[sym] = float((old_position_value + float(executed_buy_value)) / total_shares)
-            current_date = req.get("current_date")
-            if current_date is not None:
-                self._purchase_dates.setdefault(sym, []).append((pd.Timestamp(current_date), float(shares_to_buy)))
-            turnover_value += abs(float(executed_buy_value))
-            self._record_buy_execution_first_pass(
-                request_index=int(buy_diag_index),
-                requested_shares=float(requested_shares),
-                executed_shares=float(shares_to_buy),
-                executed_value=float(executed_buy_value),
-            )
-            self._record_trade(
-                trades=trades,
-                side="buy",
-                symbol=sym,
-                executed=True,
-                shares=float(shares_to_buy),
-                price=float(current_price),
-                value=float(executed_buy_value),
-                slot_index=int(req.get("slot_index") or 0),
-                target_bucket_id=req.get("target_bucket_id"),
-                target_position_ratio=float(req.get("target_position_ratio") or 0.0),
-                requested_buy_value=float(requested_value),
-                requested_buy_shares=float(requested_shares),
-                buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
-                base_allocation_scale=float(base_allocation_scale),
-                allocation_scale=float(allocation_scale),
-                risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
-            )
 
         lot_size = int(max(1, int(_A_SHARE_BUY_LOT_SIZE)))
-        buy_reallocation_rank = 0
-        while self._balance > 0.0 and buy_requests:
-            candidates: list[dict[str, Any]] = []
-            for req in buy_requests:
-                current_price = float(req.get("current_price") or 0.0)
-                requested_value = float(req.get("requested_value") or 0.0)
-                buy_diag_index = int(req.get("buy_diag_index") or 0)
-                if current_price <= 0.0:
-                    continue
-                lot_value = float(current_price * float(lot_size))
-                if lot_value <= 0.0 or lot_value > float(self._balance) + 1e-9:
-                    continue
-                stats = self._episode_buy_diagnostics if isinstance(self._episode_buy_diagnostics, dict) else {}
-                rows = stats.get("requests") if isinstance(stats.get("requests"), list) else []
-                row = rows[buy_diag_index] if 0 <= buy_diag_index < len(rows) and isinstance(rows[buy_diag_index], dict) else {}
-                executed_value = float(row.get("executed_value") or 0.0) if isinstance(row, dict) else 0.0
-                remaining_value = float(max(0.0, requested_value - executed_value))
-                if remaining_value + 1e-9 < lot_value:
-                    continue
-                candidates.append(
-                    {
-                        "request": req,
-                        "lot_value": float(lot_value),
-                        "remaining_value": float(remaining_value),
-                        "buy_diag_index": int(buy_diag_index),
-                    }
-                )
-            if not candidates:
-                break
-            chosen = sorted(
-                candidates,
-                key=lambda item: (
-                    -float(item.get("remaining_value") or 0.0),
-                    -float(item.get("lot_value") or 0.0),
-                    int((item.get("request") or {}).get("slot_index") or 0),
-                    str((item.get("request") or {}).get("symbol") or ""),
-                ),
-            )[0]
-            req = chosen.get("request") if isinstance(chosen.get("request"), dict) else {}
-            sym = str(req.get("symbol") or "")
-            current_price = float(req.get("current_price") or 0.0)
-            lot_value = float(chosen.get("lot_value") or 0.0)
-            if not sym or current_price <= 0.0 or lot_value <= 0.0 or lot_value > float(self._balance) + 1e-9:
-                break
-            shares = float(self._positions.get(sym, 0.0) or 0.0)
-            shares_to_buy = float(lot_size)
-            self._balance -= float(lot_value)
-            old_position_value = float(shares * float(self._avg_costs.get(sym, 0.0) or 0.0))
-            self._positions[sym] = float(shares + shares_to_buy)
-            total_shares = float(self._positions[sym] or 0.0)
-            if total_shares > 0.0:
-                self._avg_costs[sym] = float((old_position_value + float(lot_value)) / total_shares)
-            current_date = req.get("current_date")
-            if current_date is not None:
-                self._purchase_dates.setdefault(sym, []).append((pd.Timestamp(current_date), float(shares_to_buy)))
-            turnover_value += abs(float(lot_value))
-            self._record_buy_execution_reallocation(
-                request_index=int(chosen.get("buy_diag_index") or 0),
-                executed_shares=float(shares_to_buy),
-                executed_value=float(lot_value),
-            )
-            self._record_trade(
-                trades=trades,
-                side="buy",
-                symbol=sym,
-                executed=True,
-                shares=float(shares_to_buy),
-                price=float(current_price),
-                value=float(lot_value),
-                slot_index=int(req.get("slot_index") or 0),
-                target_bucket_id=req.get("target_bucket_id"),
-                target_position_ratio=float(req.get("target_position_ratio") or 0.0),
-                requested_buy_value=float(req.get("requested_value") or 0.0),
-                requested_buy_shares=float(float(req.get("requested_value") or 0.0) / float(current_price)),
-                buy_lot_size=int(lot_size),
-                base_allocation_scale=float(base_allocation_scale),
-                allocation_scale=float(allocation_scale),
-                risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
-                buy_reallocation_fill=True,
-                buy_reallocation_rank=int(buy_reallocation_rank),
-            )
-            buy_reallocation_rank += 1
+        buy_execution_result = _helper_execute_buy_requests(
+            env=self,
+            buy_requests=buy_requests,
+            slot_action_plans=slot_action_plans,
+            trades=trades,
+            invalid_count=int(invalid_count),
+            turnover_value=float(turnover_value),
+            lot_size=int(lot_size),
+        )
+        invalid_count = int(buy_execution_result.get("invalid_count") or 0)
+        turnover_value = float(buy_execution_result.get("turnover_value") or 0.0)
+        allocation_scale = float(buy_execution_result.get("allocation_scale") or 0.0)
+        base_allocation_scale = float(buy_execution_result.get("base_allocation_scale") or 0.0)
+        risk_cash_reserve_ratio = float(buy_execution_result.get("risk_cash_reserve_ratio") or 0.0)
+        risk_buy_scale_cap_hint = float(buy_execution_result.get("risk_buy_scale_cap_hint") or 1.0)
+        reserved_cash_target = float(buy_execution_result.get("reserved_cash_target") or 0.0)
+        pre_buy_balance = float(buy_execution_result.get("pre_buy_balance") or 0.0)
+        buy_side_risk_controls = dict(buy_execution_result.get("buy_side_risk_controls") or {})
 
         portfolio_value = self._get_total_portfolio_value(current_step=int(self._current_step), for_trade=True)
         self._performance_history.append(float(portfolio_value))
@@ -3069,77 +1991,35 @@ class _SeatPortfolioEnv(gym.Env):
                 self._avg_costs[sym] = 0.0
                 self._purchase_dates[sym] = []
 
-        info: dict[str, Any] = {
-            "symbols": list(self._active_symbols),
-            "trades": list(trades),
-            "trade_count": int(len(trades)),
-            "invalid_action_count": int(invalid_count),
-            "turnover_value": float(turnover_value),
-            "estimated_fee_value": float(estimated_fee_value),
-            "estimated_fee_ratio": float(estimated_fee_ratio),
-            "fee_reward_model": str(fee_reward_model),
-            "env_family": _SEAT_ENV_FAMILY_ID,
-            "action_space_family": str(self._action_space_family),
-            "slot_action_kinds": [
-                str((item or {}).get("slot_action_kind") or "hold")
-                for item in slot_action_plans[: int(self._seat_symbol_count)]
-            ],
-            "slot_target_bucket_ids": (
-                [
-                    int((item or {}).get("target_bucket_id"))
-                    for item in slot_action_plans[: int(self._seat_symbol_count)]
-                    if (item or {}).get("target_bucket_id") is not None
-                ]
-                if self._uses_bucket_action_space()
-                else []
-            ),
-            "slot_target_position_ratios": [
-                float((item or {}).get("target_position_ratio") or 0.0)
-                for item in slot_action_plans[: int(self._seat_symbol_count)]
-            ],
-            "slot_target_position_ratio_raws": [
-                float((item or {}).get("target_position_ratio_raw") or 0.0)
-                for item in slot_action_plans[: int(self._seat_symbol_count)]
-            ],
-            "slot_current_position_ratios": [
-                float((item or {}).get("current_position_ratio") or 0.0)
-                for item in slot_action_plans[: int(self._seat_symbol_count)]
-            ],
-            "buy_allocation_scale": float(allocation_scale),
-            "buy_base_allocation_scale": float(base_allocation_scale),
-            "buy_request_count": int(len(buy_requests)),
-            "buy_execution_summary": dict(self._build_buy_execution_summary()),
-            "buy_side_risk_controls": {
-                "cash_reserve_ratio": float(risk_cash_reserve_ratio),
-                "buy_scale_cap_hint": float(risk_buy_scale_cap_hint),
-                "reserved_cash_target": float(reserved_cash_target),
-                "deployable_cash_target_hint": float(max(0.0, pre_buy_balance - reserved_cash_target)),
-                "stop_loss_count": int(buy_side_risk_controls.get("stop_loss_count") or 0.0),
-                "take_profit_count": int(buy_side_risk_controls.get("take_profit_count") or 0.0),
-                "mode": "diagnostic_only",
-            },
-            "sell_priority_summary": {
-                "sell_request_count": int(len(sell_requests_sorted)),
-                "ordered_symbols": [str(item.get("symbol") or "") for item in sell_requests_sorted],
-                "ordered_signals": [str(item.get("signal") or "hold") for item in sell_requests_sorted],
-            },
-            "sell_execution_summary": dict(self._build_sell_execution_summary()),
-            "risk_pressure_summary": dict(risk_pressure_summary),
-            "risk_response_summary": dict(self._build_risk_response_summary()),
-            "risk_manager_runtime_state": dict(self._build_runtime_risk_manager_state_summary()),
-            "risk_pressure_reward_scale": float(self._risk_pressure_reward_scale),
-            "risk_pressure_reward_adjustment_raw": float(risk_pressure_reward_adjustment_raw),
-            "risk_pressure_reward_adjustment": float(risk_pressure_reward_adjustment),
-            "reward_candidate_shaping": dict(reward_candidate_shaping),
-            "reward_candidate_reward_adjustment": float(reward_candidate_adjustment),
-            "holding_style_summary": dict(holding_style_summary),
-            "holding_count_penalty": float(holding_count_penalty),
-        }
-        bucket_action_summary = self._build_bucket_action_summary()
-        if isinstance(bucket_action_summary, dict) and bucket_action_summary:
-            info["bucket_action_summary"] = dict(bucket_action_summary)
-        if done:
-            info["episode_metrics"] = dict(episode_metrics_payload)
+        info = _helper_build_step_info_payload(
+            env=self,
+            env_family=_SEAT_ENV_FAMILY_ID,
+            trades=trades,
+            invalid_count=int(invalid_count),
+            turnover_value=float(turnover_value),
+            estimated_fee_value=float(estimated_fee_value),
+            estimated_fee_ratio=float(estimated_fee_ratio),
+            fee_reward_model=str(fee_reward_model),
+            slot_action_plans=slot_action_plans,
+            allocation_scale=float(allocation_scale),
+            base_allocation_scale=float(base_allocation_scale),
+            buy_requests=buy_requests,
+            risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
+            risk_buy_scale_cap_hint=float(risk_buy_scale_cap_hint),
+            reserved_cash_target=float(reserved_cash_target),
+            pre_buy_balance=float(pre_buy_balance),
+            buy_side_risk_controls=buy_side_risk_controls,
+            sell_requests_sorted=sell_requests_sorted,
+            risk_pressure_summary=dict(risk_pressure_summary),
+            risk_pressure_reward_adjustment_raw=float(risk_pressure_reward_adjustment_raw),
+            risk_pressure_reward_adjustment=float(risk_pressure_reward_adjustment),
+            reward_candidate_shaping=dict(reward_candidate_shaping),
+            reward_candidate_adjustment=float(reward_candidate_adjustment),
+            holding_style_summary=dict(holding_style_summary),
+            holding_count_penalty=float(holding_count_penalty),
+            done=bool(done),
+            episode_metrics_payload=episode_metrics_payload,
+        )
         return self._build_state(), float(reward), bool(done), False, info
 
     def get_performance_metrics(self) -> dict[str, float]:
@@ -3775,100 +2655,51 @@ def run_scheduled_trader_rl_training_job(
         git_commit = None
     run_total_started = time.perf_counter()
 
-    # Runtime-only progress (facts-only; not SSOT): avoid "长跑看不到进度/误判卡住"。
-    progress_dir = runtime_dir / "tmp" / "rl_training_progress"
-    progress_dir.mkdir(parents=True, exist_ok=True)
-    progress_path = progress_dir / f"{run_id}.json"
-
-    runtime_timing: dict[str, Any] = {
-        "schema_version": 1,
-        "started_at_utc": started_at,
-        "segments": {},
-        "vector_env": {
-            "env_build_sec": 0.0,
-            "learn_wall_time_sec": 0.0,
-            "steps_per_sec": None,
-            "eval_wall_time_sec": 0.0,
-            "baseline_compare_run_id": str(meta.get("compare_baseline_run_id") or ""),
-            "stage_breakdown": {},
-        },
-    }
-    meta["runtime_timing"] = runtime_timing
-
-    progress_helpers = _build_training_runtime_progress_helpers(
+    run_context = _helper_initialize_training_run_context(
         meta=meta,
-        runtime_timing=runtime_timing,
-        progress_path=progress_path,
-        manifest_path=run_dir / "manifest.json",
+        runtime_dir=runtime_dir,
+        run_dir=run_dir,
         run_id=run_id,
         trader_type=tt,
         as_of_date=as_of_date,
         window_days=int(window),
         env_family=str(env_family),
         action_space_family=str(action_space_family),
+        started_at=started_at,
+        seed=int(seed),
+        device=device,
+        disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
+        stage1_steps=int(stage1_steps),
+        stage2_steps=int(stage2_steps),
+        eval_episodes=int(eval_episodes),
+        enable_fundamental_requested=bool(enable_fundamental_requested),
+        enable_fundamental_effective=bool(enable_fundamental),
+        enable_market_env_features_requested=bool(enable_market_env_features_requested),
+        enable_market_env_features_effective=bool(enable_market_env_features),
+        enable_market_env_probe_features_requested=bool(enable_market_env_probe_features_requested),
+        enable_market_env_probe_features_effective=bool(enable_market_env_probe_features),
+        enable_market_env_raw_facts_requested=bool(enable_market_env_raw_facts_requested),
+        enable_market_env_raw_facts_effective=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth_requested=bool(enable_market_env_raw_breadth_requested),
+        enable_market_env_raw_breadth_effective=bool(enable_market_env_raw_breadth),
+        vector_env_config=dict(vector_env_config),
+        build_training_runtime_progress_helpers_fn=_build_training_runtime_progress_helpers,
+        best_effort_write_run_receipt_fn=best_effort_write_run_receipt,
+        build_run_receipt_start_payload_fn=_build_run_receipt_start_payload,
+        build_initial_progress_payload_fn=_build_initial_progress_payload,
     )
-    _best_effort_write_progress = progress_helpers["write_progress"]
-    _record_timing = progress_helpers["record_timing"]
-    _set_timing_segment = progress_helpers["set_timing_segment"]
-    _append_vector_env_note = progress_helpers["append_vector_env_note"]
-    _record_vector_env_stage = progress_helpers["record_vector_env_stage"]
+    receipt_id = str(run_context["receipt_id"])
+    progress_path = run_context["progress_path"]
+    runtime_timing = run_context["runtime_timing"]
+    _best_effort_write_progress = run_context["write_progress"]
+    _record_timing = run_context["record_timing"]
+    _set_timing_segment = run_context["set_timing_segment"]
+    _append_vector_env_note = run_context["append_vector_env_note"]
+    _record_vector_env_stage = run_context["record_vector_env_stage"]
 
-    receipt_id = uuid.uuid4().hex[:12]
-    best_effort_write_run_receipt(
-        tool="rl_training_runtime",
-        kind="trader_rl_training",
-        stage="start",
-        receipt_id=receipt_id,
-        payload=_build_run_receipt_start_payload(
-            run_id=run_id,
-            trader_type=tt,
-            as_of_date=as_of_date,
-            window_days=int(window),
-            seed=int(seed),
-            device=device,
-            metadata=meta,
-            disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
-            eval_episodes=int(eval_episodes),
-            enable_fundamental_requested=bool(enable_fundamental_requested),
-            enable_fundamental_effective=bool(enable_fundamental),
-            enable_market_env_features_requested=bool(enable_market_env_features_requested),
-            enable_market_env_features_effective=bool(enable_market_env_features),
-            enable_market_env_probe_features_requested=bool(enable_market_env_probe_features_requested),
-            enable_market_env_probe_features_effective=bool(enable_market_env_probe_features),
-            enable_market_env_raw_facts_requested=bool(enable_market_env_raw_facts_requested),
-            enable_market_env_raw_facts_effective=bool(enable_market_env_raw_facts),
-            enable_market_env_raw_breadth_requested=bool(enable_market_env_raw_breadth_requested),
-            enable_market_env_raw_breadth_effective=bool(enable_market_env_raw_breadth),
-            vector_env_config=dict(vector_env_config),
-            progress_path=progress_path,
-            manifest_path=run_dir / "manifest.json",
-        ),
+    strategy_snapshot = _helper_collect_strategy_snapshot(
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
     )
-    _best_effort_write_progress(
-        _build_initial_progress_payload(
-            started_at_utc=started_at,
-            progress_path=progress_path,
-            manifest_path=run_dir / "manifest.json",
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
-            eval_episodes=int(eval_episodes),
-        )
-    )
-
-    strategy_snapshot: dict[str, Any] = {"active": [], "pending": []}
-    try:
-        from strategies.strategy_registry import StrategyStatus, get_registry
-
-        reg = get_registry()
-        active = reg.list_strategies(status=StrategyStatus.ACTIVE)
-        pending = reg.list_strategies(status=StrategyStatus.PENDING)
-        strategy_snapshot["active"] = [s.strategy_id for s in active]
-        strategy_snapshot["pending"] = [s.strategy_id for s in pending]
-        strategy_snapshot["registry_path"] = getattr(reg, "registry_path", None)
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:  # pragma: no cover
-        strategy_snapshot["error"] = str(exc)
 
     selection_pools = _resolve_training_selection_pools(
         meta=meta,
@@ -3885,87 +2716,41 @@ def run_scheduled_trader_rl_training_job(
     candidate_symbols_full = list(selection_pools["candidate_symbols_full"])
     pool_filters = dict(selection_pools["pool_filters"])
     meta["selection_pool_filters"] = dict(pool_filters)
-    selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
-    selection_artifact_hint = str(meta.get("selection_artifact_path") or "").strip()
-    selection_mode = "sampled"
-    selection_reuse_effective_path: Path | None = None
-    selection_requested_holdout_symbols: list[str] = []
-    selection_requested_broad_train_symbols: list[str] = []
-    selection_requested_fine_symbols: list[str] = []
-    fine_selection_policy = _metadata_resolve_fine_selection_policy(
+    selection_total_started = time.perf_counter()
+    selection_runtime = _helper_resolve_selection_and_broad_load(
         trader_type=tt,
         meta=meta,
-        max_loaded=int(max_fine),
-    )
-    meta["fine_selection_policy"] = dict(fine_selection_policy)
-    _load_symbol_window_with_session_cache = _build_session_ohlcv_window_loader(
-        meta=meta,
+        runtime_dir=runtime_dir,
+        stock_pool_symbols=stock_pool_symbols,
+        universe_symbols=universe_symbols,
+        max_broad=int(max_broad),
+        max_fine=int(max_fine),
+        seed=int(seed),
+        min_rows_required=int(min_rows_required),
         data_root=data_root,
         window_days=int(window),
         as_of_date=as_of_date,
-        min_rows_required=int(min_rows_required),
+        pool_filters=pool_filters,
+        resolve_fine_selection_policy_fn=_metadata_resolve_fine_selection_policy,
+        build_session_ohlcv_window_loader_fn=_build_session_ohlcv_window_loader,
+        resolve_selection_artifact_path_fn=_resolve_selection_artifact_path,
+        read_json_dict_fn=read_json_dict,
+        restrict_symbols_to_formal_universe_fn=_restrict_symbols_to_formal_universe,
+        load_fixed_symbols_with_data_fn=_load_fixed_symbols_with_data,
+        pick_symbols_with_data_fn=_pick_symbols_with_data,
     )
-
-    selection_total_started = time.perf_counter()
-    selection_artifact_obj: dict[str, Any] | None = None
-    selection_reuse_effective_path = _resolve_selection_artifact_path(
-        selection_artifact_hint=selection_artifact_hint,
-        selection_reuse_run_id=selection_reuse_run_id,
-        runtime_dir=runtime_dir,
-    )
-    if selection_reuse_effective_path is not None:
-        selection_artifact_obj = read_json_dict(selection_reuse_effective_path)
-        if not isinstance(selection_artifact_obj, dict):
-            raise RuntimeError("selection_artifact_invalid")
-        art_tt = str(selection_artifact_obj.get("trader_type") or "").strip().lower()
-        if art_tt and art_tt != str(tt):
-            raise RuntimeError("selection_artifact_trader_type_mismatch")
-        selection_mode = "reused_artifact"
-        selection_requested_holdout_symbols = [str(s).strip() for s in (selection_artifact_obj.get("holdout_symbols") or []) if str(s).strip()]
-        selection_requested_broad_train_symbols = [str(s).strip() for s in (selection_artifact_obj.get("broad_train_symbols") or []) if str(s).strip()]
-        selection_requested_fine_symbols = [str(s).strip() for s in (selection_artifact_obj.get("fine_symbols") or []) if str(s).strip()]
-        broad_symbols_src = [str(s).strip() for s in (selection_artifact_obj.get("broad_symbols") or []) if str(s).strip()]
-        if stock_pool_symbols:
-            broad_symbols_src, reuse_broad_diag = _restrict_symbols_to_formal_universe(
-                symbols=broad_symbols_src,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_broad_formal_stock_pool",
-            )
-            pool_filters["reused_broad_formal_stock_pool"] = dict(reuse_broad_diag)
-            selection_requested_holdout_symbols, reuse_holdout_diag = _restrict_symbols_to_formal_universe(
-                symbols=selection_requested_holdout_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_holdout_formal_stock_pool",
-            )
-            pool_filters["reused_holdout_formal_stock_pool"] = dict(reuse_holdout_diag)
-            selection_requested_broad_train_symbols, reuse_broad_train_diag = _restrict_symbols_to_formal_universe(
-                symbols=selection_requested_broad_train_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_broad_train_formal_stock_pool",
-            )
-            pool_filters["reused_broad_train_formal_stock_pool"] = dict(reuse_broad_train_diag)
-            selection_requested_fine_symbols, reuse_fine_diag = _restrict_symbols_to_formal_universe(
-                symbols=selection_requested_fine_symbols,
-                allowed_symbols=stock_pool_symbols,
-                label="reused_fine_formal_stock_pool",
-            )
-            pool_filters["reused_fine_formal_stock_pool"] = dict(reuse_fine_diag)
-        if not broad_symbols_src:
-            raise RuntimeError("selection_artifact_missing_broad_symbols")
-        broad_symbols, broad_map, broad_stats = _load_fixed_symbols_with_data(
-            symbols=broad_symbols_src,
-            label="broad",
-            min_rows_required=int(min_rows_required),
-            load_symbol_window=_load_symbol_window_with_session_cache,
-        )
-    else:
-        broad_symbols, broad_map, broad_stats = _pick_symbols_with_data(
-            pool=universe_symbols,
-            max_loaded=max_broad,
-            seed0=seed,
-            min_rows_required=int(min_rows_required),
-            load_symbol_window=_load_symbol_window_with_session_cache,
-        )
+    selection_reuse_run_id = str(selection_runtime["selection_reuse_run_id"])
+    selection_mode = str(selection_runtime["selection_mode"])
+    selection_reuse_effective_path = selection_runtime["selection_reuse_effective_path"]
+    selection_requested_holdout_symbols = list(selection_runtime["selection_requested_holdout_symbols"])
+    selection_requested_broad_train_symbols = list(selection_runtime["selection_requested_broad_train_symbols"])
+    selection_requested_fine_symbols = list(selection_runtime["selection_requested_fine_symbols"])
+    fine_selection_policy = dict(selection_runtime["fine_selection_policy"])
+    _load_symbol_window_with_session_cache = selection_runtime["load_symbol_window_with_session_cache"]
+    broad_symbols = list(selection_runtime["broad_symbols"])
+    broad_map = dict(selection_runtime["broad_map"])
+    broad_stats = dict(selection_runtime["broad_stats"])
+    pool_filters = dict(selection_runtime["pool_filters"])
     _record_timing(
         "selection_broad_load",
         selection_total_started,
@@ -3975,230 +2760,37 @@ def run_scheduled_trader_rl_training_job(
     if not broad_map:
         raise RuntimeError("no_broad_ohlcv_loaded")
 
-    # ── Attach sector features to OHLCV (training-domain; SSOT local-only) ──
-    # Note: do this BEFORE building train/holdout splits so all maps share the same enriched DataFrames.
-    if enable_sector_features and sector_provider is not None:
-        sector_attach_started = time.perf_counter()
-        try:
-            min_dt = min(df.index.min() for df in broad_map.values() if isinstance(df.index, pd.DatetimeIndex))
-            max_dt = max(df.index.max() for df in broad_map.values() if isinstance(df.index, pd.DatetimeIndex))
-            start_s = pd.Timestamp(min_dt).strftime("%Y%m%d")
-            end_s = pd.Timestamp(max_dt).strftime("%Y%m%d")
-            sector_provider.prepare_range(start_date=start_s, end_date=end_s, member_date=end_s)
-
-            member_snapshot_fallback_used = False
-            member_snapshot_earliest_anchor_used = False
-            member_snapshot_requested_date = ""
-            member_snapshot_effective_date = ""
-            member_snapshot_missing_reason = ""
-            try:
-                diag = sector_provider.diagnostics() if hasattr(sector_provider, "diagnostics") else {}
-                diag = diag if isinstance(diag, dict) else {}
-                member_snapshot_fallback_used = bool(diag.get("member_snapshot_fallback_used", False))
-                member_snapshot_earliest_anchor_used = bool(diag.get("member_snapshot_earliest_anchor_used", False))
-                member_snapshot_requested_date = str(diag.get("member_snapshot_requested_date") or "")
-                member_snapshot_effective_date = str(diag.get("member_snapshot_effective_date") or "")
-                member_snapshot_missing_reason = str(diag.get("member_snapshot_missing_reason") or "")
-            except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-                member_snapshot_fallback_used = False
-                member_snapshot_earliest_anchor_used = False
-                member_snapshot_requested_date = ""
-                member_snapshot_effective_date = ""
-                member_snapshot_missing_reason = ""
-
-            for sym, df in list(broad_map.items()):
-                df2 = sector_provider.attach_sector_features_to_stock_df(stock_df=df, con_code=str(sym), member_date=end_s)
-                broad_map[sym] = df2
-            meta.setdefault("sector_features", {}).setdefault("coverage", {})
-            sector_coverage = _metadata_build_nonnull_coverage_payload(
-                symbol_map=broad_map,
-                column_ratio_keys={
-                    "sector_pct_change": "pct_change_nonnull_ratio",
-                    "sector_turnover_rate": "turnover_rate_nonnull_ratio",
-                    "sector_heat_strength": "sector_heat_strength_nonnull_ratio",
-                    "sector_breadth_ratio": "sector_breadth_ratio_nonnull_ratio",
-                },
-            )
-            meta["sector_features"]["coverage"].update(
-                {
-                    "range_start": start_s,
-                    "range_end": end_s,
-                    "member_snapshot_date": end_s,
-                    "member_snapshot_fallback_used": bool(member_snapshot_fallback_used),
-                    "member_snapshot_earliest_anchor_used": bool(member_snapshot_earliest_anchor_used),
-                    "member_snapshot_requested_date": str(member_snapshot_requested_date or ""),
-                    "member_snapshot_effective_date": str(member_snapshot_effective_date or ""),
-                    "member_snapshot_missing_reason": str(member_snapshot_missing_reason or ""),
-                    "member_snapshot_policy": "no_future_or_latest_member_snapshot_fallback",
-                    **sector_coverage,
-                }
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("sector_features", {}).setdefault("coverage", {})
-            meta["sector_features"]["coverage"]["attach_error"] = str(exc)
-        finally:
-            _record_timing("broad_sector_attach", sector_attach_started, rows=int(sum(len(df) for df in broad_map.values())))
-
-    if enable_cyq_features and cyq_provider is not None:
-        cyq_attach_started = time.perf_counter()
-        try:
-            for sym, df in list(broad_map.items()):
-                df2 = cyq_provider.attach_cyq_features_to_stock_df(stock_df=df, symbol=str(sym))
-                broad_map[sym] = df2
-            meta.setdefault("cyq_features", {}).setdefault("coverage", {})
-            meta["cyq_features"]["coverage"].update(
-                _metadata_build_nonnull_coverage_payload(
-                    symbol_map=broad_map,
-                    column_ratio_keys={
-                        "cyq_winner_rate": "winner_rate_nonnull_ratio",
-                        "cyq_cost_50pct": "cost_50pct_nonnull_ratio",
-                        "cyq_cost_band_width": "cost_band_width_nonnull_ratio",
-                        "cyq_price_to_cost50": "price_to_cost50_nonnull_ratio",
-                    },
-                )
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("cyq_features", {}).setdefault("coverage", {})
-            meta["cyq_features"]["coverage"]["attach_error"] = str(exc)
-        finally:
-            _record_timing("broad_cyq_attach", cyq_attach_started, rows=int(sum(len(df) for df in broad_map.values())))
-
-    market_env_feature_frame: pd.DataFrame | None = None
-    if enable_market_env_features and market_env_service is not None and market_env_data_manager is not None:
-        broad_market_env_started = time.perf_counter()
-        try:
-            market_env_preflight = _build_market_env_preflight_summary(
-                symbol_map=broad_map,
-                index_symbol=str(market_env_index_symbol),
-                lookback_days=int(market_env_lookback_days),
-            )
-            meta.setdefault("market_env_features", {})["preflight"] = dict(market_env_preflight)
-            meta["market_env_model_version_id"] = str(market_env_preflight.get("model_version_id") or "")
-            meta["market_env_daily_facts_path"] = str(market_env_preflight.get("data_path") or "")
-            meta["market_env_daily_facts_trade_date_max"] = str(
-                market_env_preflight.get("cache_trade_date_max") or ""
-            )
-            meta["market_env_feature_profile"] = str(market_env_preflight.get("feature_profile") or "")
-            meta["market_env_feature_count"] = int(market_env_preflight.get("feature_count") or 0)
-            market_env_feature_frame, frame_diag = _build_market_env_feature_frame_for_symbol_map(
-                symbol_map=broad_map,
-                data_manager=market_env_data_manager,
-                market_env_service=market_env_service,
-                index_symbol=str(market_env_index_symbol),
-                lookback_days=int(market_env_lookback_days),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            )
-            if market_env_feature_frame.empty:
-                meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(dict(frame_diag))
-                raise RuntimeError(str(frame_diag.get("reason") or "market_env_feature_frame_empty"))
-            broad_map, attach_diag = _attach_market_env_feature_frame_to_symbol_map(
-                symbol_map=broad_map,
-                market_env_frame=market_env_feature_frame,
-                probe_feature_names=list(market_env_probe_feature_names),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            )
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(
-                {
-                    **dict(frame_diag),
-                    **dict(attach_diag),
-                }
-            )
-            meta.setdefault("market_env_probe_features", {}).setdefault("coverage", {}).update(
-                {
-                    "rows_total": int(attach_diag.get("rows_total") or 0),
-                    "probe_nonnull_ratio": float(attach_diag.get("probe_nonnull_ratio") or 0.0),
-                }
-            )
-            preflight_meta = _reconcile_market_env_preflight_effective_state(
-                preflight=meta.setdefault("market_env_features", {}).setdefault("preflight", {}),
-                frame_diag=dict(frame_diag),
-            )
-            meta.setdefault("market_env_features", {})["preflight"] = dict(preflight_meta)
-            if str(frame_diag.get("cache_source") or "") == "market_env_daily_facts":
-                meta["market_env_daily_facts_path"] = str(frame_diag.get("path") or meta.get("market_env_daily_facts_path") or "")
-                meta["market_env_daily_facts_trade_date_max"] = str(
-                    frame_diag.get("trade_date_max")
-                    or frame_diag.get("feature_trade_date_max")
-                    or meta.get("market_env_daily_facts_trade_date_max")
-                    or ""
-                )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {})
-            meta["market_env_features"]["coverage"]["attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "broad_market_env_attach",
-                broad_market_env_started,
-                rows=int(sum(len(df) for df in broad_map.values())),
-            )
-
-    if enable_stock_behavior_features and stock_behavior_provider is not None:
-        broad_stock_behavior_started = time.perf_counter()
-        try:
-            for sym, df in list(broad_map.items()):
-                df2 = stock_behavior_provider.attach_stock_behavior_features_to_stock_df(
-                    stock_df=df,
-                    symbol=str(sym),
-                )
-                broad_map[sym] = df2
-            meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {}).update(
-                _metadata_build_nonnull_coverage_payload(
-                    symbol_map=broad_map,
-                    column_ratio_keys={
-                        "amplitude_mean_20d": "amplitude_mean_20d_nonnull_ratio",
-                        "turnover_spike_freq_20d": "turnover_spike_freq_20d_nonnull_ratio",
-                        "return_skew_20d": "return_skew_20d_nonnull_ratio",
-                        "crash_tail_ratio_20d": "crash_tail_ratio_20d_nonnull_ratio",
-                        "gap_up_freq_20d": "gap_up_freq_20d_nonnull_ratio",
-                    },
-                )
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
-            meta["stock_behavior_features"]["coverage"]["attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "broad_stock_behavior_attach",
-                broad_stock_behavior_started,
-                rows=int(sum(len(df) for df in broad_map.values())),
-            )
-
-    if enable_distribution_risk_candidate_features and distribution_risk_feature_provider is not None:
-        broad_distribution_risk_started = time.perf_counter()
-        try:
-            for sym, df in list(broad_map.items()):
-                broad_map[sym] = distribution_risk_feature_provider.attach_distribution_risk_features_to_stock_df(
-                    stock_df=df,
-                    symbol=str(sym),
-                )
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {}).update(
-                _metadata_build_nonnull_coverage_payload(
-                    symbol_map=broad_map,
-                    column_ratio_keys={
-                        "distribution_risk_score": "distribution_risk_score_nonnull_ratio",
-                        "confidence_score": "confidence_score_nonnull_ratio",
-                        "rolling_3d_distribution_risk_score_mean": (
-                            "rolling_3d_distribution_risk_score_mean_nonnull_ratio"
-                        ),
-                        "rolling_3d_distribution_risk_score_max": (
-                            "rolling_3d_distribution_risk_score_max_nonnull_ratio"
-                        ),
-                        "rolling_3d_confidence_score_mean": "rolling_3d_confidence_score_mean_nonnull_ratio",
-                        "rolling_3d_high_or_critical_days": "rolling_3d_high_or_critical_days_nonnull_ratio",
-                    },
-                )
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {})
-            meta["distribution_risk_candidate_features"]["coverage"]["attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "broad_distribution_risk_attach",
-                broad_distribution_risk_started,
-                rows=int(sum(len(df) for df in broad_map.values())),
-            )
+    broad_attach_result = _helper_attach_broad_feature_layers(
+        broad_map=dict(broad_map),
+        meta=meta,
+        enable_sector_features=bool(enable_sector_features),
+        sector_provider=sector_provider,
+        enable_cyq_features=bool(enable_cyq_features),
+        cyq_provider=cyq_provider,
+        enable_market_env_features=bool(enable_market_env_features),
+        market_env_service=market_env_service,
+        market_env_data_manager=market_env_data_manager,
+        market_env_index_symbol=str(market_env_index_symbol),
+        market_env_lookback_days=int(market_env_lookback_days),
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+        market_env_probe_feature_names=list(market_env_probe_feature_names),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        stock_behavior_provider=stock_behavior_provider,
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+        distribution_risk_feature_provider=distribution_risk_feature_provider,
+        build_nonnull_coverage_payload_fn=_metadata_build_nonnull_coverage_payload,
+        build_market_env_preflight_summary_fn=_build_market_env_preflight_summary,
+        build_market_env_feature_frame_for_symbol_map_fn=_build_market_env_feature_frame_for_symbol_map,
+        attach_market_env_feature_frame_to_symbol_map_fn=_attach_market_env_feature_frame_to_symbol_map,
+        reconcile_market_env_preflight_effective_state_fn=_reconcile_market_env_preflight_effective_state,
+        attach_sector_features_to_fine_map_fn=_metadata_attach_sector_features_to_fine_map,
+        attach_cyq_features_to_fine_map_fn=_metadata_attach_cyq_features_to_fine_map,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        record_timing_fn=_record_timing,
+    )
+    broad_map = dict(broad_attach_result["broad_map"])
+    market_env_feature_frame = broad_attach_result["market_env_feature_frame"]
 
     if selection_mode == "reused_artifact":
         holdout_symbols = list(selection_requested_holdout_symbols)
@@ -4259,129 +2851,36 @@ def run_scheduled_trader_rl_training_job(
         if not fine_map:
             raise RuntimeError("no_fine_ohlcv_loaded")
 
-    if enable_sector_features and sector_provider is not None and fine_map:
-        fine_sector_started = time.perf_counter()
-        try:
-            fine_map = _metadata_attach_sector_features_to_fine_map(
-                fine_map=fine_map,
-                sector_provider=sector_provider,
-                as_of_date=as_of_date,
-                meta=meta,
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-        finally:
-            _record_timing("fine_sector_attach", fine_sector_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
-
-    if enable_cyq_features and cyq_provider is not None and fine_map:
-        fine_cyq_started = time.perf_counter()
-        try:
-            fine_map = _metadata_attach_cyq_features_to_fine_map(fine_map=fine_map, cyq_provider=cyq_provider)
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-        finally:
-            _record_timing("fine_cyq_attach", fine_cyq_started, selection_mode=str(selection_mode), rows=int(sum(len(df) for df in fine_map.values())))
-
-    if enable_market_env_features and market_env_service is not None and market_env_data_manager is not None and fine_map:
-        fine_market_env_started = time.perf_counter()
-        try:
-            fine_frame, fine_frame_diag = _market_env_resolve_fine_market_env_feature_frame(
-                fine_map=fine_map,
-                broad_market_env_frame=market_env_feature_frame,
-                market_env_data_manager=market_env_data_manager,
-                market_env_service=market_env_service,
-                market_env_index_symbol=str(market_env_index_symbol),
-                market_env_lookback_days=int(market_env_lookback_days),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            )
-            if fine_frame is None or fine_frame.empty:
-                raise RuntimeError(str(fine_frame_diag.get("reason") or "fine_market_env_feature_frame_empty"))
-            fine_map, fine_attach_diag = _attach_market_env_feature_frame_to_symbol_map(
-                symbol_map=fine_map,
-                market_env_frame=fine_frame,
-                probe_feature_names=list(market_env_probe_feature_names),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-            )
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(
-                {
-                    "fine_reused_broad_frame": bool(fine_frame_diag.get("reused_broad_frame", False)),
-                    "fine_rows_total": int(fine_attach_diag.get("rows_total") or 0),
-                    "fine_confidence_nonnull_ratio": float(fine_attach_diag.get("confidence_nonnull_ratio") or 0.0),
-                }
-            )
-            meta.setdefault("market_env_probe_features", {}).setdefault("coverage", {}).update(
-                {
-                    "fine_rows_total": int(fine_attach_diag.get("rows_total") or 0),
-                    "fine_probe_nonnull_ratio": float(fine_attach_diag.get("probe_nonnull_ratio") or 0.0),
-                }
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {})
-            meta["market_env_features"]["coverage"]["fine_attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "fine_market_env_attach",
-                fine_market_env_started,
-                selection_mode=str(selection_mode),
-                rows=int(sum(len(df) for df in fine_map.values())),
-            )
-
-    if enable_stock_behavior_features and stock_behavior_provider is not None and fine_map:
-        fine_stock_behavior_started = time.perf_counter()
-        try:
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = stock_behavior_provider.attach_stock_behavior_features_to_stock_df(
-                    stock_df=df,
-                    symbol=str(sym),
-                )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
-            meta["stock_behavior_features"]["coverage"]["fine_attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "fine_stock_behavior_attach",
-                fine_stock_behavior_started,
-                selection_mode=str(selection_mode),
-                rows=int(sum(len(df) for df in fine_map.values())),
-            )
-
-    if enable_distribution_risk_candidate_features and distribution_risk_feature_provider is not None and fine_map:
-        fine_distribution_risk_started = time.perf_counter()
-        try:
-            for sym, df in list(fine_map.items()):
-                fine_map[sym] = distribution_risk_feature_provider.attach_distribution_risk_features_to_stock_df(
-                    stock_df=df,
-                    symbol=str(sym),
-                )
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {}).update(
-                _metadata_build_nonnull_coverage_payload(
-                    symbol_map=fine_map,
-                    column_ratio_keys={
-                        "distribution_risk_score": "fine_distribution_risk_score_nonnull_ratio",
-                        "confidence_score": "fine_confidence_score_nonnull_ratio",
-                        "rolling_3d_distribution_risk_score_mean": (
-                            "fine_rolling_3d_distribution_risk_score_mean_nonnull_ratio"
-                        ),
-                        "rolling_3d_distribution_risk_score_max": (
-                            "fine_rolling_3d_distribution_risk_score_max_nonnull_ratio"
-                        ),
-                        "rolling_3d_confidence_score_mean": "fine_rolling_3d_confidence_score_mean_nonnull_ratio",
-                        "rolling_3d_high_or_critical_days": "fine_rolling_3d_high_or_critical_days_nonnull_ratio",
-                    },
-                )
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {})
-            meta["distribution_risk_candidate_features"]["coverage"]["fine_attach_error"] = str(exc)
-        finally:
-            _record_timing(
-                "fine_distribution_risk_attach",
-                fine_distribution_risk_started,
-                selection_mode=str(selection_mode),
-                rows=int(sum(len(df) for df in fine_map.values())),
-            )
+    fine_map = _helper_attach_fine_feature_layers(
+        fine_map=fine_map,
+        meta=meta,
+        selection_mode=str(selection_mode),
+        as_of_date=str(as_of_date),
+        enable_sector_features=bool(enable_sector_features),
+        sector_provider=sector_provider,
+        enable_cyq_features=bool(enable_cyq_features),
+        cyq_provider=cyq_provider,
+        enable_market_env_features=bool(enable_market_env_features),
+        market_env_service=market_env_service,
+        market_env_data_manager=market_env_data_manager,
+        market_env_index_symbol=str(market_env_index_symbol),
+        market_env_lookback_days=int(market_env_lookback_days),
+        market_env_feature_frame=market_env_feature_frame,
+        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+        market_env_probe_feature_names=list(market_env_probe_feature_names),
+        enable_stock_behavior_features=bool(enable_stock_behavior_features),
+        stock_behavior_provider=stock_behavior_provider,
+        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+        distribution_risk_feature_provider=distribution_risk_feature_provider,
+        build_nonnull_coverage_payload_fn=_metadata_build_nonnull_coverage_payload,
+        attach_sector_features_to_fine_map_fn=_metadata_attach_sector_features_to_fine_map,
+        attach_cyq_features_to_fine_map_fn=_metadata_attach_cyq_features_to_fine_map,
+        resolve_fine_market_env_feature_frame_fn=_market_env_resolve_fine_market_env_feature_frame,
+        attach_market_env_feature_frame_to_symbol_map_fn=_attach_market_env_feature_frame_to_symbol_map,
+        diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+        record_timing_fn=_record_timing,
+    )
 
     observation_preflight = None
     if enable_sector_features or enable_cyq_features:
@@ -4448,109 +2947,12 @@ def run_scheduled_trader_rl_training_job(
         "fine_selection_policy": dict(fine_selection_policy),
     }
 
-    selection_fact = {
-        "data_root": str(data_root.as_posix()),
-        "data_layout": "raw/stock/stock_daily/symbol/*_stock_daily.csv (trade_date)",
-        "enable_fundamental": bool(enable_fundamental),
-        "enable_sector_features": bool(enable_sector_features),
-        "enable_sector_weak_moneyflow_features": bool(enable_sector_weak_moneyflow_features),
-        "enable_sector_raw_facts": bool(enable_sector_raw_facts),
-        "enable_cyq_features": bool(enable_cyq_features),
-        "enable_market_env_features": bool(enable_market_env_features),
-        "enable_market_env_probe_features": bool(enable_market_env_probe_features),
-        "enable_market_env_raw_facts": bool(enable_market_env_raw_facts),
-        "enable_market_env_raw_breadth": bool(enable_market_env_raw_breadth),
-        "enable_stock_behavior_features": bool(enable_stock_behavior_features),
-        "universe_source": universe_source,
-        "universe_symbol_count": int(len(universe_symbols)),
-        "candidate_symbol_count": int(len(candidate_symbols_full)),
-        "broad_symbol_count": int(len(broad_symbols)),
-        "broad_train_count": int(len(broad_train_map)),
-        "holdout_count": int(len(holdout_map)),
-        "holdout_ratio": float(_BROAD_HOLDOUT_RATIO),
-        "holdout_strategy": _BROAD_HOLDOUT_STRATEGY,
-        "fine_symbol_count": int(len(fine_symbols)),
-        "broad_symbols_hash": _metadata_hash_symbols(broad_symbols),
-        "fine_symbols_hash": _metadata_hash_symbols(fine_symbols),
-        "broad_data_stats": broad_stats,
-        "fine_data_stats": fine_stats,
-        "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
-        "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
-        "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
-        "candidate_snapshot_requested_traders": list(
-            candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []
-        ),
-        "candidate_snapshot_trader_counts": dict(
-            candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}
-        ),
-        "candidate_snapshot_history_suffix": str(
-            candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""
-        ),
-        "candidate_snapshot_is_partial": bool(
-            candidate_snapshot_facts.get("candidate_snapshot_is_partial")
-        ),
-        "candidate_generation_version_id": str(
-            candidate_snapshot_facts.get("candidate_generation_version_id") or ""
-        ),
-        "fine_pool_policy": "required_no_broad_fallback",
-        "selection_mode": selection_mode,
-        "selection_reuse_run_id": selection_reuse_run_id or None,
-        "selection_artifact_path": str(selection_artifact_path.as_posix()),
-        "fine_selection_policy": dict(fine_selection_policy),
-        "sampling": {
-            "seed": int(seed),
-            "max_broad_symbols": int(max_broad),
-            "max_fine_symbols": int(max_fine),
-        },
-    }
-    try:
-        from zservices.training.stock_selection_quality_service import load_latest_trader_quality_manifest_summary
-
-        meta["upstream_candidate_quality_summary"] = load_latest_trader_quality_manifest_summary(
-            runtime_dir=runtime_dir,
-            trader_type=str(tt),
-            as_of_date=str(as_of_date or ""),
-        )
-    except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-        meta["upstream_candidate_quality_summary"] = {
-            "status": "error",
-            "trader_type": str(tt),
-            "source_path": str((Path(runtime_dir) / "stock_selection_quality_last.json").as_posix()),
-            "error": str(exc),
-        }
-    curriculum_plan = _build_curriculum_window_plan(
-        meta=meta,
-        window_days=int(window),
-        min_rows_required=int(min_rows_required),
-    )
-    broad_train_map_effective, broad_curriculum_stats = _clip_symbol_map_to_recent_window(
-        broad_train_map,
-        keep_days=int(curriculum_plan.get("long_cycle_window_days") or window),
-        min_rows_required=int(min_rows_required),
-    )
-    fine_map_effective, fine_curriculum_stats = _clip_symbol_map_to_recent_window(
-        fine_map,
-        keep_days=int(curriculum_plan.get("recent_adaptation_window_days") or window),
-        min_rows_required=int(min_rows_required),
-    )
-    holdout_map_effective, holdout_curriculum_stats = _clip_symbol_map_to_recent_window(
-        holdout_map if holdout_map else fine_map_effective,
-        keep_days=int(curriculum_plan.get("current_market_window_days") or window),
-        min_rows_required=int(min_rows_required),
-    )
-    if not fine_map_effective:
-        fine_map_effective = dict(fine_map)
-    if not broad_train_map_effective:
-        broad_train_map_effective = dict(broad_train_map)
-    if not holdout_map_effective:
-        holdout_map_effective = dict(holdout_map if holdout_map else fine_map_effective)
-    curriculum_plan["effective_stats"] = {
-        "broad": dict(broad_curriculum_stats),
-        "fine": dict(fine_curriculum_stats),
-        "eval": dict(holdout_curriculum_stats),
-    }
-    meta["curriculum_window_plan"] = dict(curriculum_plan)
-    observation_contract = _build_runtime_observation_contract(
+    setup_context = _helper_build_training_setup_context(
+        meta=dict(meta),
+        data_root=data_root,
+        runtime_dir=runtime_dir,
+        tt=tt,
+        fine_map=dict(fine_map),
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),
         enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
@@ -4562,32 +2964,50 @@ def run_scheduled_trader_rl_training_job(
         enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
         enable_stock_behavior_features=bool(enable_stock_behavior_features),
         enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+        universe_source=universe_source,
+        universe_symbols=list(universe_symbols),
+        candidate_symbols_full=list(candidate_symbols_full),
+        broad_symbols=list(broad_symbols),
+        broad_train_map=dict(broad_train_map),
+        holdout_map=dict(holdout_map),
+        fine_symbols=list(fine_symbols),
+        broad_stats=dict(broad_stats),
+        fine_stats=dict(fine_stats),
+        candidate_snapshot_facts=dict(candidate_snapshot_facts),
+        selection_mode=str(selection_mode),
+        selection_reuse_run_id=str(selection_reuse_run_id or ""),
+        selection_artifact_path=selection_artifact_path,
+        fine_selection_policy=dict(fine_selection_policy),
+        seed=int(seed),
+        max_broad=int(max_broad),
+        max_fine=int(max_fine),
+        window=int(window),
+        min_rows_required=int(min_rows_required),
+        as_of_date=str(as_of_date or ""),
         env_family=str(env_family),
-        seat_symbol_count=int(seat_symbol_count),
-        seat_target_position_buckets=list(seat_target_position_buckets_eff),
-    )
-    meta["observation_contract"] = dict(observation_contract)
-    meta["observation_schema_version"] = str(observation_contract.get("schema_version") or "")
-    meta["feature_set_id"] = str(observation_contract.get("feature_set_id") or "")
-    meta["observation_builder_id"] = str(observation_contract.get("observation_builder_id") or _OBS_BUILDER_ID)
-    meta["env_family_effective"] = str(observation_contract.get("env_family") or env_family)
-    meta["seat_symbol_count_effective"] = int(observation_contract.get("seat_symbol_count") or seat_symbol_count)
-    meta["seat_target_position_buckets_effective"] = list(observation_contract.get("seat_target_position_buckets") or [])
-    meta["seat_target_bucket_count_effective"] = int(observation_contract.get("seat_target_bucket_count") or 0)
-    meta["observation_runtime_consistency"] = {
-        "status": "pending",
-        "failure_reason": None,
-        "entries": [],
-    }
-    action_space_identity = _build_action_space_identity(
-        env_family=str(observation_contract.get("env_family") or env_family),
         action_space_family=str(action_space_family),
-        target_position_buckets=list(observation_contract.get("seat_target_position_buckets") or []),
+        seat_symbol_count=int(seat_symbol_count),
+        seat_target_position_buckets_eff=list(seat_target_position_buckets_eff),
+        observation_builder_fallback_id=_OBS_BUILDER_ID,
+        started_at=started_at,
+        git_commit=git_commit,
+        trigger=trigger,
+        run_id=run_id,
+        strategy_snapshot=dict(strategy_snapshot),
+        build_curriculum_window_plan_fn=_build_curriculum_window_plan,
+        clip_symbol_map_to_recent_window_fn=_clip_symbol_map_to_recent_window,
+        build_runtime_observation_contract_fn=_build_runtime_observation_contract,
+        build_action_space_identity_fn=_build_action_space_identity,
+        hash_symbols_fn=_metadata_hash_symbols,
     )
-    meta["action_space_family"] = str(action_space_identity.get("family") or "")
-    meta["action_space_version"] = str(action_space_identity.get("version") or "")
-    meta["action_space_projection_mode"] = str(action_space_identity.get("projection_mode") or "")
-
+    meta = dict(setup_context["meta"])
+    selection_fact = dict(setup_context["selection_fact"])
+    curriculum_plan = dict(setup_context["curriculum_plan"])
+    observation_contract = dict(setup_context["observation_contract"])
+    action_space_identity = dict(setup_context["action_space_identity"])
+    broad_train_map_effective = dict(setup_context["broad_train_map_effective"])
+    fine_map_effective = dict(setup_context["fine_map_effective"])
+    holdout_map_effective = dict(setup_context["holdout_map_effective"])
     manifest = TraderRLTrainingRunManifest(
         run_id=run_id,
         created_at_utc=started_at,
@@ -4691,153 +3111,51 @@ def run_scheduled_trader_rl_training_job(
         stage2_steps_requested = int(stage2_steps)
         schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
         smoke_mode = schedule_mode == "smoke"
-        training_mode = "smoke_precheck" if smoke_mode else "scratch"
-        parent_artifact_id: str | None = None
-        parent_trader_type: str | None = None
-        self_bootstrap: dict[str, Any] = {
-            "enabled": False,
-            "source": "none",
-            "candidate_source": str(incumbent_source),
-            "candidate_found": bool(incumbent_artifact_id_before_run),
-            "continue_lr_scale": float(continue_lr_scale),
-            "continue_stage1_scale": float(continue_stage1_scale),
-            "continue_stage2_scale": float(continue_stage2_scale),
-        }
-        fallback_incumbent_guard = _incumbent_evaluate_fallback_incumbent_continue_guard(
+        training_mode_context = _helper_resolve_training_mode_and_budget(
+            tt=str(tt),
             meta=meta,
+            manifest=manifest,
+            run_dir=run_dir,
+            smoke_mode=bool(smoke_mode),
+            algo_cls=algo_cls,
+            algo_cfg=dict(algo_cfg),
+            incumbent_candidate=incumbent_candidate,
             incumbent_source=str(incumbent_source),
+            incumbent_artifact_id_before_run=str(incumbent_artifact_id_before_run or ""),
             disable_incumbent_continue=bool(disable_incumbent_continue),
-        )
-        compare_incumbent_guard = _incumbent_should_exclude_fallback_incumbent_from_compare(
-            meta=meta,
-            incumbent_source=str(incumbent_source),
-        )
-        compare_incumbent_candidate = incumbent_candidate
-        if bool((compare_incumbent_guard or {}).get("excluded")):
-            compare_incumbent_candidate = None
-            optimization_context = _remove_optimization_context_compare_baseline(
-                optimization_context,
-                reason=str((compare_incumbent_guard or {}).get("reason") or "excluded"),
-            )
-            _apply_optimization_context_metadata(meta, optimization_context)
-        stable_shadow_reset_guard = {
-            "applicable": bool(str(tt) == "stable" and bool(incumbent_artifact_id_before_run)),
-            "explicit_opt_in": bool(meta.get("allow_stable_shadow_reset", False)),
-            "blocked": False,
-            "reason": "",
-            "shadow_reset_reasons": list(shadow_reset_policy.get("reasons") or []),
-        }
-        meta["fallback_incumbent_guard"] = dict(fallback_incumbent_guard)
-        meta["compare_incumbent_guard"] = dict(compare_incumbent_guard)
-        algo_cfg_effective = dict(algo_cfg)
-        if bool(smoke_mode):
-            stage1_steps = int(stage1_steps_requested)
-            stage2_steps = int(stage2_steps_requested)
-            self_bootstrap["disabled_reason"] = "smoke_mode_forces_requested_budget"
-        elif bool(shadow_reset_policy.get("triggered")):
-            if bool(stable_shadow_reset_guard.get("applicable")) and not bool(
-                stable_shadow_reset_guard.get("explicit_opt_in")
-            ):
-                stable_shadow_reset_guard["blocked"] = True
-                stable_shadow_reset_guard["reason"] = "stable_shadow_reset_requires_explicit_opt_in"
-                self_bootstrap["disabled_reason"] = "stable_shadow_reset_requires_explicit_opt_in"
-                meta["stable_shadow_reset_guard"] = dict(stable_shadow_reset_guard)
-                manifest.metadata = dict(meta)
-                raise RuntimeError(
-                    "stable_shadow_reset_requires_explicit_opt_in:"
-                    " stable has compatible incumbent; "
-                    "set allow_stable_shadow_reset=true only for explicit diagnostic runs"
-                )
-            training_mode = "shadow_reset_candidate"
-            stage1_steps = int(shadow_reset_stage1_steps)
-            stage2_steps = int(shadow_reset_stage2_steps)
-            self_bootstrap["disabled_reason"] = "shadow_reset_candidate_forced_scratch"
-            self_bootstrap["shadow_reset_reasons"] = list(shadow_reset_policy.get("reasons") or [])
-        elif incumbent_artifact_id_before_run:
-            if bool(disable_incumbent_continue):
-                training_mode = "scratch_no_continue"
-                stage1_steps = int(cold_start_stage1_steps)
-                stage2_steps = int(cold_start_stage2_steps)
-                self_bootstrap["disabled_reason"] = "incumbent_continue_disabled"
-                self_bootstrap["candidate_source"] = str(incumbent_source)
-            else:
-                if bool(fallback_incumbent_guard.get("blocked")):
-                    self_bootstrap["disabled_reason"] = str(
-                        fallback_incumbent_guard.get("reason") or "formal_lane_requires_registry_current_incumbent"
-                    )
-                    meta["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
-                    meta["incumbent_candidate_source"] = str(incumbent_source)
-                    meta["self_bootstrap"] = dict(self_bootstrap)
-                    manifest.metadata = dict(meta)
-                    raise RuntimeError(
-                        "formal_fallback_incumbent_continue_blocked:"
-                        f" trader={tt}; source={incumbent_source}; "
-                        "formal/research promotion-oriented lanes must continue from current registry incumbent "
-                        "or run scratch/disable incumbent continue explicitly"
-                    )
-                training_mode = "self_bootstrap_continue"
-                parent_artifact_id = str(incumbent_artifact_id_before_run)
-                parent_trader_type = str(((incumbent_candidate or {}).get("signature") or {}).get("trader_type") or tt)
-                base_lr_default = 7e-4 if algo_cls is A2C else 3e-4
-                base_lr = float(algo_cfg_effective.get("learning_rate") or base_lr_default)
-                algo_cfg_effective["learning_rate"] = float(base_lr * continue_lr_scale)
-                stage1_steps = max(1, int(round(float(stage1_steps_requested) * float(continue_stage1_scale))))
-                stage2_steps = max(1, int(round(float(stage2_steps_requested) * float(continue_stage2_scale))))
-                self_bootstrap["enabled"] = True
-                self_bootstrap["source"] = "incumbent_registry_or_best_eligible"
-                self_bootstrap["parent_artifact_id"] = str(parent_artifact_id)
-                self_bootstrap["incumbent_compare_score"] = float((incumbent_candidate or {}).get("compare_score") or 0.0)
-        else:
-            stage1_steps = int(cold_start_stage1_steps)
-            stage2_steps = int(cold_start_stage2_steps)
-            self_bootstrap["disabled_reason"] = "no_compatible_incumbent"
-
-        meta["training_mode"] = str(training_mode)
-        meta["parent_artifact_id"] = str(parent_artifact_id or "")
-        meta["parent_trader_type"] = str(parent_trader_type or "")
-        meta["incumbent_artifact_id_before_run"] = str(incumbent_artifact_id_before_run or "")
-        meta["incumbent_candidate_source"] = str(incumbent_source)
-        meta["continue_lr_scale"] = float(continue_lr_scale)
-        meta["continue_stage1_scale"] = float(continue_stage1_scale)
-        meta["continue_stage2_scale"] = float(continue_stage2_scale)
-        meta["shadow_reset_stage1_timesteps_effective"] = int(shadow_reset_stage1_steps)
-        meta["shadow_reset_stage2_timesteps_effective"] = int(shadow_reset_stage2_steps)
-        meta["stage1_timesteps_requested"] = int(stage1_steps_requested)
-        meta["stage2_timesteps_requested"] = int(stage2_steps_requested)
-        meta["stage1_timesteps_effective"] = int(stage1_steps)
-        meta["stage2_timesteps_effective"] = int(stage2_steps)
-        meta["cold_start_stage1_timesteps_effective"] = int(cold_start_stage1_steps)
-        meta["cold_start_stage2_timesteps_effective"] = int(cold_start_stage2_steps)
-        meta["compare_config_effective"] = dict(_build_compare_formula_payload(compare_cfg))
-        meta["stable_shadow_reset_guard"] = dict(stable_shadow_reset_guard)
-        meta["self_bootstrap"] = dict(self_bootstrap)
-        meta["shadow_reset_policy"] = dict(shadow_reset_policy)
-        meta["disable_incumbent_continue"] = bool(disable_incumbent_continue)
-        meta["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
-        meta["registry_write_enabled"] = bool(registry_write_enabled)
-        meta["training_budget_effective"] = _build_training_budget_effective_metadata(
-            training_mode=str(training_mode),
-            cold_start_stage1_steps=int(cold_start_stage1_steps),
-            cold_start_stage2_steps=int(cold_start_stage2_steps),
+            disable_incumbent_resolution=bool(disable_incumbent_resolution),
+            registry_write_enabled=bool(registry_write_enabled),
+            shadow_reset_policy=dict(shadow_reset_policy),
+            continue_lr_scale=float(continue_lr_scale),
             continue_stage1_scale=float(continue_stage1_scale),
             continue_stage2_scale=float(continue_stage2_scale),
-            continue_lr_scale=float(continue_lr_scale),
+            cold_start_stage1_steps=int(cold_start_stage1_steps),
+            cold_start_stage2_steps=int(cold_start_stage2_steps),
             shadow_reset_stage1_steps=int(shadow_reset_stage1_steps),
             shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
+            stage1_steps_requested=int(stage1_steps_requested),
+            stage2_steps_requested=int(stage2_steps_requested),
+            compare_cfg=dict(compare_cfg),
+            optimization_context=dict(optimization_context),
+            evaluate_fallback_incumbent_continue_guard_fn=_incumbent_evaluate_fallback_incumbent_continue_guard,
+            should_exclude_fallback_incumbent_from_compare_fn=_incumbent_should_exclude_fallback_incumbent_from_compare,
+            remove_optimization_context_compare_baseline_fn=_remove_optimization_context_compare_baseline,
+            apply_optimization_context_metadata_fn=_apply_optimization_context_metadata,
+            build_compare_formula_payload_fn=_build_compare_formula_payload,
+            build_training_budget_effective_metadata_fn=_build_training_budget_effective_metadata,
+            write_training_run_manifest_fn=_finalization_write_training_run_manifest,
         )
-        meta["algo_cfg_effective"] = dict(algo_cfg_effective)
-        early_stop_config = {
-            "enabled": False,
-            "mode": "retired_from_rl_formal_training",
-        }
-        early_stop_state: dict[str, Any] = {
-            "enabled": False,
-            "status": "retired",
-            "reason": "retired_from_rl_formal_training",
-            "triggered": False,
-            "config": dict(early_stop_config),
-        }
-        meta["training_early_stop"] = dict(early_stop_state)
+        meta = dict(training_mode_context["meta"])
+        optimization_context = dict(training_mode_context["optimization_context"])
+        compare_incumbent_candidate = training_mode_context["compare_incumbent_candidate"]
+        training_mode = str(training_mode_context["training_mode"])
+        parent_artifact_id = training_mode_context["parent_artifact_id"]
+        parent_trader_type = training_mode_context["parent_trader_type"]
+        self_bootstrap = dict(training_mode_context["self_bootstrap"])
+        algo_cfg_effective = dict(training_mode_context["algo_cfg_effective"])
+        stage1_steps = int(training_mode_context["stage1_steps"])
+        stage2_steps = int(training_mode_context["stage2_steps"])
+        early_stop_state = dict(training_mode_context["early_stop_state"])
         manifest.metadata = dict(meta)
         _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
         _best_effort_write_progress(
@@ -4849,23 +3167,13 @@ def run_scheduled_trader_rl_training_job(
                 eval_episodes=int(eval_episodes),
             )
         )
-        risk_params_override: dict[str, Any] = {"buy_step_ratio": 0.15}
-        if tt == "stable":
-            risk_params_override["buy_step_ratio"] = 0.10
-        elif tt == "opportunistic":
-            risk_params_override["buy_step_ratio"] = 0.16
-        elif tt == "trend":
-            risk_params_override["buy_step_ratio"] = 0.15
-        elif tt == "explorer":
-            risk_params_override["buy_step_ratio"] = 0.18
-        training_env_common_kwargs = _env_build_training_env_common_kwargs(
+        training_flow_result = _helper_run_training_flow(
+            tt=str(tt),
             env_family=str(env_family),
             seat_symbol_count=int(seat_symbol_count),
             action_space_family=str(action_space_family),
             window_size=int(window_size),
             initial_balance=float(initial_balance),
-            trader_id=f"{tt}_rl_trainer",
-            risk_params_override=dict(risk_params_override),
             disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
             enable_fundamental=bool(enable_fundamental),
             enable_sector_features=bool(enable_sector_features),
@@ -4880,829 +3188,101 @@ def run_scheduled_trader_rl_training_job(
             enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
             fundamental_analyzer=fundamental_analyzer,
             fundamental_config=fundamental_config,
-            reward_mode=str(reward_mode_eff),
-            turnover_penalty_coef=float(turnover_penalty_coef_eff),
-            invalid_action_penalty=float(invalid_action_penalty_eff),
-            risk_pressure_reward_scale=float(risk_pressure_reward_scale_eff),
-            preferred_holding_count_min=preferred_holding_count_min_eff,
-            preferred_holding_count_max=preferred_holding_count_max_eff,
-            holding_count_penalty_coef=float(holding_count_penalty_coef_eff),
-            target_position_buckets=list(seat_target_position_buckets_eff),
-            state_standardization_mode=str(state_std_eff),
-            reward_shaping_config=dict(reward_shaping_config_eff),
-        )
-        trader_style_profile = _metadata_build_trader_style_profile(
-            trader_type=tt,
-            algo_cls=algo_cls,
-            algo_cfg_effective=algo_cfg_effective,
-            turnover_penalty_coef=float(turnover_penalty_coef_eff),
+            reward_mode_eff=str(reward_mode_eff),
+            turnover_penalty_coef_eff=float(turnover_penalty_coef_eff),
+            invalid_action_penalty_eff=float(invalid_action_penalty_eff),
+            risk_pressure_reward_scale_eff=float(risk_pressure_reward_scale_eff),
+            preferred_holding_count_min_eff=preferred_holding_count_min_eff,
+            preferred_holding_count_max_eff=preferred_holding_count_max_eff,
+            holding_count_penalty_coef_eff=float(holding_count_penalty_coef_eff),
+            seat_target_position_buckets_eff=list(seat_target_position_buckets_eff),
+            state_std_eff=str(state_std_eff),
+            reward_shaping_config_eff=dict(reward_shaping_config_eff),
+            fine_selection_policy=dict(fine_selection_policy),
             continue_stage1_scale=float(continue_stage1_scale),
             continue_stage2_scale=float(continue_stage2_scale),
-            buy_step_ratio=float(risk_params_override.get("buy_step_ratio") or 0.15),
-            fine_selection_policy=dict(fine_selection_policy),
-        )
-        meta["trader_style_profile"] = dict(trader_style_profile)
-        manifest.metadata = dict(meta)
-        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
-
-        env1_build_started = time.perf_counter()
-        env1 = _build_learning_env(
-            vector_env_config=vector_env_config,
-            symbol_to_df=broad_train_map_effective,
-            seed=seed,
-            **training_env_common_kwargs,
-        )
-        _record_vector_env_stage(
-            "stage1",
-            build_sec=float(max(0.0, time.perf_counter() - env1_build_started)),
-            env_obj=env1,
-        )
-        env1_consistency = _assert_env_matches_observation_contract(
-            stage="stage1_train_env",
-            observation_contract=observation_contract,
-            env=env1,
-        )
-        env1_action_consistency = _assert_env_matches_action_space_identity(
-            stage="stage1_train_env",
-            action_space_identity=action_space_identity,
-            env=env1,
-            env_family=str(env_family),
-            seat_symbol_count=int(seat_symbol_count),
-            seat_target_position_buckets=list(seat_target_position_buckets_eff),
-        )
-        _metadata_update_observation_and_vector_env_consistency(
-            meta=meta,
-            env_consistency=env1_consistency,
-            env_action_consistency=env1_action_consistency,
-            env_family=str(env_family),
-            action_space_family=str(action_space_family),
-        )
-        _append_vector_env_note(
-            f"stage1_env={type(env1).__name__}:num_envs={int(getattr(env1, 'num_envs', 1) or 1)}"
-        )
-        model: BaseAlgorithm | None = None
-
-        warm_start: dict[str, Any] = _build_warm_start_metadata(
-            disabled_reason="removed_from_mainline",
-            obs_builder_id=_OBS_BUILDER_ID,
-        )
-        warm_start_started = time.perf_counter()
-        if training_mode == "self_bootstrap_continue" and parent_artifact_id:
-            try:
-                incumbent_model = store.load_model(artifact_id=str(parent_artifact_id))
-                if not isinstance(incumbent_model, algo_cls):
-                    raise RuntimeError(
-                        f"incumbent_algo_mismatch:{type(incumbent_model).__name__}!={algo_cls.__name__}"
-                    )
-                model = algo_cls("MlpPolicy", env1, verbose=0, seed=seed, device=device, **algo_cfg_effective)
-                _copy_policy_state(incumbent_model, model)
-                self_bootstrap["load_status"] = "loaded"
-            except Exception as exc:
-                self_bootstrap["load_status"] = "failed"
-                self_bootstrap["load_error"] = str(exc)
-                meta["self_bootstrap"] = dict(self_bootstrap)
-                manifest.metadata = dict(meta)
-                raise RuntimeError(f"self_bootstrap_incumbent_load_failed:{exc}") from exc
-        if model is None:
-            model = algo_cls("MlpPolicy", env1, verbose=0, seed=seed, device=device, **algo_cfg_effective)
-
-        _record_timing(
-            "warm_start_total",
-            warm_start_started,
-            enabled=bool(warm_start.get("enabled")),
-            source=str(warm_start.get("source") or "none"),
-            training_mode=str(training_mode),
-            parent_artifact_id=str(parent_artifact_id or ""),
-        )
-
-        # Persist warm-start facts early (avoid losing evidence on later failures).
-        manifest.warm_start = dict(warm_start)
-        manifest.metadata = dict(meta)
-        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
-
-        env2_build_started = time.perf_counter()
-        env2 = _build_learning_env(
-            vector_env_config=vector_env_config,
-            symbol_to_df=fine_map_effective,
-            seed=seed + 7,
-            **training_env_common_kwargs,
-        )
-        _record_timing(
-            "stage2_env_build",
-            env2_build_started,
-            selection_mode=str(selection_mode),
-            env_class=str(type(env2).__name__),
-            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
-        )
-        _record_vector_env_stage(
-            "stage2",
-            build_sec=float(max(0.0, time.perf_counter() - env2_build_started)),
-            env_obj=env2,
-        )
-        stage2_contract_check_started = time.perf_counter()
-        env2_consistency = _assert_env_matches_observation_contract(
-            stage="stage2_train_env",
-            observation_contract=observation_contract,
-            env=env2,
-        )
-        env2_action_consistency = _assert_env_matches_action_space_identity(
-            stage="stage2_train_env",
-            action_space_identity=action_space_identity,
-            env=env2,
-            env_family=str(env_family),
-            seat_symbol_count=int(seat_symbol_count),
-            seat_target_position_buckets=list(seat_target_position_buckets_eff),
-        )
-        _record_timing(
-            "stage2_contract_checks",
-            stage2_contract_check_started,
-            selection_mode=str(selection_mode),
-        )
-        _metadata_update_observation_and_vector_env_consistency(
-            meta=meta,
-            env_consistency=env2_consistency,
-            env_action_consistency=env2_action_consistency,
-            env_family=str(env_family),
-            action_space_family=str(action_space_family),
-        )
-        _append_vector_env_note(
-            f"stage2_env={type(env2).__name__}:num_envs={int(getattr(env2, 'num_envs', 1) or 1)}"
-        )
-
-        def _eval_once(seed0: int, *, eval_symbol_map: dict[str, Any] | None = None) -> dict[str, Any]:
-            eval_symbol_map = (
-                dict(eval_symbol_map)
-                if isinstance(eval_symbol_map, dict) and eval_symbol_map
-                else (holdout_map_effective if holdout_map_effective else fine_map_effective)
-            )
-            env_eval = _build_training_env(
-                symbol_to_df=eval_symbol_map,
-                seed=seed0,
-                **training_env_common_kwargs,
-            )
-            env_eval_consistency = _assert_env_matches_observation_contract(
-                stage="eval_env",
-                observation_contract=observation_contract,
-                env=env_eval,
-            )
-            env_eval_action_consistency = _assert_env_matches_action_space_identity(
-                stage="eval_env",
-                action_space_identity=action_space_identity,
-                env=env_eval,
-                env_family=str(env_family),
-                seat_symbol_count=int(seat_symbol_count),
-                seat_target_position_buckets=list(seat_target_position_buckets_eff),
-            )
-            _metadata_update_observation_and_vector_env_consistency(
-                meta=meta,
-                env_consistency=env_eval_consistency,
-                env_action_consistency=env_eval_action_consistency,
-                env_family=str(env_family),
-                action_space_family=str(action_space_family),
-            )
-            eval_diagnostics_contexts = _build_eval_diagnostics_contexts(
-                seat_target_position_buckets=list(seat_target_position_buckets_eff),
-                reward_mode_effective=str(reward_mode_eff),
-                turnover_penalty_coef=float(turnover_penalty_coef_eff),
-                invalid_action_penalty=float(invalid_action_penalty_eff),
-                env_cost_proxy_notes=_metadata_build_env_cost_proxy_notes(
-                    reward_mode=_normalize_reward_mode(reward_mode_eff)
-                ),
-                env_family=str(env_family),
-                action_space_family=str(action_space_family),
-                seat_env_family_id=_SEAT_ENV_FAMILY_ID,
-                bucket_action_space_family_id=_SEAT_BUCKET_ACTION_SPACE_FAMILY_ID,
-                continuous_action_space_family_id=_SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID,
-                continuous_action_edge_epsilon=float(_CONTINUOUS_ACTION_EDGE_EPSILON),
-                build_action_space_identity_fn=_build_action_space_identity,
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
-            metrics_list = eval_diagnostics_contexts["metrics_list"]
-            eval_action_max_id = int(eval_diagnostics_contexts["eval_action_max_id"])
-            action_counts = eval_diagnostics_contexts["action_counts"]
-            bucket_action_state = eval_diagnostics_contexts["bucket_action_state"]
-            continuous_action_state = eval_diagnostics_contexts["continuous_action_state"]
-            trade_diag = eval_diagnostics_contexts["trade_diag"]
-            fee_diag = eval_diagnostics_contexts["fee_diag"]
-            action_diag_context = eval_diagnostics_contexts["action_diag_context"]
-            result_action_diag_context = eval_diagnostics_contexts["result_action_diag_context"]
-            step_info_diagnostics_context = eval_diagnostics_contexts["step_info_diagnostics_context"]
-            episodes_with_non_hold = int(eval_diagnostics_contexts["episodes_with_non_hold"])
-            symbols_touched = eval_diagnostics_contexts["symbols_touched"]
-            symbols_traded = eval_diagnostics_contexts["symbols_traded"]
-            episodes_with_executed_trade = int(eval_diagnostics_contexts["episodes_with_executed_trade"])
-
-            for i in range(int(eval_episodes)):
-                obs, _info = env_eval.reset(seed=seed0 + i)
-                sym = _extract_eval_reset_symbol_and_update_touched(
-                    info=_info,
-                    symbols_touched=symbols_touched,
-                )
-                done = False
-                ep_non_hold = False
-                ep_executed_trade = False
-                while not done:
-                    action, _ = model.predict(obs, deterministic=True)
-                    action_ids = _normalize_action_ids(
-                        action,
-                        max_action_id=int(eval_action_max_id),
-                    )
-                    obs, _reward, terminated, truncated, info = env_eval.step(action)
-                    # Collect per-step trade execution facts (if env provides them).
-                    if isinstance(info, dict):
-                        step_non_hold, step_executed_trade, step_traded_symbols = _record_eval_step_info_diagnostics(
-                            info=info,
-                            action_ids=list(action_ids),
-                            fallback_symbol=str(sym),
-                            symbols_touched=symbols_touched,
-                            action_counts=action_counts,
-                            bucket_action_state=bucket_action_state,
-                            continuous_action_state=continuous_action_state,
-                            trade_diag=trade_diag,
-                            fee_diag=fee_diag,
-                            action_space_family=str(step_info_diagnostics_context["action_space_family"]),
-                            bucket_action_space_family_id=str(
-                                step_info_diagnostics_context["bucket_action_space_family_id"]
-                            ),
-                            continuous_action_space_family_id=str(
-                                step_info_diagnostics_context["continuous_action_space_family_id"]
-                            ),
-                            seat_target_position_buckets=list(
-                                step_info_diagnostics_context["seat_target_position_buckets"]
-                            ),
-                            continuous_action_edge_epsilon=float(
-                                step_info_diagnostics_context["continuous_action_edge_epsilon"]
-                            ),
-                            fee_model_rate_only=step_info_diagnostics_context["fee_model_rate_only"],
-                            fee_model_with_min=step_info_diagnostics_context["fee_model_with_min"],
-                            order_cls=step_info_diagnostics_context["order_cls"],
-                            trade_cls=step_info_diagnostics_context["trade_cls"],
-                            dt_module=step_info_diagnostics_context["dt_module"],
-                        )
-                        ep_non_hold, ep_executed_trade = _merge_eval_step_diagnostics_outcome(
-                            episode_non_hold=bool(ep_non_hold),
-                            episode_executed_trade=bool(ep_executed_trade),
-                            symbols_traded=symbols_traded,
-                            step_non_hold=bool(step_non_hold),
-                            step_executed_trade=bool(step_executed_trade),
-                            step_traded_symbols=list(step_traded_symbols),
-                        )
-                    done = bool(terminated) or bool(truncated)
-                    if done:
-                        non_hold_inc, executed_trade_inc = _record_eval_episode_completion(
-                            metrics_list=metrics_list,
-                            info=info if isinstance(info, dict) else {},
-                            symbol=str(sym),
-                            episode_non_hold=bool(ep_non_hold),
-                            episode_executed_trade=bool(ep_executed_trade),
-                        )
-                        episodes_with_non_hold += int(non_hold_inc)
-                        episodes_with_executed_trade += int(executed_trade_inc)
-            return _build_eval_result_payload_from_context(
-                action_diag_context=action_diag_context,
-                result_action_diag_context=result_action_diag_context,
-                env_eval=env_eval,
-                eval_episodes=int(eval_episodes),
-                metrics_list=list(metrics_list),
-                initial_balance=float(initial_balance or 0.0),
-                fee_diag=dict(fee_diag),
-                action_counts=dict(action_counts),
-                bucket_action_state=dict(bucket_action_state),
-                continuous_action_state=dict(continuous_action_state),
-                trade_diag=dict(trade_diag),
-                symbols_touched=set(symbols_touched),
-                symbols_traded=set(symbols_traded),
-                episodes_with_executed_trade=int(episodes_with_executed_trade),
-                episodes_with_non_hold=int(episodes_with_non_hold),
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
-
-        try:
-            from stable_baselines3.common.callbacks import BaseCallback
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:  # pragma: no cover - SB3 already required; keep defensive
-            BaseCallback = object  # type: ignore
-
-        _ProgressCallback = _build_progress_callback_factory(
-            base_callback_cls=BaseCallback,
-            write_progress=_best_effort_write_progress,
-            utc_now_iso_fn=_utc_now_iso,
-            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-        )
-
-        stage1_budget_steps = int(stage1_steps)
-        stage2_budget_steps = int(stage2_steps)
-        overall_total = int(stage1_budget_steps) + int(stage2_budget_steps)
-        stage1_actual_steps, stage1_learn_sec = _run_training_stage_with_progress(
-            model=model,
-            stage_name="stage1",
-            stage_total=int(stage1_budget_steps),
-            overall_total=int(overall_total),
-            base_offset=0,
-            selection_mode=str(selection_mode),
-            env_obj=env1,
-            write_progress=_best_effort_write_progress,
-            record_timing=_record_timing,
-            set_timing_segment=_set_timing_segment,
-            record_vector_env_stage=_record_vector_env_stage,
-            progress_callback_factory=_ProgressCallback,
-            reset_num_timesteps=True,
-        )
-
-        stage2_set_env_started = time.perf_counter()
-        model.set_env(env2)
-        _record_timing(
-            "stage2_set_env",
-            stage2_set_env_started,
-            selection_mode=str(selection_mode),
-            env_class=str(type(env2).__name__),
-            vector_env_num_envs=int(getattr(env2, "num_envs", 1) or 1),
-        )
-        stage2_actual_steps, stage2_learn_sec = _run_training_stage_with_progress(
-            model=model,
-            stage_name="stage2",
-            stage_total=int(stage2_budget_steps),
-            overall_total=int(overall_total),
-            base_offset=int(stage1_budget_steps),
-            selection_mode=str(selection_mode),
-            env_obj=env2,
-            write_progress=_best_effort_write_progress,
-            record_timing=_record_timing,
-            set_timing_segment=_set_timing_segment,
-            record_vector_env_stage=_record_vector_env_stage,
-            progress_callback_factory=_ProgressCallback,
-            reset_num_timesteps=False,
-        )
-        meta["training_early_stop"] = dict(early_stop_state)
-        manifest.metadata = dict(meta)
-        _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
-
-        _best_effort_write_progress({"status": "running", "stage": "eval", "updated_at_utc": _utc_now_iso()})
-        long_eval_symbol_map, recent_eval_symbol_map = _build_eval_symbol_maps(
-            holdout_map=holdout_map,
-            holdout_map_effective=holdout_map_effective,
-            broad_train_map_effective=broad_train_map_effective,
-            fine_map_effective=fine_map_effective,
-        )
-        trader_window_eval_metrics: dict[str, dict[str, Any]] = {}
-        trader_window_band_eval_metrics: dict[str, dict[str, Any]] = {}
-        eval_started = time.perf_counter()
-        long_eval_started = time.perf_counter()
-        eval_metrics = _eval_once(seed + 99, eval_symbol_map=long_eval_symbol_map)
-        long_eval_total_sec = float(max(0.0, time.perf_counter() - long_eval_started))
-        _record_timing(
-            "eval_long_horizon_total",
-            long_eval_started,
-            episodes=int(eval_episodes),
-            selection_mode=str(selection_mode),
-        )
-        recent_eval_started = time.perf_counter()
-        recent_eval_metrics = _eval_once(seed + 199, eval_symbol_map=recent_eval_symbol_map)
-        recent_eval_total_sec = float(max(0.0, time.perf_counter() - recent_eval_started))
-        _record_timing(
-            "eval_recent_horizon_total",
-            recent_eval_started,
-            episodes=int(eval_episodes),
-            selection_mode=str(selection_mode),
-        )
-        trader_window_keep_days = (
-            4, 5, 6,
-            8, 9, 10, 11, 12,
-            18, 19, 20, 21, 22,
-            55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65,
-        )
-        for idx, keep_days in enumerate(trader_window_keep_days, start=1):
-            eval_map_window, _window_stats = _clip_symbol_map_to_recent_window(
-                holdout_map if holdout_map else fine_map_effective,
-                keep_days=int(keep_days),
-                min_rows_required=int(min_rows_required),
-            )
-            if not eval_map_window:
-                eval_map_window = dict(holdout_map_effective if holdout_map_effective else fine_map_effective)
-            window_metrics = _eval_once(seed + 199 + idx, eval_symbol_map=eval_map_window)
-            trader_window_eval_metrics[f"window_{int(keep_days)}d"] = {
-                "label": f"{int(keep_days)}d",
-                "window_days": int(keep_days),
-                "metrics": dict(window_metrics),
-            }
-        for band_key, band_label, member_days in (
-            ("band_5d", "approx5d", (4, 5, 6)),
-            ("band_10d", "approx10d", (8, 9, 10, 11, 12)),
-            ("band_20d", "approx20d", (18, 19, 20, 21, 22)),
-            ("band_60d", "approx60d", (55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65)),
-        ):
-            numeric_metric_keys = (
-                "profitability_mean",
-                "profitability_after_fee",
-                "risk_adjusted_return_mean",
-                "max_drawdown_mean",
-                "win_rate_mean",
-                "trade_win_rate_mean",
-                "turnover_cost_ratio",
-            )
-            member_payloads = [
-                trader_window_eval_metrics.get(f"window_{int(day)}d")
-                for day in member_days
-                if isinstance(trader_window_eval_metrics.get(f"window_{int(day)}d"), dict)
-            ]
-            member_metrics = [
-                dict(item.get("metrics") or {})
-                for item in member_payloads
-                if isinstance(item.get("metrics"), dict)
-            ]
-            member_summaries = [
-                _build_eval_summary_payload(
-                    eval_metrics=dict(metrics),
-                    window_days=int(payload.get("window_days") or 0),
-                    label=str(payload.get("label") or ""),
-                )
-                for payload, metrics in zip(member_payloads, member_metrics)
-            ]
-            aggregated_metrics: dict[str, Any] = {"status": "ready", "errors": [], "notes": []}
-            for metric_key in numeric_metric_keys:
-                values = [
-                    float(summary.get(metric_key))
-                    for summary in member_summaries
-                    if isinstance(summary.get(metric_key), (int, float))
-                ]
-                if values:
-                    aggregated_metrics[metric_key] = float(sum(values) / float(len(values)))
-            profitability_sources = [
-                str(summary.get("profitability_after_fee_source") or "").strip()
-                for summary in member_summaries
-                if str(summary.get("profitability_after_fee_source") or "").strip()
-            ]
-            if profitability_sources:
-                aggregated_metrics["profitability_after_fee_source"] = (
-                    f"band_mean[{','.join(str(int(day)) + 'd' for day in member_days)}]"
-                )
-            aggregated_metrics["notes"] = [
-                f"band_member_window_days={','.join(str(int(day)) for day in member_days)}",
-                "aggregation=mean",
-            ]
-            trader_window_band_eval_metrics[band_key] = {
-                "label": band_label,
-                "window_days": int(member_days[len(member_days) // 2]),
-                "min_window_days": int(member_days[0]),
-                "max_window_days": int(member_days[-1]),
-                "member_window_days": list(member_days),
-                "metrics": dict(aggregated_metrics),
-            }
-        eval_total_sec = float(max(0.0, time.perf_counter() - eval_started))
-        _record_timing("eval_total", eval_started, episodes=int(eval_episodes), selection_mode=str(selection_mode))
-        _record_eval_runtime_timing_metadata(
-            runtime_timing=runtime_timing,
-            meta=meta,
-            eval_total_sec=float(eval_total_sec),
-            long_eval_total_sec=float(long_eval_total_sec),
-            recent_eval_total_sec=float(recent_eval_total_sec),
-            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-        )
-        if bool(vector_env_config.get("enabled_effective")):
-            _append_vector_env_note("eval_env_kept_single_env_for_contract_stability")
-
-        # Phase 1 minimal landing: reward decomposition report (facts-only).
-        # Note: this is diagnostics-only; MUST NOT affect training semantics.
-        reward_decomposition_report, reward_knob_influence_audit = (
-            _eval_diagnostics_apply_post_eval_reward_diagnostics_metadata(
-                manifest_metadata=manifest.metadata,
-                eval_metrics=eval_metrics,
-                reward_mode_effective=str(reward_mode_eff),
-                state_standardization_mode_effective=str(state_std_eff),
-                turnover_penalty_coef=float(turnover_penalty_coef_eff),
-                invalid_action_penalty=float(invalid_action_penalty_eff),
-                reward_params_effective=dict(meta.get("reward_params_effective") or {}),
-                algo_cfg_effective=dict(meta.get("algo_cfg_effective") or {}),
-                utc_now_iso_fn=_utc_now_iso,
-                reward_mode_uses_rate_only_fee_reward_fn=_reward_mode_uses_rate_only_fee_reward,
-                diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-            )
-        )
-
-        # ── Quality gate ──────────────────────────────────────────────
-        _MIN_PROFITABILITY = 0.001  # 至少 0.1% 收益
-        _MIN_WIN_RATE = 0.01  # 至少 1% 胜率
-        (
-            quality_passed,
-            quality_reasons,
-            quality_gate_payload,
-            evidence_gate,
-            member_snapshot_fallback_used,
-            member_snapshot_earliest_anchor_used,
-            challenger_compare_summary,
-            challenger_compare_score,
-        ) = _build_post_eval_gate_and_compare_payloads(
-            eval_metrics=eval_metrics,
-            recent_eval_metrics=recent_eval_metrics,
-            trader_window_eval_metrics=trader_window_eval_metrics,
-            trader_window_band_eval_metrics=trader_window_band_eval_metrics,
-            trader_type=str(tt),
-            meta=meta,
-            compare_cfg=compare_cfg,
-            min_profitability=_MIN_PROFITABILITY,
-            min_win_rate=_MIN_WIN_RATE,
-            build_eval_summary_payload_fn=_build_eval_summary_payload,
-            curriculum_plan=curriculum_plan,
-        )
-
-        _eval_diagnostics_log_post_eval_gate_warnings(
-            logger=logger,
-            member_snapshot_fallback_used=bool(member_snapshot_fallback_used),
-            member_snapshot_earliest_anchor_used=bool(member_snapshot_earliest_anchor_used),
-            quality_passed=bool(quality_passed),
-            quality_gate_payload=dict(quality_gate_payload),
-        )
-
-        model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
-        promotion_decision = _evaluate_promotion_decision(
-            challenger_artifact_id=str(model_key),
-            challenger_summary=challenger_compare_summary,
-            incumbent_candidate=compare_incumbent_candidate,
-            compare_cfg=compare_cfg,
-            training_release_lane=str(meta.get("training_release_lane") or ""),
-            release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
-        )
-        if str(training_mode) == "shadow_reset_candidate":
-            shadow_would_promote = bool(promotion_decision.get("promoted"))
-            shadow_original = dict(promotion_decision)
-            promotion_decision = {
-                **dict(promotion_decision),
-                "decision": "keep_incumbent",
-                "promoted": False,
-                "reason": "shadow_reset_candidate_observation_only",
-                "decision_reasons": ["shadow_reset_candidate_observation_only"],
-                "shadow_candidate_would_promote": bool(shadow_would_promote),
-                "shadow_candidate_original_decision": dict(shadow_original),
-            }
-        promotion_decision = _apply_observation_schema_lifecycle_promotion_guard(
-            promotion_decision=dict(promotion_decision),
-            observation_schema_lifecycle=str(meta.get("observation_schema_lifecycle") or ""),
-        )
-        bootstrap_incumbent_decision = _evaluate_bootstrap_incumbent_decision(
-            incumbent_candidate=incumbent_candidate,
-            incumbent_source=str(incumbent_source or ""),
-            promotion_decision=promotion_decision,
-            challenger_summary=challenger_compare_summary,
-            evidence_gate=dict(evidence_gate),
-            training_mode=str(training_mode),
-            meta=meta,
-        )
-        promotion_decision["compare_window"] = _eval_diagnostics_build_promotion_compare_window_payload(
-            as_of_date=as_of_date,
-            window_days=int(window),
-            selection_mode=str(selection_mode),
-            curriculum_plan=dict(curriculum_plan),
-        )
-        _detach_env(model)
-        artifact_save_started = time.perf_counter()
-        artifact_id = store.save_model(
-            model_key=model_key,
-            model_obj=model,
-            metadata=_build_artifact_save_metadata_payload(
-                trainer="trader_rl_runtime",
-                trader_type=tt,
-                run_id=run_id,
-                as_of_date=as_of_date,
-                window_days=int(window),
-                seed=int(seed),
-                stage="broad_then_fine",
-                algo=algo_cls.__name__,
-                algo_cfg=dict(algo_cfg_effective),
-                broad_stats=broad_stats,
-                fine_stats=fine_stats,
-                manifest_path=run_dir / "manifest.json",
-                training_mode=str(training_mode),
-                parent_artifact_id=parent_artifact_id,
-                parent_trader_type=parent_trader_type,
-                incumbent_artifact_id_before_run=incumbent_artifact_id_before_run,
-                optimization_context=dict(optimization_context),
-                compatibility_signature=dict(compatibility_signature),
-                shadow_reset_policy=dict(shadow_reset_policy),
-                training_budget_effective=dict(meta.get("training_budget_effective") or {}),
-                curriculum_window_plan=dict(curriculum_plan),
-                challenger_compare_summary=dict(challenger_compare_summary),
-                challenger_compare_score=float(challenger_compare_score),
-                compare_score_formula=dict(_build_compare_formula_payload(compare_cfg)),
-                promotion_decision=dict(promotion_decision),
-                quality_gate=dict(quality_gate_payload),
-                evidence_gate=dict(evidence_gate),
-                warm_start=dict(getattr(manifest, "warm_start", {}) or {}),
-                disable_incumbent_resolution=bool(disable_incumbent_resolution),
-            ),
-        )
-        _record_timing("artifact_save", artifact_save_started)
-        promotion_decision["challenger_artifact_id"] = str(artifact_id)
-        bootstrap_incumbent_decision["challenger_artifact_id"] = str(artifact_id)
-
-        learning_fields_shadow_path = run_dir / "learning_fields_shadow.json"
-        learning_fields_shadow_summary: dict[str, Any]
-        shadow_started = time.perf_counter()
-        try:
-            shadow_symbol_map = fine_map if fine_map else (holdout_map if holdout_map else broad_train_map)
-            ready_for_learned_fields, blocked_reasons = _eval_diagnostics_resolve_learning_fields_shadow_readiness(
-                quality_passed=bool(quality_passed),
-                evidence_gate=dict(evidence_gate),
-            )
-            learning_fields_shadow_summary = _build_learning_fields_shadow_artifact(
-                model=model,
-                symbol_to_df=dict(fine_map_effective if fine_map_effective else shadow_symbol_map or {}),
-                trader_type=str(tt),
-                run_id=str(run_id),
-                as_of_date=as_of_date,
-                manifest_path=run_dir / "manifest.json",
-                out_path=learning_fields_shadow_path,
-                artifact_id=str(artifact_id),
-                initial_balance=float(initial_balance),
-                window_size=int(window_size),
-                risk_params_override=dict(risk_params_override or {}),
-                disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
-                enable_fundamental=bool(enable_fundamental),
-                enable_sector_features=bool(enable_sector_features),
-                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-                enable_sector_raw_facts=bool(enable_sector_raw_facts),
-                enable_cyq_features=bool(enable_cyq_features),
-                enable_market_env_features=bool(enable_market_env_features),
-                enable_market_env_probe_features=bool(enable_market_env_probe_features),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-                enable_stock_behavior_features=bool(enable_stock_behavior_features),
-                enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
-                fundamental_analyzer=fundamental_analyzer,
-                fundamental_config=fundamental_config,
-                state_standardization_mode=str(state_std_eff),
-                ready_for_learned_fields=bool(ready_for_learned_fields),
-                blocked_reasons=list(blocked_reasons),
-                env_family=str(env_family),
-                seat_symbol_count=int(seat_symbol_count),
-                action_space_family=str(action_space_family),
-                seat_target_position_buckets=list(seat_target_position_buckets_eff),
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS as exc:
-            learning_fields_shadow_summary = _eval_diagnostics_build_learning_fields_shadow_error_summary(
-                out_path=learning_fields_shadow_path,
-                error=exc,
-            )
-        _record_timing(
-            "learning_fields_shadow",
-            shadow_started,
-            status=str((learning_fields_shadow_summary or {}).get("status") or "unknown"),
-        )
-        _eval_diagnostics_raise_if_learning_fields_shadow_failed(
+            build_training_env_common_kwargs_fn=_env_build_training_env_common_kwargs,
+            build_learning_env_fn=_build_learning_env,
+            vector_env_config=dict(vector_env_config),
+            broad_train_map_effective=dict(broad_train_map_effective),
+            fine_map_effective=dict(fine_map_effective),
+            seed=int(seed),
+            observation_contract=dict(observation_contract),
+            action_space_identity=dict(action_space_identity),
             meta=meta,
             manifest=manifest,
-            learning_fields_shadow_summary=dict(learning_fields_shadow_summary or {}),
-        )
-
-        manifest.status = "completed"
-        manifest.finished_at_utc = _utc_now_iso()
-        manifest_path = run_dir / "manifest.json"
-        manifest.stages = _build_completed_manifest_stages(
-            stage1_steps=int(stage1_actual_steps),
-            stage2_steps=int(stage2_actual_steps),
-            stage1_budget_steps=int(stage1_budget_steps),
-            stage2_budget_steps=int(stage2_budget_steps),
-            broad_stats=broad_stats,
-            fine_stats=fine_stats,
-            model_key=model_key,
-            artifact_id=str(artifact_id),
-        )
-        manifest.metrics = _build_completed_manifest_metrics(
-            eval_metrics=eval_metrics,
-            quality_gate_payload=dict(quality_gate_payload),
-            evidence_gate=dict(evidence_gate),
-            challenger_compare_summary=dict(challenger_compare_summary),
-            challenger_compare_score=float(challenger_compare_score),
-            incumbent_candidate=(
-                dict(compare_incumbent_candidate or {}) if isinstance(compare_incumbent_candidate, dict) else None
-            ),
-            optimization_context=dict(optimization_context),
-            promotion_decision=dict(promotion_decision),
-        )
-        _record_timing("total_runtime", run_total_started)
-        try:
-            _apply_completed_vector_runtime_timing_metadata(
-                runtime_timing=runtime_timing,
-                runtime_metadata=meta,
-                stage1_actual_steps=int(stage1_actual_steps),
-                stage2_actual_steps=int(stage2_actual_steps),
-            )
-        except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
-            pass
-        _apply_completed_manifest_metadata(
-            manifest_metadata=manifest.metadata,
-            runtime_metadata=meta,
-            learned_fields_artifact_path=learning_fields_shadow_path,
-            learning_fields_shadow_summary=dict(learning_fields_shadow_summary or {}),
+            run_dir=run_dir,
+            write_training_run_manifest_fn=_finalization_write_training_run_manifest,
+            obs_builder_id=str(_OBS_BUILDER_ID),
             training_mode=str(training_mode),
             parent_artifact_id=parent_artifact_id,
-            parent_trader_type=parent_trader_type,
-            incumbent_artifact_id_before_run=incumbent_artifact_id_before_run,
-            optimization_context=dict(optimization_context),
-            compatibility_signature=dict(compatibility_signature),
-            challenger_compare_summary=dict(challenger_compare_summary),
-            challenger_compare_score=float(challenger_compare_score),
-            promotion_decision=dict(promotion_decision),
-            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-            disable_incumbent_resolution=bool(disable_incumbent_resolution),
+            self_bootstrap=dict(self_bootstrap),
+            store=store,
+            algo_cls=algo_cls,
+            device=str(device),
+            algo_cfg_effective=dict(algo_cfg_effective),
+            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
+            selection_mode=str(selection_mode),
+            write_progress=_best_effort_write_progress,
+            utc_now_iso_fn=_utc_now_iso,
+            record_timing=_record_timing,
+            set_timing_segment=_set_timing_segment,
+            append_vector_env_note=_append_vector_env_note,
+            record_vector_env_stage=_record_vector_env_stage,
+            early_stop_state=dict(early_stop_state),
+            stage1_steps=int(stage1_steps),
+            stage2_steps=int(stage2_steps),
+            copy_policy_state_fn=_copy_policy_state,
         )
-        registry_write_gate, _snapshot_sync_result = _registry_publish_completed_incumbent_and_serving_snapshots(
-            runtime_dir=runtime_dir,
-            run_dir=run_dir,
-            manifest=manifest,
-            runtime_metadata=meta,
-            trader_type=str(tt),
-            as_of_date=str(as_of_date),
-            artifact_id=str(artifact_id),
-            registry_write_enabled=bool(registry_write_enabled),
-            compatibility_signature=dict(compatibility_signature),
-            challenger_compare_summary=dict(challenger_compare_summary),
-            challenger_compare_score=float(challenger_compare_score),
-            promotion_decision=dict(promotion_decision),
-            evaluate_registry_write_gate_fn=_evaluate_registry_write_gate,
-            build_incumbent_registry_path_fn=_build_incumbent_registry_path,
-            build_bootstrap_incumbent_registry_path_fn=_build_bootstrap_incumbent_registry_path,
-            build_incumbent_registry_lock_path_fn=_build_incumbent_registry_lock_path,
-            build_bootstrap_incumbent_registry_lock_path_fn=_build_bootstrap_incumbent_registry_lock_path,
-            acquire_runtime_process_lock_with_retry_fn=_acquire_runtime_process_lock_with_retry,
-            load_incumbent_registry_fn=_load_incumbent_registry,
-            load_bootstrap_incumbent_registry_fn=_load_bootstrap_incumbent_registry,
-            write_incumbent_registry_fn=_write_incumbent_registry,
-            write_bootstrap_incumbent_registry_fn=_write_bootstrap_incumbent_registry,
-            build_incumbent_registry_entry_payload_fn=_build_incumbent_registry_entry_payload,
+        meta = dict(training_flow_result["meta"])
+        manifest = training_flow_result["manifest"]
+        risk_params_override = dict(training_flow_result["risk_params_override"])
+        training_env_common_kwargs = dict(training_flow_result["training_env_common_kwargs"])
+        model = training_flow_result["model"]
+        env1 = training_flow_result["env1"]
+        env2 = training_flow_result["env2"]
+        stage1_actual_steps = int(training_flow_result["stage1_actual_steps"])
+        stage2_actual_steps = int(training_flow_result["stage2_actual_steps"])
+        stage1_budget_steps = int(training_flow_result["stage1_budget_steps"])
+        stage2_budget_steps = int(training_flow_result["stage2_budget_steps"])
+
+        eval_flow_result = _helper_run_post_training_eval_flow_from_runtime_context(
+            runtime_context={**globals(), **locals()}
+        )
+        meta = dict(eval_flow_result["meta"])
+        manifest.metadata = dict(meta)
+        eval_metrics = dict(eval_flow_result["eval_metrics"])
+        quality_passed = bool(eval_flow_result["quality_passed"])
+        quality_gate_payload = dict(eval_flow_result["quality_gate_payload"])
+        evidence_gate = dict(eval_flow_result["evidence_gate"])
+        challenger_compare_summary = dict(eval_flow_result["challenger_compare_summary"])
+        challenger_compare_score = float(eval_flow_result["challenger_compare_score"])
+        promotion_decision = dict(eval_flow_result["promotion_decision"])
+        bootstrap_incumbent_decision = dict(eval_flow_result["bootstrap_incumbent_decision"])
+        artifact_id = str(eval_flow_result["artifact_id"])
+        learning_fields_shadow_path = Path(eval_flow_result["learning_fields_shadow_path"])
+        learning_fields_shadow_summary = dict(eval_flow_result["learning_fields_shadow_summary"])
+        manifest.stages = dict(eval_flow_result["completed_manifest_stages"])
+        manifest.metrics = dict(eval_flow_result["completed_manifest_metrics"])
+        model_key = f"trader_rl_{tt}_{as_of_date}_{run_id}"
+
+        return _helper_finalize_completed_run_from_runtime_context(
+            runtime_context={**globals(), **locals()},
             emit_registry_write_gate_audit_fn=lambda **kwargs: _registry_emit_registry_write_gate_audit(
                 **kwargs,
                 audit_logger_obj=audit_logger,
                 generate_trace_id_fn=generate_trace_id,
                 diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             ),
-            sync_rl_serving_model_snapshots_for_trader_fn=sync_rl_serving_model_snapshots_for_trader,
-            build_serving_model_snapshots_metadata_fn=_build_serving_model_snapshots_metadata,
-            apply_serving_model_snapshots_metadata_fn=_apply_serving_model_snapshots_metadata,
-            utc_now_iso_fn=_utc_now_iso,
-            diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
-        )
-        return _finalize_completed_training_run(
-            manifest=manifest,
-            runtime_metadata=meta,
-            started_at_dt=started_at_dt,
-            started_at_utc=started_at,
-            run_id=run_id,
-            trader_type=tt,
-            window_days=int(window),
-            as_of_date=as_of_date,
-            run_dir=run_dir,
-            artifact_id=str(artifact_id),
-            manifest_path=manifest_path,
-            history_path=history_path,
-            eval_metrics=eval_metrics,
-            evidence_gate=dict(evidence_gate),
-            promotion_decision=dict(promotion_decision),
-            bootstrap_incumbent_decision=dict(bootstrap_incumbent_decision),
-            selection_fact=selection_fact,
-            receipt_id=receipt_id,
-            progress_path=progress_path,
-            write_progress=_best_effort_write_progress,
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
-            eval_episodes=int(eval_episodes),
-            quality_passed=bool(quality_passed),
         )
 
     except Exception as exc:  # noqa: BLE001 - top-level finalizer must persist failed training manifests.
-        return _finalize_failed_training_run(
+        return _helper_finalize_failed_run_from_runtime_context(
+            runtime_context={**globals(), **locals()},
             exc=exc,
-            manifest=manifest,
-            runtime_metadata=meta,
-            runtime_timing=runtime_timing,
-            record_timing=_record_timing,
-            run_total_started=run_total_started,
-            started_at_dt=started_at_dt,
-            started_at_utc=started_at,
-            run_id=run_id,
-            trader_type=tt,
-            window_days=int(window),
-            as_of_date=as_of_date,
-            run_dir=run_dir,
-            history_path=history_path,
-            selection_fact=selection_fact,
-            receipt_id=receipt_id,
-            progress_path=progress_path,
-            write_progress=_best_effort_write_progress,
-            stage1_steps=int(stage1_steps),
-            stage2_steps=int(stage2_steps),
         )
     finally:
-        seen_env_ids: set[int] = set()
-        for env_obj in (env1, env2):
-            if env_obj is None:
-                continue
-            env_id = id(env_obj)
-            if env_id in seen_env_ids:
-                continue
-            seen_env_ids.add(env_id)
-            try:
-                env_obj.close()
-            except (AttributeError, RuntimeError, OSError, TypeError, ValueError):
-                pass
+        _helper_close_training_envs(envs=[env1, env2])
 
 
 __all__ = ["run_scheduled_trader_rl_training_job", "TraderRLTrainingRunManifest"]

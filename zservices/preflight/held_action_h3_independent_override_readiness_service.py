@@ -20,6 +20,8 @@ SCHEMA_VERSION = "held_action_h3_independent_override_readiness_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
+_RUNTIME_TMP_DIR = "tmp"
+_REPORTS_TRADER_PLANS_ROOT = Path("reports") / "trader_plans"
 TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 HELD_ACTION_FAMILY: tuple[str, ...] = ("held_keep", "held_reduce", "held_exit", "held_add")
 H3_DRY_RUN_ALLOWED_SIGNAL_FIELDS: tuple[str, ...] = (
@@ -1856,8 +1858,8 @@ def generate_held_action_h3_independent_override_readiness(
     history_keep: int = DEFAULT_HISTORY_KEEP,
 ) -> dict[str, Any]:
     generated_at = _utc_now_iso()
-    held_evidence = _try_read_json(input_root / "tmp" / "held_action_formal_candidate_evidence_last.json") or {}
-    training_summary = _try_read_json(input_root / "tmp" / "held_action_shadow_training_last.json") or {}
+    held_evidence = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json") or {}
+    training_summary = _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_shadow_training_last.json") or {}
     promotion = _try_read_json(input_root / "promotion_evidence_last.json") or {}
     profit_path = _try_read_json(input_root / "profit_path_diagnostics_last.json") or {}
     manifest, manifest_path = _load_shadow_manifest(input_root=input_root, training_summary=training_summary)
@@ -1919,7 +1921,7 @@ def generate_held_action_h3_independent_override_readiness(
         if item not in deduped_global_blockers:
             deduped_global_blockers.append(item)
     rl_feedback_contract = get_held_action_rl_feedback_policy_contract()
-    plan_cache_root = input_root.parent / "reports" / "trader_plans"
+    plan_cache_root = input_root.parent / _REPORTS_TRADER_PLANS_ROOT
     real_plan_cache_scan = build_h3_apply_candidate_real_plan_cache_diff_scan(
         plan_root=plan_cache_root,
         max_valid_samples=5,
@@ -2025,12 +2027,12 @@ def generate_held_action_h3_independent_override_readiness(
         "rollback_plan": "删除/忽略本只读 H3 readiness latest/history；正式交易链继续读取 H0-H2 既有产物。",
         "evidence_refs": {
             "held_action_formal_candidate_evidence": (
-                (input_root / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+                (input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if held_evidence
                 else ""
             ),
             "held_action_shadow_training": (
-                (input_root / "tmp" / "held_action_shadow_training_last.json").as_posix()
+                (input_root / _RUNTIME_TMP_DIR / "held_action_shadow_training_last.json").as_posix()
                 if training_summary
                 else ""
             ),
@@ -2045,8 +2047,8 @@ def generate_held_action_h3_independent_override_readiness(
         },
     }
     if write:
-        last_path = output_root / "tmp" / "held_action_h3_independent_override_readiness_last.json"
-        history_dir = output_root / "tmp" / "held_action_h3_independent_override_readiness_history"
+        last_path = output_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_last.json"
+        history_dir = output_root / _RUNTIME_TMP_DIR / "held_action_h3_independent_override_readiness_history"
         history_name = f"{generated_at.replace(':', '').replace('+', '_')}_held_action_h3_independent_override_readiness.json"
         payload["artifacts"] = {
             "last_path": last_path.as_posix(),

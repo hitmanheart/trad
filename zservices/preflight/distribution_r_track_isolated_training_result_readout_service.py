@@ -13,6 +13,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_ISOLATED_OUTPUT_ROOT,
+)
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
     prune_history,
@@ -27,7 +30,6 @@ SCHEMA_VERSION = "distribution_r_track_isolated_training_result_readout_v1"
 PRODUCER_VERSION = "distribution_r_track_isolated_training_result_readout_service_v1"
 DEFAULT_RUNTIME_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "research" / "distribution_r_track"
-DEFAULT_ISOLATED_OUTPUT_ROOT = Path("runtime_data") / "tmp" / "rl_distribution_risk_isolated_training"
 DEFAULT_HISTORY_KEEP = 30
 _EXPECTED_FIRST_PASS_TRADERS = ("stable", "trend")
 

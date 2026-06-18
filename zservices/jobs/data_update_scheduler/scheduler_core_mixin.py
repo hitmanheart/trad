@@ -20,13 +20,12 @@ from apscheduler.triggers.cron import CronTrigger
 from share.tasks.task_scheduler import BaseTaskScheduler
 from zservices.governance.service_orchestrator import ServiceOrchestrator
 from zservices.trading.trading_plan_generation_shared import (
-    _formal_team_plan_file_candidates,
-    _resolve_existing_formal_team_plan_path,
+    formal_team_plan_file_candidates,
+    resolve_existing_formal_team_plan_path,
 )
 
 from .defaults import resolve_history_dir
-from .runner import TaskHandler
-from .runner import enqueue_task, get_runnable_tasks, start_task_execution
+from .runner import TaskHandler, enqueue_task, get_runnable_tasks, start_task_execution
 from .scheduler_config import DataUpdateSchedulerConfig
 from .scheduler_settings_service import is_daily_scheduler_enabled
 from .scheduler_task_registry import SchedulerTaskRegistry
@@ -64,7 +63,7 @@ def _resolve_distribution_t_track_pre_open_as_of_date(*, reference_date: str) ->
     if not requested:
         return None
     plan_root = Path("reports") / "trader_plans"
-    today_plan = _resolve_existing_formal_team_plan_path(plan_root / requested, include_baseline=True)
+    today_plan = resolve_existing_formal_team_plan_path(plan_root / requested, include_baseline=True)
     return requested if today_plan is not None else None
 
 
@@ -78,7 +77,7 @@ class DataUpdateSchedulerCoreMixin:
     @staticmethod
     def _startup_gap_plan_paths(*, as_of_date: str) -> list[Path]:
         plan_dir = Path("reports") / "trader_plans" / str(as_of_date)
-        return [plan_dir / name for name in _formal_team_plan_file_candidates(include_baseline=True)] + [
+        return [plan_dir / name for name in formal_team_plan_file_candidates(include_baseline=True)] + [
             plan_dir / f"trading_plan_{trader_type}.json" for trader_type in _FORMAL_TRADER_TYPES
         ]
 
@@ -662,7 +661,7 @@ class DataUpdateSchedulerCoreMixin:
                 )
                 return
             plan_dir = _build_distribution_t_track_pre_open_plan_dir(as_of_date=as_of_date)
-            formal_plan_path = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+            formal_plan_path = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
             if formal_plan_path is None:
                 logger.info(
                     "跳过 T轨 09:00 盘前修订: 当日 formal plan 不存在 [as_of_date=%s, dir=%s]",

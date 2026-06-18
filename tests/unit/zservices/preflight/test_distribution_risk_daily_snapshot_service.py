@@ -10,9 +10,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.preflight.distribution_risk_daily_snapshot_service import (
+    FULLSCOPE_SOURCE_MODE,
+    OUT_HISTORY_DIR_NAME,
+    OUT_LAST_NAME,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
+    SOURCE_SELECTION_POLICY,
     generate_distribution_risk_daily_snapshot,
     generate_distribution_risk_daily_snapshot_batch,
 )
@@ -21,6 +26,14 @@ from zservices.preflight.distribution_risk_daily_snapshot_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _fullscope_last_under(runtime_root: Path) -> Path:
+    return runtime_root / FULLSCOPE_RELATIVE_PATH
+
+
+def _fullscope_root_under(runtime_root: Path) -> Path:
+    return _fullscope_last_under(runtime_root).parent
 
 
 def _report_payload(*, trade_date: str, score: float, symbol: str = "000001.SZ", generated_at: str = "2026-05-30T08:00:00Z") -> dict[str, Any]:
@@ -61,7 +74,7 @@ def _report_payload(*, trade_date: str, score: float, symbol: str = "000001.SZ",
 
 def test_generate_distribution_risk_daily_snapshot_prefers_fullscope_source(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
-    fullscope_last = runtime_root / "tmp" / "structure_intent_fullscope" / "structure_intent_report_last.json"
+    fullscope_last = _fullscope_last_under(runtime_root)
     legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
     _write_json(fullscope_last, _report_payload(trade_date="2026-05-29", score=0.69, generated_at="2026-05-30T08:00:00Z"))
     _write_json(legacy_last, _report_payload(trade_date="2026-05-29", score=0.12, generated_at="2026-05-30T08:30:00Z"))
@@ -72,46 +85,64 @@ def test_generate_distribution_risk_daily_snapshot_prefers_fullscope_source(tmp_
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "ready"
     assert out["as_of_date"] == "2026-05-29"
-    assert out["source_report"]["source_mode"] == "structure_intent_fullscope"
+    assert out["source_report"]["source_mode"] == FULLSCOPE_SOURCE_MODE
     row = out["symbol_snapshot_map"]["000001.SZ"]
     assert row["structure_distribution_risk_score"] == 69.0
     assert row["structure_distribution_risk_level"] == "high"
     assert row["producer_version"] == PRODUCER_VERSION
-    assert (runtime_root / "distribution_risk_daily_snapshot_last.json").exists()
-    assert any((runtime_root / "distribution_risk_daily_snapshot_history").glob("*.json"))
+    assert (runtime_root / OUT_LAST_NAME).exists()
+    assert any((runtime_root / OUT_HISTORY_DIR_NAME).glob("*.json"))
 
 
-def test_generate_distribution_risk_daily_snapshot_falls_back_to_legacy_tmp(tmp_path: Path) -> None:
+def test_generate_distribution_risk_daily_snapshot_blocks_legacy_tmp_even_before_cutover(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
     legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
     _write_json(legacy_last, _report_payload(trade_date="2026-05-14", score=0.18))
 
     out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=False)
 
-    assert out["status"] == "ready"
-    assert out["source_report"]["source_mode"] == "structure_intent_legacy_tmp"
-    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 18.0
-    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_level"] == "low"
+    assert out["status"] == "missing_structure_intent_source_window"
+    assert out["as_of_date"] in {"", "2026-05-14"}
+    assert out["source_selection_policy"] == SOURCE_SELECTION_POLICY
+    assert out["symbol_snapshot_map"] == {}
 
 
-def test_generate_distribution_risk_daily_snapshot_blocks_legacy_tmp_after_fullscope_cutover(
-    tmp_path: Path,
-) -> None:
+def test_generate_distribution_risk_daily_snapshot_blocks_sample_rows_preview_fallback(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
-    legacy_last = runtime_root / "tmp" / "structure_intent_report_last.json"
-    _write_json(legacy_last, _report_payload(trade_date="2026-05-28", score=0.18))
+    fullscope_last = _fullscope_last_under(runtime_root)
+    _write_json(
+        fullscope_last,
+        {
+            "generated_at": "2026-05-30T08:00:00Z",
+            "run_id": "demo_preview_only",
+            "research_only": True,
+            "formal_use_allowed": False,
+            "results": {
+                "windows": [
+                    {
+                        "trade_date": "2026-05-29",
+                        "sample_rows_preview": [
+                            {
+                                "symbol": "000001.SZ",
+                                "structure_scores": {"distribution_risk_score": 0.91},
+                            }
+                        ],
+                    }
+                ]
+            },
+        },
+    )
 
     out = generate_distribution_risk_daily_snapshot(input_root=runtime_root, output_root=runtime_root, write=False)
 
     assert out["status"] == "missing_structure_intent_source_window"
-    assert out["as_of_date"] == ""
-    assert out["source_selection_policy"] == "prefer_fullscope_and_block_legacy_from_2026-05-15"
+    assert out["source_selection_policy"] == SOURCE_SELECTION_POLICY
     assert out["symbol_snapshot_map"] == {}
 
 
 def test_generate_distribution_risk_daily_snapshot_uses_history_for_requested_as_of_date(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
-    fullscope_root = runtime_root / "tmp" / "structure_intent_fullscope"
+    fullscope_root = _fullscope_root_under(runtime_root)
     _write_json(
         fullscope_root / "structure_intent_report_last.json",
         _report_payload(trade_date="2026-05-30", score=0.21, generated_at="2026-05-30T09:00:00Z"),
@@ -135,7 +166,7 @@ def test_generate_distribution_risk_daily_snapshot_uses_history_for_requested_as
 
 def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_from_one_scan(tmp_path: Path) -> None:
     runtime_root = tmp_path / "runtime_data"
-    fullscope_root = runtime_root / "tmp" / "structure_intent_fullscope"
+    fullscope_root = _fullscope_root_under(runtime_root)
     _write_json(
         fullscope_root / "structure_intent_report_history" / "2026-05-30__demo.json",
         {
@@ -163,7 +194,7 @@ def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_f
     assert out["generated_dates"] == ["2026-05-28", "2026-05-29"]
     assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
     assert out["payloads_by_date"]["2026-05-29"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 21.0
-    assert (runtime_root / "distribution_risk_daily_snapshot_last.json").exists()
+    assert (runtime_root / OUT_LAST_NAME).exists()
 
 
 def test_generate_distribution_risk_daily_snapshot_batch_reuses_existing_ready_history(tmp_path: Path) -> None:

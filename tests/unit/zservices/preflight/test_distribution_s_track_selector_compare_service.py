@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from zservices.preflight.distribution_s_track_selector_compare_service import (
+    DEFAULT_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_s_track_selector_compare,
@@ -22,6 +23,10 @@ from zservices.preflight.distribution_s_track_selector_compare_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _write_stock_daily_csv(root: Path, trade_date: str, rows: list[str]) -> None:
@@ -77,7 +82,7 @@ def test_generate_distribution_s_track_selector_compare_drops_high_risk_candidat
 
     out = generate_distribution_s_track_selector_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_s_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         write=True,
@@ -105,8 +110,8 @@ def test_generate_distribution_s_track_selector_compare_drops_high_risk_candidat
     assert stable_risk_rows["BBB.SZ"]["risk_weight"] == pytest.approx(1.0)
     assert float(stable["baseline_future_return_5d_mean"] or 0.0) < float(stable["adjusted_future_return_5d_mean"] or 0.0)
     assert float(stable["baseline_future_return_5d_mean"] or 0.0) < float(stable["downweighted_future_return_5d_mean"] or 0.0)
-    assert (runtime_root / "research" / "distribution_s_track" / "distribution_s_track_selector_compare_last.json").exists()
-    assert any((runtime_root / "research" / "distribution_s_track" / "distribution_s_track_selector_compare_history").glob("*.json"))
+    assert (_research_root_under(runtime_root) / "distribution_s_track_selector_compare_last.json").exists()
+    assert any((_research_root_under(runtime_root) / "distribution_s_track_selector_compare_history").glob("*.json"))
 
 
 def test_generate_distribution_s_track_selector_compare_adds_research_only_soft_downweight_view(
@@ -177,7 +182,7 @@ def test_generate_distribution_s_track_selector_compare_adds_research_only_soft_
 
     out = generate_distribution_s_track_selector_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_s_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         write=False,
@@ -219,7 +224,7 @@ def test_generate_distribution_s_track_selector_compare_respects_explicit_watch_
 
     out = generate_distribution_s_track_selector_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_s_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         watch_list_symbols=["BBB.SZ"],

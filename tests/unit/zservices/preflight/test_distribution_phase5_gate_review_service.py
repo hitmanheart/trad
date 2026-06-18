@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_phase5_gate_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     build_distribution_phase5_gate_review_summary,
@@ -21,6 +22,14 @@ from zservices.preflight.distribution_phase5_gate_review_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
+
+
+def _track_root_under(runtime_root: Path, track: str) -> Path:
+    return runtime_root / "research" / f"distribution_{track}_track"
 
 
 def test_generate_distribution_phase5_gate_review_summarizes_current_track_signals(tmp_path: Path) -> None:
@@ -36,7 +45,7 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_s_track" / "distribution_s_track_selector_compare_last.json",
+        _track_root_under(runtime_root, "s") / "distribution_s_track_selector_compare_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -48,7 +57,7 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_last.json",
+        _track_root_under(runtime_root, "r") / "distribution_r_track_observation_candidate_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -60,7 +69,7 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_d_track" / "distribution_d_track_exit_compare_last.json",
+        _track_root_under(runtime_root, "d") / "distribution_d_track_exit_compare_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -74,7 +83,7 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
 
     out = generate_distribution_phase5_gate_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_phase5",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=True,
     )
@@ -364,7 +373,7 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_backfill_paylo
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_last.json",
+        _track_root_under(runtime_root, "r") / "distribution_r_track_observation_candidate_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -376,7 +385,7 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_backfill_paylo
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_backfill_last.json",
+        _track_root_under(runtime_root, "r") / "distribution_r_track_backfill_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -435,7 +444,7 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_no_write_ablat
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_no_write_ablation_readout_last.json",
+        _track_root_under(runtime_root, "r") / "distribution_r_track_no_write_ablation_readout_last.json",
         {
             "as_of_date": as_of,
             "status": "ready",
@@ -456,7 +465,7 @@ def test_generate_distribution_phase5_gate_review_prefers_r_track_no_write_ablat
 
     out = generate_distribution_phase5_gate_review(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_phase5",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=False,
     )

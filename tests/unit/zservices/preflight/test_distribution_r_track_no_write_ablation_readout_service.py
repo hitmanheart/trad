@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_r_track_no_write_ablation_readout_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_r_track_no_write_ablation_readout,
@@ -22,13 +23,18 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
+
+
 def test_generate_distribution_r_track_no_write_ablation_readout_marks_worth_isolated_experiment(
     tmp_path: Path,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
+    research_root = _research_root_under(runtime_root)
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_last.json",
+        research_root / "distribution_r_track_observation_candidate_last.json",
         {
             "as_of_date": as_of,
             "summary": {"row_count_total": 120, "high_or_critical_row_count": 14},
@@ -53,7 +59,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_marks_worth_iso
         },
     )
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_backfill_last.json",
+        research_root / "distribution_r_track_backfill_last.json",
         {
             "as_of_date": as_of,
             "summary": {
@@ -73,10 +79,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_marks_worth_iso
         },
     )
     _write_json(
-        runtime_root
-        / "research"
-        / "distribution_r_track"
-        / "distribution_r_track_isolated_ablation_pre_review_last.json",
+        research_root / "distribution_r_track_isolated_ablation_pre_review_last.json",
         {
             "as_of_date": as_of,
             "review_summary": {
@@ -100,7 +103,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_marks_worth_iso
 
     out = generate_distribution_r_track_no_write_ablation_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=research_root,
         as_of_date=as_of,
         write=True,
     )
@@ -123,12 +126,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_marks_worth_iso
     assert out["ready_for_runtime_profile"] is False
     assert out["safety_floor"]["training_started"] is False
     assert "formal_rl_cutover" in out["must_not_read_as"]
-    assert (
-        runtime_root
-        / "research"
-        / "distribution_r_track"
-        / "distribution_r_track_no_write_ablation_readout_last.json"
-    ).exists()
+    assert (research_root / "distribution_r_track_no_write_ablation_readout_last.json").exists()
 
 
 def test_generate_distribution_r_track_no_write_ablation_readout_stays_research_only_when_pre_review_blocks(
@@ -136,12 +134,13 @@ def test_generate_distribution_r_track_no_write_ablation_readout_stays_research_
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     as_of = "2026-05-30"
+    research_root = _research_root_under(runtime_root)
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_last.json",
+        research_root / "distribution_r_track_observation_candidate_last.json",
         {"as_of_date": as_of, "summary": {"row_count_total": 4}},
     )
     _write_json(
-        runtime_root / "research" / "distribution_r_track" / "distribution_r_track_backfill_last.json",
+        research_root / "distribution_r_track_backfill_last.json",
         {
             "as_of_date": as_of,
             "summary": {
@@ -151,10 +150,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_stays_research_
         },
     )
     _write_json(
-        runtime_root
-        / "research"
-        / "distribution_r_track"
-        / "distribution_r_track_isolated_ablation_pre_review_last.json",
+        research_root / "distribution_r_track_isolated_ablation_pre_review_last.json",
         {
             "as_of_date": as_of,
             "review_summary": {"ready_for_isolated_ablation_design": False},
@@ -164,7 +160,7 @@ def test_generate_distribution_r_track_no_write_ablation_readout_stays_research_
 
     out = generate_distribution_r_track_no_write_ablation_readout(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=research_root,
         as_of_date=as_of,
         write=False,
     )

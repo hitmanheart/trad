@@ -362,7 +362,11 @@ class BaseEnvTrader(IExpertModel):
         # 可以从配置或模型中提取特征名称
         return self.config.get("feature_names", [])
 
-    def evaluate_training_result(self, model, validation_data) -> EvaluationMetrics:
+    def evaluate_training_result(
+        self,
+        model: object,
+        validation_data: object | None,
+    ) -> EvaluationMetrics:
         """历史残留评估壳：评估历史训练结果的统一评估入口。
 
         默认实现不允许返回任何"占位/模拟"指标。

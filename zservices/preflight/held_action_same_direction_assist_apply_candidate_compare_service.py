@@ -25,11 +25,13 @@ SCHEMA_VERSION = "held_action_same_direction_assist_apply_candidate_compare_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TMP_DIR = "tmp"
 DEFAULT_COMPARE_EVIDENCE_LAST = (
-    Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_evidence_last.json"
+    Path(_RUNTIME_TMP_DIR) / "held_action_same_direction_assist_apply_candidate_compare_evidence_last.json"
 )
 DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR = (
-    Path("tmp") / "held_action_same_direction_assist_apply_candidate_compare_evidence_history"
+    Path(_RUNTIME_TMP_DIR) / "held_action_same_direction_assist_apply_candidate_compare_evidence_history"
 )
 
 
@@ -63,7 +65,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
 
 def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> tuple[dict[str, Any] | None, Path | None]:
     candidates = [preferred_root / relative_path]
-    runtime_root = Path("runtime_data")
+    runtime_root = _RUNTIME_ROOT
     fallback = runtime_root / relative_path
     if fallback not in candidates:
         candidates.append(fallback)
@@ -78,7 +80,7 @@ def _load_current_gate_inputs(
     input_root: Path,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, str]]:
     held_raw, held_path = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_formal_candidate_evidence_last.json",
+        relative_path=Path(_RUNTIME_TMP_DIR) / "held_action_formal_candidate_evidence_last.json",
         preferred_root=input_root,
     )
     held_raw = held_raw or {}
@@ -402,8 +404,8 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
         "artifacts": {},
     }
     if write:
-        out_last = output_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_last.json"
-        out_hist_dir = output_root / "tmp" / "held_action_same_direction_assist_apply_candidate_compare_history"
+        out_last = output_root / _RUNTIME_TMP_DIR / "held_action_same_direction_assist_apply_candidate_compare_last.json"
+        out_hist_dir = output_root / _RUNTIME_TMP_DIR / "held_action_same_direction_assist_apply_candidate_compare_history"
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         out_hist = out_hist_dir / f"{stamp}_held_action_same_direction_assist_apply_candidate_compare.json"
         payload["artifacts"] = {

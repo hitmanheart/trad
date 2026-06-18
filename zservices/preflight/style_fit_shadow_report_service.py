@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from share.contracts.model_version_contracts import STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION
+from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 from zservices.trading.trader_universe_policy import _role_contract_fields_for_trader
@@ -34,6 +35,8 @@ DEFAULT_STYLE_FIT_SHADOW_LABEL_VERSION = STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSI
 DEFAULT_STYLE_FIT_SHADOW_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_report_last.json"
 DEFAULT_STYLE_FIT_SHADOW_STATUS = "supervised_shadow_pending_refresh"
 DEFAULT_PRODUCER_TASK_TYPE = "style_fit_shadow_report_refresh"
+OUT_LAST_RELATIVE_PATH = Path("tmp") / "style_fit_shadow_report_last.json"
+OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "style_fit_shadow_report_history"
 
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
@@ -65,25 +68,14 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
 
 
 def _load_structure_intent_candidate_map(input_root: Path) -> dict[str, dict[str, Any]]:
-    payload = _try_read_json(input_root / "tmp" / "structure_intent_report_last.json")
-    if not isinstance(payload, dict) or not payload:
-        return {}
-    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
-    windows = results.get("windows") if isinstance(results.get("windows"), list) else []
-    latest_window = windows[-1] if windows else {}
-    if not isinstance(latest_window, dict):
-        return {}
+    live_latest = load_structure_intent_live_latest(input_root=input_root)
     symbol_readout_map = (
-        latest_window.get("symbol_readout_map")
-        if isinstance(latest_window.get("symbol_readout_map"), dict)
+        live_latest.get("symbol_readout_map")
+        if isinstance(live_latest.get("symbol_readout_map"), dict)
         else {}
     )
-    rows: list[dict[str, Any]] = []
-    if symbol_readout_map:
-        rows = [dict(row, symbol=symbol) for symbol, row in symbol_readout_map.items() if isinstance(row, dict)]
-    else:
-        sample_rows = latest_window.get("sample_rows_preview")
-        rows = list(sample_rows) if isinstance(sample_rows, list) else []
+    latest_trade_date = str(live_latest.get("trade_date") or "")
+    rows = [dict(row, symbol=symbol) for symbol, row in symbol_readout_map.items() if isinstance(row, dict)]
     out: dict[str, dict[str, Any]] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -104,7 +96,7 @@ def _load_structure_intent_candidate_map(input_root: Path) -> dict[str, dict[str
             "structure_intent_breakdown_risk_score": structure_scores.get("breakdown_risk_score"),
             "structure_intent_rule_support_count": row.get("rule_support_count"),
             "structure_intent_rule_conflict_count": row.get("rule_conflict_count"),
-            "structure_intent_source_trade_date": str(row.get("trade_date") or latest_window.get("window_trade_date") or ""),
+            "structure_intent_source_trade_date": str(row.get("trade_date") or latest_trade_date),
             "structure_intent_research_only": True,
             "structure_intent_formal_use_allowed": False,
         }
@@ -780,8 +772,8 @@ def generate_style_fit_shadow_report(
     }
 
     if write:
-        out_last = output_root / "tmp" / "style_fit_shadow_report_last.json"
-        out_history = output_root / "tmp" / "style_fit_shadow_report_history"
+        out_last = output_root / OUT_LAST_RELATIVE_PATH
+        out_history = output_root / OUT_HISTORY_DIR_RELATIVE_PATH
         _safe_write_json(out_last, report)
         history_name = f"{str(report.get('as_of_date') or 'unknown')}_style_fit_shadow_report.json"
         _safe_write_json(out_history / history_name, report)
@@ -799,6 +791,8 @@ __all__ = [
     "DEFAULT_INPUT_ROOT",
     "DEFAULT_OUTPUT_ROOT",
     "DEFAULT_SCAN_LIMIT",
+    "OUT_HISTORY_DIR_RELATIVE_PATH",
+    "OUT_LAST_RELATIVE_PATH",
     "build_style_fit_shadow_refresh_summary",
     "generate_style_fit_shadow_report",
 ]

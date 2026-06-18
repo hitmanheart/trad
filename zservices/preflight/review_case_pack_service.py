@@ -45,15 +45,23 @@ from zservices.preflight.held_action_formal_candidate_evidence_service import (
 from zservices.preflight.held_action_h3_independent_override_readiness_service import (
     build_h3_independent_override_readiness_summary,
 )
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
 )
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 from zservices.trading.trading_plan_generation_shared import (
-    _describe_workflow_plan_file,
-    _resolve_existing_formal_team_plan_path,
+    describe_workflow_plan_file,
+    resolve_existing_formal_team_plan_path,
 )
 
 SCHEMA_VERSION = "review_case_pack_v1"
+_RUNTIME_ROOT = Path("runtime_data")
+_RUNTIME_TEST_DIR = "test"
+_RUNTIME_TMP_DIR = "tmp"
+_RUNTIME_REVIEW_DIR = "review"
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
     "selection_scores_raw",
     "effective_scores",
@@ -162,7 +170,7 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
     },
     {
         "key": "style_fit_shadow_report",
-        "relative_path": "tmp/style_fit_shadow_report_last.json",
+        "relative_path": STYLE_FIT_OUT_LAST_RELATIVE_PATH.as_posix(),
         "category": "training_explainer",
         "summary": "候选风格适配影子读板；用于判断股票是否开始按 trader 风格分人。",
         "usage_boundary": "只读研究解释，不得直接替代正式赚钱结论、selector 正式排序或 RL 训练标签。",
@@ -172,7 +180,7 @@ _ANALYSIS_APPENDIX_SPECS: tuple[dict[str, str], ...] = (
     },
     {
         "key": "held_action_score_report",
-        "relative_path": "tmp/held_action_score_report_last.json",
+        "relative_path": HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH.as_posix(),
         "category": "training_explainer",
         "summary": "已持仓动作影子读板；用于解释持仓票更像继续拿、减仓、退出还是候选加仓。",
         "usage_boundary": "只读研究解释，不得直接替代正式持仓裁决、下单指令、Team Gate 权重或 RL 训练标签。",
@@ -270,8 +278,8 @@ def _utc_now_iso() -> str:
 
 def _default_output_root() -> Path:
     if os.environ.get("PYTEST_CURRENT_TEST"):
-        return Path("runtime_data") / "test"
-    return Path("runtime_data")
+        return _RUNTIME_ROOT / _RUNTIME_TEST_DIR
+    return _RUNTIME_ROOT
 
 
 def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -474,7 +482,7 @@ def _summarize_rl_step_c_system_review(
 
 def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> dict[str, Any] | None:
     candidates = [preferred_root / relative_path]
-    runtime_root = Path("runtime_data")
+    runtime_root = _RUNTIME_ROOT
     fallback = runtime_root / relative_path
     if fallback not in candidates:
         candidates.append(fallback)
@@ -515,7 +523,7 @@ def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[d
             {
                 "key": str(spec["key"]),
                 "category": str(spec["category"]),
-                "snapshot_path": (Path("runtime_data") / relative_path).as_posix(),
+                "snapshot_path": (_RUNTIME_ROOT / relative_path).as_posix(),
                 "as_of_date": _extract_reference_as_of_date(payload),
                 "summary": str(spec["summary"]),
                 "usage_boundary": str(spec["usage_boundary"]),
@@ -661,7 +669,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
             [
                 p.name
                 for p in plan_root.iterdir()
-                if p.is_dir() and _resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
+                if p.is_dir() and resolve_existing_formal_team_plan_path(p, include_baseline=True) is not None
             ]
         )
         if plan_root.exists()
@@ -674,7 +682,7 @@ def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
 
 def _formal_plan_path(plan_root: Path, as_of_date: str) -> Path:
     plan_dir = plan_root / str(as_of_date)
-    resolved = _resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
+    resolved = resolve_existing_formal_team_plan_path(plan_dir, include_baseline=True)
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
@@ -867,7 +875,7 @@ def generate_review_case_pack_report(
     plan_payload = _try_read_json(plan_path)
     if not isinstance(plan_payload, dict):
         raise FileNotFoundError(f"formal_team_plan_missing:{plan_path}")
-    plan_desc = _describe_workflow_plan_file(plan_path.name)
+    plan_desc = describe_workflow_plan_file(plan_path.name)
 
     brief = _try_read_runtime_json(
         relative_path=Path("trading_plan_brief_last.json"),
@@ -877,11 +885,11 @@ def generate_review_case_pack_report(
         relative_path=Path("market_env_regime_similarity_last.json"),
         preferred_root=out_root,
     )
-    market_env_validation = _try_read_json(Path("runtime_data") / "market_env_validation_last.json")
-    offline_eval = _try_read_json(Path("runtime_data") / "trading_plan_offline_eval_last.json")
-    promotion_evidence = _try_read_json(Path("runtime_data") / "promotion_evidence_last.json")
-    paper_feedback = _try_read_json(Path("runtime_data") / "paper_trading_feedback_last.json")
-    weekly_governance = _try_read_json(Path("runtime_data") / "weekly_governance_review_last.json")
+    market_env_validation = _try_read_json(_RUNTIME_ROOT / "market_env_validation_last.json")
+    offline_eval = _try_read_json(_RUNTIME_ROOT / "trading_plan_offline_eval_last.json")
+    promotion_evidence = _try_read_json(_RUNTIME_ROOT / "promotion_evidence_last.json")
+    paper_feedback = _try_read_json(_RUNTIME_ROOT / "paper_trading_feedback_last.json")
+    weekly_governance = _try_read_json(_RUNTIME_ROOT / "weekly_governance_review_last.json")
     profit_path_diagnostics = _try_read_runtime_json(
         relative_path=Path("profit_path_diagnostics_last.json"),
         preferred_root=out_root,
@@ -941,7 +949,7 @@ def generate_review_case_pack_report(
         preferred_root=out_root,
     )
     held_action_score_report = _try_read_runtime_json(
-        relative_path=Path("tmp") / "held_action_score_report_last.json",
+        relative_path=HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         preferred_root=out_root,
     )
     held_action_formal_candidate_evidence = _try_read_runtime_json(
@@ -1031,7 +1039,7 @@ def generate_review_case_pack_report(
     responsibility_layer_1_completion = build_responsibility_layer_1_completion_summary(
         stock_selection_quality=stock_selection_quality,
         style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
+            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
             preferred_root=out_root,
         ),
         upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
@@ -1039,7 +1047,7 @@ def generate_review_case_pack_report(
     responsibility_layer_1_capability_handoff = build_responsibility_layer_1_capability_handoff_summary(
         stock_selection_quality=stock_selection_quality,
         style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
+            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
             preferred_root=out_root,
         ),
         upstream_selection_repair_priority=upstream_selection_repair_priority_summary,
@@ -1053,7 +1061,7 @@ def generate_review_case_pack_report(
     )
     responsibility_layer_2_completion = build_responsibility_layer_2_completion_summary(
         style_fit_shadow_report=_try_read_runtime_json(
-            relative_path=Path("tmp") / "style_fit_shadow_report_last.json",
+            relative_path=STYLE_FIT_OUT_LAST_RELATIVE_PATH,
             preferred_root=out_root,
         ),
         held_action_score_report=held_action_score_report,
@@ -1104,45 +1112,45 @@ def generate_review_case_pack_report(
             "formal_team_plan_role": str(plan_desc.get("role") or ""),
             "formal_team_plan_label": str(plan_desc.get("display_label") or ""),
             "trading_plan_default": plan_path.as_posix(),
-            "trading_plan_brief_last": (Path("runtime_data") / "trading_plan_brief_last.json").as_posix() if brief else None,
-            "market_env_regime_similarity_last": (Path("runtime_data") / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
-            "trading_plan_offline_eval_last": (Path("runtime_data") / "trading_plan_offline_eval_last.json").as_posix() if offline_eval else None,
-            "promotion_evidence_last": (Path("runtime_data") / "promotion_evidence_last.json").as_posix() if promotion_evidence else None,
-            "paper_trading_feedback_last": (Path("runtime_data") / "paper_trading_feedback_last.json").as_posix() if paper_feedback else None,
-            "weekly_governance_review_last": (Path("runtime_data") / "weekly_governance_review_last.json").as_posix() if weekly_governance else None,
+            "trading_plan_brief_last": (_RUNTIME_ROOT / "trading_plan_brief_last.json").as_posix() if brief else None,
+            "market_env_regime_similarity_last": (_RUNTIME_ROOT / "market_env_regime_similarity_last.json").as_posix() if regime_hint else None,
+            "trading_plan_offline_eval_last": (_RUNTIME_ROOT / "trading_plan_offline_eval_last.json").as_posix() if offline_eval else None,
+            "promotion_evidence_last": (_RUNTIME_ROOT / "promotion_evidence_last.json").as_posix() if promotion_evidence else None,
+            "paper_trading_feedback_last": (_RUNTIME_ROOT / "paper_trading_feedback_last.json").as_posix() if paper_feedback else None,
+            "weekly_governance_review_last": (_RUNTIME_ROOT / "weekly_governance_review_last.json").as_posix() if weekly_governance else None,
             "position_sizing_posterior_last": (
-                (Path("runtime_data") / "position_sizing_posterior_last.json").as_posix()
+                (_RUNTIME_ROOT / "position_sizing_posterior_last.json").as_posix()
                 if isinstance(posterior_evidence, dict)
                 else None
             ),
             "stock_selection_quality_last": (
-                (Path("runtime_data") / "stock_selection_quality_last.json").as_posix()
+                (_RUNTIME_ROOT / "stock_selection_quality_last.json").as_posix()
                 if isinstance(stock_selection_quality, dict)
                 else None
             ),
             "stock_selector_factor_matrix": (
-                (Path("runtime_data") / "stock_selector_factor_matrix.json").as_posix()
+                (_RUNTIME_ROOT / "stock_selector_factor_matrix.json").as_posix()
                 if isinstance(stock_selector_factor_matrix, dict)
                 else None
             ),
             "market_env_trader_weight_policy_last": (
-                (Path("runtime_data") / "market_env_trader_weight_policy_last.json").as_posix()
+                (_RUNTIME_ROOT / "market_env_trader_weight_policy_last.json").as_posix()
                 if isinstance(market_env_trader_weight_policy, dict)
                 else None
             ),
             "team_seat_budget_last": (
-                (Path("runtime_data") / "team_seat_budget_last.json").as_posix()
+                (_RUNTIME_ROOT / "team_seat_budget_last.json").as_posix()
                 if isinstance(team_seat_budget, dict)
                 else None
             ),
             "fix_jiaqiang_stage1_rootcause_last": (
-                (Path("runtime_data") / "review" / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
+                (_RUNTIME_ROOT / _RUNTIME_REVIEW_DIR / "fix_jiaqiang_stage1_rootcause_last.json").as_posix()
                 if isinstance(rootcause_report, dict)
                 else None
             ),
             "distribution_t_track_formal_pre_review_last": (
                 (
-                    Path("runtime_data")
+                    _RUNTIME_ROOT
                     / "research"
                     / "distribution_t_track"
                     / "distribution_t_track_formal_pre_review_last.json"
@@ -1152,7 +1160,7 @@ def generate_review_case_pack_report(
             ),
             "distribution_phase5_gate_review_last": (
                 (
-                    Path("runtime_data")
+                    _RUNTIME_ROOT
                     / "research"
                     / "distribution_phase5"
                     / "distribution_phase5_gate_review_last.json"
@@ -1162,7 +1170,7 @@ def generate_review_case_pack_report(
             ),
             "distribution_d_track_formal_pre_review_last": (
                 (
-                    Path("runtime_data")
+                    _RUNTIME_ROOT
                     / "research"
                     / "distribution_d_track"
                     / "distribution_d_track_formal_pre_review_last.json"
@@ -1171,14 +1179,14 @@ def generate_review_case_pack_report(
                 else None
             ),
             "held_action_formal_candidate_evidence_last": (
-                (Path("runtime_data") / "tmp" / "held_action_formal_candidate_evidence_last.json").as_posix()
+                (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json").as_posix()
                 if isinstance(held_action_formal_candidate_evidence, dict)
                 else None
             ),
             "held_action_same_direction_assist_apply_candidate_compare_last": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_action_same_direction_assist_apply_candidate_compare_last.json"
                 ).as_posix()
                 if isinstance(held_action_same_direction_assist_apply_candidate_compare, dict)
@@ -1186,8 +1194,8 @@ def generate_review_case_pack_report(
             ),
             "held_action_h3_independent_override_readiness_last": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_action_h3_independent_override_readiness_last.json"
                 ).as_posix()
                 if isinstance(held_action_h3_independent_override_readiness_raw, dict)
@@ -1195,8 +1203,8 @@ def generate_review_case_pack_report(
             ),
             "held_quality_for_team_gate_shadow_last": (
                 (
-                    Path("runtime_data")
-                    / "tmp"
+                    _RUNTIME_ROOT
+                    / _RUNTIME_TMP_DIR
                     / "held_quality_for_team_gate_shadow_last.json"
                 ).as_posix()
                 if isinstance(held_quality_for_team_gate_shadow_raw, dict)
@@ -1204,7 +1212,7 @@ def generate_review_case_pack_report(
             ),
             **{
                 f"rl_step_c_{field}_system_review_last": (
-                    (Path("runtime_data") / "tmp" / f"rl_step_c_{field}_system_review_last.json").as_posix()
+                    (_RUNTIME_ROOT / _RUNTIME_TMP_DIR / f"rl_step_c_{field}_system_review_last.json").as_posix()
                     if isinstance(rl_step_c_system_review_raw_by_field.get(field), dict)
                     else None
                 )

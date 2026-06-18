@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_r_track_observation_candidate_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_r_track_observation_candidate,
@@ -20,6 +21,10 @@ from zservices.preflight.distribution_r_track_observation_candidate_service impo
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _selection_snapshot(as_of_date: str) -> dict[str, Any]:
@@ -81,7 +86,7 @@ def test_generate_distribution_r_track_observation_candidate_builds_feature_rows
 
     out = generate_distribution_r_track_observation_candidate(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         write=True,
     )
@@ -102,8 +107,8 @@ def test_generate_distribution_r_track_observation_candidate_builds_feature_rows
     assert float(features["rolling_3d_distribution_risk_score_max"] or 0.0) == 85.0
     assert int(features["rolling_3d_high_or_critical_days"] or 0) == 2
     assert aaa_row["rolling_window_trade_dates"] == ["2026-05-26", "2026-05-27", "2026-05-28"]
-    assert (runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_last.json").exists()
-    assert any((runtime_root / "research" / "distribution_r_track" / "distribution_r_track_observation_candidate_history").glob("*.json"))
+    assert (_research_root_under(runtime_root) / "distribution_r_track_observation_candidate_last.json").exists()
+    assert any((_research_root_under(runtime_root) / "distribution_r_track_observation_candidate_history").glob("*.json"))
 
 
 def test_generate_distribution_r_track_observation_candidate_respects_explicit_watch_list(tmp_path: Path) -> None:
@@ -114,7 +119,7 @@ def test_generate_distribution_r_track_observation_candidate_respects_explicit_w
 
     out = generate_distribution_r_track_observation_candidate(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_r_track",
+        output_root=_research_root_under(runtime_root),
         as_of_date=as_of,
         watch_list_symbols=["BBB.SZ"],
         write=False,

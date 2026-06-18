@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.distribution_d_track_exit_compare_service import (
+    DEFAULT_OUTPUT_ROOT,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_d_track_exit_compare,
@@ -20,6 +21,10 @@ from zservices.preflight.distribution_d_track_exit_compare_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def _write_stock_daily_csv(root: Path, trade_date: str, rows: list[str]) -> None:
@@ -106,7 +111,7 @@ def test_generate_distribution_d_track_exit_compare_builds_exit_candidates_and_f
 
     out = generate_distribution_d_track_exit_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_d_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         write=True,
@@ -134,8 +139,8 @@ def test_generate_distribution_d_track_exit_compare_builds_exit_candidates_and_f
     assert second_row["medium_held_research_hint"]["reasons"] == [
         "medium_risk_score_ge_45_with_confidence_ge_0_35"
     ]
-    assert (runtime_root / "research" / "distribution_d_track" / "distribution_d_track_exit_compare_last.json").exists()
-    assert any((runtime_root / "research" / "distribution_d_track" / "distribution_d_track_exit_compare_history").glob("*.json"))
+    assert (_research_root_under(runtime_root) / "distribution_d_track_exit_compare_last.json").exists()
+    assert any((_research_root_under(runtime_root) / "distribution_d_track_exit_compare_history").glob("*.json"))
 
 
 def test_generate_distribution_d_track_exit_compare_respects_explicit_watch_list(tmp_path: Path) -> None:
@@ -147,7 +152,7 @@ def test_generate_distribution_d_track_exit_compare_respects_explicit_watch_list
 
     out = generate_distribution_d_track_exit_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_d_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         watch_list_symbols=["BBB.SZ"],
@@ -193,7 +198,7 @@ def test_generate_distribution_d_track_exit_compare_keeps_weak_medium_held_as_ob
 
     out = generate_distribution_d_track_exit_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_d_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         watch_list_symbols=["DDD.SZ"],
@@ -234,7 +239,7 @@ def test_generate_distribution_d_track_exit_compare_supports_explicit_account_sn
 
     out = generate_distribution_d_track_exit_compare(
         runtime_root=runtime_root,
-        output_root=runtime_root / "research" / "distribution_d_track",
+        output_root=_research_root_under(runtime_root),
         repo_root=tmp_path,
         as_of_date=as_of,
         account_snapshot_root=custom_account_root,

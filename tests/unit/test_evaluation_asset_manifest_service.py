@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.evaluation_asset_manifest_service import generate_evaluation_asset_manifest
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -65,11 +69,11 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         },
     )
     _write_json(
-        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {"as_of_date": "2026-03-29", "status": "ok", "evidence_mode": "shadow"},
     )
     _write_json(
-        input_root / "tmp" / "held_action_score_report_last.json",
+        input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {"as_of_date": "2026-03-29", "status": "ok", "evidence_mode": "shadow"},
     )
     _write_json(

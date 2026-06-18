@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.theme_structure_forward_validation_service import (
+    OUT_LAST_RELATIVE_PATH,
     generate_theme_structure_forward_validation,
 )
 
@@ -158,7 +159,7 @@ def test_generate_theme_structure_forward_validation_builds_safe_segment_summary
     assert out["degradation_summary"]["status"] == "ready"
     assert isinstance(out["acceptance_5d"]["blocking_pair_samples_preview"], dict)
     assert "orders" in out["must_not_read_as"]
-    assert (runtime_root / "tmp" / "theme_structure_forward_validation_last.json").exists()
+    assert (runtime_root / OUT_LAST_RELATIVE_PATH).exists()
 
 
 def test_generate_theme_structure_forward_validation_returns_missing_when_index_absent(

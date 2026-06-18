@@ -12,17 +12,29 @@ from typing import Any
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from zservices.preflight.distribution_r_track_isolated_training_runtime_service import (
+    DEFAULT_OUTPUT_ROOT,
     MANIFEST_SCHEMA_VERSION,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
     generate_distribution_r_track_isolated_training_runtime,
     read_distribution_r_track_isolated_runtime_readiness,
 )
+from zservices.preflight.distribution_r_track_isolated_training_spec_review_service import (
+    DEFAULT_OUTPUT_ROOT as DEFAULT_RESEARCH_OUTPUT_ROOT,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _isolated_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_OUTPUT_ROOT.relative_to("runtime_data")
+
+
+def _research_root_under(runtime_root: Path) -> Path:
+    return runtime_root / DEFAULT_RESEARCH_OUTPUT_ROOT.relative_to("runtime_data")
 
 
 def test_generate_distribution_r_track_isolated_training_runtime_writes_candidate_runtime_and_manifest(
@@ -106,7 +118,7 @@ def test_generate_distribution_r_track_isolated_training_runtime_writes_candidat
 
     out = generate_distribution_r_track_isolated_training_runtime(
         runtime_root=runtime_root,
-        output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=_isolated_root_under(runtime_root),
         as_of_date=as_of,
         write=True,
     )
@@ -145,7 +157,7 @@ def test_generate_distribution_r_track_isolated_training_runtime_writes_candidat
     ] is True
 
     readiness = read_distribution_r_track_isolated_runtime_readiness(
-        output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=_isolated_root_under(runtime_root),
         as_of_date=as_of,
     )
     assert readiness["candidate_runtime_ready"] is True
@@ -160,16 +172,10 @@ def test_generate_distribution_r_track_isolated_training_runtime_writes_candidat
     )
 
     assert (
-        runtime_root
-        / "tmp"
-        / "rl_distribution_risk_isolated_training"
-        / "distribution_r_track_observation_runtime_last.json"
+        _isolated_root_under(runtime_root) / "distribution_r_track_observation_runtime_last.json"
     ).exists()
     assert (
-        runtime_root
-        / "tmp"
-        / "rl_distribution_risk_isolated_training"
-        / "distribution_r_track_isolated_training_manifest_last.json"
+        _isolated_root_under(runtime_root) / "distribution_r_track_isolated_training_manifest_last.json"
     ).exists()
 
 
@@ -236,7 +242,7 @@ def test_generate_distribution_r_track_isolated_training_runtime_blocks_when_fir
 
     out = generate_distribution_r_track_isolated_training_runtime(
         runtime_root=runtime_root,
-        output_root=runtime_root / "tmp" / "rl_distribution_risk_isolated_training",
+        output_root=_isolated_root_under(runtime_root),
         as_of_date=as_of,
         write=False,
     )

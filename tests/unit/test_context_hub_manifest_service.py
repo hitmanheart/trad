@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from zservices.preflight.context_hub_manifest_service import generate_context_hub_manifest
+from zservices.preflight.held_action_score_report_service import (
+    OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
+)
+from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -58,15 +62,15 @@ def test_generate_context_hub_manifest_writes_master_and_topic_indexes(tmp_path:
         },
     )
     _write_json(
-        input_root / "tmp" / "style_fit_shadow_report_last.json",
+        input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH,
         {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:20:00+00:00", "status": "ok"},
     )
     _write_json(
-        input_root / "tmp" / "held_action_score_report_last.json",
+        input_root / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
         {"as_of_date": "2026-04-03", "generated_at": "2026-04-03T12:21:00+00:00", "status": "ok"},
     )
     _write_json(
-        input_root / "tmp" / "structure_intent_manifest_last.json",
+        input_root / "tmp" / "structure_intent_fullscope" / "structure_intent_manifest_last.json",
         {
             "generated_at": "2026-04-03T12:22:00+00:00",
             "status": "ready",

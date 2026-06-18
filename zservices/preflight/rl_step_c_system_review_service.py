@@ -20,6 +20,8 @@ SCHEMA_VERSION = "rl_step_c_system_review_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 10
+_RUNTIME_TMP_DIR = "tmp"
+_RUNTIME_TEST_DIR = "test"
 ALLOWED_FIELDS = {"selection_scores_raw", "effective_scores", "ranked_symbols"}
 _REPLACEMENT_SHADOW_LANE_BY_FIELD: dict[str, str] = {
     "effective_scores": "effective_scores_rank_based",
@@ -67,7 +69,7 @@ def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _build_effective_scores_review_closure_precondition(input_root: Path) -> dict[str, Any]:
-    effective_scores_review_path = input_root / "tmp" / "rl_step_c_effective_scores_system_review_last.json"
+    effective_scores_review_path = input_root / _RUNTIME_TMP_DIR / "rl_step_c_effective_scores_system_review_last.json"
     manual_review_ack_path = input_root / "manual_review_ack.json"
     effective_scores_review = _try_read_json(effective_scores_review_path) or {}
     bounded_review = (
@@ -131,7 +133,7 @@ def _artifact_name(field: str) -> str:
 
 
 def _resolve_smoke_plan_path(*, input_root: Path, field: str) -> Path | None:
-    smoke_root = input_root / "test" / "step_c_readout_smoke" / str(field)
+    smoke_root = input_root / _RUNTIME_TEST_DIR / "step_c_readout_smoke" / str(field)
     if not smoke_root.exists():
         return None
     date_dirs = [item for item in smoke_root.iterdir() if item.is_dir()]
@@ -1581,14 +1583,14 @@ def generate_rl_step_c_system_review(
             ).as_posix(),
         },
         "artifacts": {
-            "last_path": (output_root / "tmp" / f"{artifact_name}_last.json").as_posix(),
-            "history_dir": (output_root / "tmp" / f"{artifact_name}_history").as_posix(),
+            "last_path": (output_root / _RUNTIME_TMP_DIR / f"{artifact_name}_last.json").as_posix(),
+            "history_dir": (output_root / _RUNTIME_TMP_DIR / f"{artifact_name}_history").as_posix(),
         },
     }
 
     if write:
-        out_last = output_root / "tmp" / f"{artifact_name}_last.json"
-        out_hist_dir = output_root / "tmp" / f"{artifact_name}_history"
+        out_last = output_root / _RUNTIME_TMP_DIR / f"{artifact_name}_last.json"
+        out_hist_dir = output_root / _RUNTIME_TMP_DIR / f"{artifact_name}_history"
         stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         out_hist = out_hist_dir / f"{stamp}_{artifact_name}.json"
         _safe_write_json(out_last, payload)

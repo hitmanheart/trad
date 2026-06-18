@@ -13,7 +13,7 @@
   - 新人固定交接清单：见 `2.0.1) 新人 / 新 AI 固定交接清单（5 分钟版）`
   - 说明：README 顶部只保留一级导航；专题文档、脚本命令、运行产物和历史追溯统一放到下方章节，不再在首页重复堆叠。
 - 当前正式结构特征口径：`LGBM` 正式特征集为 `stock_selection_features_v11_1_energy_profile_trader_specific`；其中 `structure_pullback_quality / structure_distribution_risk_score` 已正式进入共享结构字段。当前运行时正式版本、生效 manifest 和 trader 边界统一以 `docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 registry current 为准。
-- 当前 `structure_intent` 运行边界：`runtime_data/tmp/structure_intent_fullscope/` 是正式结构特征的上游供给入口；`runtime_data/tmp/structure_intent_report_last.json` 及相关 research-only 产物继续只服务 UI、解释页、诊断页、`style_fit` 候选读板与研究分析，不得直接接订单、仓位、RL、TradingPolicy、PositionSizing 或计划生成裁决。若需要刷新、补历史覆盖或确认 `symbol_scope` 纪律，统一看 `docs/architecture/PROJECT_CONTRACTS.md` 的结构意图与 selector 特征契约。
+- 当前 `structure_intent` 运行边界：`runtime_data/tmp/structure_intent_fullscope/` 是正式结构特征的上游供给入口，也是 live latest 只读消费者的统一读取入口；`runtime_data/tmp/structure_intent_report_last.json` 及相关 legacy research-only 产物已退出当前运行时写盘与消费路径，只可按历史遗留文件理解，不建议继续按 legacy 口径重建。若需要刷新、补历史覆盖、确认 `symbol_scope` 纪律或查看消费者矩阵，统一看 `docs/architecture/STRUCTURE_INTENT_RUNTIME_GUIDE.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
 - 历史版本边界：`v9 / v10.1 / v10.2 / v11` 当前只保留为历史对照和 `research-only` 候选入口，不属于正式 LGBM 口径。README 只保留当前正式口径；旧版本的来路、实验边界和保留原因统一下沉到 `docs/architecture/MODEL_VERSION_REGISTRY.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与相关 archive / ledger。
 - 其他当前主线入口补充：
   - RL 职责迁移根因复核入口（重要，只读，不重算第二套收益）：`tools/diagnostics/build_fix_jiaqiang_stage1_rootcause_review.py`

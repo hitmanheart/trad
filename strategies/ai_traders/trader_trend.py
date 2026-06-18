@@ -474,7 +474,7 @@ class TrendTrader(TraderRuntimeBase):
             logger.error("组合信号时发生错误: %s", e)
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
-    def update_config(self, new_config: dict[str, Any]):
+    def update_config(self, new_config: dict[str, Any]) -> None:
         """更新配置参数。
 
         说明：
