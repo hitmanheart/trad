@@ -4,6 +4,30 @@
 
 ## 第一层分层结论
 
+## 当前治理状态
+
+- 已完成 `preflight` 低风险 canonical 入口收口的契约保护：
+  - `asset_manifest`：`zservices/preflight/asset_manifest/index_service.py`
+  - `coverage_readiness`：`zservices/preflight/coverage_readiness/index_service.py`
+  - `governance_inventory`：`zservices/preflight/governance_inventory/index_service.py`
+  - `offline_eval_compare`：`zservices/preflight/offline_eval_compare/index_service.py`
+  - `readout`：`zservices/preflight/readout/index_service.py`
+  - `research_replay_sandbox`：`zservices/preflight/research_replay_sandbox/index_service.py`（仅覆盖 readout-only 子集）
+- 已补入口回归测试：
+  - `tests/unit/zservices/preflight/test_asset_manifest_index_service.py`
+  - `tests/unit/zservices/preflight/test_coverage_readiness_index_service.py`
+  - `tests/unit/zservices/preflight/test_governance_inventory_index_service.py`
+  - `tests/unit/zservices/preflight/test_offline_eval_compare_index_service.py`
+  - `tests/unit/zservices/preflight/test_readout_index_service.py`
+  - `tests/unit/zservices/preflight/test_research_replay_sandbox_index_service.py`
+- 当前仍按低风险路线继续：
+  - 只收 import surface 与 dispatcher/shim 契约；
+  - 不改任何输出路径、schema、写盘语义、调度入口、latest/history/manifest；
+  - 不自动深入 `formal_active`、`promotion_evidence`、`mixed_unclear` 或正式交易主链。
+  - `research_replay_sandbox` 当前只收 `structure_intent_research_readout`、`theme_structure_research_readout`、`theme_structure_forward_validation` 三个 readout-only 入口；`distribution_*_backfill`、`distribution_r_track_isolated_training_*`、`distribution_t_track_plan_adjustment` 暂不纳入。
+- 停止条件：
+  - 需要移动正式消费者、修改调度主链、改变模型产物、改变数据 SSOT、改变交易/资金/仓位语义时，必须先单独做高风险方案与用户确认。
+
 ### preflight
 
 - `formal_active`
@@ -144,6 +168,6 @@
 ## 后续治理优先级
 
 1. 先从 `manifest_inventory_coverage` 与 `read_only_review` 做第二层入口收口。
-2. 再收 `offline_eval_compare` 与 `research_replay_sandbox` 的 canonical 入口。
+2. `research_replay_sandbox` 已先完成 readout-only 薄入口收口；后续只读盘点 research write / isolated training / formal candidate adjacent 子车道，不急着扩大入口。
 3. `mixed_unclear` 仅做入口整理，不急着物理迁移。
 4. `formal_active` 与 `promotion_evidence` 默认不碰，除非已有明确低风险局部目标。

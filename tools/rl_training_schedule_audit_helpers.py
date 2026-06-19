@@ -705,9 +705,9 @@ def _build_prewarm_trader_symbol_inputs(
     resolve_observation_profile: Callable[[dict[str, Any]], dict[str, Any]],
     resolve_symbol_daily_dir: Callable[[Path], Path],
     load_universe_symbols_from_local_daily_dir: Callable[[Path], list[str]],
-    load_candidate_pool: Callable[[Path, str, object], list[str]],
-    restrict_symbols_to_formal_universe: Callable[[list[str], list[str], str], tuple[list[str], object]],
-    filter_symbols_for_local_d1_features: Callable[[list[str], Path, bool, str], tuple[list[str], object]],
+    load_candidate_pool: Callable[..., list[str]],
+    restrict_symbols_to_formal_universe: Callable[..., tuple[list[str], object]],
+    filter_symbols_for_local_d1_features: Callable[..., tuple[list[str], object]],
 ) -> dict[str, Any]:
     observation_profile_diag = resolve_observation_profile(meta)
     enable_cyq_features = bool(
@@ -732,34 +732,34 @@ def _build_prewarm_trader_symbol_inputs(
         universe_symbols = load_universe_symbols_from_local_daily_dir(data_root)
 
     candidate_symbols = load_candidate_pool(
-        runtime_dir,
-        str(trader),
-        meta.get("candidate_snapshot_path"),
+        runtime_dir=runtime_dir,
+        trader_type=str(trader),
+        explicit_path=meta.get("candidate_snapshot_path"),
     )
 
     if stock_pool_symbols:
         universe_symbols, _ = restrict_symbols_to_formal_universe(
-            universe_symbols,
-            stock_pool_symbols,
-            "prewarm_universe_formal_stock_pool",
+            symbols=universe_symbols,
+            allowed_symbols=stock_pool_symbols,
+            label="prewarm_universe_formal_stock_pool",
         )
         candidate_symbols, _ = restrict_symbols_to_formal_universe(
-            candidate_symbols,
-            stock_pool_symbols,
-            "prewarm_candidate_formal_stock_pool",
+            symbols=candidate_symbols,
+            allowed_symbols=stock_pool_symbols,
+            label="prewarm_candidate_formal_stock_pool",
         )
 
     universe_symbols, _ = filter_symbols_for_local_d1_features(
-        universe_symbols,
-        raw_root,
-        bool(enable_cyq_features),
-        "prewarm_universe",
+        symbols=universe_symbols,
+        raw_root=raw_root,
+        enable_cyq_features=bool(enable_cyq_features),
+        label="prewarm_universe",
     )
     candidate_symbols, _ = filter_symbols_for_local_d1_features(
-        candidate_symbols,
-        raw_root,
-        bool(enable_cyq_features),
-        "prewarm_candidate",
+        symbols=candidate_symbols,
+        raw_root=raw_root,
+        enable_cyq_features=bool(enable_cyq_features),
+        label="prewarm_candidate",
     )
 
     return {

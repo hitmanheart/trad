@@ -13,6 +13,7 @@ from tools.run_rl_training_from_schedule import (
     _build_behavior_profile_from_style_metrics,
     _build_behavior_profile_summary_line,
     _build_compare_score_weight_audit,
+    _build_prewarm_trader_symbol_inputs,
     _build_parallel_child_command,
     _build_reward_candidate_pack_summary,
     _build_stock_selection_quality_quickcheck,
@@ -600,6 +601,85 @@ def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_trad
     assert out["recommended_action"] == "pause_high_budget_and_repair_selector"
     assert out["severe_traders"] == ["stable", "opportunistic"]
     assert out["by_trader"]["trend"]["status"] == "pass"
+
+
+def test_build_prewarm_trader_symbol_inputs_calls_candidate_pool_with_keywords(tmp_path: Path) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_load_candidate_pool(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = dict(kwargs)
+        return ["000001.SZ", "000002.SZ"]
+
+    out = _build_prewarm_trader_symbol_inputs(
+        meta={
+            "candidate_snapshot_path": "runtime_data/tmp/candidate_symbols_by_trader.json",
+            "runtime_dir": str(tmp_path / "runtime"),
+            "data_root": str(tmp_path / "raw"),
+            "window_days": 365,
+            "window_size": 30,
+            "max_broad_symbols": 20,
+            "max_fine_symbols": 48,
+        },
+        trader="stable",
+        args_seed=42,
+        default_symbol_dir=tmp_path / "raw",
+        raw_root=tmp_path / "raw",
+        stock_pool_symbols=[],
+        runtime_dir_default=tmp_path / "runtime_default",
+        resolve_observation_profile=lambda meta: {"requested_switches": {"enable_cyq_features": True}},
+        resolve_symbol_daily_dir=lambda raw_or_symbol_dir: raw_or_symbol_dir,
+        load_universe_symbols_from_local_daily_dir=lambda path: ["000001.SZ", "000002.SZ", "000003.SZ"],
+        load_candidate_pool=_fake_load_candidate_pool,
+        restrict_symbols_to_formal_universe=lambda *, symbols, allowed_symbols, label: (list(symbols), {}),
+        filter_symbols_for_local_d1_features=lambda *, symbols, raw_root, enable_cyq_features, label: (
+            list(symbols),
+            {},
+        ),
+    )
+
+    assert captured["args"] == ()
+    assert captured["kwargs"] == {
+        "runtime_dir": tmp_path / "runtime",
+        "trader_type": "stable",
+        "explicit_path": "runtime_data/tmp/candidate_symbols_by_trader.json",
+    }
+    assert out["candidate_symbols"] == ["000001.SZ", "000002.SZ"]
+
+
+def test_build_prewarm_trader_symbol_inputs_supports_keyword_only_pool_filters(tmp_path: Path) -> None:
+    def _keyword_only_restrict(*, symbols, allowed_symbols, label):
+        keep = [sym for sym in symbols if sym in set(allowed_symbols)]
+        return keep, {"label": label, "output_count": len(keep)}
+
+    def _keyword_only_filter(*, symbols, raw_root, enable_cyq_features, label):
+        return list(symbols), {
+            "label": label,
+            "raw_root": str(raw_root),
+            "enable_cyq_features": bool(enable_cyq_features),
+        }
+
+    out = _build_prewarm_trader_symbol_inputs(
+        meta={
+            "runtime_dir": str(tmp_path / "runtime"),
+            "data_root": str(tmp_path / "raw"),
+        },
+        trader="stable",
+        args_seed=42,
+        default_symbol_dir=tmp_path / "raw",
+        raw_root=tmp_path / "raw",
+        stock_pool_symbols=["000001.SZ", "000003.SZ"],
+        runtime_dir_default=tmp_path / "runtime_default",
+        resolve_observation_profile=lambda meta: {"requested_switches": {"enable_cyq_features": True}},
+        resolve_symbol_daily_dir=lambda raw_or_symbol_dir: raw_or_symbol_dir,
+        load_universe_symbols_from_local_daily_dir=lambda path: ["000001.SZ", "000002.SZ", "000003.SZ"],
+        load_candidate_pool=lambda **kwargs: ["000001.SZ", "000002.SZ"],
+        restrict_symbols_to_formal_universe=_keyword_only_restrict,
+        filter_symbols_for_local_d1_features=_keyword_only_filter,
+    )
+
+    assert out["universe_symbols"] == ["000001.SZ", "000003.SZ"]
+    assert out["candidate_symbols"] == ["000001.SZ"]
 
 
 def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monkeypatch) -> None:

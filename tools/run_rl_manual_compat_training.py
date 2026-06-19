@@ -65,6 +65,7 @@ from zservices.training.rl_training_runtime_schedule import (
 from zservices.training.training_activity_runtime import (
     list_active_training_tasks,
     remove_active_training_task,
+    upsert_active_training_task,
 )
 
 best_effort_write_run_receipt = _run_receipts.best_effort_write_run_receipt

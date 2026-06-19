@@ -81,6 +81,11 @@ _SCHEDULE_OVERRIDE_ALLOWED_KEYS = (
     "action_space_family",
     "seat_target_position_buckets",
 )
+_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_CONTINUE_DISABLED = (
+    "continue_stage1_scale",
+    "continue_stage2_scale",
+    "continue_lr_scale",
+)
 _SECONDARY_HOLDING_GAP_PENALTY_PER_DAY = 0.001
 _SECONDARY_DRAWDOWN_FAILED_PENALTY = 0.05
 _SECONDARY_DRAWDOWN_MISSING_PENALTY = 0.10
@@ -1343,6 +1348,17 @@ def run_optuna_research_once(
         param_target_schedule_overrides=_PARAM_TARGET_SCHEDULE_OVERRIDES,
         schedule_override_allowed_keys=_SCHEDULE_OVERRIDE_ALLOWED_KEYS,
     )
+    if param_target == _PARAM_TARGET_SCHEDULE_OVERRIDES:
+        # This research runner always forces scratch-only training by setting
+        # disable_incumbent_continue=True in per-trial metadata below, so the
+        # continue_* knobs do not change runtime behavior here.
+        inert_keys = set(_INERT_SCHEDULE_OVERRIDE_KEYS_WHEN_CONTINUE_DISABLED)
+        allowed_keys = [key for key in allowed_keys if str(key) not in inert_keys]
+        param_specs = {
+            str(key): value
+            for key, value in param_specs.items()
+            if str(key) not in inert_keys
+        }
     direction = str((config_payload.get("hpo_settings") or {}).get("direction") or "maximize").strip().lower()
     if direction not in {"maximize", "minimize"}:
         raise ValueError(f"unsupported_direction:{direction}")

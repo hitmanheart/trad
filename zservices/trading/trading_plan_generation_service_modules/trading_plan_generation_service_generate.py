@@ -18,9 +18,6 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
-from zservices.trading.trading_plan_generation_service_modules import (
-    trading_plan_generation_service_held_action_helpers as _held_action_helpers,
-)
 from zservices.trading.trading_plan_generation_shared import (
     FORMAL_BASELINE_PLAN_FILE,
     FORMAL_DEFAULT_PLAN_FILE,
@@ -68,6 +65,10 @@ _RISK_MANAGER_SHARED_INSTANCE: object | None = None
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
+_held_action_helpers = import_module(
+    "zservices.trading.trading_plan_generation_service_modules."
+    "trading_plan_generation_service_held_action_helpers"
+)
 _held_action_helpers.configure_main_module(sys.modules[__name__])
 globals().update({name: getattr(_held_action_helpers, name) for name in _held_action_helpers.__all__})
 
@@ -1370,6 +1371,408 @@ def _build_success_trading_plan_result(
     }
 
 
+def _build_executable_orders_diagnostic(
+    *,
+    exec_diag: object,
+    build_executable_orders_summary: Callable[..., Any],
+) -> dict[str, Any]:
+    try:
+        eo = dict(exec_diag or {})
+        # Keep a stable summary bucket even when conversion is skipped/error.
+        # This is facts-only and MUST NOT affect behavior.
+        if isinstance(eo, dict) and "summary" not in eo:
+            try:
+                eo["summary"] = build_executable_orders_summary(eo)
+            except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+                pass
+        return eo
+    except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
+        return {"status": "skipped", "reason": "exec_diag_error"}
+
+
+def _attach_held_action_summary_diagnostics(
+    *,
+    plan_diagnostics: object,
+    held_action_same_direction_assist_summary: object,
+    held_action_h3_formal_owner_handoff_summary: object,
+) -> None:
+    if isinstance(plan_diagnostics, dict):
+        plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
+        plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
+            held_action_h3_formal_owner_handoff_summary
+        )
+
+
+def _attach_seat_ownership_summary_diagnostic(
+    *,
+    plan_diagnostics: object,
+    signals_list: list[dict[str, Any]],
+    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
+) -> None:
+    if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
+        seat_summary = build_seat_ownership_summary_from_signals_list(signals_list)
+        if isinstance(seat_summary, dict) and seat_summary:
+            plan_diagnostics["seat_ownership_summary"] = dict(seat_summary)
+
+
+def _build_team_account_exposure_error_diagnostic(exc: object) -> dict[str, Any]:
+    return {
+        "facts_only": True,
+        "status": "error",
+        "reason": f"team_account_exposure_error:{exc}",
+        "exposure_version": "team_account_exposure_v1",
+        "inputs": {},
+        "same_symbol": {},
+        "industry_exposure": {},
+        "theme_exposure": {},
+        "summary": {},
+    }
+
+
+def _build_team_seat_budget_error_diagnostic(exc: object) -> dict[str, Any]:
+    return {
+        "facts_only": True,
+        "status": "error",
+        "reason": f"team_seat_budget_error:{exc}",
+        "budget_version": "team_seat_budget_v1",
+        "mode": "equal_weight_hard_limits_v1",
+        "apply_mode_effective": "preview",
+        "inputs": {},
+        "global_budget": {},
+        "seats": {},
+    }
+
+
+def _build_official_full_plan(
+    *,
+    as_of_date: str,
+    trader_type_label: str,
+    cfg: object,
+    generated_at: str,
+    market_env_metadata: dict[str, Any],
+    stock_selection_metadata: dict[str, Any],
+    rl_runtime_metadata: dict[str, Any],
+    trading_plan: dict[str, Any],
+    signals_list: list[dict[str, Any]],
+    plan_inputs_effective: dict[str, Any] | None,
+    plan_diagnostics: dict[str, Any] | None,
+    trade_gate: dict[str, Any] | None,
+    governance: dict[str, Any] | None,
+    build_trader_evidence_snapshot: Callable[..., Any],
+    to_jsonable_func: Callable[[object], Any],
+    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+) -> dict[str, Any]:
+    full_plan = {
+        "plan_metadata": _build_plan_metadata(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            generator_id="zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline",
+            cfg=cfg,
+            plan_type="official",
+            generated_at=str(generated_at),
+            market_env_metadata=market_env_metadata,
+            stock_selection_metadata=stock_selection_metadata,
+            rl_runtime_metadata=rl_runtime_metadata,
+        ),
+        "trading_plan": trading_plan,
+        # Evidence: persist replayable signals used to generate orders (does not change execution).
+        "signals": signals_list,
+        # Evidence: stable per-trader snapshot (facts-only).
+        "trader_evidence": build_trader_evidence_snapshot(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
+            diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+            signals_list=list(signals_list),
+            trading_plan=trading_plan if isinstance(trading_plan, dict) else None,
+            governance=governance if isinstance(governance, dict) else None,
+        ),
+        # Facts-only gate decision; does not change execution behavior.
+        "trade_gate": trade_gate,
+        "diagnostics": plan_diagnostics,
+        "plan_inputs": plan_inputs_effective,
+    }
+    full_plan = to_jsonable_func(full_plan)
+    attach_contract_validation_func(full_plan)
+    return full_plan
+
+
+def _build_held_add_experiment_compare_preview(
+    *,
+    baseline_signals_list: list[dict[str, Any]],
+    experiment_signals_list: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    baseline_signal_by_symbol = {
+        str((row or {}).get("symbol") or ""): dict(row or {})
+        for row in baseline_signals_list
+        if isinstance(row, dict) and str((row or {}).get("symbol") or "")
+    }
+    experiment_signal_by_symbol = {
+        str((row or {}).get("symbol") or ""): dict(row or {})
+        for row in experiment_signals_list
+        if isinstance(row, dict) and str((row or {}).get("symbol") or "")
+    }
+    compare_preview: list[dict[str, Any]] = []
+    preview_symbols: list[str] = []
+    for symbol in list(experiment_signal_by_symbol.keys()) + list(baseline_signal_by_symbol.keys()):
+        if not symbol or symbol in preview_symbols:
+            continue
+        preview_symbols.append(symbol)
+        baseline_row = baseline_signal_by_symbol.get(symbol) or {}
+        experiment_row = experiment_signal_by_symbol.get(symbol) or {}
+        try:
+            baseline_target = float(baseline_row.get("target_position") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            baseline_target = 0.0
+        try:
+            experiment_target = float(experiment_row.get("target_position") or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            experiment_target = 0.0
+        baseline_mode = str(baseline_row.get("seat_action_mode") or "").strip()
+        experiment_mode = str(experiment_row.get("seat_action_mode") or "").strip()
+        baseline_action = str(baseline_row.get("action") or "").strip()
+        experiment_action = str(experiment_row.get("action") or "").strip()
+        if not baseline_action:
+            if baseline_mode in {"active_buy", "limited_buy"}:
+                baseline_action = "buy"
+            elif baseline_mode in {"held_reduce", "held_exit"}:
+                baseline_action = "sell"
+            else:
+                baseline_action = "hold"
+        if not experiment_action:
+            if experiment_mode in {"active_buy", "limited_buy"}:
+                experiment_action = "buy"
+            elif experiment_mode in {"held_reduce", "held_exit"}:
+                experiment_action = "sell"
+            else:
+                experiment_action = "hold"
+        compare_preview.append(
+            {
+                "symbol": str(symbol),
+                "baseline_action": str(baseline_action),
+                "experiment_action": str(experiment_action),
+                "baseline_target_position": float(baseline_target),
+                "experiment_target_position": float(experiment_target),
+                "delta_target_position": float(experiment_target - baseline_target),
+            }
+        )
+        if len(compare_preview) >= 5:
+            break
+    return compare_preview
+
+
+def _should_build_held_add_experiment(
+    *,
+    trader_type_label: str,
+    experiment_flags: dict[str, Any],
+    held_add_experiment_flag: str,
+) -> bool:
+    return bool(
+        trader_type_label
+        and (
+            trader_type_label == "explorer"
+            or bool(experiment_flags.get(held_add_experiment_flag))
+        )
+    )
+
+
+def _build_held_add_experiment_plan_inputs(
+    *,
+    canonical_plan_inputs: dict[str, Any] | None,
+    held_add_experiment_flag: str,
+) -> dict[str, Any]:
+    exp_plan_inputs = dict(canonical_plan_inputs) if isinstance(canonical_plan_inputs, dict) else {}
+    exp_default = dict(exp_plan_inputs.get("default") or {}) if isinstance(exp_plan_inputs.get("default"), dict) else {}
+    exp_portfolio_context = (
+        dict(exp_default.get("portfolio_context") or {})
+        if isinstance(exp_default.get("portfolio_context"), dict)
+        else {}
+    )
+    exp_flags = (
+        dict(exp_portfolio_context.get("experiment_flags") or {})
+        if isinstance(exp_portfolio_context.get("experiment_flags"), dict)
+        else {}
+    )
+    if held_add_experiment_flag:
+        exp_flags[held_add_experiment_flag] = True
+    exp_portfolio_context["experiment_flags"] = exp_flags
+    exp_default["portfolio_context"] = exp_portfolio_context
+    exp_plan_inputs["default"] = exp_default
+    return exp_plan_inputs
+
+
+def _build_held_add_experiment_diagnostics(
+    *,
+    trader_type_label: str,
+    exp_trader_diag: object,
+    excluded_info: object | None,
+    snapshot_universe_exclusions: object | None,
+    canonical_path: str | Path,
+) -> dict[str, Any]:
+    diagnostics: dict[str, Any] = {"data_manager": {"reason": "ok"}, "trader": exp_trader_diag}
+    if excluded_info:
+        diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
+    if snapshot_universe_exclusions:
+        diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
+    diagnostics["fail_fast"] = True
+    diagnostics["held_add_experiment"] = {
+        "enabled": True,
+        "scope": f"{trader_type_label}_minimal_held_add",
+        "baseline_plan_path": str(canonical_path).replace("\\", "/"),
+        "purpose": "offline_eval_and_promotion_evidence_only",
+        "production_execution_allowed": False,
+    }
+    return diagnostics
+
+
+def _build_held_add_experiment_full_plan(
+    *,
+    as_of_date: str,
+    trader_type_label: str,
+    cfg: object,
+    generated_at: str,
+    market_env_metadata: dict[str, Any],
+    stock_selection_metadata: dict[str, Any],
+    rl_runtime_metadata: dict[str, Any],
+    exp_trading_plan: dict[str, Any],
+    exp_signals: dict[str, dict[str, Any]],
+    exp_signals_list: list[dict[str, Any]],
+    exp_plan_diagnostics: dict[str, Any],
+    exp_plan_inputs: dict[str, Any],
+    governance: dict[str, Any] | None,
+    build_trader_evidence_snapshot: Callable[..., Any],
+    build_trade_gate_fact: Callable[..., Any],
+    build_signals_summary_func: Callable[..., Any],
+    build_plan_summary_func: Callable[..., Any],
+    to_jsonable_func: Callable[[object], Any],
+    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+) -> dict[str, Any]:
+    held_add_experiment_full_plan = {
+        "plan_metadata": _build_plan_metadata(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            generator_id=(
+                "zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:"
+                f"{trader_type_label}_held_add_experiment_v1"
+            ),
+            cfg=cfg,
+            plan_type="held_add_experiment",
+            generated_at=str(generated_at),
+            market_env_metadata=market_env_metadata,
+            stock_selection_metadata=stock_selection_metadata,
+            rl_runtime_metadata=rl_runtime_metadata,
+            held_add_experiment=True,
+        ),
+        "trading_plan": exp_trading_plan,
+        "signals": exp_signals_list,
+        "trader_evidence": build_trader_evidence_snapshot(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            plan_inputs=exp_plan_inputs if isinstance(exp_plan_inputs, dict) else None,
+            diagnostics=exp_plan_diagnostics if isinstance(exp_plan_diagnostics, dict) else None,
+            signals_list=list(exp_signals_list),
+            trading_plan=exp_trading_plan if isinstance(exp_trading_plan, dict) else None,
+            governance=governance if isinstance(governance, dict) else None,
+        ),
+        "trade_gate": build_trade_gate_fact(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            selected_symbols=list((exp_signals or {}).keys()),
+            signals_summary=build_signals_summary_func(exp_signals),
+            plan_summary=build_plan_summary_func(exp_trading_plan),
+        ),
+        "diagnostics": exp_plan_diagnostics,
+        "plan_inputs": exp_plan_inputs,
+    }
+    held_add_experiment_full_plan = to_jsonable_func(held_add_experiment_full_plan)
+    attach_contract_validation_func(held_add_experiment_full_plan)
+    return held_add_experiment_full_plan
+
+
+def _build_governed_full_plan(
+    *,
+    as_of_date: str,
+    trader_type_label: str,
+    gov_cfg: object,
+    generated_at: str,
+    market_env_metadata: dict[str, Any],
+    stock_selection_metadata: dict[str, Any],
+    rl_runtime_metadata: dict[str, Any],
+    gov_plan: dict[str, Any],
+    gov_signals: dict[str, dict[str, Any]],
+    gov_signals_list: list[dict[str, Any]],
+    gov_plan_diagnostics: dict[str, Any],
+    plan_inputs_effective: dict[str, Any] | None,
+    governance: dict[str, Any] | None,
+    build_trader_evidence_snapshot: Callable[..., Any],
+    build_trade_gate_fact: Callable[..., Any],
+    build_signals_summary_func: Callable[..., Any],
+    build_plan_summary_func: Callable[..., Any],
+    to_jsonable_func: Callable[[object], Any],
+    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+) -> dict[str, Any]:
+    governed_full_plan = {
+        "plan_metadata": _build_plan_metadata(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            generator_id="zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
+            cfg=gov_cfg,
+            plan_type="governed",
+            generated_at=str(generated_at),
+            market_env_metadata=market_env_metadata,
+            stock_selection_metadata=stock_selection_metadata,
+            rl_runtime_metadata=rl_runtime_metadata,
+            governed=True,
+        ),
+        "trading_plan": gov_plan,
+        "signals": gov_signals_list,
+        "trader_evidence": build_trader_evidence_snapshot(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
+            diagnostics=gov_plan_diagnostics if isinstance(gov_plan_diagnostics, dict) else None,
+            signals_list=list(gov_signals_list),
+            trading_plan=gov_plan if isinstance(gov_plan, dict) else None,
+            governance=governance if isinstance(governance, dict) else None,
+        ),
+        "trade_gate": build_trade_gate_fact(
+            as_of_date=str(as_of_date),
+            trader_type=str(trader_type_label),
+            selected_symbols=list((gov_signals or {}).keys()),
+            signals_summary=build_signals_summary_func(gov_signals),
+            plan_summary=build_plan_summary_func(gov_plan),
+        ),
+        "diagnostics": gov_plan_diagnostics,
+        "governance": governance,
+        "plan_inputs": plan_inputs_effective,
+    }
+    governed_full_plan = to_jsonable_func(governed_full_plan)
+    attach_contract_validation_func(governed_full_plan)
+    return governed_full_plan
+
+
+def _write_plan_json(path: str | Path, payload: dict[str, Any]) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+
+
+def _write_official_plan_outputs(
+    *,
+    full_plan: dict[str, Any],
+    canonical_path: str | Path,
+    formal_baseline_path: str | Path | None,
+    formal_default_entry_path: str | Path | None,
+    prefer_governed_output: bool,
+    governed_full_plan: dict[str, Any] | None,
+) -> None:
+    adopted_plan = governed_full_plan if bool(prefer_governed_output) and governed_full_plan is not None else full_plan
+    if formal_baseline_path:
+        _write_plan_json(formal_baseline_path, full_plan)
+    _write_plan_json(canonical_path, adopted_plan)
+    if formal_default_entry_path:
+        _write_plan_json(formal_default_entry_path, adopted_plan)
+
+
 def generate_trading_plan_for_date(
     *,
     as_of_date: str,
@@ -1974,18 +2377,10 @@ def generate_trading_plan_for_date(
                 plan_diagnostics["risk_reentry_governance"] = dict(reentry_diag)
 
         # Evidence: executable order conversion result (A-share 100-share lots).
-        try:
-            eo = dict(exec_diag or {})
-            # Keep a stable summary bucket even when conversion is skipped/error.
-            # This is facts-only and MUST NOT affect behavior.
-            if isinstance(eo, dict) and "summary" not in eo:
-                try:
-                    eo["summary"] = _build_executable_orders_summary(eo)
-                except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-                    pass
-            plan_diagnostics["executable_orders"] = eo
-        except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
-            plan_diagnostics["executable_orders"] = {"status": "skipped", "reason": "exec_diag_error"}
+        plan_diagnostics["executable_orders"] = _build_executable_orders_diagnostic(
+            exec_diag=exec_diag,
+            build_executable_orders_summary=_build_executable_orders_summary,
+        )
 
         signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
         signals_list, held_action_same_direction_assist_summary = _attach_held_action_same_direction_assist_to_signals(
@@ -1998,15 +2393,18 @@ def generate_trading_plan_for_date(
                 h3_formal_apply_mode=str(getattr(cfg_effective, "h3_formal_apply_mode", "off") or "off"),
             )
         )
-        if isinstance(plan_diagnostics, dict):
-            plan_diagnostics["held_action_same_direction_assist"] = dict(held_action_same_direction_assist_summary)
-            plan_diagnostics["held_action_h3_formal_owner_handoff"] = dict(
-                held_action_h3_formal_owner_handoff_summary
-            )
-        if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
-            seat_summary = _plan_inputs().build_seat_ownership_summary_from_signals_list(signals_list)
-            if isinstance(seat_summary, dict) and seat_summary:
-                plan_diagnostics["seat_ownership_summary"] = dict(seat_summary)
+        _attach_held_action_summary_diagnostics(
+            plan_diagnostics=plan_diagnostics,
+            held_action_same_direction_assist_summary=held_action_same_direction_assist_summary,
+            held_action_h3_formal_owner_handoff_summary=held_action_h3_formal_owner_handoff_summary,
+        )
+        _attach_seat_ownership_summary_diagnostic(
+            plan_diagnostics=plan_diagnostics,
+            signals_list=list(signals_list),
+            build_seat_ownership_summary_from_signals_list=(
+                _plan_inputs().build_seat_ownership_summary_from_signals_list
+            ),
+        )
 
         if isinstance(plan_diagnostics, dict) and isinstance(account_config, dict) and (tr_type is None or str(tr_type) == "default"):
             account_exposure_snapshot: dict[str, Any] | None = None
@@ -2022,17 +2420,7 @@ def generate_trading_plan_for_date(
                 )
                 plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
             except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-                plan_diagnostics["team_account_exposure"] = {
-                    "facts_only": True,
-                    "status": "error",
-                    "reason": f"team_account_exposure_error:{exc}",
-                    "exposure_version": "team_account_exposure_v1",
-                    "inputs": {},
-                    "same_symbol": {},
-                    "industry_exposure": {},
-                    "theme_exposure": {},
-                    "summary": {},
-                }
+                plan_diagnostics["team_account_exposure"] = _build_team_account_exposure_error_diagnostic(exc)
                 account_exposure_snapshot = None
 
             try:
@@ -2066,17 +2454,7 @@ def generate_trading_plan_for_date(
                         row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
                         per_trader_node[trader_name] = row
             except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-                plan_diagnostics["team_seat_budget"] = {
-                    "facts_only": True,
-                    "status": "error",
-                    "reason": f"team_seat_budget_error:{exc}",
-                    "budget_version": "team_seat_budget_v1",
-                    "mode": "equal_weight_hard_limits_v1",
-                    "apply_mode_effective": "preview",
-                    "inputs": {},
-                    "global_budget": {},
-                    "seats": {},
-                }
+                plan_diagnostics["team_seat_budget"] = _build_team_seat_budget_error_diagnostic(exc)
 
         trade_gate = _build_trade_gate_fact(
             as_of_date=str(as_of_date),
@@ -2243,38 +2621,24 @@ def generate_trading_plan_for_date(
         )
         rl_runtime_metadata = _load_rl_runtime_plan_metadata(trader_type=trader_type_label)
 
-        full_plan = {
-            "plan_metadata": _build_plan_metadata(
-                as_of_date=str(as_of_date),
-                trader_type=trader_type_label,
-                generator_id="zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline",
-                cfg=cfg,
-                plan_type="official",
-                generated_at=plan_generated_at,
-                market_env_metadata=market_env_metadata,
-                stock_selection_metadata=stock_selection_metadata,
-                rl_runtime_metadata=rl_runtime_metadata,
-            ),
-            "trading_plan": trading_plan,
-            # Evidence: persist replayable signals used to generate orders (does not change execution).
-            "signals": signals_list,
-            # Evidence: stable per-trader snapshot (facts-only).
-            "trader_evidence": _build_trader_evidence_snapshot(
-                as_of_date=str(as_of_date),
-                trader_type=str(tr_type) if tr_type else "default",
-                plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
-                diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                signals_list=list(signals_list),
-                trading_plan=trading_plan if isinstance(trading_plan, dict) else None,
-                governance=governance if isinstance(governance, dict) else None,
-            ),
-            # Facts-only gate decision; does not change execution behavior.
-            "trade_gate": trade_gate,
-            "diagnostics": plan_diagnostics,
-            "plan_inputs": plan_inputs_effective,
-        }
-        full_plan = to_jsonable(full_plan)
-        attach_contract_validation(full_plan)
+        full_plan = _build_official_full_plan(
+            as_of_date=str(as_of_date),
+            trader_type_label=trader_type_label,
+            cfg=cfg,
+            generated_at=plan_generated_at,
+            market_env_metadata=market_env_metadata,
+            stock_selection_metadata=stock_selection_metadata,
+            rl_runtime_metadata=rl_runtime_metadata,
+            trading_plan=trading_plan,
+            signals_list=list(signals_list),
+            plan_inputs_effective=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
+            plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+            trade_gate=trade_gate if isinstance(trade_gate, dict) else None,
+            governance=governance if isinstance(governance, dict) else None,
+            build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
+            to_jsonable_func=to_jsonable,
+            attach_contract_validation_func=attach_contract_validation,
+        )
 
         canonical_path = plan_path_for(output_dir, tr_type)
         governed_path = governed_plan_path_for(output_dir, tr_type)
@@ -2297,24 +2661,17 @@ def generate_trading_plan_for_date(
         portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
         experiment_flags = portfolio_context.get("experiment_flags") if isinstance(portfolio_context.get("experiment_flags"), dict) else {}
         held_add_experiment_flag = f"{tr_type_label}_held_add" if tr_type_label else ""
-        should_build_held_add_experiment = bool(
-            tr_type_label
-            and (
-                tr_type_label == "explorer"
-                or bool(experiment_flags.get(held_add_experiment_flag))
-            )
+        should_build_held_add_experiment = _should_build_held_add_experiment(
+            trader_type_label=tr_type_label,
+            experiment_flags=experiment_flags,
+            held_add_experiment_flag=held_add_experiment_flag,
         )
         if should_build_held_add_experiment and snapshot is not None and dm is not None:
             held_add_experiment_path = held_add_experiment_plan_path_for(output_dir, tr_type_label)
-            exp_plan_inputs = dict(canonical_plan_inputs) if isinstance(canonical_plan_inputs, dict) else {}
-            exp_default = dict(exp_plan_inputs.get("default") or {}) if isinstance(exp_plan_inputs.get("default"), dict) else {}
-            exp_portfolio_context = dict(exp_default.get("portfolio_context") or {}) if isinstance(exp_default.get("portfolio_context"), dict) else {}
-            exp_flags = dict(exp_portfolio_context.get("experiment_flags") or {}) if isinstance(exp_portfolio_context.get("experiment_flags"), dict) else {}
-            if held_add_experiment_flag:
-                exp_flags[held_add_experiment_flag] = True
-            exp_portfolio_context["experiment_flags"] = exp_flags
-            exp_default["portfolio_context"] = exp_portfolio_context
-            exp_plan_inputs["default"] = exp_default
+            exp_plan_inputs = _build_held_add_experiment_plan_inputs(
+                canonical_plan_inputs=canonical_plan_inputs if isinstance(canonical_plan_inputs, dict) else None,
+                held_add_experiment_flag=held_add_experiment_flag,
+            )
             exp_signals, exp_trader_diag = _build_trader_signals_from_stock_selection_snapshot(
                 snapshot,
                 trader_type=tr_type_label,
@@ -2325,19 +2682,13 @@ def generate_trading_plan_for_date(
                 plan_inputs=exp_plan_inputs,
                 account_config=account_config if isinstance(account_config, dict) else None,
             )
-            exp_plan_diagnostics: dict[str, Any] = {"data_manager": {"reason": "ok"}, "trader": exp_trader_diag}
-            if excluded_info and isinstance(exp_plan_diagnostics, dict):
-                exp_plan_diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
-            if snapshot_universe_exclusions and isinstance(exp_plan_diagnostics, dict):
-                exp_plan_diagnostics.setdefault("universe_exclusions", dict(snapshot_universe_exclusions))
-            exp_plan_diagnostics["fail_fast"] = True
-            exp_plan_diagnostics["held_add_experiment"] = {
-                "enabled": True,
-                "scope": f"{tr_type_label}_minimal_held_add",
-                "baseline_plan_path": str(canonical_path).replace("\\", "/"),
-                "purpose": "offline_eval_and_promotion_evidence_only",
-                "production_execution_allowed": False,
-            }
+            exp_plan_diagnostics = _build_held_add_experiment_diagnostics(
+                trader_type_label=tr_type_label,
+                exp_trader_diag=exp_trader_diag,
+                excluded_info=excluded_info,
+                snapshot_universe_exclusions=snapshot_universe_exclusions,
+                canonical_path=canonical_path,
+            )
             exp_orders: list[dict[str, Any]] = []
             exp_exec_diag: dict[str, Any] = {"status": "skipped", "reason": "no_signals"}
             exp_trading_plan: dict[str, Any]
@@ -2379,103 +2730,36 @@ def generate_trading_plan_for_date(
                         source="signal_converter",
                     )["trading_plan"]
             exp_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (exp_signals or {}).items()]
-            baseline_signal_by_symbol = {
-                str((row or {}).get("symbol") or ""): dict(row or {})
-                for row in signals_list
-                if isinstance(row, dict) and str((row or {}).get("symbol") or "")
-            }
-            experiment_signal_by_symbol = {
-                str((row or {}).get("symbol") or ""): dict(row or {})
-                for row in exp_signals_list
-                if isinstance(row, dict) and str((row or {}).get("symbol") or "")
-            }
-            compare_preview: list[dict[str, Any]] = []
-            preview_symbols: list[str] = []
-            for symbol in list(experiment_signal_by_symbol.keys()) + list(baseline_signal_by_symbol.keys()):
-                if not symbol or symbol in preview_symbols:
-                    continue
-                preview_symbols.append(symbol)
-                baseline_row = baseline_signal_by_symbol.get(symbol) or {}
-                experiment_row = experiment_signal_by_symbol.get(symbol) or {}
-                try:
-                    baseline_target = float(baseline_row.get("target_position") or 0.0)
-                except (TypeError, ValueError, OverflowError):
-                    baseline_target = 0.0
-                try:
-                    experiment_target = float(experiment_row.get("target_position") or 0.0)
-                except (TypeError, ValueError, OverflowError):
-                    experiment_target = 0.0
-                baseline_mode = str(baseline_row.get("seat_action_mode") or "").strip()
-                experiment_mode = str(experiment_row.get("seat_action_mode") or "").strip()
-                baseline_action = str(baseline_row.get("action") or "").strip()
-                experiment_action = str(experiment_row.get("action") or "").strip()
-                if not baseline_action:
-                    if baseline_mode in {"active_buy", "limited_buy"}:
-                        baseline_action = "buy"
-                    elif baseline_mode in {"held_reduce", "held_exit"}:
-                        baseline_action = "sell"
-                    else:
-                        baseline_action = "hold"
-                if not experiment_action:
-                    if experiment_mode in {"active_buy", "limited_buy"}:
-                        experiment_action = "buy"
-                    elif experiment_mode in {"held_reduce", "held_exit"}:
-                        experiment_action = "sell"
-                    else:
-                        experiment_action = "hold"
-                compare_preview.append(
-                    {
-                        "symbol": str(symbol),
-                        "baseline_action": str(baseline_action),
-                        "experiment_action": str(experiment_action),
-                        "baseline_target_position": float(baseline_target),
-                        "experiment_target_position": float(experiment_target),
-                        "delta_target_position": float(experiment_target - baseline_target),
-                    }
-                )
-                if len(compare_preview) >= 5:
-                    break
+            compare_preview = _build_held_add_experiment_compare_preview(
+                baseline_signals_list=list(signals_list),
+                experiment_signals_list=list(exp_signals_list),
+            )
             exp_plan_diagnostics["held_add_experiment"]["target_position_compare_preview"] = list(compare_preview)
             try:
                 exp_plan_diagnostics["executable_orders"] = dict(exp_exec_diag or {})
             except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                 pass
-            held_add_experiment_full_plan = {
-                "plan_metadata": _build_plan_metadata(
-                    as_of_date=str(as_of_date),
-                    trader_type=tr_type_label,
-                    generator_id=f"zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:{tr_type_label}_held_add_experiment_v1",
-                    cfg=cfg_effective,
-                    plan_type="held_add_experiment",
-                    generated_at=plan_generated_at,
-                    market_env_metadata=market_env_metadata,
-                    stock_selection_metadata=stock_selection_metadata,
-                    rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=tr_type_label),
-                    held_add_experiment=True,
-                ),
-                "trading_plan": exp_trading_plan,
-                "signals": exp_signals_list,
-                "trader_evidence": _build_trader_evidence_snapshot(
-                    as_of_date=str(as_of_date),
-                    trader_type=tr_type_label,
-                    plan_inputs=exp_plan_inputs if isinstance(exp_plan_inputs, dict) else None,
-                    diagnostics=exp_plan_diagnostics if isinstance(exp_plan_diagnostics, dict) else None,
-                    signals_list=list(exp_signals_list),
-                    trading_plan=exp_trading_plan if isinstance(exp_trading_plan, dict) else None,
-                    governance=governance if isinstance(governance, dict) else None,
-                ),
-                "trade_gate": _build_trade_gate_fact(
-                    as_of_date=str(as_of_date),
-                    trader_type=tr_type_label,
-                    selected_symbols=list((exp_signals or {}).keys()),
-                    signals_summary=build_signals_summary(exp_signals),
-                    plan_summary=build_plan_summary(exp_trading_plan),
-                ),
-                "diagnostics": exp_plan_diagnostics,
-                "plan_inputs": exp_plan_inputs,
-            }
-            held_add_experiment_full_plan = to_jsonable(held_add_experiment_full_plan)
-            attach_contract_validation(held_add_experiment_full_plan)
+            held_add_experiment_full_plan = _build_held_add_experiment_full_plan(
+                as_of_date=str(as_of_date),
+                trader_type_label=tr_type_label,
+                cfg=cfg_effective,
+                generated_at=plan_generated_at,
+                market_env_metadata=market_env_metadata,
+                stock_selection_metadata=stock_selection_metadata,
+                rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=tr_type_label),
+                exp_trading_plan=exp_trading_plan,
+                exp_signals=exp_signals,
+                exp_signals_list=exp_signals_list,
+                exp_plan_diagnostics=exp_plan_diagnostics,
+                exp_plan_inputs=exp_plan_inputs,
+                governance=governance,
+                build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
+                build_trade_gate_fact=_build_trade_gate_fact,
+                build_signals_summary_func=build_signals_summary,
+                build_plan_summary_func=build_plan_summary,
+                to_jsonable_func=to_jsonable,
+                attach_contract_validation_func=attach_contract_validation,
+            )
 
         governed_full_plan: dict[str, Any] | None = None
         if should_govern:
@@ -2625,65 +2909,39 @@ def generate_trading_plan_for_date(
             except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
-            governed_full_plan = {
-                "plan_metadata": _build_plan_metadata(
-                    as_of_date=str(as_of_date),
-                    trader_type=str(tr_type) if tr_type else "default",
-                    generator_id="zservices.trading.trading_plan_generation_service:tp_v2_team_pipeline:tp_v1_governed",
-                    cfg=gov_cfg,
-                    plan_type="governed",
-                    generated_at=plan_generated_at,
-                    market_env_metadata=market_env_metadata,
-                    stock_selection_metadata=stock_selection_metadata,
-                    rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=str(tr_type) if tr_type else "default"),
-                    governed=True,
-                ),
-                "trading_plan": gov_plan,
-                "signals": gov_signals_list,
-                "trader_evidence": _build_trader_evidence_snapshot(
-                    as_of_date=str(as_of_date),
-                    trader_type=str(tr_type) if tr_type else "default",
-                    plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
-                    diagnostics=gov_plan_diagnostics if isinstance(gov_plan_diagnostics, dict) else None,
-                    signals_list=list(gov_signals_list),
-                    trading_plan=gov_plan if isinstance(gov_plan, dict) else None,
-                    governance=governance if isinstance(governance, dict) else None,
-                ),
-                "trade_gate": _build_trade_gate_fact(
-                    as_of_date=str(as_of_date),
-                    trader_type=str(tr_type) if tr_type else "default",
-                    selected_symbols=list((gov_signals or {}).keys()),
-                    signals_summary=build_signals_summary(gov_signals),
-                    plan_summary=build_plan_summary(gov_plan),
-                ),
-                "diagnostics": gov_plan_diagnostics,
-                "governance": governance,
-                "plan_inputs": plan_inputs_effective,
-            }
-            governed_full_plan = to_jsonable(governed_full_plan)
-            attach_contract_validation(governed_full_plan)
+            governed_full_plan = _build_governed_full_plan(
+                as_of_date=str(as_of_date),
+                trader_type_label=str(tr_type) if tr_type else "default",
+                gov_cfg=gov_cfg,
+                generated_at=plan_generated_at,
+                market_env_metadata=market_env_metadata,
+                stock_selection_metadata=stock_selection_metadata,
+                rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=str(tr_type) if tr_type else "default"),
+                gov_plan=gov_plan,
+                gov_signals=gov_signals,
+                gov_signals_list=gov_signals_list,
+                gov_plan_diagnostics=gov_plan_diagnostics,
+                plan_inputs_effective=plan_inputs_effective,
+                governance=governance,
+                build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
+                build_trade_gate_fact=_build_trade_gate_fact,
+                build_signals_summary_func=build_signals_summary,
+                build_plan_summary_func=build_plan_summary,
+                to_jsonable_func=to_jsonable,
+                attach_contract_validation_func=attach_contract_validation,
+            )
             with open(governed_path, "w", encoding="utf-8") as f:
                 json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
 
-        if bool(prefer_governed_output) and governed_full_plan is not None:
-            # Team plan只保留 baseline -> final 两层：baseline 保留前夜原稿，final 写入正式采用结果。
-            if formal_baseline_path:
-                with open(formal_baseline_path, "w", encoding="utf-8") as f:
-                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
-            with open(canonical_path, "w", encoding="utf-8") as f:
-                json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
-            if formal_default_entry_path:
-                with open(formal_default_entry_path, "w", encoding="utf-8") as f:
-                    json.dump(governed_full_plan, f, ensure_ascii=False, indent=2)
-        else:
-            if formal_baseline_path:
-                with open(formal_baseline_path, "w", encoding="utf-8") as f:
-                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
-            with open(canonical_path, "w", encoding="utf-8") as f:
-                json.dump(full_plan, f, ensure_ascii=False, indent=2)
-            if formal_default_entry_path:
-                with open(formal_default_entry_path, "w", encoding="utf-8") as f:
-                    json.dump(full_plan, f, ensure_ascii=False, indent=2)
+        # Team plan只保留 baseline -> final 两层：baseline 保留前夜原稿，final 写入正式采用结果。
+        _write_official_plan_outputs(
+            full_plan=full_plan,
+            canonical_path=canonical_path,
+            formal_baseline_path=formal_baseline_path,
+            formal_default_entry_path=formal_default_entry_path,
+            prefer_governed_output=bool(prefer_governed_output),
+            governed_full_plan=governed_full_plan,
+        )
 
         if held_add_experiment_full_plan is not None and held_add_experiment_path:
             with open(held_add_experiment_path, "w", encoding="utf-8") as f:

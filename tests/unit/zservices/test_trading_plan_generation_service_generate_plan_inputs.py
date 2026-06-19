@@ -349,6 +349,496 @@ def test_build_trading_plan_result_and_success_result_keep_shell_contract() -> N
     }
 
 
+def test_build_executable_orders_diagnostic_keeps_summary_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    summary_calls: list[dict[str, object]] = []
+
+    def _fake_summary(payload: dict[str, object]) -> dict[str, object]:
+        summary_calls.append(dict(payload))
+        return {"order_count": 2}
+
+    out = gen._build_executable_orders_diagnostic(
+        exec_diag={"status": "ok", "orders": [{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}]},
+        build_executable_orders_summary=_fake_summary,
+    )
+
+    assert out["summary"] == {"order_count": 2}
+    assert summary_calls == [{"status": "ok", "orders": [{"symbol": "000001.SZ"}, {"symbol": "000002.SZ"}]}]
+
+    existing = gen._build_executable_orders_diagnostic(
+        exec_diag={"status": "ok", "summary": {"order_count": 1}},
+        build_executable_orders_summary=_fake_summary,
+    )
+
+    assert existing == {"status": "ok", "summary": {"order_count": 1}}
+    assert len(summary_calls) == 1
+
+
+def test_build_executable_orders_diagnostic_falls_back_on_bad_exec_diag() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._build_executable_orders_diagnostic(
+        exec_diag=object(),
+        build_executable_orders_summary=lambda payload: {"unused": payload},
+    )
+
+    assert out == {"status": "skipped", "reason": "exec_diag_error"}
+
+
+def test_attach_held_action_summary_diagnostics_mutates_dict_only() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    diagnostics: dict[str, object] = {"status": "ready"}
+
+    gen._attach_held_action_summary_diagnostics(
+        plan_diagnostics=diagnostics,
+        held_action_same_direction_assist_summary={"enabled": True},
+        held_action_h3_formal_owner_handoff_summary={"mode": "off"},
+    )
+
+    assert diagnostics["held_action_same_direction_assist"] == {"enabled": True}
+    assert diagnostics["held_action_h3_formal_owner_handoff"] == {"mode": "off"}
+
+    gen._attach_held_action_summary_diagnostics(
+        plan_diagnostics=None,
+        held_action_same_direction_assist_summary={"enabled": True},
+        held_action_h3_formal_owner_handoff_summary={"mode": "off"},
+    )
+
+
+def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    calls: list[list[dict[str, object]]] = []
+
+    def _fake_summary(signals_list: list[dict[str, object]]) -> dict[str, object]:
+        calls.append(list(signals_list))
+        return {"seat_count": 1}
+
+    diagnostics: dict[str, object] = {}
+    signals = [{"symbol": "000001.SZ"}]
+    gen._attach_seat_ownership_summary_diagnostic(
+        plan_diagnostics=diagnostics,
+        signals_list=signals,
+        build_seat_ownership_summary_from_signals_list=_fake_summary,
+    )
+
+    assert diagnostics["seat_ownership_summary"] == {"seat_count": 1}
+    assert calls == [[{"symbol": "000001.SZ"}]]
+
+    diagnostics_with_existing = {"seat_ownership_summary": {"seat_count": 9}}
+    gen._attach_seat_ownership_summary_diagnostic(
+        plan_diagnostics=diagnostics_with_existing,
+        signals_list=signals,
+        build_seat_ownership_summary_from_signals_list=_fake_summary,
+    )
+
+    assert diagnostics_with_existing["seat_ownership_summary"] == {"seat_count": 9}
+    assert len(calls) == 1
+
+
+def test_build_official_full_plan_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    cfg = type(
+        "Cfg",
+        (),
+        {
+            "commission": 0.001,
+            "slippage": 0.001,
+            "cost_model_id": "test_cost",
+        },
+    )()
+    validation_calls: list[dict[str, object]] = []
+
+    def _fake_evidence(**kwargs: object) -> dict[str, object]:
+        return {"status": "ok", "kwargs": dict(kwargs)}
+
+    def _fake_to_jsonable(value: object) -> object:
+        return value
+
+    def _fake_attach(payload: dict[str, object]) -> None:
+        validation_calls.append(payload)
+
+    out = gen._build_official_full_plan(
+        as_of_date="2026-01-02",
+        trader_type_label="default",
+        cfg=cfg,
+        generated_at="2026-01-02T00:00:00Z",
+        market_env_metadata={"status": "ready"},
+        stock_selection_metadata={"snapshot_path": "runtime_data/x.json"},
+        rl_runtime_metadata={"status": "ready"},
+        trading_plan={"orders": [], "status": "no_signals"},
+        signals_list=[{"symbol": "000001.SZ", "target_position": 0.1}],
+        plan_inputs_effective={"default": {"x": 1}},
+        plan_diagnostics={"status": "ready"},
+        trade_gate={"gate_version_id": "gate_v0"},
+        governance={"cap_factor": 0.8},
+        build_trader_evidence_snapshot=_fake_evidence,
+        to_jsonable_func=_fake_to_jsonable,
+        attach_contract_validation_func=_fake_attach,
+    )
+
+    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
+    assert out["plan_metadata"]["trader_type"] == "default"
+    assert out["plan_metadata"]["plan_type"] == "official"
+    assert out["trading_plan"] == {"orders": [], "status": "no_signals"}
+    assert out["signals"] == [{"symbol": "000001.SZ", "target_position": 0.1}]
+    assert out["trade_gate"] == {"gate_version_id": "gate_v0"}
+    assert out["diagnostics"] == {"status": "ready"}
+    assert out["plan_inputs"] == {"default": {"x": 1}}
+    assert out["trader_evidence"]["status"] == "ok"
+    assert validation_calls == [out]
+
+
+def test_build_held_add_experiment_compare_preview_keeps_order_and_limit() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    baseline_signals = [
+        {"symbol": "000001.SZ", "target_position": 0.1, "seat_action_mode": "held_reduce"},
+        {"symbol": "000002.SZ", "target_position": "bad", "action": "buy"},
+        {"symbol": "000003.SZ", "target_position": 0.3, "seat_action_mode": "limited_buy"},
+    ]
+    experiment_signals = [
+        {"symbol": "000002.SZ", "target_position": 0.25, "seat_action_mode": "active_buy"},
+        {"symbol": "000004.SZ", "target_position": 0.4, "seat_action_mode": "held_exit"},
+        {"symbol": "000005.SZ", "target_position": 0.5},
+        {"symbol": "000006.SZ", "target_position": 0.6},
+        {"symbol": "000007.SZ", "target_position": 0.7},
+        {"symbol": "000008.SZ", "target_position": 0.8},
+    ]
+
+    out = gen._build_held_add_experiment_compare_preview(
+        baseline_signals_list=baseline_signals,
+        experiment_signals_list=experiment_signals,
+    )
+
+    assert [row["symbol"] for row in out] == [
+        "000002.SZ",
+        "000004.SZ",
+        "000005.SZ",
+        "000006.SZ",
+        "000007.SZ",
+    ]
+    assert out[0] == {
+        "symbol": "000002.SZ",
+        "baseline_action": "buy",
+        "experiment_action": "buy",
+        "baseline_target_position": 0.0,
+        "experiment_target_position": 0.25,
+        "delta_target_position": 0.25,
+    }
+    assert out[1]["baseline_action"] == "hold"
+    assert out[1]["experiment_action"] == "sell"
+    assert out[2]["baseline_action"] == "hold"
+    assert out[2]["experiment_action"] == "hold"
+    assert len(out) == 5
+
+
+def test_should_build_held_add_experiment_keeps_trigger_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    assert gen._should_build_held_add_experiment(
+        trader_type_label="explorer",
+        experiment_flags={},
+        held_add_experiment_flag="explorer_held_add",
+    ) is True
+    assert gen._should_build_held_add_experiment(
+        trader_type_label="stable",
+        experiment_flags={"stable_held_add": True},
+        held_add_experiment_flag="stable_held_add",
+    ) is True
+    assert gen._should_build_held_add_experiment(
+        trader_type_label="stable",
+        experiment_flags={"stable_held_add": False},
+        held_add_experiment_flag="stable_held_add",
+    ) is False
+    assert gen._should_build_held_add_experiment(
+        trader_type_label="",
+        experiment_flags={"_held_add": True},
+        held_add_experiment_flag="",
+    ) is False
+
+
+def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    canonical_plan_inputs = {
+        "default": {
+            "portfolio_context": {
+                "experiment_flags": {"old_flag": True},
+                "cash": 1000,
+            },
+            "other": {"x": 1},
+        },
+        "stable": {"payload": True},
+    }
+
+    out = gen._build_held_add_experiment_plan_inputs(
+        canonical_plan_inputs=canonical_plan_inputs,
+        held_add_experiment_flag="explorer_held_add",
+    )
+
+    assert out["default"]["portfolio_context"]["experiment_flags"] == {
+        "old_flag": True,
+        "explorer_held_add": True,
+    }
+    assert out["default"]["portfolio_context"]["cash"] == 1000
+    assert out["default"]["other"] == {"x": 1}
+    assert out["stable"] == {"payload": True}
+    assert canonical_plan_inputs["default"]["portfolio_context"]["experiment_flags"] == {"old_flag": True}
+    assert out is not canonical_plan_inputs
+    assert out["default"] is not canonical_plan_inputs["default"]
+    assert out["default"]["portfolio_context"] is not canonical_plan_inputs["default"]["portfolio_context"]
+
+
+def test_build_held_add_experiment_diagnostics_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._build_held_add_experiment_diagnostics(
+        trader_type_label="explorer",
+        exp_trader_diag={"status": "ready"},
+        excluded_info={"excluded": ["000001.SZ"]},
+        snapshot_universe_exclusions={"snapshot": True},
+        canonical_path="runtime_data\\trading_plan_default.json",
+    )
+
+    assert out["data_manager"] == {"reason": "ok"}
+    assert out["trader"] == {"status": "ready"}
+    assert out["candidate_pool_exclusions"] == {"excluded": ["000001.SZ"]}
+    assert out["universe_exclusions"] == {"snapshot": True}
+    assert out["fail_fast"] is True
+    assert out["held_add_experiment"] == {
+        "enabled": True,
+        "scope": "explorer_minimal_held_add",
+        "baseline_plan_path": "runtime_data/trading_plan_default.json",
+        "purpose": "offline_eval_and_promotion_evidence_only",
+        "production_execution_allowed": False,
+    }
+
+
+def test_build_held_add_experiment_full_plan_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    cfg = type(
+        "Cfg",
+        (),
+        {
+            "commission": 0.001,
+            "slippage": 0.001,
+            "cost_model_id": "test_cost",
+        },
+    )()
+    validation_calls: list[dict[str, object]] = []
+
+    def _fake_evidence(**kwargs: object) -> dict[str, object]:
+        return {"status": "ok", "kwargs": dict(kwargs)}
+
+    def _fake_trade_gate(**kwargs: object) -> dict[str, object]:
+        return {"gate_version_id": "gate_v0", "kwargs": dict(kwargs)}
+
+    def _fake_signals_summary(signals: object) -> dict[str, object]:
+        return {"signal_count": len(signals) if isinstance(signals, dict) else 0}
+
+    def _fake_plan_summary(plan: object) -> dict[str, object]:
+        return {"status": plan.get("status") if isinstance(plan, dict) else None}
+
+    def _fake_to_jsonable(value: object) -> object:
+        return value
+
+    def _fake_attach(payload: dict[str, object]) -> None:
+        validation_calls.append(payload)
+
+    exp_trading_plan = {"orders": [], "status": "success"}
+    exp_signals = {"000001.SZ": {"target_position": 0.1}}
+    exp_signals_list = [{"symbol": "000001.SZ", "target_position": 0.1}]
+    exp_plan_diagnostics = {"held_add_experiment": {"enabled": True}}
+    exp_plan_inputs = {"default": {"portfolio_context": {"experiment_flags": {"explorer_held_add": True}}}}
+    governance = {"cap_factor": 0.8}
+
+    out = gen._build_held_add_experiment_full_plan(
+        as_of_date="2026-01-02",
+        trader_type_label="explorer",
+        cfg=cfg,
+        generated_at="2026-01-02T00:00:00Z",
+        market_env_metadata={"status": "ready"},
+        stock_selection_metadata={"snapshot_path": "runtime_data/x.json"},
+        rl_runtime_metadata={"status": "ready"},
+        exp_trading_plan=exp_trading_plan,
+        exp_signals=exp_signals,
+        exp_signals_list=exp_signals_list,
+        exp_plan_diagnostics=exp_plan_diagnostics,
+        exp_plan_inputs=exp_plan_inputs,
+        governance=governance,
+        build_trader_evidence_snapshot=_fake_evidence,
+        build_trade_gate_fact=_fake_trade_gate,
+        build_signals_summary_func=_fake_signals_summary,
+        build_plan_summary_func=_fake_plan_summary,
+        to_jsonable_func=_fake_to_jsonable,
+        attach_contract_validation_func=_fake_attach,
+    )
+
+    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
+    assert out["plan_metadata"]["trader_type"] == "explorer"
+    assert out["plan_metadata"]["plan_type"] == "held_add_experiment"
+    assert out["plan_metadata"]["held_add_experiment"] is True
+    assert "explorer_held_add_experiment_v1" in out["plan_metadata"]["generator_id"]
+    assert out["trading_plan"] == exp_trading_plan
+    assert out["signals"] == exp_signals_list
+    assert out["diagnostics"] == exp_plan_diagnostics
+    assert out["plan_inputs"] == exp_plan_inputs
+    assert out["trade_gate"]["gate_version_id"] == "gate_v0"
+    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
+    assert out["trader_evidence"]["status"] == "ok"
+    assert validation_calls == [out]
+
+
+def test_build_governed_full_plan_keeps_shell_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    cfg = type(
+        "Cfg",
+        (),
+        {
+            "commission": 0.001,
+            "slippage": 0.001,
+            "cost_model_id": "test_cost",
+        },
+    )()
+    validation_calls: list[dict[str, object]] = []
+
+    def _fake_evidence(**kwargs: object) -> dict[str, object]:
+        return {"status": "ok", "kwargs": dict(kwargs)}
+
+    def _fake_trade_gate(**kwargs: object) -> dict[str, object]:
+        return {"gate_version_id": "gate_v0", "kwargs": dict(kwargs)}
+
+    def _fake_signals_summary(signals: object) -> dict[str, object]:
+        return {"signal_count": len(signals) if isinstance(signals, dict) else 0}
+
+    def _fake_plan_summary(plan: object) -> dict[str, object]:
+        return {"status": plan.get("status") if isinstance(plan, dict) else None}
+
+    def _fake_to_jsonable(value: object) -> object:
+        return value
+
+    def _fake_attach(payload: dict[str, object]) -> None:
+        validation_calls.append(payload)
+
+    gov_plan = {"orders": [], "status": "success"}
+    gov_signals = {"000001.SZ": {"target_position": 0.1}}
+    gov_signals_list = [{"symbol": "000001.SZ", "target_position": 0.1}]
+    gov_plan_diagnostics = {"status": "ready", "governed": True}
+    governance = {"cap_factor": 0.8}
+    plan_inputs = {"default": {"x": 1}}
+
+    out = gen._build_governed_full_plan(
+        as_of_date="2026-01-02",
+        trader_type_label="default",
+        gov_cfg=cfg,
+        generated_at="2026-01-02T00:00:00Z",
+        market_env_metadata={"status": "ready"},
+        stock_selection_metadata={"snapshot_path": "runtime_data/x.json"},
+        rl_runtime_metadata={"status": "ready"},
+        gov_plan=gov_plan,
+        gov_signals=gov_signals,
+        gov_signals_list=gov_signals_list,
+        gov_plan_diagnostics=gov_plan_diagnostics,
+        plan_inputs_effective=plan_inputs,
+        governance=governance,
+        build_trader_evidence_snapshot=_fake_evidence,
+        build_trade_gate_fact=_fake_trade_gate,
+        build_signals_summary_func=_fake_signals_summary,
+        build_plan_summary_func=_fake_plan_summary,
+        to_jsonable_func=_fake_to_jsonable,
+        attach_contract_validation_func=_fake_attach,
+    )
+
+    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
+    assert out["plan_metadata"]["trader_type"] == "default"
+    assert out["plan_metadata"]["plan_type"] == "governed"
+    assert out["plan_metadata"]["governed"] is True
+    assert "tp_v1_governed" in out["plan_metadata"]["generator_id"]
+    assert out["trading_plan"] == gov_plan
+    assert out["signals"] == gov_signals_list
+    assert out["diagnostics"] == gov_plan_diagnostics
+    assert out["governance"] == governance
+    assert out["plan_inputs"] == plan_inputs
+    assert out["trade_gate"]["gate_version_id"] == "gate_v0"
+    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
+    assert out["trader_evidence"]["status"] == "ok"
+    assert validation_calls == [out]
+
+
+def test_write_official_plan_outputs_prefers_governed_for_final_paths(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    full_plan = {"plan_metadata": {"plan_type": "official"}, "trading_plan": {"status": "baseline"}}
+    governed_plan = {"plan_metadata": {"plan_type": "governed"}, "trading_plan": {"status": "governed"}}
+    canonical_path = tmp_path / "trading_plan_default.json"
+    baseline_path = tmp_path / "trading_plan_formal_baseline.json"
+    default_path = tmp_path / "trading_plan_formal_default.json"
+
+    gen._write_official_plan_outputs(
+        full_plan=full_plan,
+        canonical_path=canonical_path,
+        formal_baseline_path=baseline_path,
+        formal_default_entry_path=default_path,
+        prefer_governed_output=True,
+        governed_full_plan=governed_plan,
+    )
+
+    assert json.loads(baseline_path.read_text(encoding="utf-8")) == full_plan
+    assert json.loads(canonical_path.read_text(encoding="utf-8")) == governed_plan
+    assert json.loads(default_path.read_text(encoding="utf-8")) == governed_plan
+
+
+def test_write_official_plan_outputs_keeps_full_plan_when_governed_not_preferred(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    full_plan = {"plan_metadata": {"plan_type": "official"}, "trading_plan": {"status": "baseline"}}
+    governed_plan = {"plan_metadata": {"plan_type": "governed"}, "trading_plan": {"status": "governed"}}
+    canonical_path = tmp_path / "trading_plan_stable.json"
+
+    gen._write_official_plan_outputs(
+        full_plan=full_plan,
+        canonical_path=canonical_path,
+        formal_baseline_path=None,
+        formal_default_entry_path=None,
+        prefer_governed_output=False,
+        governed_full_plan=governed_plan,
+    )
+
+    assert json.loads(canonical_path.read_text(encoding="utf-8")) == full_plan
+
+
 def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, monkeypatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_market_env as mod,
