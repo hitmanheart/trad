@@ -446,6 +446,46 @@ def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> No
     assert len(calls) == 1
 
 
+def test_build_team_account_exposure_error_diagnostic_keeps_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._build_team_account_exposure_error_diagnostic(ValueError("boom"))
+
+    assert out == {
+        "facts_only": True,
+        "status": "error",
+        "reason": "team_account_exposure_error:boom",
+        "exposure_version": "team_account_exposure_v1",
+        "inputs": {},
+        "same_symbol": {},
+        "industry_exposure": {},
+        "theme_exposure": {},
+        "summary": {},
+    }
+
+
+def test_build_team_seat_budget_error_diagnostic_keeps_contract() -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as gen,
+    )
+
+    out = gen._build_team_seat_budget_error_diagnostic(RuntimeError("bad_budget"))
+
+    assert out == {
+        "facts_only": True,
+        "status": "error",
+        "reason": "team_seat_budget_error:bad_budget",
+        "budget_version": "team_seat_budget_v1",
+        "mode": "equal_weight_hard_limits_v1",
+        "apply_mode_effective": "preview",
+        "inputs": {},
+        "global_budget": {},
+        "seats": {},
+    }
+
+
 def test_build_official_full_plan_keeps_shell_contract() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
