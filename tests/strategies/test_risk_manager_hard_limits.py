@@ -21,6 +21,39 @@ def test_risk_manager_hard_limits_fail_fast_when_missing_required_inputs() -> No
     out = rm.get_hard_risk_limits({})
     assert out.get("status") == "no_data"
     assert float(out.get("effective_position_limit") or 0.0) == 0.0
+    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert thresholds["max_peak_drawdown"] == 0.1
+    assert thresholds["max_daily_drawdown"] == 0.05
+    assert thresholds["max_daily_loss"] == 0.05
+    assert thresholds["max_position_size"] == 0.3
+    assert thresholds["max_consecutive_losses"] == 3
+
+
+def test_risk_manager_hard_limits_error_keeps_thresholds(monkeypatch) -> None:
+    rm = RiskManager(
+        config={
+            "max_peak_drawdown": 0.2,
+            "max_daily_drawdown": 0.07,
+            "max_daily_loss": 0.06,
+            "max_position_size": 0.25,
+            "max_consecutive_losses": 4,
+        }
+    )
+
+    def _raise_error(_market_data):
+        raise ValueError("forced_error")
+
+    monkeypatch.setattr(rm, "_calc_drawdown_bundle", _raise_error)
+
+    out = rm.get_hard_risk_limits({"current_portfolio_value": 100.0})
+
+    assert out.get("status") == "error"
+    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert thresholds["max_peak_drawdown"] == 0.2
+    assert thresholds["max_daily_drawdown"] == 0.07
+    assert thresholds["max_daily_loss"] == 0.06
+    assert thresholds["max_position_size"] == 0.25
+    assert thresholds["max_consecutive_losses"] == 4
 
 
 def test_risk_manager_hard_limits_caps_reentry_on_peak_drawdown_breach() -> None:
@@ -47,6 +80,9 @@ def test_risk_manager_hard_limits_caps_reentry_on_peak_drawdown_breach() -> None
     assert permissions.get("allow_new_buy") is True
     assert permissions.get("allow_reduce_sell") is True
     assert permissions.get("permission_mode") == "capped_reentry"
+    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert thresholds["max_peak_drawdown"] == 0.1
+    assert thresholds["max_position_size"] == 0.3
 
 
 def test_risk_manager_hard_limits_blocks_on_daily_loss_breach() -> None:
@@ -73,6 +109,9 @@ def test_risk_manager_hard_limits_blocks_on_daily_loss_breach() -> None:
     assert permissions.get("allow_new_buy") is False
     assert permissions.get("allow_reduce_sell") is True
     assert permissions.get("permission_mode") == "sell_only"
+    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert thresholds["max_daily_loss"] == 0.05
+    assert thresholds["max_position_size"] == 0.3
 
 
 def test_risk_manager_hard_limits_ok_returns_positive_effective_limit() -> None:
@@ -95,6 +134,9 @@ def test_risk_manager_hard_limits_ok_returns_positive_effective_limit() -> None:
     )
     assert out.get("status") == "ok"
     assert float(out.get("effective_position_limit") or 0.0) > 0.0
+    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert thresholds["max_peak_drawdown"] == 0.5
+    assert thresholds["max_position_size"] == 0.3
 
 
 def test_risk_manager_daily_drawdown_uses_intraday_peak_when_available() -> None:

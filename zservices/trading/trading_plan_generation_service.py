@@ -1410,23 +1410,6 @@ def _derive_market_env_trader_suggestions_from_evidence(
     )
 
 
-def _risk_thresholds_from_ssot() -> dict[str, Any]:
-    """读取风险阈值 SSOT（仅用于 diagnostics 对照；不改变下单语义）。"""
-    try:
-        from config.unified_config_v2 import get_risk_management_config
-
-        rm = get_risk_management_config()
-        return {
-            "max_peak_drawdown": float(rm.max_peak_drawdown),
-            "max_daily_drawdown": float(rm.max_daily_drawdown),
-            "max_daily_loss": float(rm.max_daily_loss),
-            "max_position_size": float(rm.max_position_size),
-            "max_consecutive_losses": int(rm.max_consecutive_losses),
-        }
-    except _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS:
-        return {}
-
-
 def _build_trader_signals_from_stock_selection_snapshot(
     snapshot: dict[str, Any],
     *,
@@ -1756,7 +1739,6 @@ def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRunt
         extract_candidate_symbols_from_stock_selection_snapshot=_extract_candidate_symbols_from_stock_selection_snapshot,
         get_unified_data_manager=_get_unified_data_manager,
         merge_cap_factor=_merge_cap_factor,
-        risk_thresholds_from_ssot=_risk_thresholds_from_ssot,
         suggest_cap_factor_from_market_env_evidence=_suggest_cap_factor_from_market_env_evidence,
         try_build_trading_plan_generation_config_from_ssot=_try_build_trading_plan_generation_config_from_ssot,
         try_get_market_env_evidence=_try_get_market_env_evidence,

@@ -74,6 +74,36 @@ class RiskManager:
         "take_profit_threshold",
     }
 
+    def _hard_limit_thresholds_snapshot(self) -> dict[str, float | int]:
+        def _float_cfg(key: str, default: float) -> float:
+            try:
+                return float(self.config.get(key, default) or default)
+            except (TypeError, ValueError, OverflowError):
+                return float(default)
+
+        def _int_cfg(key: str, default: int) -> int:
+            try:
+                return int(self.config.get(key, default) or default)
+            except (TypeError, ValueError, OverflowError):
+                return int(default)
+
+        cfg_max_pos = _float_cfg("max_position_size", 0.2)
+        cfg_peak_dd = _float_cfg("max_peak_drawdown", 0.1)
+        cfg_daily_dd = _float_cfg("max_daily_drawdown", 0.05)
+        cfg_daily_loss = _float_cfg("max_daily_loss", 0.05)
+        cfg_consec = _int_cfg("max_consecutive_losses", 3)
+        capped_reentry_ratio = _float_cfg("peak_drawdown_capped_reentry_ratio", 0.125)
+        if capped_reentry_ratio <= 0.0:
+            capped_reentry_ratio = 0.125
+        return {
+            "max_peak_drawdown": float(cfg_peak_dd),
+            "max_daily_drawdown": float(cfg_daily_dd),
+            "max_daily_loss": float(cfg_daily_loss),
+            "max_position_size": float(cfg_max_pos),
+            "max_consecutive_losses": int(cfg_consec),
+            "peak_drawdown_capped_reentry_ratio": float(capped_reentry_ratio),
+        }
+
     def _try_apply_paper_active_overrides(self) -> None:
         """Best-effort: apply paper-active risk parameter overrides.
 
@@ -630,19 +660,19 @@ class RiskManager:
                     "evidence": {
                         "missing_keys": list(missing),
                         "seen_keys": sorted([str(k) for k in (market_data or {}).keys()]),
+                        "thresholds": self._hard_limit_thresholds_snapshot(),
                         "paper_active_overrides": self._paper_active_override_diag,
                     },
                 }
 
             consecutive_losses = int(market_data.get("consecutive_losses", 0) or 0)
-            cfg_max_pos = float(self.config.get("max_position_size", 0.2) or 0.2)
-            cfg_peak_dd = float(self.config.get("max_peak_drawdown", 0.1) or 0.1)
-            cfg_daily_dd = float(self.config.get("max_daily_drawdown", 0.05) or 0.05)
-            cfg_daily_loss = float(self.config.get("max_daily_loss", 0.05) or 0.05)
-            cfg_consec = int(self.config.get("max_consecutive_losses", 3) or 3)
-            capped_reentry_ratio = float(self.config.get("peak_drawdown_capped_reentry_ratio", 0.125) or 0.125)
-            if capped_reentry_ratio <= 0.0:
-                capped_reentry_ratio = 0.125
+            thresholds = self._hard_limit_thresholds_snapshot()
+            cfg_max_pos = float(thresholds["max_position_size"])
+            cfg_peak_dd = float(thresholds["max_peak_drawdown"])
+            cfg_daily_dd = float(thresholds["max_daily_drawdown"])
+            cfg_daily_loss = float(thresholds["max_daily_loss"])
+            cfg_consec = int(thresholds["max_consecutive_losses"])
+            capped_reentry_ratio = float(thresholds["peak_drawdown_capped_reentry_ratio"])
 
             reasons: list[str] = []
             status = "ok"
@@ -729,14 +759,7 @@ class RiskManager:
                     "daily_drawdown_source": "intraday_peak" if has_intraday_peak else "no_data",
                     "daily_loss": float(daily_loss),
                     "consecutive_losses": int(consecutive_losses),
-                    "thresholds": {
-                        "max_peak_drawdown": float(cfg_peak_dd),
-                        "max_daily_drawdown": float(cfg_daily_dd),
-                        "max_daily_loss": float(cfg_daily_loss),
-                        "max_position_size": float(cfg_max_pos),
-                        "max_consecutive_losses": int(cfg_consec),
-                        "peak_drawdown_capped_reentry_ratio": float(capped_reentry_ratio),
-                    },
+                    "thresholds": dict(thresholds),
                     "paper_active_overrides": self._paper_active_override_diag,
                 },
             }
@@ -753,6 +776,10 @@ class RiskManager:
                     "allow_reduce_sell": False,
                     "allow_hold": False,
                     "permission_mode": "halted",
+                },
+                "evidence": {
+                    "thresholds": self._hard_limit_thresholds_snapshot(),
+                    "paper_active_overrides": self._paper_active_override_diag,
                 },
             }
 

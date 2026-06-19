@@ -294,3 +294,76 @@ def test_reentry_governance_softens_just_over_2x_peak_drawdown_when_stable(tmp_p
     assert permissions.get("permission_mode") == "capped_reentry_l1"
     assert account_recovery.get("tier") == "healing"
     assert account_recovery.get("reason") == "deep_drawdown_but_stabilizing"
+
+
+def test_account_recovery_evidence_uses_shared_helper_and_preserves_rebound_payload(tmp_path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    assert mod._load_recent_account_recovery_evidence is shared.load_recent_account_recovery_evidence
+
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-06_account_snapshot.json",
+        {"current_portfolio_value": 76.0, "positions": {"600000.SH": 100}},
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "accounting" / "account_snapshot_history" / "2026-01-07_account_snapshot.json",
+        {"current_portfolio_value": 79.0, "positions": {"600000.SH": 100, "000001.SZ": 200}},
+    )
+
+    out = mod._load_recent_account_recovery_evidence(
+        as_of_date="2026-01-08",
+        account_config={"risk_inputs": {"current_portfolio_value": 80.0, "positions_symbol_count": 3}},
+        base_risk_hard_limits=_base_risk_capped(),
+    )
+
+    assert out["status"] == "success"
+    assert out["tier"] == "strong"
+    assert out["reason"] == "account_rebounded_from_recent_low"
+    assert out["rows_used"] == 3
+    assert out["latest_as_of_date"] == "2026-01-08"
+    assert out["current_portfolio_value"] == 80.0
+    assert out["recent_low_portfolio_value"] == 76.0
+    assert out["positions_symbol_count"] == 3
+    assert out["sources"][-1] == "account_config.risk_inputs"
+
+
+def test_sector_reentry_evidence_uses_shared_helper_and_preserves_default_aggregation() -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    assert mod._load_sector_reentry_evidence_from_snapshot is shared.load_sector_reentry_evidence_from_snapshot
+
+    snapshot = {
+        "stock_selection_by_trader": {
+            "stable": {
+                "selection_count": 10,
+                "diagnostics": {
+                    "sector_features": {
+                        "sector_pct_nonnull": 10,
+                        "sector_turnover_nonnull": 10,
+                        "sector_count_nonzero": 8,
+                    }
+                },
+            },
+            "trend": {
+                "selection_count": 10,
+                "diagnostics": {
+                    "sector_features": {
+                        "sector_pct_nonnull": 8,
+                        "sector_turnover_nonnull": 8,
+                        "sector_count_nonzero": 4,
+                    }
+                },
+            },
+        }
+    }
+
+    out = mod._load_sector_reentry_evidence_from_snapshot(snapshot=snapshot, trader_type="default")
+
+    assert out["status"] == "success"
+    assert out["tier"] == "strong"
+    assert out["reason"] == "sector_features_well_covered"
+    assert out["coverage_ratio"] == 0.9
+    assert out["turnover_ratio"] == 0.9
+    assert abs(out["nonzero_ratio"] - 0.6) < 1e-12
+    assert out["traders_checked"] == ["stable", "trend", "opportunistic", "explorer"]

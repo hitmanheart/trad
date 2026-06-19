@@ -607,7 +607,16 @@ class UnifiedDataDownloadCore(UnifiedManager):
         full_path = self.data_root / rel_path
 
         try:
-            if full_path.exists() and full_path.stat().st_size > 0 and not force:
+            allow_existing_refresh = (
+                full_path.exists()
+                and full_path.stat().st_size > 0
+                and not force
+                and self._should_refresh_existing_period_snapshot(
+                    data_type=data_type,
+                    period_yyyymmdd=period_yyyymmdd,
+                )
+            )
+            if full_path.exists() and full_path.stat().st_size > 0 and not force and not allow_existing_refresh:
                 self._update_snapshot_metadata_from_file(
                     data_type=data_type,
                     key=period_yyyymmdd,
@@ -643,6 +652,29 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 period_yyyymmdd=period_yyyymmdd,
             )
 
+            if df.empty and full_path.exists() and full_path.stat().st_size > 0 and allow_existing_refresh:
+                self._update_snapshot_metadata_from_file(
+                    data_type=data_type,
+                    key=period_yyyymmdd,
+                    file_path=rel_path,
+                    start_date=period_yyyymmdd,
+                    end_date=period_yyyymmdd,
+                )
+                return DownloadResult(
+                    status=DownloadStatus.COMPLETED,
+                    data_type=data_type.value,
+                    total_symbols=1,
+                    completed_symbols=1,
+                    duration_seconds=(datetime.now() - start_time).total_seconds(),
+                    metadata={
+                        "skipped": True,
+                        "refreshed_existing_preserved": True,
+                        "relative_path": rel_path,
+                        "file_path": str(full_path),
+                        "record_count": 0,
+                    },
+                )
+
             if df.empty:
                 raise RuntimeError(
                     f"normalized period snapshot is empty/invalid: {data_type.value}/{period_yyyymmdd}"
@@ -654,6 +686,19 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     full_path.unlink()
                 except (RuntimeError, OSError, TypeError, ValueError):
                     pass
+            elif full_path.exists() and allow_existing_refresh:
+                try:
+                    import pandas as pd
+
+                    existing_df = pd.read_csv(full_path)
+                except (OSError, TypeError, ValueError, AttributeError):
+                    existing_df = None
+                df = self._merge_period_snapshot_data(
+                    data_type=data_type,
+                    period_yyyymmdd=period_yyyymmdd,
+                    existing_df=existing_df,
+                    new_df=df,
+                )
             df.to_csv(full_path, index=False, encoding="utf-8")
 
             try:
@@ -693,6 +738,105 @@ class UnifiedDataDownloadCore(UnifiedManager):
                 duration_seconds=(datetime.now() - start_time).total_seconds(),
                 error_message=str(e),
             )
+
+    @staticmethod
+    def _get_period_snapshot_disclosure_deadline(*, data_type: DataType, period_yyyymmdd: str) -> datetime | None:
+        if data_type != DataType.FINA_INDICATOR:
+            return None
+        period_str = str(period_yyyymmdd or "").strip()
+        if len(period_str) != 8 or not period_str.isdigit():
+            return None
+        year = int(period_str[:4])
+        month = int(period_str[4:6])
+        day = int(period_str[6:8])
+        if (month, day) == (3, 31):
+            return datetime(year, 4, 30)
+        if (month, day) == (6, 30):
+            return datetime(year, 8, 31)
+        if (month, day) == (9, 30):
+            return datetime(year, 10, 31)
+        if (month, day) == (12, 31):
+            return datetime(year + 1, 4, 30)
+        return None
+
+    @classmethod
+    def _should_refresh_existing_period_snapshot(
+        cls,
+        *,
+        data_type: DataType,
+        period_yyyymmdd: str,
+        now_dt: datetime | None = None,
+    ) -> bool:
+        deadline = cls._get_period_snapshot_disclosure_deadline(
+            data_type=data_type,
+            period_yyyymmdd=period_yyyymmdd,
+        )
+        if deadline is None:
+            return False
+        current = now_dt or datetime.now()
+        return current.date() <= deadline.date()
+
+    @classmethod
+    def _merge_period_snapshot_data(
+        cls,
+        *,
+        data_type: DataType,
+        period_yyyymmdd: str,
+        existing_df,
+        new_df,
+    ):
+        import pandas as pd
+
+        if existing_df is None or getattr(existing_df, "empty", True):
+            return new_df
+        if new_df is None or getattr(new_df, "empty", True):
+            return existing_df
+
+        if data_type != DataType.FINA_INDICATOR:
+            return new_df
+
+        existing_norm = cls._normalize_period_snapshot_df(
+            data_type=data_type,
+            df=existing_df,
+            period_yyyymmdd=period_yyyymmdd,
+        )
+        new_norm = cls._normalize_period_snapshot_df(
+            data_type=data_type,
+            df=new_df,
+            period_yyyymmdd=period_yyyymmdd,
+        )
+        if existing_norm.empty:
+            return new_norm
+        if new_norm.empty:
+            return existing_norm
+
+        combined = pd.concat([existing_norm, new_norm], ignore_index=True, copy=False)
+        if "symbol" not in combined.columns:
+            return new_norm
+
+        if "end_date" not in combined.columns:
+            combined["end_date"] = str(period_yyyymmdd)
+        if "ann_date" not in combined.columns:
+            combined["ann_date"] = ""
+
+        combined["symbol"] = combined["symbol"].astype(str)
+        combined["end_date"] = combined["end_date"].astype(str)
+        combined["ann_date"] = combined["ann_date"].astype(str)
+
+        combined = combined.sort_values(
+            by=["symbol", "end_date", "ann_date"],
+            kind="mergesort",
+        )
+        combined = combined.drop_duplicates(
+            subset=["symbol", "end_date"],
+            keep="last",
+        ).reset_index(drop=True)
+
+        cols: list[str] = list(existing_norm.columns)
+        for col in list(new_norm.columns):
+            if col not in cols:
+                cols.append(col)
+        return combined.reindex(columns=cols)
 
     def _derive_share_capital_snapshot_from_fundamental_snapshot(
         self,

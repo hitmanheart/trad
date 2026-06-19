@@ -33,7 +33,6 @@ class TradingPlanGenerationRuntime:
     extract_candidate_symbols_from_stock_selection_snapshot: Callable[..., Any]
     get_unified_data_manager: Callable[..., Any]
     merge_cap_factor: Callable[..., Any]
-    risk_thresholds_from_ssot: Callable[..., Any]
     suggest_cap_factor_from_market_env_evidence: Callable[..., Any]
     try_build_trading_plan_generation_config_from_ssot: Callable[..., Any]
     try_get_market_env_evidence: Callable[..., Any]

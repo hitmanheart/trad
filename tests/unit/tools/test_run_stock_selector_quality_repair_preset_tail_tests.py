@@ -583,3 +583,70 @@ def test_update_recent_success_index_keeps_latest_three_successful_runs(tmp_path
     assert latest_row["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo_5.json"
     assert latest_row["training_profile_id"] == "profile_demo_5"
     assert latest_row["stock_selection_quality_history_path"] == "runtime_data/stock_selection_quality_history/demo_5.json"
+
+
+def test_recent_success_index_helpers_keep_legacy_cli_import_surface() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._build_recent_success_index_entry is flow_helpers._build_recent_success_index_entry
+    assert repair_tool._update_recent_success_index is flow_helpers._update_recent_success_index
+
+
+def test_resolve_existing_report_path_keeps_legacy_cli_import_surface(tmp_path: Path) -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    report_path = runtime_dir / "stock_selector_quality_repair_last.json"
+    report_path.write_text("{}", encoding="utf-8")
+
+    assert repair_tool._resolve_existing_report_path is flow_helpers._resolve_existing_report_path
+    assert repair_tool._resolve_existing_report_path(
+        runtime_dir=runtime_dir,
+        raw_path="stock_selector_quality_repair_last.json",
+    ) == report_path
+    assert repair_tool._resolve_existing_report_path(
+        runtime_dir=runtime_dir,
+        raw_path=report_path.as_posix(),
+    ) == report_path
+    assert repair_tool._resolve_existing_report_path(runtime_dir=runtime_dir, raw_path="") is None
+
+
+def test_selector_quality_score_helpers_keep_legacy_cli_import_surface() -> None:
+    import tools.run_stock_selector_quality_repair as repair_tool
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+
+    assert repair_tool._pick_horizon_payload is flow_helpers._pick_horizon_payload
+    assert repair_tool._safe_float_or_none is flow_helpers._safe_float_or_none
+    assert repair_tool._extract_topk_payload_by_horizon is flow_helpers._extract_topk_payload_by_horizon
+    assert repair_tool._normalize_trader_key is flow_helpers._normalize_trader_key
+    assert repair_tool._weighted_metric_from_map is flow_helpers._weighted_metric_from_map
+    assert repair_tool._build_top20_future_diag_summary is flow_helpers._build_top20_future_diag_summary
+    assert repair_tool._TRADER_WINDOW_WEIGHTS is flow_helpers._TRADER_WINDOW_WEIGHTS
+    assert repair_tool._TRADER_LAYER_WEIGHTS is flow_helpers._TRADER_LAYER_WEIGHTS
+    assert repair_tool._TRADER_CORE_HORIZONS is flow_helpers._TRADER_CORE_HORIZONS
+
+    summary = repair_tool._build_top20_future_diag_summary(
+        {
+            "selection_ratio": "0.2",
+            "20d": {
+                "future_excess_return_vs_equal_weight_mean": "0.04",
+                "future_return_mean": "0.06",
+                "future_return_count": 8,
+                "valid_group_count": 3,
+            },
+            "60d": {
+                "future_excess_return_vs_equal_weight_mean": "-0.01",
+                "future_return_mean": "0.02",
+                "future_return_count": 5,
+                "valid_group_count": 2,
+            },
+        },
+        {"20d": 0.5, "60d": 0.5},
+    )
+
+    assert summary["selection_ratio"] == 0.2
+    assert summary["weighted_excess_return_score"] == 0.015
+    assert summary["status"] == "positive_or_flat"

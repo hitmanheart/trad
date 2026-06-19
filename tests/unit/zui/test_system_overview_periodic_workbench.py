@@ -411,9 +411,9 @@ def test_format_context_hub_index_readout_file_fallback_summary() -> None:
 
 def test_load_context_hub_index_readout_uses_redis_cache(monkeypatch) -> None:
     from zservices.preflight import (
-        context_hub_mongo_index_service,
         redis_readout_cache_service,
     )
+    from zservices.preflight.context_hub_mongo import index_service as context_hub_mongo_index_service
 
     monkeypatch.setattr(
         redis_readout_cache_service,
@@ -438,9 +438,9 @@ def test_load_context_hub_index_readout_uses_redis_cache(monkeypatch) -> None:
 def test_load_context_hub_index_readout_sets_redis_cache_after_file_fallback(monkeypatch) -> None:
     from zservices.preflight import (
         context_hub_manifest_service,
-        context_hub_mongo_index_service,
         redis_readout_cache_service,
     )
+    from zservices.preflight.context_hub_mongo import index_service as context_hub_mongo_index_service
 
     writes = []
     monkeypatch.setattr(redis_readout_cache_service, "readout_cache_get_json", lambda key: None)

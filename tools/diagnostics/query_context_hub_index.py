@@ -21,7 +21,7 @@ from zservices.preflight.context_hub_manifest_service import (
     DEFAULT_OUTPUT_ROOT,
     generate_context_hub_manifest,
 )
-from zservices.preflight.context_hub_mongo_index_service import (
+from zservices.preflight.context_hub_mongo.index_service import (
     DEFAULT_CONTEXT_HUB_MONGO_COLLECTION,
     get_context_hub_mongo_collection,
     query_context_hub_mongo_index,

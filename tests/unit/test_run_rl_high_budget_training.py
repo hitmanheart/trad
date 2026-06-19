@@ -1,3 +1,4 @@
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -5,17 +6,34 @@ from pathlib import Path
 import tools.show_rl_training_batch_summary as show_batch_summary_mod
 import tools.write_rl_training_handoff as write_handoff_mod
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+from tools import rl_manual_compat_runtime_helpers as manual_runtime_helpers
 from tools.rl_evaluation_p1_facts import build_market_stage_fit_facts
 from tools.run_rl_high_budget_training import (
+    _build_acceptance_summary,
+    _build_continue_overrides_from_continue_source_snapshot,
     _build_continue_overrides_from_trader_reports,
     _build_continue_source_snapshot,
+    _build_high_budget_child_progress_update,
+    _build_high_budget_final_execution_summary,
     _build_high_budget_inner_training_command,
+    _build_high_budget_pass_failure_report,
+    _build_high_budget_pass_report_entry,
+    _build_high_budget_preflight_block_report,
+    _build_high_budget_profile_from_args,
+    _build_high_budget_report_profile_from_args,
     _build_high_budget_schedule,
+    _build_high_budget_success_report,
     _build_index_daily_preflight,
+    _build_initial_paired_same_pool_diagnostic_summary,
+    _build_initial_screening_summary,
+    _build_paired_same_pool_diagnostic_run_update,
+    _build_pass_search_signature,
+    _build_pass_trader_reports,
     _build_per_trader_min_profile_summary,
     _build_progress_payload,
     _build_registry_write_gate_summary_line,
     _build_same_pool_paired_diagnostic_schedule,
+    _build_screening_profile_from_args,
     _build_search_reuse_diagnostics,
     _build_trader_report,
     _build_training_vs_live_metric_summary,
@@ -26,7 +44,11 @@ from tools.run_rl_high_budget_training import (
     _extract_turnover_cost_ratio,
     _load_monthly_return_summary_for_trader,
     _merge_best_trader_reports,
+    _normalize_traders,
+    _parse_batch_stdout,
     _select_screening_candidates_from_batch,
+    _split_csv,
+    _summarize_paired_same_pool_diagnostic_batch,
 )
 from tools.show_rl_training_batch_summary import (
     _build_fundamental_runtime_summary as build_batch_fundamental_runtime_summary,
@@ -48,6 +70,176 @@ from tools.write_rl_training_handoff import (
     _build_role_behavior_summary as build_handoff_role_behavior_summary,
     _build_sector_env_summary as build_handoff_sector_env_summary,
 )
+
+
+def test_high_budget_cli_trader_parsing_uses_runtime_helper() -> None:
+    assert _split_csv(" stable,trend,stable,, explorer ") == ["stable", "trend", "explorer"]
+    assert _normalize_traders("") == ["stable", "trend", "opportunistic", "explorer"]
+    assert _split_csv is manual_runtime_helpers._split_csv
+    assert _normalize_traders is manual_runtime_helpers._normalize_default_traders
+
+
+def test_high_budget_initial_summaries_use_runtime_helpers() -> None:
+    screening = _build_initial_screening_summary(
+        screening_requested=True,
+        screening_enabled=True,
+        screening_profile={
+            "selection_policy": "fee_first_v1",
+            "selection_policy_summary_line": "fee first",
+        },
+        dry_run=False,
+        traders=("stable", "trend"),
+    )
+    paired = _build_initial_paired_same_pool_diagnostic_summary(requested=True, dry_run=True)
+
+    assert _build_initial_screening_summary is manual_runtime_helpers._build_initial_screening_summary
+    assert (
+        _build_initial_paired_same_pool_diagnostic_summary
+        is manual_runtime_helpers._build_initial_paired_same_pool_diagnostic_summary
+    )
+    assert screening["status"] == "pending"
+    assert screening["missing_traders"] == ["stable", "trend"]
+    assert screening["selected_traders"] == []
+    assert paired["status"] == "dry_run_planned"
+    assert paired["same_pool_result_is_diagnostic_only"] is True
+
+
+def test_paired_same_pool_diagnostic_summary_wrapper_preserves_legacy_manifest_patch(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    original_runtime_loader = manual_runtime_helpers._load_manifest_metadata
+    monkeypatch.setattr(
+        manual_tool,
+        "_load_manifest_metadata",
+        lambda path: {
+            "selection_reuse_summary_line": f"reuse={path}",
+            "compare_baseline_source": "selection_reuse_control",
+            "registry_write_gate": {"allowed": False, "reason": "diagnostic_only"},
+        },
+    )
+    batch_obj = {
+        "status": "success",
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "run_id": "diag_run_stable",
+                    "artifact_id": "diag_artifact_stable",
+                    "manifest_path": "diag_manifest.json",
+                    "promotion_decision": {
+                        "challenger_compare_score": 0.12,
+                        "challenger_compare_summary": {
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "profitability_after_fee": 0.03,
+                            "profitability_mean": 0.04,
+                            "max_drawdown_mean": -0.08,
+                        },
+                    },
+                },
+            }
+        },
+    }
+
+    try:
+        out = _summarize_paired_same_pool_diagnostic_batch(
+            traders=["stable", "trend"],
+            batch_obj=batch_obj,
+            compare_baseline_run_ids_by_trader={"stable": "main_run_stable"},
+            reuse_selection_run_ids_by_trader={"stable": "main_run_stable"},
+        )
+    finally:
+        manual_runtime_helpers._load_manifest_metadata = original_runtime_loader
+
+    assert out["status"] == "completed"
+    assert out["completed_traders"] == ["stable"]
+    assert out["missing_traders"] == ["trend"]
+    assert out["by_trader"]["stable"]["selection_reuse_summary_line"] == "reuse=diag_manifest.json"
+    assert out["by_trader"]["stable"]["registry_write_allowed"] is False
+    assert out["by_trader"]["stable"]["registry_write_reason"] == "diagnostic_only"
+
+
+def test_paired_same_pool_diagnostic_run_update_wrapper_preserves_failure_statuses() -> None:
+    failed = _build_paired_same_pool_diagnostic_run_update(
+        diagnostic_run={
+            "command": ["python", "tools/run_rl_training_from_schedule.py"],
+            "returncode": 2,
+            "stdout": "out",
+            "stderr": "err",
+            "batch_obj": {},
+            "batch_result_path": "runtime_data/tmp/diag_failed.json",
+        },
+        diagnostic_traders=["stable"],
+        compare_baseline_run_ids_by_trader={},
+        reuse_selection_run_ids_by_trader={},
+    )
+    blocked = _build_paired_same_pool_diagnostic_run_update(
+        diagnostic_run={
+            "command": ["python", "tools/run_rl_training_from_schedule.py"],
+            "returncode": 0,
+            "batch_obj": {"status": "blocked", "batch_id": "diag_batch_001", "reason": "preflight"},
+            "batch_result_path": "runtime_data/tmp/diag_blocked.json",
+        },
+        diagnostic_traders=["stable"],
+        compare_baseline_run_ids_by_trader={},
+        reuse_selection_run_ids_by_trader={},
+    )
+
+    assert failed["status"] == "failed"
+    assert failed["execution"] == {"returncode": 2, "stdout": "out", "stderr": "err"}
+    assert blocked["status"] == "blocked"
+    assert blocked["inner_batch"] == {"status": "blocked", "batch_id": "diag_batch_001", "reason": "preflight"}
+
+
+def test_build_screening_profile_from_args_uses_runtime_helper() -> None:
+    class Args:
+        screening_formal_repeat_runs = 2
+        screening_stage1_timesteps = 100
+        screening_stage2_timesteps = 50
+        screening_eval_episodes = 6
+
+    requested, enabled, profile = _build_screening_profile_from_args(Args())
+
+    assert _build_screening_profile_from_args is manual_runtime_helpers._build_screening_profile_from_args
+    assert requested is True
+    assert enabled is True
+    assert profile["selection_policy"] == "fee_first_v1"
+    assert profile["formal_repeat_runs"] == 2
+
+    Args.screening_stage2_timesteps = 0
+    requested, enabled, profile = _build_screening_profile_from_args(Args())
+
+    assert requested is True
+    assert enabled is False
+    assert profile["stage2_timesteps"] == 0
+
+    Args.screening_formal_repeat_runs = 0
+    Args.screening_stage1_timesteps = 0
+    Args.screening_eval_episodes = 0
+    requested, enabled, _profile = _build_screening_profile_from_args(Args())
+
+    assert requested is False
+    assert enabled is False
+
+
+def test_high_budget_preflight_helpers_use_runtime_helpers(tmp_path: Path) -> None:
+    dataset_dir = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
+    dataset_dir.mkdir(parents=True)
+    (dataset_dir / "20260318_index_daily.csv").write_text("x\n", encoding="utf-8")
+
+    coverage = _collect_local_index_daily_coverage(dataset_dir=dataset_dir)
+    preflight = _build_index_daily_preflight(coverage=coverage, as_of_date="2026-03-19")
+    cache_targets = _collect_market_env_cache_targets(
+        schedule={"stable": {"market_env_index_symbol": "000300.SH", "market_env_lookback_days": 150}},
+        traders=["stable"],
+    )
+
+    assert _collect_local_index_daily_coverage is manual_runtime_helpers._collect_local_index_daily_coverage
+    assert _build_index_daily_preflight is manual_runtime_helpers._build_index_daily_preflight
+    assert _collect_market_env_cache_targets is manual_runtime_helpers._collect_market_env_cache_targets
+    assert coverage["latest_trade_date"] == "20260318"
+    assert preflight["status"] == "ready"
+    assert cache_targets == {"index_symbols": ["000300.SH"], "lookback_days": 150}
 
 
 def test_build_high_budget_schedule_applies_budget_overrides() -> None:
@@ -166,6 +358,52 @@ def test_build_high_budget_inner_training_command_keeps_formal_for_formalized_re
     assert command[3] == "formal"
 
 
+def test_find_matching_active_formal_batch_task_uses_runtime_helper(monkeypatch) -> None:
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._find_matching_active_formal_batch_task is manual_runtime_helpers._find_matching_active_formal_batch_task
+    monkeypatch.setattr(
+        manual_runtime_helpers,
+        "list_active_training_tasks",
+        lambda: [
+            {
+                "task_id": "old",
+                "job_key": "rl_formal_training",
+                "status": "running",
+                "schedule_path": "/tmp/schedule.json",
+                "started_at_utc": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "task_id": "new",
+                "job_key": "rl_formal_training",
+                "status": "running",
+                "schedule_path": "/tmp/schedule.json",
+                "started_at_utc": "2026-01-02T00:00:00+00:00",
+            },
+            {
+                "task_id": "other",
+                "job_key": "rl_formal_training",
+                "status": "running",
+                "schedule_path": "/tmp/other.json",
+                "started_at_utc": "2026-01-03T00:00:00+00:00",
+            },
+            {
+                "task_id": "done",
+                "job_key": "rl_formal_training",
+                "status": "success",
+                "schedule_path": "/tmp/schedule.json",
+                "started_at_utc": "2026-01-04T00:00:00+00:00",
+            },
+        ],
+    )
+
+    out = manual_tool._find_matching_active_formal_batch_task(schedule_path="/tmp/schedule.json")
+
+    assert out["task_id"] == "new"
+    assert manual_tool._find_matching_active_formal_batch_task(schedule_path="/tmp/missing.json") == {}
+    assert manual_tool._find_matching_active_formal_batch_task(schedule_path="") == {}
+
+
 def test_reward_candidate_pack_summary_reads_formalized_pack_as_formal_default() -> None:
     meta = {
         "reward_candidate_pack_summary": {
@@ -222,6 +460,11 @@ def test_build_same_pool_paired_diagnostic_schedule_disables_registry_write() ->
 
 
 def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
+    import tools.rl_manual_compat_registry_helpers as registry_helpers
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._build_continue_source_snapshot is registry_helpers._build_continue_source_snapshot
+
     registry = {
         "incumbents": {
             "stable": {
@@ -255,7 +498,67 @@ def test_build_continue_source_snapshot_reads_registry_and_bootstrap() -> None:
     assert out["trend"]["compatible"] is False
 
 
+def test_build_continue_overrides_from_continue_source_snapshot_uses_registry_helper() -> None:
+    import tools.rl_manual_compat_registry_helpers as registry_helpers
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert (
+        manual_tool._build_continue_overrides_from_continue_source_snapshot
+        is registry_helpers._build_continue_overrides_from_continue_source_snapshot
+    )
+
+    snapshot = {
+        "stable": {
+            "compatible": True,
+            "artifact_id": "artifact_stable",
+            "manifest_path": "/tmp/stable.json",
+            "source": "registry",
+            "signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        },
+        "trend": {
+            "compatible": False,
+            "artifact_id": "artifact_trend",
+            "manifest_path": "/tmp/trend.json",
+            "source": "registry",
+            "signature": {},
+        },
+        "explorer": {
+            "compatible": True,
+            "artifact_id": "artifact_explorer",
+            "manifest_path": "",
+            "source": "bootstrap_registry",
+            "signature": {},
+        },
+    }
+
+    out = _build_continue_overrides_from_continue_source_snapshot(
+        continue_source_snapshot=snapshot,
+        traders=["stable", "trend", "explorer"],
+    )
+
+    assert out == {
+        "stable": {
+            "force_continue_artifact_id": "artifact_stable",
+            "force_continue_manifest_path": "/tmp/stable.json",
+            "force_continue_source": "registry",
+            "force_continue_signature": {"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        }
+    }
+    assert _build_continue_overrides_from_continue_source_snapshot(
+        continue_source_snapshot=snapshot,
+        traders=["trend"],
+    ) == {}
+
+
 def test_build_continue_overrides_from_trader_reports_reads_manifest_signature(tmp_path: Path) -> None:
+    import tools.rl_manual_compat_registry_helpers as registry_helpers
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert (
+        manual_tool._build_continue_overrides_from_trader_reports
+        is registry_helpers._build_continue_overrides_from_trader_reports
+    )
+
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         f'{{"metadata":{{"model_compatibility_signature":{{"observation_schema_version":"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"}}}}}}\n',
@@ -297,6 +600,8 @@ def test_build_continue_overrides_from_trader_reports_preserves_best_so_far_sour
 
 
 def test_merge_best_trader_reports_prefers_higher_compare_score() -> None:
+    assert _merge_best_trader_reports is manual_runtime_helpers._merge_best_trader_reports
+
     current = {
         "opportunistic": {
             "artifact_id": "a1",
@@ -450,6 +755,9 @@ def test_select_screening_candidates_prefers_profitability_after_fee() -> None:
 def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp_path: Path) -> None:
     from tools import run_rl_high_budget_training as mod
 
+    assert mod._build_legacy_release_gate_summary is manual_runtime_helpers._build_legacy_release_gate_summary
+    assert mod._extract_profitability_after_fee is manual_runtime_helpers._extract_profitability_after_fee
+
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json_dumps(
@@ -462,8 +770,15 @@ def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
-    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+    monkeypatch.setattr(
+        mod,
+        "_load_monthly_return_summary_for_trader",
+        lambda **kwargs: {
+            "offline_eval_window_average_return_20d": 0.12,
+            "profitable_month_ratio_20d": 0.75,
+        },
+    )
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {"status": "patched"})
 
     out = _build_trader_report(
         trader="stable",
@@ -523,9 +838,119 @@ def test_build_trader_report_demotes_legacy_release_gate_fields(monkeypatch, tmp
     assert out["legacy_release_gate"]["legacy_compare_reason"] == "legacy_compare_only"
     assert out["legacy_release_gate"]["release_gate_passed"] is False
     assert out["legacy_release_gate"]["release_gate_total_score"] == 59.0
+    assert out["monthly_return_summary"]["offline_eval_window_average_return_20d"] == 0.12
+    assert out["metrics"]["profitable_month_ratio_20d"] == 0.75
+    assert out["evaluation_p1"] == {"status": "patched"}
+
+
+def test_build_pass_trader_reports_uses_runtime_helper_and_preserves_legacy_patch_paths(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from tools import run_rl_high_budget_training as mod
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json_dumps({"metadata": {"training_mode": "formal"}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(mod, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+
+    batch_obj = {
+        "batch_id": "batch_direct",
+        "execution": {"wave_count": 1},
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "run_id": "stable_direct",
+                    "manifest_path": str(manifest_path),
+                    "promotion_decision": {},
+                    "metrics": {"eval": {}},
+                },
+            }
+        },
+    }
+    direct_reports, direct_inner = _build_pass_trader_reports(
+        traders=["stable"],
+        batch_obj=batch_obj,
+        batch_result_path=tmp_path / "direct_batch.json",
+        command=["python", "direct.py"],
+        returncode=0,
+        registry_before={},
+        registry_after={},
+        bootstrap_registry_before={},
+        bootstrap_registry_after={},
+    )
+
+    assert direct_reports["stable"]["run_id"] == "stable_direct"
+    assert direct_inner == [
+        {
+            "traders": ["stable"],
+            "inner_batch_id": "batch_direct",
+            "inner_batch_result_path": (tmp_path / "direct_batch.json").as_posix(),
+            "returncode": 0,
+            "command": ["python", "direct.py"],
+            "execution": {"wave_count": 1},
+        }
+    ]
+
+    patched_batch = {
+        "batch_id": "batch_from_child",
+        "results_by_trader_type": {
+            "stable": {
+                "status": "done",
+                "result": {
+                    "run_id": "stable_child",
+                    "manifest_path": str(manifest_path),
+                    "promotion_decision": {},
+                    "metrics": {"eval": {}},
+                },
+            }
+        },
+    }
+    monkeypatch.setattr(
+        mod,
+        "_extract_child_batch_payload",
+        lambda child_node: (patched_batch, tmp_path / "child_batch.json"),
+    )
+
+    child_reports, child_inner = _build_pass_trader_reports(
+        traders=["stable"],
+        execution={
+            "results_by_trader": {
+                "stable": {
+                    "returncode": 3,
+                    "wall_seconds": 4.5,
+                    "command": ["python", "child.py"],
+                    "stdout": "ignored by patched extractor",
+                }
+            }
+        },
+        registry_before={},
+        registry_after={},
+        bootstrap_registry_before={},
+        bootstrap_registry_after={},
+    )
+
+    assert mod._build_pass_trader_reports is not manual_runtime_helpers._build_pass_trader_reports
+    assert child_reports["stable"]["run_id"] == "stable_child"
+    assert child_inner == [
+        {
+            "trader": "stable",
+            "inner_batch_id": "batch_from_child",
+            "inner_batch_result_path": (tmp_path / "child_batch.json").as_posix(),
+            "returncode": 3,
+            "wall_seconds": 4.5,
+            "command": ["python", "child.py"],
+        }
+    ]
 
 
 def test_build_per_trader_min_profile_summary_surfaces_differing_fields() -> None:
+    assert _build_per_trader_min_profile_summary is manual_runtime_helpers._build_per_trader_min_profile_summary
+
     summary, audit = _build_per_trader_min_profile_summary(
         sched={
             "stable": {
@@ -1417,7 +1842,35 @@ def test_estimate_high_budget_eta_from_child_task_adds_future_pass_units() -> No
         total_units=4,
     )
 
+    assert _estimate_high_budget_eta_from_child_task is manual_runtime_helpers._estimate_high_budget_eta_from_child_task
     assert out == 360.0
+
+
+def test_build_high_budget_child_progress_update_uses_runtime_helper() -> None:
+    out = _build_high_budget_child_progress_update(
+        child_task={
+            "task_id": "child_1",
+            "completed_units": 1,
+            "eta_seconds": 120.0,
+            "active_traders": ["stable"],
+            "last_event": "trader_finished",
+            "last_event_detail": {"trader": "stable"},
+            "effective_max_parallel_traders": 2,
+        },
+        pass_index=2,
+        completed_before_pass=2,
+        traders_per_pass=2,
+        total_units=6,
+        fallback_max_parallel_traders=4,
+    )
+
+    assert _build_high_budget_child_progress_update is manual_runtime_helpers._build_high_budget_child_progress_update
+    assert out["active_traders"] == ["stable"]
+    assert out["completed_units_override"] == 3
+    assert out["eta_seconds_override"] == 360.0
+    assert out["effective_max_parallel_traders_override"] == 2
+    assert out["last_event_detail"]["pass_index"] == 2
+    assert out["last_event_detail"]["child_batch_id"] == "child_1"
 
 
 def test_extract_turnover_cost_ratio_falls_back_to_cost_diagnostics() -> None:
@@ -1429,6 +1882,7 @@ def test_extract_turnover_cost_ratio_falls_back_to_cost_diagnostics() -> None:
         }
     }
 
+    assert _extract_turnover_cost_ratio is manual_runtime_helpers._extract_turnover_cost_ratio
     assert _extract_turnover_cost_ratio(evalm) == 0.00123
 
 
@@ -1517,6 +1971,64 @@ def test_build_training_vs_live_metric_summary_marks_fee_priority_and_live_proxy
     assert stable["training_profitability_after_fee"] == 0.07
     assert stable["live_offline_eval_window_average_return_20d"] == 0.05
     assert stable["live_profitable_month_ratio_20d"] == 0.66
+    assert _build_training_vs_live_metric_summary is manual_runtime_helpers._build_training_vs_live_metric_summary
+
+
+def test_high_budget_report_profile_and_acceptance_summary_use_runtime_helpers() -> None:
+    args = type(
+        "Args",
+        (),
+        {
+            "formal_repeat_runs": 2,
+            "stage1_timesteps": 1000,
+            "stage2_timesteps": 500,
+            "eval_episodes": 4,
+            "base_seed": 42,
+            "pass_seed_stride": 100,
+            "max_parallel_traders": 2,
+            "sequential_passes": 3,
+            "disable_shadow_reset": True,
+            "disable_incumbent_continue": False,
+            "require_continue_source": True,
+            "screening_formal_repeat_runs": 1,
+            "screening_stage1_timesteps": 300,
+            "screening_stage2_timesteps": 200,
+            "screening_eval_episodes": 2,
+            "paired_same_pool_diagnostic": True,
+        },
+    )()
+
+    profile = _build_high_budget_report_profile_from_args(args)
+    acceptance = _build_acceptance_summary(
+        trader_reports={
+            "stable": {
+                "status": "done",
+                "quality_gate_passed": True,
+                "promoted": False,
+                "bootstrap_incumbent_recorded": True,
+                "registry_write_gate_allowed": False,
+                "metrics": {"turnover_cost_ratio": "0.03"},
+            },
+            "trend": {
+                "status": "failed",
+                "metrics": {"turnover_cost_ratio": ""},
+            },
+        },
+        registry_after={"incumbents": {"stable": {}}},
+    )
+
+    assert profile["formal_repeat_runs"] == 2
+    assert profile["sequential_passes"] == 3
+    assert profile["screening_formal_repeat_runs"] == 1
+    assert profile["paired_same_pool_diagnostic"] is True
+    assert acceptance["completed_traders"] == ["stable"]
+    assert acceptance["quality_gate_passed_traders"] == ["stable"]
+    assert acceptance["registry_gate_blocked_traders"] == ["stable"]
+    assert acceptance["registry_present_after_run"] is True
+    assert acceptance["turnover_cost_ratio_mean"] == 0.03
+    assert _build_acceptance_summary is manual_runtime_helpers._build_acceptance_summary
+    assert _build_high_budget_profile_from_args is manual_runtime_helpers._build_high_budget_profile_from_args
+    assert _build_high_budget_report_profile_from_args is manual_runtime_helpers._build_high_budget_report_profile_from_args
 
 
 def test_build_batch_registry_write_gate_summary_reports_block_reason() -> None:
@@ -1564,6 +2076,8 @@ def test_extract_child_batch_payload_tolerates_mixed_stdout(tmp_path: Path) -> N
 
     batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": stdout})
 
+    assert _parse_batch_stdout is manual_runtime_helpers._parse_batch_stdout
+    assert _extract_child_batch_payload is manual_runtime_helpers._extract_child_batch_payload
     assert batch_result_path == result_path
     assert batch_obj["batch_id"] == "b1"
     assert batch_obj["results_by_trader_type"]["stable"]["status"] == "done"
@@ -2106,6 +2620,7 @@ def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_
     (history_dir / "2026-03-13_new.json").write_text(json_dumps(newer), encoding="utf-8")
     (history_dir / "2026-04-11.json").write_text(json_dumps(second_month), encoding="utf-8")
 
+    assert _load_monthly_return_summary_for_trader is manual_runtime_helpers._load_monthly_return_summary_for_trader
     out = _load_monthly_return_summary_for_trader(trader="stable", history_dir=history_dir)
 
     assert out["offline_eval_window_average_return_20d"] == 0.05
@@ -2113,7 +2628,43 @@ def test_load_monthly_return_summary_for_trader_uses_latest_window_end_file(tmp_
     assert out["sample_months_20d"] == 2
 
 
+def test_registry_manifest_metadata_helpers_use_registry_helper_and_preserve_payload(tmp_path: Path) -> None:
+    import tools.rl_manual_compat_registry_helpers as registry_helpers
+    import tools.run_rl_manual_compat_training as manual_tool
+
+    assert manual_tool._load_manifest_metadata is registry_helpers._load_manifest_metadata
+    assert manual_tool._extract_registry_incumbent_artifact_id is (
+        registry_helpers._extract_registry_incumbent_artifact_id
+    )
+    assert manual_tool._extract_bootstrap_incumbent_artifact_id is (
+        registry_helpers._extract_bootstrap_incumbent_artifact_id
+    )
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json_dumps({"metadata": {"model_compatibility_signature": {"schema": "v9"}}}),
+        encoding="utf-8",
+    )
+    registry = {
+        "incumbents": {
+            "stable": {
+                "artifact_id": "artifact_stable",
+                "manifest_path": manifest_path.as_posix(),
+            }
+        }
+    }
+
+    assert manual_tool._load_manifest_metadata(manifest_path.as_posix()) == {
+        "model_compatibility_signature": {"schema": "v9"}
+    }
+    assert manual_tool._load_manifest_metadata("") == {}
+    assert manual_tool._extract_registry_incumbent_artifact_id(registry, "stable") == "artifact_stable"
+    assert manual_tool._extract_bootstrap_incumbent_artifact_id(registry, "missing") == ""
+
+
 def test_build_search_reuse_diagnostics_flags_duplicate_signature() -> None:
+    assert _build_search_reuse_diagnostics is manual_runtime_helpers._build_search_reuse_diagnostics
+
     out = _build_search_reuse_diagnostics(
         pass_reports=[
             {
@@ -2141,6 +2692,254 @@ def test_build_search_reuse_diagnostics_flags_duplicate_signature() -> None:
     assert out["duplicate_signature_count"] == 1
     assert out["duplicate_signatures"][0]["first_seen_pass_index"] == 1
     assert out["duplicate_signatures"][0]["repeated_pass_index"] == 2
+
+
+def test_build_pass_search_signature_uses_runtime_helper_and_preserves_payload() -> None:
+    assert _build_pass_search_signature is manual_runtime_helpers._build_pass_search_signature
+
+    out = _build_pass_search_signature(
+        pass_seed=43,
+        continue_overrides={
+            "explorer": {"force_continue_artifact_id": "artifact_e"},
+            "stable": {},
+        },
+    )
+
+    assert out["pass_seed"] == 43
+    assert out["continue_override_artifacts"] == {"explorer": "artifact_e"}
+    assert '"repeat_seed": 43' in out["signature_key"]
+    assert "artifact_e" in out["signature_key"]
+
+
+def test_build_high_budget_pass_report_entry_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
+    assert _build_high_budget_pass_report_entry is manual_runtime_helpers._build_high_budget_pass_report_entry
+
+    out = _build_high_budget_pass_report_entry(
+        pass_index=2,
+        pass_seed=44,
+        continue_overrides={"stable": {"force_continue_artifact_id": "artifact_s"}},
+        generated_schedule_path=tmp_path / "schedule.json",
+        batch_obj={
+            "execution": {
+                "requested_max_parallel_traders": 3,
+                "effective_max_parallel_traders": 2,
+                "serial_fallback": True,
+                "wave_count": 4,
+                "waves": [{"wave": 1}],
+                "wall_seconds": 12.5,
+                "preflight_before": ["a"],
+                "preflight_after": ["b"],
+                "clean_after": True,
+            }
+        },
+        inner_batches=[{"batch_id": "inner"}],
+        trader_reports={"stable": {"status": "success"}},
+        non_continue_traders=["trend"],
+        max_parallel_traders=5,
+    )
+
+    assert out["pass_index"] == 2
+    assert out["pass_seed"] == 44
+    assert out["search_signature"]["continue_override_artifacts"] == {"stable": "artifact_s"}
+    assert out["generated_schedule_path"].endswith("schedule.json")
+    assert out["execution"]["requested_max_parallel_traders"] == 3
+    assert out["execution"]["effective_max_parallel_traders"] == 2
+    assert out["execution"]["wall_seconds"] == 12.5
+    assert out["inner_batches"] == [{"batch_id": "inner"}]
+    assert out["traders"] == {"stable": {"status": "success"}}
+    assert out["all_self_bootstrap_continue"] is False
+    assert out["non_continue_traders"] == ["trend"]
+
+
+def test_build_high_budget_final_execution_summary_uses_runtime_helper_and_sums_wall_seconds() -> None:
+    assert (
+        _build_high_budget_final_execution_summary
+        is manual_runtime_helpers._build_high_budget_final_execution_summary
+    )
+
+    out = _build_high_budget_final_execution_summary(
+        final_execution={
+            "requested_max_parallel_traders": 4,
+            "effective_max_parallel_traders": 2,
+            "serial_fallback": False,
+            "wave_count": 3,
+            "waves": [{"wave": 1}],
+            "preflight_before": ["before"],
+            "preflight_after": ["after"],
+            "clean_after": True,
+        },
+        pass_reports=[
+            {"execution": {"wall_seconds": 1.5}},
+            {"execution": {"wall_seconds": 2.25}},
+        ],
+    )
+
+    assert out == {
+        "requested_max_parallel_traders": 4,
+        "effective_max_parallel_traders": 2,
+        "serial_fallback": False,
+        "wave_count": 3,
+        "waves": [{"wave": 1}],
+        "wall_seconds": 3.75,
+        "preflight_before": ["before"],
+        "preflight_after": ["after"],
+        "clean_after": True,
+    }
+
+
+def test_build_high_budget_pass_failure_report_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
+    assert _build_high_budget_pass_failure_report is manual_runtime_helpers._build_high_budget_pass_failure_report
+
+    out = _build_high_budget_pass_failure_report(
+        status="failed",
+        bid="bid_1",
+        reason="child_failed",
+        pass_index=3,
+        traders=["stable", "trend"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "ok"},
+        market_env_preflight={"ready": True},
+        plan_input_consistency_preflight={"status": "ready"},
+        pass_reports=[{"pass_index": 1}],
+        execution={"returncode": 1},
+        inner_batch_result_path=tmp_path / "inner.json",
+        inner_batch={"status": "failed"},
+    )
+
+    assert out["status"] == "failed"
+    assert out["facts_only"] is True
+    assert out["batch_id"] == "bid_1"
+    assert out["reason"] == "child_failed"
+    assert out["failed_pass_index"] == 3
+    assert out["trader_types"] == ["stable", "trend"]
+    assert out["base_schedule_path"].endswith("base.json")
+    assert out["generated_schedule_path"].endswith("generated.json")
+    assert out["preflight"] == {"status": "ok"}
+    assert out["market_env_daily_facts_preflight"] == {"ready": True}
+    assert out["plan_input_consistency_preflight"] == {"status": "ready"}
+    assert out["passes"] == [{"pass_index": 1}]
+    assert out["execution"] == {"returncode": 1}
+    assert out["inner_batch_result_path"].endswith("inner.json")
+    assert out["inner_batch"] == {"status": "failed"}
+
+
+def test_build_high_budget_preflight_block_report_uses_runtime_helper_and_preserves_payload(tmp_path: Path) -> None:
+    assert (
+        _build_high_budget_preflight_block_report
+        is manual_runtime_helpers._build_high_budget_preflight_block_report
+    )
+
+    out = _build_high_budget_preflight_block_report(
+        bid="bid_blocked",
+        reason="preflight_blocked",
+        traders=["explorer"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        preflight={"status": "blocked"},
+        market_env_preflight={"ready": False},
+        plan_input_consistency_preflight={"status": "blocked"},
+        selector_quality_quickcheck={"status": "pause_recommended"},
+        profile={"formal_repeat_runs": 2},
+        message="blocked message",
+        extra_fields={"extra": {"ok": True}},
+    )
+
+    assert out["status"] == "blocked"
+    assert out["facts_only"] is True
+    assert out["batch_id"] == "bid_blocked"
+    assert out["reason"] == "preflight_blocked"
+    assert out["trader_types"] == ["explorer"]
+    assert out["base_schedule_path"].endswith("base.json")
+    assert out["generated_schedule_path"].endswith("generated.json")
+    assert out["preflight"] == {"status": "blocked"}
+    assert out["market_env_daily_facts_preflight"] == {"ready": False}
+    assert out["plan_input_consistency_preflight"] == {"status": "blocked"}
+    assert out["stock_selection_quality_quickcheck"] == {"status": "pause_recommended"}
+    assert out["profile"] == {"formal_repeat_runs": 2}
+    assert out["message"] == "blocked message"
+    assert out["extra"] == {"ok": True}
+
+
+def test_build_high_budget_success_report_uses_runtime_helper_and_preserves_payload(monkeypatch, tmp_path: Path) -> None:
+    assert _build_high_budget_success_report is manual_runtime_helpers._build_high_budget_success_report
+    monkeypatch.setattr(manual_runtime_helpers, "_utc_now_iso", lambda: "2026-06-20T03:14:00Z")
+
+    args = argparse.Namespace(
+        dry_run=False,
+        observation_schema_version="obs_v1",
+        formal_repeat_runs=2,
+        stage1_timesteps=100,
+        stage2_timesteps=50,
+        eval_episodes=3,
+        base_seed=42,
+        pass_seed_stride=7,
+        max_parallel_traders=2,
+        sequential_passes=2,
+        disable_shadow_reset=False,
+        disable_incumbent_continue=True,
+        require_continue_source=True,
+        screening_formal_repeat_runs=2,
+        screening_stage1_timesteps=10,
+        screening_stage2_timesteps=5,
+        screening_eval_episodes=1,
+        paired_same_pool_diagnostic=True,
+    )
+    trader_reports = {
+        "stable": {
+            "status": "done",
+            "quality_gate_passed": True,
+            "promoted": True,
+            "metrics": {"turnover_cost_ratio": 0.02, "profitability_after_fee": 0.03},
+        }
+    }
+    pass_reports = [{"pass_index": 1, "pass_seed": 42, "execution": {"wall_seconds": 2.5}}]
+
+    out = _build_high_budget_success_report(
+        bid="bid_success",
+        args=args,
+        run_started_at_utc="2026-06-20T03:00:00Z",
+        traders=["stable"],
+        base_schedule_path=tmp_path / "base.json",
+        generated_schedule_path=tmp_path / "generated.json",
+        pass_schedule_paths=["pass_1.json"],
+        inner_batches=[{"inner_batch_id": "inner_1", "inner_batch_result_path": "inner.json"}],
+        preflight={"status": "ok"},
+        market_env_preflight={"ready": True},
+        plan_input_consistency_preflight={"status": "ready", "latest_plan_window_end": "2026-06-19"},
+        selector_quality_quickcheck={"status": "ok"},
+        screening_summary={"enabled": True},
+        paired_same_pool_diagnostic_summary={"requested": True},
+        blocked_continue_traders=[],
+        continue_source_snapshot={"stable": {"artifact_id": "artifact_s"}},
+        final_execution={"requested_max_parallel_traders": 2, "effective_max_parallel_traders": 1},
+        pass_reports=pass_reports,
+        training_schedule_profile_audit={"status": "ok"},
+        per_trader_min_profile={"stable": {"ok": True}},
+        trader_reports=trader_reports,
+        registry_after={"incumbents": {"stable": {"artifact_id": "artifact_s"}}},
+        command=["python", "tools/run_rl_training_from_schedule.py"],
+    )
+
+    assert out["status"] == "success"
+    assert out["facts_only"] is True
+    assert out["finished_at_utc"] == "2026-06-20T03:14:00Z"
+    assert out["base_schedule_path"].endswith("base.json")
+    assert out["generated_schedule_paths"] == ["pass_1.json"]
+    assert out["inner_batch_result_path"] == "inner.json"
+    assert out["inner_batch_id"] == "inner_1"
+    assert out["observation_schema_version_requested"] == "obs_v1"
+    assert out["profile"]["formal_repeat_runs"] == 2
+    assert out["profile"]["paired_same_pool_diagnostic"] is True
+    assert out["continue_source_preflight"]["required"] is True
+    assert out["continue_source_preflight"]["traders"] == {"stable": {"artifact_id": "artifact_s"}}
+    assert out["execution"]["wall_seconds"] == 2.5
+    assert out["search_reuse_diagnostics"]["status"] == "ok"
+    assert out["training_vs_live_metric_summary"]["latest_plan_input_consistency"]["status"] == "ready"
+    assert out["acceptance_summary"]["completed_traders"] == ["stable"]
+    assert out["acceptance_summary"]["promoted_traders"] == ["stable"]
+    assert out["traders"] is trader_reports
+    assert out["command"] == ["python", "tools/run_rl_training_from_schedule.py"]
 
 
 def test_main_blocks_high_budget_when_selector_quality_pause_recommended(monkeypatch, tmp_path: Path, capsys) -> None:

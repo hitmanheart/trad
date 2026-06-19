@@ -31,7 +31,6 @@ def test_runtime_fields_cover_current_facade_runtime_dependencies() -> None:
         "extract_candidate_symbols_from_stock_selection_snapshot",
         "get_unified_data_manager",
         "merge_cap_factor",
-        "risk_thresholds_from_ssot",
         "suggest_cap_factor_from_market_env_evidence",
         "try_build_trading_plan_generation_config_from_ssot",
         "try_get_market_env_evidence",
@@ -106,7 +105,6 @@ def test_default_runtime_factory_binds_all_facade_runtime_dependencies() -> None
         ),
         "get_unified_data_manager": "_get_unified_data_manager",
         "merge_cap_factor": "_merge_cap_factor",
-        "risk_thresholds_from_ssot": "_risk_thresholds_from_ssot",
         "suggest_cap_factor_from_market_env_evidence": (
             "_suggest_cap_factor_from_market_env_evidence"
         ),
@@ -125,7 +123,7 @@ def test_default_runtime_factory_binds_all_facade_runtime_dependencies() -> None
 
 
 def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime() -> None:
-    from zservices.trading import trading_plan_generation_service as m
+    from zservices.trading import trading_plan_generation_service as m, trading_plan_generation_shared as shared
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as gen,
     )
@@ -178,9 +176,6 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
     def fake_merge_cap(*_args, **_kwargs):
         return {}
 
-    def fake_risk_thresholds(*_args, **_kwargs):
-        return {}
-
     def fake_build_trade_gate(*_args, **_kwargs):
         return {}
 
@@ -225,13 +220,14 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
         extract_candidate_symbols_from_stock_selection_snapshot=fake_extract_candidates,
         get_unified_data_manager=fake_get_data_manager,
         merge_cap_factor=fake_merge_cap,
-        risk_thresholds_from_ssot=fake_risk_thresholds,
         try_load_local_ohlcv=fake_load_ohlcv,
         try_load_paper_active_trading_policy_override=fake_load_policy_override,
     )
 
     resolved = gen._resolve_generation_runtime_helpers(runtime)
 
+    assert gen._GenerationRuntimeHelpers is shared.GenerationRuntimeHelpers
+    assert gen._resolve_generation_runtime_helpers is shared.resolve_generation_runtime_helpers
     assert is_dataclass(resolved)
     assert resolved.config_cls is FakeConfig
     assert resolved.coordinator_cls is FakeCoordinator
@@ -250,7 +246,6 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
     assert resolved.extract_candidate_symbols_from_stock_selection_snapshot is fake_extract_candidates
     assert resolved.get_unified_data_manager is fake_get_data_manager
     assert resolved.merge_cap_factor is fake_merge_cap
-    assert resolved.risk_thresholds_from_ssot is fake_risk_thresholds
     assert resolved.build_executable_orders_summary is fake_build_orders_summary
     assert resolved.build_trade_gate_fact is fake_build_trade_gate
     assert resolved.build_trader_evidence_snapshot is fake_build_trader_evidence

@@ -243,8 +243,9 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
 
     assert get_cfg_variants == []
     assert get_cfg2_variants == []
-    assert len(unified_variants) == 1
+    assert unified_variants == []
 
+    from zservices.trading import trading_plan_generation_shared
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_generate
 
@@ -264,6 +265,8 @@ def test_trading_plan_generate_duplicate_local_config_helpers_keep_same_behavior
 
     monkeypatch.setattr("config.unified_config_v2.get_config_value", _fake_get_config_value)
     func = trading_plan_generation_service_generate._get_runtime_trading_plan_generation_config
+
+    assert func is trading_plan_generation_shared.get_runtime_trading_plan_generation_config
 
     explicit_cfg = TradingPlanGenerationConfig(
         position_sizing_mode_requested_override="auto",

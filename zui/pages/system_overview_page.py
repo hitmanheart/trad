@@ -202,7 +202,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
             return cached
 
     try:
-        from zservices.preflight.context_hub_mongo_index_service import (
+        from zservices.preflight.context_hub_mongo.index_service import (
             get_context_hub_mongo_collection,
             query_context_hub_mongo_index,
         )

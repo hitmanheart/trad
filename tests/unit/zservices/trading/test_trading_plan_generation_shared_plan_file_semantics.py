@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 from zservices.trading.trading_plan_generation_shared import (
@@ -16,7 +17,12 @@ from zservices.trading.trading_plan_generation_shared import (
     FORMAL_GOVERNED_DEFAULT_PLAN_FILE,
     FORMAL_GOVERNED_FINAL_PLAN_FILE,
     describe_workflow_plan_file,
+    is_canonical_default_team_plan,
+    positive_min,
     resolve_existing_formal_team_plan_path,
+    safe_float,
+    snapshot_positions_symbol_count,
+    utc_now_iso,
 )
 
 
@@ -70,3 +76,27 @@ def test_resolve_existing_formal_team_plan_path_prefers_default_entry(tmp_path: 
 
     assert resolved is not None
     assert resolved.name == FORMAL_DEFAULT_PLAN_FILE
+
+
+def test_shared_numeric_helpers_keep_generate_evidence_semantics() -> None:
+    assert safe_float("1.25") == 1.25
+    assert safe_float("bad", 0.5) == 0.5
+    assert positive_min("0.25", 0, -1, "0.50") == 0.25
+    assert positive_min("bad", 0, -1) == 0.0
+
+    assert snapshot_positions_symbol_count({"positions": {"A": 1, "B": 0, "C": "bad"}}) == 2
+    assert snapshot_positions_symbol_count({"positions_symbol_count": "3"}) == 3
+    assert snapshot_positions_symbol_count({"positions_symbol_count": "bad"}) is None
+    assert snapshot_positions_symbol_count(None) is None
+
+    generated_at = datetime.fromisoformat(utc_now_iso())
+    assert generated_at.tzinfo is not None
+    assert generated_at.microsecond == 0
+
+
+def test_is_canonical_default_team_plan_keeps_generate_semantics() -> None:
+    assert is_canonical_default_team_plan(None) is True
+    assert is_canonical_default_team_plan("default") is True
+    assert is_canonical_default_team_plan(" default ") is True
+    assert is_canonical_default_team_plan("") is False
+    assert is_canonical_default_team_plan("stable") is False

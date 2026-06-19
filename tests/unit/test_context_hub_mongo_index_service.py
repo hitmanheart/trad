@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import zservices.preflight.context_hub_mongo.index_service as index_service
+import zservices.preflight.context_hub_mongo_index_service as top_level_shim
 from zservices.preflight.context_hub_mongo_index_service import (
     build_context_hub_mongo_documents,
     mirror_context_hub_manifest_to_mongo,
@@ -117,3 +119,9 @@ def test_mirror_context_hub_manifest_to_mongo_upserts_rebuildable_index_docs() -
     assert len(collection.indexes) == 3
     assert sorted(collection.docs) == ["runtime_data:review_case_pack", "runtime_data:topic:review"]
     assert collection.docs["runtime_data:topic:review"]["asset_count"] == 1
+
+
+def test_context_hub_mongo_shim_preserves_canonical_import_surface() -> None:
+    assert top_level_shim.build_context_hub_mongo_documents is index_service.build_context_hub_mongo_documents
+    assert top_level_shim.mirror_context_hub_manifest_to_mongo is index_service.mirror_context_hub_manifest_to_mongo
+    assert top_level_shim.query_context_hub_mongo_index is index_service.query_context_hub_mongo_index

@@ -4,11 +4,61 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
+    STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
+)
+from tools.stock_selector_quality_repair_paired_scope_helpers import (
+    _build_effective_paired_control_scope_spec,
+    _build_paired_control_scope_audit,
+    _build_shared_scope_by_trader,
+    _effective_scope_ids_by_trader,
+    _ignored_non_target_scope_overrides,
+    _merge_paired_control_metadata,
+    _resolve_paired_control_effective_scope_by_trader,
+    _validate_paired_control_target_traders,
+)
+from tools.stock_selector_quality_repair_presets import (
+    DEFAULT_TRADERS,
+    PAIRED_CONTROL_BASELINE_ROLE,
+    PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES,
+    PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES,
+    _scope_node_has_delta,
+)
+
 __all__ = [
+    '_utc_now_iso',
+    '_safe_read_json',
+    '_safe_write_json',
+    '_extract_paired_control_identity',
+    '_collect_report_frozen_snapshot_paths',
+    '_paired_control_shared_dataset_cache_root',
+    '_safe_path_segment',
+    '_build_shared_dataset_cache_dir_candidates',
+    '_resolve_paths',
+    '_effective_scope_ids_by_trader',
+    '_build_paired_control_scope_audit',
+    '_build_shared_scope_by_trader',
+    '_ignored_non_target_scope_overrides',
+    '_validate_paired_control_target_traders',
+    '_resolve_paired_control_effective_scope_by_trader',
+    '_build_effective_paired_control_scope_spec',
+    '_build_experiment_accounting',
+    '_build_experiment_accounting_change_items',
+    '_build_experiment_accounting_domain_note',
+    '_build_feature_scope_hypothesis_by_trader',
+    '_split_csv',
+    '_load_json_text_or_path',
+    'SUPPORTED_ALIGNMENT_MODES',
+    '_normalize_alignment_mode',
     '_read_manifest_future_diag_by_trader',
     '_extract_final_score_row',
     '_weighted_top10_from_quality_payload',
@@ -67,9 +117,13 @@ __all__ = [
     '_resolve_training_manifest_snapshot_step',
     '_load_selector_quality_repair_payloads',
     '_select_effective_group_candidates',
+    '_resolve_existing_report_path',
     '_resolve_retrain_label_domain_experiment_codes',
     '_build_selector_quality_repair_context',
     '_resolve_selector_quality_repair_retrain_context',
+    '_resolve_latest_manifest_path',
+    '_load_report_manifest_for_factor_matrix',
+    '_extract_scope_details_by_trader',
     '_run_selector_quality_repair_execution',
     '_run_selector_quality_repair_retrain_step',
     '_run_selector_quality_repair_adopt_step',
@@ -89,11 +143,95 @@ __all__ = [
     '_build_selector_quality_repair_report_payload',
     '_build_selector_quality_repair_report_delivery_fields',
     '_build_selector_quality_repair_report_core_fields',
+    '_pick_horizon_payload',
+    '_safe_float_or_none',
+    '_extract_topk_payload_by_horizon',
+    '_TRADER_WINDOW_WEIGHTS',
+    '_TRADER_LAYER_WEIGHTS',
+    '_TRADER_CORE_HORIZONS',
+    '_normalize_trader_key',
+    '_weighted_metric_from_map',
+    '_build_top20_future_diag_summary',
+    '_factor_matrix_record_has_factor_or_label_delta',
+    '_resolve_factor_matrix_record_status',
+    '_extract_factor_matrix_paired_control_identity',
+    '_build_factor_matrix_final_score_snapshot',
+    '_extract_matrix_trader_final_score',
+    '_matrix_pair_record_map',
+    '_initialize_factor_matrix_header',
+    '_build_factor_matrix_update_result',
+    '_collect_factor_matrix_update_context',
+    '_build_recent_success_index_entry',
+    '_update_recent_success_index',
+    '_priority_repair_trader_summary',
+    '_collect_priority_repair_summary_groups',
+    '_append_priority_repair_summary_part',
+    '_build_priority_repair_summary_line',
     '_persist_selector_quality_repair_report',
     '_build_selector_quality_repair_report',
 ]
 
 _MAIN_MODULE: object | None = None
+SUPPORTED_ALIGNMENT_MODES = {"formal-current", "historical-baseline", "research-compare"}
+FACTOR_MATRIX_SCHEMA_VERSION = "stock_selector_factor_matrix_v1"
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _safe_read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.exists():
+            return None
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _extract_paired_control_identity(report: dict[str, Any] | None) -> tuple[str, str]:
+    payload = report if isinstance(report, dict) else {}
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    run_id = str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip()
+    role = str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip()
+    return run_id, role
+
+
+def _collect_report_frozen_snapshot_paths(report: dict[str, Any] | None) -> list[str]:
+    payload = report if isinstance(report, dict) else {}
+    refresh_result = (
+        payload.get("refresh_training_manifest_snapshot_result")
+        if isinstance(payload.get("refresh_training_manifest_snapshot_result"), dict)
+        else {}
+    )
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    candidates = [
+        str(refresh_result.get("stock_selection_quality_history_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_frozen_snapshot_path") or "").strip(),
+        str(retrain_result.get("stock_selection_quality_history_path") or "").strip(),
+    ]
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in candidates:
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        out.append(item)
+    return out
+
+
+def _paired_control_shared_dataset_cache_root() -> Path:
+    override_root = str(os.getenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", "") or "").strip()
+    if override_root:
+        return Path(override_root).expanduser()
+    return Path("/tmp/selector_quality_repair/shared_dataset_build_cache")
 
 
 def _proxy_main_callable(name: str):
@@ -110,25 +248,14 @@ def configure_main_module(main_module: object) -> None:
     _MAIN_MODULE = main_module
     for name in [
         'DEFAULT_PAIRED_CONTROL_HISTORY_KEEP_RUNS',
-    'PAIRED_CONTROL_BASELINE_ROLE',
-    'PAIRED_CONTROL_FEATURE_SET_DELTA_ROLES',
-    'PAIRED_CONTROL_SHARED_DOMAIN_DELTA_ROLES',
     'SCHEMA_VERSION',
     'SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD',
     'SELECTOR_PAIR_TOTAL_SCORE_DELTA_MATERIALITY_THRESHOLD',
-    '_TRADER_CORE_HORIZONS',
-    '_TRADER_LAYER_WEIGHTS',
-    '_TRADER_WINDOW_WEIGHTS',
-    '_build_effective_paired_control_scope_spec',
     '_build_experiment_accounting',
     '_build_priority_repair_plan',
     '_build_reference_classification',
-    '_build_top20_future_diag_summary',
-    '_extract_topk_payload_by_horizon',
     '_new_lgbm_job_id',
     '_normalize_alignment_mode',
-    '_normalize_trader_key',
-    '_pick_horizon_payload',
     '_prune_paired_control_history',
     '_resolve_existing_report_path',
     '_resolve_feature_scope_experiment',
@@ -138,14 +265,12 @@ def configure_main_module(main_module: object) -> None:
     '_resolve_research_trader_label_domain_experiment',
     '_resolve_shared_label_domain_experiment',
     '_resolve_trader_label_domain_experiment',
-    '_safe_float_or_none',
     '_safe_read_json',
     '_safe_write_json',
     '_train_lgbm_ranker_models_from_ssot_daily_snapshots',
     '_update_recent_success_index',
     '_update_stock_selector_factor_matrix',
     '_utc_now_iso',
-    '_weighted_metric_from_map',
     'build_stock_selection_quality_snapshot_from_training_manifest',
         'build_trader_quality_manifest_summary',
         'get_stock_selector_config_registry',
@@ -161,6 +286,597 @@ def configure_main_module(main_module: object) -> None:
     ]:
         if hasattr(main_module, name):
             globals()[name] = _proxy_main_callable(name)
+
+
+def _safe_path_segment(text: str) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return "__empty__"
+    sanitized = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._")
+    if not sanitized:
+        sanitized = "__empty__"
+    suffix = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{sanitized[:48]}__{suffix}"
+
+
+def _build_shared_dataset_cache_dir_candidates(
+    *,
+    shared_dataset_cache_root: Path,
+    pruned_run_ids: list[str],
+    kept_run_id_set: set[str],
+) -> list[Path]:
+    out: list[Path] = []
+    for run_id in sorted({str(item).strip() for item in pruned_run_ids if str(item).strip()}):
+        if run_id in kept_run_id_set:
+            continue
+        out.append(shared_dataset_cache_root / _safe_path_segment(run_id))
+    return out
+
+
+def _resolve_paths(runtime_dir: Path) -> dict[str, Path]:
+    return {
+        "quality": runtime_dir / "stock_selection_quality_last.json",
+        "weekly_rollup": runtime_dir / "stock_selection_quality_weekly_rollup_last.json",
+        "factor_governance": runtime_dir / "stock_selection_factor_governance_last.json",
+        "promotion_evidence": runtime_dir / "promotion_evidence_last.json",
+        "rootcause": runtime_dir / "review" / "fix_jiaqiang_stage1_rootcause_last.json",
+        "repair_last": runtime_dir / "stock_selector_quality_repair_last.json",
+        "repair_history": runtime_dir / "stock_selector_quality_repair_history",
+        "recent_success_index": runtime_dir / "stock_selector_quality_repair_recent_success_last.json",
+        "factor_matrix": runtime_dir / "stock_selector_factor_matrix.json",
+    }
+
+
+def _build_experiment_accounting(
+    *,
+    resolved_label_domain: dict[str, Any],
+    resolved_feature_scope_experiment: dict[str, Any],
+    resolved_feature_set_experiment: dict[str, Any],
+    retrain_exclude_feature_groups: list[str] | None,
+    retrain_exclude_features: list[str] | None,
+    merged_feature_scope_spec: dict[str, Any] | None,
+    effective_feature_scope_spec: dict[str, Any] | None,
+) -> dict[str, Any]:
+    label_domain_payload = dict(resolved_label_domain or {})
+    label_experiment_code = str(label_domain_payload.get("experiment_code") or "").strip()
+    label_experiment_kind = str(label_domain_payload.get("experiment_kind") or "").strip()
+    label_note = str(label_domain_payload.get("experiment_note") or "").strip()
+    label_overrides = dict(label_domain_payload.get("label_spec_overrides_by_trader") or {})
+    sample_half_life = label_domain_payload.get("sample_time_decay_half_life_days")
+    feature_scope_experiment_payload = dict(resolved_feature_scope_experiment or {})
+    feature_scope_experiment_code = str(feature_scope_experiment_payload.get("experiment_code") or "").strip()
+    feature_scope_experiment_note = str(feature_scope_experiment_payload.get("experiment_note") or "").strip()
+    feature_set_payload = dict(resolved_feature_set_experiment or {})
+    feature_set_experiment_code = str(feature_set_payload.get("experiment_code") or "").strip()
+    feature_set_version = str(feature_set_payload.get("feature_set_version") or "").strip()
+    feature_set_experiment_note = str(feature_set_payload.get("experiment_note") or "").strip()
+
+    feature_groups = [str(x) for x in list(retrain_exclude_feature_groups or []) if str(x).strip()]
+    feature_names = [str(x) for x in list(retrain_exclude_features or []) if str(x).strip()]
+
+    raw_scope_spec = dict(merged_feature_scope_spec or {})
+    effective_scope = dict(effective_feature_scope_spec or {})
+    raw_by_trader = raw_scope_spec.get("by_trader") if isinstance(raw_scope_spec.get("by_trader"), dict) else {}
+    effective_by_trader = effective_scope.get("by_trader") if isinstance(effective_scope.get("by_trader"), dict) else {}
+
+    raw_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(raw_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+    effective_scope_delta_traders = sorted(
+        str(trader_type)
+        for trader_type, node in dict(effective_by_trader).items()
+        if isinstance(node, dict) and _scope_node_has_delta(node)
+    )
+    feature_scope_hypothesis_by_trader = _build_feature_scope_hypothesis_by_trader(
+        raw_by_trader=dict(raw_by_trader),
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+    )
+
+    change_items = _build_experiment_accounting_change_items(
+        label_experiment_code=label_experiment_code,
+        label_experiment_kind=label_experiment_kind,
+        label_note=label_note,
+        label_overrides=label_overrides,
+        sample_half_life=sample_half_life,
+        feature_groups=list(feature_groups),
+        feature_names=list(feature_names),
+        effective_by_trader=dict(effective_by_trader),
+        effective_scope_delta_traders=list(effective_scope_delta_traders),
+        feature_scope_experiment_code=feature_scope_experiment_code,
+        feature_scope_experiment_note=feature_scope_experiment_note,
+        feature_set_experiment_code=feature_set_experiment_code,
+        feature_set_version=feature_set_version,
+        feature_set_experiment_note=feature_set_experiment_note,
+    )
+
+    has_label_domain_delta = bool(label_experiment_code or label_overrides or sample_half_life is not None)
+    has_factor_domain_delta = bool(feature_groups or feature_names or effective_scope_delta_traders or feature_set_version)
+    experiment_domain, accounting_note = _build_experiment_accounting_domain_note(
+        has_label_domain_delta=has_label_domain_delta,
+        has_factor_domain_delta=has_factor_domain_delta,
+        label_experiment_kind=label_experiment_kind,
+    )
+
+    return {
+        "experiment_domain": experiment_domain,
+        "has_label_domain_delta": bool(has_label_domain_delta),
+        "has_factor_domain_delta": bool(has_factor_domain_delta),
+        "label_domain_experiment": label_experiment_code,
+        "label_domain_experiment_kind": label_experiment_kind,
+        "shared_label_domain_experiment": label_experiment_code if label_experiment_kind == "shared_label_domain" else "",
+        "trader_label_domain_experiment": label_experiment_code if label_experiment_kind == "per_trader_label_domain" else "",
+        "research_only_label_domain_experiment": (
+            label_experiment_code if label_experiment_kind == "research_only_trader_label_domain" else ""
+        ),
+        "evidence_strength": "research_only" if label_experiment_kind == "research_only_trader_label_domain" else "",
+        "feature_scope_experiment": feature_scope_experiment_code,
+        "feature_set_experiment": feature_set_experiment_code,
+        "feature_set_version": feature_set_version,
+        "feature_set_experiment_note": feature_set_experiment_note,
+        "sample_time_decay_half_life_days": int(sample_half_life) if sample_half_life is not None else None,
+        "label_override_traders": sorted(label_overrides.keys()),
+        "feature_delta_summary": {
+            "excluded_feature_groups": list(feature_groups),
+            "excluded_features": list(feature_names),
+            "raw_scope_delta_traders": list(raw_scope_delta_traders),
+            "effective_scope_delta_traders": list(effective_scope_delta_traders),
+        },
+        "feature_scope_hypothesis_by_trader": feature_scope_hypothesis_by_trader,
+        "change_items": change_items,
+        "accounting_note": accounting_note,
+    }
+
+
+def _build_experiment_accounting_change_items(
+    *,
+    label_experiment_code: str,
+    label_experiment_kind: str,
+    label_note: str,
+    label_overrides: dict[str, Any],
+    sample_half_life: Any,
+    feature_groups: list[str],
+    feature_names: list[str],
+    effective_by_trader: dict[str, Any],
+    effective_scope_delta_traders: list[str],
+    feature_scope_experiment_code: str,
+    feature_scope_experiment_note: str,
+    feature_set_experiment_code: str,
+    feature_set_version: str,
+    feature_set_experiment_note: str,
+) -> list[dict[str, Any]]:
+    change_items: list[dict[str, Any]] = []
+    if label_experiment_code:
+        change_items.append(
+            {
+                "change_kind": label_experiment_kind or "label_domain_experiment",
+                "change_code": label_experiment_code,
+                "change_note": label_note,
+                "changed_traders": sorted(label_overrides.keys()),
+            }
+        )
+    elif label_overrides or sample_half_life is not None:
+        change_items.append(
+            {
+                "change_kind": "manual_label_domain_adjustment",
+                "change_code": "manual_label_domain_adjustment",
+                "change_note": "手工覆盖 label_family / industry_neutral_label / sample_time_decay_half_life_days",
+                "changed_traders": sorted(label_overrides.keys()),
+            }
+        )
+    if feature_groups or feature_names:
+        change_items.append(
+            {
+                "change_kind": "global_factor_adjustment",
+                "change_code": "global_factor_adjustment",
+                "change_note": "全局排除部分因子组或单因子",
+                "excluded_feature_groups": list(feature_groups),
+                "excluded_features": list(feature_names),
+            }
+        )
+    if effective_scope_delta_traders:
+        change_items.append(
+            {
+                "change_kind": "per_trader_scope_adjustment",
+                "change_code": "per_trader_scope_adjustment",
+                "change_note": "按 trader 区分输入范围",
+                "changed_traders": list(effective_scope_delta_traders),
+                "scope_ids_by_trader": {
+                    str(trader_type): str((effective_by_trader.get(str(trader_type)) or {}).get("scope_id") or "")
+                    for trader_type in effective_scope_delta_traders
+                },
+            }
+        )
+    if feature_scope_experiment_code:
+        change_items.append(
+            {
+                "change_kind": "feature_scope_experiment_preset",
+                "change_code": feature_scope_experiment_code,
+                "change_note": feature_scope_experiment_note,
+            }
+        )
+    if feature_set_version:
+        change_items.append(
+            {
+                "change_kind": "candidate_feature_set_experiment",
+                "change_code": feature_set_experiment_code or "manual_feature_set_version",
+                "feature_set_version": feature_set_version,
+                "change_note": feature_set_experiment_note,
+            }
+        )
+    return change_items
+
+
+def _build_experiment_accounting_domain_note(
+    *,
+    has_label_domain_delta: bool,
+    has_factor_domain_delta: bool,
+    label_experiment_kind: str,
+) -> tuple[str, str]:
+    if has_label_domain_delta and has_factor_domain_delta:
+        return "mixed_domain", "本轮同时改了老师信号与因子输入，结论只能看方向，不应用来单点归因。"
+    if has_label_domain_delta:
+        if label_experiment_kind == "research_only_trader_label_domain":
+            return "label_domain", "本轮主要在改研究态老师信号定义，只能回答下一标签假设是否值得继续，不得直接当正式 adopt 依据。"
+        return "label_domain", "本轮主要在改老师信号定义，适合回答标签是否把真钱收益教偏。"
+    if has_factor_domain_delta:
+        return "factor_domain", "本轮主要在改因子输入，适合回答哪些因子在拖后腿或帮助赚钱。"
+    return "baseline_or_replay", "本轮没有显式改老师或因子，更多是基线重放或证据刷新。"
+
+
+def _build_feature_scope_hypothesis_by_trader(
+    *,
+    raw_by_trader: dict[str, Any],
+    effective_by_trader: dict[str, Any],
+    effective_scope_delta_traders: list[str],
+) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type in effective_scope_delta_traders:
+        raw_node = dict(raw_by_trader.get(str(trader_type)) or {})
+        effective_node = dict(effective_by_trader.get(str(trader_type)) or {})
+        out[str(trader_type)] = {
+            "scope_id": str(effective_node.get("scope_id") or raw_node.get("scope_id") or "").strip(),
+            "fit_reason": str(raw_node.get("fit_reason") or "").strip(),
+            "expected_money_improvement": str(raw_node.get("expected_money_improvement") or "").strip(),
+            "risk_guardrail": str(raw_node.get("risk_guardrail") or "").strip(),
+        }
+    return out
+
+
+def _split_csv(text: str, *, default: tuple[str, ...] = DEFAULT_TRADERS) -> list[str]:
+    items = [str(item).strip().lower() for item in str(text or "").split(",") if str(item).strip()]
+    return items or list(default)
+
+
+def _load_json_text_or_path(text: str) -> dict[str, Any] | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.exists():
+        try:
+            obj = json.loads(candidate.read_text(encoding="utf-8"))
+            return obj if isinstance(obj, dict) else None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+            return None
+    try:
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else None
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def _resolve_latest_manifest_path(runtime_dir: Path) -> Path | None:
+    manifest_dir = runtime_dir / "stock_selection_lgbm_ranker"
+    if not manifest_dir.exists():
+        return None
+    candidates = sorted(
+        manifest_dir.glob("*_lgbm_ranker_manifest__*.json"),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    return candidates[0] if candidates else None
+
+
+def _load_report_manifest_for_factor_matrix(*, runtime_dir: Path, report: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    retrain_result = report.get("retrain_result") if isinstance(report.get("retrain_result"), dict) else {}
+    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
+    raw_candidates = [
+        str(adopt_result.get("manifest_path") or ""),
+        str(retrain_result.get("manifest_path") or ""),
+        str(inputs.get("manifest_path") or ""),
+    ]
+    for raw_path in raw_candidates:
+        resolved = _resolve_existing_report_path(runtime_dir=runtime_dir, raw_path=raw_path)
+        if resolved is None:
+            continue
+        payload = _safe_read_json(resolved)
+        if isinstance(payload, dict):
+            return payload, str(raw_path or resolved.as_posix())
+    return {}, ""
+
+
+def _extract_scope_details_by_trader(
+    *,
+    manifest_payload: dict[str, Any],
+    current_metadata: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    scope_by_trader = {}
+    raw_scope_by_trader = manifest_payload.get("feature_scope_by_trader")
+    if isinstance(raw_scope_by_trader, dict):
+        scope_by_trader.update({str(key): str(value or "") for key, value in raw_scope_by_trader.items()})
+    raw_current_scope_by_trader = current_metadata.get("feature_scope_by_trader")
+    if isinstance(raw_current_scope_by_trader, dict):
+        for trader_type, scope_id in raw_current_scope_by_trader.items():
+            scope_by_trader.setdefault(str(trader_type), str(scope_id or ""))
+
+    signature_by_trader = {}
+    raw_signature_by_trader = manifest_payload.get("feature_scope_signature_by_trader")
+    if isinstance(raw_signature_by_trader, dict):
+        signature_by_trader.update({str(key): str(value or "") for key, value in raw_signature_by_trader.items()})
+    raw_current_signature_by_trader = current_metadata.get("feature_scope_signature_by_trader")
+    if isinstance(raw_current_signature_by_trader, dict):
+        for trader_type, signature in raw_current_signature_by_trader.items():
+            signature_by_trader.setdefault(str(trader_type), str(signature or ""))
+
+    raw_details_by_trader = manifest_payload.get("feature_scope_details_by_trader")
+    details_by_trader = raw_details_by_trader if isinstance(raw_details_by_trader, dict) else {}
+    out: dict[str, dict[str, Any]] = {}
+    for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+        trader_key = str(trader_type)
+        details = details_by_trader.get(trader_key) if isinstance(details_by_trader.get(trader_key), dict) else {}
+        scope_id = str(details.get("scope_id") or scope_by_trader.get(trader_key) or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID)
+        signature = str(
+            details.get("feature_scope_signature")
+            or signature_by_trader.get(trader_key)
+            or scope_id
+        )
+        excluded_features = [
+            str(item)
+            for item in list(details.get("resolved_excluded_feature_names") or details.get("excluded_features") or [])
+            if str(item).strip()
+        ]
+        excluded_feature_groups = [
+            str(item)
+            for item in list(details.get("excluded_feature_groups") or [])
+            if str(item).strip()
+        ]
+        out[trader_key] = {
+            "scope_id": scope_id,
+            "scope_type": "shared_scope" if scope_id == STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID else "per_trader_scope",
+            "feature_scope_signature": signature,
+            "excluded_features": excluded_features,
+            "excluded_feature_groups": excluded_feature_groups,
+            "feature_count": len(list(details.get("feature_cols") or [])) if isinstance(details.get("feature_cols"), list) else None,
+        }
+    return out
+
+
+def _normalize_alignment_mode(raw: str | None) -> str:
+    text = str(raw or "formal-current").strip().lower()
+    return text if text in SUPPORTED_ALIGNMENT_MODES else "formal-current"
+
+
+def _pick_horizon_payload(trader_payload: dict[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]:
+    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+    topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+    decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+    for horizon in ("20d", "10d", "5d", "60d"):
+        rank_payload = rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {}
+        if int(rank_payload.get("sample_days") or 0) > 0:
+            return (
+                str(horizon),
+                rank_payload,
+                topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {},
+                decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {},
+            )
+    return "", {}, {}, {}
+
+
+def _safe_float_or_none(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _extract_topk_payload_by_horizon(
+    trader_payload: dict[str, Any],
+    horizon: str,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    rank_map = trader_payload.get("rank_ic_by_horizon") if isinstance(trader_payload.get("rank_ic_by_horizon"), dict) else {}
+    topk_map = trader_payload.get("topk_quality_by_horizon") if isinstance(trader_payload.get("topk_quality_by_horizon"), dict) else {}
+    decile_map = trader_payload.get("decile_spread_by_horizon") if isinstance(trader_payload.get("decile_spread_by_horizon"), dict) else {}
+    return (
+        rank_map.get(horizon) if isinstance(rank_map.get(horizon), dict) else {},
+        topk_map.get(horizon) if isinstance(topk_map.get(horizon), dict) else {},
+        decile_map.get(horizon) if isinstance(decile_map.get(horizon), dict) else {},
+    )
+
+
+def _priority_repair_trader_summary(rows: list[dict[str, Any]]) -> str:
+    return "/".join(
+        str(item.get("trader_type") or "")
+        for item in rows
+        if str(item.get("trader_type") or "")
+    )
+
+
+def _collect_priority_repair_summary_groups(
+    recommendations: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    return {
+        "ready": [item for item in recommendations if item.get("recommendation_status") == "ready_to_run"],
+        "redesign": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "pending_review_negative_do_not_adopt"
+        ],
+        "pending_review": [item for item in recommendations if item.get("recommendation_status") == "pending_review"],
+        "positive_review": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "pending_review_positive_needs_adopt_review"
+        ],
+        "production_candidate": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "positive_ready_for_production_candidate"
+        ],
+        "weak_observe": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "label_domain_evidence_weak_observe"
+        ],
+        "insufficient": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "old_pending_evidence_insufficient"
+        ],
+        "old_scope_insufficient": [
+            item
+            for item in recommendations
+            if item.get("old_scope_evidence_status") == "old_pending_evidence_insufficient"
+        ],
+        "active": [
+            item
+            for item in recommendations
+            if item.get("recommendation_status") == "already_active_in_production"
+        ],
+    }
+
+
+def _append_priority_repair_summary_part(
+    summary_parts: list[str],
+    *,
+    label: str,
+    rows: list[dict[str, Any]],
+) -> None:
+    if rows:
+        summary_parts.append(f"{label}={_priority_repair_trader_summary(rows)}")
+
+
+def _build_priority_repair_summary_line(recommendations: list[dict[str, Any]]) -> str:
+    summary_groups = _collect_priority_repair_summary_groups(recommendations)
+    summary_parts: list[str] = []
+
+    summary_entries = [
+        ("建议先跑", summary_groups["ready"]),
+        ("旧方案为负需新设计", summary_groups["redesign"]),
+        (
+            "标签新方案待复核",
+            [
+                item
+                for item in summary_groups["redesign"]
+                if str(item.get("alternative_label_domain_experiment") or "").strip()
+            ],
+        ),
+        (
+            "研究标签新方案待复核",
+            [
+                item
+                for item in summary_groups["redesign"]
+                if str(item.get("research_label_domain_experiment") or "").strip()
+            ],
+        ),
+        ("正向待adopt复核", summary_groups["positive_review"]),
+        ("正向可进生产候选", summary_groups["production_candidate"]),
+        ("弱证据观察", summary_groups["weak_observe"]),
+    ]
+    if summary_groups["insufficient"]:
+        summary_entries.append(("旧证据不足", summary_groups["insufficient"]))
+    elif summary_groups["old_scope_insufficient"]:
+        summary_entries.append(("旧scope证据不足", summary_groups["old_scope_insufficient"]))
+    summary_entries.extend(
+        [
+            ("待复核", summary_groups["pending_review"]),
+            ("已进生产", summary_groups["active"]),
+        ]
+    )
+    for label, rows in summary_entries:
+        _append_priority_repair_summary_part(summary_parts, label=label, rows=rows)
+    return "；".join(summary_parts) if summary_parts else "缺少 rootcause priority 或 factor matrix，暂时无法生成正式下一轮修复计划。"
+
+
+_TRADER_WINDOW_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"5d": 0.05, "10d": 0.15, "20d": 0.40, "60d": 0.40},
+    "trend": {"5d": 0.10, "10d": 0.25, "20d": 0.40, "60d": 0.25},
+    "opportunistic": {"5d": 0.40, "10d": 0.35, "20d": 0.20, "60d": 0.05},
+    "explorer": {"5d": 0.25, "10d": 0.35, "20d": 0.30, "60d": 0.10},
+}
+
+_TRADER_LAYER_WEIGHTS: dict[str, dict[str, float]] = {
+    "stable": {"top10": 0.25, "top20": 0.35, "pool": 0.40},
+    "trend": {"top10": 0.30, "top20": 0.35, "pool": 0.35},
+    "opportunistic": {"top10": 0.45, "top20": 0.35, "pool": 0.20},
+    "explorer": {"top10": 0.30, "top20": 0.40, "pool": 0.30},
+}
+
+_TRADER_CORE_HORIZONS: dict[str, list[str]] = {
+    "stable": ["20d", "60d"],
+    "trend": ["10d", "20d", "60d"],
+    "opportunistic": ["5d", "10d"],
+    "explorer": ["10d", "20d"],
+}
+
+
+def _normalize_trader_key(trader_type: str) -> str:
+    return str(trader_type or "").strip().lower()
+
+
+def _weighted_metric_from_map(
+    metric_map: dict[str, Any],
+    weights: dict[str, float],
+) -> float | None:
+    weighted_sum = 0.0
+    weight_sum = 0.0
+    for horizon, weight in dict(weights or {}).items():
+        value = _safe_float_or_none(metric_map.get(str(horizon)))
+        if value is None:
+            continue
+        weighted_sum += float(value) * float(weight)
+        weight_sum += float(weight)
+    if weight_sum <= 0.0:
+        return None
+    return float(weighted_sum / weight_sum)
+
+
+def _build_top20_future_diag_summary(
+    diag_by_horizon: dict[str, Any] | None,
+    weights: dict[str, float],
+) -> dict[str, Any]:
+    payload = diag_by_horizon if isinstance(diag_by_horizon, dict) else {}
+    by_horizon: dict[str, Any] = {}
+    metric_map: dict[str, float] = {}
+    for horizon in ("5d", "10d", "20d", "60d"):
+        node = payload.get(horizon) if isinstance(payload.get(horizon), dict) else {}
+        value = _safe_float_or_none(node.get("future_excess_return_vs_equal_weight_mean"))
+        by_horizon[horizon] = {
+            "future_excess_return_vs_equal_weight_mean": value,
+            "future_return_mean": _safe_float_or_none(node.get("future_return_mean")),
+            "future_return_count": int(node.get("future_return_count") or 0),
+            "valid_group_count": int(node.get("valid_group_count") or 0),
+        }
+        if value is not None:
+            metric_map[horizon] = float(value)
+    weighted_score = _weighted_metric_from_map(metric_map, weights)
+    status = (
+        "positive_or_flat"
+        if weighted_score is not None and weighted_score >= 0.0
+        else ("negative" if weighted_score is not None else "missing")
+    )
+    return {
+        "selection_policy": str(payload.get("selection_policy") or "pred_top20pct_vs_equal_weight_group_mean"),
+        "selection_ratio": _safe_float_or_none(payload.get("selection_ratio")),
+        "weighted_excess_return_score": weighted_score,
+        "status": status,
+        "by_horizon": by_horizon,
+    }
 
 
 def _read_manifest_future_diag_by_trader(
@@ -232,6 +948,147 @@ def _delta_materiality(delta: float | None, threshold: float) -> str:
     if delta >= float(threshold):
         return "material_positive"
     return "noise_band"
+
+
+def _factor_matrix_record_has_factor_or_label_delta(
+    *,
+    experiment_accounting: dict[str, Any],
+    feature_delta_summary: dict[str, Any],
+) -> bool:
+    return any(
+        [
+            bool(str(experiment_accounting.get("feature_scope_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("feature_set_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("feature_set_version") or "").strip()),
+            bool(str(experiment_accounting.get("label_domain_experiment") or "").strip()),
+            bool(str(experiment_accounting.get("shared_label_domain_experiment") or "").strip()),
+            bool(list(feature_delta_summary.get("effective_scope_delta_traders") or [])),
+            bool(list(feature_delta_summary.get("excluded_features") or [])),
+            bool(list(feature_delta_summary.get("excluded_feature_groups") or [])),
+        ]
+    )
+
+
+def _resolve_factor_matrix_record_status(
+    *,
+    adopt_result: dict[str, Any],
+    retrain_result: dict[str, Any],
+    has_factor_or_label_delta: bool,
+    label_domain_experiment_kind: str,
+) -> str:
+    if bool(adopt_result.get("success")):
+        return "adopted"
+    if (
+        bool(retrain_result.get("success"))
+        and has_factor_or_label_delta
+        and label_domain_experiment_kind == "research_only_trader_label_domain"
+    ):
+        return "research_only_tested_pending_review"
+    if bool(retrain_result.get("success")) and has_factor_or_label_delta:
+        return "tested_success_pending_review"
+    if bool(retrain_result.get("success")):
+        return "retrained_reference"
+    if retrain_result:
+        return "training_failed"
+    return "facts_only_reference"
+
+
+def _extract_factor_matrix_paired_control_identity(
+    *,
+    inputs: dict[str, Any],
+    retrain_result: dict[str, Any],
+) -> tuple[str, str]:
+    run_id = str(
+        retrain_result.get("paired_control_run_id")
+        or inputs.get("retrain_paired_control_run_id")
+        or ""
+    ).strip()
+    role = str(
+        retrain_result.get("paired_control_role")
+        or inputs.get("retrain_paired_control_role")
+        or ""
+    ).strip()
+    return run_id, role
+
+
+def _build_factor_matrix_final_score_snapshot(final_score_layer: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(final_score_layer.get("status") or ""),
+        "overall_mean_score": final_score_layer.get("overall_mean_score"),
+        "ranking": list(final_score_layer.get("ranking") or []),
+        "by_trader": list(final_score_layer.get("by_trader") or []),
+    }
+
+
+def _extract_matrix_trader_final_score(record: dict[str, Any], trader_type: str) -> dict[str, Any]:
+    final_score_layer = record.get("final_score_layer") if isinstance(record.get("final_score_layer"), dict) else {}
+    for row in list(final_score_layer.get("by_trader") or []):
+        if isinstance(row, dict) and str(row.get("trader_type") or "") == str(trader_type):
+            return row
+    return {}
+
+
+def _matrix_pair_record_map(records: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    out: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in records:
+        pair_id = str(row.get("paired_control_run_id") or "").strip()
+        role = str(row.get("paired_control_role") or "").strip()
+        if pair_id and role:
+            out[(pair_id, role)] = row
+    return out
+
+
+def _initialize_factor_matrix_header(*, matrix: dict[str, Any], generated_at: str) -> None:
+    matrix.setdefault("schema_version", FACTOR_MATRIX_SCHEMA_VERSION)
+    matrix["schema_version"] = FACTOR_MATRIX_SCHEMA_VERSION
+    matrix["updated_at"] = generated_at
+    matrix["file_role"] = "independent_lgbm_factor_design_matrix"
+    matrix["human_readable_contract"] = "docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md"
+    matrix.setdefault("negative_factors_by_trader", {})
+    matrix.setdefault("rejected_experiments", [])
+    matrix.setdefault("pending_review_experiments", [])
+
+
+def _build_factor_matrix_update_result(
+    *,
+    matrix_path: Path,
+    matrix: dict[str, Any],
+    record: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "schema_version": FACTOR_MATRIX_SCHEMA_VERSION,
+        "path": matrix_path.as_posix(),
+        "record_status": str(record.get("record_status") or ""),
+        "experiment_record_count": len(list(matrix.get("experiment_records") or [])),
+        "current_production_version_id": str((matrix.get("current_production") or {}).get("version_id") or ""),
+    }
+
+
+def _collect_factor_matrix_update_context(
+    *,
+    matrix_path: Path,
+    runtime_dir: Path,
+    report: dict[str, Any],
+) -> dict[str, Any]:
+    existing = _safe_read_json(matrix_path)
+    matrix = existing if isinstance(existing, dict) else {}
+    manifest_payload, manifest_path = _load_report_manifest_for_factor_matrix(runtime_dir=runtime_dir, report=report)
+    adopt_result = report.get("adopt_result") if isinstance(report.get("adopt_result"), dict) else {}
+    current = adopt_result.get("current") if isinstance(adopt_result.get("current"), dict) else {}
+    current_metadata = current.get("metadata") if isinstance(current.get("metadata"), dict) else {}
+    return {
+        "matrix": matrix,
+        "manifest_payload": manifest_payload,
+        "manifest_path": manifest_path,
+        "adopt_result": adopt_result,
+        "current": current,
+        "current_metadata": current_metadata,
+        "scope_details_by_trader": _extract_scope_details_by_trader(
+            manifest_payload=manifest_payload,
+            current_metadata=current_metadata,
+        ),
+        "generated_at": _utc_now_iso(),
+    }
 
 
 def _resolve_paired_control_target_traders(pair_plan: dict[str, Any]) -> list[str]:
@@ -1636,6 +2493,24 @@ def _resolve_manifest_quality_evidence_paths(manifest_path: Path | None) -> dict
     }
 
 
+def _resolve_existing_report_path(*, runtime_dir: Path, raw_path: str) -> Path | None:
+    raw = str(raw_path or "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    candidates = [path]
+    if not path.is_absolute():
+        candidates.append(runtime_dir / raw)
+        candidates.append(runtime_dir.parent / raw)
+    for candidate in candidates:
+        try:
+            if candidate.exists():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def _refresh_training_manifest_snapshot(
     *,
     runtime_dir: Path,
@@ -1844,20 +2719,6 @@ def _adopt_manifest(
         "version_id_after": str(current.get("version_id") or ""),
         "current": current,
     }
-
-
-def _merge_paired_control_metadata(
-    *,
-    feature_scope_spec_by_trader: dict[str, Any] | None,
-    paired_control_run_id: str,
-    paired_control_role: str,
-) -> dict[str, Any]:
-    payload = dict(feature_scope_spec_by_trader or {})
-    if str(paired_control_run_id or "").strip():
-        payload["paired_control_run_id"] = str(paired_control_run_id).strip()
-    if str(paired_control_role or "").strip():
-        payload["paired_control_role"] = str(paired_control_role).strip()
-    return payload
 
 
 def _resolve_training_manifest_snapshot_step(
@@ -2568,6 +3429,81 @@ def _build_selector_quality_repair_adopt_section(
             adopt_headline=str(adopt_readiness.get("headline") or "").strip(),
         ),
     }
+
+
+def _build_recent_success_index_entry(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    payload = report if isinstance(report, dict) else {}
+    retrain_result = payload.get("retrain_result") if isinstance(payload.get("retrain_result"), dict) else {}
+    if not bool(retrain_result.get("success")):
+        return None
+    inputs = payload.get("inputs") if isinstance(payload.get("inputs"), dict) else {}
+    experiment_accounting = payload.get("experiment_accounting") if isinstance(payload.get("experiment_accounting"), dict) else {}
+    feature_delta_summary = (
+        experiment_accounting.get("feature_delta_summary")
+        if isinstance(experiment_accounting.get("feature_delta_summary"), dict)
+        else {}
+    )
+    return {
+        "run_id": str(payload.get("run_id") or "").strip(),
+        "generated_at": str(payload.get("generated_at") or "").strip(),
+        "as_of_date": str(inputs.get("as_of_date") or "").strip(),
+        "trader_types": list(inputs.get("trader_types") or []),
+        "experiment_domain": str(experiment_accounting.get("experiment_domain") or "").strip(),
+        "label_domain_experiment": str(experiment_accounting.get("label_domain_experiment") or "").strip(),
+        "label_domain_experiment_kind": str(experiment_accounting.get("label_domain_experiment_kind") or "").strip(),
+        "shared_label_domain_experiment": str(experiment_accounting.get("shared_label_domain_experiment") or "").strip(),
+        "trader_label_domain_experiment": str(experiment_accounting.get("trader_label_domain_experiment") or "").strip(),
+        "feature_scope_experiment": str(experiment_accounting.get("feature_scope_experiment") or "").strip(),
+        "excluded_feature_groups": list(feature_delta_summary.get("excluded_feature_groups") or []),
+        "excluded_features": list(feature_delta_summary.get("excluded_features") or []),
+        "effective_scope_delta_traders": list(feature_delta_summary.get("effective_scope_delta_traders") or []),
+        "paired_control_run_id": str(retrain_result.get("paired_control_run_id") or inputs.get("retrain_paired_control_run_id") or "").strip(),
+        "paired_control_role": str(retrain_result.get("paired_control_role") or inputs.get("retrain_paired_control_role") or "").strip(),
+        "manifest_path": str(retrain_result.get("manifest_path") or "").strip(),
+        "training_profile_id": str(retrain_result.get("training_profile_id") or "").strip(),
+        "stock_selection_quality_history_path": str(retrain_result.get("stock_selection_quality_history_path") or "").strip(),
+    }
+
+
+def _update_recent_success_index(
+    *,
+    repair_history_dir: Path,
+    output_path: Path,
+    keep_count: int = 3,
+) -> dict[str, Any]:
+    history_rows: list[tuple[str, float, dict[str, Any]]] = []
+    for path in repair_history_dir.glob("*.json"):
+        payload = _safe_read_json(path)
+        if not isinstance(payload, dict):
+            continue
+        generated_at = str(payload.get("generated_at") or "").strip()
+        try:
+            mtime = float(path.stat().st_mtime)
+        except OSError:
+            mtime = 0.0
+        history_rows.append((generated_at, mtime, payload))
+
+    rows: list[dict[str, Any]] = []
+    seen_run_ids: set[str] = set()
+    for _generated_at, _mtime, payload in sorted(history_rows, key=lambda item: (item[0], item[1]), reverse=True):
+        entry = _build_recent_success_index_entry(payload)
+        if not isinstance(entry, dict):
+            continue
+        run_id = str(entry.get("run_id") or "").strip()
+        if run_id and run_id in seen_run_ids:
+            continue
+        if run_id:
+            seen_run_ids.add(run_id)
+        rows.append(entry)
+        if len(rows) >= int(keep_count):
+            break
+    out = {
+        "generated_at": _utc_now_iso(),
+        "keep_count": int(keep_count),
+        "rows": rows,
+    }
+    _safe_write_json(output_path, out)
+    return out
 
 
 def _build_selector_quality_repair_report_payload(

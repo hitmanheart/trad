@@ -23,6 +23,7 @@ class _StubMeta:
 class _StubPeriodHandler:
     def __init__(self, df: pd.DataFrame) -> None:
         self._df = df
+        self.calls = 0
 
     def download_period_snapshot(
         self,
@@ -34,6 +35,7 @@ class _StubPeriodHandler:
         _ = data_type
         _ = period
         _ = symbols
+        self.calls += 1
         return self._df
 
 
@@ -85,6 +87,7 @@ def test_download_period_snapshot_skip_refreshes_metadata_from_existing_file(tmp
     core.data_root = tmp_path
     core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
     core.tushare_handler = _StubPeriodHandler(pd.DataFrame())
+    core._should_refresh_existing_period_snapshot = lambda **kwargs: False
 
     rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20231231")
     p = tmp_path / rel
@@ -113,3 +116,108 @@ def test_download_period_snapshot_skip_refreshes_metadata_from_existing_file(tmp
     assert meta["start_date"] == "20231231"
     assert meta["end_date"] == "20231231"
     assert meta["record_count"] == 1
+    assert core.tushare_handler.calls == 0
+
+
+def test_download_period_snapshot_merges_existing_file_during_disclosure_window(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(
+        pd.DataFrame(
+            [
+                {
+                    "ts_code": "000001.SZ",
+                    "ann_date": "20240415",
+                    "end_date": "20240331",
+                    "roe": 1.5,
+                    "gross_margin": 3.0,
+                },
+                {
+                    "ts_code": "000002.SZ",
+                    "ann_date": "20240416",
+                    "end_date": "20240331",
+                    "roe": 2.0,
+                    "gross_margin": 4.0,
+                },
+            ]
+        )
+    )
+    core._should_refresh_existing_period_snapshot = lambda **kwargs: True
+
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20240331")
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240401",
+                "end_date": "20240331",
+                "roe": 1.0,
+                "gross_margin": 2.0,
+            }
+        ]
+    ).to_csv(p, index=False)
+
+    r = core.download_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20240331",
+        symbols=["000001.SZ", "000002.SZ"],
+        force=False,
+    )
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    df = pd.read_csv(p)
+    assert set(df["symbol"].tolist()) == {"000001.SZ", "000002.SZ"}
+    row1 = df[df["symbol"] == "000001.SZ"].iloc[0]
+    assert str(row1["ann_date"]) == "20240415"
+    assert float(row1["roe"]) == 1.5
+    meta = core.metadata_manager.get_metadata(DataType.FINA_INDICATOR, "20240331")
+    assert meta is not None
+    assert meta["record_count"] == 2
+    assert core.tushare_handler.calls == 1
+
+
+def test_download_period_snapshot_preserves_existing_file_when_refresh_returns_empty(tmp_path: Path) -> None:
+    from share.types import DataType
+    from zservices.data.core.metadata_manager import MetadataManager
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+
+    core = cast(Any, UnifiedDataDownloadCore.__new__(UnifiedDataDownloadCore))
+    core.data_root = tmp_path
+    core.metadata_manager = MetadataManager(metadata_root=str(tmp_path / "metadata"))
+    core.tushare_handler = _StubPeriodHandler(pd.DataFrame())
+    core._should_refresh_existing_period_snapshot = lambda **kwargs: True
+
+    rel = core._get_period_rel_path(data_type=DataType.FINA_INDICATOR, period="20240331")
+    p = tmp_path / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [
+            {
+                "symbol": "000001.SZ",
+                "ann_date": "20240401",
+                "end_date": "20240331",
+                "roe": 1.0,
+            }
+        ]
+    ).to_csv(p, index=False)
+
+    r = core.download_period_snapshot(
+        DataType.FINA_INDICATOR,
+        period="20240331",
+        symbols=["000001.SZ"],
+        force=False,
+    )
+
+    assert str(getattr(r.status, "value", r.status)) == "completed"
+    assert bool((r.metadata or {}).get("refreshed_existing_preserved")) is True
+    df = pd.read_csv(p)
+    assert len(df) == 1
+    assert df.loc[0, "symbol"] == "000001.SZ"
+    assert core.tushare_handler.calls == 1
